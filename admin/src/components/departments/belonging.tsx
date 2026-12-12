@@ -1,0 +1,301 @@
+'use client'
+
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { Check } from '@phosphor-icons/react'
+
+import { OutdatedClientsDialog, useOutdatedClients } from '@/components/permissions/outdated-clients-dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { departmentsApi, homeApi, type Department, type DepartmentMembershipsView, type Member } from '@/lib/api'
+import { describeError } from '@/lib/errors'
+import { useQuery, type QueryResult } from '@/lib/use-query'
+import { cn } from '@/lib/utils'
+
+/**
+ * 所属 (which departments a member belongs to), seen and changed per member (design 「左レールと記録のオンオフ」 4-3):
+ * without the app's department bar, 所属 is the one clue to whose department Skills and AI instructions reach a member,
+ * so the admin sees who has none and can put them in at once — on the home, the departments page and the members table.
+ * Who belongs is still each department's list (`PUT /departments/:id/members`); nothing here stores anything else.
+ */
+
+/** Every member's departments, one request (`GET /department-memberships`); `withoutDepartment` is the owner's / admin's. */
+export function useMemberships(companyId: string, enabled = true) {
+  return useQuery(enabled ? `department-memberships:${companyId}` : null, () => departmentsApi.memberships(companyId))
+}
+
+/** What putting someone in a department changes, said where it is done. */
+export const BELONGING_EFFECT =
+  'その部署の Skill と AI への指示が届くようになり、部署あてに届いた連絡の受け持ちにもなります。新しく作った部署では、そのフォルダを編集できるようになります。'
+
+export const WITHOUT_DEPARTMENT_TITLE = '部署に所属していない人がいます'
+export const WITHOUT_DEPARTMENT_HELP =
+  'このままでは、部署の Skill や AI への指示が届きません。部署の仕事をする人は部署に入れてください。入れなくてよい人は「このままでよい」を押すと、次から知らせません。'
+
+export interface PersonRef {
+  userId: string
+  name: string | null
+  email: string | null
+}
+
+const nameOf = (p: PersonRef) => p.name || p.email || '名前未設定'
+
+/** A member's departments as small chips, or 「所属なし」. */
+export function BelongingChips({ departments }: { departments: Department[] }) {
+  if (departments.length === 0) return <Badge variant="warning">所属なし</Badge>
+  return (
+    <span className="flex flex-wrap gap-1">
+      {departments.map((d) => (
+        <span key={d.id} className="inline-flex items-center gap-1.5 rounded-small border px-1.5 py-0.5 text-small">
+          <span className="size-2 rounded-full" style={{ backgroundColor: d.color }} aria-hidden="true" />
+          {d.name}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** One row per member without a department: 「部署に入れる」 and 「このままでよい」. */
+export function WithoutDepartmentRows({
+  people,
+  onPut,
+  onKeep,
+  rowClassName,
+}: {
+  people: PersonRef[]
+  onPut: (person: PersonRef) => void
+  onKeep: (person: PersonRef) => Promise<void>
+  rowClassName?: string
+}) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const keep = async (p: PersonRef) => {
+    setBusy(p.userId)
+    try {
+      await onKeep(p)
+      toast.success(`${nameOf(p)}さんは所属なしのままにします`)
+    } catch (err) {
+      toast.error('保存できませんでした', { description: describeError(err) })
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <>
+      {people.map((p) => (
+        <li key={p.userId} className={cn('flex flex-wrap items-center gap-2', rowClassName)}>
+          <span className="min-w-0 flex-1 truncate font-medium">{nameOf(p)}</span>
+          <Button size="sm" variant="outline" onClick={() => onPut(p)} disabled={busy !== null}>
+            部署に入れる
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => void keep(p)} disabled={busy !== null}>
+            このままでよい
+          </Button>
+        </li>
+      ))}
+    </>
+  )
+}
+
+/** 「○○さんの所属」: pick the departments; saved per department that changed (each department's own list). */
+export function BelongingDialog({
+  companyId,
+  person,
+  departments,
+  current,
+  onOpenChange,
+  onSaved,
+}: {
+  companyId: string
+  /** null = closed. */
+  person: PersonRef | null
+  departments: Department[]
+  /** The departments the person belongs to now. */
+  current: string[]
+  onOpenChange: (open: boolean) => void
+  onSaved: () => void
+}) {
+  return (
+    <Dialog open={person !== null} onOpenChange={onOpenChange}>
+      <DialogContent>
+        {person && (
+          <BelongingForm
+            key={person.userId}
+            companyId={companyId}
+            person={person}
+            departments={departments}
+            current={current}
+            onCancel={() => onOpenChange(false)}
+            onSaved={() => {
+              onSaved()
+              onOpenChange(false)
+            }}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** 409 OUTDATED_CLIENTS: taking someone out of a department where only its people edit. */
+const OUTDATED_MESSAGE =
+  '次のメンバーは古いアプリを使っています。所属から外すと、その部署のフォルダに変更を送れなくなり、同期が止まってしまいます。先にアプリを更新してもらってください。'
+
+function BelongingForm({
+  companyId,
+  person,
+  departments,
+  current,
+  onCancel,
+  onSaved,
+}: {
+  companyId: string
+  person: PersonRef
+  departments: Department[]
+  current: string[]
+  onCancel: () => void
+  onSaved: () => void
+}) {
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(current))
+  const [busy, setBusy] = useState(false)
+  const { catchOutdated, dialogProps: outdatedDialog } = useOutdatedClients()
+  const toggle = (id: string) =>
+    setChosen((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const save = async (force = false) => {
+    setBusy(true)
+    try {
+      for (const d of departments) {
+        // Each department's list as it is now (someone else may have changed it): only this person is added or taken out.
+        const now = (await departmentsApi.getMembers(companyId, d.id)).members.map((m) => m.userId)
+        const has = now.includes(person.userId)
+        if (has === chosen.has(d.id)) continue
+        const next = has ? now.filter((id) => id !== person.userId) : [...now, person.userId]
+        await departmentsApi.setMembers(companyId, d.id, next, { force })
+      }
+      toast.success(`${nameOf(person)}さんの所属を変えました`)
+      onSaved()
+    } catch (err) {
+      if (!force && catchOutdated(err, () => save(true))) return
+      toast.error('所属を変えられませんでした', { description: describeError(err) })
+      if (force) throw err
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{nameOf(person)}さんの所属</DialogTitle>
+        <DialogDescription>1人が複数の部署に所属できます。</DialogDescription>
+      </DialogHeader>
+      {departments.length === 0 ? (
+        <p className="text-body text-muted-foreground">部署がまだありません。</p>
+      ) : (
+        <ul aria-label="所属する部署" className="max-h-72 space-y-2 overflow-y-auto">
+          {departments.map((d) => {
+            const on = chosen.has(d.id)
+            return (
+              <li key={d.id}>
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={on}
+                  onClick={() => toggle(d.id)}
+                  className={cn(
+                    'flex w-full items-center gap-2.5 rounded-control border px-3 py-2 text-left text-body outline-none focus-visible:ring-focus focus-visible:ring-focus-ring',
+                    on && 'border-selected-border bg-selected-bg'
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn('flex size-4 items-center justify-center rounded-small border', on ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}
+                  >
+                    {on && <Check size={12} weight="bold" />}
+                  </span>
+                  <span className="size-2 rounded-full" style={{ backgroundColor: d.color }} aria-hidden="true" />
+                  {d.name}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <Callout variant="info" title="部署に入れると変わること">
+        {BELONGING_EFFECT}
+      </Callout>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+          キャンセル
+        </Button>
+        <Button type="button" onClick={() => void save().catch(() => {})} disabled={busy || departments.length === 0}>
+          {busy ? '保存しています…' : '保存'}
+        </Button>
+      </DialogFooter>
+      <OutdatedClientsDialog {...outdatedDialog} description={OUTDATED_MESSAGE} />
+    </>
+  )
+}
+
+/**
+ * The departments page's notice (owner / admin): who belongs to no department, each with 「部署に入れる」 and
+ * 「このままでよい」. Nothing while everyone belongs somewhere (or was marked), or before the answer arrives.
+ */
+export function WithoutDepartmentCallout({
+  companyId,
+  departments,
+  members,
+  memberships,
+  onChanged,
+}: {
+  companyId: string
+  departments: Department[]
+  members: Member[]
+  memberships: QueryResult<DepartmentMembershipsView>
+  /** After someone was put in a department here (the page's own lists read again). */
+  onChanged: () => void
+}) {
+  const [putting, setPutting] = useState<PersonRef | null>(null)
+  const byId = new Map(members.map((m) => [m.userId, m]))
+  const people: PersonRef[] = (memberships.data?.withoutDepartment ?? []).map((userId) => ({
+    userId,
+    name: byId.get(userId)?.name ?? null,
+    email: byId.get(userId)?.email ?? null,
+  }))
+  if (people.length === 0) return null
+  return (
+    <>
+      <Callout variant="warning" className="mb-6" title={`${WITHOUT_DEPARTMENT_TITLE}（${people.length}人）`}>
+        <p>{WITHOUT_DEPARTMENT_HELP}</p>
+        <ul aria-label="部署に所属していない人" className="mt-2 space-y-1">
+          <WithoutDepartmentRows
+            people={people}
+            onPut={setPutting}
+            onKeep={async (p) => {
+              await homeApi.keepWithoutDepartment(companyId, p.userId)
+              memberships.reload()
+            }}
+          />
+        </ul>
+      </Callout>
+      <BelongingDialog
+        companyId={companyId}
+        person={putting}
+        departments={departments}
+        current={[]}
+        onOpenChange={(o) => !o && setPutting(null)}
+        onSaved={() => {
+          memberships.reload()
+          onChanged()
+        }}
+      />
+    </>
+  )
+}

@@ -321,10 +321,10 @@ describe('会社の Skill', () => {
     expect(item.visible!({ ...ctx, isAdmin: false, isSkillEditor: true, hasCompanyFolder: true })).toBe(false)
   })
 
-  it('見える人のまとまり is in the menu for owners and admins', () => {
+  it('グループ管理 is in the menu for owners and admins', () => {
     const item = NAV_ITEMS.find((i) => i.segment === 'groups')!
     const ctx = { isAdmin: true, isManager: false, canViewAgentEvents: true }
-    expect(item.label).toBe('見える人のまとまり')
+    expect(item.label).toBe('グループ管理')
     expect(item.visible!(ctx)).toBe(true)
     expect(item.visible!({ ...ctx, isAdmin: false, isManager: true })).toBe(false)
   })

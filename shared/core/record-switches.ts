@@ -12,14 +12,28 @@
  *   *can* use a kind, this one whether the member *sees* it. Nothing here takes a `features` value; a caller asks both.
  *   `taskList` (やることの一覧) is a screen's switch only: a caller never holds `runs` against it.
  *
- * Pure: imports nothing (server/tests/unit/core-purity.test.ts).
+ * Pure: imports only a sibling core type (server/tests/unit/core-purity.test.ts).
  */
+import type { FeatureId } from './features'
 
 /** Closed, additive (the app reads the names): やること, 会議, 来た連絡, 返事のお願い, 決めたこと, プロジェクト. */
 export const RECORD_SWITCHES = ['tasks', 'meetings', 'messages', 'replyRequests', 'decisions', 'projects'] as const
 export type RecordSwitch = typeof RECORD_SWITCHES[number]
 
 export type RecordSwitchValue = 'on' | 'hidden' | 'off'
+
+/** The names members and admins read (左レールと記録のオンオフ §4). */
+export const RECORD_SWITCH_NAMES: Readonly<Record<RecordSwitch, string>> = Object.freeze({
+  tasks: 'やること', meetings: '会議', messages: '来た連絡', replyRequests: '返事のお願い', decisions: '決めたこと', projects: 'プロジェクト',
+})
+
+/**
+ * The company's 「使う機能」 each kind belongs to: the company *can* use the kind only while that feature is on. A map,
+ * not a judgement — a caller still asks both (来た連絡 and 返事のお願い are both the inbox's).
+ */
+export const RECORD_SWITCH_FEATURE: Readonly<Record<RecordSwitch, FeatureId>> = Object.freeze({
+  tasks: 'taskList', meetings: 'meetings', messages: 'inbox', replyRequests: 'inbox', decisions: 'decisions', projects: 'projects',
+})
 
 export const isRecordSwitch = (v: unknown): v is RecordSwitch => (RECORD_SWITCHES as readonly unknown[]).includes(v)
 

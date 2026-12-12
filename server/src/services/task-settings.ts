@@ -15,7 +15,7 @@
  *   rule (older ones) belonging changes nobody's folder access.
  */
 import { defaultTaskSettings, parseTaskSettings, type TaskSettings } from '../../shared/core/task-settings'
-import type { DepartmentMembersView, TaskSettingsView } from '../../shared/types/task-settings'
+import type { DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../shared/types/task-settings'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -26,6 +26,12 @@ import { ok, refuse, type Outcome } from './outcome'
 export const TASK_SETTINGS_FORBIDDEN = 'Only owners and admins can change the task settings'
 export const DEPARTMENT_MEMBERS_FORBIDDEN = 'Only owners, admins and this department\'s managers can change who belongs to it'
 export const MAX_DEPARTMENT_MEMBERS = 1000
+/**
+ * The admin home's mark 「所属なしでよい」 for one member (`admin_setup_marks`, `<prefix><userId>`): they are not listed
+ * among the people without a department any more. Set once, kept (no new table: the marks the home already has).
+ */
+export const WITHOUT_DEPARTMENT_OK = 'without-department-ok:'
+export const WITHOUT_DEPARTMENT_FORBIDDEN = 'Only owners and admins can do this'
 /** The permission editor's answer to a manager's `force` (routes/permission-rules.ts parseForce). */
 export const FORCE_NOT_ALLOWED_ERROR = 'Only owners and admins can save despite outdated apps'
 
@@ -47,12 +53,8 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
   const { companyData, memberships, accounts, clock, guardWrite } = deps
   const handle = (companyId: string) => companyData.forCompany(companyId)
 
-  /**
-   * The settings in force: the stored document re-validated (one that no
-   * longer validates falls back to the defaults), departments that are gone
-   * left out of the task-list list.
-   */
-  function settingsOf(companyId: string): TaskSettings {
+  /** The stored document re-validated (one that no longer validates falls back to the defaults), as stored. */
+  function storedSettings(companyId: string): TaskSettings {
     const stored = handle(companyId).tasks.get()
     if (!stored) return defaultTaskSettings()
     let parsed: unknown
@@ -62,12 +64,21 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       console.warn(`[task-settings] stored settings of company ${companyId} are invalid; using the defaults`)
       return defaultTaskSettings()
     }
-    const settings = result.value
-    if (settings.taskListDepartmentIds) {
-      const departments = handle(companyId).departments
-      settings.taskListDepartmentIds = settings.taskListDepartmentIds.filter(id => departments.exists(id))
-    }
-    return settings
+    return result.value
+  }
+
+  /**
+   * The settings in force. `taskListDepartmentIds` (「どの部署で、やることの一覧を使いますか？」) is no longer read
+   * (owner decision 2026-12-12, tasks.md "Each member's record switches"): it is answered as every department, so
+   * whether the list shows is the company's 「使う機能」 and the member's 「使う記録」 alone. The stored value is kept.
+   */
+  function settingsOf(companyId: string): TaskSettings {
+    return { ...storedSettings(companyId), taskListDepartmentIds: null }
+  }
+
+  /** What a save writes: `settings` with the stored `taskListDepartmentIds` kept as it was (never read, never lost). */
+  function withStoredDepartments(companyId: string, settings: TaskSettings): TaskSettings {
+    return { ...settings, taskListDepartmentIds: storedSettings(companyId).taskListDepartmentIds }
   }
 
   function view(member: Member): TaskSettingsView {
@@ -98,9 +109,54 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
     }
   }
 
+  /** Every current member with the departments they belong to (所属), oldest membership first. */
+  function belongings(companyId: string): Array<{ userId: string; departmentIds: string[] }> {
+    const h = handle(companyId)
+    const by = new Map<string, string[]>()
+    for (const d of h.departments.list()) for (const id of h.tasks.departmentMemberIds(d.id)) by.set(id, [...(by.get(id) ?? []), d.id])
+    return memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, departmentIds: by.get(m.user_id) ?? [] }))
+  }
+
+  /**
+   * Members who belong to no department and were not marked 「このままでよい」 — what the admin home and the
+   * departments page ask about (design 4-3: without the department bar, 所属 is the one clue left). Empty while the
+   * company has no department (the home's 「部署を作る」 step says that instead).
+   */
+  function withoutDepartment(companyId: string): string[] {
+    const h = handle(companyId)
+    if (h.departments.count() === 0) return []
+    return belongings(companyId)
+      .filter(m => m.departmentIds.length === 0 && h.tasks.setupMark(WITHOUT_DEPARTMENT_OK + m.userId) === null)
+      .map(m => m.userId)
+  }
+
   return {
     /** The settings in force for a company (for the task list and the AI's turn). */
     settingsOf,
+
+    withoutDepartment,
+
+    /** GET …/department-memberships (any member: who belongs is visible to all, like each department's list). */
+    departmentMemberships(member: Member): DepartmentMembershipsView {
+      return {
+        members: belongings(member.companyId),
+        withoutDepartment: hasFullAccess(member.role) ? withoutDepartment(member.companyId) : [],
+      }
+    },
+
+    /**
+     * PUT …/home/without-department { userId } (owner/admin): 「このままでよい」 — this member stays without a
+     * department and is not asked about again. Changes nobody's access. Check order: who → body.
+     */
+    markWithoutDepartmentOk(member: Member, body: unknown): Outcome<void> {
+      const allowed = requireFullAccess(member, WITHOUT_DEPARTMENT_FORBIDDEN)
+      if (!allowed.ok) return allowed
+      const userId = (body as { userId?: unknown } | null)?.userId
+      if (typeof userId !== 'string' || userId.length === 0) return refuse('bad-request', 'Body: { userId }')
+      if (memberships.roleOf(member.companyId, userId) === null) return refuse('not-found', 'Member not found')
+      handle(member.companyId).tasks.saveSetupMark(WITHOUT_DEPARTMENT_OK + userId, member.userId, clock.now())
+      return ok(undefined)
+    },
 
     /** GET …/task-settings (any member). */
     get(member: Member): TaskSettingsView {
@@ -113,14 +169,8 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       if (!allowed.ok) return allowed
       const parsed = parseTaskSettings(body)
       if ('error' in parsed) return refuse('bad-request', parsed.error)
-      const settings = parsed.value
-      if (settings.taskListDepartmentIds) {
-        const departments = handle(member.companyId).departments
-        // Another company's department is "not a department" here (the handle cannot see it).
-        if (settings.taskListDepartmentIds.some(id => !departments.exists(id))) {
-          return refuse('bad-request', 'taskListDepartmentIds names a department that does not exist')
-        }
-      }
+      // An older admin console still sends its 部署 choice: not read any more, so it is neither checked nor stored.
+      const settings = withStoredDepartments(member.companyId, parsed.value)
       handle(member.companyId).tasks.save({ settings: JSON.stringify(settings), updatedAt: clock.now(), updatedBy: member.userId })
       return ok(view(member))
     },
@@ -130,7 +180,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
      * google-connector.md "One consent"); the role check is the caller's.
      */
     setReadIncomingAllowed(companyId: string, allowed: boolean, by: string): void {
-      const settings = settingsOf(companyId)
+      const settings = withStoredDepartments(companyId, settingsOf(companyId))
       settings.readIncoming = { ...settings.readIncoming, allowed }
       handle(companyId).tasks.save({ settings: JSON.stringify(settings), updatedAt: clock.now(), updatedBy: by })
     },

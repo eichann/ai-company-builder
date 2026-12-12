@@ -352,8 +352,10 @@ GET  /api/config                                  setup state (no auth)
                                                                              security-alerts.ts
                                                                 (気になる動き: security-alerts.md)
                               GET|PUT /task-settings, GET|PUT /me/work-switches,
-                              GET|PUT /features (「使う機能」: records.md)    task-settings.ts
-                              GET /home, PUT /home/holidays-checked           admin-home.ts
+                              GET|PUT /features (「使う機能」: records.md),
+                              GET /department-memberships (所属: tasks.md)    task-settings.ts
+                              GET /home, PUT /home/holidays-checked,
+                              PUT /home/without-department                    admin-home.ts
                                                                 (管理画面のホーム: "Admin home" below)
                               POST /viewers (見られる人), POST /viewers/can-open (which members could open a
                               file the caller reads: 「人に見てもらう」, records.md "Who can see it")  viewers.ts
@@ -816,8 +818,9 @@ admin console's home (管理画面の見直し 2-1): 「最初にやること」
   hand (`PUT /home/holidays-checked { checked: true }`, owner/admin; table `admin_setup_marks`
   behind the handle's `tasks`; the first time is kept). Attention: the overview's lists
   (`permission-views.ts`) plus the count of one meeting's outputs made twice, the plugins that
-  are on but cannot run, and 「気になる動き」 of the last 7 days (`securityAlerts`, `security-alerts.md`).
-  Both views: `holding { waiting, expiringSoon }`, the held items the caller may review and those the
+  are on but cannot run, 「気になる動き」 of the last 7 days (`securityAlerts`, `security-alerts.md`), and the
+  members without a department (`withoutDepartment`; 「このままでよい」 is `PUT /home/without-department`, a second
+  kind of mark: `tasks.md` "所属なし"). Both views: `holding { waiting, expiringSoon }`, the held items the caller may review and those the
   clock discards within 7 days (`private-folders.md` "Holding: review").
 - A department manager who is not an owner / admin: no steps; only the sync and app state of the
   members who belong to the departments they manage (and the held items they review). Blocked syncs and orphaned rules are left

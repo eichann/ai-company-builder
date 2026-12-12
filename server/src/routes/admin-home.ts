@@ -5,6 +5,7 @@
  *   GET /home                    owner/admin: 「最初にやること」 + 「対応が必要なこと」;
  *                                a department manager: their departments' 「対応が必要なこと」 only
  *   PUT /home/holidays-checked   owner/admin: { checked: true } 「会社の休みを確かめた」
+ *   PUT /home/without-department owner/admin: { userId } 「所属なしでよい」 — not asked about again
  *
  * Others 403; non-members 404 like every company route.
  */
@@ -14,7 +15,7 @@ import { companyMember, serviceBody } from './guards'
 import { refusal } from './respond'
 
 export const adminHomeRoute = new Hono()
-const { adminHome } = services
+const { adminHome, taskSettings } = services
 
 adminHomeRoute.get('/home', companyMember, async (c) => {
   const result = await adminHome.view(c.var.member)
@@ -25,6 +26,14 @@ adminHomeRoute.get('/home', companyMember, async (c) => {
 
 adminHomeRoute.put('/home/holidays-checked', companyMember, serviceBody, async (c) => {
   const result = await adminHome.checkHolidays(c.var.member, c.var.body)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+adminHomeRoute.put('/home/without-department', companyMember, serviceBody, async (c) => {
+  const marked = taskSettings.markWithoutDepartmentOk(c.var.member, c.var.body)
+  if (!marked.ok) return refusal(c, marked)
+  const result = await adminHome.view(c.var.member)
   if (!result.ok) return refusal(c, result)
   return c.json({ success: true, data: result.value })
 })

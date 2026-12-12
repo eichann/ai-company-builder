@@ -355,7 +355,7 @@ function ReadersEditor({
             checked={draft.mode === 'chosen'}
             onSelect={() => setDraft({ mode: 'chosen', readers: draft.readers })}
             label="選んだ人だけ"
-            help="選んだ人・部署・まとまりの人だけが見られます"
+            help="選んだ人・部署・グループの人だけが見られます"
           />
         </div>
         {!isDepartment && draft.mode === 'everyone' && !isNew && (

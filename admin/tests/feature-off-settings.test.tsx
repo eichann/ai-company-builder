@@ -1,7 +1,7 @@
 // Settings of a feature that is off in 「使う機能」 (records.md "Features on and off", owner decision
 // 2026-11-08): each such card keeps its title and shows one plain line instead of its questions —
 // 仕事の進め方 (受信を読む, 返事の目安 → 受信; 会議から AI が作るやること → 会議; 束ねるものの名前 →
-// プロジェクト; やることの一覧を使う部署 → やることの一覧), 来た連絡の決まり (受信) and つなぎ先's 会議の記録
+// プロジェクト; やることの一覧を使う部署 was removed 2026-12-12), 来た連絡の決まり (受信) and つなぎ先's 会議の記録
 // (会議). With everything on — and with a server that does not answer the switches — nothing changes.
 import { screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -52,13 +52,13 @@ function stubApi(features: FeaturesView | null) {
 const featureCards = (questions: string[]) => questions.map((name) => screen.queryByRole('radiogroup', { name }))
 
 describe('仕事の進め方 with features off', () => {
-  const QUESTIONS = ['受信を読む 使ってよいか', '会議から AI が作るやること', '返事の目安', 'やることの一覧を使う部署']
+  const QUESTIONS = ['受信を読む 使ってよいか', '会議から AI が作るやること', '返事の目安']
 
   it('each card of a feature that is off keeps its title and says one line; the others stay', async () => {
     stubApi(featuresOf(ALL_OFF))
     renderInCompany(<WorkSettingsPage />)
-    await waitFor(() => expect(screen.getAllByTestId('feature-off-card')).toHaveLength(5))
-    expect(featureCards(QUESTIONS)).toEqual([null, null, null, null])
+    await waitFor(() => expect(screen.getAllByTestId('feature-off-card')).toHaveLength(4))
+    expect(featureCards(QUESTIONS)).toEqual([null, null, null])
     expect(screen.queryByLabelText('呼び名:')).not.toBeInTheDocument()
     expect(screen.getByText('受信を読む')).toBeInTheDocument()
     expect(screen.getByText('やることを束ねるものの名前')).toBeInTheDocument()

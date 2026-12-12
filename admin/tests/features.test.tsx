@@ -1,14 +1,17 @@
-// 「詳しい設定 › 使う機能」 (records.md "Features on and off"): the five feature switches with their
-// lines; turning one off asks first (past records stay, 見るだけ) and only then sends; turning one on
-// sends at once; someone the server does not let change them sees them read only.
+// 「詳しい設定 › 使う機能」 (records.md "Features on and off"; design 「左レールと記録のオンオフ」 4-2 / 4-3): one choice per
+// kind of record — 最初から出す / 最初は出さない / 使わない, 会議 also 裏で読む — read from the company's feature (can it use
+// it) and its 「使う記録」 最初の値 (what a member who never chose sees); nothing else is stored. Every change asks first
+// and says how many screens it changes (the members who never chose); 使わない says past records stay and stops the
+// kinds that share the feature; someone the server does not let change them reads only.
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import FeaturesSettingsPage from '@/app/companies/[id]/advanced/features/page'
-import type { Capabilities, FeaturesView } from '@/lib/api'
+import type { Capabilities, FeaturesView, RecordSwitchDefaults } from '@/lib/api'
 import { featuresChanged } from '@/lib/advanced'
-import { DEFAULT_FEATURES, FEATURE_IDS, FEATURE_OFF_CONFIRM, FEATURE_WORDS } from '../../shared/core/features'
+import { DEFAULT_FEATURES, FEATURE_OFF_CONFIRM, FEATURE_WORDS } from '../../shared/core/features'
+import { RECORD_SWITCHES, RECORD_SWITCH_NAMES } from '../../shared/core/record-switches'
 import { base, companyRoutes, renderInCompany } from './company-harness'
 import { managerCapabilities, ok, ownerCapabilities } from './fixtures'
 import type { Call } from './mock-api'
@@ -19,20 +22,32 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 
-const viewOf = (over: Partial<FeaturesView['features']> = {}, canEdit = true): FeaturesView => ({
+const featuresOf = (over: Partial<FeaturesView['features']> = {}, canEdit = true): FeaturesView => ({
   features: { ...DEFAULT_FEATURES, ...over }, canEdit, updatedAt: null, updatedBy: null, updatedByName: null,
+})
+const allOn = Object.fromEntries(RECORD_SWITCHES.map((s) => [s, 'on'])) as RecordSwitchDefaults['defaults']
+const defaultsOf = (over: Partial<RecordSwitchDefaults['defaults']> = {}, canEdit = true, following = 3): RecordSwitchDefaults => ({
+  defaults: { ...allOn, ...over }, canEdit, updatedAt: null, updatedBy: null, updatedByName: null,
+  ...(canEdit ? { following: Object.fromEntries(RECORD_SWITCHES.map((s) => [s, following])) as RecordSwitchDefaults['following'] } : {}),
 })
 
 type Reply = { status?: number; body: unknown }
-function stubApi(caps: Capabilities, view: FeaturesView) {
-  let current = view
+function stubApi(caps: Capabilities, features: FeaturesView, defaults: RecordSwitchDefaults) {
+  let f = features
+  let d = defaults
   const routes: Record<string, Reply | ((call: Call) => Reply)> = {
     ...companyRoutes(caps),
-    [`GET ${base}/features`]: () => ({ body: ok(current) }),
+    [`GET ${base}/features`]: () => ({ body: ok(f) }),
     [`PUT ${base}/features`]: (call) => {
       const { feature, on } = call.body as { feature: keyof FeaturesView['features']; on: boolean }
-      current = { ...current, features: { ...current.features, [feature]: on }, updatedAt: '2026-11-07T00:00:00.000Z' }
-      return { body: ok(current) }
+      f = { ...f, features: { ...f.features, [feature]: on }, updatedAt: '2026-12-12T00:00:00.000Z' }
+      return { body: ok(f) }
+    },
+    [`GET ${base}/record-switch-defaults`]: () => ({ body: ok(d) }),
+    [`PUT ${base}/record-switch-defaults`]: (call) => {
+      const { switch: which, value } = call.body as { switch: keyof RecordSwitchDefaults['defaults']; value: 'on' }
+      d = { ...d, defaults: { ...d.defaults, [which]: value }, updatedAt: '2026-12-12T00:00:00.000Z' }
+      return { body: ok(d) }
     },
   }
   const calls: Call[] = []
@@ -48,60 +63,108 @@ function stubApi(caps: Capabilities, view: FeaturesView) {
   return calls
 }
 
-const puts = (calls: Call[]) => calls.filter((c) => c.method === 'PUT' && c.url.endsWith('/features')).map((c) => c.body)
+const puts = (calls: Call[]) => calls.filter((c) => c.method === 'PUT').map((c) => [c.url.split('/').at(-1), c.body])
+const row = (which: (typeof RECORD_SWITCHES)[number]) => screen.getByRole('combobox', { name: RECORD_SWITCH_NAMES[which] })
+async function choose(which: (typeof RECORD_SWITCHES)[number], label: string) {
+  await userEvent.click(row(which))
+  await userEvent.click(await screen.findByRole('option', { name: label }))
+}
 
 describe('使う機能', () => {
-  it('shows every switch, each with what it is and what turning it off does (「会議のあと」 off by default)', async () => {
-    stubApi(ownerCapabilities, viewOf({ inbox: false }))
+  it('reads each kind from the feature and the 最初の値: 使わない when the feature is off (both of the inbox\'s kinds), else the value', async () => {
+    stubApi(ownerCapabilities, featuresOf({ inbox: false }), defaultsOf({ tasks: 'off', meetings: 'hidden' }))
     renderInCompany(<FeaturesSettingsPage />)
-    const list = await screen.findByRole('list', { name: '使う機能' })
-    for (const id of FEATURE_IDS) {
-      const toggle = within(list).getByRole('switch', { name: FEATURE_WORDS[id].name })
-      expect(toggle).toHaveAttribute('aria-checked', id === 'inbox' || id === 'afterMeeting' ? 'false' : 'true')
-      expect(toggle).toBeEnabled()
-      expect(within(list).getByText(FEATURE_WORDS[id].what)).toBeInTheDocument()
-      expect(within(list).getByText(`オフにすると：${FEATURE_WORDS[id].whenOff}`)).toBeInTheDocument()
-    }
+    await screen.findByRole('list', { name: '使う記録' })
+    expect(row('tasks')).toHaveTextContent('最初は出さない')
+    expect(row('meetings')).toHaveTextContent('裏で読む')
+    expect(row('messages')).toHaveTextContent('使わない')
+    expect(row('replyRequests')).toHaveTextContent('使わない')
+    expect(row('decisions')).toHaveTextContent('最初から出す')
+    // A feature with no kind of record keeps its switch (off by default).
+    expect(screen.getByRole('switch', { name: FEATURE_WORDS.afterMeeting.name })).toHaveAttribute('aria-checked', 'false')
   })
 
-  it('turning one off asks first, says past records stay, and sends only after 「オフにする」', async () => {
-    const calls = stubApi(ownerCapabilities, viewOf())
+  it('only 会議 offers 裏で読む', async () => {
+    stubApi(ownerCapabilities, featuresOf(), defaultsOf())
     renderInCompany(<FeaturesSettingsPage />)
-    const toggle = await screen.findByRole('switch', { name: FEATURE_WORDS.meetings.name })
+    await screen.findByRole('list', { name: '使う記録' })
+    await userEvent.click(row('tasks'))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['最初から出す', '最初は出さない', '使わない'])
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(row('meetings'))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['最初から出す', '裏で読む', '最初は出さない', '使わない'])
+  })
 
-    await userEvent.click(toggle)
-    let dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText(FEATURE_OFF_CONFIRM)).toBeInTheDocument()
+  it('a change of the 最初の値 says how many screens change and is sent only after 「変更する」', async () => {
+    const calls = stubApi(ownerCapabilities, featuresOf(), defaultsOf({}, true, 4))
+    renderInCompany(<FeaturesSettingsPage />)
+    await screen.findByRole('list', { name: '使う記録' })
+
+    await choose('tasks', '最初は出さない')
+    let dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('4人の画面が変わります（まだ自分で選んでいない人）。自分で選んだ人の画面は変わりません。')
     await userEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }))
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(puts(calls)).toEqual([])
-    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    expect(row('tasks')).toHaveTextContent('最初から出す')
 
-    await userEvent.click(toggle)
-    dialog = await screen.findByRole('alertdialog')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'オフにする' }))
-    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
-    expect(puts(calls)).toEqual([{ feature: 'meetings', on: false }])
+    await choose('tasks', '最初は出さない')
+    dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: '変更する' }))
+    await waitFor(() => expect(row('tasks')).toHaveTextContent('最初は出さない'))
+    expect(puts(calls)).toEqual([['record-switch-defaults', { switch: 'tasks', value: 'off' }]])
   })
 
-  it('turning one on sends at once, without asking', async () => {
-    const calls = stubApi(ownerCapabilities, viewOf({ projects: false }))
+  it('使わない turns the feature off (asking as a danger, saying past records stay and what stops with it) and keeps the 最初の値', async () => {
+    const calls = stubApi(ownerCapabilities, featuresOf(), defaultsOf())
     renderInCompany(<FeaturesSettingsPage />)
-    const toggle = await screen.findByRole('switch', { name: FEATURE_WORDS.projects.name })
+    await screen.findByRole('list', { name: '使う記録' })
+    await choose('messages', '使わない')
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText(FEATURE_OFF_CONFIRM)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('「返事のお願い」も一緒に止まります')
+    await userEvent.click(within(dialog).getByRole('button', { name: '変更する' }))
+    await waitFor(() => expect(row('replyRequests')).toHaveTextContent('使わない'))
+    expect(puts(calls)).toEqual([['features', { feature: 'inbox', on: false }]])
+  })
+
+  it('from 使わない: the feature on first, then the 最初の値 only when it differs', async () => {
+    const calls = stubApi(ownerCapabilities, featuresOf({ decisions: false, projects: false }), defaultsOf())
+    renderInCompany(<FeaturesSettingsPage />)
+    await screen.findByRole('list', { name: '使う記録' })
+    await choose('decisions', '最初から出す')
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '変更する' }))
+    await waitFor(() => expect(row('decisions')).toHaveTextContent('最初から出す'))
+    await choose('projects', '最初は出さない')
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '変更する' }))
+    await waitFor(() => expect(row('projects')).toHaveTextContent('最初は出さない'))
+    expect(puts(calls)).toEqual([
+      ['features', { feature: 'decisions', on: true }],
+      ['features', { feature: 'projects', on: true }],
+      ['record-switch-defaults', { switch: 'projects', value: 'off' }],
+    ])
+  })
+
+  it('a feature with no kind of record: on at once, off after asking', async () => {
+    const calls = stubApi(ownerCapabilities, featuresOf(), defaultsOf())
+    renderInCompany(<FeaturesSettingsPage />)
+    const toggle = await screen.findByRole('switch', { name: FEATURE_WORDS.afterMeeting.name })
     await userEvent.click(toggle)
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(puts(calls)).toEqual([{ feature: 'projects', on: true }])
+    await userEvent.click(toggle)
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'オフにする' }))
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+    expect(puts(calls)).toEqual([['features', { feature: 'afterMeeting', on: true }], ['features', { feature: 'afterMeeting', on: false }]])
   })
 
-  it('someone the server does not let change them sees them read only and sends nothing', async () => {
-    const calls = stubApi(managerCapabilities, viewOf({}, false))
+  it('someone the server does not let change them reads them only and sends nothing', async () => {
+    const calls = stubApi(managerCapabilities, featuresOf({}, false), defaultsOf({}, false))
     renderInCompany(<FeaturesSettingsPage />)
-    const list = await screen.findByRole('list', { name: '使う機能' })
-    for (const toggle of within(list).getAllByRole('switch')) expect(toggle).toBeDisabled()
+    await screen.findByRole('list', { name: '使う記録' })
+    for (const which of RECORD_SWITCHES) expect(row(which)).toBeDisabled()
+    expect(screen.getByRole('switch', { name: FEATURE_WORDS.afterMeeting.name })).toBeDisabled()
     expect(screen.getByText('変えられるのはオーナーと管理者だけです。')).toBeInTheDocument()
-    await userEvent.click(within(list).getByRole('switch', { name: FEATURE_WORDS.decisions.name }))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(puts(calls)).toEqual([])
   })
 

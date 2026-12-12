@@ -165,8 +165,8 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
   `bundleKindInUse`). 受信 off — no 「返事を待つ」, nothing comes in. 会議 off — the business plugin's
   「会議のあと自動で」 cannot start (a meeting can no longer become read); its button still works.
 - Existing switches keep their meaning: `record_settings.enabled` is still the whole records switch
-  (off = 404 everywhere); `taskListDepartmentIds` still says which departments show the list when
-  やることの一覧 is on; `readIncoming.allowed` is kept as stored and only *read* as off while the inbox
+  (off = 404 everywhere); `taskListDepartmentIds` is no longer read (2026-12-12, `tasks.md`): the list follows
+  やることの一覧 and the member's 「使う記録」; `readIncoming.allowed` is kept as stored and only *read* as off while the inbox
   is (`composition.ts` `settingsWithFeatures`).
 - Admin console: 詳しい設定 › 「使う機能」 (`/companies/[id]/advanced/features`,
   `admin/src/components/advanced/features-page.tsx`): the five switches with one line each on what
@@ -174,8 +174,7 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
   feature that is off keeps its title and shows only 「この機能は今オフです（使う機能で切り替えられます）」
   (`FEATURE_OFF_SETTINGS_LINE`, `admin/src/components/advanced/feature-off.tsx` `WhenFeatureOn`; owner
   decision 2026-11-08, one way everywhere; its stored answers are saved unchanged): 仕事の進め方's
-  受信を読む and 返事の目安 (受信), 会議から AI が作るやること (会議), 束ねるものの名前 (プロジェクト), やることの一覧を使う部署
-  (やることの一覧); 来た連絡の決まり (受信); つなぎ先 › Google's 会議の記録 period (会議). Unknown switches (an
+  受信を読む and 返事の目安 (受信), 会議から AI が作るやること (会議), 束ねるものの名前 (プロジェクト); 来た連絡の決まり (受信); つなぎ先 › Google's 会議の記録 period (会議). Unknown switches (an
   older server, an error) read as all on.
 - Tests: `server/tests/unit/features.test.ts` (who changes them, the view-only rules per feature,
   back on, the receipt exception, the clock, notices, minutes discovery / arrivals, the まとまり

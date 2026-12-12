@@ -43,10 +43,12 @@ The task list screen, the AI's turn running by itself and the shared inbox come 
   (`parseTaskSettings`, re-run on every read; a stored document that no longer validates falls
   back to the defaults). Every member reads it (the app needs it); only owner/admin change it —
   department managers do not. `PUT` takes the whole document.
-- `taskListDepartmentIds`: departments that show the task list; `null` = every department (the
-  default, also departments created later). Ids must be departments of the company (another
-  company's id is refused exactly like one that exists nowhere); departments deleted later are
-  dropped on read.
+- `taskListDepartmentIds` (「どの部署で、やることの一覧を使いますか？」) is **no longer read** (owner decision
+  2026-12-12): every answer says `null` (every department), so whether the list shows is the company's
+  `taskList` feature and the member's 「使う記録」 alone. The stored value is kept as it was: a `PUT` (today's
+  console sends `null`, an older one its choice) neither checks nor stores the incoming one, and the
+  Google switch's save keeps it too (`services/task-settings.ts` `withStoredDepartments`). The admin console
+  no longer asks it (仕事の進め方 points to 「使う機能」). Test: `tests/integration/task-settings.test.ts`.
 - `reply` (返事の目安 of a message that names no deadline): `next-business-day` (翌営業日, the
   default) or `same-day` (当日中) with `sameDayCutoff` (`HH:MM`, default 17:00). Only `same-day`
   uses the cutoff.
@@ -108,6 +110,14 @@ company and a member that set nothing see no change.
   `PUT { switch, value }`. A change sends the `records` signal (the member's own apps; the company's: everyone's).
 - **Nothing follows them yet** (intake, notices and the AI come next): `GET /me/decide?include=handed`
   (`decide-list.md`) is there first, so nothing asked of a member is missed.
+- `GET /record-switch-defaults` answers owners / admins also `following` (per switch, the current members who never
+  chose it): the admin's 「○人の画面が変わります」. Nobody else learns who chose.
+- Admin console 「使う機能」 (`admin/src/components/advanced/features-page.tsx`, design 4-2 / 4-3): one choice per kind —
+  最初から出す (`on`) / 最初は出さない (`off`) / 使わない (its feature off, `RECORD_SWITCH_FEATURE`) and for 会議 裏で読む
+  (`hidden`); no new storage. Every change asks first with the count; 使わない says that kinds sharing the feature
+  (来た連絡・返事のお願い) stop together. A new company picks 「業務に集中」 (everything but 会議 `off`, 会議 `hidden`) or
+  「全部使う」 (nothing set) when it is made (`admin/src/lib/company-creation.ts` `STARTING_SHAPES`; sent after the create,
+  a failure leaves it all on and says so). Tests: `admin/tests/features.test.tsx`, `admin/tests/belonging.test.tsx`.
 - Tests: `server/tests/unit/record-switches.test.ts`, `tests/integration/record-switches.test.ts`.
 
 ## Each member's switches (設定 →「AI に任せること」, formerly 自分の設定; owner decision 2026-11-02)
@@ -217,6 +227,14 @@ company and a member that set nothing see no change.
   department's things is its 「見られる人」 — never 「見るのは全員できます」 there
   (`admin/tests/company-without-folder.test.tsx`).
 - Starts empty for every department: nobody belongs until an admin or manager says so.
+- **所属なし** (design 4-3: without the app's department bar, 所属 is the one clue to whose department Skills and AI
+  instructions reach a member): `GET /department-memberships` (any member) answers every member's departments at
+  once, and owners / admins `withoutDepartment` — members in no department, while the company has one, minus those
+  marked 「このままでよい」 (`PUT /home/without-department { userId }`, owner/admin; a mark in `admin_setup_marks`,
+  `WITHOUT_DEPARTMENT_OK`; changes nobody's access). The admin home lists them too (`attention.withoutDepartment`).
+  The console asks on the home and 「部署」 (「部署に入れる」 adds only that person to each department chosen, through
+  the departments' own `PUT`) and shows 「所属」 in the members table (`components/departments/belonging.tsx`).
+  Tests: `server/tests/integration/admin-home.test.ts`, `admin/tests/belonging.test.tsx`.
 - Absences (代わりの人, `records.md` "Absence and the delegate") are stored next to it
   (`member_absences`, same repository) and use it: a department's managers set the absences of
   the people who belong to it.

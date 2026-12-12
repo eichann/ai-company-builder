@@ -35,3 +35,17 @@ export interface DepartmentMembersView {
   /** The caller may change who belongs (owner/admin, or a manager of this department). */
   canEdit: boolean
 }
+
+/**
+ * GET /api/companies/:id/department-memberships (every member): who belongs to which department, in one answer
+ * (the admin's 「所属」 column and 「所属のない人」; the per-department answer above stays). Only current members.
+ */
+export interface DepartmentMembershipsView {
+  /** Every member of the company with the departments they belong to (empty = 所属なし). */
+  members: Array<{ userId: string; departmentIds: string[] }>
+  /**
+   * Owner / admin only (else empty): members who belong to no department and were not marked 「このままでよい」
+   * (`PUT /home/without-department`). Empty while the company has no department.
+   */
+  withoutDepartment: string[]
+}

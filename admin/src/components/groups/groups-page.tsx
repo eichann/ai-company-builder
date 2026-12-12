@@ -21,9 +21,9 @@ import { roleLabel } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
 import { cn } from '@/lib/utils'
 
-/** What the page says at the top (plain words: no 権限・スコープ・グループ). */
+/** What the page says at the top (plain words: no 権限・スコープ; 「グループ」 is the owner's word since 2026-12-12). */
 export const GROUPS_INTRO =
-  '「見える人のまとまり」は、記録を見られる人を決めるときに使う、メンバーの組み合わせです（例：採用チーム）。まとまりに入っている人の分だけが対象になり、あとから入れた人・外した人もすぐに反映されます。部署や場所の設定では、オーナーと管理者は、まとまりに入れなくても、いつでもすべてを見られます。「この人たちだけ」の記録（会議など）の見られる人にも使えます。こちらは、オーナーや管理者も、入れなければ見られません。'
+  '「グループ」は、記録を見られる人を決めるときに使う、メンバーの組み合わせです（例：採用チーム）。グループに入っている人の分だけが対象になり、あとから入れた人・外した人もすぐに反映されます。部署や場所の設定では、オーナーと管理者は、グループに入れなくても、いつでもすべてを見られます。「この人たちだけ」の記録（会議など）の見られる人にも使えます。こちらは、オーナーや管理者も、入れなければ見られません。'
 
 /** Shown in a company that uses the shared company folder: place rules cannot name a group there; members-only records can. */
 export const GROUPS_WITH_FOLDER_NOTE =
@@ -52,7 +52,7 @@ export function GroupsPage() {
   if (role !== null && !isAdmin) {
     return (
       <div className="mx-auto w-full max-w-4xl">
-        <PageHeader title="見える人のまとまり" />
+        <PageHeader title="グループ管理" />
         <p className="text-sm text-muted-foreground">このページはオーナーと管理者だけが使えます。</p>
       </div>
     )
@@ -63,12 +63,12 @@ export function GroupsPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <PageHeader
-        title="見える人のまとまり"
+        title="グループ管理"
         description={GROUPS_INTRO}
         actions={
           <Button onClick={() => setCreating(true)} disabled={!members.data}>
             <Plus />
-            まとまりを作る
+            グループを作る
           </Button>
         }
       />
@@ -81,10 +81,10 @@ export function GroupsPage() {
       ) : groups.loading || !groups.data ? (
         <ListSkeleton rows={3} />
       ) : list.length === 0 ? (
-        <EmptyState icon={UsersFour} title="まだまとまりがありません" description="「まとまりを作る」から、名前と入る人を決めてください。" />
+        <EmptyState icon={UsersFour} title="まだグループがありません" description="「グループを作る」から、名前と入る人を決めてください。" />
       ) : (
         <Card className="p-0">
-          <ul aria-label="見える人のまとまり" className="divide-y">
+          <ul aria-label="グループ" className="divide-y">
             {list.map((g) => (
               <li key={g.id} className="flex flex-wrap items-start gap-3 px-5 py-4">
                 <div className="min-w-0 flex-1 space-y-1">
@@ -149,7 +149,7 @@ export function GroupsPage() {
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={deleting ? `「${deleting.name}」を削除しますか？` : ''}
-        description="入っている人はそのままです（メンバーから外れることはありません）。このまとまりで見られるようにしていた「この人たちだけ」の記録は、まとまりから見られなくなります。"
+        description="入っている人はそのままです（メンバーから外れることはありません）。このグループで見られるようにしていた「この人たちだけ」の記録は、グループから見られなくなります。"
         confirmLabel="削除する"
         onConfirm={async () => {
           const target = deleting!
@@ -289,7 +289,7 @@ function MembersForm({
     try {
       await onSave(name, [...selected])
     } catch (err) {
-      toast.error(group ? '入る人を更新できませんでした' : 'まとまりを作れませんでした', { description: describeError(err) })
+      toast.error(group ? '入る人を更新できませんでした' : 'グループを作れませんでした', { description: describeError(err) })
     } finally {
       setBusy(false)
     }
@@ -297,10 +297,10 @@ function MembersForm({
   return (
     <>
       <DialogHeader className="p-6 pb-4">
-        <DialogTitle>{group ? `「${group.name}」に入る人` : 'まとまりを作る'}</DialogTitle>
+        <DialogTitle>{group ? `「${group.name}」に入る人` : 'グループを作る'}</DialogTitle>
         <DialogDescription>
           {group
-            ? 'ここで外した人は、このまとまりで見られるようにしていた記録を、すぐに見られなくなります。'
+            ? 'ここで外した人は、このグループで見られるようにしていた記録を、すぐに見られなくなります。'
             : '名前と、入る人を選んでください。入る人はあとから変えられます。'}
         </DialogDescription>
       </DialogHeader>

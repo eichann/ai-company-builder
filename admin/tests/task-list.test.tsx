@@ -50,13 +50,13 @@ describe('the menu (管理画面の見直し 2-3)', () => {
   const shown = (c: NavContext) => [...NAV_ITEMS, ADVANCED_ITEM].filter((i) => !i.visible || i.visible(c)).map((i) => i.label)
 
   it('owners and admins: the six places and 「詳しい設定」; a department manager ホーム・部署・フォルダ; a member ホーム・部署', () => {
-    expect(shown({ isAdmin: true, isManager: false, canViewAgentEvents: true, hasCompanyFolder: true })).toEqual(['ホーム', 'メンバー', '見える人のまとまり', '部署', 'フォルダ', 'Skill', '業務', 'つなぎ先', '定期の仕事', '詳しい設定'])
+    expect(shown({ isAdmin: true, isManager: false, canViewAgentEvents: true, hasCompanyFolder: true })).toEqual(['ホーム', 'メンバー', 'グループ管理', '部署', 'フォルダ', 'Skill', '業務', 'つなぎ先', '定期の仕事', '詳しい設定'])
     expect(shown({ isAdmin: false, isManager: true, canViewAgentEvents: true, hasCompanyFolder: true })).toEqual(['ホーム', '部署', 'フォルダ'])
     expect(shown({ isAdmin: false, isManager: false, canViewAgentEvents: false, hasCompanyFolder: true })).toEqual(['ホーム', '部署'])
   })
 
   it('a company without the shared folder has no 「フォルダ」 (nothing there to manage) and has 「Skill」', () => {
-    expect(shown({ isAdmin: true, isManager: true, canViewAgentEvents: true, hasCompanyFolder: false })).toEqual(['ホーム', 'メンバー', '見える人のまとまり', '部署', 'Skill', '業務', 'つなぎ先', '定期の仕事', '詳しい設定'])
+    expect(shown({ isAdmin: true, isManager: true, canViewAgentEvents: true, hasCompanyFolder: false })).toEqual(['ホーム', 'メンバー', 'グループ管理', '部署', 'Skill', '業務', 'つなぎ先', '定期の仕事', '詳しい設定'])
   })
 })
 
@@ -72,7 +72,7 @@ describe('仕事の進め方・会社の暦', () => {
     expect(calls.some((c) => c.url.endsWith('/task-settings'))).toBe(false)
   })
 
-  it('an owner’s save sends the whole document with the answers chosen', async () => {
+  it('an owner’s save sends the whole document with the answers chosen; 「どの部署で…」 is gone, its stored value sent back untouched', async () => {
     const calls = stubApi(ownerCapabilities, () => ({ members: [], canEdit: true }), {
       [`PUT ${base}/task-settings`]: (call) => ({ body: ok({ ...view, settings: call.body, updatedAt: '2026-11-01T00:00:00.000Z' }) }),
     })
@@ -81,15 +81,15 @@ describe('仕事の進め方・会社の暦', () => {
     const cutoff = screen.getByLabelText(/この時刻より後に届いたものは/)
     await userEvent.clear(cutoff)
     await userEvent.type(cutoff, '16:30')
-    await userEvent.click(screen.getByRole('radio', { name: /選んだ部署だけ/ }))
-    await userEvent.click(screen.getByRole('checkbox', { name: '営業部' }))
+    // Removed 2026-12-12: whether the list shows is 「使う機能」's (the server no longer reads the department choice).
+    expect(screen.queryByText('どの部署で、やることの一覧を使いますか？')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '使う機能を開く' })).toHaveAttribute('href', `${base.replace('/api', '')}/advanced/features`)
     // The holidays are 「会社の暦」's.
     expect(screen.queryByRole('button', { name: '休みに足す' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
       ...defaultTaskSettings(),
-      taskListDepartmentIds: ['d_sales'],
       reply: { rule: 'same-day', sameDayCutoff: '16:30' },
     })
   })
@@ -208,7 +208,7 @@ describe('仕事の進め方: the records switch', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByText('オフ（使っていません）')).toBeInTheDocument()
     // Every card of 仕事の進め方 works on records (チームの進め方 off: no 引き受け card); they say so and stay editable.
-    expect(await screen.findAllByText(NOTE)).toHaveLength(7)
+    expect(await screen.findAllByText(NOTE)).toHaveLength(6)
     expect(screen.getByRole('radio', { name: /その日のうち/ })).toBeEnabled()
 
     await userEvent.click(toggle)

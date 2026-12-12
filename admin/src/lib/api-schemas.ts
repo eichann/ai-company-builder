@@ -64,7 +64,8 @@ import type { SecurityAlertSettings, SecurityAlertView, SecurityAlertsView } fro
 import type { InsightCountsAnswer } from '../../../shared/types/insights'
 import type { ShelfListView, ShelfPublishResult, ShelfRequestContent, ShelfRequestDecided, ShelfRequestsView, ShelfVersionsView } from '../../../shared/types/skill-shelf'
 import type { SlackAdminView } from '../../../shared/types/slack'
-import type { DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+import type { DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+import type { RecordSwitchDefaults } from '../../../shared/types/record-switches'
 import type {
   Capabilities,
   ClientActivity,
@@ -249,6 +250,8 @@ export const adminHomeSchema: z.ZodMiniType<AdminHome> = z.looseObject({
     securityAlerts: z.optional(z.array(securityAlertSchema)),
     // Absent from a server before the holding place's review (private-folders.md "Holding: review").
     holding: z.optional(z.looseObject({ waiting: z.number(), expiringSoon: z.number() })),
+    // Absent from a server before 所属なし (design 4-3).
+    withoutDepartment: z.optional(z.array(z.looseObject({ userId: str, name: z.nullable(str), email: z.nullable(str) }))),
   }),
   counts: z.looseObject({ members: z.number(), departments: z.number() }),
 })
@@ -356,6 +359,7 @@ export const departmentStatsSchema = topLevel<{ files: number; folders: number; 
 export const managersSchema = topLevel<{ managers: DepartmentManager[] }>({ managers: list })
 export const skillEditorsSchema = topLevel<SkillEditors>({ everyone: bool, company: list, departments: list })
 export const departmentMembersSchema = topLevel<DepartmentMembersView>({ members: list, canEdit: bool })
+export const departmentMembershipsSchema = topLevel<DepartmentMembershipsView>({ members: list, withoutDepartment: list })
 
 // The AI action log, sandbox and emergency stop
 export const agentEventPageSchema = topLevel<AgentEventPage>({ events: list, nextCursor: nullableStr })
@@ -407,6 +411,10 @@ export const recordSettingsSchema = topLevel<RecordSettings>({ enabled: bool, up
 
 // 「使う機能」 (shared/types/features.ts)
 export const featuresSchema = topLevel<FeaturesView>({ features: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr })
+// 「使う記録」's company 最初の値 (shared/types/record-switches.ts); `following` only for owners / admins.
+export const recordSwitchDefaultsSchema = topLevel<RecordSwitchDefaults>({
+  defaults: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr, following: z.optional(obj),
+})
 
 // Tasks, inbox and absences
 export const taskSettingsSchema = topLevel<TaskSettingsView>({

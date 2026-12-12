@@ -20,6 +20,7 @@ import {
 import Link from 'next/link'
 
 import { ConfirmByTypingDialog } from '@/components/app/confirm-by-typing'
+import { BelongingChips, BelongingDialog, useMemberships } from '@/components/departments/belonging'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -76,6 +77,8 @@ interface Row {
   member: Member
   name: string
   managed: Department[]
+  /** 所属: the departments the member belongs to; null while unknown (loading, or an older server). */
+  belongs: Department[] | null
   activity: ClientActivity | undefined
   buildStatus: BuildStatus
   lastSync: string | null
@@ -108,6 +111,9 @@ export default function MembersPage() {
   const members = useQuery(`members:${companyId}`, () => companiesApi.getMembers(companyId))
   const departments = useQuery(`departments:${companyId}`, () => departmentsApi.list(companyId))
   const managers = useDepartmentManagers(companyId, departments.data)
+  // 所属 (design 4-3): one answer for everyone's departments.
+  const memberships = useMemberships(companyId)
+  const [belongingFor, setBelongingFor] = useState<Row | null>(null)
   // Build and sync activity are only visible to owners and admins.
   const activity = useQuery(isAdmin ? `client-activity:${companyId}` : null, () => clientActivityApi.list(companyId))
   const overview = useQuery(isAdmin ? `overview:${companyId}` : null, () => overviewApi.get(companyId))
@@ -125,6 +131,8 @@ export default function MembersPage() {
     if (!members.data) return []
     const managedBy = departmentsByManager(departments.data, managers.data)
     const activityBy = new Map((activity.data ?? []).map((a) => [a.userId, a]))
+    const departmentBy = new Map((departments.data ?? []).map((d) => [d.id, d]))
+    const belongsBy = new Map((memberships.data?.members ?? []).map((m) => [m.userId, m.departmentIds]))
     let newest: ClientBuild | null = null
     for (const a of activity.data ?? []) {
       if (a.build && (!newest || compareBuilds(a.build, newest) > 0)) newest = a.build
@@ -135,12 +143,16 @@ export default function MembersPage() {
         member: m,
         name: m.name || m.email || '名前未設定',
         managed: managedBy[m.userId] ?? [],
+        belongs:
+          memberships.data && departments.data
+            ? (belongsBy.get(m.userId) ?? []).flatMap((id) => departmentBy.get(id) ?? []).sort((x, y) => x.sortOrder - y.sortOrder)
+            : null,
         activity: a,
         buildStatus: buildStatusOf(m.userId, a, overview.data, newest),
         lastSync: latest(a?.lastFetchAt, a?.lastPushAt),
       }
     })
-  }, [members.data, departments.data, managers.data, activity.data, overview.data])
+  }, [members.data, departments.data, managers.data, memberships.data, activity.data, overview.data])
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -181,17 +193,17 @@ export default function MembersPage() {
         title="メンバー"
         description={
           isAdmin
-            ? 'メンバーの役割・担当部署・アプリの状態を確認できます。'
-            : 'この会社のメンバーと担当部署です。'
+            ? 'メンバーの役割・所属する部署・アプリの状態を確認できます。'
+            : 'この会社のメンバーと所属する部署です。'
         }
         actions={
           isAdmin && (
             <>
-              {/* 見える人のまとまり (owners and admins): who reads a place can be a set of members. */}
+              {/* グループ管理 (owners and admins): who reads a place can be a set of members. */}
               <Button asChild variant="outline">
                 <Link href={`/companies/${encodeURIComponent(companyId)}/groups`}>
                   <UsersFour />
-                  見える人のまとまり
+                  グループ管理
                 </Link>
               </Button>
               <Button onClick={() => setInviteOpen(true)}>
@@ -243,6 +255,7 @@ export default function MembersPage() {
                 <TableRow className="hover:bg-transparent">
                   <SortableHead label="メンバー" k="name" sort={sort} onSort={toggleSort} className="pl-4" />
                   <SortableHead label="役割" k="role" sort={sort} onSort={toggleSort} />
+                  <TableHead>所属</TableHead>
                   <TableHead>部署の管理役</TableHead>
                   {isAdmin && <SortableHead label="アプリ" k="app" sort={sort} onSort={toggleSort} />}
                   {isAdmin && hasCompanyFolder && <SortableHead label="最終同期" k="lastSync" sort={sort} onSort={toggleSort} />}
@@ -272,6 +285,22 @@ export default function MembersPage() {
                       <Badge variant={r.member.role === 'member' ? 'outline' : r.member.role === 'owner' ? 'neutral' : 'selected'}>
                         {roleLabel(r.member.role)}
                       </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {r.belongs === null ? (
+                        <span className="text-muted-foreground">{memberships.loading || departments.loading ? '…' : '—'}</span>
+                      ) : isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => setBelongingFor(r)}
+                          aria-label={`${r.name}さんの所属を変える`}
+                          className="-m-1 rounded-small p-1 text-left outline-none hover:bg-accent focus-visible:ring-focus focus-visible:ring-focus-ring"
+                        >
+                          <BelongingChips departments={r.belongs} />
+                        </button>
+                      ) : (
+                        <BelongingChips departments={r.belongs} />
+                      )}
                     </TableCell>
                     <TableCell>
                       {managers.loading ? (
@@ -396,6 +425,14 @@ export default function MembersPage() {
         />
       )}
 
+      <BelongingDialog
+        companyId={companyId}
+        person={belongingFor ? { userId: belongingFor.member.userId, name: belongingFor.member.name, email: belongingFor.member.email } : null}
+        departments={[...(departments.data ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)}
+        current={(belongingFor?.belongs ?? []).map((d) => d.id)}
+        onOpenChange={(o) => !o && setBelongingFor(null)}
+        onSaved={memberships.reload}
+      />
       <ConfirmByTypingDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}

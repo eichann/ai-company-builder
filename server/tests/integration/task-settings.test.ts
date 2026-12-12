@@ -81,7 +81,11 @@ beforeAll(() => {
   db.prepare('INSERT INTO department_members (company_id, department_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(OTHER, OTHER_DEPT, 'ts-stranger', ts())
 })
 
-const sameDay = { ...defaultTaskSettings(), reply: { rule: 'same-day', sameDayCutoff: '16:30' }, taskListDepartmentIds: [SALES] }
+const sameDay = { ...defaultTaskSettings(), reply: { rule: 'same-day', sameDayCutoff: '16:30' } }
+const storedDepartments = (co: string) => {
+  const row = db.prepare('SELECT settings FROM task_settings WHERE company_id = ?').get(co) as { settings: string } | undefined
+  return row ? JSON.parse(row.settings).taskListDepartmentIds : undefined
+}
 
 describe('task settings', () => {
   it('every member reads them (the defaults until changed); strangers learn nothing', async () => {
@@ -115,12 +119,17 @@ describe('task settings', () => {
     expect((await call('ts-owner', 'GET', `${BASE}/task-settings`)).json.data.settings).toEqual(sameDay)
   })
 
-  it('another company’s department cannot be named for the task list (as if it did not exist)', async () => {
-    const theirs = await call('ts-owner', 'PUT', `${BASE}/task-settings`, { ...sameDay, taskListDepartmentIds: [OTHER_DEPT] })
-    const none = await call('ts-owner', 'PUT', `${BASE}/task-settings`, { ...sameDay, taskListDepartmentIds: ['ts-no-such'] })
-    expect(theirs.status).toBe(400)
-    expect(theirs.json).toEqual(none.json)
-    expect((await call('ts-owner', 'GET', `${BASE}/task-settings`)).json.data.settings.taskListDepartmentIds).toEqual([SALES])
+  it('やることの一覧を使う部署 is no longer read (2026-12-12): answered as every department; what was stored stays, an older console\'s choice is not stored', async () => {
+    // A company that chose 営業部 before the question was removed.
+    db.prepare('UPDATE task_settings SET settings = ? WHERE company_id = ?').run(JSON.stringify({ ...sameDay, taskListDepartmentIds: [SALES] }), CO)
+    expect((await call('ts-member', 'GET', `${BASE}/task-settings`)).json.data.settings.taskListDepartmentIds).toBeNull()
+    // Today's console sends what it was given (null); an older one its own choice, even a department that is not this company's.
+    for (const ids of [null, [HR], [OTHER_DEPT], ['ts-no-such']]) {
+      const r = await call('ts-owner', 'PUT', `${BASE}/task-settings`, { ...sameDay, taskListDepartmentIds: ids })
+      expect(r.status, JSON.stringify(ids)).toBe(200)
+      expect(r.json.data.settings.taskListDepartmentIds).toBeNull()
+      expect(storedDepartments(CO)).toEqual([SALES])
+    }
     expect(db.prepare('SELECT COUNT(*) AS n FROM task_settings WHERE company_id = ?').get(OTHER)).toEqual({ n: 0 })
   })
 })
