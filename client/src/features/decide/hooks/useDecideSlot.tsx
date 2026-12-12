@@ -109,15 +109,17 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
   } : undefined
   if (!on) return { on: false, menu }
   const count = state.status === 'ready' ? state.answer.total : 0
+  // やること off and left out of the screen (決めること takes 頼まれごと): no row names it.
+  const tasksHidden = tasksOff && decideTakesHanded(state)
   return {
-    on, menu, count, takesHanded: tasksOff && decideTakesHanded(state),
+    on, menu, count, takesHanded: tasksHidden,
     taskList: { marks },
     shownHere,
     placeFor: today => ({
       mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
       render: () => (
         <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render} top={today.top?.()}
-          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} below={belowList?.()}
+          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} below={belowList?.()} tasksHidden={tasksHidden}
           aiDone={<AiDoneList state={aiDone.state}
             onOpen={item => { void runCommand('card.open', { kind: 'contact', id: item.recordId }).catch(() => {}) }}
             onPutBack={async item => {

@@ -45,9 +45,11 @@ interface Props {
   below?: ReactNode
   /** 「AI が済ませたもの」 at the bottom of 決めること (absent: not shown). */
   aiDone?: ReactNode
+  /** The member turned やること off and it is left out of the screen: no row names it (⑦'s 「やること」 tag goes). */
+  tasksHidden?: boolean
 }
 
-function Row({ item, current, onOpen }: { item: DecideItemView; current: boolean; onOpen: () => void }) {
+function Row({ item, current, onOpen, tasksHidden }: { item: DecideItemView; current: boolean; onOpen: () => void; tasksHidden?: boolean }) {
   const stopped = item.kind === 'came_back' && item.back === 'stopped'
   // A 頼まれごと says its 期限 on its row (design §4: a member with やること off sees it nowhere else).
   const due = item.detail === 'handed' ? dueWords(item.due) : null
@@ -60,7 +62,7 @@ function Row({ item, current, onOpen }: { item: DecideItemView; current: boolean
         </span>
         <span className="min-w-0 shrink truncate text-body text-text">{item.title}</span>
         <span className={`min-w-0 flex-1 truncate text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
-        {item.kind === 'came_back' && <span className="shrink-0 rounded-small bg-surface-sunken px-1 text-caption text-text-muted">やること</span>}
+        {item.kind === 'came_back' && !tasksHidden && <span data-decide-tasks-tag className="shrink-0 rounded-small bg-surface-sunken px-1 text-caption text-text-muted">やること</span>}
         {due && <span data-decide-due className="shrink-0 text-caption tabular-nums text-text-muted">{due}</span>}
         <span className="w-9 shrink-0 text-right text-caption tabular-nums text-text-subtle">{shortWhen(item.at)}</span>
       </button>
@@ -69,7 +71,7 @@ function Row({ item, current, onOpen }: { item: DecideItemView; current: boolean
 }
 
 /** What the 決めること tab shows for each state (the list, or one plain line). */
-function DecideBody({ state, listKey, currentKey, onOpen }: Pick<Props, 'state' | 'listKey' | 'currentKey' | 'onOpen'>) {
+function DecideBody({ state, listKey, currentKey, onOpen, tasksHidden }: Pick<Props, 'state' | 'listKey' | 'currentKey' | 'onOpen' | 'tasksHidden'>) {
   if (state.status === 'none') return <p className="px-3 py-4 text-small text-text-muted">読み込んでいます…</p>
   if (state.status === 'unreachable') return <p className="px-3 py-4 text-small text-text-muted">まだ読めていません。サーバーとつながると表示します。</p>
   if (state.status === 'denied') return <p role="status" className="px-3 py-4 text-small text-text-muted">この会社の決めることを読めませんでした。</p>
@@ -93,14 +95,14 @@ function DecideBody({ state, listKey, currentKey, onOpen }: Pick<Props, 'state' 
     <>
       {checked}
       <ul ref={workListRef(listKey, items.map(i => i.key))} data-work-list={listKey} {...commandArea('list', listKey)}>
-        {items.map(i => <Row key={i.key} item={i} current={currentKey === i.key} onOpen={() => onOpen(i)} />)}
+        {items.map(i => <Row key={i.key} item={i} current={currentKey === i.key} onOpen={() => onOpen(i)} tasksHidden={tasksHidden} />)}
       </ul>
       {coverage.includes('items_cap') && <p className="px-3 py-2 text-small text-text-muted">多いため {items.length} 件まで出しています（全部で {total} 件）。</p>}
     </>
   )
 }
 
-export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen, below, aiDone }: Props) {
+export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen, below, aiDone, tasksHidden }: Props) {
   const count = state.status === 'ready' ? state.answer.total : 0
   if (state.status !== 'none') startupMarkAfterPaint('inbox.painted', count)
   return (
@@ -120,7 +122,7 @@ export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, to
       {/* design-lint-allow arbitrary-value -- a share of the column, no size token fits it */}
       {top && <div data-decide-top className="max-h-[45%] flex-shrink-0 overflow-auto border-b border-[color:var(--color-border)]">{top}</div>}
       {tab === 'decide'
-        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} />{below}{aiDone}</div>
+        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} tasksHidden={tasksHidden} />{below}{aiDone}</div>
         : <div role="tabpanel" aria-label="お知らせ" className="flex min-h-0 flex-1 flex-col">{notices()}</div>}
     </section>
   )

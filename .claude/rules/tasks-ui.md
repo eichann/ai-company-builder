@@ -1179,7 +1179,7 @@ held once per window and company (`features/settings/recordSwitchesStore.ts`, `u
   inbox's meeting rows (`useMinutesSlots` `shown`, `calendarShown`).
 - **やること off brings the new 受け箱** (`useDecideSlot` `tasksOff`): used whatever this PC's switch says (its menu item
   goes), and 決めること asks `?include=handed` (`watchDecide(companyId, true)`, a read of its own in main). A
-  頼まれごと row says 「頼まれています」 and its 期限 (`dueWords`).
+  頼まれごと row says 「頼まれています」 and its 期限 (`dueWords`). Once やること is left out, no row names it: ⑦'s 「やること」 tag goes (`DecideInbox` `tasksHidden`).
 - Tests: `tests/ui/record-switches.spec.ts` (the settings), `tests/ui/rail-and-switches.spec.ts` (nothing chosen, an older
   server and no API: as before; やること off; no 頼まれごと answer; 会議 hidden), `tests/record-switches-screen.test.ts`,
   `tests/record-switches-ipc.test.ts`, `decide-watch.test.ts` (the handed question).

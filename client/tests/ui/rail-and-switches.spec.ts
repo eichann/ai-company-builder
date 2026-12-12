@@ -43,6 +43,17 @@ test('やること off: the new 受け箱 even when this PC chose 使わない, 
   await expect(row.locator('[data-decide-due]')).toHaveText('12/15 17:00まで')
   expect((await calls(page)).filter(c => c.name === 'watchDecide' && c.args[0])).toContainEqual({ name: 'watchDecide', args: ['demo', true] })
   for (const id of ['contact', 'meetings', 'files']) await expect(place(page, id)).toBeVisible()
+  // ⑦ (back to the member) never names the やること they turned off.
+  const cameBack = page.locator('[data-decide-row^="record:task-"]').filter({ hasText: '案ができました' })
+  await expect(cameBack).toBeVisible()
+  await expect(cameBack.locator('[data-decide-tasks-tag]')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('やること on with the new 受け箱: ⑦ keeps its 「やること」 tag', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { ...BASE, decide: '1', records: 'default' })
+  await place(page, 'inbox').click()
+  await expect(page.locator('[data-decide-row^="record:task-"]').filter({ hasText: '案ができました' }).locator('[data-decide-tasks-tag]')).toHaveText('やること')
   expectNoPageErrors(state)
 })
 
