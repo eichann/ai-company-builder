@@ -1,7 +1,7 @@
 // The new 受け箱's one switch (notifications.md "The new 受け箱"): per company, on this PC only — nothing goes to the server
 // or the company folder. On is the default (owner 2026-12-04: 「最初から使う」); a member who chose 使わない keeps it ('off'
 // is saved, so it outlives the default), and off is today's screens exactly.
-// Kept in localStorage like the frame choice (src/app/frameChoice.ts); nothing saved, another word or unreadable = on.
+// Kept in localStorage; nothing saved, another word or unreadable = on.
 
 export const NEW_INBOX_KEY_PREFIX = 'newInbox:'
 /** The member's explicit 使わない; anything else (nothing chosen yet, 'on', an older value) is on. */

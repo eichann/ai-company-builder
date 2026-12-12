@@ -1,7 +1,6 @@
-// 「会議の記録」 (UX stage 5 S3, minutes.md "The meeting records destination"): in the destination frame the strip
+// 「会議の記録」 (UX stage 5 S3, minutes.md "The meeting records destination"): the strip
 // shows it after やること / 確かめること; its list holds the member's recent meetings newest first, a row opens the
-// meeting in a tab in the middle, ［表で見る］ opens 「記録の一覧」 of meetings. Not there while 会議と議事録 is off,
-// and the classic frame's tabs stay as they were. Main screen: tests/skill-layout-ui.html?frame=…&meetings=1.
+// meeting in a tab in the middle, ［表で見る］ opens 「記録の一覧」 of meetings. Not there while 会議と議事録 is off. Main screen: tests/skill-layout-ui.html?meetings=1.
 import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
@@ -9,7 +8,7 @@ const strip = (page: Page) => page.locator('[data-destination-strip]')
 const destination = (page: Page) => strip(page).getByRole('button', { name: /^会議の記録/ })
 
 test('the destination lists the recent meetings newest first; a row opens its tab, ［表で見る］ the meetings table', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', meetings: '1' })
+  const state = await openPreview(page, 'skill-layout', { meetings: '1' })
   await expect(destination(page)).toBeVisible()
   // Placed by the frame: after やること / 確かめること (here neither shows), before 探す.
   const names = await strip(page).getByRole('button').allInnerTexts()
@@ -36,7 +35,7 @@ test('the destination lists the recent meetings newest first; a row opens its ta
 })
 
 test('no recent meetings: the list says so in plain words, ［表で見る］ still there', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', meetings: 'none' })
+  const state = await openPreview(page, 'skill-layout', { meetings: 'none' })
   await destination(page).click()
   const list = page.getByRole('region', { name: '会議の記録' })
   await expect(list).toContainText('この3日間に、あなたが出た会議の記録はまだありません。')
@@ -45,14 +44,14 @@ test('no recent meetings: the list says so in plain words, ［表で見る］ st
 })
 
 test('a server without meetings for this app (an older one, records off): no 「会議の記録」', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations' })
+  const state = await openPreview(page, 'skill-layout', {})
   await expect(strip(page).getByRole('button', { name: /^ファイル/ })).toBeVisible()
   await expect(destination(page)).toHaveCount(0)
   expectNoPageErrors(state)
 })
 
 test('records turned off after the meetings were read: 「会議の記録」 goes, though the arrivals keep their last answer', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', meetings: '1', records: 'off' })
+  const state = await openPreview(page, 'skill-layout', { meetings: '1', records: 'off' })
   await destination(page).click()
   await expect(page.getByRole('region', { name: '会議の記録' }).locator('[data-meeting-record]')).toHaveCount(3)
   await page.evaluate(() => (window as unknown as { __acbLayout: { turnRecordsOff(): void } }).__acbLayout.turnRecordsOff())
@@ -62,15 +61,8 @@ test('records turned off after the meetings were read: 「会議の記録」 goe
 })
 
 test('会議と議事録 turned off in 「使う機能」: no 「会議の記録」', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', meetings: '1', features: 'meetingsoff' })
+  const state = await openPreview(page, 'skill-layout', { meetings: '1', features: 'meetingsoff' })
   await expect(strip(page).getByRole('button', { name: /^ファイル/ })).toBeVisible()
   await expect(destination(page)).toHaveCount(0)
-  expectNoPageErrors(state)
-})
-
-test('the classic frame keeps its tabs: no 「会議の記録」 there', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'classic', meetings: '1' })
-  await expect(page.getByRole('button', { name: /^ファイル$/ }).first()).toBeVisible()
-  await expect(page.getByRole('button', { name: /^会議の記録/ })).toHaveCount(0)
   expectNoPageErrors(state)
 })

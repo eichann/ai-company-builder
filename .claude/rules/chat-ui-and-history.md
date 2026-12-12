@@ -60,7 +60,7 @@ dropped files and images in `ComposerAttachments.tsx`, and the text input
 one place an added agent brings its own controls; everything else asks the registry (`agentCan`).
 
 - **A quiet screen** (owner FB 2026-11-27, like the Claude and ChatGPT apps): the list of
-  consultations starts closed in the classic frame (`ChatPanel` `listOpenAtStart`, only preview pages pass it; opened
+  consultations starts closed where no frame gives `consultationList` (`ChatPanel` `listOpenAtStart`, only preview pages pass it; opened
   with the header's toggle, it sits beside the conversation, or over it in a pane under 680 px); in the destination
   frame the frame gives `consultationList` (placement `beside` | `over` and the open state it keeps,
   renderer-structure.md "The consultation list in the destination frame"): entering `beside` opens the list, entering

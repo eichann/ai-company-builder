@@ -9,8 +9,6 @@
 //   keep      1 = keep what the previous load saved (an app restart); otherwise storage starts empty
 //   seed      JSON {key: value} written to localStorage before the screen mounts
 //             (what an earlier version of the app saved)
-//   frame     destinations = the new frame (UX stage 5: the destination strip, no bottom panel) | classic;
-//             absent = classic on an empty start (tests/ui/frame-parity.spec.ts runs its checks in both)
 //   tasks     1 = records on with a task list: the やること tab shows (tests/ui/tasks-layout.spec.ts)
 //             slow = the same list, answered only after window.__acbLayout.answerTasks() (the tab while it loads)
 //   check     1 = (with tasks=1) each row offers its ☑ 完了にする, and the opened task's card its ［完了にする］;
@@ -29,16 +27,14 @@
 //             window.__acbLayout.turnRecordsOff() turns records off after the first answers (the arrivals keep theirs)
 //   companies 1 | 2 = the member's companies from the server (株式会社デモ, then 別会社); absent = the list cannot be read
 //   sync      manual = 「サーバーと同期」 runs until window.__acbLayout.finishSync()
-//   bottom    1 = a sample in the bottom panel instead of the inbox; absent = the inbox when main has one (see inbox)
-//   inbox     1 = records on with one approval waiting and one notice: the real inbox (I1) in the bottom panel
-//             (the destination frame: its 受け箱・連絡 places); work = two approvals and the real approval card, whose
+//   inbox     1 = records on with one approval waiting and one notice: the real inbox (I1): its 受け箱・連絡 places; work = two approvals and the real approval card, whose
 //             「承認する」 lands (working through the inbox); with slow=1 it answers a second later
 //   insights  (with inbox=1) 気づき at the top of 受け箱, the member's switch on: 1 = four insights (three at the head, one
 //             folded; one about 見積の下書きを確かめる of tasks=1, one with a mail draft), many = five at the head, offline = 1 off
 //             line since 14:05 (only opening offered), one = that one on line, title = as 1 with the nudge's record readable
 //             (getRecordCard, recorded), off = the switch off, empty = on with nothing to show, empty-offline = that
 //             off line since 14:05, unchecked = on but never checked yet; the presses are recorded (markInsight)
-//   decide    (with inbox=1, frame=destinations) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
+//   decide    (with inbox=1) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
 //             1 = 決めること with an approval (④), a request to accept (③) and A社 提案書を仕上げる of tasks=1 come back with a
 //             draft (⑦); empty = nothing to decide; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
 //             with 「AI が済ませたもの」 4 (set aside, no reply, bulk, an unknown put-back; presses recorded as actOnTask / markNeedsReply); aidone=old = a
@@ -103,27 +99,16 @@ import { insightWords } from '../../shared/core/insight-words'
 import { aiDoneStateOf, DECIDE_NONE, nextDecideState } from '../shared/decide-inbox'
 
 const params = new URLSearchParams(location.search)
-// A sample for the bottom panel's frame (B2) in place of the inbox (I1), which needs records on (?inbox=1).
-const BOTTOM_PANEL = params.get('bottom') === '1'
-  ? { title: '受け箱', body: <p className="p-3 text-small text-text-muted">見本の中身です。</p> }
-  : undefined
 const featuresParam = (params.get('features') ?? '').split(',')
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
 const downloadOffline = params.get('download') === 'offline'
 try {
   if (params.get('keep') !== '1') localStorage.clear()
   for (const [key, value] of Object.entries(JSON.parse(params.get('seed') ?? '{}') as Record<string, string>)) localStorage.setItem(key, value)
-  // ?frame=destinations|classic: the frame this PC chose (frameChoice.ts). A page that starts empty shows the
-  // classic one, which the older specs were written for (the manual's scenes pass ?frame=destinations); ?keep=1 keeps what was switched.
-  const frame = params.get('frame')
-  if (frame) localStorage.setItem('appFrame', frame)
   // ?decide=…: the new 受け箱 (on by default in the app, newInboxSwitch.ts); without it a page that starts empty keeps
   // today's 受け箱, which the older specs were written for (as 使わない chosen).
   if (params.get('decide')) localStorage.setItem('newInbox:demo', 'on')
-  else if (params.get('keep') !== '1') {
-    localStorage.setItem('newInbox:demo', 'off')
-    if (localStorage.getItem('appFrame') === null) localStorage.setItem('appFrame', 'classic')
-  }
+  else if (params.get('keep') !== '1') localStorage.setItem('newInbox:demo', 'off')
 } catch { /* preview only */ }
 // The one-time AI action log notice only with ?notice=1 (it would cover the chat in the other specs).
 if (params.get('notice') !== '1') markAgentLogNoticeSeen('u_me')
@@ -1418,6 +1403,6 @@ const PREVIEW_NEWS_SINCE = '2026-01-01T00:00:00.000Z'
 function Screen() {
   const company = useAppStore(s => s.currentCompany)
   // The manual's fixed clock (2026-11-20) is before the inbox's first day: its notices count as 新着 here.
-  return company ? <AppShell key={company.id} bottomPanel={BOTTOM_PANEL} inboxNewsSince={PREVIEW_NEWS_SINCE} /> : null
+  return company ? <AppShell key={company.id} inboxNewsSince={PREVIEW_NEWS_SINCE} /> : null
 }
 createRoot(document.getElementById('root')!).render(<div className="h-screen"><Screen /></div>)

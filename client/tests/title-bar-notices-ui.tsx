@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
-// Preview page for the title bar's ［受け箱］ (I2: where 「あなたの番 N」 and the bell were): the real hook, button,
-// bottom panel and list over a fake main process that keeps the read state like the server does (the read
-// answer comes back through `notifications:changed`). The button opens and closes the panel as in the app.
+// Preview page for the title bar's ［受け箱］ (I2: where 「あなたの番 N」 and the bell were): the real hook, button
+// and list over a fake main process that keeps the read state like the server does (the read
+// answer comes back through `notifications:changed`). The button chooses the inbox's place (「ほかの場所へ」 leaves it).
 // What was opened shows in `#opened` (the task list: `task list`), the ids marked read in `#read`.
 // `window.__acbTitleBar.arrive()`: a new unread notice comes (the dot); `.task(false|true)`: a task leaves the turn / returns. `?meetings=1`: a department without
 // the task list, whose meetings (a まとまり to choose, received minutes) the inbox carries; their buttons write
@@ -16,7 +16,6 @@ import '../src/i18n'
 import '../src/index.css'
 import { useNotices } from '../src/features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../src/features/inbox/hooks/useInboxSlot'
-import { BottomPanel } from '../src/features/workspace/components/BottomPanel'
 import type { MeetingNewsRow, NoticesState } from '../shared/notifications-app'
 import { NOTIFICATION_KINDS } from '../../shared/types/notifications'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
@@ -93,7 +92,9 @@ function Preview() {
   const [opened, setOpened] = useState('')
   const [read, setRead] = useState('')
   const [undone, setUndone] = useState('')
-  const [open, setOpen] = useState(false)
+  // The place chosen in the strip: 受け箱 once the title bar's button was pressed (the screen's frame is not drawn here).
+  const [place, setPlace] = useState('other')
+  const [cardOpen, setCardOpen] = useState(false)
   installElectronAPI({
     watchNotifications: async () => {},
     getNotificationsState: async () => state,
@@ -121,9 +122,11 @@ function Preview() {
   const notices = useNotices('co-preview')
   const meetings: MeetingNewsRow[] = withMeetings ? MEETINGS(setOpened) : []
   const inbox = useInboxSlot({
-    companyId: 'co-preview', notices, meetings, features, open, onToggle: () => setOpen(o => !o), newsSince: '2026-01-01T00:00:00.000Z',
+    companyId: 'co-preview', notices, meetings, features, newsSince: '2026-01-01T00:00:00.000Z',
     onOpenRecord: id => setOpened(`record ${id}`), onOpenTasks: () => setOpened('task list'), onOpenJobs: () => setOpened('jobs'),
     renderApprovalCard: id => <p>承認のカード {id}</p>, renderMailDraft: id => <p>メールのカード {id}</p>,
+    destinations: { selectedId: place, listShown: true, select: setPlace,
+      cardTab: { open: cardOpen, shown: cardOpen, show: () => setCardOpen(true), close: () => setCardOpen(false) } },
   })
   return (
     <main className="flex h-screen flex-col bg-bg text-text">
@@ -132,7 +135,13 @@ function Preview() {
       <pre id="opened">{opened}</pre>
       <pre id="read">{read}</pre>
       <pre id="undone">{undone}</pre>
-      <div className="mt-auto h-[460px]">{inbox && open && <BottomPanel content={inbox} onClose={() => setOpen(false)} />}</div>
+      <button type="button" data-harness-leave onClick={() => setPlace('other')} className="self-start p-2 text-small">ほかの場所へ</button>
+      <div className="mt-auto flex h-[460px] min-h-0">
+        {inbox && <>
+          <div className={`flex min-h-0 min-w-0 flex-col ${inbox.content ? 'w-2/5 flex-shrink-0 border-r border-[color:var(--color-border)]' : 'flex-1'}`}>{inbox.list}</div>
+          {inbox.content}
+        </>}
+      </div>
       {inbox?.dialog}
     </main>
   )

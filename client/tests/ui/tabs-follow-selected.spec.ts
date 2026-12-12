@@ -1,6 +1,6 @@
 // The middle's tabs keep the selected tab in view when they overflow a narrow pane (UX decision 21・22
 // item 11; files-and-editor.md "Arranging the tabs"): selecting, opening and the pane made narrower.
-// One tab bar draws both frames, so the same checks run in each: tests/skill-layout-ui.html?frame=….
+// Main screen: tests/skill-layout-ui.html.
 import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
@@ -30,49 +30,45 @@ const expectInView = async (page: Page, path: string) => {
 }
 const tabOrder = (page: Page) => strip(page).getByRole('tab').evaluateAll(tabs => tabs.map(t => t.querySelector('[title^="/"]')?.getAttribute('title')))
 
-for (const frame of ['classic', 'destinations'] as const) {
-  test.describe(`${frame} frame`, () => {
-    test('the selected tab scrolls into view on selecting, on opening and when the pane gets narrower', async ({ page }) => {
-      const state = await openPreview(page, 'skill-layout', { frame, seed: seed(FIRST) })
-      await expect(tabOf(page, FIRST)).toHaveCount(1)
-      // The tabs overflow, and the last one starts out of view.
-      expect(await strip(page).evaluate(s => s.scrollWidth > s.clientWidth + 100)).toBe(true)
-      expect(await outOfView(page, LAST)).toBeGreaterThan(0)
+test('the selected tab scrolls into view on selecting, on opening and when the pane gets narrower', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { seed: seed(FIRST) })
+  await expect(tabOf(page, FIRST)).toHaveCount(1)
+  // The tabs overflow, and the last one starts out of view.
+  expect(await strip(page).evaluate(s => s.scrollWidth > s.clientWidth + 100)).toBe(true)
+  expect(await outOfView(page, LAST)).toBeGreaterThan(0)
 
-      await place(page, /^ファイル$/).click()
-      await page.getByRole('button', { name: 'README.md' }).click()
-      await expectInView(page, LAST)
+  await place(page, /^ファイル$/).click()
+  await page.getByRole('button', { name: 'README.md' }).click()
+  await expectInView(page, LAST)
 
-      await page.getByRole('button', { name: '総務', exact: true }).click()
-      await page.getByRole('button', { name: '備品.md' }).click()
-      await expectInView(page, FIRST)
-      await expect.poll(() => outOfView(page, LAST)).toBeGreaterThan(0)
+  await page.getByRole('button', { name: '総務', exact: true }).click()
+  await page.getByRole('button', { name: '備品.md' }).click()
+  await expectInView(page, FIRST)
+  await expect.poll(() => outOfView(page, LAST)).toBeGreaterThan(0)
 
-      // The middle made narrower with the last tab selected: it stays in view.
-      await page.getByRole('button', { name: '全社', exact: true }).click()
-      await page.getByRole('button', { name: 'README.md' }).click()
-      await expectInView(page, LAST)
-      await strip(page).evaluate(s => { s.scrollLeft = 0 }) // as if the member had scrolled the strip back
-      await expect.poll(() => outOfView(page, LAST)).toBeGreaterThan(0)
-      await page.setViewportSize({ width: 1000, height: 800 })
-      await expectInView(page, LAST)
+  // The middle made narrower with the last tab selected: it stays in view.
+  await page.getByRole('button', { name: '全社', exact: true }).click()
+  await page.getByRole('button', { name: 'README.md' }).click()
+  await expectInView(page, LAST)
+  await strip(page).evaluate(s => { s.scrollLeft = 0 }) // as if the member had scrolled the strip back
+  await expect.poll(() => outOfView(page, LAST)).toBeGreaterThan(0)
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await expectInView(page, LAST)
 
-      // The order is unchanged by any of it.
-      expect(await tabOrder(page)).toEqual(OPEN)
-      expectNoPageErrors(state)
-    })
+  // The order is unchanged by any of it.
+  expect(await tabOrder(page)).toEqual(OPEN)
+  expectNoPageErrors(state)
+})
 
-    test('a newly opened tab lands at the end as the preview tab, and in view', async ({ page }) => {
-      const opened = OPEN.filter(p => p !== `${ROOT}/営業部/営業の進め方.md`)
-      const state = await openPreview(page, 'skill-layout', { frame, seed: JSON.stringify({ 'editor:demo': JSON.stringify({ openFiles: opened, activeFilePath: FIRST, leftTab: 'files' }) }) })
-      await expect(tabOf(page, FIRST)).toHaveCount(1)
-      await place(page, /^ファイル$/).click()
-      await page.getByRole('button', { name: '営業部', exact: true }).first().click()
-      await page.getByRole('button', { name: '営業の進め方.md' }).click()
-      await expectInView(page, `${ROOT}/営業部/営業の進め方.md`)
-      await expect(page.getByTitle(`${ROOT}/営業部/営業の進め方.md`, { exact: true })).toHaveClass(/italic/)
-      expect(await tabOrder(page)).toEqual([...opened, `${ROOT}/営業部/営業の進め方.md`])
-      expectNoPageErrors(state)
-    })
-  })
-}
+test('a newly opened tab lands at the end as the preview tab, and in view', async ({ page }) => {
+  const opened = OPEN.filter(p => p !== `${ROOT}/営業部/営業の進め方.md`)
+  const state = await openPreview(page, 'skill-layout', { seed: JSON.stringify({ 'editor:demo': JSON.stringify({ openFiles: opened, activeFilePath: FIRST, leftTab: 'files' }) }) })
+  await expect(tabOf(page, FIRST)).toHaveCount(1)
+  await place(page, /^ファイル$/).click()
+  await page.getByRole('button', { name: '営業部', exact: true }).first().click()
+  await page.getByRole('button', { name: '営業の進め方.md' }).click()
+  await expectInView(page, `${ROOT}/営業部/営業の進め方.md`)
+  await expect(page.getByTitle(`${ROOT}/営業部/営業の進め方.md`, { exact: true })).toHaveClass(/italic/)
+  expect(await tabOrder(page)).toEqual([...opened, `${ROOT}/営業部/営業の進め方.md`])
+  expectNoPageErrors(state)
+})

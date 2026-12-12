@@ -109,7 +109,7 @@ export function InboxRow({ item, buttons = [], current, onOpen, onSeen, onButton
   // A stop about nothing to open is dealt with elsewhere: its only button is ［済んだ］.
   const opens = !(item.stop && item.action.kind === 'none')
   // In a narrow column (the destination frame's list) the buttons go under the words instead of squeezing them: the
-  // words (with their mark and icon) keep `basis-56` before the buttons may stand beside them; in the wide bottom panel nothing moves.
+  // words (with their mark and icon) keep `basis-56` before the buttons may stand beside them.
   return (
     <li data-inbox-row={item.key} data-inbox-current={current ? '' : undefined}
       className={`relative flex flex-wrap items-start gap-2.5 border-b border-[color:var(--color-border)] px-3 py-2.5 ${current ? 'bg-selected-bg' : ''}`}>

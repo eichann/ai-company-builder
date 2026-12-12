@@ -2,15 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import {
-  CLASSIC_LAYOUT_STORAGE, DEFAULT_LAYOUT, dragPane, fitLayout, layoutAfterResize, paneRange, paneSize, resizedBy, sizeText,
+  DEFAULT_LAYOUT, dragPane, fitLayout, layoutAfterResize, paneRange, paneSize, resizedBy, sizeText,
   type LayoutStorage, type PaneView, type SplitId, type SplitNode, type WorkspaceLayout,
 } from '../layoutTree'
 
-// Per company in localStorage under the frame's key (classic: `layout:<company id>`); layoutTree.ts
+// Per company in localStorage under the frame's key (destinationLayout.ts); layoutTree.ts
 // holds the shape and every size rule.
 
 const innerWidth = () => (typeof window === 'undefined' ? 0 : window.innerWidth)
-const windowHeight = () => (typeof window === 'undefined' ? 0 : window.innerHeight)
 
 function readLayout(key: string | undefined, storage: LayoutStorage): WorkspaceLayout {
   const width = Math.max(0, innerWidth() - storage.reservedWidth)
@@ -23,14 +22,14 @@ function readLayout(key: string | undefined, storage: LayoutStorage): WorkspaceL
 }
 
 /** The pane a divider resizes in what is drawn, and how far it may go now. */
-function dividerTarget(drawn: WorkspaceLayout, view: PaneView, width: number, middleHeight: number, splitId: string, dividerIndex: number) {
+function dividerTarget(drawn: WorkspaceLayout, view: PaneView, width: number, splitId: string, dividerIndex: number) {
   const split = topSplit(drawn, splitId)
   const by = split && resizedBy(split, dividerIndex)
   if (!split || !by) return null
-  return { ...by, size: paneSize(split, by.paneId) ?? 0, range: paneRange(by.paneId, drawn, width, view, middleHeight) }
+  return { ...by, size: paneSize(split, by.paneId) ?? 0, range: paneRange(by.paneId, drawn, width, view) }
 }
 
-const isSplitId = (splitId: string): splitId is SplitId => splitId === 'screen' || splitId === 'files' || splitId === 'middle'
+const isSplitId = (splitId: string): splitId is SplitId => splitId === 'screen' || splitId === 'files'
 
 // Drags reach the top split of each tree; nested splits come with the multi-pane chat.
 function topSplit(layout: WorkspaceLayout, splitId: string): SplitNode | null {
@@ -47,7 +46,7 @@ export interface DividerState { value: number; min: number; max: number; text: s
  * its minimum (the screen hides it).
  */
 export function useSplitLayout(
-  companyId: string | undefined, view: PaneView, onCollapse: (paneId: string) => void, storage: LayoutStorage = CLASSIC_LAYOUT_STORAGE,
+  companyId: string | undefined, view: PaneView, onCollapse: (paneId: string) => void, storage: LayoutStorage,
   /** Whether what the frame may draw beside the consultation is drawn (the list is open). */
   asideShown = true,
 ) {
@@ -73,25 +72,11 @@ export function useSplitLayout(
   const width = Math.max(0, windowSeen - reserved)
   useEventListener(typeof window === 'undefined' ? null : window, 'resize', () => setWindowSeen(innerWidth()))
 
-  // The middle's height (tabs + bottom panel), measured: what the bottom panel may take depends on it.
-  // A hidden middle (a wide left tab) measures 0 and keeps the last height.
-  const [middleHeight, setMiddleHeight] = useState(0)
-  const observerRef = useRef<ResizeObserver | null>(null)
-  const middleRef = useCallback((element: HTMLElement | null) => {
-    observerRef.current?.disconnect()
-    observerRef.current = null
-    if (!element || typeof ResizeObserver === 'undefined') return
-    const measure = () => { const h = element.getBoundingClientRect().height; if (h > 0) setMiddleHeight(Math.round(h)) }
-    observerRef.current = new ResizeObserver(measure)
-    observerRef.current.observe(element)
-    measure()
-  }, [])
-
   // What the frame may draw beside the consultation (the destination frame's list) is decided on the sizes fitted
   // without it, again only when the window, the panes shown or the company change: never by the member's own drag or
   // keys, so a divider never jumps under the pointer. Drawn only while `asideShown`; then it counts in every size
   // rule (the drags stop before the middle's minimum).
-  const fitted = useMemo(() => fitLayout(state.layout, width, view, middleHeight), [state.layout, width, view, middleHeight])
+  const fitted = useMemo(() => fitLayout(state.layout, width, view), [state.layout, width, view])
   const asideNow = storage.chatAside?.(fitted, width, view) ?? 0
   // A place with a wider list column (`listMin`) changes the panes' sizes like showing a pane does: decided again too.
   const placeAt = `${key ?? ''}|${width}|${view.leftShown}|${view.chatShown}|${view.middleShown}|${view.listMin ?? 0}`
@@ -102,9 +87,9 @@ export function useSplitLayout(
   const { shown, drawnView } = useMemo(() => {
     if (chatAside <= 0) return { shown: fitted, drawnView: view }
     const withAside = { ...view, chatAside }
-    return { shown: fitLayout(state.layout, width, withAside, middleHeight), drawnView: withAside }
-  }, [fitted, chatAside, state.layout, width, view, middleHeight])
-  const latest = useLatestRef({ shown, view: drawnView, middleHeight })
+    return { shown: fitLayout(state.layout, width, withAside), drawnView: withAside }
+  }, [fitted, chatAside, state.layout, width, view])
+  const latest = useLatestRef({ shown, view: drawnView })
   const onCollapseRef = useLatestRef(onCollapse)
 
   // The other panes keep the size they are drawn at (layoutTree.ts `layoutAfterResize`).
@@ -118,7 +103,7 @@ export function useSplitLayout(
   }, [latest])
 
   const target = useCallback((splitId: string, dividerIndex: number) =>
-    dividerTarget(latest.current.shown, latest.current.view, windowWidth(), latest.current.middleHeight, splitId, dividerIndex), [latest, windowWidth])
+    dividerTarget(latest.current.shown, latest.current.view, windowWidth(), splitId, dividerIndex), [latest, windowWidth])
 
   // Each drag snapshots the drawn size at pointerdown and derives the size from the pointer's
   // total offset (panelResize.ts); dragging the consultation well under its minimum hides it.
@@ -156,14 +141,14 @@ export function useSplitLayout(
   }, [])
 
   const divider = useCallback((splitId: string, dividerIndex: number): DividerState | null => {
-    const t = dividerTarget(shown, drawnView, width, middleHeight, splitId, dividerIndex)
-    const text = splitId === 'middle' ? sizeText(t?.size ?? 0, windowHeight(), 'height') : sizeText(t?.size ?? 0, windowSeen)
+    const t = dividerTarget(shown, drawnView, width, splitId, dividerIndex)
+    const text = sizeText(t?.size ?? 0, windowSeen)
     return t && { value: t.size, min: t.range.min, max: t.range.max, text }
-  }, [shown, drawnView, width, windowSeen, middleHeight])
+  }, [shown, drawnView, width, windowSeen])
 
   /**
    * `asideFits`: the frame's part beside the consultation has room now (the list goes beside, else over); `chatAside`:
    * the width drawn beside it in its pane (0 = none), on top of its size in `shown`.
    */
-  return { shown, asideFits: asideFits > 0, chatAside, middleRef, startResize, resize, nudge, resetDivider, resetSizes, divider }
+  return { shown, asideFits: asideFits > 0, chatAside, startResize, resize, nudge, resetDivider, resetSizes, divider }
 }

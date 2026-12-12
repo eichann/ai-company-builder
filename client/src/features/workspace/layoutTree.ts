@@ -1,19 +1,16 @@
 // The screen's panes as a tree of row / column splits (owner decision D8):
 // the chat is one leaf, so a later version can split it into two or four
 // panes by changing the tree, not the skeleton. Sizes are saved per company;
-// every size rule lives here (2026-11-22 layout proposal, B1):
+// every size rule lives here (2026-11-22 layout proposal, B1); the destination frame's saved shape is destinationLayout.ts:
 //
 //   - the consultation keeps the width the member chose; widening the window grows the middle;
 //   - the left column is 200 px up to half the window (at most 720 px);
 //   - the middle is never narrower than MIDDLE_MIN while the window has room for every minimum;
 //     a smaller window takes the room from the consultation first, then the left column, never
 //     below their minimums (what is saved stays: a wider window shows it again);
-//   - the bottom panel (B2) sits under the middle only (under the whole left side while a wide left
-//     tab covers the middle: AppShell), 120 px up to where the middle's tabs keep TABS_MIN_HEIGHT;
-//     only its height is saved (it starts closed at every start: AppShell state).
 //
 // What is saved is stale input (another window, another version): checked and clamped when read
-// (`parseLayout`), and fitted to the window every time it is drawn (`fitLayout`).
+// (destinationLayout.ts), and fitted to the window every time it is drawn (`fitLayout`).
 import { clampWidth, collapsingDrag } from './panelResize'
 
 export type SplitDirection = 'row' | 'column'
@@ -35,11 +32,8 @@ export interface PaneLimits {
   collapseAfter?: number
 }
 
-/**
- * The splits of the screen: `screen` (the whole window), `files` (the left column and the middle)
- * and `middle` (the open files and records over the bottom panel).
- */
-export interface WorkspaceLayout { screen: SplitNode; files: SplitNode; middle: SplitNode }
+/** The splits of the screen: `screen` (the whole window) and `files` (the left column and the middle). */
+export interface WorkspaceLayout { screen: SplitNode; files: SplitNode }
 export type SplitId = keyof WorkspaceLayout
 
 /** Which panes are on screen: the member hid the left column or the consultation; a wide left tab covers the middle. */
@@ -54,17 +48,8 @@ export interface PaneView {
   listMin?: number
 }
 
-/**
- * 2: the consultation has the fixed width, the side the rest (1: the side was fixed). A tree added
- * later (`middle`, B2) is optional within a version: missing → its first look; an app that does not
- * know it reads the others unchanged. A new version is for a tree whose meaning changes.
- */
-export const LAYOUT_VERSION = 2
-
 /** The middle (open files and records) never gets narrower than this while the window has room. */
 export const MIDDLE_MIN = 360
-/** The middle's tabs (and a few lines of the document under them) keep this height above the bottom panel. */
-export const TABS_MIN_HEIGHT = 160
 const LEFT_MAX = 720
 const LEFT_MAX_SHARE = 0.5
 // What the window spends besides the panes: a divider (ResizeHandle, w-1) and a hidden pane's strip (w-6).
@@ -77,9 +62,6 @@ export const PANE_LIMITS: Readonly<Record<string, PaneLimits>> = {
   chat: { min: 280, collapseAfter: 60 },
   // min: the five standard left tabs fit stacked (icon over an 11 px name) without scrolling.
   fileTree: { min: 200, max: LEFT_MAX },
-  // min: the panel's heading and two rows.
-  bottom: { min: 120 },
-  tabs: { min: TABS_MIN_HEIGHT },
 }
 
 /** `hidden` with `paneId` shown or hidden (toggled when `shown` is not given); the same set when nothing changes. */
@@ -100,7 +82,6 @@ const pane = (id: string): PaneNode => ({ type: 'pane', id })
 export const DEFAULT_LAYOUT: WorkspaceLayout = {
   screen: { type: 'split', id: 'screen', direction: 'row', children: [pane('side'), pane('chat')], sizes: [null, 416] },
   files: { type: 'split', id: 'files', direction: 'row', children: [pane('fileTree'), pane('editor')], sizes: [260, null] },
-  middle: { type: 'split', id: 'middle', direction: 'column', children: [pane('tabs'), pane('bottom')], sizes: [null, 260] },
 }
 
 export function paneSize(split: SplitNode, paneId: string): number | null {
@@ -137,22 +118,14 @@ const sideNeed = (view: PaneView) => (view.middleShown ? MIDDLE_MIN : PANE_LIMIT
 /** The window's width taken by the left column (its divider or strip included) when the middle is beside it. */
 const leftRoom = (fileTree: number, view: PaneView) => (!view.middleShown ? 0 : view.leftShown ? fileTree + DIVIDER : STRIP)
 const chatRoom = (chat: number, view: PaneView) => (view.chatShown ? chat + (view.chatAside ?? 0) + DIVIDER : STRIP)
-/** The bottom panel's tallest in a middle this high (unknown height: no limit but its own). */
-const bottomMax = (middleHeight: number | undefined) =>
-  middleHeight !== undefined && Number.isFinite(middleHeight) && middleHeight > 0
-    ? Math.max(PANE_LIMITS.bottom.min!, middleHeight - TABS_MIN_HEIGHT - DIVIDER)
-    : Number.POSITIVE_INFINITY
 
 /**
  * The sizes drawn in a window this wide: the saved ones within the limits, the left column at most
  * half the window, and, when the panes do not fit, the consultation then the left column made
- * smaller (never below their minimums) so the middle keeps MIDDLE_MIN; the bottom panel no taller
- * than leaves the middle's tabs TABS_MIN_HEIGHT of a middle `middleHeight` high. Never written back.
+ * smaller (never below their minimums) so the middle keeps MIDDLE_MIN. Never written back.
  */
-export function fitLayout(layout: WorkspaceLayout, windowWidth: number, view: PaneView, middleHeight?: number): WorkspaceLayout {
-  const bottomSaved = paneSize(layout.middle, 'bottom') ?? PANE_LIMITS.bottom.min!
-  const middle = withPaneSize(layout.middle, 'bottom', clampWidth(bottomSaved, PANE_LIMITS.bottom.min!, bottomMax(middleHeight)))
-  if (!Number.isFinite(windowWidth) || windowWidth <= 0) return { ...layout, middle }
+export function fitLayout(layout: WorkspaceLayout, windowWidth: number, view: PaneView): WorkspaceLayout {
+  if (!Number.isFinite(windowWidth) || windowWidth <= 0) return layout
   const chatMin = PANE_LIMITS.chat.min!
   const treeMin = PANE_LIMITS.fileTree.min!
   let chat = Math.max(chatMin, paneSize(layout.screen, 'chat') ?? chatMin)
@@ -164,7 +137,7 @@ export function fitLayout(layout: WorkspaceLayout, windowWidth: number, view: Pa
     chat = smaller
   }
   if (over > 0 && view.leftShown && view.middleShown) tree = Math.max(treeMin, tree - over)
-  return { screen: withPaneSize(layout.screen, 'chat', chat), files: withPaneSize(layout.files, 'fileTree', tree), middle }
+  return { screen: withPaneSize(layout.screen, 'chat', chat), files: withPaneSize(layout.files, 'fileTree', tree) }
 }
 
 /** The width left over in this window once every pane of `shown` (from `fitLayout`) and the middle's minimum are counted. */
@@ -174,12 +147,10 @@ export function spareWidth(shown: WorkspaceLayout, windowWidth: number, view: Pa
 
 /**
  * How far a pane may be dragged in this window, given what the others show now (`shown`, from
- * `fitLayout`): dragging one divider never moves another pane, the middle keeps MIDDLE_MIN, and its
- * tabs keep TABS_MIN_HEIGHT over the bottom panel.
+ * `fitLayout`): dragging one divider never moves another pane and the middle keeps MIDDLE_MIN.
  */
-export function paneRange(paneId: string, shown: WorkspaceLayout, windowWidth: number, view: PaneView, middleHeight?: number): { min: number; max: number } {
+export function paneRange(paneId: string, shown: WorkspaceLayout, windowWidth: number, view: PaneView): { min: number; max: number } {
   const min = PANE_LIMITS[paneId]?.min ?? 0
-  if (paneId === 'bottom') return { min, max: bottomMax(middleHeight) }
   if (paneId === 'fileTree') {
     const room = windowWidth - chatRoom(paneSize(shown.screen, 'chat') ?? 0, view) - MIDDLE_MIN - DIVIDER
     const max = Math.max(min, Math.min(leftMax(windowWidth), room))
@@ -204,10 +175,10 @@ export function layoutAfterResize(saved: WorkspaceLayout, drawn: WorkspaceLayout
     const before = saved[id].sizes[i]
     return s != null && before != null ? Math.min(s, before) : s
   }) })
-  const next: WorkspaceLayout = { screen: kept('screen'), files: kept('files'), middle: kept('middle') }
+  const next: WorkspaceLayout = { screen: kept('screen'), files: kept('files') }
   next[splitId] = withPaneSize(next[splitId], paneId, size)
   const same = (a: SplitNode, b: SplitNode) => a.sizes.every((s, i) => s === b.sizes[i])
-  return same(next.screen, saved.screen) && same(next.files, saved.files) && same(next.middle, saved.middle) ? saved : next
+  return same(next.screen, saved.screen) && same(next.files, saved.files) ? saved : next
 }
 
 /**
@@ -220,72 +191,9 @@ export function dragPane(paneId: string, startSize: number, offset: number, rang
   return { size: width, collapse }
 }
 
-/** Saved sizes laid onto `fallback`: same shape or nothing, each size within its static limits. */
-function restoreSizes(fallback: SplitNode, saved: unknown): SplitNode {
-  if (!saved || typeof saved !== 'object') return fallback
-  const node = saved as Partial<SplitNode>
-  if (node.type !== 'split' || node.id !== fallback.id || node.direction !== fallback.direction) return fallback
-  if (!Array.isArray(node.children) || !Array.isArray(node.sizes)) return fallback
-  if (node.children.length !== fallback.children.length || node.sizes.length !== fallback.sizes.length) return fallback
-  const sameLeaves = fallback.children.every((child, i) => {
-    const other = node.children![i] as Partial<LayoutNode> | undefined
-    return other?.type === child.type && other?.id === child.id
-  })
-  if (!sameLeaves) return fallback
-  const sizes = fallback.sizes.map((size, i) => {
-    const value = node.sizes![i]
-    if (size == null || typeof value !== 'number' || !Number.isFinite(value)) return size
-    const limits = PANE_LIMITS[fallback.children[i].id] ?? {}
-    return clampWidth(value, limits.min ?? 0, limits.max ?? Number.POSITIVE_INFINITY)
-  })
-  return { ...fallback, sizes }
-}
-
-// Version 1's screen split: the side had the fixed width, the consultation the rest.
-const V1_SCREEN: SplitNode = { ...DEFAULT_LAYOUT.screen, sizes: [550, null] }
-
-/**
- * Version 1's screen read as version 2: the consultation keeps the width it had in this window
- * (window − side − divider), so the screen looks as it did; without a window, the default.
- */
-function screenFromV1(saved: unknown, windowWidth: number | undefined): SplitNode {
-  const v1 = restoreSizes(V1_SCREEN, saved)
-  const raw = (saved as { sizes?: unknown[] } | null)?.sizes?.[0]
-  const side = v1 === V1_SCREEN || typeof raw !== 'number' || !Number.isFinite(raw) ? null : v1.sizes[0]
-  if (side == null || windowWidth === undefined || !Number.isFinite(windowWidth) || windowWidth <= 0) return DEFAULT_LAYOUT.screen
-  return withPaneSize(DEFAULT_LAYOUT.screen, 'chat', Math.max(PANE_LIMITS.chat.min!, Math.round(windowWidth - side - DIVIDER)))
-}
-
-/**
- * What a company saved (version 2, or version 1 read for a window `windowWidth` wide), or the
- * first look when nothing usable was saved. Each split is used on its own when its shape matches.
- */
-export function parseLayout(raw: string | null, windowWidth?: number): WorkspaceLayout {
-  if (!raw) return DEFAULT_LAYOUT
-  try {
-    const parsed = JSON.parse(raw) as { version?: unknown; trees?: Record<string, unknown> } | null
-    if (!parsed || !parsed.trees || typeof parsed.trees !== 'object') return DEFAULT_LAYOUT
-    if (parsed.version === 1) {
-      return { screen: screenFromV1(parsed.trees.screen, windowWidth), files: restoreSizes(DEFAULT_LAYOUT.files, parsed.trees.files), middle: DEFAULT_LAYOUT.middle }
-    }
-    if (parsed.version !== LAYOUT_VERSION) return DEFAULT_LAYOUT
-    return {
-      screen: restoreSizes(DEFAULT_LAYOUT.screen, parsed.trees.screen),
-      files: restoreSizes(DEFAULT_LAYOUT.files, parsed.trees.files),
-      middle: restoreSizes(DEFAULT_LAYOUT.middle, parsed.trees.middle),
-    }
-  } catch {
-    return DEFAULT_LAYOUT
-  }
-}
-
-export function serializeLayout(layout: WorkspaceLayout): string {
-  return JSON.stringify({ version: LAYOUT_VERSION, trees: layout })
-}
-
 /**
  * Where a frame keeps its sizes (per company, in localStorage) and how wide its fixed parts beside
- * the split tree are: the classic frame's `layout:<id>`, the destination frame's own key.
+ * the split tree are: the destination frame's own key.
  */
 export interface LayoutStorage {
   key: (companyId: string) => string
@@ -300,12 +208,8 @@ export interface LayoutStorage {
   chatAside?: (fitted: WorkspaceLayout, width: number, view: PaneView) => number
 }
 
-export const CLASSIC_LAYOUT_STORAGE: LayoutStorage = {
-  key: companyId => `layout:${companyId}`, parse: parseLayout, serialize: serializeLayout, reservedWidth: 0,
-}
-
-/** The divider's size as the member reads it while dragging: 「340px（画面の 27%）」, a height 「260px（画面の高さの 33%）」. */
-export function sizeText(size: number, windowSize: number, dimension: 'width' | 'height' = 'width'): string {
+/** The divider's size as the member reads it while dragging: 「340px（画面の 27%）」. */
+export function sizeText(size: number, windowSize: number): string {
   const share = windowSize > 0 ? Math.round((size / windowSize) * 100) : 0
-  return `${Math.round(size)}px（画面の${dimension === 'height' ? '高さの' : ''} ${share}%）`
+  return `${Math.round(size)}px（画面の ${share}%）`
 }

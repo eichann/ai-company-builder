@@ -126,6 +126,8 @@ test('種類ごとにまとめる: chips by kind in a fixed order, a folded grou
 })
 
 test('まとまり: made from a tab, joined by menu and by a drop on its chip, renamed, tidied as one and reopened as one', async ({ page }) => {
+  // The destination frame's strip and list leave the middle narrow at 1280 px: the chip is a small target there.
+  await page.setViewportSize({ width: 1440, height: 900 })
   const state = await openPreview(page, 'skill-layout', { seed: seed([README, GUIDE, SUPPLIES, TASK]) })
   await fileTab(page, GUIDE).click({ button: 'right' })
   await page.getByRole('button', { name: '新しいまとまりに入れる…' }).click()

@@ -70,7 +70,7 @@ interface ChatPanelProps {
   listOpenAtStart?: boolean
   /**
    * The list as the frame places it (the destination frame): beside the conversation or over it, and whether it is
-   * open (the frame's state: what is beside takes room from the middle). Absent = the classic rule: the panel's own
+   * open (the frame's state: what is beside takes room from the middle). Absent = the panel's own
    * open state (`listOpenAtStart`), beside the conversation, over it in a pane under 680 px. The conversation always stays.
    */
   consultationList?: ConsultationListView
