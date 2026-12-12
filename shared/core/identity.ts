@@ -115,6 +115,77 @@ export function autoMatch(keys: IdentityKeys, candidates: readonly MatchCandidat
 export const IDENTITY_HOWS = ['new', 'email', 'domain', 'approved', 'split'] as const
 export type IdentityHow = typeof IDENTITY_HOWS[number]
 
+/** A member as the re-judging of domain-only merges reads it (stored rows, nothing more). */
+export interface RejudgeMember {
+  recordId: string
+  identityId: string
+  kind: IdentityKind | null
+  email: string | null
+  domain: string | null
+  held: boolean
+  how: IdentityHow
+  joinedAt: string
+}
+
+/** One identity that the planned rule (a domain alone → a candidate) would not have made as it is. */
+export interface DomainOnlyRejudge {
+  identityId: string
+  /** Today: every member of the identity, in join order. */
+  before: string[]
+  /** Under the planned rule: the members that would still be this identity… */
+  stays: string[]
+  /** …and each group that would be its own identity, offered as a candidate by its domain. */
+  candidates: Array<{ recordIds: string[]; domain: string | null }>
+}
+
+/**
+ * The planned rule (ontology revision 2026-12-12 §3 A: a domain alone makes a candidate, not a
+ * merge) applied to what is stored, side by side with today — a read for the owner, changes
+ * nothing. Per identity, members stay together when linked by the same address (same kind) or
+ * by a person's decision: the oldest member, an approved one and a `new` one that is not the
+ * oldest (only an approval brings a second `new` into an identity) count as one group. A member
+ * that joined by domain alone, and whatever joined it by address since, falls out as a
+ * candidate unless an address ties it to the group. Held members are alone already and skipped.
+ * Only identities that would change are returned, oldest identity first.
+ */
+export function rejudgeDomainOnlyMerges(members: readonly RejudgeMember[]): DomainOnlyRejudge[] {
+  const byIdentity = new Map<string, RejudgeMember[]>()
+  for (const m of members) {
+    if (m.held) continue
+    const list = byIdentity.get(m.identityId) ?? []
+    list.push(m)
+    byIdentity.set(m.identityId, list)
+  }
+  const order = (a: RejudgeMember, b: RejudgeMember) => a.joinedAt < b.joinedAt ? -1 : a.joinedAt > b.joinedAt ? 1 : a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0
+  const out: Array<DomainOnlyRejudge & { first: RejudgeMember }> = []
+  for (const [identityId, list] of byIdentity) {
+    if (!list.some(m => m.how === 'domain')) continue
+    const sorted = [...list].sort(order)
+    const parent = sorted.map((_, i) => i)
+    const find = (i: number): number => parent[i] === i ? i : (parent[i] = find(parent[i]))
+    const join = (i: number, j: number) => { parent[find(i)] = find(j) }
+    sorted.forEach((m, i) => {
+      if (i > 0 && (m.how === 'approved' || m.how === 'new')) join(i, 0)
+      for (let j = 0; j < i; j++) {
+        const o = sorted[j]
+        if (m.email !== null && m.email === o.email && m.kind === o.kind) join(i, j)
+      }
+    })
+    const groups = new Map<number, RejudgeMember[]>()
+    sorted.forEach((m, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), m]) })
+    if (groups.size === 1) continue
+    const anchor = find(0)
+    out.push({
+      identityId,
+      first: sorted[0],
+      before: sorted.map(m => m.recordId),
+      stays: (groups.get(anchor) ?? []).map(m => m.recordId),
+      candidates: [...groups].filter(([r]) => r !== anchor).map(([, g]) => ({ recordIds: g.map(m => m.recordId), domain: g[0].domain })),
+    })
+  }
+  return out.sort((a, b) => order(a.first, b.first)).map(({ first: _first, ...r }) => { void _first; return r })
+}
+
 export const IDENTITY_REASON_MAX = 300
 
 /** An AI's (or a person's) proposal that two 相手 are the same. */

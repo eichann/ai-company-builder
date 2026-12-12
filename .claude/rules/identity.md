@@ -109,6 +109,21 @@ and held — also in address lookups, unstated kinds there —, who may approve 
 `server/tests/unit/identity-core.test.ts` (free-mail domains however written, proposal bodies);
 the permission matrix rows (lane B).
 
+## Domain-only merges under the planned rule (a read, 2026-12-12)
+
+Planned (ontology revision 2026-12-12 §3 A, not in force): a company domain alone makes a
+candidate, not a merge. What that would change in stored identities is shown, never applied:
+`rejudgeDomainOnlyMerges` (`shared/core/identity.ts`, pure: per identity, members stay together
+when tied by the same address of the same kind or by a person's decision — the oldest member,
+`approved`, a later `new` —; a `domain` member and what joined it by address since fall out as a
+candidate; held skipped; only identities that would change, with `before` / `stays` /
+`candidates`) and the operator's command
+`cd server && node --import tsx src/cli/identity-domain-rejudge.ts [<companyId>]` (DATA_DIR as the
+server; the database opened read-only, no migration; prints opaque identity / record ids and counts,
+never a title, address or domain). The automatic rule itself is unchanged. Tests:
+`identity-core.test.ts` 「re-judging domain-only merges」, `identity-domain-rejudge.test.ts` (the file
+unchanged byte for byte; made-up data) — mutation-checked.
+
 ## Not yet
 
 - A record whose `email` / `domain` changes after joining is not re-matched (keys are those it
