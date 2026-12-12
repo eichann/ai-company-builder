@@ -4,6 +4,9 @@ paths:
   - "client/shared/skill-shelf.ts"
   - "client/shared/department-skills.ts"
   - "client/electron/features/chat/department-skill-folders.ts"
+  - "client/shared/chosen-skill.ts"
+  - "client/electron/features/chat/chosen-skill.ts"
+  - "client/tests/chosen-skill.test.ts"
   - "shared/core/plugins.ts"
   - "shared/core/plugin-*.ts"
   - "shared/core/upstream-path.ts"
@@ -1010,6 +1013,26 @@ folder's Skills, commands and subagents, and of its `.claude/settings.json` only
   department (`<dept>/<sub>/.claude/skills/x`) is **not found** unless its own folder is added; added, it runs. Codex
   gets no department folder and, in a company with the shared folder, no `.agents/skills` at all (only the shelf writes
   them): `/<name>` is plain text, and it may search the files or ask what it means. Hence "The chosen Skill" below.
+
+### The chosen Skill (design memo 2026-12-11 §3-4, step 3 「部署の切り離し」)
+
+- The request may name the Skill to run by its place: `skill: { path }` (`ChatRequestOptions`, company-relative
+  `<place>/.claude/skills/<name>`, the root's `.claude/skills/<name>`; `client/shared/chosen-skill.ts` `chosenSkillPathOf`:
+  NFC, plain folder names above it, at most `CHOSEN_SKILL_MAX_DEPTH` (8) of them). Additive: absent — every renderer
+  released so far, and today's screen until the Skill list sends it — the turn is exactly as before.
+- **Main trusts none of it** (`features/chat/chosen-skill.ts`, injected as `chosenSkill`): an ordinary consultation
+  (never an unattended step) working at the company root itself, `<root>/<path>/SKILL.md` a regular file reached through
+  no link (its real path exactly where it is named), in no folder this PC left out (`notDownloadedFolders`, any depth).
+  Anything else is no choice, without a word.
+- **What the turn gets**: one line in this turn's words (`chosenSkillInstruction`, every agent alike — Codex has no
+  department Skills): which Skill `/<name>` is, its `SKILL.md`, that a same-named one elsewhere is not it, and to read
+  that file rather than call the Skill tool by name (which resolves by Claude's own order, above). For Claude the Skill's
+  own folder is handed **first** among the `--add-dir` folders (a deeper Skill's folder too; a department already
+  handed moves to the front, once), so its Skills are listed and it wins between added folders.
+- Left as is: the root's same-named Skill still wins inside Claude's Skill tool; the line is what steers the AI there
+  (instructions, not a hard switch). `skill-use-reporter.ts` still finds a Skill by name from the working folder.
+- Tests: `client/tests/chosen-skill.test.ts` (the spelling; link, left out, another working folder, no SKILL.md; the
+  turn's line and the folder first; an older request and a refused choice unchanged) — mutation-checked.
 - **Instruction texts never become files**: `turn()` gives the company's and the shown department's
   text to `chat-server.ts`, which adds it to the system prompt (`withShelfInstructions`) for every
   agent, but not to an unattended step (which loads no project instructions either), under a line

@@ -37,6 +37,7 @@ import type { ShellEnvironment } from '../../services/shell-env'
 import { notDownloadedFolders } from '../../sync/not-downloaded'
 import { readLocalPrivateSkills } from '../../sync/local-ignores'
 import { departmentSkillFolders } from './department-skill-folders'
+import { chosenSkill } from './chosen-skill'
 import type { WriteAccessStore } from '../../write-access-store'
 import type { ToolApprovals } from '../agent-interactions/ipc'
 import type { ChatHistoryEvents } from '../chat-history/ipc'
@@ -199,6 +200,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       }
     },
     departmentSkillFolders: input => departmentSkillFolders({ ...input, notDownloaded: notDownloadedFolders(input.companyRoot) }),
+    chosenSkill: input => chosenSkill({ ...input, notDownloaded: notDownloadedFolders(input.companyRoot) }),
     shelfTurn: (companyId, root, departmentFolder) => (deps.workingFolders?.has(root) ? deps.skillShelf?.turn(companyId, root, departmentFolder) : undefined),
     getBrokerEnv: async ({ agent, companyId, conversationId, department }) =>
       deps.brokerTokens ? deps.brokerTokens.envFor({ companyId, conversationId, department, reservedServices: agentBrokerReservedServices(agent) }) : {},
