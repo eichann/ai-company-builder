@@ -170,6 +170,11 @@ export interface PluginServiceDeps {
   recordsOn?: (member: Member) => void
   /** Does the member use this business plugin (`plugin-users.ts`)? Optional: absent = yes. */
   usesPlugin?: (member: Member, pluginId: string) => boolean
+  /**
+   * Is the type one a migration retired in the company (records.md "Retired names are never used again")? A plugin
+   * version naming it is a conflict and is not stored. composition.ts passes the run table's answer; absent = none.
+   */
+  retiredType?: (companyId: string, type: string) => boolean
 }
 
 /**

@@ -3,8 +3,10 @@
  * 「ACB 最初の型の移行」 2026-12-12 §1, §3, §6). It reads nothing and writes nothing: the old records in, a plan out —
  * what to make (each new record's group key, type, values, links by group key, the old ids it comes from and whose
  * place it takes) and 分からない所 (what a person must answer, with the candidates and where it shows). The operator's
- * migration commands (順6) read the old records, call it, show the plan, and hand the approved plan to the migration
- * writer (`services/record-engine/migration-writer.ts`), resolving the group keys of `links` to the ids it made.
+ * migration commands (順6, `cli/type-migration.ts`) take it as `EDU_STUDENT_CONVERSION` (at the end: `eduPlanOf` puts
+ * the plan in their shape without dropping anything), read the old records, show the plan, and hand the approved plan
+ * to the migration writer (`services/record-engine/migration-writer.ts`), resolving the group keys of `links` to the
+ * ids it made.
  *
  * Why here, under cli/: it is one business type's move, not a part of the core (no general migration machinery until
  * the same kind of move has been done three times), and only an operator command calls it. Nothing in services,
@@ -29,6 +31,9 @@
 import type { LedgerEntry, LedgerValue } from '../../../../shared/core/record-ledger'
 import type { TypeDefinition } from '../../../../shared/core/record-types'
 import type { RecordAccessRow, RecordRow, RecordStateRow } from '../../ports/records'
+import type {
+  MigrationConversion, MigrationNote, MigrationPlan, MigrationPlannedRecord, MigrationQuestion, MigrationSourceRecord,
+} from '../../services/type-migration'
 
 export const EDU_OLD_TYPE = 'edu_student'
 export const EDU_ROLE_TYPES = { person: 'edu_person', contract: 'edu_contract', enrollment: 'edu_enrollment' } as const
@@ -45,7 +50,11 @@ export interface EduOldStudent {
   title: string
   state: string | null
   fields: Record<string, LedgerValue>
-  place: EduPlace
+  /**
+   * Who sees it: the layers, or an opaque key from the operator's reader (`MigrationSourceRecord.placeKey`, which
+   * compares every layer). Two records are in the same place only when these are equal.
+   */
+  place: EduPlace | string
   /** Its ledger, oldest first (undone entries are skipped here). */
   history: Pick<LedgerEntry, 'version' | 'action' | 'at' | 'reversesVersion'>[]
 }
@@ -166,7 +175,8 @@ const normEmail = (v: LedgerValue | undefined) => text(v)?.toLowerCase() ?? null
 const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 /** The place as one comparable key (lists sorted; a group's current members are not part of it). */
-function placeKey(p: EduPlace): string {
+function placeKey(p: EduPlace | string): string {
+  if (typeof p === 'string') return JSON.stringify(['key', p])
   return JSON.stringify([
     p.scopeId, p.folder, p.personalOwner,
     p.members === null ? null : [...p.members].sort(byString),
@@ -366,7 +376,9 @@ export function convertEduStudents(input: EduConvertInput): EduConversion {
     makes.push({
       role: 'contract', groupKey, type: EDU_ROLE_TYPES.contract,
       title: corp !== null ? `${named(corp, courseLabel(members[0]))}${start ? `（${start}〜）` : ''}` : named(first.title, courseLabel(members[0])),
-      state: 'active',
+      // 終了 when everyone it was for has completed (owner's recommendation, 2026-12-13: a contract whose course is
+      // over is not 有効), 有効 otherwise. A row on leave keeps it 有効.
+      state: members.every(i => rows[i].state === 'completed') ? 'ended' : 'active',
       // contracted_on stays empty: the old type never held it, and the start date is not it.
       fields: fieldsOf([['course', text(first.fields.course)], ['party_kind', corp !== null ? 'corporate' : 'self'], ['corporate_name', corp]]),
       links: { learners: [...new Set(members.map(personKey))].sort(byString) }, oldIds: ids(members), placeFrom: first.id,
@@ -403,4 +415,96 @@ export function convertEduStudents(input: EduConvertInput): EduConversion {
   })
 
   return { makes, leaves, destinations, questions, answerProblems }
+}
+
+// ------------------------------------------------------------------ the operator's commands' contract
+
+/** The question kinds in the report's words (what a 確認済み / 未確認 line is about). */
+const KIND_WORDS: Record<EduQuestionKind, string> = {
+  same_person: '同じ人か', corporate_contract: '法人の契約の分け方', leave_period: '休学していた期間', coach_since: '今の担当がいつからか',
+}
+
+/** An answers file: a list of answers (or nothing). Anything else is one problem, and no answer is taken. */
+function answersOf(input: unknown): { answers: EduAnswer[]; problems: string[] } {
+  if (input === null || input === undefined) return { answers: [], problems: [] }
+  const one = (a: unknown): a is EduAnswer => {
+    if (typeof a !== 'object' || a === null || Array.isArray(a)) return false
+    const o = a as Record<string, unknown>
+    if (typeof o.question !== 'string') return false
+    const keys = Object.keys(o).sort().join(',')
+    if (keys === 'question,text') return typeof o.text === 'string'
+    if (keys === 'choice,question') return ['separate', 'same', 'by_place', 'each'].includes(o.choice as string)
+    return keys === 'choice,question,title' && o.choice === 'same' && typeof o.title === 'string'
+  }
+  if (!Array.isArray(input) || !input.every(one)) return { answers: [], problems: ['answers: not a list of answers ({ question, choice[, title] } or { question, text })'] }
+  return { answers: input, problems: [] }
+}
+
+/**
+ * The conversion's plan in the operator's shape, nothing dropped: makes → records (links by group key → by role and
+ * group key), leaves → left, each destination's 未確認 / 確認済み / 移さなかった情報 → notes (a question about several
+ * rows — 同じ人か — is a note on each of them, never naming the others), questions as they are, and every answer not
+ * taken as a problem (the plan is not packaged while one is: an answer the people gave is never silently ignored).
+ */
+export function eduPlanOf(c: EduConversion, problems: readonly string[] = []): MigrationPlan {
+  const roleOfKey = new Map(c.makes.map(m => [m.groupKey, m.role]))
+  const out: string[] = [...problems]
+  const records: MigrationPlannedRecord[] = c.makes.map(m => ({
+    role: m.role, groupKey: m.groupKey, type: m.type, oldIds: [...m.oldIds], placeFrom: m.placeFrom, title: m.title, state: m.state, fields: { ...m.fields },
+    links: Object.fromEntries(Object.entries(m.links).map(([name, keys]) => [name, keys.map(k => {
+      const role = roleOfKey.get(k)
+      if (!role) out.push(`link ${name} of ${m.role} to a group not made`)
+      return { role: role ?? 'unknown', groupKey: k }
+    })])),
+  }))
+  const byId = new Map(c.questions.map(q => [q.id, q]))
+  const notes: MigrationNote[] = []
+  for (const d of c.destinations) {
+    for (const id of d.unconfirmed) notes.push({ oldId: d.oldId, kind: 'unconfirmed', text: byId.get(id)?.question ?? id })
+    for (const a of d.answered) {
+      const q = byId.get(a.question)
+      notes.push({ oldId: d.oldId, kind: 'confirmed', text: `${q ? KIND_WORDS[q.kind] : a.question}：${a.text}` })
+    }
+    // A question about several rows (同じ人か, 法人の契約の分け方): on each row, in words, without the other rows.
+    for (const q of c.questions.filter(x => x.oldIds.length > 1 && x.oldIds.includes(d.oldId))) {
+      if (q.answer === null) {
+        // A blocking one already is the row's reason to wait (left); a non-blocking one was made on the safe side.
+        if (!q.blocking) notes.push({ oldId: d.oldId, kind: 'unconfirmed', text: q.kind === 'same_person' ? '同じ人か（答えがないため、別の人として作る）' : KIND_WORDS[q.kind] })
+      } else if ('choice' in q.answer) {
+        const choice = q.answer.choice
+        notes.push({ oldId: d.oldId, kind: 'confirmed', text: `${KIND_WORDS[q.kind]}：${q.candidates.find(x => x.choice === choice)?.label ?? choice}` })
+      }
+    }
+    for (const t of d.notCarried) notes.push({ oldId: d.oldId, kind: 'not_carried', text: t })
+  }
+  for (const p of c.answerProblems) out.push(`answer ${byId.has(p.question) ? p.question : '(to no question)'}: ${p.problem}`)
+  const questions: MigrationQuestion[] = c.questions.map(q => ({
+    id: q.id, kind: q.kind, oldIds: [...q.oldIds], choices: q.candidates.map(x => x.choice), blocking: q.blocking, answered: q.answer !== null,
+  }))
+  return {
+    roles: [...ROLES], records,
+    left: c.leaves.map(l => ({ oldId: l.oldId, role: l.role, result: l.result, reason: l.reason })),
+    notes, questions, ...(out.length > 0 ? { problems: out } : {}),
+  }
+}
+
+/** One old record as the operator's reader gives it, as the conversion takes it (its place by the reader's key). */
+export function eduOldStudentFrom(r: MigrationSourceRecord): EduOldStudent {
+  return { id: r.id, title: r.title, state: r.state, fields: { ...r.fields }, place: r.placeKey, history: r.history.map(e => ({ ...e })) }
+}
+
+/**
+ * 受講生 for the operator's commands (`TYPE_MIGRATION_CONVERSIONS`). The id is part of the approval's fingerprint:
+ * change it whenever what the conversion makes changes, so an approval of the earlier plan does not apply.
+ */
+export const EDU_STUDENT_CONVERSION: MigrationConversion = {
+  id: 'edu-student@1',
+  oldType: EDU_OLD_TYPE,
+  newTypes: ROLES.map(r => EDU_ROLE_TYPES[r]),
+  convert({ records, answers, types }) {
+    const oldType = Object.prototype.hasOwnProperty.call(types, EDU_OLD_TYPE) ? types[EDU_OLD_TYPE] : undefined
+    if (!oldType) return { roles: [...ROLES], records: [], left: [], notes: [], problems: [`no definition of ${EDU_OLD_TYPE}`] }
+    const given = answersOf(answers)
+    return eduPlanOf(convertEduStudents({ oldType, records: records.map(eduOldStudentFrom), answers: given.answers }), given.problems)
+  },
 }

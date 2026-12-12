@@ -52,6 +52,8 @@ export interface PluginImportDeps {
   /** How the outside system's requests and answers read (ports/connector-wire.ts). */
   wire: ConnectorWire
   roleOf: (companyId: string, userId: string) => string | null
+  /** As `PluginServiceDeps.retiredType`: a retired type takes no plugin definition at the import either. */
+  retiredType?: (companyId: string, type: string) => boolean
 }
 
 // The report's shape is part of the API contract (the admin page shows it).
@@ -271,7 +273,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
           report.status = account.reason === 'account-changed' ? 'failed' : 'stopped'
           report.reason = account.reason
         } else {
-          storeBusinessTypes(companyData, companyId, plugin.types, startedAt)
+          storeBusinessTypes(companyData, companyId, plugin.types, startedAt, type => deps.retiredType?.(companyId, type) ?? false)
           const cache = new Map<string, string | null>()
           for (const object of Object.keys(plugin.mapping.objects)) {
             if (!plugin.manifest.objects[object]?.endpoints.search) continue

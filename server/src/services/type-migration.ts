@@ -30,7 +30,7 @@
  */
 import { canonicalJson } from '../../shared/core/fixed-content'
 import type { LedgerValue } from '../../shared/core/record-ledger'
-import { normalizeRecordTitle } from '../../shared/core/record-types'
+import { normalizeRecordTitle, type TypeDefinition } from '../../shared/core/record-types'
 import { hashCanonical } from '../lib/content-hash'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -61,6 +61,8 @@ export interface MigrationSourceRecord {
    * folder, owner-only, members-only list, audience). What a conversion compares to keep apart what is seen apart.
    */
   placeKey: string
+  /** Its ledger, oldest first: what was done and when (an entry's values are not here). */
+  history: ReadonlyArray<{ version: number; action: string; at: string; reversesVersion: number | null }>
 }
 
 /** A planned record's link to another planned record (made earlier: its role comes first in `roles`). */
@@ -84,8 +86,17 @@ export interface MigrationPlannedRecord {
 /** An old record not moved for a role, with why (要確認 / 対象外). */
 export interface MigrationLeftOut { oldId: string; role: string; result: 'needs_review' | 'excluded'; reason: string }
 
-/** A line of the report about one old record: what is still unknown (未確認) or not carried over (移さなかった情報). */
-export interface MigrationNote { oldId: string; kind: 'unconfirmed' | 'not_carried'; text: string }
+/**
+ * A line of the report about one old record: what is still unknown (未確認), what a person answered that the new records
+ * have no place for (確認済み), or what is not carried over (移さなかった情報).
+ */
+export interface MigrationNote { oldId: string; kind: 'unconfirmed' | 'confirmed' | 'not_carried'; text: string }
+
+/**
+ * 分からない所: one thing a person answers in the answers file (by `id`). For the operator's list: ids, kinds, the
+ * choices and whether it is answered — the conversion's own words, never a record's text.
+ */
+export interface MigrationQuestion { id: string; kind: string; oldIds: string[]; choices: string[]; blocking: boolean; answered: boolean }
 
 export interface MigrationPlan {
   /** The roles in the order they are written (人物 → 契約 → 在籍): a link points only to an earlier role. */
@@ -93,6 +104,10 @@ export interface MigrationPlan {
   records: MigrationPlannedRecord[]
   left: MigrationLeftOut[]
   notes: MigrationNote[]
+  /** 分からない所 (absent: the conversion has none). */
+  questions?: MigrationQuestion[]
+  /** What the conversion could not take (an answer to no question, a choice not offered…): the plan is not packaged. */
+  problems?: string[]
 }
 
 /**
@@ -104,7 +119,8 @@ export interface MigrationConversion {
   id: string
   oldType: string
   newTypes: readonly string[]
-  convert(input: { records: readonly MigrationSourceRecord[]; answers: unknown }): MigrationPlan
+  /** `types`: the definitions in force of the old type and every new one (option labels, states). */
+  convert(input: { records: readonly MigrationSourceRecord[]; answers: unknown; types: Readonly<Record<string, TypeDefinition>> }): MigrationPlan
 }
 
 // ------------------------------------------------------------------ the approval package
@@ -168,6 +184,8 @@ interface Live {
   sources: MigrationSourceRecord[]
   digests: Record<string, string>
   typeVersions: Record<string, number>
+  /** The definitions in force (the conversion's `types`). */
+  definitions: Record<string, TypeDefinition>
 }
 
 /** A trial's or an apply's look at a plan. `problems` name ids, roles, types and handles only. */
@@ -178,12 +196,13 @@ export interface PlanCheck {
   needsReview: number
   excluded: number
   unconfirmed: number
+  confirmed: number
   notCarried: number
 }
 
 export type TrialResult =
   | { ok: true; package: MigrationPackage; check: PlanCheck; oldRecords: number; plan: MigrationPlan }
-  | { ok: false; reason: 'unknown-company-or-type' | 'conversion-differs' | 'plan-problems'; check?: PlanCheck; detail?: string }
+  | { ok: false; reason: 'unknown-company-or-type' | 'conversion-differs' | 'plan-problems'; check?: PlanCheck; plan?: MigrationPlan; detail?: string }
 
 export type ApplyRefusal =
   | 'package-damaged' | 'conversion-differs' | 'approver-not-owner' | 'package-stale' | 'another-run-switching'
@@ -231,10 +250,12 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
     const records = recordsOf(companyId)
     const types = currentTypes(records)
     const typeVersions: Record<string, number> = {}
+    const definitions: Record<string, TypeDefinition> = {}
     for (const t of [oldType, ...newTypes]) {
       const current = types.get(t)
       if (!current) return null
       typeVersions[t] = current.version
+      definitions[t] = current.definition
     }
     const ids: string[] = []
     for (let after: string | null = null; ;) {
@@ -257,14 +278,18 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
       const place = placeOf(r)
       const recordLinks: Record<string, string[]> = {}
       for (const l of out) if (l.targetId !== null) recordLinks[l.name] = [...(recordLinks[l.name] ?? []), l.targetId]
-      sources.push({ id, title: r.title, summary: r.summary, state: st?.state ?? null, fields, links: recordLinks, placeKey: hashCanonical(canonicalJson(place)).slice(7, 23) })
+      const ledger = records.ledger(id)
+      sources.push({
+        id, title: r.title, summary: r.summary, state: st?.state ?? null, fields, links: recordLinks, placeKey: hashCanonical(canonicalJson(place)).slice(7, 23),
+        history: ledger.map(e => ({ version: e.version, action: e.action, at: e.at, reversesVersion: e.reversesVersion })),
+      })
       digests[id] = hashCanonical(canonicalJson({
         id, type: r.type, typeVersion: r.typeVersion, title: r.title, summary: r.summary, createdAt: r.createdAt, updatedAt: r.updatedAt,
         removedAt: r.removedAt, state: st?.state ?? null, version: st?.version ?? 0, stateUpdatedAt: st?.updatedAt ?? null, fields,
-        links: out, place, ledger: records.ledger(id).length,
+        links: out, place, ledger: ledger.length,
       }))
     }
-    return { rows, sources, digests, typeVersions }
+    return { rows, sources, digests, typeVersions, definitions }
   }
 
   /** A group's handle in reports: keyed by the package's fingerprint, never the key itself, never a sequence. */
@@ -377,12 +402,13 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
     for (const m of book.madeFor(oldType)) {
       if (!groups.has(`${m.role}|${m.groupKey}`)) problems.push(`${handle(m.role, m.groupKey)}: made by an earlier run (${m.recordId}) and not reused`)
     }
+    for (const p of plan.problems ?? []) problems.push(`conversion: ${p}`)
     const notes = (kind: MigrationNote['kind']) => plan.notes.filter(n => n.kind === kind && oldIds.has(n.oldId)).length
     return {
       problems, counts,
       needsReview: new Set(plan.left.filter(l => l.result === 'needs_review').map(l => l.oldId)).size,
       excluded: new Set(plan.left.filter(l => l.result === 'excluded').map(l => l.oldId)).size,
-      unconfirmed: notes('unconfirmed'), notCarried: notes('not_carried'),
+      unconfirmed: notes('unconfirmed'), confirmed: notes('confirmed'), notCarried: notes('not_carried'),
     }
   }
 
@@ -445,9 +471,9 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
     trial(companyId: string, conversion: MigrationConversion, answers: unknown): TrialResult {
       const live = readLive(companyId, conversion.oldType, conversion.newTypes)
       if (!live) return { ok: false, reason: 'unknown-company-or-type' }
-      const plan = conversion.convert({ records: live.sources, answers })
+      const plan = conversion.convert({ records: live.sources, answers, types: live.definitions })
       const check = checkPlan(companyId, conversion.oldType, conversion.newTypes, live, plan, secretOf(companyId, conversion, answers))
-      if (check.problems.length > 0) return { ok: false, reason: 'plan-problems', check }
+      if (check.problems.length > 0) return { ok: false, reason: 'plan-problems', check, plan }
       return { ok: true, package: packageOf(companyId, conversion, live, answers, plan), check, oldRecords: live.rows.size, plan }
     },
 
@@ -464,7 +490,7 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
       const readersOf = (row: Place) => new Set(recordReaders(companyId, row, members, scopes))
       const reads = (row: RecordRow) => readersOf(row).has(userId)
       const secret = secretOf(companyId, conversion, answers)
-      const header = ['旧記録', '結果', ...plan.roles, '未確認のこと', '移さなかった情報', '見える人の変化']
+      const header = ['旧記録', '結果', ...plan.roles, '未確認のこと', '確認したこと', '移さなかった情報', '見える人の変化']
       const lines = [`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`]
       const cell = (s: string) => s.replace(/[|\r\n]/g, ' ')
       for (const id of [...live.rows.keys()].sort()) {
@@ -493,7 +519,7 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
           return narrower ? '狭くなる' : '変わらない'
         })()
         const notes = (kind: MigrationNote['kind']) => plan.notes.filter(n => n.oldId === id && n.kind === kind).map(n => n.text).join('／') || '—'
-        lines.push(`| ${[id, result, ...groups, notes('unconfirmed'), notes('not_carried'), change].map(cell).join(' | ')} |`)
+        lines.push(`| ${[id, result, ...groups, notes('unconfirmed'), notes('confirmed'), notes('not_carried'), change].map(cell).join(' | ')} |`)
       }
       lines.push('', 'あなたが見られない記録があれば、見られる人に別の表を渡します。')
       return lines
@@ -507,7 +533,7 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
       if (roleOf(companyId, approvedBy) !== 'owner') return { ok: false, reason: 'approver-not-owner' }
       const live = readLive(companyId, pkg.oldType, pkg.newTypes)
       if (!live) return { ok: false, reason: 'package-stale', detail: ['types'] }
-      const plan = conversion.convert({ records: live.sources, answers: pkg.answers })
+      const plan = conversion.convert({ records: live.sources, answers: pkg.answers, types: live.definitions })
       const now = packageOf(companyId, conversion, live, pkg.answers, plan)
       if (now.fingerprint !== pkg.fingerprint) {
         const ids = new Set([...Object.keys(pkg.records), ...Object.keys(now.records)])

@@ -13,6 +13,8 @@
  *   fingerprint; the operator's stop and turning the plugin off override pins.
  * - A company's extension of a plugin type survives a newer version: the
  *   conflict is reported (409) and nothing is stored over it.
+ * - A type a migration retired (the run table, through composition.ts) takes no plugin version, even an
+ *   additive one: the same 409 at install and turning on, and the import's storing skips it.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -32,6 +34,7 @@ const CO = 'pd-co'
 const OTHER = 'pd-other'
 const EXT = 'pd-ext'
 const UPG = 'pd-upg'
+const RET = 'pd-ret'
 const ts = () => new Date().toISOString()
 const FIXTURES = join(__dirname, '../fixtures/plugins')
 const sha256Hex = (d: Uint8Array | string) => createHash('sha256').update(d).digest('hex')
@@ -47,6 +50,7 @@ const otherOwner = { companyId: OTHER, userId: 'pd-other-owner', role: 'owner' }
 const otherMember = { companyId: OTHER, userId: 'pd-other-member', role: 'member' }
 const extOwner = { companyId: EXT, userId: 'pd-ext-owner', role: 'owner' }
 const upgOwner = { companyId: UPG, userId: 'pd-upg-owner', role: 'owner' }
+const retOwner = { companyId: RET, userId: 'pd-ret-owner', role: 'owner' }
 
 /** sample-flow under another version (no upgrade point: nothing older to move from). */
 function putFlow(version: string, edit: (yaml: string) => string = y => y): void {
@@ -83,8 +87,8 @@ beforeAll(async () => {
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
   db = dbModule.db
-  for (const co of [CO, OTHER, EXT, UPG]) db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, 'x', ts(), ts())
-  for (const m of [owner, member, otherOwner, otherMember, extOwner, upgOwner]) {
+  for (const co of [CO, OTHER, EXT, UPG, RET]) db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, 'x', ts(), ts())
+  for (const m of [owner, member, otherOwner, otherMember, extOwner, upgOwner, retOwner]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, m.companyId, m.role, ts(), ts())
   }
   const { createServices } = await import('../../src/composition')
@@ -250,6 +254,32 @@ describe('a newer plugin version is checked like a company\'s own type change (2
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const pkg = services.pluginShelf.find(UPG, 'sample-flow', '0.4.0').pkg
     expect(storeBusinessTypes(sqliteCompanyData(db), UPG, pkg.types, ts()).length).toBeGreaterThan(0)
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
+  })
+})
+
+describe('a type a migration retired takes no plugin version (records.md "Retired names are never used again")', () => {
+  const typeRows = () => db.prepare("SELECT version, source FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version").all(RET)
+
+  it('through the run table: an additive version is a conflict at install and turning on; the import stores nothing; a rollback opens it', async () => {
+    expect((await services.plugins.install(retOwner, 'sample-flow', { version: '0.2.0', keyId: null })).ok).toBe(true)
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }])
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const book = sqliteCompanyData(db).forCompany(RET).recordMigrations
+    const at = ts()
+    expect(book.startRun({ id: 'mig.ret', oldType: 'deal', newTypes: ['deal_v2'], state: 'switching', packageFingerprint: 'sha256:x', oldIds: [], approvedBy: retOwner.userId, approvedAt: at, startedAt: at, updatedAt: at })).toBe(true)
+    book.setRunState('mig.ret', 'switching', 'done', at)
+    // 0.3.0 only adds a field (deal version 4): refused, because deal is retired.
+    const changed = await services.plugins.install(retOwner, 'sample-flow', { version: '0.3.0', keyId: null })
+    expect(changed).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'TYPE_EXTENSION_CONFLICT' } })
+    expect((changed.body.conflicts as string[]).some(c => c.includes('型「deal」は新しい形に移して引退した型です'))).toBe(true)
+    expect((await services.plugins.setEnabled(retOwner, 'sample-flow', { enabled: false })).ok).toBe(true)
+    expect((await services.plugins.install(retOwner, 'sample-flow', { version: '0.3.0', keyId: null })).ok).toBe(true)
+    expect(await services.plugins.setEnabled(retOwner, 'sample-flow', { enabled: true })).toMatchObject({ ok: false, body: { code: 'TYPE_EXTENSION_CONFLICT' } })
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }])
+    // 戻した: the old type is open again, and so is its definition.
+    book.setRunState('mig.ret', 'done', 'rolled_back', ts())
+    expect((await services.plugins.setEnabled(retOwner, 'sample-flow', { enabled: true })).ok).toBe(true)
     expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
   })
 })

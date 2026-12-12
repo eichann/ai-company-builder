@@ -286,10 +286,16 @@ closed too (only the migration's own writer writes them), and a rollback never l
   `TYPE_EXTENSION_CONFLICT`). A type a migration retired takes no new definition under its name,
   even an additive one (`retired_type`; a plugin version naming it is a conflict) — the caller says
   which types are retired (`ApplyInput.retiredType`, `RecordIndexerDeps.retiredType`,
-  `businessTypePlan`'s `retiredType`); composition.ts does not pass it yet — the run table exists
-  since stage C step 4, wiring it to the index and plugin plans is still to do. The push checker does not ask: it sees the file before and after a push, not the
+  `businessTypePlan` / `storeBusinessTypes`' `retiredType`, `PluginServiceDeps.retiredType`,
+  `PluginImportDeps.retiredType`); composition.ts passes the run table's answer (`typeRetired`: the
+  retirement judgement says `retired` — 切替中 or 済み; after 戻した the old type takes definitions again;
+  a new type while `moving` or `withdrawn` is not refused here). The push checker does not ask: it sees the file before and after a push, not the
   versions kept on the server, so such a push lands and the index reports it (like `type_version`).
-  Test: `tests/unit/type-retired-names.test.ts` (mutation-checked).
+  Tests: `tests/unit/type-retired-names.test.ts`, through composition.ts and the run table
+  `tests/integration/records.test.ts` 「a type a migration retired…」 (a push) and
+  `tests/integration/plugin-distribution.test.ts` 「a type a migration retired takes no plugin version」
+  (install, turning on) — mutation-checked. The plugin import's storing passes it too (no test of its own:
+  it runs only after turning on, which already refuses).
 - **State names** (`state_labels: { <state>: <shown as> }`, `TypeDefinition.stateLabels`; owner decision
   2026-11-24, before the first real company type, クロチャレの回): members never see a raw state id
   (`planning`, `open`, `held`). Like a choice's `option_labels`: **display only** — states are stored,
@@ -2161,14 +2167,27 @@ AI or plugin gets it (the ordinary create and the service / external writers are
   It returns the makes (links by group key, `placeFrom`), the leaves, each old id's destination and 分からない所
   (questions with candidates and sources, no record text). It never guesses: the same person only on the same name,
   non-empty address **and place**; a company's rows in different places wait; an answer may choose only an offered
-  candidate (同じ人 is not offered across places). Test: `server/tests/unit/edu-student-conversion.test.ts`
-  (the answer key `EDU_EXPECTED` per old id; each guard mutation-checked).
+  candidate (同じ人 is not offered across places). A contract is 終了 (`ended`) when everyone it is for has
+  completed, 有効 otherwise (owner's recommendation 2026-12-13, fictional data; to be confirmed).
+  **For the operator's commands** it is wrapped as `EDU_STUDENT_CONVERSION` (`edu-student@1`, listed in
+  `TYPE_MIGRATION_CONVERSIONS`) by `eduPlanOf`, dropping nothing: links by group key → `{ role, groupKey }`;
+  each row's 未確認 (a question about several rows — 同じ人か — on each of them, never naming the others; a
+  blocking one is the row's left-out reason instead), 確認済み (`confirmed`: an answer the new types have no field
+  for, and each chosen candidate) and 移さなかった情報 → notes; the questions (`MigrationPlan.questions`: the
+  trial lists them with ids for the answers file); an answer not taken, or an answers file that is not a list
+  of answers → `MigrationPlan.problems`, so the plan is not packaged (an answer is never silently ignored). The
+  reader gives it each record's ledger (`history`: action, time, no values) and the definitions in force
+  (`types`); a place is the reader's opaque `placeKey` (every layer compared).
+  Test: `server/tests/unit/edu-student-conversion.test.ts`
+  (the answer key `EDU_EXPECTED` per old id; the contract's state; `eduPlanOf`; each guard mutation-checked).
 - Tests: `server/tests/unit/record-migration-writer.test.ts` — each guard mutation-checked; `jobs-schema.test.ts`
   (additive), `company-scoped-sql.test.ts` (the handle).
 - **The operator's commands** (順6, `services/type-migration.ts`, `cli/type-migration.ts`; never a server, no startup
   migration: the tables must exist): **trial** (試す: read-only connection; the conversion — stage C step 5, a
-  `MigrationConversion` listed in `TYPE_MIGRATION_CONVERSIONS` by old type, pure: records + the people's answers → plan
-  of groups per role in write order, left-outs, notes — and the plan's check: every old id × role has one destination,
+  `MigrationConversion` listed in `TYPE_MIGRATION_CONVERSIONS` by old type, pure: records (with their ledger's actions
+  and times) + the people's answers + the definitions in force → plan of groups per role in write order, left-outs,
+  notes (未確認 / 確認済み / 移さなかった情報), questions, problems — and the plan's check: the conversion's problems
+  (an answer not taken), every old id × role has one destination,
   new ⊆ old, a group made by an earlier run reused with the same contents and every one of them reused, an earlier
   destination unchanged; then the **approval package**: old ids, a digest per old record (title, summary, state,
   fields, version, links, every layer of the place, ledger length), type versions, answers, conversion id, roles, a
@@ -2180,11 +2199,19 @@ AI or plugin gets it (the ordinary create and the service / external writers are
   has an entry after the move's, another state version, a changed row or a link from a record the move did not make;
   else 戻した in one transaction, nothing deleted). **Moving again after a rollback reuses the earlier records** (same
   group keys); a plan that would leave one out or change it stops before writing. Reports print opaque ids, roles,
-  types, counts and keyed group handles (never a group key); a viewer's report (`--viewer`) holds only the old
+  types, counts, keyed group handles (never a group key) and the questions (`question <id> open|answered choices …`,
+  the id naming old ids only); a viewer's report (`--viewer`) holds only the old
   records that member reads, no totals, a group's size only when they read all of it, and always the closing line
   「あなたが見られない記録があれば、見られる人に別の表を渡します。」.
   Tests: `server/tests/unit/type-migration.test.ts` (each guard mutation-checked), `tests/integration/type-retirement.test.ts`
-  「wired to the run table」.
+  「wired to the run table」, and the whole flow with the real conversion on a database file
+  (`tests/integration/type-migration-edu.test.ts`, design §5; `tests/fixtures/edu-company/company.ts`): 試す → the
+  owner's recommended answers → 切り替える stopped half-way and resumed → 照合する → 戻す → もう一度移す, through
+  the commands only — each old id where the answer key says, never wider, nobody told, every entry of the move
+  `migration`, the old and new types closed to people and the AI while switching (composition.ts on the run
+  table), nothing made twice, the old records unchanged throughout, no name or address in the lines or the
+  package, each viewer's report only their records, a title change after the approval stops it, an answer not
+  taken stops the trial, and a business plugin's types (source `plugin`) moved the same way.
 
 ## The state engine (4-3, `services/record-engine.ts`)
 

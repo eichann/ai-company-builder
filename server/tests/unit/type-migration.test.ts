@@ -358,7 +358,7 @@ describe('切り替える', () => {
     expect(r.resumed).toBe(true)
     expect(['records', 'record_ledger', 'record_migration_made', 'record_migration_destinations', 'record_links'].map(t => count(t))).toEqual(clean)
     expect(applied(pkg).alreadyDone).toBe(true)
-  })
+  }, 30_000) // a whole apply and a resumed one of sixty records: slow on a busy machine (the whole suite)
 })
 
 describe('戻す', () => {

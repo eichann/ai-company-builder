@@ -401,7 +401,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const recordFiles = gitRecordFileSource()
   // A business plugin's 見られる人 (plugins.md "Who sees its records"; built below, called only after construction).
   const typeAudience = (companyId: string, type: string) => pluginAudiences.typeAudience(companyId, type)
-  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience })
+  // Retired types (records.md "Retired types"): a migration keeps its old type 「見るだけ」 from 切替中 on, its new
+  // types until it is done (and again after a rollback). The one answer is `typeRetirement.reasonOf`; `typeOff` folds
+  // it in, so every writer, list and notice that asks whether a type is 「見るだけ」 covers it too. The runs are the run
+  // table's, read on every ask: the operator's command (cli/type-migration.ts) writes them from its own process.
+  const typeRetirement = createTypeRetirement({ runsOf: options.typeMigrationRuns ?? recordedMigrationRuns(shared.companyData) })
+  const retirementOf = (companyId: string, type: string) => typeRetirement.reasonOf(companyId, type)
+  // A retired type's name takes no new definition, the company's file or a plugin's (records.md "Retired names are
+  // never used again"): the index reports `retired_type`, a plugin version naming it is a conflict.
+  const typeRetired = (companyId: string, type: string) => retirementOf(companyId, type) === 'retired'
+  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience, retiredType: typeRetired })
 
   const access = createAccessPolicy(repos.memberships)
   // The state engine (4-3): the only writer of record_state / record_ledger.
@@ -418,12 +427,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     changed: readAgain,
   })
-  // Retired types (records.md "Retired types"): a migration keeps its old type 「見るだけ」 from 切替中 on, its new
-  // types until it is done (and again after a rollback). The one answer is `typeRetirement.reasonOf`; `typeOff` folds
-  // it in, so every writer, list and notice that asks whether a type is 「見るだけ」 covers it too. The runs are the run
-  // table's, read on every ask: the operator's command (cli/type-migration.ts) writes them from its own process.
-  const typeRetirement = createTypeRetirement({ runsOf: options.typeMigrationRuns ?? recordedMigrationRuns(shared.companyData) })
-  const retirementOf = (companyId: string, type: string) => typeRetirement.reasonOf(companyId, type)
   const typeOff = (companyId: string, type: string) => retirementOf(companyId, type) !== null || features.typeOff(companyId, type)
   const featureOn = (feature: 'meetings' | 'inbox' | 'decisions' | 'projects') => (companyId: string) => features.isOn(companyId, feature)
   // 受信を読む follows the inbox feature too: off, it is off for everyone (as the company's own switch),
@@ -631,6 +634,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
+    retiredType: typeRetired,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
       const row = repos.brokerKeys.find(companyId, keyId)
@@ -674,7 +678,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginUsers = createPluginUsersService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginImport = createPluginImportService({
-    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,
+    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
   })
 

@@ -7,7 +7,10 @@
  * - each of the eight exceptions goes to its destination or to 分からない所 with the right question;
  * - no plan groups records of different places (never wider than an old record), and answers cannot make it;
  * - nothing guessed: an empty address never matches, the contract's date stays empty;
- * - answers change the plan only as offered; the same input gives the same output in any order.
+ * - answers change the plan only as offered; the same input gives the same output in any order;
+ * - a contract is 終了 only when everyone it is for has completed (owner's recommendation 2026-12-13);
+ * - in the operator commands' shape (`eduPlanOf`) nothing is dropped: links by role, every row's 未確認 (a question
+ *   about several rows too, on each), 確認済み and 移さなかった情報, the questions, and answers not taken as problems.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -19,7 +22,7 @@ import { createRecordEngine } from '../../src/services/record-engine'
 import { checkValue } from '../../src/services/record-engine/values'
 import { canonicalTypeJson, parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 import {
-  convertEduStudents, EDU_ROLE_TYPES, eduOldStudentOf, type EduAnswer, type EduConversion, type EduOldStudent,
+  convertEduStudents, EDU_ROLE_TYPES, eduOldStudentOf, eduPlanOf, type EduAnswer, type EduConversion, type EduOldStudent,
 } from '../../src/cli/type-migrations/edu-student'
 import { EDU_NEW_TYPES, EDU_OLD_TYPES, EDU_STUDENT_TYPE } from '../fixtures/edu-company/types'
 import { EDU_DEPARTMENTS, EDU_EXPECTED, EDU_PEOPLE, EDU_STUDENTS, type EduException } from '../fixtures/edu-company/students'
@@ -335,5 +338,51 @@ describe('the same input, the same output', () => {
     shuffled.push(shuffled.splice(7, 1)[0])
     expect(convertEduStudents({ oldType: OLD_TYPE, records: shuffled, answers: [...answers].reverse() })).toEqual(once)
     expect(convertEduStudents({ oldType: OLD_TYPE, records, answers })).toEqual(once)
+  })
+})
+
+describe('the contract\'s state', () => {
+  it('終了 only when everyone it is for has completed; a row on leave keeps it 有効', () => {
+    const completed = new Set(records.filter(r => r.state === 'completed').map(r => r.id))
+    const contracts = plan.makes.filter(m => m.role === 'contract')
+    for (const m of contracts) expect(m.state, m.groupKey).toBe(m.oldIds.every(id => completed.has(id)) ? 'ended' : 'active')
+    expect(contracts.some(m => m.state === 'ended')).toBe(true)
+    const retake = expectedOf('retake_after_completion').map(e => makeOf(plan, destOf(plan, e.key).contract).state)
+    expect(retake).toEqual(['ended', 'active'])
+  })
+})
+
+describe('in the operator commands\' shape (eduPlanOf)', () => {
+  it('nothing dropped: links by role, notes per row (a question about several rows on each), questions', () => {
+    const p = eduPlanOf(plan)
+    expect(p.roles).toEqual(['person', 'contract', 'enrollment'])
+    expect(p.records.map(r => [r.role, r.groupKey, r.placeFrom, r.oldIds])).toEqual(plan.makes.map(m => [m.role, m.groupKey, m.placeFrom, m.oldIds]))
+    for (const r of p.records) {
+      for (const targets of Object.values(r.links)) for (const t of targets) expect(t.role).toBe(makeOf(plan, t.groupKey).role)
+    }
+    expect(p.left).toEqual(plan.leaves)
+    expect(p.problems).toBeUndefined()
+    const notesOf = (key: string, kind: string) => p.notes.filter(n => n.oldId === idOf.get(key) && n.kind === kind).map(n => n.text)
+    const [shared] = expectedOf('shared_email').map(e => e.key)
+    expect(notesOf(shared, 'unconfirmed')).toEqual(['同じ人か（答えがないため、別の人として作る）'])
+    const [leave] = expectedOf('leave_and_return').map(e => e.key)
+    expect(notesOf(leave, 'unconfirmed')).toEqual([questionsOf(plan, leave)[0].question])
+    expect(p.notes.filter(n => n.kind === 'not_carried')).toHaveLength(plan.destinations.reduce((a, d) => a + d.notCarried.length, 0))
+    // The split company waits: its reason is the left-out one, not repeated as a note.
+    for (const e of expectedOf('corporate_split_place')) expect(notesOf(e.key, 'unconfirmed'), e.key).toEqual([])
+    expect(p.questions?.map(q => [q.id, q.blocking, q.answered])).toEqual(plan.questions.map(q => [q.id, q.blocking, false]))
+    // No note names another row.
+    for (const n of p.notes) for (const id of idOf.values()) if (id !== n.oldId) expect(n.text.includes(id)).toBe(false)
+  })
+
+  it('answers become 確認済み on each row; an answer not taken is a problem', () => {
+    const [shared] = expectedOf('shared_email').map(e => e.key)
+    const [leave] = expectedOf('leave_and_return').map(e => e.key)
+    const q = questionsOf(plan, shared)[0]
+    const l = questionsOf(plan, leave)[0]
+    const p = eduPlanOf(convertEduStudents({ oldType: OLD_TYPE, records, answers: [{ question: q.id, choice: 'separate' }, { question: l.id, text: '6/3〜9/1' }, { question: 'same_person:nope', choice: 'separate' }] }))
+    for (const id of q.oldIds) expect(p.notes.filter(n => n.oldId === id).map(n => [n.kind, n.text])).toContainEqual(['confirmed', '同じ人か：別の人（このまま）'])
+    expect(p.notes.filter(n => n.oldId === idOf.get(leave) && n.kind !== 'not_carried').map(n => [n.kind, n.text])).toEqual([['confirmed', '休学していた期間：6/3〜9/1']])
+    expect(p.problems).toEqual(['answer (to no question): no-such-question'])
   })
 })

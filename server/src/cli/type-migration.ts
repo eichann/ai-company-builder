@@ -18,8 +18,9 @@
  *   the closed old type when they next read (a change they try before that is refused by the server).
  * - verify (照合する), rollback (戻す), runs: as `services/type-migration.ts` says.
  *
- * Prints opaque ids, type and role names, counts and group handles only — never a title, a name, an address or a
- * group key — except `--viewer`, whose report is that member's own records.
+ * Prints opaque ids, type and role names, counts, group handles and the conversion's questions (ids naming old ids,
+ * kinds, choices) only — never a title, a name, an address or a group key — except `--viewer`, whose report is that
+ * member's own records. The answers file (`--answers`) answers the questions by id.
  *
  * The conversions (stage C step 5) are listed in `TYPE_MIGRATION_CONVERSIONS` by old type.
  */
@@ -30,10 +31,11 @@ import { sqliteMembershipRepository } from '../adapters/sqlite/memberships'
 import { sqliteTransactions } from '../adapters/sqlite/transactions'
 import { randomIds, systemClock } from '../adapters/system'
 import type { Clock, IdGenerator } from '../ports/clock'
-import { createTypeMigration, type MigrationConversion, type PlanCheck } from '../services/type-migration'
+import { EDU_STUDENT_CONVERSION } from './type-migrations/edu-student'
+import { createTypeMigration, type MigrationConversion, type MigrationPlan, type PlanCheck } from '../services/type-migration'
 
-/** The conversion of each old type (stage C step 5 adds 受講生 here). */
-export const TYPE_MIGRATION_CONVERSIONS: Readonly<Record<string, MigrationConversion>> = {}
+/** The conversion of each old type (stage C step 5's 受講生, wrapped for these commands). */
+export const TYPE_MIGRATION_CONVERSIONS: Readonly<Record<string, MigrationConversion>> = { [EDU_STUDENT_CONVERSION.oldType]: EDU_STUDENT_CONVERSION }
 
 export interface TypeMigrationCommandDeps {
   dbPath: string
@@ -64,10 +66,16 @@ function parse(argv: string[]): { args: string[]; flags: Map<string, string> } |
 function countLines(check: PlanCheck): string[] {
   return [
     ...Object.entries(check.counts).map(([role, c]) => `  ${role}: make ${c.make}, reuse ${c.reuse}`),
-    `  needs_review ${check.needsReview}, excluded ${check.excluded}, unconfirmed ${check.unconfirmed}, not_carried ${check.notCarried}`,
+    `  needs_review ${check.needsReview}, excluded ${check.excluded}, unconfirmed ${check.unconfirmed}, confirmed ${check.confirmed}, not_carried ${check.notCarried}`,
     `  problems ${check.problems.length}`,
     ...check.problems.map(p => `    ${p}`),
   ]
+}
+
+/** 分からない所, for the answers file: ids, kinds, the choices (none = answered in words), answered or not. */
+function questionLines(plan: MigrationPlan | undefined): string[] {
+  return (plan?.questions ?? []).map(q =>
+    `  question ${q.id} ${q.answered ? 'answered' : q.blocking ? 'open (rows wait)' : 'open'} ${q.choices.length > 0 ? `choices ${q.choices.join('|')}` : 'text'}`)
 }
 
 /** Exit code: 0 done, 1 refused / stopped, 2 usage. */
@@ -117,12 +125,12 @@ export function runTypeMigrationCommand(argv: string[], deps: TypeMigrationComma
       }
       deps.out(`company ${companyId}: ${conversion.oldType} → ${conversion.newTypes.join(', ')} (${conversion.id})`)
       if (!r.ok) {
-        if (r.check) for (const l of countLines(r.check)) deps.out(l)
+        if (r.check) for (const l of [...countLines(r.check), ...questionLines(r.plan)]) deps.out(l)
         else deps.out(`  ${r.reason}`)
         return 1
       }
       deps.out(`  old records ${r.oldRecords}`)
-      for (const l of countLines(r.check)) deps.out(l)
+      for (const l of [...countLines(r.check), ...questionLines(r.plan)]) deps.out(l)
       if (flags.has('--package')) writeFileSync(flags.get('--package') as string, `${JSON.stringify(r.package, null, 2)}\n`, { mode: 0o600 })
       deps.out(`  fingerprint ${r.package.fingerprint}`)
       return 0

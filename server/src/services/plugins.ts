@@ -71,6 +71,8 @@ const PLUGIN_CHANGED = { error: 'ほかの人がこのプラグインの設定�
 
 export function createPluginService(deps: PluginServiceDeps) {
   const { companyData, clock, shelf, transactions } = deps
+  /** The company's retired types for the type plan (`PluginServiceDeps.retiredType`). */
+  const retiredIn = (companyId: string) => (type: string) => deps.retiredType?.(companyId, type) ?? false
   const evaluation = createPluginEvaluation(deps)
   const { parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
   const { listItem, detail } = createPluginViews({ ...deps, evaluation })
@@ -148,7 +150,7 @@ export function createPluginService(deps: PluginServiceDeps) {
 
   /** 409 TYPE_EXTENSION_CONFLICT (with the sentences) when the package's types would go over the company's extensions or break a type in force. */
   function typeExtensionConflict(companyId: string, pkg: PluginPackage) {
-    const { conflicts, breakingUpgrade } = businessTypePlan(companyData, companyId, pkg.types)
+    const { conflicts, breakingUpgrade } = businessTypePlan(companyData, companyId, pkg.types, retiredIn(companyId))
     // A version removing or renaming something of a type in force is the plugin's to fix, not the company's.
     const words = breakingUpgrade ? TYPE_UPGRADE_BREAKING : TYPE_EXTENSION_CONFLICT
     return conflicts.length > 0 ? refuse('conflict', words.error, { code: words.code, conflicts }) : null
@@ -344,7 +346,7 @@ export function createPluginService(deps: PluginServiceDeps) {
           repo.addMapping({ pluginId, version: 1, text: found.recommendedMapping, createdAt: at, createdBy: member.userId },
             history(pluginId, 'mapping', member.userId, at, { version: 1, from: 'recommended' }))
         }
-        if (row.enabled && manifest.role === 'business') storeBusinessTypes(companyData, member.companyId, found.pkg.types, at)
+        if (row.enabled && manifest.role === 'business') storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
         return ok('written')
       })
       if (!written.ok) return written
@@ -362,7 +364,7 @@ export function createPluginService(deps: PluginServiceDeps) {
             if (typeExtensionConflict(member.companyId, found.pkg)) return false
             if (!repo.changeInstall(pluginId, seenOf(seen), { enabled: true }, at, member.userId,
               history(pluginId, 'enable', member.userId, at, { version: seen.version, from: 'install' }))) return false
-            storeBusinessTypes(companyData, member.companyId, found.pkg.types, at)
+            storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
             return true
           })
           if (turnedOn) deps.recordsOn?.(member)
@@ -415,7 +417,7 @@ export function createPluginService(deps: PluginServiceDeps) {
           const result = turnOn(false)
           if (result === 'changed') return pluginChanged()
           // Its types are the company's from now on (owner decision 2026-11-01), import or not.
-          if (result === 'on') storeBusinessTypes(companyData, member.companyId, p.found.pkg.types, at)
+          if (result === 'on') storeBusinessTypes(companyData, member.companyId, p.found.pkg.types, at, retiredIn(member.companyId))
           return ok(result)
         })
         if (!turned.ok) return turned
