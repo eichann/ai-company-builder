@@ -18,12 +18,14 @@
  *   (`record_migration_made`): a second old record of the same group, a resumed run or another run finds it;
  * - writes the new record, its ledger entry and both bookkeeping rows in **one transaction**.
  *
- * Whether a type is retired (read-only because it was moved) is judged in one place elsewhere (段C 順3); this writer
- * takes that answer as a function (`retired`): the old type must be read-only while it writes, a new type must not be.
+ * Whether a type is 「見るだけ」 because of a migration is judged in one place (`services/type-retirement.ts`, from the
+ * run table); this writer takes that answer (`retirement`) and does not go through the engine's closed-type checks:
+ * it writes only while the old type is `retired` and the new type is `moving` (the run it writes for is switching).
  */
 import { MIGRATION_ACTOR } from '../../../shared/core/core-types'
 import type { LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { normalizeRecordTitle, type TypeDefinition } from '../../../shared/core/record-types'
+import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { MigrationResult, MigrationRunRow } from '../../ports/record-migrations'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
@@ -41,10 +43,10 @@ export const MIGRATION_CREATE_NOTE = '前の形の記録から移しました'
 
 export interface MigrationWriterDeps extends Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf'> {
   /**
-   * Is this type retired — read-only because its records were moved (段C 順3's one judgement)? The writer refuses
-   * unless the old type is, and refuses to write a new type that is.
+   * Why a migration keeps this type 「見るだけ」 now, or null (`TypeRetirement.reasonOf`, read from the run table). The
+   * writer refuses unless the old type is `retired` and the new type `moving` — it is the one writer of a moving type.
    */
-  retired: (companyId: string, type: string) => boolean
+  retirement: (companyId: string, type: string) => TypeRetirementReason | null
 }
 
 export interface MigrationStartInput {
@@ -85,12 +87,26 @@ export interface MigrationLeaveInput {
 
 export type MigrationRefusal =
   | 'records-off' | 'run-not-found' | 'run-not-switching' | 'already-switching' | 'type-unknown' | 'not-server-type' | 'same-type'
-  | 'old-type-not-read-only' | 'type-retired' | 'type-not-in-run' | 'not-in-package' | 'old-record-missing'
-  | 'bad-value' | 'bad-link' | 'wider-than-old' | 'wider-than-parent' | 'group-type-differs' | 'destination-differs'
+  | 'old-type-not-read-only' | 'type-not-moving' | 'type-not-in-run' | 'not-in-package' | 'old-record-missing'
+  | 'clock-behind' | 'bad-value' | 'bad-link' | 'wider-than-old' | 'wider-than-parent' | 'group-type-differs' | 'destination-differs'
 
 export type MigrationOutcome<T> = ({ ok: true } & T) | { ok: false; reason: MigrationRefusal; detail?: string }
 
-type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience'>
+export type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience'>
+
+/**
+ * Is every member who reads `next` also a reader of `old` (new ⊆ old)? `placeWithin` answers it for a shared place;
+ * an owner-only record it counts as never wider (a task linked to its owner's project), so here the owner must read the
+ * old record themselves. The writer asks it before every write; the operator's 試す and 照合する ask the same.
+ */
+export function placeWithinOld(deps: Pick<RecordEngineDeps, 'companyData' | 'roleOf'>, companyId: string, next: Place, old: Place): boolean {
+  const scopes = deps.companyData.forCompany(companyId).scopes.listWithRules()
+  if (next.personalOwner !== null) {
+    const role = deps.roleOf(companyId, next.personalOwner)
+    return role !== null && recordReader({ companyId, userId: next.personalOwner, role }, scopes).record(old)
+  }
+  return placeWithin(companyId, scopes, u => deps.roleOf(companyId, u), next, old)
+}
 
 const refuse = (reason: MigrationRefusal, detail?: string): { ok: false; reason: MigrationRefusal; detail?: string } => (detail ? { ok: false, reason, detail } : { ok: false, reason })
 
@@ -98,19 +114,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
   const recordsOf = (companyId: string) => deps.companyData.forCompany(companyId).records
   const bookOf = (companyId: string) => deps.companyData.forCompany(companyId).recordMigrations
 
-  /**
-   * Is every member who reads `next` also a reader of `old` (new ⊆ old)? `placeWithin` answers it for a shared place;
-   * an owner-only record it counts as never wider (a task linked to its owner's project), so here the owner must
-   * read the old record themselves.
-   */
-  function withinOld(companyId: string, next: Place, old: Place): boolean {
-    const scopes = deps.companyData.forCompany(companyId).scopes.listWithRules()
-    if (next.personalOwner !== null) {
-      const role = deps.roleOf(companyId, next.personalOwner)
-      return role !== null && recordReader({ companyId, userId: next.personalOwner, role }, scopes).record(old)
-    }
-    return placeWithin(companyId, scopes, u => deps.roleOf(companyId, u), next, old)
-  }
+  const withinOld = (companyId: string, next: Place, old: Place) => placeWithinOld(deps, companyId, next, old)
 
   /** The old records, read again: live, of the run's old type, on the server only. */
   function oldRows(records: RecordRepository, run: MigrationRunRow, ids: string[]): RecordRow[] | null {
@@ -125,7 +129,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
     const run = bookOf(companyId).run(runId)
     if (!run) return refuse('run-not-found')
     if (run.state !== 'switching') return refuse('run-not-switching')
-    if (!deps.retired(companyId, run.oldType)) return refuse('old-type-not-read-only')
+    if (deps.retirement(companyId, run.oldType) !== 'retired') return refuse('old-type-not-read-only')
     return { ok: true, run }
   }
 
@@ -181,6 +185,9 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       const rows = records.byIds(oldIds)
       if (rows.length !== oldIds.length || rows.some(r => r.removedAt !== null || r.type !== input.oldType || r.path !== null)) return refuse('old-record-missing')
       const at = deps.clock.now()
+      // The later run decides which types are closed (`typeRetirementsOf`, by `startedAt`): a clock behind the last run
+      // of this old type would let a rolled-back run decide over this one. Stop rather than start one that would not count.
+      if (bookOf(companyId).runs().some(r => r.oldType === input.oldType && r.startedAt >= at)) return refuse('clock-behind')
       const run: MigrationRunRow = {
         id: `mig.${deps.ids.newToken().slice(0, 32)}`, oldType: input.oldType, newTypes, state: 'switching', packageFingerprint: input.packageFingerprint,
         oldIds, approvedBy: input.approvedBy, approvedAt: input.approvedAt, startedAt: at, updatedAt: at,
@@ -198,7 +205,8 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       if (!opened.ok) return opened
       const { run } = opened
       if (!run.newTypes.includes(input.type)) return refuse('type-not-in-run')
-      if (deps.retired(companyId, input.type)) return refuse('type-retired')
+      // Only the run's own new types while it switches: never one opened by 済み (people may be changing it) or withdrawn.
+      if (deps.retirement(companyId, input.type) !== 'moving') return refuse('type-not-moving')
       const oldIds = [...new Set(input.oldIds)]
       const placeFrom = input.placeFrom ?? oldIds[0]
       if (oldIds.length === 0 || !oldIds.includes(placeFrom) || oldIds.some(id => !run.oldIds.includes(id))) return refuse('not-in-package')
@@ -301,8 +309,8 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       })
     },
 
-    /** End a run: `done` from switching (照合が済んだ), `reverted` from switching or done (戻す). Compare-and-set. */
-    end(companyId: string, runId: string, to: 'done' | 'reverted'): MigrationOutcome<{ run: MigrationRunRow }> {
+    /** End a run: `done` from switching (照合が済んだ), `rolled_back` from switching or done (戻す). Compare-and-set. */
+    end(companyId: string, runId: string, to: 'done' | 'rolled_back'): MigrationOutcome<{ run: MigrationRunRow }> {
       const book = bookOf(companyId)
       const run = book.run(runId)
       if (!run) return refuse('run-not-found')

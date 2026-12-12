@@ -220,3 +220,27 @@ describe('the import writer (a connector plugin\'s results)', () => {
     expect(writer.apply('b', input).ok).toBe(true)
   })
 })
+
+describe('wired to the run table (no runs handed in): what the migration command writes closes and opens the types', () => {
+  it('切替中 → TYPE_RETIRED and TYPE_MIGRATING, 済み opens the new type, 戻した opens the old one and withdraws the new', async () => {
+    const own = new Database(':memory:')
+    initDatabase(own)
+    const { createServices } = await import('../../src/composition')
+    const real = createServices(own, { enabled: false, reason: 'missing', detail: '' } as never)
+    const was = conn
+    conn = own
+    company('a')
+    conn = was
+    const book = sqliteCompanyData(own).forCompany('a').recordMigrations
+    const at = '2026-12-12T03:00:00.000Z'
+    expect(book.startRun({ id: 'mig.1', oldType: 'edu_student', newTypes: ['edu_person'], state: 'switching', packageFingerprint: 'sha256:x', oldIds: [], approvedBy: 'u-owner', approvedAt: at, startedAt: at, updatedAt: at })).toBe(true)
+    const make = (type: string) => code(real.recordEngine.create(m('u-alice'), HUMAN, { type, title: '田中', folder: '営業部', ...(type === 'edu_student' ? { fields: { assignee: 'u-alice' } } : {}) }))
+    expect([make('edu_student'), make('edu_person')]).toEqual(['TYPE_RETIRED', 'TYPE_MIGRATING'])
+    expect(ok(real.records.types(m('u-alice'))).retiredTypes).toEqual({ edu_person: 'moving', edu_student: 'retired' })
+    book.setRunState('mig.1', 'switching', 'done', at)
+    expect([make('edu_student'), make('edu_person')]).toEqual(['TYPE_RETIRED', undefined])
+    book.setRunState('mig.1', 'done', 'rolled_back', at)
+    expect([make('edu_student'), make('edu_person')]).toEqual([undefined, 'TYPE_MIGRATION_WITHDRAWN'])
+    own.close()
+  })
+})

@@ -10,8 +10,9 @@
  *   than the parent it follows;
  * - the old records, their state and their ledger are never written (a new id that collides stops everything);
  * - a group's record is made once per company: a second old record, a repeated call, another run all find it;
- * - only while its run is switching, the old type read-only, the new type not retired, for old ids of the approval;
- *   one switching run per old type; a destination is never changed.
+ * - only while its run is switching, the old type `retired` and the new type `moving` as the run table makes them
+ *   (the real judgement, services/type-retirement.ts: the writer writes a type closed to everyone else), for old ids of
+ *   the approval; one switching run per old type; a destination is never changed.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -23,6 +24,8 @@ import type { RecordRow } from '../../src/ports/records'
 import { recordReaders } from '../../src/services/record-access'
 import { createMigrationRecordWriter, MIGRATION_CREATE_ACTION, type MigrationRecordWriter } from '../../src/services/record-engine'
 import { ensureCoreTypes } from '../../src/services/record-index'
+import { createTypeRetirement } from '../../src/services/type-retirement'
+import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 
 const TS = '2026-12-12T00:00:00.000Z'
@@ -41,8 +44,10 @@ const NEW_TYPES = ['edu_person', 'edu_contract', 'edu_enrollment']
 let conn: Database.Database
 let source: CompanyDataSource
 let writer: MigrationRecordWriter
-let retired: Set<string>
+/** A judgement put over the run table's (null: the table's own). */
+let judged: ((type: string) => TypeRetirementReason | null) | null
 let token = 0
+let tick = 0
 
 const run = (sql: string, ...args: unknown[]) => conn.prepare(sql).run(...args)
 const records = () => source.forCompany(CO).records
@@ -88,13 +93,14 @@ beforeEach(() => {
   conn = new Database(':memory:')
   initDatabase(conn)
   source = sqliteCompanyData(conn)
-  retired = new Set(['edu_student'])
+  judged = null
+  const retirement = createTypeRetirement({ runsOf: co => source.forCompany(co).recordMigrations.runs() })
   writer = createMigrationRecordWriter({
     companyData: source, transactions: sqliteTransactions(conn),
-    clock: { now: () => TS, nowMs: () => Date.parse(TS) },
+    clock: { now: () => new Date(Date.parse(TS) + tick++).toISOString(), nowMs: () => Date.parse(TS) },
     ids: { newId: () => crypto.randomUUID(), newToken: () => `${String(token++).padStart(16, '0')}${'f'.repeat(48)}` },
     roleOf, isMember: (co, u) => roleOf(co, u) !== null,
-    retired: (_co, type) => retired.has(type),
+    retirement: (co, type) => (judged ? judged(type) : retirement.reasonOf(co, type)),
   })
   run('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', CO, CO, CO, 'u-owner', TS, TS)
   for (const u of USERS) run('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', `m-${u}`, u, CO, ROLES[u] ?? 'member', TS, TS)
@@ -255,21 +261,30 @@ describe('the run', () => {
     const a = student()
     const r = start([a])
     expect(reason(writer.start(CO, { oldType: 'edu_student', newTypes: NEW_TYPES, packageFingerprint: 'f', oldIds: [a], approvedBy: 'u-owner', approvedAt: TS }))).toBe('already-switching')
-    value(writer.end(CO, r.id, 'reverted'))
+    value(writer.end(CO, r.id, 'rolled_back'))
     expect(reason(person(r.id, [a], 'x'))).toBe('run-not-switching')
     expect(reason(writer.end(CO, r.id, 'done'))).toBe('run-not-switching')
+    // A clock behind the last run of the old type: the rolled-back run would still decide, so nothing starts.
+    tick -= 100
+    expect(reason(writer.start(CO, { oldType: 'edu_student', newTypes: NEW_TYPES, packageFingerprint: 'f', oldIds: [a], approvedBy: 'u-owner', approvedAt: TS }))).toBe('clock-behind')
+    expect(book().runs()).toHaveLength(1)
   })
 
-  it('the old type must be read-only, a new type not retired, and in the run', () => {
+  it('writes a new type while the run table keeps it moving, never an open or withdrawn one, and only types of the run', () => {
     const a = student()
     const r = start([a])
-    retired.delete('edu_student')
+    // The run table's judgement: the old type retired, the new ones moving (closed to the engine, open to this writer).
+    expect(createTypeRetirement({ runsOf: () => book().runs() }).retirements(CO)).toEqual({ edu_contract: 'moving', edu_enrollment: 'moving', edu_person: 'moving', edu_student: 'retired' })
+    expect(value(person(r.id, [a], 'p')).created).toBe(true)
+    judged = t => (t === 'edu_student' ? null : 'moving')
     expect(reason(person(r.id, [a], 'x'))).toBe('old-type-not-read-only')
-    retired.add('edu_student')
-    retired.add('edu_person')
-    expect(reason(person(r.id, [a], 'x'))).toBe('type-retired')
+    for (const was of [null, 'withdrawn', 'retired'] as const) {
+      judged = t => (t === 'edu_student' ? 'retired' : was)
+      expect(reason(person(r.id, [a], 'x')), String(was)).toBe('type-not-moving')
+    }
+    judged = null
     expect(reason(writer.make(CO, r.id, { oldIds: [a], role: 'task', groupKey: 'x', type: 'task', title: 'X', state: 'todo', fields: {}, links: {} }))).toBe('type-not-in-run')
     expect(reason(writer.start(CO, { oldType: 'edu_person', newTypes: ['edu_person'], packageFingerprint: 'f', oldIds: [], approvedBy: 'u-owner', approvedAt: TS }))).toBe('same-type')
-    expect(count('record_migration_made')).toBe(0)
+    expect(count('record_migration_made')).toBe(1)
   })
 })

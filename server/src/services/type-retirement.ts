@@ -9,13 +9,20 @@
  * Read on every ask (no cache): a run that enters 切替中 closes the types at once, for writes already on their way too.
  */
 import { retirementOf, typeRetirementsOf, type TypeMigrationRunShape, type TypeRetirementReason, type TypeRetirements } from '../../shared/core/type-retirement'
+import type { CompanyDataSource } from '../ports/company-data'
 
 export interface TypeRetirementDeps {
-  /**
-   * The company's migration runs (the run table of stage C ④). Until that table exists composition.ts gives none:
-   * nothing is closed.
-   */
+  /** The company's migration runs: the run table (`recordedMigrationRuns`); tests may hand runs in. */
   runsOf(companyId: string): readonly TypeMigrationRunShape[]
+}
+
+/**
+ * The company's runs as the run table holds them (`record_migration_runs`, written only by the migration writer):
+ * what composition.ts and the operator's migration commands both read, so 切替中・済み・戻した close and open the
+ * same types in the server and in the command.
+ */
+export function recordedMigrationRuns(companyData: CompanyDataSource): (companyId: string) => readonly TypeMigrationRunShape[] {
+  return companyId => companyData.forCompany(companyId).recordMigrations.runs()
 }
 
 export function createTypeRetirement(deps: TypeRetirementDeps) {

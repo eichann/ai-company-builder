@@ -47,6 +47,9 @@ export function sqliteRecordMigrationRepository(conn: Database.Database, company
         .get(companyId, oldType) as RunRow | undefined
       return r ? toRun(r) : null
     },
+    runs() {
+      return (conn.prepare(`SELECT ${RUN_COLUMNS} FROM record_migration_runs WHERE company_id = ? ORDER BY started_at, id`).all(companyId) as RunRow[]).map(toRun)
+    },
     setRunState(id, from, to, at) {
       return conn.prepare('UPDATE record_migration_runs SET state = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = ?')
         .run(to, at, companyId, id, from).changes === 1
@@ -55,6 +58,10 @@ export function sqliteRecordMigrationRepository(conn: Database.Database, company
       const r = conn.prepare(`SELECT old_type, role, group_key, record_id, run_id, created_at FROM record_migration_made
         WHERE company_id = ? AND old_type = ? AND role = ? AND group_key = ?`).get(companyId, oldType, role, groupKey) as MadeRow | undefined
       return r ? toMade(r) : null
+    },
+    madeFor(oldType) {
+      return (conn.prepare(`SELECT old_type, role, group_key, record_id, run_id, created_at FROM record_migration_made
+        WHERE company_id = ? AND old_type = ? ORDER BY role, group_key`).all(companyId, oldType) as MadeRow[]).map(toMade)
     },
     insertMade(row) {
       conn.prepare(`INSERT INTO record_migration_made (company_id, old_type, role, group_key, record_id, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)

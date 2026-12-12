@@ -5,9 +5,14 @@
  * (services/record-engine/migration-writer.ts), inside its transactions; the old records themselves are never here.
  */
 
-/** A run's state: `switching` (the old type is read-only, writing in progress), `done`, `reverted`. Nothing else. */
-export const MIGRATION_RUN_STATES = ['switching', 'done', 'reverted'] as const
-export type MigrationRunState = typeof MIGRATION_RUN_STATES[number]
+import type { TypeMigrationState } from '../../shared/core/type-retirement'
+
+/**
+ * A run's state: `switching` (切替中: the old type is read-only, writing in progress), `done` (済み), `rolled_back`
+ * (戻した). Nothing else. The same states the retirement rule reads (`shared/core/type-retirement.ts`): a run row is
+ * what decides which types are 「見るだけ」.
+ */
+export type MigrationRunState = TypeMigrationState
 
 /** What became of one old record for one role: moved, left for a person to look at, or out of the move. */
 export const MIGRATION_RESULTS = ['migrated', 'needs_review', 'excluded'] as const
@@ -61,10 +66,14 @@ export interface RecordMigrationRepository {
   run(id: string): MigrationRunRow | null
   /** The run of this old type now switching, if any. */
   switchingRun(oldType: string): MigrationRunRow | null
+  /** Every run of the company, oldest first (what the retirement judgement reads: services/type-retirement.ts). */
+  runs(): MigrationRunRow[]
   /** Compare-and-set of a run's state; false when it was not `from`. */
   setRunState(id: string, from: MigrationRunState, to: MigrationRunState, at: string): boolean
   /** The new record made for this group, in any run (a group is made once per company). */
   made(oldType: string, role: string, groupKey: string): MigrationMadeRow | null
+  /** Every new record made for an old type, in any run (a later run must reuse each one: services/type-migration.ts). */
+  madeFor(oldType: string): MigrationMadeRow[]
   /** Record a new record of a group; throws when the group already has one (the caller looked first, in its transaction). */
   insertMade(row: MigrationMadeRow): void
   destination(oldType: string, oldId: string, role: string): MigrationDestinationRow | null

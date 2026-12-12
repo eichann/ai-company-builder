@@ -100,7 +100,7 @@ import { createBrokerRelay } from './services/broker-relay'
 import { createBrokerKeyCheck, type BrokerKeyCheckService } from './services/broker-key-check'
 import { createRecordIndexer } from './services/record-index'
 import { createRecordService } from './services/records'
-import { createTypeRetirement } from './services/type-retirement'
+import { createTypeRetirement, recordedMigrationRuns } from './services/type-retirement'
 import type { TypeMigrationRunShape } from '../shared/core/type-retirement'
 import { createBundleKinds } from './services/bundle-kinds'
 import { createAffiliationService } from './services/affiliation'
@@ -216,8 +216,8 @@ export interface ServiceOptions {
   /** The opened list of maps and lines (default: shared/browser-connectors/opened.json). */
   browserOpened?: BrowserOpenedListSource
   /**
-   * A company's type migration runs (records.md "Retired types"; default: none — stage C ④'s run table replaces it).
-   * Tests: runs that retire a type.
+   * A company's type migration runs (records.md "Retired types"; default: the run table, `record_migration_runs`).
+   * Tests: runs that retire a type without a run row.
    */
   typeMigrationRuns?: (companyId: string) => readonly TypeMigrationRunShape[]
 }
@@ -420,9 +420,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // Retired types (records.md "Retired types"): a migration keeps its old type 「見るだけ」 from 切替中 on, its new
   // types until it is done (and again after a rollback). The one answer is `typeRetirement.reasonOf`; `typeOff` folds
-  // it in, so every writer, list and notice that asks whether a type is 「見るだけ」 covers it too. The migration runs
-  // come from stage C ④'s run table; until it exists, none.
-  const typeRetirement = createTypeRetirement({ runsOf: options.typeMigrationRuns ?? (() => []) })
+  // it in, so every writer, list and notice that asks whether a type is 「見るだけ」 covers it too. The runs are the run
+  // table's, read on every ask: the operator's command (cli/type-migration.ts) writes them from its own process.
+  const typeRetirement = createTypeRetirement({ runsOf: options.typeMigrationRuns ?? recordedMigrationRuns(shared.companyData) })
   const retirementOf = (companyId: string, type: string) => typeRetirement.reasonOf(companyId, type)
   const typeOff = (companyId: string, type: string) => retirementOf(companyId, type) !== null || features.typeOff(companyId, type)
   const featureOn = (feature: 'meetings' | 'inbox' | 'decisions' | 'projects') => (companyId: string) => features.isOn(companyId, feature)

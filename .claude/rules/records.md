@@ -198,8 +198,9 @@ closed too (only the migration's own writer writes them), and a rollback never l
   nudge's refusal) are `TYPE_RETIREMENT_WORDS` there. The server's answer per company: `services/type-retirement.ts`
   `createTypeRetirement({ runsOf })` → `reasonOf(companyId, type)` / `retirements(companyId)`, read on every ask (no
   cache). Everything else asks it through composition.ts; the migration writer (stage C ④) bypasses the engine and
-  writes only the new types while they are `moving`, never an old record. The runs come from stage C ④'s run table;
-  until it exists `ServiceOptions.typeMigrationRuns` gives none (tests hand runs in).
+  writes only the new types while they are `moving`, never an old record. The runs are the run table's
+  (`record_migration_runs`, `recordedMigrationRuns(companyData)`: composition.ts and the operator's command read the
+  same rows; `ServiceOptions.typeMigrationRuns` only lets a test hand runs in).
 - **Where it stops writes** — composition's `typeOff` folds it in, so every path that already asked 「見るだけ」 asks it:
   the engine's create (person and AI), actions, undo, file and record links, 非公開にする (`featureOffRefusal`, which
   answers 409 with the reason's code — **`TYPE_RETIRED`** 「この種類の記録は新しい形に移しました…」, **`TYPE_MIGRATING`**
@@ -285,8 +286,8 @@ closed too (only the migration's own writer writes them), and a rollback never l
   `TYPE_EXTENSION_CONFLICT`). A type a migration retired takes no new definition under its name,
   even an additive one (`retired_type`; a plugin version naming it is a conflict) — the caller says
   which types are retired (`ApplyInput.retiredType`, `RecordIndexerDeps.retiredType`,
-  `businessTypePlan`'s `retiredType`); nothing passes it until the migration's run record exists
-  (stage C step 4). The push checker does not ask: it sees the file before and after a push, not the
+  `businessTypePlan`'s `retiredType`); composition.ts does not pass it yet — the run table exists
+  since stage C step 4, wiring it to the index and plugin plans is still to do. The push checker does not ask: it sees the file before and after a push, not the
   versions kept on the server, so such a push lands and the index reports it (like `type_version`).
   Test: `tests/unit/type-retired-names.test.ts` (mutation-checked).
 - **State names** (`state_labels: { <state>: <shown as> }`, `TypeDefinition.stateLabels`; owner decision
@@ -2134,7 +2135,8 @@ ledger. `createMigrationRecordWriter` (`services/record-engine/migration-writer.
 AI or plugin gets it (the ordinary create and the service / external writers are unchanged).
 
 - **Bookkeeping** (`ports/record-migrations.ts`, handle `recordMigrations`, `db/schema/record-migrations.ts`, new tables
-  only): `record_migration_runs` (old type, new types, state `switching` / `done` / `reverted` only, the approved
+  only): `record_migration_runs` (old type, new types, state `switching` / `done` / `rolled_back` only — the retirement
+  rule's own states, so a run row is what closes and opens the types —, the approved
   package's **fingerprint** and its old ids — not its contents, which would copy record texts out of the content store's
   reach — who approved and when; at most one `switching` run per old type: a partial unique index);
   `record_migration_made` ((old type, role, group key) → the new record, **once per company** whatever the run);
@@ -2142,9 +2144,11 @@ AI or plugin gets it (the ordinary create and the service / external writers are
   reason; never changed once written).
 - **`start`** (switching; server types only; old ids live records of the old type), **`make`** (one new record of a
   group for one or more old records, in **any state**, its links, and the destinations — one transaction), **`leave`**
-  (要確認 / 対象外 with a reason), **`end`** (`done` from switching, `reverted` from switching or done; compare-and-set).
-  `make` refuses unless the run is switching, the old type is retired and the new type is not (`retired`, injected
-  until 順3's judgement is wired), the old ids are in the approval and still live (read again in the transaction).
+  (要確認 / 対象外 with a reason), **`end`** (`done` from switching, `rolled_back` from switching or done; compare-and-set).
+  `start` refuses when the clock is not past the last run of the old type (`clock-behind`: the later run decides).
+  `make` refuses unless the run is switching, the retirement judgement (`retirement`, the run table's) says the old
+  type is `retired` and the new type `moving` (`type-not-moving`: never one 済み opened or a rollback withdrew), the old
+  ids are in the approval and still live (read again in the transaction).
 - **Who sees it**: every layer of the old record is copied — folder (a private folder's too), owner-only, the
   members-only list with its groups and departments, the audience — and then **new ⊆ old** for every old record it
   comes from (`placeWithin`; an owner-only new record only when its owner reads the old one) and never wider than a
@@ -2153,6 +2157,26 @@ AI or plugin gets it (the ordinary create and the service / external writers are
   `migrate_create` by `MIGRATION_ACTOR`, so it carries the `migration` origin (no event-triggered job takes it).
 - Tests: `server/tests/unit/record-migration-writer.test.ts` — each guard mutation-checked; `jobs-schema.test.ts`
   (additive), `company-scoped-sql.test.ts` (the handle).
+- **The operator's commands** (順6, `services/type-migration.ts`, `cli/type-migration.ts`; never a server, no startup
+  migration: the tables must exist): **trial** (試す: read-only connection; the conversion — stage C step 5, a
+  `MigrationConversion` listed in `TYPE_MIGRATION_CONVERSIONS` by old type, pure: records + the people's answers → plan
+  of groups per role in write order, left-outs, notes — and the plan's check: every old id × role has one destination,
+  new ⊆ old, a group made by an earlier run reused with the same contents and every one of them reused, an earlier
+  destination unchanged; then the **approval package**: old ids, a digest per old record (title, summary, state,
+  fields, version, links, every layer of the place, ledger length), type versions, answers, conversion id, roles, a
+  digest of the plan, the fingerprint — no record text). **apply** (切り替える: an owner's id; the live data must give the
+  same fingerprint — one old record changed, a title or a link alone included → nothing written; resumes the
+  switching run of the same package, refuses another package while one switches; roles in order, left-outs, 照合,
+  済み; sends no `records` signal — the push is the server process's; apps catch up when they next read). **verify**
+  (照合する). **rollback** (戻す: the latest run of its old type only; refused, naming the records, when a new record
+  has an entry after the move's, another state version, a changed row or a link from a record the move did not make;
+  else 戻した in one transaction, nothing deleted). **Moving again after a rollback reuses the earlier records** (same
+  group keys); a plan that would leave one out or change it stops before writing. Reports print opaque ids, roles,
+  types, counts and keyed group handles (never a group key); a viewer's report (`--viewer`) holds only the old
+  records that member reads, no totals, a group's size only when they read all of it, and always the closing line
+  「あなたが見られない記録があれば、見られる人に別の表を渡します。」.
+  Tests: `server/tests/unit/type-migration.test.ts` (each guard mutation-checked), `tests/integration/type-retirement.test.ts`
+  「wired to the run table」.
 
 ## The state engine (4-3, `services/record-engine.ts`)
 

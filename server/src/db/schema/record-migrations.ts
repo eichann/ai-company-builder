@@ -2,7 +2,7 @@
  * Moving records to new types (型の移行 段C, records.md "Moving records to new types"): new tables only, behind the
  * company handle (`recordMigrations`, adapters/sqlite/record-migrations.ts). An older build never reads them.
  *
- * - `record_migration_runs`: one run of moving an old type. Its state is switching / done / reverted, and at most one
+ * - `record_migration_runs`: one run of moving an old type. Its state is switching / done / rolled_back, and at most one
  *   run of an old type is switching at a time (the partial unique index).
  * - `record_migration_made`: the new record made for (old type, role, group key) — once per company, whatever the run,
  *   so a run resumed or run again never makes a group twice.
@@ -14,7 +14,7 @@ export const recordMigrationSchema = `
     id TEXT NOT NULL,
     old_type TEXT NOT NULL,
     new_types TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('switching', 'done', 'reverted')),
+    state TEXT NOT NULL CHECK (state IN ('switching', 'done', 'rolled_back')),
     package_fingerprint TEXT NOT NULL,
     old_ids TEXT NOT NULL,
     approved_by TEXT NOT NULL,
