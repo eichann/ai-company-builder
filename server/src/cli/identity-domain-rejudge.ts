@@ -20,7 +20,7 @@
  */
 import Database from 'better-sqlite3'
 import { rejudgeDomainOnlyMerges, type RejudgeMember } from '../../shared/core/identity'
-import { sqliteIdentityRepository } from '../adapters/sqlite/identities'
+import { sqliteCompanyData } from '../adapters/sqlite/company-data'
 
 /** The report's lines for one company's identity members. */
 export function rejudgeLines(companyId: string, members: readonly RejudgeMember[]): string[] {
@@ -37,7 +37,7 @@ export function rejudgeLines(companyId: string, members: readonly RejudgeMember[
 
 /**
  * Every company (or the one named) of the database at `dbPath`. Only this read-only connection is opened, read through
- * the identities adapter (which, like every adapter, opens nothing itself); `db/index.ts` is never imported — it would
+ * the company's handle (`forCompany(id).identities`; no adapter opens anything itself); `db/index.ts` is never imported — it would
  * open the server's database for writing, run migrations and switch it to WAL (Codex review 2026-12-12).
  */
 export function rejudgeReport(dbPath: string, onlyCompany?: string): string[] | null {
@@ -45,8 +45,9 @@ export function rejudgeReport(dbPath: string, onlyCompany?: string): string[] | 
   try {
     const companies = (conn.prepare('SELECT id FROM companies ORDER BY id').all() as Array<{ id: string }>).map(r => r.id)
     if (onlyCompany !== undefined && !companies.includes(onlyCompany)) return null
+    const source = sqliteCompanyData(conn)
     return (onlyCompany !== undefined ? [onlyCompany] : companies).flatMap(id => {
-      const identities = sqliteIdentityRepository(conn, id)
+      const { identities } = source.forCompany(id)
       const members: RejudgeMember[] = identities.memberRecordIds()
         .flatMap(recordId => identities.member(recordId) ?? [])
         .sort((a, b) => (a.joinedAt < b.joinedAt ? -1 : a.joinedAt > b.joinedAt ? 1 : a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0))
