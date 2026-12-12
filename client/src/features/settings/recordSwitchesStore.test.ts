@@ -51,3 +51,28 @@ test('a failed first read is not kept: asked again (the settings opened, the com
   await tick()
   assert.equal(store.view('u1', 'c1').switches, OFF_TASKS)
 })
+
+test('re-reads after a failure are one read, and a read begun before a change never overwrites what the change answered', async () => {
+  const ON_TASKS = { switches: { tasks: { value: 'on', show: true, runs: true, chosen: 'on', companyDefault: 'on' } } } as unknown as MyRecordSwitches
+  const pending: Array<(r: RecordSwitchesResult) => void> = []
+  let reads = 0
+  let first = true
+  const store = createRecordSwitchesStore({
+    getRecordSwitches: () => {
+      reads++
+      if (first) { first = false; return Promise.resolve({ success: false, offline: true, code: null, error: 'つながりません' }) }
+      return new Promise(resolve => { pending.push(resolve) })
+    },
+    setRecordSwitch: async () => ({ success: true, switches: ON_TASKS }),
+  })
+  store.view('u1', 'c1')
+  await tick()
+  assert.equal(store.view('u1', 'c1').status, 'failed')
+  store.retryFailed() // back on line
+  store.retry('u1', 'c1') // the settings opened
+  assert.equal(reads, 2, 'the two re-reads are one')
+  await store.change('u1', 'c1', 'tasks', 'on')
+  for (const resolve of pending) resolve({ success: true, switches: OFF_TASKS })
+  await tick()
+  assert.equal(store.view('u1', 'c1').switches, ON_TASKS, 'the older read is dropped')
+})

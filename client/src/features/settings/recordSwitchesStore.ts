@@ -3,7 +3,8 @@
 // for; a change keeps what the server answered. Nothing is kept on this PC, and nothing outlives the account: a sign-out
 // or another account forgets everything (`forget`), so one member's choices never show on another's screen.
 // A failed read is not the answer: it is read again when asked again (`retry`: the settings opened, the company shown
-// again) and when the PC is back on line (`retryFailed`); meanwhile nothing is hidden.
+// again) and when the PC is back on line (`retryFailed`); meanwhile nothing is hidden. Reads asked together are one, and
+// an answer to a read (or change) begun before the latest change is older than it and dropped (Codex review of #1191).
 import type { MyRecordSwitches, RecordSwitch, RecordSwitchesResult, RecordSwitchValue } from '../../../shared/record-switches'
 import { useAuthStore } from '../../stores/authStore'
 import { getRecordSwitches, setRecordSwitch, type RecordSwitchPort } from './api'
@@ -26,6 +27,11 @@ export function createRecordSwitchesStore(port?: RecordSwitchPort) {
   let views = new Map<string, RecordSwitchesView>()
   /** Bumped by `forget`: an answer to a read asked before it is dropped. */
   let era = 0
+  /** The read under way per key: asked again meanwhile, it is the same read. */
+  const reading = new Set<string>()
+  /** Changes sent per key: a read (or change) answered after a later change began is older than that change, and dropped. */
+  const changes = new Map<string, number>()
+  const changesOf = (key: string) => changes.get(key) ?? 0
   const listeners = new Set<() => void>()
   const tell = () => { for (const l of listeners) l() }
   const put = (key: string, view: RecordSwitchesView) => { views.set(key, view); tell() }
@@ -39,10 +45,15 @@ export function createRecordSwitchesStore(port?: RecordSwitchPort) {
   }
 
   async function load(key: string, companyId: string) {
+    if (reading.has(key)) return
+    reading.add(key)
     const asked = era
+    const changed = changesOf(key)
     let r: RecordSwitchesResult | undefined
     try { r = await getRecordSwitches(companyId, port) } catch { r = { success: false, offline: true, code: null, error: '表示できませんでした。' } }
-    if (asked === era) put(key, fromResult(views.get(key) ?? LOADING, r))
+    if (asked !== era) return
+    reading.delete(key)
+    if (changed === changesOf(key)) put(key, fromResult(views.get(key) ?? LOADING, r))
   }
 
   return {
@@ -72,16 +83,20 @@ export function createRecordSwitchesStore(port?: RecordSwitchPort) {
     forget() {
       era++
       views = new Map()
+      reading.clear()
+      changes.clear()
       tell()
     },
     async change(accountId: string, companyId: string, which: RecordSwitch, value: RecordSwitchValue) {
       const key = keyOf(accountId, companyId)
       const before = views.get(key) ?? LOADING
       const asked = era
+      const mine = changesOf(key) + 1
+      changes.set(key, mine)
       put(key, { ...before, busy: which, error: null })
       let r: RecordSwitchesResult | undefined
       try { r = await setRecordSwitch(companyId, which, value, port) } catch { r = { success: false, offline: true, code: null, error: 'うまくいきませんでした。少し待ってから、もう一度選んでください' } }
-      if (asked === era) put(key, fromResult(before, r))
+      if (asked === era && mine === changesOf(key)) put(key, fromResult(before, r))
     },
   }
 }
