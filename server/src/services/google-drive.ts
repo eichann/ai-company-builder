@@ -1311,9 +1311,10 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         if (scope && (!target.runId || !scope.sameJob(target.runId))) {
           return refuse('forbidden', 'この定期の仕事が上書きできるのは、この仕事が前に置いたファイルだけです。新しいファイルとして置いてください。', { code: 'DRIVE_FILE_NOT_THIS_JOB' })
         }
-        // Whether a record rests on this file is never asked here: an answer that differed would tell the member of a record
-        // they may not read (google-drive.md "Overwriting"). The revision a record names stays in Drive either way: every
-        // update makes a new revision and keeps the one it replaces (below).
+        // A file a decision or an attachment rests on keeps its revision: never overwritten (Drive may drop old revisions).
+        if (h.records.driveFileFixed(updateFileId as string)) {
+          return refuse('conflict', 'このファイルは決めたことや添付の根拠として記録されているため、上書きしません。新しいファイルとして置いてください。', { code: 'DRIVE_FILE_FIXED' })
+        }
       }
       const targetId = target ? updateFileId as string : null
 
@@ -1567,8 +1568,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       }
 
       // The revision a record may point to stays in Drive: a file's head revision is kept forever before it is replaced
-      // (Drive drops old revisions of binary files after 30 days / 100 revisions), for every file alike. A Google
-      // document's revisions cannot be kept that way: Drive keeps them in the document's own version history.
+      // (Drive drops old revisions of binary files after 30 days / 100 revisions). A Google document's revisions cannot
+      // be kept that way (Drive keeps them itself); a document a decision rests on is never overwritten (above).
       if (target && target.revisionId && !target.revisionId.startsWith('version:')) {
         const kept = await drive(member.companyId, member.userId, {
           method: 'PATCH', path: `/drive/v3/files/${targetId}/revisions/${encodeURIComponent(target.revisionId)}`,

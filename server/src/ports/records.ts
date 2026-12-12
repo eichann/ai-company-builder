@@ -349,6 +349,11 @@ export interface RecordRepository {
 
   linksFrom(ids: string[]): RecordLinkRow[]
   /**
+   * Whether a ledger entry fixed this Drive file as a decision's material or an attachment (`{ kind: 'drive', fileId }`,
+   * with its revision): such a file is never overwritten (google-drive.md "Overwriting").
+   */
+  driveFileFixed(fileId: string): boolean
+  /**
    * The records on which this member made a live link to this Drive file (`drive:<fileId>`, made by them — their AI's put
    * link counts — with the facts kept when linked; a link brought back by an undo has none): while they can still read
    * one of them, the file stays theirs to read (google-drive.md "How long a pick lasts").

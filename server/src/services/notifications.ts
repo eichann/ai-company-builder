@@ -477,8 +477,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const handle = companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return { cannotRead: 0, written: 0 }
     const mayRead = readersIn(companyId, handle)
-    const waiting = waitingFor(handle.records, [absenteeId], new Set(handle.plugins.oldConnectionRecordIds()))
-      .filter(w => mayRead(absenteeId, w.row))
+    const waiting = waitingFor(handle.records, [absenteeId], new Set(handle.plugins.oldConnectionRecordIds()), r => mayRead(absenteeId, r)).items
       .slice(0, MAX_COMPUTED_CANDIDATES)
     const versions = new Map(handle.records.states(waiting.map(w => w.row.id)).map(s => [s.recordId, s.version]))
     const blocked = cover.kind === 'stopped' ? waiting : waiting.filter(w => !mayRead(cover.delegateId, w.row))
@@ -583,7 +582,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
    * many are due today and past due (company day).
    */
   function turnCounts(companyId: string, handle: CompanyData, userId: string, mayRead: (userId: string, rec: RecordAccessRow) => boolean, today: string, hidden = deps.hiddenFrom?.(companyId)) {
-    const waiting = waitingFor(handle.records, [userId, ...(deps.actsFor?.(companyId, userId) ?? [])], new Set(handle.plugins.oldConnectionRecordIds()))
+    const waiting = waitingFor(handle.records, [userId, ...(deps.actsFor?.(companyId, userId) ?? [])], new Set(handle.plugins.oldConnectionRecordIds()),
+      r => mayRead(userId, r)).items
       // 「見るだけ」 records (their feature off) are out of 「あなたの番」, as in `records.myTurn`.
       // Nor what the member does not have shown: the counts are a notice too.
       .filter(w => mayRead(userId, w.row) && !deps.noticeOff?.(companyId, '', w.row.type) && !hidden?.(userId, 'morning_summary', w.row.id))

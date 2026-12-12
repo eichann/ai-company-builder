@@ -108,9 +108,9 @@ export function createContactThreads(deps: ContactThreadDeps) {
    * cannot read — and the view never looks complete when it is not.
    */
   function linkedTo(handle: CompanyData, reader: RecordReader, interactionId: string, type: string, link: string, cut: { truncated: boolean }): RecordRow[] {
-    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, r => reader.record(r), CONTACT_READ_LIMIT + 1)
-    if (found.length > CONTACT_READ_LIMIT) cut.truncated = true
-    return handle.records.byIds(found.slice(0, CONTACT_READ_LIMIT).map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
+    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, r => reader.record(r), CONTACT_READ_LIMIT)
+    if (found.more) cut.truncated = true
+    return handle.records.byIds(found.rows.map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
   }
 
   function partResult(handle: CompanyData, recordId: string, outcome: ContactPartResult['outcome'], version: number | null): ContactPartResult {

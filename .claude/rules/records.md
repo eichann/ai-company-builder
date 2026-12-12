@@ -1199,13 +1199,20 @@ GET     /records/item/:recordId    any member: the record + its readable links (
   record by its owner alone, a members-only record
   by its listed members alone ("Owner-only records", "Members-only records" below). Answers, `total`, link lists and traversals all apply it, so an
   unreadable private record is identical to a nonexistent one (same 404 body). `total` counts up
-  to `MAX_CANDIDATES` (20,000) rows **the caller reads**: every cap, count and "more" is decided after
-  the read check (2026-12-13, audit 10) — the query, 探す and its empty tab read every candidate page
-  (`readableCandidates`), the detail's links, `linkedTo` and `linkedToFile` read linked ids until
-  `MAX_NEIGHBOURS` readable ones are found (`firstShown`), the contact card's `truncated` counts only
-  what the member reads (`contact-threads.ts`), so records the caller cannot read never push readable
-  ones out nor set a flag. Test: `tests/unit/record-cut-after-read.test.ts`, `contact-threads.test.ts`
-  (mutation-checked).
+  to `MAX_CANDIDATES` (20,000) rows **the caller reads**. **The scan budget** (`SCAN_CAP` = `MAX_CANDIDATES`, the
+  per-company performance budget of one answer; 2026-12-13, audit 10): candidates are read in the answer's own order
+  (recency or its sort) up to that many, and the read check comes before every cut (`readableCandidates`): reading stops
+  once the answer is full of readable records (and one more tells "more"), or when the budget is spent — then the answer
+  says 「続きあり」 (`more: true`, additive on `RecordQueryResult` / `RecordFindResult`; `total` is only what was found within
+  the budget, never presented as complete). Applied to the query and its count, 探す and its empty tab, 「あなたの番」
+  (`waitingFor`, also the morning counts and a delegate's cover check), 「AI の番」, the contact card (`truncated`: more
+  than it shows, or the budget spent), the plugin's similar records (each search's first 50 readable: "Similar records",
+  `plugins.md`); the detail's links, `linkedTo` and `linkedToFile` read linked ids until `MAX_NEIGHBOURS` readable ones are
+  found (`firstShown`). So records the caller cannot read never push readable ones out nor make a count; what remains is
+  whether the budget ran out at all, which unreadable candidates do count toward (accepted: the cost bound). Timing on
+  50,000 tasks, half unreadable (`query` limit 50 / count / 探す / あなたの番, ms): before 81 / 65 / 136 / 17, after 57 / 55 /
+  127 / 16. Tests: `tests/unit/record-cut-after-read.test.ts` (the budget too: no answer reads more candidates than it),
+  `contact-threads.test.ts`, `tests/integration/approvals.test.ts` 「the same domain…」 (mutation-checked).
 - Records imported through an earlier connection of an outside system are marked
   (`fromOldConnection`, `notice`) and left out of the query unless `includeOldConnection: true`
   and out of 「あなたの番」 (`plugins.md` "Connections").

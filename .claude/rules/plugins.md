@@ -1875,14 +1875,15 @@ operations:
   1. `counterpart`: records of that type linking to the request's 相手 — the 相手 of its meeting
      (`basis.meetingId`), every record of that 相手's 名寄せ identity (`identity.md`) and the 相手
      records with the same company domain (`identityKeysOf`, never a free-mail domain) — only 相手
-     the member may read;
+     the member may read (the first 50 of them, newest first, counted after the read check: 2026-12-13,
+     records.md "No leaks"; starting only from the meeting's 相手 the member reads and may follow, `identity.md`);
   2. the connector's search (read only, the member's key and checks as any read; nothing written):
      `counterpart.property EQ <outside id>` for up to 2 of those 相手 that this plugin imported
      through the current connection, and `CONTAINS_TOKEN` on the mapping's title property for up to
      3 words of the title (≤ 5 filter groups); only hits already imported as this plugin's records
      come back (`matchedBy: outside`). The account is checked first; a search that cannot be asked
      leaves ACB's own records (`outside: unavailable`), never a refusal;
-  3. `name`: records of that type whose title holds one of those words.
+  3. `name`: records of that type whose title holds one of those words (the first 50 readable per word, after the read check).
   Each: title, status, `assignee` (when the type has that person field), last update, `matchedBy`.
 - Someone who cannot run the create (cannot read its folder, `who`) gets its refusal with nothing
   asked outside. The card and 「同じ」: `approvals.md` (`same-as`).

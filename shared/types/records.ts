@@ -221,9 +221,14 @@ export interface RecordSummary {
 }
 
 export interface RecordQueryResult {
-  /** Every match the caller may read (not only this page). */
+  /** Every match the caller may read (not only this page) — with `more`, only those found within the scan budget. */
   total: number
   records: RecordSummary[]
+  /**
+   * 「続きあり」 (additive, 2026-12-13): the server's scan budget ran out before every candidate was read (or, for
+   * 「あなたの番」 / 「AI の番」, more wait than the page holds); `total` is then not a full count. Absent = complete.
+   */
+  more?: true
 }
 
 /**
@@ -254,8 +259,10 @@ export interface RecordFindHub {
 
 /** `POST /records/find { text, today }`. */
 export interface RecordFindResult {
-  /** Every readable match (hits holds the newest 200). */
+  /** Every readable match (hits holds the newest 200) — with `more`, only those found within the scan budget. */
   total: number
+  /** 「続きあり」 (additive): the scan budget ran out first; `total` is not a full count. Absent = complete. */
+  more?: true
   hits: RecordFindHit[]
   /** Hits that are a 相手 or a 案件 whose name holds the words (at most 5). */
   hubs: RecordFindHub[]

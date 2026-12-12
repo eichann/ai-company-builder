@@ -466,7 +466,7 @@ export const jobListSchema = topLevel<JobList>({ stopped: z.boolean(), canManage
 export const jobOccurrencesSchema = topLevel<{ occurrences: JobOccurrenceView[] }>({ occurrences: z.array(z.unknown()) })
 export const jobsStopSchema = topLevel<{ stopped: boolean }>({ stopped: z.boolean() })
 // An event-triggered job's start record (jobs.md "Event-triggered jobs"): the records the admin reads, from the query.
-export const jobStartChoicesSchema = topLevel<RecordQueryResult>({ total: z.number(), records: z.array(z.unknown()) })
+export const jobStartChoicesSchema = topLevel<RecordQueryResult>({ total: z.number(), records: z.array(z.unknown()), more: z.optional(z.literal(true)) })
 // 「もう一度」 (jobs.md, B PR 5b)
 export const jobRetrySchema = topLevel<JobRetryResult>({ occurrence: obj })
 export const jobReconcileSchema = topLevel<{ occurrenceId: string }>({ occurrenceId: str })

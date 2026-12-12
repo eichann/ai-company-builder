@@ -536,6 +536,24 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect(approval.similar.items.filter((x: Json) => x.matchedBy === 'counterpart')).toEqual([])
   })
 
+  it('the same domain: the first 相手 found are those the member reads — unreadable ones never push a readable one out', async () => {
+    const tv = (type: string) => (db.prepare('SELECT type_version FROM records WHERE company_id = ? AND type = ? LIMIT 1').get(CO, type) as Json).type_version
+    const insert = (id: string, type: string, owner: string | null, title: string, at: string, fields: Json, state: string) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL)')
+        .run(CO, id, type, tv(type), owner ? null : '営業部', owner, title, '', at, at)
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, state, JSON.stringify(fields), at)
+    }
+    const domain = { domain: 'z-corp.example', counterpart_kind: 'company' }
+    insert('customer-apzcorpfirst001', 'customer', null, 'ゼット社', ts(), domain, 'active')
+    // An older 相手 of the same company the member reads, with its deal; then more unreadable ones than one search takes, newer.
+    insert('customer-apzcorpolder001', 'customer', null, 'ゼット社（名刺）', '2020-01-01T00:00:00.000Z', domain, 'active')
+    insert('deal-apzcorpdeal000001', 'deal', null, 'ゼット社の研修', '2020-01-01T00:00:00.000Z', { assignee: 'ap-member' }, 'proposal')
+    db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, 'deal-apzcorpdeal000001', 'customer', 'customer-apzcorpolder001')
+    for (let i = 0; i < 60; i++) insert(`customer-apzcorphidden${String(i).padStart(3, '0')}`, 'customer', 'ap-boss', `ゼット社（社長のメモ ${i}）`, ts(), domain, 'active')
+    const approval = await aiAsksNewDeal(meetingWith('customer-apzcorpfirst001'), '新規開拓プランW')
+    expect(approval.similar.items.map((x: Json) => [x.recordId, x.matchedBy])).toContainEqual(['deal-apzcorpdeal000001', 'counterpart'])
+  })
+
   it('「同じ」: the requester ends the request without creating anything; the meeting now belongs to that deal', async () => {
     const meeting = meetingWith(customerOf('2000000001'))
     const approval = await aiAsksNewDeal(meeting, '新規開拓プランX')

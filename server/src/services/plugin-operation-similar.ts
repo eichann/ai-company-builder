@@ -35,6 +35,7 @@ import { isObj, type PluginOperationDeps } from './plugin-operation-common'
 import { TITLE_MAX } from './plugin-operation-inputs'
 import { linkAllowed, recordReader } from './record-access'
 import { currentTypes } from './record-index'
+import { readableCandidates } from './records'
 
 /** One search carries up to 2 相手 and 3 words (within the wire's `maxSearchGroups`; checked in createOperationSimilar). */
 const COUNTERPART_GROUPS = 2
@@ -72,7 +73,9 @@ export function createOperationSimilar(
       const s = handle.records.states([id])[0]
       const domain = s ? identityKeysOf(fieldsOf(s.fields)).domain : null
       if (domain && !isFreeMailDomain(domain) && counterpartTypes.size > 0) {
-        for (const r of handle.records.candidates({ types: [...counterpartTypes], fields: [{ name: 'domain', values: [domain] }] }, SCAN)) ids.add(r.id)
+        // The first SCAN the member reads (cut after the read check: records.md "No leaks").
+        const same = readableCandidates(handle.records, { types: [...counterpartTypes], fields: [{ name: 'domain', values: [domain] }] }, r => reader.record(r), SCAN)
+        for (const r of same.rows) ids.add(r.id)
       }
     }
     return handle.records.byIds([...ids]).filter(r => r.removedAt === null && counterpartTypes.has(r.type) && reader.record(r)).map(r => r.id)
@@ -149,7 +152,10 @@ export function createOperationSimilar(
     }
 
     // 3. The title's words in ACB.
-    for (const w of words) add(handle.records.byIds(handle.records.candidates({ types: [recordType], text: w }, SCAN).map(r => r.id)), 'name')
+    for (const w of words) {
+      const named = readableCandidates(handle.records, { types: [recordType], text: w }, r => !old.has(r.id) && reader.record(r), SCAN)
+      add(handle.records.byIds(named.rows.map(r => r.id)), 'name')
+    }
 
     const ids = [...found.keys()].slice(0, SIMILAR_MAX)
     const rows = new Map(handle.records.byIds(ids).map(r => [r.id, r]))

@@ -278,9 +278,6 @@ export function recordSummaries(records: RecordRepository, rows: RecordRow[], ol
 
 /** Ids read per round when only some of them will be shown. */
 const SHOWN_CHUNK = 1000
-/** Candidates read per page when only those the caller reads count. */
-const READABLE_PAGE = 1000
-
 /**
  * The first `max` of `ids` (in their order) whose row `keep` accepts, read in chunks until that many are found: a row
  * the caller may not see never takes the place of one they may (records.md "No leaks": cut after the read check).
@@ -300,27 +297,39 @@ export function firstShown(records: RecordRepository, ids: readonly string[], ke
 }
 
 /**
- * Up to `max` live records matching `filter` that `keep` accepts (the caller's read check), most recently changed first
- * — every candidate page is read before anything is cut, so how many, which and whether there are more depend only on
- * what the caller reads (records.md "No leaks"; before, the first `MAX_CANDIDATES` rows were cut before the check, and
- * unreadable ones pushed readable ones out).
+ * The per-company scan budget of one answer (records.md "No leaks"): at most this many candidates are read, in the
+ * answer's own order, before the read check decides what is shown. The same budget the query always had.
  */
-export function readableCandidates(records: RecordRepository, filter: RecordCandidateFilter, keep: (r: RecordAccessRow) => boolean, max: number): RecordAccessRow[] {
-  const ids: string[] = []
-  let after: string | null = null
-  for (;;) {
-    const page = records.candidatePage(filter, after, READABLE_PAGE)
-    for (const r of page) if (keep(r)) ids.push(r.id)
-    if (page.length < READABLE_PAGE) break
-    after = page[page.length - 1].id
+export const SCAN_CAP = MAX_CANDIDATES
+
+/** What the caller reads among the candidates, and whether there may be more (「続きあり」). */
+export interface ReadableCandidates {
+  rows: RecordAccessRow[]
+  /** More readable ones than `want`, or the scan budget ran out first (then how many more is not known). */
+  more: boolean
+  /** The scan budget ran out: `rows` holds what was read within it, and no total beyond is claimed. */
+  capped: boolean
+}
+
+/**
+ * Up to `want` live records matching `filter` that `keep` accepts (the caller's read check), in the answer's order (most
+ * recently changed first, or its sort): candidates are read in that order and the read check comes before every cut,
+ * so records the caller cannot read never push readable ones out nor make a count or a "more" (records.md "No leaks";
+ * before, the first `MAX_CANDIDATES` rows were cut before the check). Reading stops once `want` readable ones and one
+ * more are found, or after `cap` candidates: then `capped`, and the answer says 「続きあり」 without a count.
+ */
+export function readableCandidates(records: RecordRepository, filter: RecordCandidateFilter, keep: (r: RecordAccessRow) => boolean,
+  want: number, cap: number = SCAN_CAP): ReadableCandidates {
+  const scanned = records.candidates(filter, cap + 1)
+  const capped = scanned.length > cap
+  const rows: RecordAccessRow[] = []
+  const end = Math.min(scanned.length, cap)
+  for (let i = 0; i < end; i++) {
+    if (!keep(scanned[i])) continue
+    if (rows.length >= want) return { rows, more: true, capped: false }
+    rows.push(scanned[i])
   }
-  if (ids.length === 0) return []
-  // The order the query answers in (recency, or its sort), over the readable ones alone.
-  const out: RecordAccessRow[] = []
-  for (let i = 0; i < ids.length && out.length < max; i += MAX_CANDIDATES) {
-    out.push(...records.candidates({ ...filter, ids: ids.slice(i, i + MAX_CANDIDATES) }, max - out.length))
-  }
-  return out
+  return { rows, more: capped, capped }
 }
 
 /** Readable records linked to `from` (either direction), the link allowed for anyone. */
@@ -358,21 +367,26 @@ function parseFields(raw: string | undefined): Record<string, Scalar> {
  * Records of every type implementing `request` that wait for one of
  * `userIds` — `next_actor` is them, or nobody is next and they are the
  * `assignee` — in a state that is neither final nor the AI's turn, with whom
- * each waits for. No read check here: the caller applies its reader. A record
- * of an earlier connection (`old`) waits for nobody.
+ * each waits for. Only records `keep` accepts (the caller's read check),
+ * applied before the scan budget cuts (records.md "No leaks": one the reader
+ * cannot see never pushes a readable one out); `capped` when that budget ran
+ * out (「続きあり」). A record of an earlier connection (`old`) waits for nobody.
  */
-export function waitingFor(records: RecordRepository, userIds: string[], old: ReadonlySet<string>): Array<{ row: RecordAccessRow; userId: string }> {
+export function waitingFor(records: RecordRepository, userIds: string[], old: ReadonlySet<string>, keep: (r: RecordAccessRow) => boolean):
+  { items: Array<{ row: RecordAccessRow; userId: string }>; capped: boolean } {
   const types = [...currentTypes(records)].filter(([, t]) => t.definition.implements.includes('request'))
-  if (types.length === 0 || userIds.length === 0) return []
+  if (types.length === 0 || userIds.length === 0) return { items: [], capped: false }
   const names = types.map(([n]) => n)
   // Not final, not the AI's turn (a task being prepared reaches the person when the AI hands it over), not a proposal (案).
   const finalOf = new Map(types.map(([n, t]) => [n, noTurnStates(t.definition)]))
-  const next = records.candidates({ types: names, fields: [{ name: 'next_actor', values: userIds }] }, MAX_CANDIDATES)
-  const assigned = records.candidates({
+  const shown = (r: RecordAccessRow) => !old.has(r.id) && keep(r)
+  const next = readableCandidates(records, { types: names, fields: [{ name: 'next_actor', values: userIds }] }, shown, Infinity)
+  const assignedOnly = readableCandidates(records, {
     types: names, fields: [{ name: 'assignee', values: userIds }, { name: 'next_actor', values: [null] }],
-  }, MAX_CANDIDATES)
+  }, shown, Infinity)
+  const [nextRows, assigned] = [next.rows, assignedOnly.rows]
   const seen = new Set<string>()
-  const rows = [...next, ...assigned].filter(r => !seen.has(r.id) && (seen.add(r.id), true) && !old.has(r.id))
+  const rows = [...nextRows, ...assigned].filter(r => !seen.has(r.id) && (seen.add(r.id), true))
   const states = new Map(records.states(rows.map(r => r.id)).map(s => [s.recordId, s]))
   const out: Array<{ row: RecordAccessRow; userId: string }> = []
   for (const row of rows) {
@@ -382,7 +396,7 @@ export function waitingFor(records: RecordRepository, userIds: string[], old: Re
     const who = typeof fields.next_actor === 'string' ? fields.next_actor : fields.assignee
     if (typeof who === 'string' && userIds.includes(who)) out.push({ row, userId: who })
   }
-  return out
+  return { items: out, capped: next.capped || assignedOnly.capped }
 }
 
 /**
@@ -416,7 +430,7 @@ export function createRecordService(deps: RecordServiceDeps) {
   const aiTakesUp = (member: Member, record: { id: string; type: string }): boolean => deps.aiTakesUp?.(member, record) ?? true
 
   /** A turn list's answer: the first 200, those of an absentee marked `actingFor`. */
-  function turnAnswer(records: RecordRepository, member: Member, waiting: Array<{ row: RecordAccessRow; userId: string }>): RecordQueryResult {
+  function turnAnswer(records: RecordRepository, member: Member, waiting: Array<{ row: RecordAccessRow; userId: string }>, capped = false): RecordQueryResult {
     const page = waiting.slice(0, 200)
     const byId = recordSummaries(records, records.byIds(page.map(w => w.row.id)))
     const out: RecordSummary[] = []
@@ -424,7 +438,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       const sum = byId.get(w.row.id)
       if (sum) out.push(w.userId === member.userId ? sum : { ...sum, actingFor: w.userId })
     }
-    return { total: waiting.length, records: out }
+    return { total: waiting.length, records: out, ...(capped ? { more: true as const } : {}) }
   }
   const handleOf = (member: Member) => companyData.forCompany(member.companyId)
   const featuresOf = (member: Member): CompanyFeatures => deps.features?.(member.companyId) ?? featuresFrom(null)
@@ -679,12 +693,15 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [] })
 
       const old = oldConnectionIds(member)
-      const visible = readableCandidates(records, filter,
-        r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)), MAX_CANDIDATES)
-      if (q.countOnly) return ok({ total: visible.length, records: [] })
+      // The whole budget is read for `total`: an exact count of what the caller reads, or — the budget spent — 「続きあり」
+      // (`more`) with `total` only what was found within it.
+      const { rows: visible, capped } = readableCandidates(records, filter,
+        r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)), Infinity)
+      const more = capped ? { more: true as const } : {}
+      if (q.countOnly) return ok({ total: visible.length, records: [], ...more })
       const page = visible.slice(q.offset, q.offset + q.limit)
       const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old)
-      return ok({ total: visible.length, records: page.map(r => byId.get(r.id)).filter((s): s is RecordSummary => !!s) })
+      return ok({ total: visible.length, records: page.map(r => byId.get(r.id)).filter((s): s is RecordSummary => !!s), ...more })
     },
 
     /**
@@ -701,8 +718,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const reader = recordReader(member, handleOf(member).scopes.listWithRules())
       const viewOnly = viewOnlyOf(member)
-      const waiting = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member)).filter(w => reader.record(w.row) && !viewOnly(w.row.type))
-      const answer = turnAnswer(records, member, waiting)
+      const found = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member), r => reader.record(r) && !viewOnly(r.type))
+      const answer = turnAnswer(records, member, found.items, found.capped)
       // Given back by the clock (task version 12): 「先方からの返事が来ていません（n日）」 and the Mac notice.
       for (const r of answer.records) {
         const rule = Object.prototype.hasOwnProperty.call(WAIT_OVER, r.type) ? WAIT_OVER[r.type] : undefined
@@ -736,9 +753,10 @@ export function createRecordService(deps: RecordServiceDeps) {
       const reader = recordReader(member, handleOf(member).scopes.listWithRules())
       const seen = new Set<string>()
       const viewOnly = viewOnlyOf(member)
-      const visible = ['assignee', 'next_actor']
-        .flatMap(field => records.candidates({ types: names, fields: [{ name: field, values: ids }] }, MAX_CANDIDATES))
-        .filter(r => !seen.has(r.id) && (seen.add(r.id), true) && reader.record(r) && !viewOnly(r.type))
+      // Cut after the read check (records.md "No leaks"), like 「あなたの番」.
+      const scans = ['assignee', 'next_actor']
+        .map(field => readableCandidates(records, { types: names, fields: [{ name: field, values: ids }] }, r => reader.record(r) && !viewOnly(r.type), Infinity))
+      const visible = scans.flatMap(x => x.rows).filter(r => !seen.has(r.id) && (seen.add(r.id), true))
       const states = new Map(records.states(visible.map(r => r.id)).map(s => [s.recordId, s]))
       const waiting = visible.filter(r => aiStates.get(r.type)?.has(states.get(r.id)?.state ?? '') && aiTakesUp(member, r)).map(row => {
         const fields = parseFields(states.get(row.id)?.fields)
@@ -746,7 +764,7 @@ export function createRecordService(deps: RecordServiceDeps) {
         const userId = people.includes(member.userId) ? member.userId : people.find((v): v is string => typeof v === 'string' && ids.includes(v)) ?? member.userId
         return { row, userId }
       })
-      const answer = turnAnswer(records, member, waiting)
+      const answer = turnAnswer(records, member, waiting, scans.some(x => x.capped))
       // A wait that is over (the clock put it here): what the PC's wait-over step runs.
       for (const r of answer.records) if (enteredByWaitOver(records.ledger(r.id))) r.waitOver = true
       return ok(answer)
