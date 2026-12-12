@@ -276,14 +276,68 @@ export function recordSummaries(records: RecordRepository, rows: RecordRow[], ol
   }))
 }
 
+/** Ids read per round when only some of them will be shown. */
+const SHOWN_CHUNK = 1000
+/** Candidates read per page when only those the caller reads count. */
+const READABLE_PAGE = 1000
+
+/**
+ * The first `max` of `ids` (in their order) whose row `keep` accepts, read in chunks until that many are found: a row
+ * the caller may not see never takes the place of one they may (records.md "No leaks": cut after the read check).
+ */
+export function firstShown(records: RecordRepository, ids: readonly string[], keep: (r: RecordRow) => boolean, max: number): RecordRow[] {
+  const out: RecordRow[] = []
+  for (let i = 0; i < ids.length && out.length < max; i += SHOWN_CHUNK) {
+    const chunk = ids.slice(i, i + SHOWN_CHUNK)
+    const rows = new Map(records.byIds(chunk).map(r => [r.id, r]))
+    for (const id of chunk) {
+      const r = rows.get(id)
+      if (r && keep(r)) out.push(r)
+      if (out.length >= max) break
+    }
+  }
+  return out
+}
+
+/**
+ * Up to `max` live records matching `filter` that `keep` accepts (the caller's read check), most recently changed first
+ * — every candidate page is read before anything is cut, so how many, which and whether there are more depend only on
+ * what the caller reads (records.md "No leaks"; before, the first `MAX_CANDIDATES` rows were cut before the check, and
+ * unreadable ones pushed readable ones out).
+ */
+export function readableCandidates(records: RecordRepository, filter: RecordCandidateFilter, keep: (r: RecordAccessRow) => boolean, max: number): RecordAccessRow[] {
+  const ids: string[] = []
+  let after: string | null = null
+  for (;;) {
+    const page = records.candidatePage(filter, after, READABLE_PAGE)
+    for (const r of page) if (keep(r)) ids.push(r.id)
+    if (page.length < READABLE_PAGE) break
+    after = page[page.length - 1].id
+  }
+  if (ids.length === 0) return []
+  // The order the query answers in (recency, or its sort), over the readable ones alone.
+  const out: RecordAccessRow[] = []
+  for (let i = 0; i < ids.length && out.length < max; i += MAX_CANDIDATES) {
+    out.push(...records.candidates({ ...filter, ids: ids.slice(i, i + MAX_CANDIDATES) }, max - out.length))
+  }
+  return out
+}
+
 /** Readable records linked to `from` (either direction), the link allowed for anyone. */
 export function neighbours(records: RecordRepository, reader: RecordReader, from: RecordAccessRow[]): RecordAccessRow[] {
   const ids = from.map(r => r.id)
   const byId = new Map(from.map(r => [r.id, r]))
   const out = records.linksFrom(ids).filter(l => l.targetId !== null)
   const inn = records.linksTo(ids)
-  const otherIds = [...new Set([...out.map(l => l.targetId as string), ...inn.map(l => l.sourceId)])].filter(id => !byId.has(id)).slice(0, MAX_NEIGHBOURS)
-  const others = new Map(records.byIds(otherIds).map(r => [r.id, r]))
+  const otherIds = [...new Set([...out.map(l => l.targetId as string), ...inn.map(l => l.sourceId)])].filter(id => !byId.has(id))
+  // Cut after the read check: a record the caller cannot read never takes a reachable one's place.
+  const outTo = new Map<string, RecordAccessRow[]>()
+  for (const l of out) outTo.set(l.targetId as string, [...(outTo.get(l.targetId as string) ?? []), byId.get(l.sourceId)!])
+  const inFrom = new Map<string, RecordAccessRow[]>()
+  for (const l of inn) inFrom.set(l.sourceId, [...(inFrom.get(l.sourceId) ?? []), byId.get(l.targetId as string)!])
+  const reachable = (r: RecordRow) => reader.record(r)
+    && ((outTo.get(r.id) ?? []).some(src => linkAllowed(src, r)) || (inFrom.get(r.id) ?? []).some(tgt => linkAllowed(r, tgt)))
+  const others = new Map(firstShown(records, otherIds, reachable, MAX_NEIGHBOURS).map(r => [r.id, r]))
   const found = new Map<string, RecordAccessRow>()
   for (const l of out) {
     const t = others.get(l.targetId as string)
@@ -400,8 +454,12 @@ export function createRecordService(deps: RecordServiceDeps) {
     if (!row) return null
     const out = records.linksFrom([row.id])
     const inn = records.linksTo([row.id])
-    const otherIds = [...new Set([...out.flatMap(l => (l.targetId ? [l.targetId] : [])), ...inn.map(l => l.sourceId)])].slice(0, MAX_NEIGHBOURS)
-    const others = new Map(records.byIds(otherIds).map(r => [r.id, r]))
+    const outIds = new Set(out.flatMap(l => (l.targetId ? [l.targetId] : [])))
+    const inIds = new Set(inn.map(l => l.sourceId))
+    // Cut after the read check (records.md "No leaks"): a linked record the reader cannot see never takes a shown one's place.
+    const otherIds = [...new Set([...outIds, ...inIds])]
+    const others = new Map(firstShown(records, otherIds, r => reader.record(r)
+      && ((outIds.has(r.id) && linkAllowed(row, r)) || (inIds.has(r.id) && linkAllowed(r, row))), MAX_NEIGHBOURS).map(r => [r.id, r]))
     const shown = new Map<string, RecordRow>()
     const links: Array<{ name: string; direction: 'out' | 'in'; id?: string; path?: string; typed?: Pick<RecordLinkView, 'local' | 'drive'>; fixed: boolean; origin?: boolean }> = []
     // Whether a link of `source` cannot be removed by hand (records.md "Linking records later"):
@@ -604,11 +662,11 @@ export function createRecordService(deps: RecordServiceDeps) {
         if (!reader.file(path)) return ok({ total: 0, records: [] })
         const target = { scopeId: findPrivateScope(handleOf(member).scopes.listWithRules(), path)?.id ?? null }
         const linksTo = records.fileLinksTo([path])
-        const sourceIds = [...new Set(linksTo.map(l => l.sourceId))].slice(0, MAX_NEIGHBOURS)
-        // A `.personal/` path counts only where the caller made the link (records.md "Links into .personal/").
-        filter.ids = records.byIds(sourceIds)
-          .filter(r => linkAllowed(r, target) && linksTo.some(l => l.sourceId === r.id && fileLinkShown(member.userId, r, l)))
-          .map(r => r.id)
+        const sourceIds = [...new Set(linksTo.map(l => l.sourceId))]
+        // A `.personal/` path counts only where the caller made the link (records.md "Links into .personal/"); cut after
+        // the read check, so an unreadable source never takes a readable one's place.
+        filter.ids = firstShown(records, sourceIds, r => reader.record(r) && linkAllowed(r, target)
+          && linksTo.some(l => l.sourceId === r.id && fileLinkShown(member.userId, r, l)), MAX_NEIGHBOURS).map(r => r.id)
       }
       // By a link (a task's bundle): the target must be one the member reads, as linkedTo; a link that
       // may not be followed (public → private) never matches.
@@ -621,8 +679,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [] })
 
       const old = oldConnectionIds(member)
-      const visible = records.candidates(filter, MAX_CANDIDATES)
-        .filter(r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)))
+      const visible = readableCandidates(records, filter,
+        r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)), MAX_CANDIDATES)
       if (q.countOnly) return ok({ total: visible.length, records: [] })
       const page = visible.slice(q.offset, q.offset + q.limit)
       const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old)

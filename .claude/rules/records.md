@@ -567,6 +567,19 @@ company path:
   「a put in a consultation about a task」 (a company with the shared folder links the put too) — every
   guard mutation-checked.
 
+### Links in 経緯 and versions (audit 3, 2026-12-13)
+
+The ledger keeps a link change's whole target list (`links.<name>` before / after). What a reader is shown of it follows
+the detail (`readDetail`), by **the reader's current** access, the stored ledger unchanged
+(`record-engine/personal-links.ts` `linksShown` + `scrubLedger`): a linked record only when they read it and the record may
+reach it (`linkAllowed`), a company file only when they read it (`reader.file`), a Drive file always, a `.personal/` or PC
+file as "Links into .personal/". Applied to 経緯 (`history`, the AI's `records_history`), a version (`atVersion`), and the
+entry answered by `recordLink`, `fileLink`, an action that changes links (`act`) and `undo`. An entry left saying nothing is
+left out of 経緯; **its version is not there either** (`VERSION_NOT_FOUND`: its origin would name who changed it and from
+which consultation), and undoing an entry that adds or removes a target the caller is not shown answers 404
+`ENTRY_NOT_FOUND` (it would act on something they cannot see). Test: `server/tests/unit/record-history-hidden-links.test.ts`
+(each guard mutation-checked), `record-personal-links.test.ts`, `record-typed-links.test.ts`.
+
 ### Evidence: decision materials and attached versions (code review RECORDS-1, 2026-11-22)
 
 A decision's `materials`, `precedents` / `supersedes` and an action's attached versions
@@ -1186,7 +1199,13 @@ GET     /records/item/:recordId    any member: the record + its readable links (
   record by its owner alone, a members-only record
   by its listed members alone ("Owner-only records", "Members-only records" below). Answers, `total`, link lists and traversals all apply it, so an
   unreadable private record is identical to a nonexistent one (same 404 body). `total` counts up
-  to `MAX_CANDIDATES` (20,000) rows.
+  to `MAX_CANDIDATES` (20,000) rows **the caller reads**: every cap, count and "more" is decided after
+  the read check (2026-12-13, audit 10) — the query, 探す and its empty tab read every candidate page
+  (`readableCandidates`), the detail's links, `linkedTo` and `linkedToFile` read linked ids until
+  `MAX_NEIGHBOURS` readable ones are found (`firstShown`), the contact card's `truncated` counts only
+  what the member reads (`contact-threads.ts`), so records the caller cannot read never push readable
+  ones out nor set a flag. Test: `tests/unit/record-cut-after-read.test.ts`, `contact-threads.test.ts`
+  (mutation-checked).
 - Records imported through an earlier connection of an outside system are marked
   (`fromOldConnection`, `notice`) and left out of the query unless `includeOldConnection: true`
   and out of 「あなたの番」 (`plugins.md` "Connections").
@@ -1503,8 +1522,8 @@ everyone / departments / groups / people; `records.audience_id`, null = none). W
 - **Not widened from the record**: `share`, `invite`, `make-private` on a record with one → 409 `AUDIENCE_DECIDED`.
 - Elsewhere: 見られる人 judges it outside the per-place cache; the inbox joins a message to such a やりとり only when it reached someone in
   it; its meeting is not named in a step move's note; an approval's approver must be in it and a meeting of another rule is not linked.
-- **Known, not from this**: a record's ledger and old versions hold the opaque ids of its links, also of records the reader cannot read
-  (a private folder's 案件 likewise); no title or name.
+- A record's ledger and old versions hold the ids of its links; 経緯 and a version show only those the reader reads now ("Links in
+  経緯 and versions").
 - **Rolling back**: an older build ignores the column and would read such a record **by its place alone (wider)**. Harmless
   until a company chooses an audience; from then on production never goes back before the migration (`deployment.md`).
 - Tests: `server/tests/unit/record-audiences.test.ts` (a frozen copy of the reader before × every kind of place × role; an audience of everyone

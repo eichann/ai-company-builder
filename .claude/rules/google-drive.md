@@ -705,9 +705,13 @@ same PR**.
       afterPages?)`, `failNextFileGets` (a document's metadata), `failNextFileSearches`. Staging reproduces it.
   - **The replaced revision is kept**: before the update, a binary file's head revision gets `keepForever` (`PATCH
     /drive/v3/files/<id>/revisions/<rev>`, a `drive.file` call); refused or unanswered → 409 `DRIVE_REVISION_NOT_KEPT`,
-    nothing overwritten. A Google document's revisions cannot be kept that way (Drive keeps them itself), so **a file a
-    decision or an attachment rests on is never overwritten** (`RecordRepository.driveFileFixed`: a ledger entry naming
-    it), 409 `DRIVE_FILE_FIXED`, before Google is asked — for every kind.
+    nothing overwritten. A Google document's revisions cannot be kept that way (Drive keeps them in its version history).
+    **Whether a record rests on the file is not asked** (audit 20, 2026-12-13; before, 409 `DRIVE_FILE_FIXED` refused
+    it, which told a member that some record they may not read named their file): every update makes a new revision and,
+    for a binary file, keeps the replaced one forever, fixed or not, so the answer is the same. Changed: a Google document
+    a decision or an attachment rests on is now overwritten like any other (its earlier text stays in the document's
+    version history, which Drive may merge over time). The app still knows the old code's words (an older server).
+    Test: `tests/integration/google-drive.test.ts` 「a file a record rests on is overwritten like any other…」.
   - **The request key of an update names the revision it replaces** (`drivePutRequestKey(…, { updateFileId,
     baseRevision })`, from the status's `puts[].revisionId`): A → B → A is three operations, a repeat of one is not. The
     app sends an update only for a file the status lists (`putFiles`).
@@ -763,7 +767,7 @@ Google document that changed since its baseline — or has none — continues fr
   `decideOverwrite`): `confirm` first **claims** the row (`open → writing`, a compare-and-set before anything is awaited:
   another press, a decline (`DRIVE_CONFIRMATION_BUSY`) or a newer request of the AI cannot take it meanwhile), then runs
   the whole put again with exactly the waiting content (same key, same target, every check: the folder pick, outside
-  sharing for the AI's content, `DRIVE_FILE_FIXED`, …) and writes only if the document is still what was read **and** the
+  sharing for the AI's content, …) and writes only if the document is still what was read **and** the
   comments are as seen (else `DRIVE_READ_AGAIN`). Sent → `written`, content removed: `done` answers `written`
   (`continued: 'confirmed'`); a lost answer not found yet answers `unknown` — never 「上書きしました」, never sent again.
   Refused: Google out of reach / the put still in progress → back to `open` (may be pressed again); anything else →

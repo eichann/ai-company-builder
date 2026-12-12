@@ -1595,16 +1595,30 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
     await refusedUpdate(token, '答えが消えた報告.md', doc.fileId, 'DRIVE_FILE_NOT_VERIFIABLE', '# 人が次の日に直した\n')
   })
 
-  it('a file a decision or an attachment rests on is never overwritten (Google not asked)', async () => {
+  it('a file a record rests on is overwritten like any other (nothing tells of the record), its revision kept in Drive', async () => {
     const token = await tokenFor('m-sato', 'act')
-    const doc = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 根拠\n'), { name: '根拠.md' }))).body.data.drivePut
-    db.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, actor_id, actor_kind, at, attachments)
-      VALUES (?, 'task-fixedmaterial01', 1, 'decide', 'm-sato', 'human', ?, ?)`)
-      .run(CO, ts(), JSON.stringify([{ link: 'files', kind: 'drive', fileId: doc.fileId, revisionId: doc.revisionId, sha256: 'x' }]))
-    const calls = google.requests.length
-    const r = await ai(token, 'POST', '/put', docBody(Buffer.from('# 直す\n'), { name: '根拠.md', updateFileId: doc.fileId }))
-    expect([r.status, r.body.code]).toEqual([409, 'DRIVE_FILE_FIXED'])
-    expect(google.requests.length).toBe(calls)
+    // A record m-sato does not read names a PDF and a document of his as evidence; two others are named by nothing.
+    const fixedPdf = (await ai(token, 'POST', '/put', putBody({ name: '根拠.pdf' }))).body.data.drivePut
+    const freePdf = (await ai(token, 'POST', '/put', putBody({ name: '根拠でない.pdf' }))).body.data.drivePut
+    const fixedDoc = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 根拠\n'), { name: '根拠.md' }))).body.data.drivePut
+    const freeDoc = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 根拠\n'), { name: '根拠でない.md' }))).body.data.drivePut
+    for (const f of [fixedPdf, fixedDoc]) {
+      db.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, actor_id, actor_kind, at, attachments)
+        VALUES (?, ?, 1, 'decide', 'm-tanaka', 'human', ?, ?)`)
+        .run(CO, `task-fixed${f.fileId.slice(-8).toLowerCase().replace(/[^0-9a-z]/g, '0')}`, ts(), JSON.stringify([{ link: 'files', kind: 'drive', fileId: f.fileId, revisionId: f.revisionId, sha256: 'x' }]))
+    }
+    const next = Buffer.from('%PDF-1.7\n% 二版\n%%EOF\n')
+    const pdfUpdate = (f: Json) => ai(token, 'POST', '/put', putBody({ name: f.name, updateFileId: f.fileId, sha256: sha(next), contentBase64: next.toString('base64') }))
+    const docUpdate = (f: Json) => ai(token, 'POST', '/put', docBody(Buffer.from('# 直す\n'), { name: `${f.name}.md`, updateFileId: f.fileId }))
+    const shape = (r: { status: number; body: Json }) => [r.status, r.body.code ?? null, r.body.data?.drivePut?.state ?? null]
+    const [a, b] = [await pdfUpdate(fixedPdf), await pdfUpdate(freePdf)]
+    expect(shape(a)).toEqual(shape(b))
+    expect(shape(a)).toEqual([200, null, 'done'])
+    // The revision the record names stays in Drive (kept forever before the new one replaced it).
+    expect(google.driveFile(fixedPdf.fileId)!.keptRevisions).toEqual([fixedPdf.revisionId])
+    const [c, d] = [await docUpdate(fixedDoc), await docUpdate(freeDoc)]
+    expect(shape(c)).toEqual(shape(d))
+    expect(shape(c)).toEqual([200, null, 'done'])
   })
 
   it('another member\'s link to the same Drive file is never rewritten by this member\'s overwrite', async () => {

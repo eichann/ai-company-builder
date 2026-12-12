@@ -33,7 +33,7 @@ import { EXTERNAL_ID_RE } from './plugin-connector'
 import type { OperationChecks } from './plugin-operation-checks'
 import { isObj, type PluginOperationDeps } from './plugin-operation-common'
 import { TITLE_MAX } from './plugin-operation-inputs'
-import { recordReader } from './record-access'
+import { linkAllowed, recordReader } from './record-access'
 import { currentTypes } from './record-index'
 
 /** One search carries up to 2 相手 and 3 words (within the wire's `maxSearchGroups`; checked in createOperationSimilar). */
@@ -59,11 +59,16 @@ export function createOperationSimilar(
     const meeting = handle.records.byIds([meetingId])[0]
     if (!meeting || meeting.type !== MEETING_TYPE || meeting.removedAt !== null || !reader.record(meeting)) return []
     const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => t.definition.implements.includes('counterpart')).map(([n]) => n))
-    const first = handle.records.linksFrom([meeting.id]).filter(l => l.name === 'counterpart' && l.targetId).map(l => l.targetId as string)
+    // Only the 相手 the member can follow from the meeting are where it starts (a link they may follow to a
+    // record they read): one they cannot read must not lead to its 名寄せ group or its domain, and a 相手 a
+    // person split off (held) is not widened to its group (plugins.md "Similar records").
+    const linked = handle.records.linksFrom([meeting.id]).filter(l => l.name === 'counterpart' && l.targetId).map(l => l.targetId as string)
+    const first = handle.records.byIds(linked)
+      .filter(r => r.removedAt === null && counterpartTypes.has(r.type) && linkAllowed(meeting, r) && reader.record(r)).map(r => r.id)
     const ids = new Set<string>(first)
     for (const id of first) {
       const m = handle.identities.member(id)
-      if (m) for (const x of handle.identities.members(m.identityId)) ids.add(x.recordId)
+      if (m && !m.held) for (const x of handle.identities.members(m.identityId)) if (!x.held) ids.add(x.recordId)
       const s = handle.records.states([id])[0]
       const domain = s ? identityKeysOf(fieldsOf(s.fields)).domain : null
       if (domain && !isFreeMailDomain(domain) && counterpartTypes.size > 0) {

@@ -259,8 +259,11 @@ without a check and answers no `check`. The words say no more than validity:
 
 `services/broker-tokens.ts`, routes in `routes/key-broker.ts` (any member, the desktop app):
 
-- `POST /me/broker-tokens` `{ conversationId (1–200), services? (≤ 20 names; omitted = every
-  service with a key), department? (the chat's active department folder), ttlMinutes? }` →
+- `POST /me/broker-tokens` `{ conversationId (1–200), services? (≤ 20 names; omitted = the
+  company's services (`broker_services`), the services of company keys and of the member's own keys,
+  and the person relays offered — never a service known only from another member's own key, audit 19,
+  2026-12-13: a named one answers `unknown-service` as one that exists nowhere; test
+  `tests/integration/broker-tokens.test.ts` 「another member's own key…」), department? (the chat's active department folder), ttlMinutes? }` →
   `BrokerTokenIssued` `{ enabled, token, tokenId, expiresAt, services: [{ service, source }],
   unavailable: [{ service, reason: no-key | unknown-service }] }`. The token is
   `acb_tok_` + 64 hex (256 random bits, `IdGenerator.newToken`); **only its sha256 is stored**

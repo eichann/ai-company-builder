@@ -525,6 +525,17 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect(approval.similar.items.every((x: Json) => x.matchedBy === 'counterpart')).toBe(true)
   })
 
+  it('名寄せ: a 相手 the member cannot read leads to nothing — not its group, not its domain', async () => {
+    const typeVersion = (db.prepare("SELECT type_version FROM records WHERE company_id = ? AND type = 'customer' LIMIT 1").get(CO) as Json).type_version
+    const id = 'customer-aphiddendomain001'
+    db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL)')
+      .run(CO, id, 'customer', typeVersion, 'ap-boss', 'サンプル社（社長のメモ）', '', ts(), ts())
+    db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)')
+      .run(CO, id, 'active', JSON.stringify({ domain: 'a-corp.example', counterpart_kind: 'company' }), ts())
+    const approval = await aiAsksNewDeal(meetingWith(id), '新規開拓プランV')
+    expect(approval.similar.items.filter((x: Json) => x.matchedBy === 'counterpart')).toEqual([])
+  })
+
   it('「同じ」: the requester ends the request without creating anything; the meeting now belongs to that deal', async () => {
     const meeting = meetingWith(customerOf('2000000001'))
     const approval = await aiAsksNewDeal(meeting, '新規開拓プランX')

@@ -946,8 +946,8 @@ GET  /me/job-occurrences                                                   any m
   new file; a refused overwrite (changed in Drive, …) → put a new file and say so in the summary. Every Drive guard
   stays the put route's: the chosen folder only (`DRIVE_FOLDER_NOT_GRANTED`), files of the same job only
   (`DRIVE_FILE_NOT_THIS_JOB`), `DRIVE_FILE_CHANGED_SINCE`, `DRIVE_FILE_NOT_VERIFIABLE` (a Google document whose state since its put
-  cannot be proven — e.g. every document put before that rule: the first run after it writes a new file), `keepForever` /
-  `DRIVE_FILE_FIXED` (`google-drive.md`).
+  cannot be proven — e.g. every document put before that rule: the first run after it writes a new file), `keepForever`
+  (`google-drive.md`).
 - **Reconcile** (`reconcile`): only on a `needs_person` / `expired` / **`held`** occurrence (`JOB_RECONCILE_STATES`, else
   409 `NOT_RETRYABLE`; `held` since stage 4b-0.5, owner memo 「段4b 設計メモ」 §4-1: a pause / the company's stop / a restore
   that ended a run while a Drive put or a draft was in flight left it held with its run `waiting_reconcile`, and before
