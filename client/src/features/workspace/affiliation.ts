@@ -22,12 +22,12 @@ export async function readAffiliation(companyId: string, reads: {
   myAffiliation: (companyId: string) => Promise<MyAffiliationAnswer>
   myDepartments: (companyId: string) => Promise<{ success: boolean; departmentIds?: string[] }>
 }): Promise<AffiliationRead> {
-  const answer = await reads.myAffiliation(companyId).catch((): MyAffiliationAnswer => ({ state: 'unreadable' }))
+  const answer = await Promise.resolve().then(() => reads.myAffiliation(companyId)).catch((): MyAffiliationAnswer => ({ state: 'unreadable' }))
   if (answer.state === 'known') {
     const rest: MyAffiliation = { departmentIds: answer.departmentIds, departments: answer.departments, home: answer.home, bundleKind: answer.bundleKind }
     return { affiliation: affiliationFromAnswer(rest), answer: rest }
   }
-  const older = await reads.myDepartments(companyId).catch(() => null)
+  const older = await Promise.resolve().then(() => reads.myDepartments(companyId)).catch(() => null)
   return { affiliation: older?.success ? affiliationFromAnswer({ departmentIds: older.departmentIds }) : { state: 'unreadable' }, answer: null }
 }
 
