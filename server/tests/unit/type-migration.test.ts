@@ -378,6 +378,20 @@ describe('切り替える', () => {
     expect(count('records', " AND type IN ('edu_person', 'edu_contract', 'edu_enrollment')")).toBe(0)
   })
 
+  it('a rollback committed before a leave\'s write: the leave writes nothing (Codex review 2026-12-13)', () => {
+    const pkg = trialPackage()
+    conn.close()
+    let n = 0
+    // Write 1 starts the run, then one write per new record; the next is the first leave.
+    open(real => ({ run: fn => {
+      if (++n === EXPECT.all + 2) conn.prepare("UPDATE record_migration_runs SET state = 'rolled_back' WHERE company_id = ?").run(CO)
+      return real.run(fn)
+    } }))
+    const r = migration.apply(CO, conversion, pkg, OWNER)
+    expect(r).toMatchObject({ ok: false, reason: 'run-not-switching' })
+    expect(count('record_migration_destinations', " AND result != 'migrated'")).toBe(0)
+  })
+
   it('only an owner approves', () => {
     expect(reason(migration.apply(CO, conversion, trialPackage(), EDU_PEOPLE.admin.id))).toBe('approver-not-owner')
     expect(count('record_migration_runs')).toBe(0)
@@ -481,6 +495,15 @@ describe('戻す', () => {
     expect(recs().ledger(contract.id)).toHaveLength(1)
     expect(migration.rollback(CO, r.runId)).toEqual({ ok: false, reason: 'changed', changed: [{ id: contract.id, what: ['links-or-audience'] }] })
     expect(book().run(r.runId)?.state).toBe('done')
+  })
+
+  it('a made record given another audience without an entry: not rolled back (Codex review 2026-12-13)', () => {
+    const r = applied(trialPackage())
+    const person = book().madeFor('edu_student').find(m => m.role === 'person')!.recordId
+    recs().createAudience('aud-1', [{ type: 'user', id: OWNER }], TS, OWNER)
+    recs().giveAudience(person, 'aud-1', null)
+    expect(recs().ledger(person)).toHaveLength(1)
+    expect(migration.rollback(CO, r.runId)).toEqual({ ok: false, reason: 'changed', changed: [{ id: person, what: ['links-or-audience'] }] })
   })
 
   it('a link from another record onto a new one: not rolled back', () => {
