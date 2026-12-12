@@ -208,7 +208,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     return left.length > 0 ? new Set(left) : undefined
   }, [departments, isDownloaded])
   const workPlaces = useAffiliationPlaces(currentCompany?.id, departments, departmentsLoading ? 'loading' : departmentsError ? 'failed' : 'ready', isDownloaded)
-  const { read: affiliation, mine: myDepartments, homeFolder } = workPlaces
+  const { mine: myDepartments, homeFolder } = workPlaces
   // The Skill tab's list and the dialogs' choices, from one answer (design §3-4, Codex review).
   const skillPlaces = useMemo(() => skillPlacesOf(workPlaces.onThisPc), [workPlaces.onThisPc])
 
@@ -478,7 +478,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const bundleKinds = taskList.data?.bundleKinds
   const deptBundleKind = departmentBundleKind(bundleKinds, homeFolder)
   // 「新しい〇〇にする」 puts it in the member's own department (所属) by default, else asks (records.md "A task and its 案件・プロジェクト").
-  const bundlePlaces = bundlePlacesOf(departments, bundleKinds, affiliation.affiliation)
+  const bundlePlaces = bundlePlacesOf(bundleKinds, workPlaces.request)
   const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,

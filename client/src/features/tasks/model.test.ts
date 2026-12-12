@@ -212,28 +212,27 @@ test('延ばす offers more days, each different, past ones left out, holidays a
 // Without the department tab an unknown place once meant 「全社を選んだ」 (design memo 2026-12-11 §3): the default follows
 // 所属 alone, and whoever has none — or whose 所属 could not be read — is asked; 全社 is never the default.
 test('a new 案件・プロジェクト defaults to the creator’s first department (所属); none, unreadable or loading never default to 全社', () => {
-  const departments = [{ id: 's', name: '営業部', folder: '営業部' }, { id: 'd', name: '開発部', folder: '開発部' }]
+  const sales = { id: 's', name: '営業部', folder: '営業部' }
+  const dev = { id: 'd', name: '開発部', folder: '開発部' }
   const kinds = {
     core: { type: 'project', name: 'プロジェクト' },
     departments: [{ id: 's', folder: '営業部', kind: { type: 'deal', name: '案件' } }],
     kinds: [],
-  } as unknown as Parameters<typeof bundlePlacesOf>[1]
-  const known = (ids: string[]) => ({ state: 'known' as const, departmentIds: ids })
-  const fromOther = bundlePlacesOf(departments, kinds, known(['d']))
+  } as unknown as Parameters<typeof bundlePlacesOf>[0]
+  // `affiliationPlaces().request`: the departments in the company's order, the home one when 所属 gives it.
+  const fromOther = bundlePlacesOf(kinds, { state: 'known', choices: [sales, dev], home: dev })
   assert.equal(fromOther.defaultFolder, '開発部')
-  assert.deepEqual(fromOther.choices.map(c => [c.name, c.kind?.name]), [['営業部', '案件'], ['開発部', 'プロジェクト']])
-  // Two of them: the first in the company's order, whatever order 所属 lists them in.
-  assert.equal(bundlePlacesOf(departments, kinds, known(['d', 's'])).defaultFolder, '営業部')
-  for (const affiliation of [known([]), { state: 'unreadable' as const }, { state: 'loading' as const }]) {
-    const places = bundlePlacesOf(departments, kinds, affiliation)
-    assert.equal(places.defaultFolder, undefined)
-    assert.equal(places.choices.some(c => c.folder === null), false)
-  }
-  assert.equal(bundlePlacesOf(departments, kinds, { state: 'loading' }).waiting, true)
-  // A company without departments: 全社 is the one place, still chosen by the member.
-  const none = bundlePlacesOf([], kinds, known([]))
-  assert.deepEqual(none, { choices: [{ folder: null, name: '全社', kind: { type: 'project', name: 'プロジェクト' }, departmentId: null }] })
+  assert.deepEqual(fromOther.choices.map(c => [c.name, c.kind?.name, c.departmentId]), [['営業部', '案件', 's'], ['開発部', 'プロジェクト', 'd']])
+  const asked = bundlePlacesOf(kinds, { state: 'known', choices: [sales, dev] })
+  assert.equal(asked.defaultFolder, undefined)
+  assert.equal(asked.choices.some(c => c.folder === null), false)
+  // Codex review (2nd): departments that could not be read ([]) with 所属 unreadable once offered 全社 alone. A failed read
+  // is `loading` in the one answer (workspace/affiliation.test.ts), and loading never offers 全社: it waits.
+  assert.deepEqual(bundlePlacesOf(kinds, { state: 'loading' }), { choices: [], waiting: true })
+  // A company known to have no department: 全社 is the one place, still chosen by the member.
+  assert.deepEqual(bundlePlacesOf(kinds, { state: 'company' }), { choices: [{ folder: null, name: '全社', kind: { type: 'project', name: 'プロジェクト' }, departmentId: null }] })
 })
+
 
 test('非公開 is offered exactly to who may make a private folder there: owners / admins anywhere, a manager in their department', () => {
   const sales = { folder: '営業部', name: '営業部', kind: null, departmentId: 's' }

@@ -12,7 +12,6 @@ import { isBusinessDay, nextBusinessDay } from '../../../../shared/core/business
 import { isPathWithin, normalizePathSeparators } from '../../shared/lib/path'
 import { bundleWords } from '../../../shared/thing-words'
 import type { BundleKind, BundleKindsResult } from '../../../../shared/types/records'
-import { homeDepartment, type Affiliation } from '../../../../shared/core/affiliation'
 import { suggestFolderName } from '../../../../shared/core/names'
 import { featuresFrom } from '../../../../shared/core/features'
 
@@ -323,21 +322,22 @@ export interface NewBundlePlaces {
 }
 
 /**
- * The departments in the company's order, each with what it makes; 全社 only for a company with no department at all
- * (then the one place, still chosen by the member). The default from 所属, never 全社.
+ * The departments in the company's order, each with what it makes, from 所属's answer for what the server keeps
+ * (`affiliationPlaces().request`, the same answer as a request's place); 全社 only for a company **known** to have no
+ * department (`company`) — never for departments that could not be read (`loading`: waits). The default from 所属, never 全社.
  */
-export function bundlePlacesOf(
-  departments: ReadonlyArray<{ id: string; name: string; folder: string }>,
-  kinds: BundleKindsResult | null | undefined,
-  affiliation: Affiliation,
-): NewBundlePlaces {
-  const listed = departments.filter(d => d.folder)
-  const choices: BundlePlace[] = listed.map(d => ({ folder: d.folder, name: d.name, kind: departmentBundleKind(kinds, d.folder), departmentId: d.id }))
-  if (listed.length === 0) choices.push({ folder: null, name: '全社', kind: kinds?.core ?? null, departmentId: null })
-  if (affiliation.state === 'loading') return { choices, waiting: true }
-  const home = homeDepartment(affiliation, listed)
-  return home.kind === 'department' ? { choices, defaultFolder: home.department.folder } : { choices }
+export function bundlePlacesOf(kinds: BundleKindsResult | null | undefined, where: BundlePlacesAnswer): NewBundlePlaces {
+  if (where.state === 'loading') return { choices: [], waiting: true }
+  if (where.state === 'company') return { choices: [{ folder: null, name: '全社', kind: kinds?.core ?? null, departmentId: null }] }
+  const choices: BundlePlace[] = where.choices.map(d => ({ folder: d.folder, name: d.name, kind: departmentBundleKind(kinds, d.folder), departmentId: d.id }))
+  return where.home ? { choices, defaultFolder: where.home.folder } : { choices }
 }
+
+/** 所属's answer as `bundlePlacesOf` reads it (`affiliationPlaces().request`, handed in by the screen). */
+export type BundlePlacesAnswer =
+  | { state: 'loading' }
+  | { state: 'known'; choices: ReadonlyArray<{ id: string; folder: string; name: string }>; home?: { folder: string } }
+  | { state: 'company' }
 
 /**
  * Where a task asked of someone from the list's one line is shown (tasks-ui.md: its readers are the folder's): the

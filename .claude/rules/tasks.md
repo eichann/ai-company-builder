@@ -270,9 +270,9 @@ What followed the department tab is answered from 所属 instead; the tab went i
   only in a company **known** to have no department at all. The Skill tab lists 全社 plus every `onThisPc` choice and the
   new / copy dialogs offer exactly those (`skillPlacesOf`), so a Skill made always shows and runs; a dialog opened before
   所属 arrives takes the default once it does (`chosenSkillPlace`). What it decides on the screen: the 案件・プロジェクト's name (the home department's
-  kind, none → the company's), 「新しい〇〇にする」's default place (`bundlePlacesOf`: the home department; `loading` →
+  kind, none → the company's), 「新しい〇〇にする」's default place (`bundlePlacesOf`, on the same `request` answer: the home department; `loading` (also departments that could not be read) →
   「あなたの部署を確かめています…」 and ［作る］ waits; none / unreadable → 「選んでください」, ［作る］ waits for a choice; 全社
-  is a choice only in a company with no department), where the list's one line shows a task asked of someone
+  is a choice only in a company known to have no department — `company`, never a failed read: Codex review), where the list's one line shows a task asked of someone
   (`askPlaceOf`: the home department; `loading` → asked to try again; none / unreadable → 「見せる部署」 in the line, never
   全社; a company with no department at all → no folder, the company itself — known, not 所属 unread), the 「よく使う場所」 the company gives and whose Skills the AI lists. The department sent with a turn is the work's
   clue only (`workDepartmentClue`: the department holding the file open in the middle), none otherwise. Tests:
