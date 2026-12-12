@@ -10,6 +10,7 @@
  *
  * Pure: imports nothing outside shared/core.
  */
+import { pathKey } from './paths'
 
 export type Affiliation =
   | { state: 'loading' }
@@ -54,4 +55,25 @@ export function affiliationFromAnswer(answer: unknown): Affiliation {
   const ids = (answer as { departmentIds?: unknown }).departmentIds
   if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && id.length > 0)) return { state: 'unreadable' }
   return { state: 'known', departmentIds: [...new Set(ids as string[])] }
+}
+
+/**
+ * Whose AI instruction texts a consultation gets (owner decision 2026-12-12, as the company key decides: `key-broker.md`
+ * "Who may use a company key"): the work's clue — the department the app sends with the turn (a 案件's or a record's) —
+ * when the member belongs to it; else every department they belong to, in the company's order (none when they belong
+ * nowhere). Not read: `unknown` — no department's text, never the whole company's in its place. One department: always
+ * that one. The clue is a folder, compared as a path key.
+ */
+export type InstructionDepartments<D extends AffiliationDepartment = AffiliationDepartment> =
+  | { kind: 'departments'; by: 'clue' | 'affiliation'; departments: D[] }
+  | { kind: 'unknown' }
+
+export function instructionDepartments<D extends AffiliationDepartment>(
+  affiliation: Affiliation, departmentsInOrder: readonly D[], clueFolder: string | null,
+): InstructionDepartments<D> {
+  const mine = affiliatedInOrder(affiliation, departmentsInOrder)
+  if (mine === null) return { kind: 'unknown' }
+  const clue = clueFolder ? pathKey(clueFolder) : null
+  const hit = clue === null ? undefined : mine.find(d => pathKey(d.folder) === clue)
+  return hit ? { kind: 'departments', by: 'clue', departments: [hit] } : { kind: 'departments', by: 'affiliation', departments: mine }
 }

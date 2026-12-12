@@ -108,6 +108,7 @@ import { registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
+import { createMyAffiliationReader } from './services/my-affiliation'
 import { createSkillUseReporter } from './services/skill-use-reporter'
 import type { StoppableTurns } from './services/agent-stop'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
@@ -1384,6 +1385,8 @@ app.whenReady().then(async () => {
   try {
     const serverConfig = createChatServerConfig({
       config,
+      // 所属 decides whose department instruction texts a working folder's turn gets (owner decision 2026-12-12).
+      myAffiliation: createMyAffiliationReader({ session, serverUrl: getServerApiUrl }),
       narrowing: tomariNarrowing,
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },

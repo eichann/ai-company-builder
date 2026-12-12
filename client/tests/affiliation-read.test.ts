@@ -3,7 +3,7 @@
 // unknown affiliation must not become (design memo 2026-12-11 §3).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { myAffiliationOf } from '../electron/features/company-setup/ipc'
+import { myAffiliationOf } from '../electron/services/my-affiliation'
 
 const good = {
   departmentIds: ['d1'], departments: [{ id: 'd1', name: '総務', folder: '総務' }], home: { id: 'd1', name: '総務', folder: '総務' },

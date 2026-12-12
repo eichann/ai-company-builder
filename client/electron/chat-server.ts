@@ -189,8 +189,13 @@ export interface ChatServerConfig extends AgentHost {
    * null = no choice (the turn goes on with `/<name>` alone).
    */
   chosenSkill?: (input: { companyRoot: string; workingDirectory: string; requested: unknown }) => Promise<ChosenSkill | null>
-  /** A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts `turn`). */
-  shelfTurn?: (companyId: string, root: string, departmentFolder: string | undefined) => { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined
+  /**
+   * A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts
+   * `turn`). `departmentFolder` is the work's clue the app sent; whose department texts go is decided from 所属
+   * (`instructionDepartments`, shared/core/affiliation.ts).
+   */
+  shelfTurn?: (companyId: string, root: string, departmentFolder: string | undefined) =>
+    { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined | Promise<{ instructions: string; ruleInstructions: string; rootMarker?: string } | undefined>
   /**
    * The write guard for a chat in this company (write-guard.ts): refreshes the
    * member's write access (short timeout, cached answer on failure) and
@@ -536,7 +541,9 @@ export async function startChatServer(config: ChatServerConfig) {
 
     // A company without the shared folder (plugins.md "The Skill shelf in the app"): its AI instruction
     // texts go with the system prompt, for every agent. An unattended step loads no project instructions.
-    const shelf = !aiTurnStep && companyRootPath && companyId ? config.shelfTurn?.(companyId, companyRootPath, activeDepartment?.folder) : undefined
+    const shelf = !aiTurnStep && companyRootPath && companyId
+      ? await Promise.resolve(config.shelfTurn?.(companyId, companyRootPath, activeDepartment?.folder)).catch(() => undefined)
+      : undefined
     finalSystemPrompt = withShelfInstructions(finalSystemPrompt, shelf, can.ruleFiles)
 
     // A different provider/model starts from visible history, never an older native session.

@@ -1033,8 +1033,9 @@ folder's Skills, commands and subagents, and of its `.claude/settings.json` only
   (instructions, not a hard switch). `skill-use-reporter.ts` still finds a Skill by name from the working folder.
 - Tests: `client/tests/chosen-skill.test.ts` (the spelling; link, left out, another working folder, no SKILL.md; the
   turn's line and the folder first; an older request and a refused choice unchanged) — mutation-checked.
-- **Instruction texts never become files**: `turn()` gives the company's and the shown department's
-  text to `chat-server.ts`, which adds it to the system prompt (`withShelfInstructions`) for every
+- **Instruction texts never become files**: `turn()` gives the company's text and those of the departments 所属
+  decides (owner decision 2026-12-12: the clue's department when the member belongs to it, else all of theirs, none when
+  not read — `tasks.md` "Each member's affiliation") to `chat-server.ts`, which adds it to the system prompt (`withShelfInstructions`) for every
   agent, but not to an unattended step (which loads no project instructions either), under a line
   saying it never outranks the app's rules and cut at 64 K characters (`boundedShelfPrompt`). One path for
   Claude, Codex and the API-key mode, no clash with the member's own CLAUDE.md / AGENTS.md, nothing

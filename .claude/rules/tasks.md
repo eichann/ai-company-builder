@@ -7,6 +7,7 @@ paths:
   - "server/tests/integration/affiliation.test.ts"
   - "server/tests/unit/affiliation-core.test.ts"
   - "client/tests/affiliation-read.test.ts"
+  - "client/electron/services/my-affiliation.ts"
   - "shared/types/task-settings.ts"
   - "server/src/services/task-settings.ts"
   - "server/src/services/task-acceptance.ts"
@@ -248,11 +249,19 @@ What followed the department tab is answered from 所属 instead, so the tab can
   through the company's handle) → `MyAffiliation` (`shared/types/task-settings.ts`): `departmentIds` / `departments`
   (company order), `home` (or null), `bundleKind` (the home department's kind, else the company's; null when records
   are off). **Contract for the users** (who switch to it with the tab): a new 案件・プロジェクト's name is `bundleKind`;
-  a request's default place and the department whose AI instruction text a consultation gets are `home` — with
-  `home: null` or `unreadable`, ask (or owner-only), never 全社. Note `defaultBundleFolder` (`bundle-place.ts`) still
-  falls back to the tab's 全社 when 所属 is unknown; it changes with the tab.
+  a request's default place is `home` — with `home: null` or `unreadable`, ask (or owner-only), never 全社. Note
+  `defaultBundleFolder` (`bundle-place.ts`) still falls back to the tab's 全社 when 所属 is unknown; it changes with the tab.
+- **Whose AI instruction texts a consultation gets** (owner decision 2026-12-12, as the company key decides):
+  `instructionDepartments(affiliation, departments, clue)` — the work's clue (the department the app sends with the turn:
+  today the tab, later the 案件's or record's) when the member belongs to it; else **every** department they belong to,
+  in the company's order; one department → always it; not read → `unknown`: no department's text, the company's only,
+  never 全社 in its place. Main reads 所属 per turn (`services/my-affiliation.ts` `createMyAffiliationReader`: the last
+  answer of this app run for the same member and company when the server cannot be reached) and the shelf hands those
+  departments' texts and rules (`features/chat/server-config.ts` `shelfTurn`, `skill-shelf/store.ts` `turn`). A company
+  with the shared folder loads its instruction files from disk as before. Tests: `server/tests/unit/affiliation-core.test.ts`,
+  `client/tests/skill-shelf.test.ts` 「the department instruction texts follow 所属…」 — mutation-checked.
 - **App** `companySetup:myAffiliation(companyId)` → `MyAffiliationAnswer` (`known` + the answer, or `unreadable`:
-  offline, an error, an older server, a malformed answer — `myAffiliationOf`); the screen adds `loading` itself. One
+  offline, an error, an older server, a malformed answer — `myAffiliationOf`, `services/my-affiliation.ts`); the screen adds `loading` itself. One
   request instead of `companySetup:myDepartments`' one per department (kept for the released screen).
 - Tests: `server/tests/unit/affiliation-core.test.ts`, `tests/integration/affiliation.test.ts` (company order, none →
   no home also for an owner, another company never counts, a removal moves it), permission-matrix row,

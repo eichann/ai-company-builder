@@ -744,7 +744,11 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
      * department (a text the file does not match is left out), the rule files, and Codex's root
      * mark when it is there. Undefined: nothing delivered here.
      */
-    turn(companyId: string, root: string, departmentFolder: string | undefined): { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined {
+    /**
+     * The texts for a turn: the company's, and those of `departmentFolders` (one folder, or the departments the member's
+     * 所属 decided — `instructionDepartments`, `features/chat/server-config.ts`), each once, in the order given.
+     */
+    turn(companyId: string, root: string, departmentFolders: string | readonly string[] | undefined): { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined {
       const manifest = currentOf(companyId, root)
       if (!manifest || manifest.items.length === 0) return undefined
       const textOf = (folder: string | null): string | undefined => {
@@ -754,11 +758,11 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
         return version === item.version ? item.text : undefined
       }
       const company = textOf(null)
-      const folder = departmentFolder?.normalize('NFC')
-      const departmentText = folder ? textOf(folder) : undefined
-      const ruleFiles = manifest.items.filter(i => i.kind === 'rule' && (!i.department || i.department.folder === folder)).flatMap(i => i.paths)
+      const folders = [...new Set((typeof departmentFolders === 'string' ? [departmentFolders] : departmentFolders ?? []).map(f => f.normalize('NFC')))]
+      const departments = folders.flatMap(folder => { const text = textOf(folder); return text ? [{ folder, text }] : [] })
+      const ruleFiles = manifest.items.filter(i => i.kind === 'rule' && (!i.department || folders.includes(i.department.folder))).flatMap(i => i.paths)
       return {
-        instructions: shelfInstructionsPrompt({ company, department: departmentText && folder ? { folder, text: departmentText } : undefined }),
+        instructions: shelfInstructionsPrompt({ company, departments }),
         ruleInstructions: shelfInstructionsPrompt({ ruleFiles }),
         ...(fs.existsSync(path.join(root, SHELF_ROOT_MARKER)) ? { rootMarker: SHELF_ROOT_MARKER } : {}),
       }
