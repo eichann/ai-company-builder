@@ -234,9 +234,11 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
     let asked = input
     if (input.assignee && !input.bundleId) {
       if (askPlace.kind === 'loading') return ASK_PLACE_WAITING
-      const folder = askPlace.kind === 'department' ? askPlace.folder : input.folder
-      if (!folder) return ASK_PLACE_MISSING
-      asked = { ...input, folder }
+      // A company with no department at all: the company itself (no folder), known — not 所属 unread.
+      const folder = askPlace.kind === 'department' ? askPlace.folder : askPlace.kind === 'company' ? null : input.folder
+      if (askPlace.kind === 'company') asked = { ...input, folder: undefined }
+      else if (!folder) return ASK_PLACE_MISSING
+      else asked = { ...input, folder }
     } else if (input.assignee && askFolder) asked = { ...input, folder: askFolder }
     const r = await createTask(companyId, asked)
     if (!r.success) return r.error

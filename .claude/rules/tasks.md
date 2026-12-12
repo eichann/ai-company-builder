@@ -10,6 +10,8 @@ paths:
   - "client/electron/services/my-affiliation.ts"
   - "client/src/features/workspace/affiliation.ts"
   - "client/src/features/workspace/hooks/useMyAffiliation.ts"
+  - "client/src/features/workspace/affiliationStore.ts"
+  - "client/src/features/workspace/hooks/useAffiliationPlaces.ts"
   - "shared/types/task-settings.ts"
   - "server/src/services/task-settings.ts"
   - "server/src/services/task-acceptance.ts"
@@ -258,12 +260,21 @@ What followed the department tab is answered from 所属 instead; the tab went i
 - **The app's reading** (`features/workspace/affiliation.ts` `readAffiliation`, `hooks/useMyAffiliation.ts`): the
   server's answer, else (an older server without `/me/affiliation`) the older per-department read
   (`companySetup:myDepartments`), else `unreadable`; `loading` until main answers; an unreadable read is tried again when
-  the window comes back to the front. What it decides on the screen: the 案件・プロジェクト's name (the home department's
+  the window comes back to the front. **One copy per account × company** (`affiliationStore.ts`, as `recordSwitchesStore`):
+  a sign-out or another account forgets it and drops an answer still on its way, so one person's 所属 never places
+  another's requests or 案件 on a shared PC (Codex review; `affiliationStore.test.ts`). 今日のフォルダ reads the same copy
+  (`useTodayFolder`; it had a read of its own). **Every place taken from it is worked out in one pure function**
+  (`affiliationPlaces`, through `hooks/useAffiliationPlaces.ts`; AppShell only receives it): `request` (every department,
+  the home one chosen) and `onThisPc` (the member's departments downloaded here, else every department here; the home, or
+  the one there is) — `loading` while 所属 or the departments are read (a failed department read waits too), `company`
+  only in a company **known** to have no department at all. The Skill tab lists 全社 plus every `onThisPc` choice and the
+  new / copy dialogs offer exactly those (`skillPlacesOf`), so a Skill made always shows and runs; a dialog opened before
+  所属 arrives takes the default once it does (`chosenSkillPlace`). What it decides on the screen: the 案件・プロジェクト's name (the home department's
   kind, none → the company's), 「新しい〇〇にする」's default place (`bundlePlacesOf`: the home department; `loading` →
   「あなたの部署を確かめています…」 and ［作る］ waits; none / unreadable → 「選んでください」, ［作る］ waits for a choice; 全社
   is a choice only in a company with no department), where the list's one line shows a task asked of someone
   (`askPlaceOf`: the home department; `loading` → asked to try again; none / unreadable → 「見せる部署」 in the line, never
-  全社), the 「よく使う場所」 the company gives and whose Skills the AI lists. The department sent with a turn is the work's
+  全社; a company with no department at all → no folder, the company itself — known, not 所属 unread), the 「よく使う場所」 the company gives and whose Skills the AI lists. The department sent with a turn is the work's
   clue only (`workDepartmentClue`: the department holding the file open in the middle), none otherwise. Tests:
   `src/features/workspace/affiliation.test.ts`, `src/features/tasks/model.test.ts`.
 - **Whose AI instruction texts a consultation gets** (owner decision 2026-12-12, as the company key decides):

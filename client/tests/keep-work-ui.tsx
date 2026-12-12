@@ -136,8 +136,14 @@ function NoticeView() {
   )
 }
 
+// ?places=late: 所属 not read yet when the dialogs open (no choice), read 300 ms later (the home department alone).
+const LATE_PLACES = new URLSearchParams(location.search).get('places') === 'late'
+const WAITING_PLACES: { choices: never[]; waiting: true } = { choices: [], waiting: true }
+
 function SkillsView() {
   const [selected, setSelected] = useState('')
+  const [places, setPlaces] = useState<typeof PLACES | typeof WAITING_PLACES>(LATE_PLACES ? WAITING_PLACES : PLACES)
+  if (LATE_PLACES && places === WAITING_PLACES) setTimeout(() => setPlaces(PLACES), 300)
   const tab = useSkillsTab({ rootPath: ROOT, departments: DEPARTMENTS, skills: [], refreshSkills: () => {} })
   if (tab.selectedSkillId && tab.selectedSkillId !== selected) setSelected(tab.selectedSkillId)
   return (
@@ -145,8 +151,8 @@ function SkillsView() {
       <button onClick={() => tab.setWizardOpen(true)} className="px-3 py-1.5 rounded-small bg-primary text-on-primary text-sm">新しいスキル</button>
       <button onClick={() => tab.setCopyOpen(true)} className="px-3 py-1.5 rounded-small bg-primary text-on-primary text-sm">スキルをコピー</button>
       <output aria-label="選んだスキル" className="block mt-2 text-xs">{selected}</output>
-      {tab.wizardOpen && <NewSkillWizard places={PLACES} onClose={() => tab.setWizardOpen(false)} onComplete={tab.create} />}
-      {tab.copyOpen && <CopySkillModal rootPath={ROOT} departments={DEPARTMENTS} places={PLACES} onClose={() => tab.setCopyOpen(false)} onCopy={tab.copy} />}
+      {tab.wizardOpen && <NewSkillWizard places={places} onClose={() => tab.setWizardOpen(false)} onComplete={tab.create} />}
+      {tab.copyOpen && <CopySkillModal rootPath={ROOT} departments={DEPARTMENTS} places={places} onClose={() => tab.setCopyOpen(false)} onCopy={tab.copy} />}
     </div>
   )
 }

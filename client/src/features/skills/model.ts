@@ -4,6 +4,7 @@ import type { DepartmentConfig } from '../../types'
 import { setFrontmatterField, yamlQuoted } from '../../../shared/skill-frontmatter'
 import type { KeptAside, SkillShelfMark, SkillShelfRequestInfo } from '../../../shared/skill-shelf'
 import { chosenSkillPathOf } from '../../../shared/chosen-skill'
+import { COMPANY_TAB_ID } from '../../shared/lib/departments'
 
 /** A web app inside a skill's folder (`tools/<name>/`). */
 export interface SkillTool {
@@ -161,14 +162,36 @@ export function skillCommands(skills: readonly Skill[], departments: readonly De
 }
 
 /**
- * Where a new or copied Skill may go (the department tab chose it before): the member's departments on this PC, the home
- * department chosen first; belonging nowhere or not read → every department on this PC, none chosen (the member picks).
- * Never 全社 by default.
+ * The department a dialog puts the Skill in: the member's pick while it is still offered, else the default, else the one
+ * choice there is. Worked out on every draw, so 所属 arriving after the dialog opened chooses (Codex review: it kept none).
  */
-export function newSkillPlaces(mine: readonly SkillPlace[], all: readonly SkillPlace[], homeFolder: string | null): { choices: SkillPlace[]; defaultFolder?: string } {
-  if (mine.length > 0) {
-    const home = mine.find(p => p.folder === homeFolder)
-    return { choices: [...mine], ...(home ? { defaultFolder: home.folder } : {}) }
+export function chosenSkillPlace(places: { choices: readonly SkillPlace[]; defaultFolder?: string }, picked: string | null): SkillPlace | undefined {
+  const of = (folder: string | null | undefined) => (folder ? places.choices.find(p => p.folder === folder) : undefined)
+  return of(picked) ?? of(places.defaultFolder) ?? (places.choices.length === 1 ? places.choices[0] : undefined)
+}
+
+/** Where a Skill may be made on this PC, as 所属 answers it (`affiliationPlaces().onThisPc`, handed in by the screen). */
+export type SkillPlacesAnswer =
+  | { state: 'loading' }
+  | { state: 'known'; choices: SkillPlace[]; home?: SkillPlace }
+  | { state: 'company' }
+
+/** 全社's place in the list (the company folder's own `.claude/skills`). */
+export const COMPANY_SKILL_PLACE: SkillPlace = { id: COMPANY_TAB_ID, folder: '', name: '全社' }
+
+export interface SkillPlaces {
+  /** What the Skill tab lists: 全社, then every place a Skill may be made in — so a Skill made shows and runs. */
+  list: SkillPlace[]
+  /** Where a new or copied Skill may go, and the one chosen first; none chosen → the member picks. Never 全社 by default. */
+  create: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
+}
+
+/** The list and the dialogs' choices from one answer (Codex review: they once came apart). */
+export function skillPlacesOf(where: SkillPlacesAnswer): SkillPlaces {
+  if (where.state === 'loading') return { list: [COMPANY_SKILL_PLACE], create: { choices: [], waiting: true } }
+  if (where.state === 'company') return { list: [COMPANY_SKILL_PLACE], create: { choices: [] } }
+  return {
+    list: [COMPANY_SKILL_PLACE, ...where.choices],
+    create: { choices: [...where.choices], ...(where.home ? { defaultFolder: where.home.folder } : {}) },
   }
-  return { choices: [...all] }
 }

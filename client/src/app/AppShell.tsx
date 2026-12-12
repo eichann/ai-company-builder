@@ -27,15 +27,13 @@ import { recordIdOfTab, recordTabKey, tabDepartmentLabels, viewTabKey, type Reco
 import { RECORDS_TABLE_TAB_LOOK, RECORDS_TABLE_VIEW, renderRecordsTable, startRecordsTable } from '../features/records-table/entry'
 import { MANUAL_TAB_LOOK, MANUAL_VIEW, renderManual, type ManualTarget } from '../features/editor/manual'
 import { JOB_PROPOSAL_TAB_LOOK, JOB_PROPOSAL_VIEW, renderJobProposalTab, type JobProposalTabTarget } from '../features/chat/jobProposalTab'
-import { COMPANY_TAB_ID } from '../shared/lib/departments'
 import { TitleBar } from './TitleBar'
 import { FileTreePanel, type FileTreeControls } from '../features/files/components/FileTreePanel'
 import { useFilePlaces } from '../features/files/hooks/useFilePlaces'
 import { createEmptyFile } from '../features/files/api'
 import { useTodayFolder } from '../features/workspace/hooks/useTodayFolder'
-import { useMyAffiliation } from '../features/workspace/hooks/useMyAffiliation'
-import { homeFolderOf, workDepartmentClue } from '../features/workspace/affiliation'
-import { affiliatedInOrder } from '../../../shared/core/affiliation'
+import { useAffiliationPlaces } from '../features/workspace/hooks/useAffiliationPlaces'
+import { workDepartmentClue } from '../features/workspace/affiliation'
 import { TodayFolderSetting } from '../features/settings/components/TodayFolderSetting'
 import { fileNameProblem, NAME_TAKEN_MESSAGE } from '../../shared/file-names'
 import { TabbedEditorPanel } from '../features/editor/components/TabbedEditorPanel'
@@ -60,7 +58,7 @@ import { useAiCommandRequests } from './useAiCommandRequests'
 import { useCompanyWatcher } from '../features/files/hooks/useCompanyWatcher'
 import { useSkillsTab } from '../features/skills/hooks/useSkillsTab'
 import { useSkillsAutoRefresh } from '../features/skills/hooks/useSkillsAutoRefresh'
-import { newSkillPlaces, skillCommands, skillLabels, type SkillPlace } from '../features/skills/model'
+import { skillCommands, skillLabels, skillPlacesOf } from '../features/skills/model'
 import { useSync } from '../features/sync/hooks/useSync'
 import { useAutoSync } from '../features/sync/hooks/useAutoSync'
 import { forgetNotices } from '../features/sync/lastingNotice'
@@ -178,7 +176,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const sharedFolder = companyHasSharedFolder(currentCompany)
   const syncedRoot = sharedFolder ? rootPath : undefined
 
-  const { departments, refresh: refreshDepartments } = useDepartments(currentCompany?.id)
+  const { departments, isLoading: departmentsLoading, error: departmentsError, refresh: refreshDepartments } = useDepartments(currentCompany?.id)
   // Where each waiting record stands with the automatic 「AI の番」 (the chat's runner reports it).
   const [aiTurnItems, setAiTurnItems] = useState<AiTurnItemsView | null>(null)
   // 「あなたの番」 and the bell (features/notifications): main reads them with the session.
@@ -209,18 +207,10 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     const left = departments.filter(d => d.folder && !isDownloaded(d.folder)).map(d => d.folder)
     return left.length > 0 ? new Set(left) : undefined
   }, [departments, isDownloaded])
-  const affiliation = useMyAffiliation(currentCompany?.id)
-  const myDepartments = useMemo(() => affiliatedInOrder(affiliation.affiliation, departments.filter(d => d.folder)) ?? [], [affiliation, departments])
-  const homeFolder = homeFolderOf(affiliation, departments)
-  // The Skill tab lists 全社 and the member's departments on this PC (design §3-4); a new or copied Skill goes into one of
-  // them (the home department first), or into the one the member picks when they belong nowhere or 所属 is not read.
-  const skillListPlaces = useMemo((): SkillPlace[] => [
-    { id: COMPANY_TAB_ID, folder: '', name: '全社' },
-    ...myDepartments.filter(d => isDownloaded(d.folder)).map(d => ({ id: d.id, folder: d.folder, name: d.name, color: d.color })),
-  ], [myDepartments, isDownloaded])
-  const skillPlaces = useMemo(() => newSkillPlaces(skillListPlaces.slice(1),
-    departments.filter(d => d.folder && isDownloaded(d.folder)).map(d => ({ id: d.id, folder: d.folder, name: d.name, color: d.color })), homeFolder),
-  [skillListPlaces, departments, isDownloaded, homeFolder])
+  const workPlaces = useAffiliationPlaces(currentCompany?.id, departments, departmentsLoading ? 'loading' : departmentsError ? 'failed' : 'ready', isDownloaded)
+  const { read: affiliation, mine: myDepartments, homeFolder } = workPlaces
+  // The Skill tab's list and the dialogs' choices, from one answer (design §3-4, Codex review).
+  const skillPlaces = useMemo(() => skillPlacesOf(workPlaces.onThisPc), [workPlaces.onThisPc])
 
   // Open tabs (files and records side by side), the active one and the left tab, saved per company.
   // Set while the chosen place (a wide left tab, とまり) covers the middle. The daily tidy hears when a company's tabs are restored (set below).
@@ -287,12 +277,12 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const selectOpenFile = useCallback((path: string) => { visitFile(path); handleSelectOpenFile(path) }, [visitFile, handleSelectOpenFile])
 
   // The listed places' Skills, one list for the Skill tab, the slash commands and ⌘K.
-  const { skills, ruleClashes, isLoading: isLoadingSkills, refresh: refreshSkills } = useSkills({ rootPath: rootPath || '', places: skillListPlaces })
+  const { skills, ruleClashes, isLoading: isLoadingSkills, refresh: refreshSkills } = useSkills({ rootPath: rootPath || '', places: skillPlaces.list })
   const slashCommands = useMemo(() => skillCommands(skills, departments), [skills, departments])
   const skillsTab = useSkillsTab({ rootPath, departments, skills, refreshSkills })
 
   useCompanyWatcher(rootPath)
-  const skillFolders = useMemo(() => skillListPlaces.map(p => p.folder), [skillListPlaces])
+  const skillFolders = useMemo(() => skillPlaces.list.map(p => p.folder), [skillPlaces.list])
   useSkillsAutoRefresh({ rootPath, folders: skillFolders, refreshSkills })
 
   // After a sync: private folders, departments, teammates' skills (shown and slash commands) and history.
@@ -746,7 +736,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
         <SkillsPanel
           skills={skills}
           isLoading={isLoadingSkills}
-          color={skillPlaces.choices.find(p => p.folder === skillPlaces.defaultFolder)?.color || '#6366f1'}
+          color={skillPlaces.create.choices.find(p => p.folder === skillPlaces.create.defaultFolder)?.color || '#6366f1'}
           selectedSkill={skillsTab.selectedSkill}
           selectedSkillId={skillsTab.selectedSkillId}
           onSelectSkill={skillsTab.selectSkill}
@@ -805,7 +795,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
           onOpen={tasksWork.show}
           onConsult={consultAbout}
           onCompleted={recordEnded}
-          askPlace={askPlaceOf(departments, affiliation.affiliation)}
+          askPlace={askPlaceOf(workPlaces.request)}
           showCalendar={meetings.calendarShown}
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
@@ -1012,7 +1002,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
         companyId={currentCompany?.id}
         rootPath={rootPath || ''}
         departments={departments}
-        skillPlaces={skillPlaces}
+        skillPlaces={skillPlaces.create}
         unsyncedFolders={unsyncedFolders}
         skillsTab={skillsTab}
         sync={sync}

@@ -10,7 +10,7 @@ import {
 } from '@phosphor-icons/react'
 import { isValidSkillName, sanitizeSkillNameInput, suggestSkillName } from '../../../../../shared/core/names'
 import type { DepartmentConfig } from '../../../types'
-import type { Skill, SkillPlace } from '../model'
+import { chosenSkillPlace, type Skill, type SkillPlace } from '../model'
 import { SkillPlaceSelect } from './SkillPlaceSelect'
 import { COMPANY_TAB_ID } from '../../../shared/lib/departments'
 import { listSkills, readSkillFile } from '../api'
@@ -19,8 +19,8 @@ import { Dialog } from '../../../shared/ui/Dialog'
 interface CopySkillModalProps {
   rootPath: string
   departments: DepartmentConfig[]
-  /** The departments the copy may go into, and the one chosen first (`newSkillPlaces`); none chosen → the member picks. */
-  places: { choices: SkillPlace[]; defaultFolder?: string }
+  /** The departments the copy may go into, and the one chosen first (`skillPlacesOf`); none chosen → the member picks. */
+  places: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
   onClose: () => void
   /** Answers why nothing was copied (shown here, the modal stays open), or null. */
   onCopy: (sourceSkillPath: string, name: string, folderName: string, place: SkillPlace) => Promise<string | null>
@@ -43,8 +43,8 @@ export function CopySkillModal({
 }: CopySkillModalProps) {
   useTranslation() // keep hook for future i18n
 
-  const [placeFolder, setPlaceFolder] = useState<string | null>(places.defaultFolder ?? null)
-  const place = places.choices.find(p => p.folder === placeFolder)
+  const [placeFolder, setPlaceFolder] = useState<string | null>(null)
+  const place = chosenSkillPlace(places, placeFolder)
   const color = place?.color || '#6366f1'
   // Available sources: company-wide + the departments on this PC other than the one copied into
   const sources = [
@@ -300,8 +300,8 @@ export function CopySkillModal({
 
                 {/* Copy form */}
                 <div className="flex-shrink-0 p-4 border-t border-gray-200 dark:border-zinc-800 space-y-3 bg-gray-50 dark:bg-zinc-900/50">
-                  {(places.choices.length !== 1 || !places.defaultFolder) && (
-                    <SkillPlaceSelect label="コピー先の部署" places={places.choices} value={place ? place.folder : null} onChange={setPlaceFolder} />
+                  {places.choices.length !== 1 && (
+                    <SkillPlaceSelect label="コピー先の部署" places={places.choices} waiting={places.waiting} value={place ? place.folder : null} onChange={setPlaceFolder} />
                   )}
                   <div>
                     <label className="block text-xs font-medium text-gray-600 dark:text-zinc-400 mb-1">

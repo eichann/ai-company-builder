@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chosenSkillOf, newSkillPlaces, skillCommands, skillIdIn, skillLabels, type Skill } from './model'
+import { chosenSkillOf, skillCommands, skillIdIn, skillLabels, type Skill } from './model'
 
 // Two Skills of one name (全社 and a department's, or two departments'): run from the Skill tab, the request names which
 // by its place, so the other never runs in its stead (plugins.md "The chosen Skill", design memo 2026-12-11 §3-4).
@@ -42,12 +42,20 @@ test('a Skill made in a place gets the id the list gives it there', () => {
   assert.equal(skillIdIn({ id: 'x', folder: '営業部/顧客A', name: '営業部 / 顧客A' }, 'p'), 'x-営業部-顧客a-p')
 })
 
-// The department tab chose where a new Skill goes; now 所属 does — never 全社 by default, and not read = the member picks.
-test('a new Skill goes to the home department; belonging nowhere or unknown offers every department, none chosen', () => {
+
+// Codex review P2: with 所属 unknown the wizard offered every department while the list read 全社 only, so a Skill made
+// there showed nowhere and could not run. Both come from one answer: the list is 全社 plus every place it may be made in.
+import { skillPlacesOf } from './model'
+
+test('the Skill list holds every place a Skill may be made in, whatever 所属 says', () => {
   const sales = { id: 's', folder: '営業部', name: '営業部' }
-  const dev = { id: 'd', folder: '開発部', name: '開発部' }
   const ga = { id: 'g', folder: '総務', name: '総務' }
-  assert.deepEqual(newSkillPlaces([sales, dev], [sales, dev, ga], '開発部'), { choices: [sales, dev], defaultFolder: '開発部' })
-  assert.deepEqual(newSkillPlaces([sales], [sales, dev, ga], '総務'), { choices: [sales] })
-  assert.deepEqual(newSkillPlaces([], [sales, dev, ga], null), { choices: [sales, dev, ga] })
+  const COMPANY = { id: '__company__', folder: '', name: '全社' }
+  const asked = skillPlacesOf({ state: 'known', choices: [sales, ga] })
+  assert.deepEqual(asked.create, { choices: [sales, ga] })
+  assert.deepEqual(asked.list, [COMPANY, sales, ga])
+  const home = skillPlacesOf({ state: 'known', choices: [sales, ga], home: sales })
+  assert.deepEqual(home.create, { choices: [sales, ga], defaultFolder: '営業部' })
+  assert.deepEqual(skillPlacesOf({ state: 'loading' }), { list: [COMPANY], create: { choices: [], waiting: true } })
+  assert.deepEqual(skillPlacesOf({ state: 'company' }), { list: [COMPANY], create: { choices: [] } })
 })

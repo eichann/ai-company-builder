@@ -31,8 +31,8 @@ interface Props {
   companyId: string | undefined
   rootPath: string
   departments: DepartmentConfig[]
-  /** Where a new or copied Skill may go (the dialogs ask when none is chosen; `newSkillPlaces`). */
-  skillPlaces: { choices: SkillPlace[]; defaultFolder?: string }
+  /** Where a new or copied Skill may go (the dialogs ask when none is chosen; `skillPlacesOf`). */
+  skillPlaces: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
   unsyncedFolders: Set<string> | undefined
   skillsTab: ReturnType<typeof useSkillsTab>
   sync: ReturnType<typeof useSync>

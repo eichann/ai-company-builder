@@ -989,7 +989,7 @@ So the consultation hands the agent its departments as `--add-dir` folders (Clau
 folder's Skills, commands and subagents, and of its `.claude/settings.json` only `enabledPlugins` /
 `extraKnownMarketplaces`; never its permissions, hooks or MCP — all of these are company-reviewed files, `skill-files.ts` /
 `agent-config.ts`). Reading and writing do not change: the folders are inside the working folder already.
-- **Which**: the department shown and the member's own (所属, `useTodayFolder`'s `myDepartmentIds`, read once per company),
+- **Which**: the department shown and the member's own (所属, `useTodayFolder`'s `myDepartmentIds`, from the one copy per account × company: `affiliationStore.ts`),
   shown first, each once, at most `SKILL_DEPARTMENTS_MAX` (8) — never every department they read: look-alike Skills of other
   teams would line up (`client/shared/department-skills.ts`, the one rule; the request's `skillDepartments`, built by
   `chatRequestBody.ts`). A consultation's own window sends only its shown department (it has no 所属, as no `todayFolder`).

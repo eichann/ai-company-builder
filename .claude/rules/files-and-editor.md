@@ -181,7 +181,7 @@ tested): ［すべて］, the company's places — for now the member's departme
 never copied, none without the shared folder — then the member's favourites (any folder, a folder's right-click
 「よく使う場所に足す／から外す」). Choosing one makes it the tree's root (`departmentFolder`); ［すべて］ = today's tree.
 Only the tree narrows: 探す searches the whole company (its 「全社で探す」 scope is the default now), Skill lists 全社 and the
-member's departments, and the AI gets the open file's department as a clue. Since the department tab went (2026-12-12) this
+member's departments on this PC (every department here when they belong nowhere or 所属 is unread: where a Skill may be made), and the AI gets the open file's department as a clue. Since the department tab went (2026-12-12) this
 is the one way to narrow the tree; nothing chosen = ［すべて］. Opening something outside the place (今日のフォルダ: `showing`)
 goes back to ［すべて］.
 - Kept: only what was added, what of the company's was hidden (never brought back by itself; 「隠した場所を戻す」 on

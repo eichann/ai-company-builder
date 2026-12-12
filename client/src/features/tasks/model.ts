@@ -342,19 +342,26 @@ export function bundlePlacesOf(
 /**
  * Where a task asked of someone from the list's one line is shown (tasks-ui.md: its readers are the folder's): the
  * member's home department; `loading` while 所属 is read; `ask` (the line asks which department) when they belong nowhere
- * or 所属 could not be read — never 全社, which the server takes as said on purpose.
+ * or 所属 could not be read — never 全社, which the server takes as said on purpose. `company` only in a company known to
+ * have no department at all: there the company is the one place (Codex review: such a request was always refused).
  */
 export type RequestPlace =
   | { kind: 'department'; folder: string; name: string }
   | { kind: 'loading' }
   | { kind: 'ask'; choices: Array<{ folder: string; name: string }> }
+  | { kind: 'company' }
 
-export function askPlaceOf(departments: ReadonlyArray<{ id: string; name: string; folder: string }>, affiliation: Affiliation): RequestPlace {
-  const listed = departments.filter(d => d.folder)
-  if (affiliation.state === 'loading') return { kind: 'loading' }
-  const home = homeDepartment(affiliation, listed)
-  if (home.kind === 'department') return { kind: 'department', folder: home.department.folder, name: home.department.name }
-  return { kind: 'ask', choices: listed.map(d => ({ folder: d.folder, name: d.name })) }
+/** 所属's answer for what the server keeps (`affiliationPlaces().request`, handed in by the screen). */
+export type RequestPlacesAnswer =
+  | { state: 'loading' }
+  | { state: 'known'; choices: ReadonlyArray<{ folder: string; name: string }>; home?: { folder: string; name: string } }
+  | { state: 'company' }
+
+export function askPlaceOf(where: RequestPlacesAnswer): RequestPlace {
+  if (where.state === 'loading') return { kind: 'loading' }
+  if (where.state === 'company') return { kind: 'company' }
+  if (where.home) return { kind: 'department', folder: where.home.folder, name: where.home.name }
+  return { kind: 'ask', choices: where.choices.map(d => ({ folder: d.folder, name: d.name })) }
 }
 
 /** Tags in use, most used first, with how many items carry each; a number alone (「#1」) is not offered (owner 2026-12-10). */

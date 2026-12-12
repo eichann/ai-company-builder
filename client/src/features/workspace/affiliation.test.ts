@@ -45,3 +45,44 @@ test('the work clue is the department holding the open file; a record, a root fi
   assert.equal(workDepartmentClue(`${root}2/営業部/a.md`, root, departments), undefined)
   assert.equal(workDepartmentClue(null, root, departments), undefined)
 })
+
+// One answer for where the member's work goes (Codex review): the screen only receives it.
+import { affiliationPlaces } from './affiliation'
+
+const DEPTS = [
+  { id: 's', name: '営業部', folder: '営業部', color: '#1' },
+  { id: 'd', name: '開発部', folder: '開発部', color: '#2' },
+  { id: 'g', name: '総務', folder: '総務', color: '#3' },
+]
+const here = (f: string) => f !== '開発部'
+const read = (affiliation: unknown) => ({ affiliation, answer: null }) as Parameters<typeof affiliationPlaces>[0]['read']
+
+test('where work goes: the home department; belonging nowhere or unreadable asks; loading waits; this PC only what is here', () => {
+  const mine = affiliationPlaces({ read: read({ state: 'known', departmentIds: ['g', 's'] }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here })
+  assert.equal(mine.homeFolder, '営業部')
+  assert.deepEqual(mine.mine.map(d => d.folder), ['営業部', '総務'])
+  assert.deepEqual(mine.request, { state: 'known', choices: DEPTS, home: DEPTS[0] })
+  assert.deepEqual(mine.onThisPc, { state: 'known', choices: [DEPTS[0], DEPTS[2]], home: DEPTS[0] })
+  for (const affiliation of [{ state: 'known', departmentIds: [] }, { state: 'unreadable' }]) {
+    const none = affiliationPlaces({ read: read(affiliation), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here })
+    assert.deepEqual(none.request, { state: 'known', choices: DEPTS }, 'asked, never 全社')
+    assert.deepEqual(none.onThisPc, { state: 'known', choices: [DEPTS[0], DEPTS[2]] })
+  }
+  assert.deepEqual(affiliationPlaces({ read: read({ state: 'loading' }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here }).request, { state: 'loading' })
+  // One department of mine on this PC is the home there even when the home itself is not downloaded.
+  const devHome = affiliationPlaces({ read: read({ state: 'known', departmentIds: ['d', 'g'] }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here })
+  assert.deepEqual(devHome.onThisPc, { state: 'known', choices: [DEPTS[2]], home: DEPTS[2] })
+})
+
+// Codex review P2: in a company with no department at all, a request without a 案件 was always refused (nothing to pick,
+// 全社 not offered). Known to have no department — not 所属 unreadable — so the company itself is the place.
+test('a company known to have no department puts work at the company; departments not read (or failed) wait', () => {
+  for (const affiliation of [{ state: 'known', departmentIds: [] }, { state: 'unreadable' }]) {
+    const p = affiliationPlaces({ read: read(affiliation), departments: [], departmentsRead: 'ready', isDownloaded: here })
+    assert.deepEqual(p.request, { state: 'company' })
+    assert.deepEqual(p.onThisPc, { state: 'company' })
+  }
+  for (const departmentsRead of ['loading', 'failed'] as const) {
+    assert.deepEqual(affiliationPlaces({ read: read({ state: 'unreadable' }), departments: [], departmentsRead, isDownloaded: here }).request, { state: 'loading' })
+  }
+})

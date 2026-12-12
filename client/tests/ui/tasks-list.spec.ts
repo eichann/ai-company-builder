@@ -202,6 +202,22 @@ test('asking someone with no department of the member\'s: the line asks which de
   expectNoPageErrors(state)
 })
 
+// Codex review: a company known to have no department refused every request without a 案件 (nothing to pick, 全社 not
+// offered). There the company is the one place: the request goes with no folder.
+test('asking someone in a company with no department: sent at once, with no folder (the company is the place)', async ({ page }) => {
+  const state = await openPreview(page, 'tasks-list', { ask: 'company' })
+  const input = page.getByRole('textbox', { name: 'やることを足す' })
+  await input.fill('見積を直す')
+  const chips = page.getByTestId('quick-add-chips')
+  await chips.getByRole('button', { name: '担当 自分' }).click()
+  await chips.getByRole('button', { name: '田中さん' }).click()
+  await input.press('Enter')
+  await expect(page.locator('#acted')).toContainText('"assignee":"u-tanaka"')
+  await expect(page.locator('#acted')).not.toContainText('"folder"')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('a tag suggested for the title (a reading variant) is added to the line only when picked', async ({ page }) => {
   const state = await openPreview(page, 'tasks-list')
   const input = page.getByRole('textbox', { name: 'やることを足す' })

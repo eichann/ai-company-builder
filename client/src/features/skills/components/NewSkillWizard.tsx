@@ -11,12 +11,12 @@ import {
 } from '@phosphor-icons/react'
 import { isValidSkillName, sanitizeSkillNameInput, suggestSkillName } from '../../../../../shared/core/names'
 import { Dialog } from '../../../shared/ui/Dialog'
-import type { SkillPlace } from '../model'
+import { chosenSkillPlace, type SkillPlace } from '../model'
 import { SkillPlaceSelect } from './SkillPlaceSelect'
 
 interface NewSkillWizardProps {
-  /** The departments it may go into, and the one chosen first (`newSkillPlaces`); none chosen → the member picks. */
-  places: { choices: SkillPlace[]; defaultFolder?: string }
+  /** The departments it may go into, and the one chosen first (`skillPlacesOf`); none chosen → the member picks. */
+  places: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
   onClose: () => void
   /** Answers why the skill was not made (shown here, the wizard stays open), or null. */
   onComplete: (skillData: { name: string; description: string; prompt: string; folderName: string }, place: SkillPlace) => Promise<string | null>
@@ -35,8 +35,8 @@ export function NewSkillWizard({
   onComplete,
 }: NewSkillWizardProps) {
   const { t } = useTranslation()
-  const [placeFolder, setPlaceFolder] = useState<string | null>(places.defaultFolder ?? null)
-  const place = places.choices.find(p => p.folder === placeFolder)
+  const [placeFolder, setPlaceFolder] = useState<string | null>(null)
+  const place = chosenSkillPlace(places, placeFolder)
   const departmentName = place?.name ?? ''
   const color = place?.color || '#6366f1'
   const [step, setStep] = useState<Step>('name')
@@ -178,8 +178,8 @@ export function NewSkillWizard({
         <div className="p-6 min-h-[200px]">
           {step === 'name' && (
             <div className="space-y-4">
-              {(places.choices.length !== 1 || !places.defaultFolder) && (
-                <SkillPlaceSelect label="作る部署" places={places.choices} value={place ? place.folder : null} onChange={setPlaceFolder} />
+              {places.choices.length !== 1 && (
+                <SkillPlaceSelect label="作る部署" places={places.choices} waiting={places.waiting} value={place ? place.folder : null} onChange={setPlaceFolder} />
               )}
               <div>
                 <label className="block text-sm font-medium text-text mb-2">

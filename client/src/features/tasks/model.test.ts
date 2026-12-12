@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { TaskListItem } from '../../../shared/tasks'
-import { askedByOthers, askPlaceOf, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
+import { askedByOthers, askPlaceOf as requestPlaceOf, bundleListWord, bundlePlacesOf, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
 import type { RowMark } from '../../../shared/decide-inbox'
 import type { TaskCardData, TaskCardResult } from '../../../shared/task-card'
 
@@ -235,15 +235,6 @@ test('a new 案件・プロジェクト defaults to the creator’s first depart
   assert.deepEqual(none, { choices: [{ folder: null, name: '全社', kind: { type: 'project', name: 'プロジェクト' }, departmentId: null }] })
 })
 
-test('a task asked from the one line is shown to the home department; loading waits, none or unreadable asks — never 全社', () => {
-  const departments = [{ id: 's', name: '営業部', folder: '営業部' }, { id: 'd', name: '開発部', folder: '開発部' }]
-  assert.deepEqual(askPlaceOf(departments, { state: 'known', departmentIds: ['d', 's'] }), { kind: 'department', folder: '営業部', name: '営業部' })
-  assert.deepEqual(askPlaceOf(departments, { state: 'loading' }), { kind: 'loading' })
-  const ask = { kind: 'ask', choices: [{ folder: '営業部', name: '営業部' }, { folder: '開発部', name: '開発部' }] }
-  assert.deepEqual(askPlaceOf(departments, { state: 'known', departmentIds: [] }), ask)
-  assert.deepEqual(askPlaceOf(departments, { state: 'unreadable' }), ask)
-})
-
 test('非公開 is offered exactly to who may make a private folder there: owners / admins anywhere, a manager in their department', () => {
   const sales = { folder: '営業部', name: '営業部', kind: null, departmentId: 's' }
   const whole = { folder: null, name: '全社', kind: null, departmentId: null }
@@ -291,4 +282,12 @@ test('the new 受け箱\'s やること: no 引き受け待ち, the marked row f
   // Without a mark the same row goes by its due (the mark is the only thing that lifts it).
   const plain = turnSectionsForNewInbox([item('back-late', 'mine', '2026-11-20')], [], NOW, new Map())
   assert.deepEqual(plain.map(s => s.key), ['next'])
+})
+
+test('a request without a 案件 goes to the home department, asks, waits — or, with no department at all, to the company', () => {
+  const sales = { id: 's', folder: '営業部', name: '営業部' }
+  assert.deepEqual(requestPlaceOf({ state: 'known', choices: [sales], home: sales }), { kind: 'department', folder: '営業部', name: '営業部' })
+  assert.deepEqual(requestPlaceOf({ state: 'known', choices: [sales] }), { kind: 'ask', choices: [{ folder: '営業部', name: '営業部' }] })
+  assert.deepEqual(requestPlaceOf({ state: 'loading' }), { kind: 'loading' })
+  assert.deepEqual(requestPlaceOf({ state: 'company' }), { kind: 'company' })
 })

@@ -2,7 +2,8 @@ import { useCallback, useSyncExternalStore } from 'react'
 import type { DepartmentConfig } from '../../../types'
 import { ensureTodayFolder, todayFolderCandidates, todayFolderDepartment, todayFolderPath, usableTodayFolderShape, type TodayFolderChoice } from '../../../../shared/today-folder'
 import { todayFolderSetting } from '../../../shared/lib/todayFolderSetting'
-import { getMyDepartmentIds, todayFolderFs } from '../api'
+import { todayFolderFs } from '../api'
+import { useMyAffiliation } from './useMyAffiliation'
 
 export interface TodayFolder extends TodayFolderChoice<DepartmentConfig> {
   /** The departments it may be in (downloaded here), for AI に任せること's choice. */
@@ -23,21 +24,6 @@ export interface TodayFolder extends TodayFolderChoice<DepartmentConfig> {
   folderNow: () => string | null
   /** Makes today's folder when missing: its company path, or the reason in words. */
   ensure: () => Promise<{ folder: string; department: DepartmentConfig } | { error: string }>
-}
-
-// 所属, read once per company while the app runs (null = not known: offline, an older server).
-const membership = new Map<string, readonly string[] | null>()
-const asked = new Set<string>()
-const membershipListeners = new Set<() => void>()
-function subscribeMembership(companyId: string | undefined, listener: () => void) {
-  membershipListeners.add(listener)
-  if (companyId && !asked.has(companyId)) {
-    asked.add(companyId)
-    const settle = (ids: readonly string[] | null) => { membership.set(companyId, ids); membershipListeners.forEach(fn => fn()) }
-    void Promise.resolve().then(() => getMyDepartmentIds(companyId))
-      .then(r => settle(r?.success && Array.isArray(r.departmentIds) ? r.departmentIds : null), () => settle(null))
-  }
-  return () => { membershipListeners.delete(listener) }
 }
 
 // Today's folder already there (todayFolderCandidates), looked up once per planned path; making a folder (ensure)
@@ -82,8 +68,9 @@ export function useTodayFolder(
   isDownloaded: (folder: string) => boolean,
 ): TodayFolder {
   const chosenId = useSyncExternalStore(todayFolderSetting.subscribe, () => (companyId ? todayFolderSetting.get(companyId) : null))
-  const subscribe = useCallback((listener: () => void) => subscribeMembership(companyId, listener), [companyId])
-  const myDepartmentIds = useSyncExternalStore(subscribe, () => (companyId ? membership.get(companyId) ?? null : null))
+  // 所属 from the one store the screen reads too (null = not known: loading, offline, unreadable).
+  const { affiliation } = useMyAffiliation(companyId)
+  const myDepartmentIds = affiliation.state === 'known' ? affiliation.departmentIds : null
   const choice = todayFolderDepartment({ departments, chosenId, myDepartmentIds, isDownloaded })
   const department = choice.department
   const choose = useCallback((id: string | null) => { if (companyId) todayFolderSetting.set(companyId, id) }, [companyId])

@@ -34,7 +34,7 @@ client/src/
   i18n/  types/
 ```
 
-Planned features: `workspace` (left panel tabs, panel layout, 所属: `affiliation.ts`, `hooks/useMyAffiliation.ts`), `skills`, `files`, `editor`, `doc-review` (the Markdown review of a document),
+Planned features: `workspace` (left panel tabs, panel layout, 所属: `affiliation.ts`, `affiliationStore.ts`, `hooks/useAffiliationPlaces.ts`), `skills`, `files`, `editor`, `doc-review` (the Markdown review of a document),
 `chat`, `sync`, `history` (a file's 「前の版」), `search`, `records` (the read-only record card and a
 file's 「つながっているもの」), `settings`, `auth` (server address, sign-in, session),
 `company` (choosing a company and setting its folder up: the company selector), `tasks` (やること:

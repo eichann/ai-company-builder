@@ -3,13 +3,6 @@
 // parameter, defaulting to window.electronAPI.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 
-/** 今日のフォルダ's default: the departments the member belongs to (所属); asks the company server, sends only who the member is. */
-export type TodayMembershipReads = ElectronPort<'getMyDepartments'>
-
-export function getMyDepartmentIds(companyId: string, reads: TodayMembershipReads = window.electronAPI) {
-  return reads.getMyDepartments(companyId)
-}
-
 /** 今日のフォルダ on this computer: whether it is there, and making it (main refuses a folder that is not downloaded). */
 export type TodayFolderWrites = ElectronPort<'exists' | 'createDirectory'>
 
