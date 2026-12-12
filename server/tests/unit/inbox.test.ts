@@ -51,8 +51,9 @@ import type { InboxSource } from '../../src/ports/inbox'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, type RecordChange, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, NEEDS_REPLY_NOTE, SOURCE_GONE_CLOSED_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/inbox'
+import { createInboxService, NEEDS_REPLY_NOTE, REPLY_NOT_PICKED_NOTE, SOURCE_GONE_CLOSED_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/inbox'
 import type { ThreadUnavailableReason } from '../../shared/types/threads'
+import { createOwnAiMakes } from '../../src/services/own-ai-makes'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import { createServerClock } from '../../src/services/server-clock'
 import { createDecideListService } from '../../src/services/decide-list'
@@ -111,6 +112,12 @@ let unreadable = new Map<string, ThreadUnavailableReason>()
 /** The messages whose AI run stopped, and the messages whose thread was asked for, in order. */
 let stopped = new Set<string>()
 let threadAsked: string[] = []
+/** Members whose own 来た連絡 is off (「使う記録」, the composition's `takesFor`), and whose 返事のお願い is (`ownAiMakes`). */
+let messagesOff = new Set<string>()
+/** Whose 来た連絡 could not be read (`takesFor` null). */
+let messagesUnread = new Set<string>()
+let repliesOff = new Set<string>()
+let listedFor: Array<string[] | undefined> = []
 
 const m = (userId: string, co = 'a'): Member => ({ companyId: co, userId, role: ROLES[userId] ?? 'member' })
 const AI = (userId: string): ServiceActor => ({ id: userId, kind: 'ai', source: 'claude-code', conversationId: 'conv-1', runId: null })
@@ -176,6 +183,10 @@ beforeEach(() => {
   unreadable = new Map()
   stopped = new Set()
   threadAsked = []
+  messagesOff = new Set()
+  messagesUnread = new Set()
+  repliesOff = new Set()
+  listedFor = []
   told = []
   mailbox = {}
   ready = new Set()
@@ -213,6 +224,8 @@ beforeEach(() => {
     pluginNotifiers: async () => pluginNotifiers,
     autoRunFor: (_co, userId) => !autoRunOff.has(userId),
     enabled: co => !inboxOff.has(co),
+    takesFor: (_co, userId) => (messagesUnread.has(userId) ? null : !messagesOff.has(userId)),
+    ownAiMakes: createOwnAiMakes({ companyData: source, runs: (_co, userId, which) => which !== 'replyRequests' || !repliesOff.has(userId) }),
     typeOff: (_co, type) => typesOff.has(type),
     threadUnreadable: async (_member, id) => { threadAsked.push(id); return unreadable.get(id) ?? null },
     stoppedRun: (_co, id, step) => step === 'inbox-triage' && stopped.has(id),
@@ -227,7 +240,8 @@ beforeEach(() => {
     aiAskedOn: (_co, u) => askedOn.has(u),
   })
   const fake: InboxSource = {
-    async listSince(_co, userId, since) {
+    async listSince(_co, userId, since, withAddresses) {
+      listedFor.push(withAddresses)
       listedSince.push(since)
       const box = mailbox[userId] ?? []
       if (box === 'not-connected') return box
@@ -734,6 +748,95 @@ describe('polling through the role, reconnecting', () => {
     })
     lone.connect('a', 'u-alice', 'email')
     expect(await lone.poll('a', 'u-alice')).toEqual({ read: 0, outcome: 'no-source' })
+  })
+})
+
+describe('a member\'s own 「使う記録」 (tasks.md "Each member\'s record switches")', () => {
+  const taken = () => interactions().map(r => r.personalOwner ?? r.folder)
+
+  it('来た連絡 off: their mailbox is not read and no message becomes theirs, also by another\'s mailbox; the others\' are', async () => {
+    messagesOff.add('u-alice')
+    ready.add('u-alice')
+    mailbox['u-alice'] = [mail({ occurredAt: '2026-11-02T01:30:00.000Z' })]
+    await inbox.pollCompany('a')
+    expect(inbox.status(m('u-alice')).connections).toEqual([])
+    inbox.connect('a', 'u-alice', 'email')
+    expect(await inbox.poll('a', 'u-alice')).toEqual({ read: 0, outcome: 'turned-off' })
+    expect(listedSince).toEqual([])
+    expect(inbox.receive('a', 'u-bob', mail({ cc: [{ address: 'bob@acme.example' }] }))).toBe('skipped')
+    inbox.receive('a', 'u-bob', mail({ to: [{ address: 'bob@acme.example' }] }))
+    expect(taken()).toEqual(['u-bob'])
+  })
+
+  it('a department loses nothing: only what its shared address got is asked for and taken, its thread goes on, the member\'s own does not', async () => {
+    settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
+    const own = mail()
+    inbox.receive('a', 'u-alice', own)
+    inbox.connect('a', 'u-alice', 'email')
+    messagesOff.add('u-alice')
+    const info = mail({ to: [{ address: 'info@acme.example' }] })
+    // Even a source that lists more than it was asked for makes nothing of the member's.
+    mailbox['u-alice'] = [mail(), info, mail({ to: [{ address: 'info@acme.example' }], references: [info.messageId] }), mail({ references: [own.messageId] })]
+    expect((await inbox.poll('a', 'u-alice')).outcome).toBe('done')
+    expect(listedFor).toEqual([['info@acme.example']])
+    expect(taken().sort()).toEqual(['u-alice', '営業部'].sort())
+    const mine = interactions().find(r => r.personalOwner === 'u-alice')!
+    const theirs = interactions().find(r => r.folder === '営業部')!
+    expect(handle().inbox.messagesOf(mine.id)).toHaveLength(1)
+    expect(handle().inbox.messagesOf(theirs.id)).toHaveLength(2)
+    // On again: the whole mailbox.
+    messagesOff.clear()
+    await inbox.poll('a', 'u-alice')
+    expect(listedFor.at(-1)).toBeUndefined()
+  })
+
+  it('a switch that could not be read: nothing is read now, the window stays, and the next poll takes the member\'s mail', async () => {
+    settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
+    inbox.connect('a', 'u-alice', 'email')
+    const before = inbox.status(m('u-alice')).connections
+    mailbox['u-alice'] = [mail({ occurredAt: '2026-11-02T01:10:00.000Z' })]
+    messagesUnread.add('u-alice')
+    nowMs = Date.parse('2026-11-02T02:00:00.000Z')
+    expect((await inbox.poll('a', 'u-alice')).outcome).toBe('not-connected')
+    expect(listedFor).toEqual([])
+    expect(inbox.status(m('u-alice')).connections).toEqual(before)
+    messagesUnread.clear()
+    nowMs = Date.parse('2026-11-02T03:00:00.000Z')
+    await inbox.poll('a', 'u-alice')
+    expect(taken()).toEqual(['u-alice'])
+  })
+
+  /** The run of their AI's turn on a message. */
+  const triage = () => {
+    conn.pragma('foreign_keys = OFF')
+    handle().aiRuns.insert({
+      id: 'run-triage', subject: { kind: 'record', id: 'task-none' }, step: 'inbox-triage', userId: 'u-alice', state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: 'conv-1',
+      claimExpiresAt: TS, failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: TS, updatedAt: TS, closedAt: null,
+    })
+    conn.pragma('foreign_keys = ON')
+    return { ...AI('u-alice'), runId: 'run-triage' }
+  }
+
+  it('返事のお願い off: a department\'s message the member took still gets one', () => {
+    settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
+    repliesOff.add('u-alice')
+    inbox.receive('a', 'u-alice', mail({ to: [{ address: 'info@acme.example' }] }))
+    const [row] = interactions()
+    ok(inbox.claim(m('u-alice'), row.id, { expectedVersion: 1 }))
+    const r = ok(inbox.judge(m('u-alice'), triage(), row.id, { expectedVersion: 2, outcome: 'reply', reason: '返事が要る' }))
+    expect(r.replyRequestId).toMatch(/^reply_request-/)
+    expect(fieldsOf(row.id).needs_reply).toBe(true)
+  })
+
+  it('返事のお願い off: the AI\'s judgement closes the message and makes none; the member still may', async () => {
+    repliesOff.add('u-alice')
+    inbox.receive('a', 'u-alice', mail())
+    const [row] = interactions()
+    const r = ok(inbox.judge(m('u-alice'), triage(), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' }))
+    expect(r).toMatchObject({ state: 'handled', replyRequestId: null, note: REPLY_NOT_PICKED_NOTE })
+    expect(handle().records.candidates({ types: ['reply_request'] }, 10)).toEqual([])
+    expect(fieldsOf(row.id).needs_reply).toBe(false)
+    expect(ok(inbox.needsReply(m('u-alice'), row.id, { expectedVersion: 2 })).replyRequestId).toMatch(/^reply_request-/)
   })
 })
 
@@ -1481,7 +1584,7 @@ describe('owner FB #19: a reply sent elsewhere (the phone, Gmail / Slack itself)
     inbox.receive('a', 'u-alice', first)
     const [row] = interactions()
     const task = (title: string, link: string, assignee = 'u-alice', personal = true) =>
-      ok(engine.create(m('u-alice'), AI_ACTOR, { type: 'task', title, personal, fields: { assignee }, links: { interaction: [link] } })).record.id
+      ok(engine.create(m('u-alice'), personal ? AI_ACTOR : { kind: 'human' }, { type: 'task', title, personal, fields: { assignee }, links: { interaction: [link] } })).record.id
     const sendQuote = task('見積書を送る', row.id)
     const approve = task('経費を承認する', row.id)
     ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'task', reason: '見積の依頼', taskId: sendQuote }))

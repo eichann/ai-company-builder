@@ -44,6 +44,9 @@ export interface InboxLaneDeps {
   taskSettings: (companyId: string) => TaskSettings
   /** 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). */
   inboxOn?: InboxDeps['enabled']
+  /** The member's own 来た連絡 / 返事のお願い (「使う記録」, tasks.md). */
+  takesFor?: InboxDeps['takesFor']
+  ownAiMakes?: InboxDeps['ownAiMakes']
   /** Role resolution (connector-roles.md), from lane A. */
   roles?: InboxDeps['roles']
   /** Lane A's hook for Slack's signals (a DM, a mention, an @channel for a member; never the text). */
@@ -127,6 +130,8 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     },
     taskSettings: deps.taskSettings,
     enabled: deps.inboxOn,
+    takesFor: deps.takesFor,
+    ownAiMakes: deps.ownAiMakes,
     roles: deps.roles,
     connectorReadsFor: deps.connectorReadsFor,
     autoRunFor: deps.autoRunFor,
