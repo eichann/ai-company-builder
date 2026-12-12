@@ -164,6 +164,12 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
 - The API-key mode's `readFile` / `readSkillFile` read only the first 50 KB of a regular file
   (`readFileHead`: stat first, never the whole file; a folder, pipe or device is refused). Test:
   `client/tests/chat-tools-read.test.ts`.
+- Its file tools (`readFile`, `listDirectory`, `writeFile`, `readSkillFile`) open a path only when, every link
+  resolved (an ancestor's too), it stays inside the turn's company folder and the places the app lets the member open
+  (`ToolPlaces`, `AllowedRoots.validate`, `LINK_ESCAPE_MESSAGE`; Codex audit #6, 2026-12-13): checked right before
+  each open, a write again after the approval. Residual: a link swapped between the check and the open. Its
+  `executeCommand` runs as the member's OS user once approved; the pattern list is no read boundary, and its turns
+  take the company's 「AI の囲い」 only as a degraded decision (`agent-sandbox.md`). Test: `chat-tools-read.test.ts`.
 - Escape hatch: Settings → AIに渡す環境変数 (`config.json` `agentEnvPassthrough`, this computer
   only; `config:get/setAgentEnvPassthrough`): exact names, ≤ 50, deny still wins; empty by
   default; the page says these become visible to the AI.

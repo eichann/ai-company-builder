@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { shelfVersionOf } from '../shared/skill-shelf.ts'
-import { verifySkillShareFiles, SKILL_ASK_NOT_A_PLACE, SKILL_PLACE_LINKED, SKILL_PLACE_MISMATCH } from '../shared/skill-asks.ts'
+import { verifySkillShareFiles, SKILL_ASK_LINKED, SKILL_ASK_NOT_A_PLACE, SKILL_PLACE_LINKED, SKILL_PLACE_MISMATCH } from '../shared/skill-asks.ts'
 import { approvalPayloadCanonical, skillSharePayload } from '../../shared/core/approvals.ts'
 import { readLocalPrivateSkills, setLocalPrivateSkill } from '../electron/sync/local-ignores.ts'
 import { SHELF_NOT_HERE_MESSAGE } from '../shared/skill-shelf.ts'
@@ -283,6 +283,31 @@ test('skillAsk:ask refuses a Skill holding a file the approver could not read, a
   assert.match(state.askRefusal ?? '', /logo\.png/)
   fs.rmSync(path.join(root, '営業部/.claude/skills/visit/logo.png'))
   assert.equal((await h.invoke<{ askRefusal: string | null }>('skillAsk:state', root, skill)).askRefusal, null)
+})
+
+// Codex audit #12 (2026-12-13): the place and name were taken from the path as named while the files were read where a
+// link led — another department's Skill (or anything in the company folder) went up as this place's, to an approver who
+// may not read it there. Every step from the company folder to the Skill's folder must be a real folder.
+test('skillAsk never reads a Skill through a link: the Skill\'s folder, skills or .claude a link → refused, nothing sent', { skip: process.platform === 'win32' }, async () => {
+  const cases: Array<[string, (root: string) => void]> = [
+    ['the Skill\'s folder a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude/skills'), { recursive: true }); fs.symlinkSync(path.join(root, '経理部/.claude/skills/visit'), path.join(root, '営業部/.claude/skills/visit')) }],
+    ['skills a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude'), { recursive: true }); fs.symlinkSync(path.join(root, '経理部/.claude/skills'), path.join(root, '営業部/.claude/skills')) }],
+    ['the department\'s .claude a link', root => fs.symlinkSync(path.join(root, '経理部/.claude'), path.join(root, '営業部/.claude'))],
+  ]
+  let n = 0
+  for (const [what, link] of cases) {
+    const id = `ask-link-${n++}`
+    const root = await company(id)
+    writeFiles(root, { '経理部/.claude/skills/visit/SKILL.md': '経理部だけの手順' })
+    link(root)
+    let posts = 0
+    h.server.on('POST', `/api/companies/${id}/skill-asks`, () => { posts++; return { status: 201, json: { success: true, data: {} } } })
+    h.server.on('GET', `/api/companies/${id}/skill-asks`, { json: { success: true, data: { asks: [] } } })
+    const skill = path.join(root, '営業部/.claude/skills/visit')
+    assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: false, error: SKILL_ASK_LINKED }, what)
+    assert.equal(posts, 0, what)
+    assert.deepEqual(await h.invoke('skillAsk:state', root, skill), { success: false, error: SKILL_ASK_LINKED }, what)
+  }
 })
 
 test('the approval card and its list are asked with the kinds this app shows (a Skill asked to be shared)', async () => {

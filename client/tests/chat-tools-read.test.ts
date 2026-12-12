@@ -43,3 +43,56 @@ test('something that is not a regular file is refused instead of read (a pipe wo
   fs.mkdirSync(path.join(dir, 'folder'))
   await assert.rejects(run(createFileSystemTools(dir).readFile, 'folder'), /Not a file/)
 })
+
+// Codex audit #6 (2026-12-13): the path was kept inside the working folder by name only, and the file was opened
+// following links — a link in the company folder to another company's copy, a former member's, or ~ was read for the AI.
+// Where a path is opened (links resolved, an ancestor's too) must stay inside this turn's company folder.
+test('the file tools open nothing whose real location is outside the company folder, a link on the way or at the end', { skip: process.platform === 'win32' }, async () => {
+  const base = makeTempDir('acb-chat-tools-links-')
+  try {
+    const company = path.join(base, 'acme')
+    const other = path.join(base, 'other-company')
+    fs.mkdirSync(path.join(company, '営業部/資料'), { recursive: true })
+    fs.mkdirSync(path.join(company, '経理部'), { recursive: true })
+    fs.mkdirSync(other, { recursive: true })
+    fs.writeFileSync(path.join(other, 'secret.md'), 'よその会社の本文')
+    fs.writeFileSync(path.join(company, '経理部/memo.md'), '同じ会社')
+    fs.writeFileSync(path.join(company, '営業部/資料/a.md'), 'a')
+    fs.symlinkSync(path.join(other, 'secret.md'), path.join(company, '営業部/link.md'))
+    fs.symlinkSync(other, path.join(company, '営業部/folder-link'))
+    fs.symlinkSync(path.join(company, '経理部/memo.md'), path.join(company, '営業部/same-company.md'))
+    const working = path.join(company, '営業部')
+    const tools = createFileSystemTools(working, undefined, undefined, undefined, undefined, undefined, { companyRoot: company })
+    // A link at the end, and a link standing as an ancestor folder.
+    await assert.rejects(run(tools.readFile, 'link.md'), /リンク/)
+    await assert.rejects(run(tools.readFile, 'folder-link/secret.md'), /リンク/)
+    await assert.rejects(run(tools.listDirectory, 'folder-link'), /リンク/)
+    const write = (tools.writeFile.execute as (i: { path: string; content: string }, o: { toolCallId: string; messages: [] }) => Promise<string>)
+    await assert.rejects(write({ path: 'folder-link/new.md', content: 'x' }, { toolCallId: 't', messages: [] }), /リンク/)
+    assert.deepEqual(fs.readdirSync(other), ['secret.md'])
+    // A link to another place of the same company folder, and plain files, still read.
+    assert.equal(await run(tools.readFile, 'same-company.md'), '同じ会社')
+    assert.equal(await run(tools.readFile, '資料/a.md'), 'a')
+    // The working folder itself a link out of the company folder opens nothing there either.
+    fs.symlinkSync(other, path.join(company, '外'))
+    const linkedWorking = createFileSystemTools(path.join(company, '外'), undefined, undefined, undefined, undefined, undefined, { companyRoot: company })
+    await assert.rejects(run(linkedWorking.readFile, 'secret.md'), /リンク/)
+    // Without the company folder named, the working folder is the bound (a caller that names none).
+    await assert.rejects(run(createFileSystemTools(working).readFile, 'link.md'), /リンク/)
+    // The places the app lets this member open (allowed-roots.ts) are asked too.
+    const refusedByApp = createFileSystemTools(working, undefined, undefined, undefined, undefined, undefined, { companyRoot: company, allowed: { validate: () => { throw new Error('Access denied: path is outside allowed directories') } } })
+    await assert.rejects(run(refusedByApp.readFile, '資料/a.md'), /outside allowed/)
+    // The Skill tool: a link in the Skill's folder, or the Skill's folder itself a link out of the company folder.
+    const skill = path.join(company, '.claude/skills/visit')
+    fs.mkdirSync(skill, { recursive: true })
+    fs.writeFileSync(path.join(skill, 'SKILL.md'), 's')
+    fs.symlinkSync(path.join(other, 'secret.md'), path.join(skill, 'ref.md'))
+    const skillTools = createSkillTools(skill, undefined, undefined, { companyRoot: company })
+    assert.equal(await run(skillTools.readSkillFile, 'SKILL.md'), 's')
+    await assert.rejects(run(skillTools.readSkillFile, 'ref.md'), /リンク/)
+    fs.symlinkSync(other, path.join(company, '.claude/skills/linked'))
+    await assert.rejects(run(createSkillTools(path.join(company, '.claude/skills/linked'), undefined, undefined, { companyRoot: company }).readSkillFile, 'secret.md'), /リンク/)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})

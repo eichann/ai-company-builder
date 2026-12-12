@@ -25,6 +25,7 @@ export type SkillPlaceResult = { success: true } | { success: false; error: stri
 export const SKILL_ASK_NOT_A_PLACE = '全社か部署のいちばん上の Skill だけ頼めます。'
 export const SKILL_ASK_UNREADABLE = 'Skill のフォルダを読めませんでした。'
 export const SKILL_ASK_TOO_MUCH = `Skill が大きすぎます（${SHELF_LIMITS.files} 個・${SHELF_LIMITS.skillBytes / 1024 / 1024} MB まで）。`
+export const SKILL_ASK_LINKED = 'Skill のフォルダか、そこまでの途中にリンク（シンボリックリンク）があるため、頼めません。'
 export const SKILL_ASK_OFFLINE = 'サーバーにつながらないため、頼めませんでした。つながってから、もう一度やり直してください。'
 export const SKILL_PLACE_OFFLINE = 'サーバーにつながらないため、置けませんでした。つながってから、もう一度やり直してください。'
 export const SKILL_PLACE_NO_FOLDER = 'この会社のフォルダを開いてから、もう一度押してください。'
