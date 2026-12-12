@@ -67,6 +67,9 @@ import { registerRelayCardIpc, registerRelayIpc } from './features/relay/ipc'
 import { registerSkillsIpc } from './features/skills/ipc'
 import { createShelfClient } from './features/skill-shelf/client'
 import { registerSkillShelfIpc } from './features/skill-shelf/ipc'
+import { registerSkillAskIpc } from './features/skill-shelf/asks'
+import { companyFileOf } from './sync/private-folders'
+import { setLocalPrivateSkill } from './sync/local-ignores'
 import { createSkillShelfStore } from './features/skill-shelf/store'
 import { skillIsShared } from './features/skills/shared-check'
 import { registerCompanySetupIpc } from './features/company-setup/ipc'
@@ -1325,6 +1328,19 @@ const skills = registerSkillsIpc(ipc, {
 })
 skillShelfChanged = root => skills.invalidateRoot(root)
 registerSkillShelfIpc(ipc, { paths: allowedRoots, isWorkingFolder: rootPath => workingFolders.has(rootPath), store: skillShelf, client: shelfClient, shell: desktopShell })
+// 「管理する人に頼む」 in a company with the shared folder (approvals.md "Skills asked to be shared").
+registerSkillAskIpc(ipc, {
+  paths: allowedRoots,
+  isWorkingFolder: rootPath => workingFolders.has(rootPath),
+  companyOf: rootPath => {
+    const where = companyFileOf(path.join(rootPath, '.claude'))
+    return where && path.resolve(where.root) === path.resolve(rootPath) ? where.companyId : null
+  },
+  shareRefusal: absPath => privateFolderGuards.skillRefusal(absPath, { sharing: true }),
+  makeShared: (rootPath, rel) => { setLocalPrivateSkill(rootPath, rel, false) },
+  baseUrl: getServerApiUrl,
+  cookies: session.cookies,
+})
 
 // The company folder on disk (features/fs): file tree, editor, watchers.
 const files = registerFsIpc(ipc, {

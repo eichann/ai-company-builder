@@ -1042,7 +1042,7 @@ export const scenes: Scene[] = [
     crop: { region: { x: 0, y: 120, width: 1050, height: 680 } },
     annotations: [
       { box: 'role=button[name="この Skill を実行"]' }, { marker: { target: 'role=button[name="この Skill を実行"]', label: '1', at: 'left' } },
-      { marker: { target: 'text="公開中"', label: '2', at: 'left' } },
+      { marker: { target: 'text="みんなで使う"', label: '2', at: 'left' } },
       { marker: { target: 'text="説明"', label: '3', at: 'left' } },
       { box: 'role=button[name=/^SKILL\\.md/]' }, { marker: { target: 'role=button[name=/^SKILL\\.md/]', label: '4', at: 'left' } },
     ],

@@ -5,6 +5,7 @@
 
 import type { InFlightReads, SharedRead } from './in-flight-reads'
 import type { DecideRead } from '../../shared/decide-inbox'
+import { APPROVAL_KINDS_HEADER, APPROVAL_KIND_SKILL_SHARE } from '../../../shared/types/approvals'
 
 export interface DecideReads {
   /**
@@ -32,7 +33,8 @@ export function createDecideReads(deps: DecideReadsDeps): DecideReads {
     try {
       const res = await (deps.fetch ?? fetch)(`${base}/api/companies/${encodeURIComponent(companyId)}${path}`, {
         method: 'GET', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 20_000),
-        headers: { Cookie: cookies.join('; ') },
+        // 決めること holds a Skill asked to be shared only for an app that shows its card (approvals.md).
+        headers: { Cookie: cookies.join('; '), [APPROVAL_KINDS_HEADER]: APPROVAL_KIND_SKILL_SHARE },
       })
       return { status: res.status, json: await res.json().catch(() => null) as NonNullable<DecideRead>['json'] }
     } catch {

@@ -27,6 +27,8 @@ import { startSkillTool, stopSkillTool } from '../api'
 import { useAppStore } from '../../../stores/appStore'
 import { SHELF_CLASH_NOTE, SHELF_COMPANY_NOTE, SHELF_EDITING_NOTE, SHELF_EDITING_TITLE, SHELF_OUTPUTS_GO_BACK, SHELF_OUTPUTS_LEAVE_OUT, SHELF_OUTPUTS_NOTE, SHELF_OUTPUTS_QUESTION, SHELF_PUBLISH_CONFIRM, SHELF_REPLACE_CONFIRM, SHELF_REQUEST_CONFIRM, SHELF_RESTORE_CONFIRM, type KeptAside, shelfEditTexts, shelfKeptAsideNote, shelfMarkTitle, shelfNewerText, shelfRequestStateText } from '../../../../shared/skill-shelf'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
+import type { SkillAskActions } from '../api'
+import { SkillShareSection } from './SkillShareSection'
 
 type TabId = 'overview' | 'rules' | 'references' | 'scripts' | 'tools'
 
@@ -40,6 +42,10 @@ interface SkillDetailPanelProps {
   onPublish?: (skill: Skill) => Promise<string | null>
   onToggleNurturing?: (skill: Skill) => Promise<string | null>
   companyShelf?: CompanyShelfActions
+  /** The company folder (a company with the shared folder): 「管理する人に頼む」 reads the Skill's sharing from it. */
+  rootPath?: string
+  /** The ports of 「管理する人に頼む」 (preview pages hand fakes; else window.electronAPI). */
+  skillAsk?: SkillAskActions
 }
 
 type ShelfSend = (skill: Skill, leaveOutOutputs?: boolean) => Promise<ShelfSendAnswer>
@@ -70,6 +76,8 @@ export function SkillDetailPanel({
   onPublish,
   onToggleNurturing,
   companyShelf,
+  rootPath,
+  skillAsk,
 }: SkillDetailPanelProps) {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<TabId>('overview')
@@ -150,7 +158,7 @@ export function SkillDetailPanel({
       {/* Tab Content */}
       <div className="flex-1 overflow-auto p-5">
         {activeTab === 'overview' && (
-          <OverviewTab key={skill.id} skill={skill} onEditFile={onEditFile} onPublish={onPublish} onToggleNurturing={onToggleNurturing} companyShelf={companyShelf} />
+          <OverviewTab key={skill.id} skill={skill} onEditFile={onEditFile} onPublish={onPublish} onToggleNurturing={onToggleNurturing} companyShelf={companyShelf} rootPath={rootPath} skillAsk={skillAsk} />
         )}
         {activeTab === 'rules' && (
           <FileListTab
@@ -322,12 +330,16 @@ function OverviewTab({
   onPublish,
   onToggleNurturing,
   companyShelf,
+  rootPath,
+  skillAsk,
 }: {
   skill: Skill
   onEditFile: (path: string) => void
   onPublish?: (skill: Skill) => Promise<string | null>
   onToggleNurturing?: (skill: Skill) => Promise<string | null>
   companyShelf?: CompanyShelfActions
+  rootPath?: string
+  skillAsk?: SkillAskActions
 }) {
   const { t } = useTranslation()
   const [showPublishConfirm, setShowPublishConfirm] = useState(false)
@@ -350,6 +362,8 @@ function OverviewTab({
         {!onPublish ? (
           // A company without the shared folder: the files stay on this PC; the Skill shelf is the way to the others.
           <CompanyShelfSection skill={skill} actions={companyShelf} onEditFile={onEditFile} onRefused={setRefusal} />
+        ) : skill.isPrivate && rootPath && skill.skillPath ? (
+          <SkillShareSection skill={{ ...skill, skillPath: skill.skillPath }} rootPath={rootPath} onPublish={onPublish} onRefused={setRefusal} actions={skillAsk} />
         ) : skill.isPrivate ? (
           <div className="p-3 rounded-card bg-gray-100 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-700/50">
             <div className="flex items-center gap-2 mb-2">
@@ -401,8 +415,8 @@ function OverviewTab({
           <div className="p-3 rounded-card bg-green-50 dark:bg-green-900/10 border border-green-200 dark:border-green-800/30">
             <div className="flex items-center gap-2">
               <Eye size={16} className="text-green-600 dark:text-green-400" />
-              <span className="text-sm font-medium text-green-700 dark:text-green-400">公開中</span>
-              <span className="text-xs text-green-600/70 dark:text-green-500/70">— 全員と共有</span>
+              <span className="text-sm font-medium text-green-700 dark:text-green-400">みんなで使う</span>
+              <span className="text-xs text-green-600/70 dark:text-green-500/70">— この場所を見られる全員</span>
             </div>
           </div>
         )}

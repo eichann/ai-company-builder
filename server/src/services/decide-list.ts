@@ -28,6 +28,7 @@ import {
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
+import { SKILL_SHARE_OPERATION } from '../../shared/core/approvals'
 import { turnHolder } from '../../shared/core/record-turns'
 import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
@@ -38,6 +39,9 @@ import type { Member } from './access'
 import { linkAllowed, recordReader } from './record-access'
 import { memberReads, seenWorkFrom } from './message-work'
 import { currentTypes } from './record-index'
+
+/** The core's approval type (decide-list.md: `approval` ④). */
+const APPROVAL_TYPE = 'approval'
 
 /** Ledger rows read first per record; the newest `TURN_ENTRIES_MAX` only where they could change the answer. */
 export const FIRST_ROWS = 5
@@ -91,8 +95,12 @@ function compareItems(a: DecideItemView, b: DecideItemView): number {
 
 export function createDecideListService(deps: DecideListDeps) {
   return {
-    /** `handed`: the app asked for 頼まれごと too (tasks in the member's turn they did not make). */
-    list(member: Member, ask: { handed?: boolean } = {}): DecideListAnswer {
+    /**
+     * `handed`: the app asked for 頼まれごと too (tasks in the member's turn they did not make). `skillShare`: the app
+     * shows a Skill asked to be shared (approvals.md "Skills asked to be shared"); to any other app such an approval
+     * is no decision (it would approve it without placing it).
+     */
+    list(member: Member, ask: { handed?: boolean; skillShare?: boolean } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
@@ -148,6 +156,10 @@ export function createDecideListService(deps: DecideListDeps) {
         }
       }
 
+      if (ask.skillShare !== true) {
+        const approvals = [...candidates.values()].filter(c => c.row.type === APPROVAL_TYPE).map(c => c.row.id)
+        for (const f of records.stateFields(approvals, ['operation'])) if (f.values.operation === SKILL_SHARE_OPERATION) candidates.delete(f.recordId)
+      }
       const ids = [...candidates.keys()]
       const facts = new Map(records.stateFields(ids, [...FIELDS]).map(f => [f.recordId, f]))
       const proposals = openProposalsOf(records, reads, ids.filter(id => {

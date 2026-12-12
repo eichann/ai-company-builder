@@ -169,3 +169,17 @@ test('頼まれごと are asked only when the window asks for them (やること
   const after = w.decideWatch.state('co')
   assert.equal(after.status === 'ready' && after.answer.handed, undefined)
 })
+
+// A Skill asked to be shared is in 決めること only for an app that shows its card (approvals.md "Skills asked to be
+// shared"): this app says so on every read, so the server never hides it from it nor shows it to an older one.
+test('決めること is asked with the approval cards this app shows (a Skill asked to be shared)', async () => {
+  const headers: Headers[] = []
+  const fetch = (async (_input: string, init?: RequestInit) => {
+    headers.push(new Headers(init?.headers))
+    return new Response(JSON.stringify({ data: answer('見積を出すか') }))
+  }) as typeof globalThis.fetch
+  const reads = createDecideReads({ baseUrl: () => BASE, cookies: () => ['s=1'], reads: createInFlightReads(() => BASE), fetch })
+  await reads.decide('c1')
+  assert.equal(headers.length, 1)
+  assert.equal(headers[0].get('X-ACB-Approval-Kinds'), 'skill-share')
+})

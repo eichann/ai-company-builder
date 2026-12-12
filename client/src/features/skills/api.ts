@@ -125,3 +125,14 @@ export function skillWriteRefusal(target: string, refusals: SkillRefusals = wind
 export function publishSkill(rootPath: string, skillRelativePath: string, sharing: SkillSharingWrites = window.electronAPI) {
   return sharing.publishSkill(rootPath, skillRelativePath)
 }
+
+/** 「管理する人に頼む」 (a company with the shared folder): what the Skill screen shows, and asking (main reads the folder, the server decides). */
+export type SkillAskActions = ElectronPort<'skillAskState' | 'askManagerForSkill'>
+
+export function skillAskState(rootPath: string, skillPath: string, actions: SkillAskActions = window.electronAPI) {
+  return actions.skillAskState(rootPath, skillPath)
+}
+
+export function askManagerForSkill(rootPath: string, skillPath: string, actions: SkillAskActions = window.electronAPI) {
+  return actions.askManagerForSkill(rootPath, skillPath)
+}

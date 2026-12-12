@@ -5,13 +5,16 @@ import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { outcomeByText, stateLine, type ApprovalCardRef } from '../../../../shared/approvals'
 import type { ApprovalView } from '../../../../../shared/types/approvals'
-import { approveApproval, getApproval, sameAsApproval, sendBackApproval, withdrawApproval, type ApprovalOutbound } from '../api'
+import { approveApproval, getApproval, placeAskedSkill, sameAsApproval, sendBackApproval, withdrawApproval, type ApprovalOutbound, type SkillPlaceOutbound } from '../api'
+import { useAppStore } from '../../../stores/appStore'
+import { SKILL_PLACED } from '../../../../shared/skill-asks'
 import { putApproval } from '../approvalStore'
 import { answerHint, pressFinished, type ApprovalPress } from '../approvalCard'
 import { useApproval } from '../hooks/useApproval'
 import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
 import { BasisFolds, ChangeSection, DuplicateCheck } from './ApprovalCardParts'
+import { SkillShareContent } from './ApprovalSkillParts'
 
 /** What the card says when a press's answer did not come (it never says 「開き直すと分かります」). */
 const PRESS_WORDS: Record<ApprovalPress, UnknownWords> = {
@@ -40,6 +43,8 @@ const MEETING_TEXT = { linked: '会議もこの記録につなぎました。', 
 interface Props {
   card: ApprovalCardRef
   outbound?: ApprovalOutbound
+  /** 「承認して置く」's port (preview pages hand a fake; else window.electronAPI). */
+  skillPlace?: SkillPlaceOutbound
   /**
    * A press here finished the request (approved, sent back, withdrawn, 「同じ」 — the server's answer says so; a write that
    * failed or went stale stays on the card): where the card is worked through a list (the inbox), the next one.
@@ -56,7 +61,7 @@ interface Props {
  * decision 2026-11-28, 12番 案A): ① what changes, large → the folded basis → ② the duplicate check (a create) → ③ the
  * reason → ④ the buttons, in a bar that stays at the bottom of the view while the card is on screen.
  */
-export const ApprovalCard = memo(function ApprovalCard({ card, outbound, onDone, onOpenLarge }: Props) {
+export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPlace, onDone, onOpenLarge }: Props) {
   const { key, view, names, error: loadError } = useApproval(card.companyId, card.approvalId, outbound)
   // The card is memoised by its id: the latest callbacks are read when a press ends.
   const callbacks = useLatestRef({ onDone, onOpenLarge })
@@ -67,6 +72,8 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, onDone,
   // 「別の…として作る」 holds for the content it was chosen on: new content (another hash) asks again.
   const [distinctFor, setDistinctFor] = useState<string | null>(null)
   const [linkMeeting, setLinkMeeting] = useState(true)
+  // 「承認して置く」 approved but could not place: placing again is offered (main skips the approval already given).
+  const rootPath = useAppStore(s => (s.currentCompany?.id === card.companyId ? s.currentCompany.rootPath : null)) ?? null
   const hintId = useId()
   // A press whose answer never came: no press is offered until a read says what happened (never sent twice).
   // (Kept per request, not per card: a card shown again or a second card of it offers no press either.)
@@ -140,6 +147,23 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, onDone,
     }
   }
 
+  /** 「承認して置く」: main checks the files against the hash shown, approves, places them; the next sync shares them. */
+  const placeSkill = async (shown: ApprovalView) => {
+    if (locked) return
+    if (!rootPath) { setMessage({ tone: 'error', text: 'この会社のフォルダを開いてから、もう一度押してください。' }); return }
+    setBusy(true)
+    setMessage(null)
+    try {
+      const r = await (skillPlace ? placeAskedSkill(rootPath, shown.id, shown.hash, reason, skillPlace) : placeAskedSkill(rootPath, shown.id, shown.hash, reason))
+      // Whether it may be placed again is the server's (`skill.viewerMayPlace`, read below): also after reopening.
+      setMessage(r.success ? { tone: 'ok', text: SKILL_PLACED } : { tone: 'error', text: r.error })
+      putApproval(key, await (outbound ? getApproval(card.companyId, shown.id, outbound) : getApproval(card.companyId, shown.id)))
+      if (r.success) callbacks.current.onDone?.()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (!view) {
     return (
       <div role="group" aria-label="承認のお願い" className={`my-2 rounded-card border p-3 text-small text-text-muted ${STATE_BOX.plain}`}>
@@ -157,12 +181,13 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, onDone,
   const mustChoose = canAnswer && similarItems.length > 0 && !distinct
   const answering = canAnswer && !unknown.unsure
   const reasonEmpty = reason.trim() === ''
+  const skillView = view.skill ? { ...view, skill: view.skill } : null
   return (
     <div role="group" aria-label="承認のお願い" data-state={view.state} className={`my-2 rounded-card border ${STATE_BOX[STATE_TONE[view.state]]}`}>
       <div className="p-3">
         <div className="flex flex-wrap items-center gap-1.5 text-body font-strong text-text">
           <StateIcon state={view.state} />
-          <span className="min-w-0">承認のお願い：{view.operationLabel}</span>
+          <span className="min-w-0">{skillView ? `Skill をみんなで使うお願い：${skillView.skill.name}` : `承認のお願い：${view.operationLabel}`}</span>
           <span className="ml-auto flex items-center gap-1">
             {view.requestedByAi && <StatusBadge variant="ai" icon={Robot}>AI の案から</StatusBadge>}
             {onOpenLarge && <Button size="sm" variant="ghost" title="真ん中のタブで大きく開きます" onClick={() => callbacks.current.onOpenLarge?.()}>
@@ -172,8 +197,10 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, onDone,
         </div>
         <p role="status" className={`mt-1 text-small ${pending ? 'text-text-muted' : 'text-text'}`}>{stateLine(view, names)}</p>
         {!pending && view.state !== 'sent_back' && view.outcome && <p className="mt-0.5 text-caption font-normal text-text-subtle">{outcomeByText(view.outcome, names)}・{view.outcome.at.slice(0, 16).replace('T', ' ')}</p>}
-        <ChangeSection view={view} />
-        <BasisFolds view={view} names={names} />
+        {skillView ? <SkillShareContent view={skillView} /> : <>
+          <ChangeSection view={view} />
+          <BasisFolds view={view} names={names} />
+        </>}
         {view.similar && <DuplicateCheck view={view} names={names} chosen={distinct} actable={(canAnswer || canWithdraw) && !unknown.unsure} locked={locked}
           linkMeeting={linkMeeting} onLinkMeeting={setLinkMeeting} onSame={id => void sameAs(id)}
           onDistinct={() => setDistinctFor(view.hash)} onChooseAgain={() => setDistinctFor(null)} />}
@@ -181,19 +208,27 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, onDone,
         {message && <div role="alert" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[message.tone]}`}>{message.text}</div>}
         {unsureBox}
         {answering && <label className="mt-3 block text-small text-text-muted">
-          理由（必ず書きます）
+          {skillView ? '理由（必ず書きます。断るときは、この理由がお願いした人に届きます）' : '理由（必ず書きます）'}
           {view.proposedReason && edited === null && <span className="ml-1 text-caption font-normal text-text-subtle">{view.requestedByAi ? 'AI の下書きが入っています。直せます' : 'お願いした人の下書きが入っています。直せます'}</span>}
           <textarea value={reason} onChange={e => setEdited(e.target.value)} rows={2} maxLength={2000}
             className="mt-1 w-full rounded-control border border-border-control bg-bg p-2 text-body text-text focus:border-focus-border focus:outline-none" />
         </label>}
+        {skillView?.skill.viewerMayPlace && !unknown.unsure && <div className="mt-2">
+          <Button size="sm" variant="primary" disabled={locked} onClick={() => void placeSkill(view)}>もう一度置く</Button>
+        </div>}
         {canWithdraw && !canAnswer && <div className="mt-2">
           <Button size="sm" disabled={locked} onClick={() => void act('withdraw', view)}>取り下げる</Button>
         </div>}
       </div>
       {/* ④ The buttons stay in reach at the bottom of the view (a short screen, a long card) while the card is shown. */}
       {answering && <div data-approval-bar className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-b-card border-t border-[color:var(--color-border)] bg-surface-raised px-3 py-2">
-        <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty || mustChoose} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
-        <Button aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>差し戻す</Button>
+        {skillView ? <>
+          <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void placeSkill(view)}>{busy ? '置いています…' : '承認して置く'}</Button>
+          <Button aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>断る</Button>
+        </> : <>
+          <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty || mustChoose} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
+          <Button aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>差し戻す</Button>
+        </>}
         <span id={hintId} className="text-caption font-normal text-text-subtle">{answerHint({ mustChoose, reasonEmpty })}</span>
       </div>}
     </div>

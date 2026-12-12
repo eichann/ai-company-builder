@@ -43,7 +43,9 @@ member) asked, and the core runs it. Approving is a person's act through their s
   (retention, design §9 q9).
 - One hashing helper: `server/src/lib/content-hash.ts` `hashCanonical(text) → 'sha256:<hex>'`
   over the canonical text (`shared/core/fixed-content.ts` `canonicalJson` /
-  `approvalPayloadCanonical`; mail brings its own canonical form). The app never hashes.
+  `approvalPayloadCanonical`; mail brings its own canonical form). The app never hashes — **except a Skill asked to
+  be shared**, whose approver's app computes the approval hash again from the downloaded bytes and the place before
+  placing (below).
 - `services/fixed-payloads.ts` (`createFixedPayloads`): `fix(companyId, kind, ownerId,
   canonical) → { version, hash } | null` (the next version; run it in the same transaction as the
   owner record), `current`, `currentOf`, `matches(companyId, kind, ownerId, shownHash)` (the hash
@@ -248,6 +250,70 @@ POST /api/companies/:id/approvals/:approvalId/same-as     { recordId, linkMeetin
   instead of an operation card, and tells the AI nothing was written and it cannot approve
   (`approvalSummaryForAi`). The update and create tools take an optional `basis { meetingId?,
   quote? }`.
+
+## Skills asked to be shared (「管理する人に頼む」, design 2026-12-11 §3-4 step 10)
+
+A company **with** the shared folder (the shelf's 公開のお願い is for one without it). A Skill kept on this PC only
+(「自分だけ」) whose member may not share it at its place asks the place's checker: a department's 部署の管理役
+(`skillShareApproverRule` → `dept_manager`), the company root's 管理者 (`admin`). Only the company root and a
+department's top `.claude/skills/<name>` are places (`shelfPlaceOfSkillFolder`).
+
+- **The request is an approval** (`operation` `skill.share`, `SkillSharePayload` built by `skillSharePayload` in
+  `shared/core/approvals.ts`): the place, the name, the version (`shelfVersionOf`) and **every file's bytes** in the
+  fixed payload, so the hash covers exactly what is placed. `POST /skill-asks` (`requestSkillShare`): only someone who
+  may not change skill files there (`SKILL_ASK_NOT_NEEDED` otherwise), the shelf's upload rules, secrets and outputs
+  (`checkSkillAsk`); a member's new ask of the same Skill makes their open one `stale`. `GET /skill-asks`: the member's
+  own asks (`MySkillAsk`).
+- **What the approver sees is everything placed** (Codex review of step 10): every file is shown **in full**
+  (`SkillShareView.files[].text`; SKILL.md open, the others folded, each scrolling inside the card). So only text can
+  be asked about: `skillShareShowProblem` refuses a file that is not UTF-8 or holds a NUL (400 `SKILL_ASK_NOT_TEXT
+  { paths }`) and more than `SKILL_SHARE_SHOWN_BYTES` (1 MB) in all (400 `SKILL_ASK_TOO_LONG`); the app asks the same
+  first and says why at the ask button (`skillAsk:state`'s `askRefusal`, the button disabled; `skillAsk:ask` sends
+  nothing), with `skillShareShowText`'s sentence.
+- **Only an app that shows the card sees one** (released apps would approve it through the plain route and never
+  place it): the app says `X-ACB-Approval-Kinds: skill-share` (`APPROVAL_KINDS_HEADER`, `approvalKindsOf`) on
+  `approvals:*`, the AI's record API and 決めること; without it `GET /approvals` (both route sets) and `GET /me/decide`
+  leave such requests out and `GET /approvals/:id` answers 404. The plain `POST /approvals/:id/approve` refuses one
+  (409 `SKILL_ASK_NEEDS_APP`), whatever the app; it is approved only by `POST /skill-asks/:id/approve { hash, reason }`
+  (the same checks, `approve(…, { skillShare: true })`, which in turn refuses anything else: `NOT_A_SKILL_SHARE`).
+- **Approve without execute; placed once, never over a newer one**: approving records the decision only; the approver's
+  app places the files (`skillAsk:place`, `electron/features/skill-shelf/asks.ts`):
+  1. `GET /skill-asks/:id/files` (with its `state`) — refused 409 `SKILL_ASK_PLACED` once placed and 409
+     `SKILL_ASK_SUPERSEDED`, pending or approved, when a newer request for the same place and name was approved
+     (`skillShareStatus`: an older content never replaces a newer one). Newer = made later; found **by where it lands**
+     — the approval's `skill_destination` field (`skillShareDestination`: `<place>/.claude/skills/<name>`, approval
+     type version 6), every page read, never a company-wide capped scan (Codex review 2: a 2,000-row window let an old
+     request become placeable again);
+  2. `verifySkillShareFiles` **computes the approval hash again** from the downloaded bytes (its own sha256 of each)
+     and the place, name and version (`skillSharePayload` + `approvalPayloadCanonical`, the server's construction) and
+     requires the hash the card showed — another byte or another place cannot pass with hashes the answer supplies —,
+     plus the paths, sizes and the version, before anything is sent or written;
+  3. `POST /skill-asks/:id/approve` with that hash, only while pending (approved: placing again, not approving twice);
+     the approval itself refuses a superseded request (409 `SKILL_ASK_SUPERSEDED`, checked in the same synchronous
+     stretch as the write, so an older pending request never becomes approved over a newer approved one);
+  4. on disk, no link anywhere (`placeIsSafe`): `.backups` a real folder or absent, and every step from the company
+     folder to the Skill's folder — department, `.claude`, `skills`, the folder itself — a real folder or absent
+     (`SKILL_PLACE_LINKED`), asked before staging and **again right before each change** (after the approval's wait,
+     before `.backups` is made, before the old folder is moved and before the rename); staged in `.backups/`, a folder
+     already there moved to `.backups/` (`skill_ask_replaced`), renamed into place. **Right before** the first change at
+     the place the app asks `GET /skill-asks/:id/may-place` (approved, not placed, not superseded; 409 otherwise →
+     nothing at the place changes);
+  5. `POST /skill-asks/:id/placed { hash }`: the ledger's `skill_placed` entry (`SKILL_PLACED_ACTION`, no state
+     change, nobody told; once — a second answers `already`; superseded → 409). A 409 `SKILL_ASK_SUPERSEDED` here (a
+     newer one approved between may-place and now) **takes the placement back**: the placed folder to
+     `.backups/<stamp>_skill_ask_superseded`, the folder that stood there renamed back, the private mark kept. Only
+     after the server took it is the local private mark taken off.
+  The next sync shares it; the push checker still decides.
+- **［もう一度置く］ is the server's**: the card offers it whenever `skill.viewerMayPlace` (approved, not placed, not
+  superseded, the viewer qualifies), so a placement that failed or whose answer was lost is offered again when the card
+  is opened later. The state line says placed / not placed yet / superseded.
+- **断る** is send-back: the reason reaches the requester (`MySkillAsk.reason`, the Skill screen's line).
+- Tests: `server/tests/integration/skill-asks.test.ts` (full text, not text / too long, placed once, superseded, the
+  header gating and the plain approve), `client/tests/ipc-skill-asks.test.ts` (recomputed hash: other bytes, another
+  place; links at `.backups`, `.claude`, `skills`, the folder and one made during the approval; the ask refused; placed
+  told; may-place refused → nothing changes; placed refused → taken back), the server's 「an older content never
+  replaces a newer one」 (approve refused, files refused while pending, found past 2,100 other approvals), `decide-watch.test.ts` / `approval-tools.test.ts` (the header), `tests/ui/approval-card.spec.ts` 「a Skill asked
+  to be shared」, `tests/ui/skill-layout.spec.ts` 「a Skill only the member uses…」 (each guard mutation-checked).
 
 ## Not yet
 

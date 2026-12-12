@@ -3094,8 +3094,9 @@ permission matrix rows + `CROSS`.
 
 A type's action may name `role:<name>` in `who` (`ROLE_REF_RE`); the engine meets it through the
 one resolution of role holders (`plugin-roles.md`), a delegate standing in for an absent holder.
-The `approval` core type is **version 5**: `approver_rule` gains `role`, with `approver_role` naming
-it (additive). Details: `plugin-roles.md`, `approvals.md`.
+The `approval` core type is **version 6**: version 5 gave `approver_rule` the value `role`, with `approver_role` naming
+it; version 6 adds `skill_destination` (where a Skill asked to be shared lands, its lookup key: `approvals.md` "Skills
+asked to be shared"). Both additive. Details: `plugin-roles.md`, `approvals.md`.
 
 ## Incoming messages (来た連絡, stage 3 B2: `inbox.md`)
 

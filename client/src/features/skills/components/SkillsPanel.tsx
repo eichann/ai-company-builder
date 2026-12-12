@@ -22,6 +22,8 @@ interface Props {
   onToggleNurturing: (skill: Skill) => Promise<string | null>
   /** A company without the shared folder: 「会社に公開」, 「自分用に直す」 and 「会社の版に戻す」. */
   companyShelf?: CompanyShelfActions
+  /** The company folder of a company with the shared folder (「管理する人に頼む」). */
+  rootPath?: string
   /** Delivered rule files not placed: the member has a file of that name. */
   ruleClashes?: string[]
 }
@@ -58,6 +60,7 @@ export function SkillsPanel(props: Props) {
             onPublish={props.onPublish}
             onToggleNurturing={props.onToggleNurturing}
             companyShelf={props.companyShelf}
+            rootPath={props.rootPath}
           />
         </div>
       )}

@@ -47,6 +47,7 @@ import { googleDriveAiRoute, googleDriveRoute, googlePickerPageRoute } from './r
 import { outboundMailRoute } from './routes/outbound-mail'
 import { pluginsRoute } from './routes/plugins'
 import { approvalsRoute } from './routes/approvals'
+import { skillAsksRoute } from './routes/skill-asks'
 import { agentStopsRoute } from './routes/agent-stops'
 import { keyBrokerRoute } from './routes/key-broker'
 import { brokerRelayRoute } from './routes/broker-relay'
@@ -244,6 +245,7 @@ app.route('/api/companies/:companyId', calendarRoute)
 app.route('/api/oauth', oauthRoute)
 // Approval requests: a person's session only (no AI or admin-API route; approvals.md).
 app.route('/api/companies/:companyId', approvalsRoute)
+app.route('/api/companies/:companyId', skillAsksRoute)
 app.route('/api/records-ai/google/drive', googleDriveAiRoute)
 // The member's AI makes a candidate of a time job (jobs.md "Member proposals"; never from a run-bound token).
 app.route('/api/records-ai/job-proposals-ai', jobProposalsAiRoute)

@@ -311,6 +311,9 @@ contract.invoke relay:settle
 contract.invoke relay:withdraw
 contract.invoke replyPage:save
 contract.invoke shell:openExternal
+contract.invoke skillAsk:ask
+contract.invoke skillAsk:place
+contract.invoke skillAsk:state
 contract.invoke skillShelf:editLocally
 contract.invoke skillShelf:openBackup
 contract.invoke skillShelf:publish
@@ -510,6 +513,7 @@ contract.type ElectronAPI.answerCloseRequest = answerCloseRequest: Invoke<'app:c
 contract.type ElectronAPI.answerTomariAsked = answerTomariAsked: Invoke<'tomari:answer'>
 contract.type ElectronAPI.approveApproval = approveApproval: Invoke<'approvals:approve'>
 contract.type ElectronAPI.archiveChatSessions = archiveChatSessions: Invoke<'chatHistory:archive'>
+contract.type ElectronAPI.askManagerForSkill = askManagerForSkill: Invoke<'skillAsk:ask'>
 contract.type ElectronAPI.askTomariSummary = askTomariSummary: Invoke<'tomari:askSummary'>
 contract.type ElectronAPI.backupBeforeOverwrite = backupBeforeOverwrite: Invoke<'editor:backupBeforeOverwrite'>
 contract.type ElectronAPI.backupEdits = backupEdits: Invoke<'editor:backupEdits'>
@@ -762,6 +766,7 @@ contract.type ElectronAPI.openVideo = openVideo: Invoke<'fs:openVideo'>
 contract.type ElectronAPI.openWorkingFolder = openWorkingFolder: Invoke<'companySetup:openWorkingFolder'>
 contract.type ElectronAPI.patchChatSession = patchChatSession: Invoke<'chatHistory:patchSession'>
 contract.type ElectronAPI.pauseJob = pauseJob: Invoke<'jobs:pause'>
+contract.type ElectronAPI.placeAskedSkill = placeAskedSkill: Invoke<'skillAsk:place'>
 contract.type ElectronAPI.playDocViewDriveVideo = playDocViewDriveVideo: Invoke<'docView:playDriveVideo'>
 contract.type ElectronAPI.playDocViewLinkedVideo = playDocViewLinkedVideo: Invoke<'docView:playLinkedVideo'>
 contract.type ElectronAPI.pressRelayCard = pressRelayCard: Invoke<'relay:press'>
@@ -858,6 +863,7 @@ contract.type ElectronAPI.shareTaskToCompany = shareTaskToCompany: Invoke<'tasks
 contract.type ElectronAPI.signIn = signIn: Invoke<'auth:signIn'>
 contract.type ElectronAPI.signOut = signOut: Invoke<'auth:signOut'>
 contract.type ElectronAPI.signUp = signUp: Invoke<'auth:signUp'>
+contract.type ElectronAPI.skillAskState = skillAskState: Invoke<'skillAsk:state'>
 contract.type ElectronAPI.skipMeetingReading = skipMeetingReading: Invoke<'minutes:skipReading'>
 contract.type ElectronAPI.skipMinutes = skipMinutes: Invoke<'minutes:skip'>
 contract.type ElectronAPI.sparseGetExclusions = sparseGetExclusions: Invoke<'git:sparseGetExclusions'>
@@ -1315,6 +1321,9 @@ contract.type IpcInvokeChannels.'relay:settle' = 'relay:settle': { args: [relayI
 contract.type IpcInvokeChannels.'relay:withdraw' = 'relay:withdraw': { args: [relayId: string, companyId: string, sourceSessionId: string]; result: RelayCardAnswer }
 contract.type IpcInvokeChannels.'replyPage:save' = 'replyPage:save': { args: [rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string]; result: ReplyPageSaveResult }
 contract.type IpcInvokeChannels.'shell:openExternal' = 'shell:openExternal': { args: [url: string]; result: SimpleResult }
+contract.type IpcInvokeChannels.'skillAsk:ask' = 'skillAsk:ask': { args: [rootPath: string, skillPath: string]; result: SkillAskResult }
+contract.type IpcInvokeChannels.'skillAsk:place' = 'skillAsk:place': { args: [rootPath: string, approvalId: string, hash: string, reason: string]; result: SkillPlaceResult }
+contract.type IpcInvokeChannels.'skillAsk:state' = 'skillAsk:state': { args: [rootPath: string, skillPath: string]; result: SkillAskState }
 contract.type IpcInvokeChannels.'skillShelf:editLocally' = 'skillShelf:editLocally': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'skillShelf:openBackup' = 'skillShelf:openBackup': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'skillShelf:publish' = 'skillShelf:publish': { args: [rootPath: string, skillPath: string, expectedVersion: string | null, leaveOutOutputs: boolean]; result: SkillShelfSendResult }
@@ -1766,6 +1775,9 @@ main.handle relay:settle @ features/relay/ipc.ts (relayId: unknown, companyId: u
 main.handle relay:withdraw @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sourceSessionId: unknown)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
 main.handle shell:openExternal @ features/tools/ipc.ts (url: string)
+main.handle skillAsk:ask @ features/skill-shelf/asks.ts (rootPath: string, skillPath: string)
+main.handle skillAsk:place @ features/skill-shelf/asks.ts (rootPath: string, approvalId: string, hash: string, reason: string)
+main.handle skillAsk:state @ features/skill-shelf/asks.ts (rootPath: string, skillPath: string)
 main.handle skillShelf:editLocally @ features/skill-shelf/ipc.ts (rootPath: string, skillPath: string)
 main.handle skillShelf:openBackup @ features/skill-shelf/ipc.ts (rootPath: string, skillPath: string)
 main.handle skillShelf:publish @ features/skill-shelf/ipc.ts (rootPath: string, skillPath: string, expectedVersion: string | null, leaveOutOutputs: boolean)
@@ -1911,6 +1923,8 @@ preload approveApproval -> invoke approvals:approve($0, $1, $2, $3)
 preload approveApproval : (companyId: string, approvalId: string, hash: string, reason: string) => Promise<ApprovalResult>
 preload archiveChatSessions -> invoke chatHistory:archive($0, $1)
 preload archiveChatSessions : (companyId: string, sessionIds: string[]) => Promise<string[]>
+preload askManagerForSkill -> invoke skillAsk:ask($0, $1)
+preload askManagerForSkill : (rootPath: string, skillPath: string) => Promise<SkillAskResult>
 preload askTomariSummary -> invoke tomari:askSummary($0, $1, $2)
 preload askTomariSummary : (companyId: string, groupId: string, markId: string) => Promise<TomariSummaryAsk>
 preload backupBeforeOverwrite -> invoke editor:backupBeforeOverwrite($0, $1)
@@ -2415,6 +2429,8 @@ preload patchChatSession -> invoke chatHistory:patchSession($0, $1, $2)
 preload patchChatSession : (companyId: string, sessionId: string, patch: ChatMetadataPatch) => Promise<ChatSession | null>
 preload pauseJob -> invoke jobs:pause($0, $1)
 preload pauseJob : (companyId: string, jobId: string) => Promise<JobActionResult>
+preload placeAskedSkill -> invoke skillAsk:place($0, $1, $2, $3)
+preload placeAskedSkill : (rootPath: string, approvalId: string, hash: string, reason: string) => Promise<SkillPlaceResult>
 preload playDocViewDriveVideo -> invoke docView:playDriveVideo($0, $1)
 preload playDocViewDriveVideo : (viewId: number, index: number) => Promise<void>
 preload playDocViewLinkedVideo -> invoke docView:playLinkedVideo($0, $1)
@@ -2607,6 +2623,8 @@ preload signOut -> invoke auth:signOut()
 preload signOut : () => Promise<SimpleResult>
 preload signUp -> invoke auth:signUp($0, $1, $2)
 preload signUp : (email: string, password: string, name?: string | undefined) => Promise<AuthResult>
+preload skillAskState -> invoke skillAsk:state($0, $1)
+preload skillAskState : (rootPath: string, skillPath: string) => Promise<SkillAskState>
 preload skipMeetingReading -> invoke minutes:skipReading($0, $1, $2)
 preload skipMeetingReading : (companyId: string, meetingId: string, expectedVersion: number) => Promise<MeetingPressResult>
 preload skipMinutes -> invoke minutes:skip($0, $1)

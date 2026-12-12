@@ -437,6 +437,13 @@ export function withdrawApproval(companyId: string, approvalId: string, outbound
   return outbound.withdrawApproval(companyId, approvalId)
 }
 
+/** 「承認して置く」 (approvals.md "Skills asked to be shared"): main fetches the fixed files, checks them against the hash shown, approves, then places them in the company folder. */
+export type SkillPlaceOutbound = ElectronPort<'placeAskedSkill'>
+
+export function placeAskedSkill(rootPath: string, approvalId: string, hash: string, reason: string, outbound: SkillPlaceOutbound = window.electronAPI) {
+  return outbound.placeAskedSkill(rootPath, approvalId, hash, reason)
+}
+
 export function sameAsApproval(companyId: string, approvalId: string, recordId: string, linkMeeting: boolean, outbound: ApprovalOutbound = window.electronAPI) {
   return outbound.sameAsApproval(companyId, approvalId, recordId, linkMeeting)
 }

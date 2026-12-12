@@ -10,13 +10,18 @@
 import { Hono } from 'hono'
 import { services } from '../composition'
 import { companyMember } from './guards'
+import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const decideRoute = new Hono()
 const { decideList } = services
 
 decideRoute.get('/me/decide', companyMember, (c) => {
   c.header('Cache-Control', 'no-store')
-  return c.json({ success: true, data: decideList.list(c.var.member, { handed: c.req.query('include') === 'handed' }) }, 200)
+  return c.json({ success: true, data: decideList.list(c.var.member, {
+    handed: c.req.query('include') === 'handed',
+    // A Skill asked to be shared only for an app that shows its card (approvals.md "Skills asked to be shared").
+    skillShare: approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER)).skillShare,
+  }) }, 200)
 })
 
 decideRoute.get('/me/decide/ai-done', companyMember, (c) => {

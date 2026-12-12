@@ -96,6 +96,8 @@ export interface ApprovalView {
   /** How it ended (state other than pending). */
   /** `onBehalfOf`: the person decided as the delegate of this absent member (「代わりに承認（本来は X）」). */
   outcome: { at: string; by: string; onBehalfOf: string | null; note: string | null; resultOperationId: string | null } | null
+  /** 「管理する人に頼む」: the Skill asked to be shared (absent for a plugin's operation and from an older server). */
+  skill?: SkillShareView | null
 }
 
 /** One existing record that looks like the one a create would make (never one the viewer cannot read). */
@@ -181,3 +183,57 @@ export function alreadyRequestedText(name: string | null): string {
 export const CONTENT_CHANGED_TEXT = '内容が変わりました。もう一度確かめてください'
 /** The card's line under the buttons. */
 export const APPROVE_HASH_NOTE = '中身が変わっていないことを確かめて承認します'
+
+/** The Skill a 「管理する人に頼む」 request fixes, as the card shows it (approvals.md "Skills asked to be shared"). */
+export interface SkillShareView {
+  /** The department folder it goes to, null = the company's top. */
+  place: string | null
+  name: string
+  /** The listing's sha256 (`shelfListing`): what the approver's app checks the files against. */
+  version: string
+  /** Every file in full, as fixed (a Skill whose files cannot all be shown is never asked: `skillShareShowProblem`). */
+  files: Array<{ path: string; size: number; text: string }>
+  /** The approver's app placed it (the ledger's `skill_placed`). */
+  placed: boolean
+  /** A newer request for the same place and name was approved: this one is never placed again. */
+  superseded: boolean
+  /** Approved, not placed, not superseded, and the viewer may place it: the card offers ［もう一度置く］. */
+  viewerMayPlace: boolean
+}
+
+/**
+ * The header an app sends to say which kinds of approval cards it can show (`APPROVAL_KIND_SKILL_SHARE`): a request
+ * of another kind is not offered to an app that does not say it (an older app would approve without placing).
+ */
+export const APPROVAL_KINDS_HEADER = 'X-ACB-Approval-Kinds'
+export const APPROVAL_KIND_SKILL_SHARE = 'skill-share'
+
+/** The kinds an `APPROVAL_KINDS_HEADER` value names (comma separated; unknown ones ignored). */
+export function approvalKindsOf(header: string | undefined | null): { skillShare: boolean } {
+  const kinds = (header ?? '').split(',').map(k => k.trim())
+  return { skillShare: kinds.includes(APPROVAL_KIND_SKILL_SHARE) }
+}
+
+/** GET …/skill-asks/:approvalId/files: the fixed files, for whoever may approve (to place them). */
+export interface SkillShareFiles {
+  approvalId: string
+  hash: string
+  /** pending (to approve, then place) or approved (placing again after a placement that failed). */
+  state: 'pending' | 'approved'
+  place: string | null
+  name: string
+  version: string
+  files: Array<{ path: string; sha256: string; base64: string }>
+}
+
+/** One of the member's own 「管理する人に頼む」 (the newest per place and name): its state on the Skill screen. */
+export interface MySkillAsk {
+  approvalId: string
+  place: string | null
+  name: string
+  version: string
+  state: ApprovalState
+  /** The approver's reason when sent back (「断る」), else null. */
+  reason: string | null
+  at: string
+}

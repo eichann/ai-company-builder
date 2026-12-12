@@ -108,7 +108,94 @@ export interface PluginApprovalPayload {
   basis: { meetingId: string | null; quote: string | null }
 }
 
-export type ApprovalPayload = PluginApprovalPayload
+/**
+ * 「管理する人に頼む」 (a company with the shared folder, design 「左レールと記録のオンオフ」 §3-4 / §7 row 10):
+ * a member who may not share a Skill at a place asks those who may to put it there. Every file's
+ * bytes are inside, so the hash covers exactly what will be placed and the approver's app places
+ * nothing else. `place` is the department folder (NFC), null for the company's top.
+ */
+export interface SkillShareApprovalPayload {
+  v: 1
+  kind: 'skill_share'
+  place: string | null
+  name: string
+  /** The shelf listing's sha256 (`shelfListing`): the app checks what it places against it. */
+  version: string
+  files: Array<{ path: string; sha256: string; size: number; base64: string }>
+}
+
+export type ApprovalPayload = PluginApprovalPayload | SkillShareApprovalPayload
+
+/** The approval record's `operation` for 「管理する人に頼む」 (a plugin's is `<plugin>.<operation>`). */
+export const SKILL_SHARE_OPERATION = 'skill.share'
+
+export const isSkillSharePayload = (p: ApprovalPayload | null | undefined): p is SkillShareApprovalPayload =>
+  !!p && (p as { kind?: unknown }).kind === 'skill_share'
+
+/**
+ * Who checks a Skill asked to be shared (owner decision 2026-12-12): one at a department's top →
+ * that department's 管理役 (`dept_manager`: owners / admins too, and the server falls back to them
+ * when the department has none); one at the company's top → 管理者 (owner / admin) only.
+ */
+export function skillShareApproverRule(place: string | null): ApproverRule {
+  return place === null ? 'admin' : 'dept_manager'
+}
+
+/**
+ * The fixed payload of a Skill asked to be shared, built one way by the server (fixing it) and the approver's app
+ * (hashing again what it downloaded, so the files it places are bound to the hash the card showed): files in path
+ * order (code units), each with its sha256, size and base64 as given.
+ */
+export function skillSharePayload(p: { place: string | null; name: string; version: string; files: SkillShareApprovalPayload['files'] }): SkillShareApprovalPayload {
+  const files = [...p.files].map(f => ({ path: f.path, sha256: f.sha256, size: f.size, base64: f.base64 }))
+    .sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))
+  return { v: 1, kind: 'skill_share', place: p.place, name: p.name, version: p.version, files }
+}
+
+/**
+ * What the approval card shows of a Skill asked to be shared must be all that is placed (approvals.md "Skills asked
+ * to be shared"): every file is UTF-8 text without NUL, shown in full, and all of them together at most
+ * `SKILL_SHARE_SHOWN_BYTES`. A Skill holding anything else (an image, a binary tool) is not asked about: the ask
+ * button says why, and the server refuses it.
+ */
+/**
+ * Where a Skill asked to be shared lands, as one key (the approval's `skill_destination` field): the company-relative
+ * folder `<place>/.claude/skills/<name>` (`.claude/skills/<name>` at the company root). Requests for the same key
+ * replace each other (approvals.md "Skills asked to be shared": an older content never replaces a newer one).
+ */
+export function skillShareDestination(p: { place: string | null; name: string }): string {
+  return p.place === null ? `.claude/skills/${p.name}` : `${p.place}/.claude/skills/${p.name}`
+}
+
+export const SKILL_SHARE_SHOWN_BYTES = 1024 * 1024
+
+export type SkillShareShowProblem = { code: 'SKILL_ASK_NOT_TEXT'; paths: string[] } | { code: 'SKILL_ASK_TOO_LONG' }
+
+/** The file's text as the card shows it, or null when it cannot be shown in full (not UTF-8, or holds NUL). */
+export function skillShareText(bytes: Uint8Array): string | null {
+  let text: string
+  try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) } catch { return null }
+  return text.includes('\u0000') ? null : text
+}
+
+export function skillShareShowProblem(files: ReadonlyArray<{ path: string; bytes: Uint8Array }>): SkillShareShowProblem | null {
+  const paths = files.filter(f => skillShareText(f.bytes) === null).map(f => f.path)
+  if (paths.length > 0) return { code: 'SKILL_ASK_NOT_TEXT', paths }
+  if (files.reduce((n, f) => n + f.bytes.length, 0) > SKILL_SHARE_SHOWN_BYTES) return { code: 'SKILL_ASK_TOO_LONG' }
+  return null
+}
+
+/** Why such a Skill cannot be asked about, in the member's words (the ask button and the server's refusal). */
+export function skillShareShowText(problem: SkillShareShowProblem): string {
+  if (problem.code === 'SKILL_ASK_TOO_LONG') {
+    return `中身が長すぎて、確かめる人が画面で全部を読めません（全部で ${SKILL_SHARE_SHOWN_BYTES / 1024 / 1024} MB まで）。分けるか短くしてから頼んでください。`
+  }
+  const shown = problem.paths.slice(0, 5).join('、') + (problem.paths.length > 5 ? ' ほか' : '')
+  return `文字でないファイル（画像やプログラムなど）が入っているため、確かめる人が画面で中身を読めません（${shown}）。外してから頼むか、Skill を直せる人に置いてもらってください。`
+}
+
+/** The ledger action that records a Skill asked to be shared as placed by the approver's app (no state change). */
+export const SKILL_PLACED_ACTION = 'skill_placed'
 
 /** The canonical text the server hashes for an approval payload. */
 export function approvalPayloadCanonical(p: ApprovalPayload): string {

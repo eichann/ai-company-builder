@@ -19,6 +19,7 @@
 import { createHash } from 'crypto'
 import type { BoundRun } from './runs'
 import type { RecordToolsMissingReason } from '../../shared/record-tools-missing'
+import { APPROVAL_KINDS_HEADER, APPROVAL_KIND_SKILL_SHARE } from '../../../shared/types/approvals'
 
 export class RecordsApiError extends Error {
   /** The refusal's other fields (a plugin operation's `operation`, `current`, `fields`…); never a session or token. */
@@ -263,6 +264,8 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
       method,
       headers: {
         Authorization: `Bearer ${used}`,
+        // The approval cards this app shows (a Skill asked to be shared: approvals.md "Skills asked to be shared").
+        [APPROVAL_KINDS_HEADER]: APPROVAL_KIND_SKILL_SHARE,
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(run && method !== 'GET' ? { 'Idempotency-Key': operationKeyOf(method, path, body) } : {}),
       },
