@@ -1,32 +1,50 @@
-// Security review 2026-12-13 item 4: history an older app wrote by company only (whoever was signed in) is nobody's —
-// set aside once, untouched, never handed to the next person who signs in (features/chat-history/wire.ts).
+// Security review 2026-12-13 item 4: history an older app wrote by company only (whoever was signed in) goes to the
+// account that used it when the app can tell (the folder's identity), and is set aside untouched otherwise — never
+// handed to the next person who signs in (features/chat-history/wire.ts, electron/account-scope.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { setAsideUnowned, UNOWNED_HISTORY_DIR } from '../electron/features/chat-history/wire'
-import { ownerFolderName } from '../electron/account-scope'
+import { handOverUnowned, setAsideUnowned, UNOWNED_HISTORY_DIR } from '../electron/features/chat-history/wire'
+import { legacyOwnerIsMe, ownerFolderName } from '../electron/account-scope'
 
-test('history without an owner is moved aside as it is; each account\'s folder is left alone', () => {
+test('history without an owner: set aside per company as it is, or handed to an account that has none of that company', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-unowned-'))
   try {
     const write = (rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text) }
     write('chat-history/co-1.json', '{"sessions":[]}')
+    write('chat-history/co-1.json.bak', '{"sessions":[]}')
     write('chat-history/co-1/archive/index.json', '{}')
     write('chat-handoffs/co-1/s1.json', '{"version":1}')
+    write('chat-history/co-10.json', '{"sessions":[1]}')
     write('chat-history/accounts/u-x/co-1.json', '{"sessions":[]}')
-    const aside = setAsideUnowned(dir, new Date('2026-12-13T01:02:03.004Z'))
+    const aside = setAsideUnowned(dir, 'co-1', new Date('2026-12-13T01:02:03.004Z'))
     assert.equal(aside, path.join(dir, UNOWNED_HISTORY_DIR, '2026-12-13T01-02-03-004Z'))
-    assert.deepEqual(fs.readdirSync(path.join(dir, 'chat-history')), ['accounts'])
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'chat-history')).sort(), ['accounts', 'co-10.json'], 'another company (even one whose id starts the same) stays')
     assert.deepEqual(fs.readdirSync(path.join(dir, 'chat-handoffs')), [])
-    assert.equal(fs.readFileSync(path.join(aside!, 'chat-history', 'co-1.json'), 'utf8'), '{"sessions":[]}')
+    assert.ok(fs.existsSync(path.join(aside!, 'chat-history', 'co-1.json.bak')))
     assert.ok(fs.existsSync(path.join(aside!, 'chat-history', 'co-1', 'archive', 'index.json')))
     assert.ok(fs.existsSync(path.join(aside!, 'chat-handoffs', 'co-1', 's1.json')))
-    assert.ok(fs.existsSync(path.join(dir, 'chat-history', 'accounts', 'u-x', 'co-1.json')))
-    assert.equal(setAsideUnowned(dir, new Date()), null, 'once: nothing left to set aside')
+    assert.equal(setAsideUnowned(dir, 'co-1', new Date()), null, 'nothing left to set aside')
+
+    assert.equal(handOverUnowned(dir, 'co-10', 'u-y'), true)
+    assert.equal(fs.readFileSync(path.join(dir, 'chat-history', 'accounts', 'u-y', 'co-10.json'), 'utf8'), '{"sessions":[1]}')
+    write('chat-history/co-2.json', 'older')
+    write('chat-history/accounts/u-y/co-2.json', 'its own')
+    assert.equal(handOverUnowned(dir, 'co-2', 'u-y'), false, 'an account\'s own is never replaced')
+    assert.equal(fs.readFileSync(path.join(dir, 'chat-history', 'accounts', 'u-y', 'co-2.json'), 'utf8'), 'its own')
+    assert.equal(handOverUnowned(dir, 'accounts', 'u-y'), false)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an older app\'s files are this account\'s only when the folder\'s identity names it', () => {
+  assert.equal(legacyOwnerIsMe('A@Example.com ', 'a@example.com'), true)
+  assert.equal(legacyOwnerIsMe('b@example.com', 'a@example.com'), false)
+  for (const [recorded, mine] of [['', 'a@example.com'], [null, 'a@example.com'], ['a@example.com', null], [undefined, undefined]]) {
+    assert.equal(legacyOwnerIsMe(recorded, mine), false, 'not known: never handed over')
   }
 })
 

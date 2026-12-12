@@ -47,6 +47,7 @@ import { isNotDownloaded, pathKey } from '../../shared/sparse-paths'
 import { recoverInterruptedState, recoveryNote } from './interrupted'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import type { BackupReason } from '../../shared/backup-reasons'
+import { legacyOwnerIsMe } from '../account-scope'
 
 export interface PrivatePrep {
   /** The answer in effect for this sync (fresh, or the cached one when the server could not be asked). */
@@ -155,6 +156,17 @@ async function holdForOtherAccount(deps: SyncDeps, repoPath: string, before: Pri
   if (moved > 0) deps.log.log(`Git sync: Held ${moved} private item(s) another account left in this folder (not deleted)`)
 }
 
+/** The company folder's git identity (the last account that synced it) is the signed-in account's. Not known: false. */
+async function identityIsMine(deps: SyncDeps, repoPath: string): Promise<boolean> {
+  try {
+    const recorded = (await deps.createGit(repoPath).raw(['config', '--local', '--get', 'user.email'])).trim()
+    if (!recorded) return false
+    return legacyOwnerIsMe(recorded, (await deps.api.getCurrentUser())?.email)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Ask the server which private folders the member may read, react to what
  * changed since the last answer, and keep the company repository blind to
@@ -169,7 +181,10 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
   // lose the other one's unsynced work). Once the server answered, what this account may not read is held aside.
   const owner = deps.owner?.() ?? null
   const sameCompany = previousRaw && previousRaw.companyId === companyId ? previousRaw : null
-  const previous = sameCompany && (sameCompany.owner ?? null) === owner ? sameCompany : null
+  // An older app's list (no owner recorded) is this account's when the folder's identity names it
+  // (account-scope.ts `legacyOwnerIsMe`; read before this sync sets the identity).
+  const olderAppsOwn = !!sameCompany && sameCompany.owner == null && owner !== null && await identityIsMine(deps, repoPath)
+  const previous = sameCompany && ((sameCompany.owner ?? null) === owner || olderAppsOwn) ? sameCompany : null
   const otherAccount = sameCompany && !previous ? sameCompany : null
   const prep: PrivatePrep = { cache: previous, fresh: false, lost: [], madePublic: [], madePublicBackup: null }
 

@@ -50,7 +50,9 @@ everyone else's editing kept, owners / admins never named: `src/features/records
   it. Without any answer the cached one applies: nothing is deleted or handed over, and an
   existing `info/exclude` block is kept when the cache is missing.
 - **The cache is one account's** (`owner`, `SyncDeps.owner`, security review 2026-12-13 #13): a list written for
-  another account (or an older app's, owner unknown) is never this account's — nothing in it is "gone", nothing deleted.
+  another account is never this account's — nothing in it is "gone", nothing deleted. An older app's list (owner
+  unknown) is this account's when the company folder's git identity, read before this sync sets it, is the signed-in
+  account's email (`legacyOwnerIsMe`, `electron/account-scope.ts`); otherwise it is treated as another account's.
   Once the server answered, each of its folders this account may not read (a clone, its own history and unsynced work
   included) and each private backup holding a file outside the folders it reads are moved as they are to
   `.git/acb-held-for-other-account/<time>/` (`heldForOtherAccountDir`, `holdForOtherAccount` in `private-sync.ts`): out

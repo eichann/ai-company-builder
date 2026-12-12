@@ -6,6 +6,7 @@ import { registerVoiceInput } from './voice-input'
 import { app, BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
+import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
@@ -38,7 +39,7 @@ import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
 import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
 import type { ChatWindowStatus } from '../shared/chat-windows'
 import { createSession } from './services/session'
-import { createMyCompanies, ownerFolderName } from './account-scope'
+import { createMyCompanies, legacyOwnerIsMe, ownerFolderName } from './account-scope'
 import { createInFlightReads } from './services/in-flight-reads'
 import { createPushSignalFanout } from './services/push-signal-fanout'
 import { createTurnReads } from './services/turn-reads'
@@ -558,6 +559,7 @@ let historyLoads = 0
 const myCompanies = createMyCompanies({ serverUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation })
 const chatHistory = wireChatHistory(ipc, {
   mayOpen: async companyId => session.userId() !== null && (await myCompanies.isMine(companyId)) !== false,
+  mayOpenNow: companyId => session.userId() !== null && myCompanies.knownNow(companyId) !== false,
   userDataDir: userDataDir(),
   shellEnv,
   claudeCli,
@@ -1251,6 +1253,9 @@ const browserWrites = wireBrowserWriteLines(ipc, {
 const myAffiliation = createMyAffiliationReader({ session, serverUrl: getServerApiUrl })
 // The account the allowed roots were opened for (cleared when another one signs in).
 let rootsOwner: string | null = null
+// The signed-in account's email (/api/me), for telling whether an older app's files were this account's
+// (account-scope.ts `legacyOwnerIsMe`); null signed out.
+let signedInEmail: string | null = null
 
 registerAuthIpc(ipc, {
   session,
@@ -1259,6 +1264,7 @@ registerAuthIpc(ipc, {
     // No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
     allowedRoots.clear()
     rootsOwner = null
+    signedInEmail = null
     myAffiliation.forget()
     writeAccessStore.clear()
     agentControl.signedOut()
@@ -1289,7 +1295,8 @@ registerAuthIpc(ipc, {
     // A writing-style making still reading this account's messages (or summarizing them) stops at once.
     writingStyles.signedOut()
   },
-  onSignedIn: userId => {
+  onSignedIn: (userId, email) => {
+    signedInEmail = email
     // Everything of the history is this account's from now on (features/chat-history/wire.ts).
     const owner = ownerFolderName(getServerApiUrl(), userId)
     chatHistory.signedIn(owner)
@@ -1377,6 +1384,15 @@ const files = registerFsIpc(ipc, {
     },
     originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
     serverUrl: getServerApiUrl,
+  },
+  // An older app's history of this company (no owner): this account's only when the folder's identity names it.
+  onCompanyFolderOpened: async (companyId, folder) => {
+    const generation = session.generation()
+    const recorded = existsSync(path.join(folder, '.git'))
+      ? (await appGit.create(folder).raw(['config', '--local', '--get', 'user.email']).catch(() => '')).trim()
+      : null
+    if (session.generation() !== generation) return
+    chatHistory.legacyFound(companyId, legacyOwnerIsMe(recorded, signedInEmail))
   },
 })
 lifecycle.beforeQuit(() => files.closeWatchers())

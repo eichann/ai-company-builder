@@ -79,6 +79,41 @@ describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
     assert.deepEqual(readPrivateScopesCache(reader.dir)?.scopes, [])
   })
 
+  // Owner's call (2026-12-13): an update must not hold the one person's own folders aside. An older app's list has no
+  // owner; it is this account's when the folder's identity (set by every sync) is this account's.
+  scenario('an older app\'s list (no owner): the account that used the folder keeps its folders; another one gets them held aside', async t => {
+    const { world, folder, reader, other } = create(t)
+    ok(await reader.sync(), 'reader')
+    reader.write(`${HR}/評価表.md`, `${privateMarker(folder)}\n評価 未送信\n`)
+    const cacheFile = path.join(reader.dir, '.git', 'acb-private-scopes.json')
+    const olderApps = () => {
+      const cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) as Record<string, unknown>
+      delete cache.owner
+      fs.writeFileSync(cacheFile, JSON.stringify(cache))
+    }
+    olderApps()
+    ok(await reader.sync(), 'reader again')
+    assert.equal(fs.existsSync(heldForOtherAccountDir(reader.dir)), false, 'nothing held from the one who used it')
+    assert.match(reader.readText(`${HR}/評価表.md`), /評価 未送信/)
+    assert.equal(readPrivateScopesCache(reader.dir)?.owner, 'account-reader')
+    // Its own list: a folder it lost meanwhile is its own loss, told as always (not held as another account's).
+    olderApps()
+    world.revokePrivate(HR, 'reader')
+    const lost = ok(await reader.sync(), 'reader after losing access')
+    assert.deepEqual(lost.result.lostPrivateFolders, [HR])
+    assert.equal(fs.existsSync(heldForOtherAccountDir(reader.dir)), false)
+    world.grantPrivate(HR, 'reader')
+    ok(await reader.sync(), 'reader with access again')
+    reader.write(`${HR}/評価表.md`, `${privateMarker(folder)}\n評価 未送信\n`)
+
+    olderApps()
+    const asOther = await other.syncAt(reader.dir)
+    assert.equal(asOther.success, true, JSON.stringify(asOther))
+    assert.equal(fs.existsSync(path.join(reader.dir, ...HR.split('/'))), false, 'not in the working tree for another account')
+    const [stamp] = fs.readdirSync(heldForOtherAccountDir(reader.dir))
+    assert.match(fs.readFileSync(path.join(heldForOtherAccountDir(reader.dir), stamp, 'folders', ...HR.split('/'), '評価表.md'), 'utf8'), /評価 未送信/)
+  })
+
   scenario('reader gets the folder as its own clone; an edit reaches only the scope repository; the non-reader never sees it', async t => {
     const { world, folder, reader, other, boss } = create(t)
     const first = ok(await reader.sync(), 'reader')

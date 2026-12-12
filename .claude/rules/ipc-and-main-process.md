@@ -413,7 +413,8 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   copy of the rule is `src/stores/accountCompanyReads.ts`): a read is pinned when it starts (`pinAccount`: server,
   account, the sign-in's `Session.generation()`, its cookies) and its answer used only while `stillCurrent`; a copy kept
   in memory is keyed by `accountKey`, one on disk lives in the account's folder (`ownerFolderName`); something written
-  before it had an owner is set aside, never handed to the next person. Users: the chat history, the private folders'
+  before it had an owner goes to the signed-in account only when the company folder's git identity is its email
+  (`legacyOwnerIsMe`), and is set aside otherwise — never handed to the next person. Users: the chat history, the private folders'
   list, the broker tokens, the AI policy, the record tokens' renewal, 所属.
 - Operations on the entry itself (`fs:delete`, rename/move source, `git:revertFile` of a new file)
   judge the link, not its target (delete uses `lstat`), so a link inside can still be removed. The

@@ -344,6 +344,71 @@ test('chat history is the account\'s own: B, signing in after A on this computer
   assert.equal((await h.invoke<ChatSession>('chatHistory:getSession', 'co-1', 'chat-a'))?.title, 'Aの人事相談', 'A finds its own again')
 })
 
+/** What an older app wrote: history by company only, and the company folder whose identity is `email`'s. */
+function olderAppsHistory(companyId: string, email: string, title: string): string {
+  const session: ChatSession = {
+    id: `old-${companyId}`, companyId, title, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    messages: [{ id: 'm1', role: 'user', content: '前からの相談', timestamp: '2026-01-01T00:00:00Z' }],
+  }
+  writeFiles(path.join(h.userData, 'chat-history'), { [`${companyId}.json`]: JSON.stringify({ sessions: [session], deletedSessionIds: [] }) })
+  writeFiles(path.join(h.userData, 'chat-handoffs', companyId), { [`${session.id}.json`]: '{}' })
+  const folder = h.companyDir(`older-${companyId}`)
+  git(h.base, folder, ['init', '-q'])
+  git(h.base, folder, ['remote', 'add', 'origin', `${SERVER_URL}/api/git-http/${companyId}.git`])
+  git(h.base, folder, ['config', 'user.email', email])
+  h.server.on('GET', `/api/companies/${companyId}`, { json: { success: true, data: { id: companyId, folderKind: 'git' } } })
+  return folder
+}
+
+// Owner's call (2026-12-13): almost every computer has one person, so an update must not empty their list. History an
+// older app kept without an owner goes to the account signed in when the app can tell it is the one that used it.
+test('history from before the update: the same account (the folder\'s identity is its own) keeps it; another account never gets it', async () => {
+  const folder = olderAppsHistory('co-kept', 'u-same@example.com', 'いつもの相談')
+  await signInAs('u-same', ['co-kept'])
+  assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-kept', folder), { success: true })
+  assert.deepEqual((await h.invoke<Array<{ title: string }>>('chatHistory:getSummaries', 'co-kept')).map(s => s.title), ['いつもの相談'])
+  assert.equal(fs.existsSync(path.join(h.userData, 'chat-history', 'co-kept.json')), false, 'moved into the account\'s own folder')
+  await signInAs('u-someone', ['co-kept'])
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-kept'), [])
+
+  const theirs = olderAppsHistory('co-theirs', 'u-before@example.com', '前の人の相談')
+  await signInAs('u-after', ['co-theirs'])
+  assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-theirs', theirs), { success: true })
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-theirs'), [])
+  const aside = fs.readdirSync(path.join(h.userData, 'chat-history-unowned'))
+    .map(stamp => path.join(h.userData, 'chat-history-unowned', stamp))
+    .find(dir => fs.existsSync(path.join(dir, 'chat-history', 'co-theirs.json')))
+  assert.ok(aside, 'set aside, not deleted')
+  assert.ok(fs.existsSync(path.join(aside, 'chat-handoffs', 'co-theirs', 'old-co-theirs.json')))
+  // The one who used it signs in later: it was set aside, it stays aside.
+  await signInAs('u-before', ['co-theirs'])
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-theirs'), [])
+})
+
+// Security review 2026-12-13 item 4 (follow-up): a turn of A's still running when B signed in saved its last answer
+// into B's history; and the unload save asked no account at all.
+test('a write for A\'s consultation after B signed in is dropped; the unload save asks the account like the rest', async () => {
+  await signInAs('u-turn-a', ['co-1'])
+  const session: ChatSession = {
+    id: 'chat-turn', companyId: 'co-1', title: 'Aの相談', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    messages: [{ id: 'm1', role: 'user', content: '評価の相談', timestamp: '2026-01-01T00:00:00Z' }],
+  }
+  assert.equal((await h.invoke<{ status: string }>('chatHistory:saveSession', 'co-1', session)).status, 'saved')
+  await signInAs('u-turn-b', ['co-1'])
+  const late = { ...session, messages: [...session.messages, { id: 'm2', role: 'assistant' as const, content: 'Aへの答え', timestamp: '2026-01-01T00:01:00Z' }] }
+  await assert.rejects(h.invoke('chatHistory:saveSession', 'co-1', late), /前にログインしていた人/)
+  assert.match(h.sendSync<{ error?: string }>('chatHistory:flushSession', 'co-1', late).error ?? '', /前にログインしていた人/)
+  await assert.rejects(h.invoke('chatHistory:patchSession', 'co-1', 'chat-turn', { pinned: true }), /前にログインしていた人/)
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-1'), [])
+  // B's own new consultation is saved as always; a company not B's is refused by the unload save too.
+  assert.equal((await h.invoke<{ status: string }>('chatHistory:saveSession', 'co-1', { ...session, id: 'chat-b', title: 'Bの相談' })).status, 'saved')
+  assert.match(h.sendSync<{ error?: string }>('chatHistory:flushSession', 'co-other', { ...session, id: 'chat-x', companyId: 'co-other' }).error ?? '', /この会社の相談は開けません/)
+  await signInAs('u-turn-a', ['co-1'])
+  const own = await h.invoke<ChatSession>('chatHistory:getSession', 'co-1', 'chat-turn')
+  assert.equal(own.messages.length, 1, 'A\'s own is as A left it')
+  assert.equal((await h.invoke<{ status: string }>('chatHistory:saveSession', 'co-1', { ...own, title: 'Aの相談2' })).status, 'saved')
+})
+
 test('skills: the scan (company-wide vs department, nested groups, private, nurturing, tools) and its edits', async () => {
   const root = h.companyDir('skills-co')
   await h.allowRoot(root)

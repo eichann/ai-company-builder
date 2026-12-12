@@ -3,8 +3,10 @@
 // ones put away, the hand-off memos and the AI's resume ids live under `chat-history/accounts/<owner>/` and
 // `chat-handoffs/accounts/<owner>/` (`ownerFolderName`: server × account, electron/account-scope.ts). What is handed
 // out (`history`, `handoffStore`, `handoffs`) always reaches the account signed in last; before anyone signed in a call
-// fails. History written before it had an owner is set aside once (`setAsideUnowned`), never given to whoever signs
-// in next: the files stay on this computer, read by nobody.
+// fails. History an older app wrote by company alone is read by nobody where it lies; when the signed-in account opens
+// that company's folder, it is handed to that account only when the app can tell it is the one that used it
+// (`legacyFound`, account-scope.ts `legacyOwnerIsMe`), and set aside otherwise (`setAsideUnowned`). A write for a
+// consultation last seen under another account is dropped (`mayWrite`): a turn that outlives a switch writes nowhere.
 import path from 'path'
 import fs from 'fs'
 import { ChatHistoryStore } from '../../chat-history-store'
@@ -39,10 +41,12 @@ export interface ChatHistoryWiring {
   consultationUse?: () => ConsultationUse | null
   /** Nothing of the AI runs now (the sweep waits otherwise). */
   quiet?: () => boolean
-  /** The time the unowned history is set aside under (tests fix it). */
+  /** The time history without an owner is set aside under (tests fix it). */
   now?: () => Date
   /** Whether the signed-in account may open a company's history (chat-history/ipc.ts `mayOpen`). */
   mayOpen?: (companyId: string) => Promise<boolean>
+  /** The same without waiting, for the synchronous unload save (chat-history/ipc.ts `mayOpenNow`). */
+  mayOpenNow?: (companyId: string) => boolean
 }
 
 /** Where each account's history lives, under `chat-history/` and `chat-handoffs/`. */
@@ -51,29 +55,61 @@ const ACCOUNTS = 'accounts'
 export const UNOWNED_HISTORY_DIR = 'chat-history-unowned'
 export const NOT_SIGNED_IN_HISTORY = 'ログインしてから相談を開いてください。'
 
-/**
- * History an older app wrote straight under `chat-history/` and `chat-handoffs/` (by company only, whoever was signed
- * in): moved once, as it is, to `chat-history-unowned/<time>/`, so it is nobody's — not the next person's to sign in.
- * Nothing is deleted; a move that fails leaves the files where they are (no account reads there either).
- */
-export function setAsideUnowned(userDataDir: string, now: Date): string | null {
-  let target: string | null = null
-  for (const name of ['chat-history', 'chat-handoffs']) {
-    const dir = path.join(userDataDir, name)
-    let entries: string[]
-    try { entries = fs.readdirSync(dir).filter(e => e !== ACCOUNTS) } catch { continue }
-    if (entries.length === 0) continue
-    target ??= path.join(userDataDir, UNOWNED_HISTORY_DIR, now.toISOString().replace(/[:.]/g, '-'))
-    const into = path.join(target, name)
-    fs.mkdirSync(into, { recursive: true, mode: 0o700 })
-    for (const entry of entries) {
-      try { fs.renameSync(path.join(dir, entry), path.join(into, entry)) } catch (error) {
-        console.warn('[chat-history] Could not set aside a history file without an owner:', error instanceof Error ? error.message : 'unknown')
-      }
+const AREAS = ['chat-history', 'chat-handoffs'] as const
+const COMPANY_ID = /^[a-zA-Z0-9_-]{1,200}$/
+
+/** One company's files an older app wrote straight under `chat-history/` and `chat-handoffs/` (no owner). */
+function unownedEntries(userDataDir: string, companyId: string): Array<{ area: typeof AREAS[number]; name: string }> {
+  if (!COMPANY_ID.test(companyId) || companyId === ACCOUNTS) return []
+  const found: Array<{ area: typeof AREAS[number]; name: string }> = []
+  for (const area of AREAS) {
+    let names: string[]
+    try { names = fs.readdirSync(path.join(userDataDir, area)) } catch { continue }
+    for (const name of names) {
+      const ofCompany = name === companyId || (area === 'chat-history' && (name === `${companyId}.json` || name.startsWith(`${companyId}.json.`)))
+      if (ofCompany) found.push({ area, name })
     }
   }
-  if (target) console.log('[chat-history] History without an owner set aside; no account reads it')
+  return found
+}
+
+/**
+ * One company's history from before it had an owner, moved as it is to `chat-history-unowned/<time>/`: nobody's, not
+ * the next person's to sign in. Nothing is deleted; a move that fails leaves the file where it is (read by nobody).
+ */
+export function setAsideUnowned(userDataDir: string, companyId: string, now: Date): string | null {
+  const entries = unownedEntries(userDataDir, companyId)
+  if (entries.length === 0) return null
+  const target = path.join(userDataDir, UNOWNED_HISTORY_DIR, now.toISOString().replace(/[:.]/g, '-'))
+  for (const { area, name } of entries) {
+    try {
+      fs.mkdirSync(path.join(target, area), { recursive: true, mode: 0o700 })
+      fs.renameSync(path.join(userDataDir, area, name), path.join(target, area, name))
+    } catch (error) {
+      console.warn('[chat-history] Could not set aside a history file without an owner:', error instanceof Error ? error.message : 'unknown')
+    }
+  }
+  console.log('[chat-history] History without an owner set aside; no account reads it')
   return target
+}
+
+/**
+ * One company's history from before it had an owner, moved into the account's own folders — only when that account
+ * has nothing of the company yet (its own is never mixed with or replaced by older files). False: nothing moved.
+ */
+export function handOverUnowned(userDataDir: string, companyId: string, owner: string): boolean {
+  const entries = unownedEntries(userDataDir, companyId)
+  if (entries.length === 0) return false
+  const into = (area: string) => path.join(userDataDir, area, ACCOUNTS, owner)
+  const taken = entries.some(({ area, name }) => fs.existsSync(path.join(into(area), name)))
+    || fs.existsSync(path.join(into('chat-history'), `${companyId}.json`))
+  if (taken) return false
+  for (const { area, name } of entries) {
+    fs.mkdirSync(into(area), { recursive: true, mode: 0o700 })
+    fs.renameSync(path.join(userDataDir, area, name), path.join(into(area), name))
+  }
+  console.log('[chat-history] History from before the update handed to the account that used it')
+  return true
 }
 
 /** One account's history, its hand-offs and (while it is the current account) its putting away. */
@@ -102,8 +138,8 @@ async function tidyAfterStartup(history: ChatHistoryStore, handoffStore: Handoff
   try { await handoffStore.cleanupDeleted() } catch { console.warn('[handoff] Cleanup deferred: history unavailable') }
 }
 
-export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded, consultationUse, quiet, now, mayOpen }: ChatHistoryWiring) {
-  setAsideUnowned(userDataDir, (now ?? (() => new Date()))())
+export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded, consultationUse, quiet, now, mayOpen, mayOpenNow }: ChatHistoryWiring) {
+  const clock = now ?? (() => new Date())
   const facts = (): ConsultationUse => consultationUse?.() ?? ALL_IN_USE
   const accounts = new Map<string, AccountHistory>()
   let current: AccountHistory | null = null
@@ -160,6 +196,22 @@ export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, clau
     return current
   }
 
+  /**
+   * Which account each consultation was last seen under (opened or written through the IPC). A write for one seen
+   * under another account that the current account does not have is a turn that outlived a sign-out or a switch:
+   * dropped, so it never lands in the next person's history. Back under that account, it is its own again.
+   */
+  const seenUnder = new Map<string, AccountHistory>()
+  const seenKey = (companyId: string, sessionId: string) => `${companyId}\u0000${sessionId}`
+  function mayWrite(companyId: string, sessionId: string): boolean {
+    const own = mine()
+    const seen = seenUnder.get(seenKey(companyId, sessionId))
+    return !seen || seen === own || own.history.get(companyId, sessionId) != null
+  }
+  function saw(companyId: string, sessionId: string): void {
+    if (current) seenUnder.set(seenKey(companyId, sessionId), current)
+  }
+
   lifecycle.beforeQuit(() => {
     for (const own of accounts.values()) {
       own.autoArchive?.dispose()
@@ -177,7 +229,7 @@ export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, clau
     const own = mine()
     return own.autoArchive ?? (own.autoArchive = startPuttingAway(own))
   })
-  const events = registerChatHistoryIpc(ipc, { history, handoffs, window: windows, autoArchive, mayOpen })
+  const events = registerChatHistoryIpc(ipc, { history, handoffs, window: windows, autoArchive, mayOpen, mayOpenNow, writes: { mayWrite, saw } })
   return {
     history, handoffStore, handoffs, events, autoArchive,
     /**
@@ -195,6 +247,21 @@ export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, clau
       }
       current = next
       current.autoArchive = startPuttingAway(current)
+    },
+    /**
+     * The signed-in account opened a company's folder (`fs:openCompanyFolder`): history an older app wrote for that
+     * company without an owner goes to this account when `sameAccount` (the folder's identity is this account's,
+     * account-scope.ts `legacyOwnerIsMe`) and it has none of its own for the company; otherwise it is set aside.
+     */
+    legacyFound(companyId: string, sameAccount: boolean): void {
+      if (!current) return
+      const owner = [...accounts].find(([, own]) => own === current)?.[0]
+      try {
+        if (sameAccount && owner && handOverUnowned(userDataDir, companyId, owner)) return
+      } catch (error) {
+        console.warn('[chat-history] Could not hand over history from before the update:', error instanceof Error ? error.message : 'unknown')
+      }
+      setAsideUnowned(userDataDir, companyId, clock())
     },
   }
 }

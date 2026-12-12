@@ -10,8 +10,8 @@
  *     renewed later in a long turn is renewed with the pinned cookies, never with whoever is signed in now.
  *   - A copy kept in memory is keyed by `accountKey` (server × account × sign-in), never by the company alone.
  *   - A copy kept on disk lives in the account's folder (`ownerFolderName`: server × account, the same across its
- *     sign-ins). Something written before it had an owner is given to nobody: it is set aside, never handed to the
- *     next person who signs in.
+ *     sign-ins). Something written before it had an owner goes to the account signed in only when the app can tell it
+ *     is the one that used it (`legacyOwnerIsMe`); otherwise it is set aside, never handed to the next person.
  */
 import { createHash } from 'node:crypto'
 
@@ -65,6 +65,20 @@ export function ownerFolderName(server: string, userId: string): string {
 }
 
 /**
+ * Whether something written before it had an owner (an older app's history or private-folder list of a company
+ * folder) was this account's: the company folder's git identity names it. Every sync and the folder's setup set that
+ * identity to the signed-in account's email (sync/git-sync.ts, features/company-setup), and it is read before this
+ * sign-in's sync writes its own, so it is the last account that used the folder before the update. Not known (no
+ * identity, no email) → false: set aside, never handed over. The folder itself is checked to be this server's and
+ * this company's by the caller (features/fs/company-roots.ts, sync's own checkout).
+ */
+export function legacyOwnerIsMe(recordedEmail: string | null | undefined, myEmail: string | null | undefined): boolean {
+  const recorded = recordedEmail?.trim().toLowerCase()
+  const mine = myEmail?.trim().toLowerCase()
+  return !!recorded && !!mine && recorded === mine
+}
+
+/**
  * An object that is always the current account's own (one instance per account, `current()` picks it): what is
  * handed around once at wiring time (a store, a service) and must reach the signed-in account's copy at each call.
  * A call goes to the instance current when it is made; work an instance already began stays its own.
@@ -86,6 +100,8 @@ export function forwardToCurrent<T extends object>(current: () => T): T {
  */
 export function createMyCompanies(source: AccountSource, doFetch: typeof fetch = (...args) => fetch(...args)) {
   let held: { key: string; ids: Promise<ReadonlySet<string> | null> } | null = null
+  /** The last answer that came, for a synchronous look (`knownNow`). */
+  let settled: { key: string; ids: ReadonlySet<string> } | null = null
   async function read(pin: AccountPin): Promise<ReadonlySet<string> | null> {
     if (!pin.server || pin.cookies.length === 0 || !pin.userId) return null
     try {
@@ -107,7 +123,10 @@ export function createMyCompanies(source: AccountSource, doFetch: typeof fetch =
         const ids = read(pin)
         held = { key, ids }
         // Not known: asked again next time (an answer is kept for the sign-in only once it came).
-        void ids.then(answer => { if (answer === null && held?.ids === ids) held = null })
+        void ids.then(answer => {
+          if (answer === null && held?.ids === ids) held = null
+          if (answer !== null && held?.ids === ids) settled = { key, ids: answer }
+        })
         return ids
       }
       const earlier = held?.key === key ? held.ids : null
@@ -116,6 +135,14 @@ export function createMyCompanies(source: AccountSource, doFetch: typeof fetch =
       if (earlier && ids && !ids.has(companyId)) ids = await ask()
       if (!stillCurrent(source, pin)) return null
       return ids === null ? null : ids.has(companyId)
+    },
+    /**
+     * Without waiting (a synchronous handler: the unload save): what the answer this sign-in already got says; null
+     * when none came yet (offline, not asked) or nobody is signed in.
+     */
+    knownNow(companyId: string): boolean | null {
+      const key = accountKey(pinAccount(source))
+      return settled?.key === key ? settled.ids.has(companyId) : null
     },
   }
 }

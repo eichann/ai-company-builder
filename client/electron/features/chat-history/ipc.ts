@@ -23,10 +23,23 @@ export interface ChatHistoryDeps {
    * 2026-12-13 item 4): main decides by the account, never by the company id a screen sent. Absent: any (tests).
    */
   mayOpen?: (companyId: string) => Promise<boolean>
+  /**
+   * The same without waiting (the synchronous unload save): false only when this sign-in's answer already says the
+   * company is not the account's, or nobody is signed in. Absent: any (tests).
+   */
+  mayOpenNow?: (companyId: string) => boolean
+  /**
+   * Whose a consultation is (features/chat-history/wire.ts): `mayWrite` false for one last seen under another account
+   * that the current one does not have — a turn that outlived a sign-out or a switch; `saw` notes the account a
+   * consultation was opened or written under. Absent: every write (tests).
+   */
+  writes?: { mayWrite(companyId: string, sessionId: string): boolean; saw(companyId: string, sessionId: string): void }
 }
 
 /** A company the signed-in account does not belong to (or nobody signed in). */
 export const NOT_YOUR_COMPANY_HISTORY = 'この会社の相談は開けません。'
+/** A write for a consultation another account was using (wire.ts `mayWrite`). */
+export const NOT_THIS_ACCOUNTS_CONSULTATION = 'この相談は前にログインしていた人のものなので、保存しませんでした。'
 
 export interface ChatHistoryEvents {
   /** Tell the window a session changed (a tab re-reads only that session's metadata). */
@@ -35,8 +48,8 @@ export interface ChatHistoryEvents {
 
 const SAFE_KEY = /^[a-zA-Z0-9_:-]{1,200}$/
 
-export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, window, autoArchive, mayOpen }: ChatHistoryDeps): ChatHistoryEvents {
-  /** Every handler naming a company asks first (the synchronous unload save excepted: it writes the account's own). */
+export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, window, autoArchive, mayOpen, mayOpenNow, writes }: ChatHistoryDeps): ChatHistoryEvents {
+  /** Every handler naming a company asks first (the synchronous unload save asks `mayOpenNow`). */
   async function own(companyId: unknown): Promise<string> {
     if (typeof companyId !== 'string' || (mayOpen && !(await mayOpen(companyId)))) throw new Error(NOT_YOUR_COMPANY_HISTORY)
     return companyId
@@ -55,13 +68,16 @@ export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, w
   ipc.handle('chatHistory:getSession', async (_, companyId: string, sessionId: string) => {
     await own(companyId)
     const opened = history.open(companyId, sessionId)
+    if (opened) writes?.saw(companyId, sessionId)
     if (opened?.restored) { autoArchive?.broughtBack(companyId, sessionId); broadcastChatHistoryChanged({ companyId, kind: 'restore' }) }
     return opened?.session ?? null
   })
   // The receipt, not the stored session: sending the whole conversation back on
   // every autosave cost as much IPC as the save itself.
   function persistChatSession(companyId: string, session: ChatSession): ChatSaveReceipt {
+    if (writes && typeof session?.id === 'string' && !writes.mayWrite(companyId, session.id)) throw new Error(NOT_THIS_ACCOUNTS_CONSULTATION)
     const result = history.save(companyId, session)
+    if (typeof session?.id === 'string') writes?.saw(companyId, session.id)
     if (result.status === 'deleted') return result
     if (result.status === 'saved') broadcastChatHistoryChanged({ companyId, sessionId: session.id, kind: 'save' })
     return { status: result.status, revision: result.session.revision ?? 0 }
@@ -70,11 +86,15 @@ export function registerChatHistoryIpc(ipc: IpcRegistrar, { history, handoffs, w
     persistChatSession(await own(companyId), session))
   // Used only during unload, when an asynchronous renderer request cannot be awaited.
   ipc.on('chatHistory:flushSession', (event, companyId: string, session: ChatSession) => {
-    try { event.returnValue = { result: persistChatSession(companyId, session) } }
+    try {
+      if (typeof companyId !== 'string' || (mayOpenNow && !mayOpenNow(companyId))) throw new Error(NOT_YOUR_COMPANY_HISTORY)
+      event.returnValue = { result: persistChatSession(companyId, session) }
+    }
     catch (error) { event.returnValue = { error: error instanceof Error ? error.message : '保存に失敗しました。' } }
   })
   ipc.handle('chatHistory:patchSession', async (_, companyId: string, sessionId: string, patch: ChatMetadataPatch) => {
     await own(companyId)
+    if (writes && !writes.mayWrite(companyId, sessionId)) throw new Error(NOT_THIS_ACCOUNTS_CONSULTATION)
     const result = history.patch(companyId, sessionId, patch)
     broadcastChatHistoryChanged({ companyId, sessionId, kind: 'patch' })
     return result

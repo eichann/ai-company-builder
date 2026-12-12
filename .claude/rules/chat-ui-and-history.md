@@ -473,11 +473,18 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   `<userData>/chat-handoffs/accounts/<owner>/` (`owner` = `ownerFolderName`, a digest of server × account,
   `electron/account-scope.ts`). `features/chat-history/wire.ts` keeps one store per account and hands out forwarders
   (`forwardToCurrent`) that reach the account signed in last (`signedIn`, from `onSignedIn`); before anyone signed in a
-  call fails. Putting away by itself runs for the current account only. History an older app wrote by company alone is
-  moved once, untouched, to `<userData>/chat-history-unowned/<time>/` (`setAsideUnowned`) and read by nobody — never handed to the
-  next person who signs in. Every `chatHistory:*` / `handoff:*` handler naming a company checks it is one of the signed-in
-  account's (`mayOpen`: `GET /api/companies` once per sign-in, `createMyCompanies`; not known offline = allowed) — the
-  synchronous unload save excepted. Tests: `ipc-app.test.ts` 「chat history is the account's own…」, `chat-history-owners.test.ts`.
+  call fails. Putting away by itself runs for the current account only. History an older app wrote by company alone stays
+  where it lies, read by nobody, until the signed-in account opens that company's folder (`fs:openCompanyFolder` →
+  `legacyFound`): it moves into that account's folder when the folder's git identity is the account's email
+  (`legacyOwnerIsMe`, `electron/account-scope.ts`; owner decision 2026-12-13: an update must not empty the one person's
+  list) and the account has none of that company yet (`handOverUnowned`); otherwise it is moved, untouched, to
+  `<userData>/chat-history-unowned/<time>/` (`setAsideUnowned`) — never handed to someone else. Every `chatHistory:*` /
+  `handoff:*` handler naming a company checks it is one of the signed-in account's (`mayOpen`: `GET /api/companies` once
+  per sign-in, `createMyCompanies`; not known offline = allowed); the synchronous unload save asks the answer already
+  there (`mayOpenNow`, `knownNow`). A save, unload save or patch of a consultation last seen under another account that
+  the current one does not have is refused (`mayWrite`, 「この相談は前にログインしていた人のものなので、保存しませんでした。」): a
+  turn that outlived a switch writes nowhere. Tests: `ipc-app.test.ts` 「chat history is the account's own…」, 「history
+  from before the update…」, 「a write for A's consultation after B signed in…」, `chat-history-owners.test.ts`.
 - One JSON file per company (in the account's folder above): `<…>/<companyId>.json`, format
   `{ sessions, deletedSessionIds }` (written compact). Unknown top-level keys are kept, so older
   app versions still read it.

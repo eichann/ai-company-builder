@@ -41,6 +41,11 @@ export interface FsDeps {
   now?: () => Date
   /** Whether a folder is the signed-in account's company folder (`fs:openCompanyFolder`, company-roots.ts). */
   companyRoots: CompanyRootCheckDeps
+  /**
+   * A company folder was opened for the signed-in account (`fs:openCompanyFolder`, after the check): what an older app
+   * kept for that company without an owner is handed over or set aside (main.ts, features/chat-history/wire.ts).
+   */
+  onCompanyFolderOpened?: (companyId: string, folder: string) => Promise<void>
 }
 
 export interface FsFeature {
@@ -85,6 +90,9 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
     const refusal = await companyRootRefusal(deps.companyRoots, companyId, folder)
     if (refusal) return { success: false, error: refusal }
     paths.add(folder)
+    try { await deps.onCompanyFolderOpened?.(companyId, folder) } catch (error) {
+      console.warn('[fs] After opening a company folder:', error instanceof Error ? error.message : 'unknown')
+    }
     return { success: true }
   })
 
