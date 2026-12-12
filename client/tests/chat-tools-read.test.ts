@@ -163,3 +163,22 @@ test('writing through a link to another place of the same company folder still w
     fs.rmSync(company, { recursive: true, force: true })
   }
 })
+
+// Codex round 2: a write replaces the file by a new one renamed over it — the file's permissions (Git keeps the
+// executable bit) must stay what they were, whatever the umask.
+test('writeFile keeps an existing file\'s permissions (the executable bit), and a new file gets the usual ones', { skip: process.platform === 'win32' }, async () => {
+  const company = makeTempDir('acb-chat-tools-mode-')
+  try {
+    fs.writeFileSync(path.join(company, 'run.sh'), 'echo a')
+    fs.chmodSync(path.join(company, 'run.sh'), 0o775)
+    const tools = createFileSystemTools(company, undefined, undefined, undefined, undefined, undefined, { companyRoot: company })
+    const write = (p: string) => (tools.writeFile.execute as (i: { path: string; content: string }, o: { toolCallId: string; messages: [] }) => Promise<string>)({ path: p, content: 'echo b' }, { toolCallId: 't', messages: [] })
+    await write('run.sh')
+    assert.equal(fs.statSync(path.join(company, 'run.sh')).mode & 0o777, 0o775)
+    assert.equal(fs.readFileSync(path.join(company, 'run.sh'), 'utf-8'), 'echo b')
+    await write('new.md')
+    assert.equal(fs.statSync(path.join(company, 'new.md')).mode & 0o777, 0o666 & ~process.umask())
+  } finally {
+    fs.rmSync(company, { recursive: true, force: true })
+  }
+})

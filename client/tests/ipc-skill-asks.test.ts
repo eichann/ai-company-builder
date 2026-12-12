@@ -321,7 +321,8 @@ test('skillAsk:ask refuses a file swapped for a link while it is read, and a har
   h.server.on('POST', '/api/companies/ask-race/skill-asks', () => { posts++; return { status: 201, json: { success: true, data: {} } } })
   const skill = path.join(root, '営業部/.claude/skills/visit')
   const file = path.join(skill, 'SKILL.md')
-  verifiedFileHooks.beforeOpen = () => {
+  verifiedFileHooks.beforeOpen = real => {
+    if (real !== file) return // the folder's listing first: the swap is at the file's own open
     verifiedFileHooks.beforeOpen = undefined
     fs.rmSync(file)
     fs.symlinkSync(path.join(root, '経理部/秘密.md'), file)
@@ -340,6 +341,39 @@ test('skillAsk:ask refuses a file swapped for a link while it is read, and a har
   assert.equal(posts, 0)
   fs.rmSync(path.join(skill, 'notes.md'))
   assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: true })
+})
+
+// Codex round 2: the files listed and the bytes sent come from the same bound reads — a file gone or turned into a
+// folder between the listing and its read fails the ask; what is sent is what was read through the opened file.
+test('skillAsk:ask fails when a listed file vanishes or becomes a folder before it is read, and sends the bytes it read', { skip: process.platform === 'win32' }, async () => {
+  const { verifiedFileHooks } = await import('../electron/verified-files.ts')
+  const root = await company('ask-vanish')
+  writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'visit', '営業部/.claude/skills/visit/notes.md': 'n' })
+  const posted: Array<{ files: Array<{ path: string; base64: string }> }> = []
+  h.server.on('POST', '/api/companies/ask-vanish/skill-asks', req => { posted.push(JSON.parse(req.body!)); return { status: 201, json: { success: true, data: {} } } })
+  const skill = path.join(root, '営業部/.claude/skills/visit')
+  const notes = path.join(skill, 'notes.md')
+  const at = (swap: () => void) => { verifiedFileHooks.beforeOpen = real => { if (real !== notes) return; verifiedFileHooks.beforeOpen = undefined; swap() } }
+  try {
+    at(() => fs.rmSync(notes))
+    assert.equal((await h.invoke<{ success: boolean }>('skillAsk:ask', root, skill)).success, false, 'vanished')
+    fs.mkdirSync(notes)
+    fs.writeFileSync(path.join(notes, 'x.md'), 'x')
+    fs.rmSync(notes, { recursive: true })
+    fs.writeFileSync(notes, 'n')
+    at(() => { fs.rmSync(notes); fs.mkdirSync(notes) })
+    assert.equal((await h.invoke<{ success: boolean }>('skillAsk:ask', root, skill)).success, false, 'became a folder')
+    assert.equal(posted.length, 0)
+    fs.rmSync(notes, { recursive: true })
+    fs.writeFileSync(notes, 'n')
+    // Changed in place before its read: the bytes sent are those read (the same file, its new bytes).
+    at(() => fs.writeFileSync(notes, 'changed'))
+    assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: true })
+    const sent = posted[0].files.find(f => f.path === 'notes.md')
+    assert.equal(Buffer.from(sent!.base64, 'base64').toString(), 'changed')
+  } finally {
+    verifiedFileHooks.beforeOpen = undefined
+  }
 })
 
 test('the approval card and its list are asked with the kinds this app shows (a Skill asked to be shared)', async () => {

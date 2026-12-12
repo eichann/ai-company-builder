@@ -18,6 +18,11 @@ export const HARD_LINK_MESSAGE = 'このファイルには別の場所にも同�
 /** The file or a folder above it changed (became a link) while it was being opened. */
 export const MOVED_MESSAGE = 'ファイルの場所が開いている途中で変わったため、開きませんでした。もう一度やり直してください。'
 
+/**
+ * Windows has no O_NOFOLLOW (0 there): the open may follow a link swapped in at the very end, but the device +
+ * inode comparison (file index on Windows) and the real location read again still refuse it; rename replaces an
+ * existing file there too.
+ */
 const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0
 
 /** For tests only: called between the check and the open (a race is simulated by swapping a link there). */
@@ -84,13 +89,15 @@ export async function readVerifiedDir(p: string): Promise<fs.Dirent[]> {
  * Writes `content` to `p` without writing into an existing file in place: a new file is made beside the target's
  * real location (exclusive create: never through a link) and renamed over it, the folder checked to be the same
  * before and after. An existing file with another name (hard link) is refused. The folder must exist.
+ * Kept: the file's permission bits. Not kept (Node has no API for them): extended attributes (macOS Finder tags,
+ * quarantine), ACLs, owner when another user's, creation time — none of which Git carries.
  */
 export async function writeVerifiedFile(p: string, content: string): Promise<void> {
   const real = realLocation(p)
   const dir = path.dirname(real)
   const dirSeen = fs.lstatSync(dir)
   if (!dirSeen.isDirectory()) throw new Error(MOVED_MESSAGE)
-  let mode = 0o666
+  let mode: number | null = null
   try {
     const existing = fs.lstatSync(real)
     if (!existing.isFile()) throw new Error(`Not a file: ${path.basename(p)}`)
@@ -101,9 +108,11 @@ export async function writeVerifiedFile(p: string, content: string): Promise<voi
   }
   verifiedFileHooks.beforeOpen?.(real)
   const temp = path.join(dir, `.${path.basename(real)}.${randomBytes(6).toString('hex')}.tmp`)
-  const handle = await fs.promises.open(temp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NOFOLLOW, mode)
+  const handle = await fs.promises.open(temp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NOFOLLOW, 0o666)
   let renamed = false
   try {
+    // The replaced file's permissions, past the umask (Git keeps the executable bit).
+    if (mode !== null) await handle.chmod(mode)
     const made = await handle.stat()
     await handle.writeFile(content, 'utf-8')
     await handle.close()

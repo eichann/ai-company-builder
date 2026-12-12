@@ -170,7 +170,9 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   each open, a write again after the approval. The open itself is bound to that check (`electron/verified-files.ts`,
   Codex round 1): opened at the real location with `O_NOFOLLOW`, the open file's device + inode must be the one
   looked at, the real location read again afterwards; a folder listed the same way; a write goes to a new file in
-  the checked folder renamed over the name (never into an existing file in place). A file with another name (a hard
+  the checked folder renamed over the name (never into an existing file in place; the permission bits kept, extended
+  attributes / ACLs not — Git carries neither; Windows: no `O_NOFOLLOW`, the inode and real-location checks still
+  refuse a link). A file with another name (a hard
   link, `nlink > 1`) is refused (`HARD_LINK_MESSAGE`): its other name can be anywhere, and Git never makes hard
   links, so a company folder holds none in normal use. Residual: a folder above swapped and put back within one
   read. Its
