@@ -72,6 +72,7 @@ function company(id: string) {
 }
 
 const ledger = (id: string, co = 'a') => source.forCompany(co).records.ledger(id)
+// The AI's tasks name a folder everyone here reads: the AI never makes one company-wide (records.md).
 const task = (by: Member, extra: Record<string, unknown> = {}, actor = HUMAN) =>
   ok(engine.create(by, actor, { type: 'task', title: '提案書を作る', ...extra, fields: { assignee: 'u-bob', ...(extra.fields as object | undefined) } })).record
 /** A task requested by alice, assigned to bob, in progress (version 2). */
@@ -139,7 +140,7 @@ describe('受けられない (decline)', () => {
 
 describe('preparing: the AI’s turn before the person’s', () => {
   it('tells nobody and stays out of 「あなたの番」 until the AI hands it over with what it prepared', async () => {
-    const t = task(m('u-alice'), { state: 'preparing' }, AI)
+    const t = task(m('u-alice'), { state: 'preparing', folder: '営業' }, AI)
     expect(t.state).toBe('preparing')
     expect(notified).toEqual([])
     expect(ids(ok(service.myTurn(m('u-bob'))))).toEqual([])
@@ -154,7 +155,7 @@ describe('preparing: the AI’s turn before the person’s', () => {
     }
     // Not a type implementing `prepared`, a record the actor cannot read, another company's, a missing id: one answer.
     // (On a task that is u-mallory's own, so her AI may prepare it.)
-    const hers = task(m('u-alice'), { state: 'preparing', fields: { assignee: 'u-mallory' } }, AI)
+    const hers = task(m('u-alice'), { state: 'preparing', folder: '営業', fields: { assignee: 'u-mallory' } }, AI)
     const closed = mail('a', '経理')
     const answers = await Promise.all([hers.id, closed, mail('b'), 'outbound_message-0000000000000000'].map(id =>
       engine.act(m('u-mallory'), AI, hers.id, 'finish_prep', { expectedVersion: 1, args: { prep_summary: '空きを確かめた' }, links: { prepared: [id] } })))
@@ -173,7 +174,7 @@ describe('preparing: the AI’s turn before the person’s', () => {
 
 describe('an AI-only action is the AI of the record\'s own people only (audit B-M4)', () => {
   it('another member\'s AI — even the owner\'s — cannot finish or hand over someone else\'s preparation; the assignee\'s and the requester\'s can', async () => {
-    const t = task(m('u-alice'), { state: 'preparing' }, AI)
+    const t = task(m('u-alice'), { state: 'preparing', folder: '営業' }, AI)
     for (const who of ['u-mallory', 'u-owner']) {
       for (const [action, body] of [['finish_prep', { args: { prep_summary: '確かめた' } }], ['hand_over', { note: '渡します' }]] as const) {
         expect(await engine.act(m(who), AI, t.id, action, { expectedVersion: 1, ...body })).toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'NOT_ALLOWED' } })
@@ -182,14 +183,14 @@ describe('an AI-only action is the AI of the record\'s own people only (audit B-
     expect(ledger(t.id)).toHaveLength(1)
     // The assignee's AI (its 「AI の番」) and the requester's (the consultation that made it).
     expect(ok(await engine.act(m('u-bob'), AI, t.id, 'hand_over', { expectedVersion: 1, note: '渡します' })).record.state).toBe('todo')
-    const u = task(m('u-alice'), { state: 'preparing' }, AI)
+    const u = task(m('u-alice'), { state: 'preparing', folder: '営業' }, AI)
     expect(ok(await engine.act(m('u-alice'), AI, u.id, 'finish_prep', { expectedVersion: 1, args: { prep_summary: '確かめた' } })).record.state).toBe('todo')
   })
 })
 
 describe('preparing never hides the work', () => {
   it('the AI hands it over early only with a reason; the assignee or requester takes it over, never the AI', async () => {
-    const t = task(m('u-alice'), { state: 'preparing' }, AI)
+    const t = task(m('u-alice'), { state: 'preparing', folder: '営業' }, AI)
     expect(await engine.act(m('u-alice'), AI, t.id, 'hand_over', { expectedVersion: 1 })).toMatchObject({ ok: false, body: { code: 'NOTE_REQUIRED' } })
     const early = ok(await engine.act(m('u-alice'), AI, t.id, 'hand_over', { expectedVersion: 1, note: '期限が明日のため、先方の空きが分からないまま渡します' }))
     expect(early.record).toMatchObject({ state: 'todo', fields: { next_actor: 'u-bob' } })
@@ -198,7 +199,7 @@ describe('preparing never hides the work', () => {
     expect(ids(ok(service.myTurn(m('u-bob'))))).toEqual([t.id])
 
     for (const who of ['u-bob', 'u-alice']) {
-      const p = task(m('u-alice'), { state: 'preparing' }, AI)
+      const p = task(m('u-alice'), { state: 'preparing', folder: '営業' }, AI)
       expect(await engine.act(m(who), AI, p.id, 'take_over', { expectedVersion: 1 })).toMatchObject({ ok: false, kind: 'forbidden' })
       expect(await engine.act(m('u-mallory'), HUMAN, p.id, 'take_over', { expectedVersion: 1 })).toMatchObject({ ok: false, kind: 'forbidden' })
       expect(ok(await engine.act(m(who), HUMAN, p.id, 'take_over', { expectedVersion: 1 })).record).toMatchObject({ state: 'todo', fields: { next_actor: 'u-bob' } })

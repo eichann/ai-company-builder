@@ -1584,7 +1584,7 @@ describe('owner FB #19: a reply sent elsewhere (the phone, Gmail / Slack itself)
     inbox.receive('a', 'u-alice', first)
     const [row] = interactions()
     const task = (title: string, link: string, assignee = 'u-alice', personal = true) =>
-      ok(engine.create(m('u-alice'), AI_ACTOR, { type: 'task', title, personal, fields: { assignee }, links: { interaction: [link] } })).record.id
+      ok(engine.create(m('u-alice'), personal ? AI_ACTOR : { kind: 'human' }, { type: 'task', title, personal, fields: { assignee }, links: { interaction: [link] } })).record.id
     const sendQuote = task('見積書を送る', row.id)
     const approve = task('経費を承認する', row.id)
     ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'task', reason: '見積の依頼', taskId: sendQuote }))
