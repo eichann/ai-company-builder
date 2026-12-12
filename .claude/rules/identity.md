@@ -35,8 +35,25 @@ connectors only propose here. No screen until stage 5.
   through the member route. Both records must be readable 相手 of the same kind, not already one
   identity. The same pending pair returns the existing proposal (`created: false`); a pair once
   rejected is refused (`IDENTITY_REJECTED_BEFORE`). Reason: one line, control characters out,
-  ≤ `IDENTITY_REASON_MAX` (300). Approving merges b's identity into a's (every member, readable
-  or not); the two named records become `approved`.
+  ≤ `IDENTITY_REASON_MAX` (300). Approving merges b's identity into a's (every member); the two
+  named records become `approved`.
+- **Approving** (owner decision 2026-12-12; before it, anyone who read the two named records could
+  approve, and every member of b's group moved, also records the approver could not read):
+  - **Only someone who reads both groups whole** — every record of a's identity and of b's,
+    removed ones included (they move too) — may approve (`readsWhole`, `recordReader`; owners and
+    admins only as far as they read: someone's owner-only record keeps them out). Anyone else who
+    reads the two named records gets 403 `IDENTITY_NEEDS_WIDER_APPROVER` 「…どちらも全部見られる人に
+    承認を頼んでください」, nothing changed, the proposal still pending. One sentence whatever is hidden,
+    on which side and how much: never a record, a count or a place. The answer itself tells that
+    something there is beyond the caller (inherent in refusing; accepted by the owner's decision).
+    **Rejecting** moves nothing and stays with anyone who reads the two named records.
+  - **The groups as proposed** (`identity_proposals.members_seen`, additive, nullable: both
+    identity ids with every record id, sorted, as JSON; server only, never answered): an approval
+    whose groups differ now — a record joined, split off, merged elsewhere — is sent back to review:
+    409 `IDENTITY_PROPOSAL_STALE`, the proposal keeps pending and now holds the groups as they are
+    (`restageProposal`), so the next approval, after the person looked again, goes through. A
+    proposal made before the column (null) is reviewed once the same way. Checked after
+    `IDENTITY_NEEDS_WIDER_APPROVER`, so only someone who reads everything learns that it changed.
 - **Split** (undo a match): the record moves to a new identity of its own, `held` — automatic
   matching never takes a held record as a target, so it is not put back; new records with the
   same address join the original identity. Only an approved proposal brings it back. A split
@@ -72,8 +89,9 @@ connectors only propose here. No screen until stage 5.
 Member session, `/api/companies/:companyId` (`routes/identities.ts`):
 `GET /identities/records/:recordId` (identity view), `POST /identities/records/:recordId/split`,
 `GET /identities/proposals` (pending, both sides readable), `POST /identities/proposals`
-`{ a, b, reason, confidence? }`, `POST /identities/proposals/:proposalId/approve | reject`. Any
-member who can read the records may decide (no role gate).
+`{ a, b, reason, confidence? }`, `POST /identities/proposals/:proposalId/approve | reject`. No role
+gate: any member who reads the two records may reject; approving also needs both groups readable
+whole ("Approving").
 AI, `/api/records-ai/identities` (`routes/records-ai-identities.ts`, record token):
 `POST /proposals` (act), `GET /records/:recordId` (read).
 Service only (for B2): `resolveAddress(member, address)` → `{ person, company }` record ids — the
@@ -86,7 +104,8 @@ kind `company`; a 相手 of unstated kind (no `counterpart_kind`) is in neither 
 ## Tests
 
 `server/tests/unit/identities.test.ts` (matching, free mail, kinds, proposals, rejection, split
-and held — also in address lookups, unstated kinds there —, history, no leaks through private folders and owner-only records, cross-company);
+and held — also in address lookups, unstated kinds there —, who may approve before and after
+2026-12-12 and the answer naming nothing, groups changed since the proposal, history, no leaks through private folders and owner-only records, cross-company);
 `server/tests/unit/identity-core.test.ts` (free-mail domains however written, proposal bodies);
 the permission matrix rows (lane B).
 
