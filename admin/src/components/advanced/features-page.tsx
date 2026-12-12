@@ -10,27 +10,20 @@ import { ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import {
-  featuresApi,
-  recordSwitchDefaultsApi,
-  type FeatureId,
-  type FeaturesView,
-  type RecordSwitch,
-  type RecordSwitchDefaults,
-  type RecordSwitchValue,
-} from '@/lib/api'
+import { featuresApi, recordSwitchDefaultsApi, recordUseApi, type FeatureId, type RecordSwitch, type RecordSwitchDefaults, type RecordUse } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { describeError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
 import { FEATURE_OFF_CONFIRM, FEATURE_WORDS } from '../../../../shared/core/features'
-import { RECORD_SWITCHES, RECORD_SWITCH_FEATURE, RECORD_SWITCH_NAMES, recordSwitchValues } from '../../../../shared/core/record-switches'
+import { RECORD_SWITCHES, RECORD_SWITCH_FEATURE, RECORD_SWITCH_NAMES } from '../../../../shared/core/record-switches'
+import { recordUseOf, recordUsesOf } from '../../../../shared/core/record-use'
 
 /**
  * 「詳しい設定 › 使う機能」 (records.md "Features on and off"; design 「左レールと記録のオンオフ」 4-2 / 4-3).
  *
- * One choice per kind of record: 最初から出す / 最初は出さない / 使わない, and for 会議 also 裏で読む. Two stores
- * answer it and nothing new is stored: whether the company *can* use the kind is its feature (`features`, 使わない =
+ * One choice per kind of record: 最初から出す / 最初は出さない / 使わない, and for 会議 also 裏で読む (shared/core/record-use.ts).
+ * Two stores answer it and nothing new is stored, and the server writes both of one choice together (`PUT …/record-use`): whether the company *can* use the kind is its feature (`features`, 使わない =
  * off), and what a member who never chose *sees* is the company's 最初の値 of 「使う記録」 (`record-switch-defaults`).
  * A member's own choice always wins over the 最初の値, so a change asks first and says how many screens it changes
  * (the members who never chose: the server's `following`). Features without a record switch (「会議のあとの更新案」)
@@ -38,7 +31,7 @@ import { RECORD_SWITCHES, RECORD_SWITCH_FEATURE, RECORD_SWITCH_NAMES, recordSwit
  */
 
 /** A row's choice: one of the switch's values while its feature is on, or 使わない. */
-type Choice = RecordSwitchValue | 'unused'
+type Choice = RecordUse
 
 export const CHOICE_WORDS: Record<Choice, string> = {
   on: '最初から出す',
@@ -74,12 +67,6 @@ export function choiceHelp(which: RecordSwitch, choice: Choice): string {
   return '全員の画面に最初から出します。要らない人は、自分の設定で消せます。'
 }
 
-const choicesOf = (which: RecordSwitch): Choice[] => {
-  const values = recordSwitchValues(which)
-  // 最初から出す, (裏で読む), 最初は出さない, 使わない.
-  return [...values.filter((v) => v !== 'off'), 'off', 'unused']
-}
-
 interface Asking {
   which: RecordSwitch
   from: Choice
@@ -97,34 +84,18 @@ export function FeaturesPage() {
   const f = features.data ?? null
   const d = defaults.data ?? null
   const canEdit = !!f?.canEdit && !!d?.canEdit
-  const choiceOf = (which: RecordSwitch, fv: FeaturesView, dv: RecordSwitchDefaults): Choice =>
-    fv.features[RECORD_SWITCH_FEATURE[which]] ? dv.defaults[which] : 'unused'
   // Features with no kind of record of their own keep their switch (today: 会議のあとの更新案).
   const ownSwitch = (Object.keys(FEATURE_WORDS) as FeatureId[]).filter((id) => !Object.values(RECORD_SWITCH_FEATURE).includes(id))
 
-  const apply = async ({ which, from, to }: Asking) => {
-    const feature = RECORD_SWITCH_FEATURE[which]
+  const apply = async ({ which, to }: Asking) => {
     setBusy(which)
     try {
-      if (to === 'unused') {
-        const next = await featuresApi.set(companyId, feature, false)
-        features.setData(() => next)
-      } else {
-        if (from === 'unused') {
-          const next = await featuresApi.set(companyId, feature, true)
-          features.setData(() => next)
-        }
-        if (d?.defaults[which] !== to) {
-          const next = await recordSwitchDefaultsApi.set(companyId, which, to)
-          defaults.setData(() => next)
-        }
-      }
+      const next = await recordUseApi.choose(companyId, which, to)
+      features.setData(() => next.features)
+      defaults.setData(() => next.defaults)
       toast.success(`「${RECORD_SWITCH_NAMES[which]}」を「${CHOICE_WORDS[to]}」にしました`)
     } catch (err) {
       toast.error('変えられませんでした', { description: describeError(err) })
-      // Half of a two-step change may have gone through: show what the server has now.
-      features.reload()
-      defaults.reload()
       throw err
     } finally {
       setBusy(null)
@@ -185,7 +156,7 @@ export function FeaturesPage() {
         ) : (
           <ul aria-label="使う記録" className="divide-y border-t">
             {RECORD_SWITCHES.map((which) => {
-              const current = choiceOf(which, f, d)
+              const current = recordUseOf(f.features, d.defaults, which)
               const name = RECORD_SWITCH_NAMES[which]
               return (
                 <li key={which} className="flex flex-wrap items-start gap-4 px-5 py-4">
@@ -204,7 +175,7 @@ export function FeaturesPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {choicesOf(which).map((c) => (
+                        {recordUsesOf(which).map((c) => (
                           <SelectItem key={c} value={c}>
                             {CHOICE_WORDS[c]}
                           </SelectItem>

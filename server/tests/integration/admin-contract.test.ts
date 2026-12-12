@@ -96,6 +96,7 @@ const TYPES: Record<string, string> = {
   RecordSettings: 'RecordSettings',
   Features: 'FeaturesView',
   RecordSwitchDefaults: 'RecordSwitchDefaults',
+  RecordUse: 'RecordUseView',
   DepartmentMemberships: 'DepartmentMembershipsView',
   DepartmentBelonging: 'DepartmentBelonging',
   SandboxImpact: 'SandboxImpact',
@@ -580,9 +581,11 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     // 「使う機能」's 最初の値 (「使う記録」) and 所属 at once (design 4-3).
     await expectShape('RecordSwitchDefaults', USERS.owner, 'GET', `${base}/record-switch-defaults`)
     await expectShape('RecordSwitchDefaults', USERS.admin, 'PUT', `${base}/record-switch-defaults`, { switch: 'projects', value: 'on' })
+    await expectShape('RecordUse', USERS.owner, 'PUT', `${base}/record-use`, { switch: 'projects', use: 'on' })
     await expectShape('DepartmentMemberships', USERS.owner, 'GET', `${base}/department-memberships`)
     await expectShape('DepartmentBelonging', USERS.owner, 'PUT', `${base}/department-memberships/${USERS.member}`, { add: [], remove: [] })
     await expectShape('AdminHome', USERS.owner, 'PUT', `${base}/home/without-department`, { userId: USERS.member })
+    await expectShape('DepartmentMemberships', USERS.owner, 'PUT', `${base}/without-department-ok`, { userId: USERS.member })
   })
 
   it('emergency stop (「AI の緊急停止」)', async () => {

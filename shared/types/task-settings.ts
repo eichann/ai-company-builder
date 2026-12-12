@@ -3,7 +3,7 @@
  * (所属する部署), stage 2 S6. The rules (validation, defaults, replyTarget)
  * are in shared/core/task-settings.ts and shared/core/business-days.ts.
  */
-import type { TaskSettings } from '../core/task-settings'
+import type { DepartmentAddHeldBack, TaskSettings } from '../core/task-settings'
 
 /** GET|PUT /api/companies/:id/task-settings (every member reads; owner/admin change). */
 export interface TaskSettingsView {
@@ -56,8 +56,8 @@ export interface DepartmentMembershipsView {
   mayChange?: Array<{ departmentId: string; add: boolean; why?: DepartmentAddHeldBack }>
 }
 
-/** Why a manager may not put people in a department (403 with this code when they try; tasks.md). */
-export type DepartmentAddHeldBack = 'READERS_OWNER_ONLY' | 'KEY_USERS_OWNER_ONLY'
+/** Why a manager may not put people in a department (403 with this code when they try; tasks.md). Rule and words: core. */
+export type { DepartmentAddHeldBack }
 
 /**
  * PUT /api/companies/:id/department-memberships/:userId `{ add, remove, force? }` (owner / admin): one person put in

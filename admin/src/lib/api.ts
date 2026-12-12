@@ -8,6 +8,7 @@ import type { ZodMiniType } from 'zod/mini'
 
 import type { ClientBuild } from '../../../shared/core/client-version'
 import type { CompanyFolderKind } from '../../../shared/core/company-folder'
+import type { StartingShape } from '../../../shared/core/record-use'
 import type { SecurityAlertView } from '../../../shared/types/security-alerts'
 import type { BrowserSiteGrantChange } from '../../../shared/types/browser-site-grants'
 import {
@@ -98,6 +99,7 @@ import {
   taskSettingsSchema,
   featuresSchema,
   recordSwitchDefaultsSchema,
+  recordUseSchema,
   departmentBelongingSchema,
   departmentMembershipsSchema,
   userSchema,
@@ -305,8 +307,11 @@ export const companiesApi = {
   list: () => getData('/api/companies', companiesSchema),
 
   /** `folderKind` is chosen once: it cannot be changed later. */
-  create: (name: string, slug?: string, folderKind?: CompanyFolderKind) =>
-    getData('/api/companies', companySchema, { method: 'POST', body: { name, slug, ...(folderKind ? { folderKind } : {}) } }),
+  create: (name: string, slug?: string, folderKind?: CompanyFolderKind, startingShape?: StartingShape) =>
+    getData('/api/companies', companySchema, {
+      method: 'POST',
+      body: { name, slug, ...(folderKind ? { folderKind } : {}), ...(startingShape ? { startingShape } : {}) },
+    }),
 
   get: (id: string) => getData(`/api/companies/${enc(id)}`, companySchema),
 
@@ -1098,6 +1103,17 @@ export const recordSwitchDefaultsApi = {
     getData(`/api/companies/${enc(companyId)}/record-switch-defaults`, recordSwitchDefaultsSchema, { method: 'PUT', body: { switch: which, value } }),
 }
 
+export type { RecordUseView } from '../../../shared/types/record-switches'
+export type { RecordUse } from '../../../shared/core/record-use'
+
+import type { RecordUse } from '../../../shared/core/record-use'
+
+/** 「使う機能」's one choice per kind (owner/admin): the server writes the feature and the 最初の値 together. */
+export const recordUseApi = {
+  choose: (companyId: string, which: RecordSwitch, use: RecordUse) =>
+    getData(`/api/companies/${enc(companyId)}/record-use`, recordUseSchema, { method: 'PUT', body: { switch: which, use } }),
+}
+
 // ---------------------------------------------------------------------------
 // Emergency stop (「AI の緊急停止」, M2): shapes from shared/types/agent-stop.ts
 // ---------------------------------------------------------------------------
@@ -1393,6 +1409,10 @@ export const departmentsApi = {
   /** Every member's departments at once (所属), and 所属なし for owner/admin. */
   memberships: (companyId: string) =>
     getData(`/api/companies/${enc(companyId)}/department-memberships`, departmentMembershipsSchema),
+
+  /** 「このままでよい」 from 「部署」 (owner/admin): this member is not asked about again; answers the memberships. */
+  keepWithoutDepartment: (companyId: string, userId: string) =>
+    getData(`/api/companies/${enc(companyId)}/without-department-ok`, departmentMembershipsSchema, { method: 'PUT', body: { userId } }),
 
   /**
    * Owner/admin: one person put in `add` and taken out of `remove`, each department as it is now on the server (the

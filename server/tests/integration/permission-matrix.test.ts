@@ -390,6 +390,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/home/holidays-checked', w => ({ path: `${C(w)}/home/holidays-checked`, body: {} }), [400, 400, 403, 403, 404, 401]),
   // 「所属なしでよい」 (design 4-3): owner/admin.
   r('PUT /api/companies/:companyId/home/without-department', w => ({ path: `${C(w)}/home/without-department`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/without-department-ok', w => ({ path: `${C(w)}/without-department-ok`, body: {} }), [400, 400, 403, 403, 404, 401]),
   // 「気になる動き」 (security-alerts.md): owners and admins only.
   r('GET /api/companies/:companyId/security-alerts', w => ({ path: `${C(w)}/security-alerts` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/security-alerts/settings', w => ({ path: `${C(w)}/security-alerts/settings`, body: {} }), [400, 400, 403, 403, 404, 401]),
@@ -409,6 +410,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults` }), MEMBERS),
   r('PUT /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/record-use', w => ({ path: `${C(w)}/record-use`, body: {} }), [400, 400, 403, 403, 404, 401]),
   // 見られる人 (records.md "Who can see it"): any member, only what they read is answered.
   r('POST /api/companies/:companyId/viewers', w => ({ path: `${C(w)}/viewers`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/viewers/can-open', w => ({ path: `${C(w)}/viewers/can-open`, body: 'x' }), [400, 400, 400, 400, 404, 401]),

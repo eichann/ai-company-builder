@@ -139,10 +139,17 @@ company and a member that set nothing see no change.
   learns who chose.
 - Admin console 「使う機能」 (`admin/src/components/advanced/features-page.tsx`, design 4-2 / 4-3): one choice per kind —
   最初から出す (`on`) / 最初は出さない (`off`) / 使わない (its feature off, `RECORD_SWITCH_FEATURE`) and for 会議 裏で読む
-  (`hidden`); no new storage. Every change asks first with the count; 使わない says that kinds sharing the feature
-  (来た連絡・返事のお願い) stop together. A new company picks 「業務に集中」 (everything but 会議 `off`, 会議 `hidden`) or
-  「全部使う」 (nothing set) when it is made (`admin/src/lib/company-creation.ts` `STARTING_SHAPES`; sent after the create,
-  a failure leaves it all on and says so). Tests: `admin/tests/features.test.tsx`, `admin/tests/belonging.test.tsx`.
+  (`hidden`); no new storage (rule: `shared/core/record-use.ts`). One choice is **one request**, `PUT /record-use
+  { switch, use }` (owner / admin; `services/record-use.ts`): the feature and the 最初の値 are written in one transaction,
+  only what differs, so a failure never leaves the feature on with the old 最初の値 and the screen knows no order (the two
+  older endpoints stay for an older console). Every change asks first with the count; 使わない says that kinds sharing
+  the feature (来た連絡・返事のお願い) stop together. A new company picks 「業務に集中」 (everything but 会議 `off`, 会議
+  `hidden`) or 「全部使う」 (every switch `on`) when it is made: `POST /api/companies { startingShape }` stores it in the
+  creation's transaction (absent = nothing stored, as before; unknown → 400 `INVALID_STARTING_SHAPE`). The shapes
+  (`STARTING_SHAPES`) name every switch, so a new kind cannot be forgotten. 「詳しい設定」 says 「変えています」 when a
+  feature or a 最初の値 is not as it starts (`featuresChanged`, 「業務に集中」 included). Tests:
+  `admin/tests/features.test.tsx`, `admin/tests/belonging.test.tsx`, `server/tests/integration/record-switches.test.ts`,
+  `company-creation.test.ts`, `server/tests/unit/record-use.test.ts`.
 - Tests: `server/tests/unit/record-switches.test.ts`, `record-switch-rules.test.ts`, `tests/integration/record-switches.test.ts`.
 
 ## Each member's switches (設定 →「AI に任せること」, formerly 自分の設定; owner decision 2026-11-02)
@@ -262,8 +269,9 @@ company and a member that set nothing see no change.
 - **所属なし** (design 4-3: without the app's department bar, 所属 is the one clue to whose department Skills and AI
   instructions reach a member): `GET /department-memberships` (any member) answers every member's departments at
   once, and owners / admins `withoutDepartment` — members in no department, while the company has one, minus those
-  marked 「このままでよい」 (`PUT /home/without-department { userId }`, owner/admin; a mark in `admin_setup_marks`,
-  `WITHOUT_DEPARTMENT_OK`; changes nobody's access). The admin home lists them too (`attention.withoutDepartment`).
+  marked 「このままでよい」 (`PUT /home/without-department { userId }` from the home, answering the home, or `PUT
+  /without-department-ok { userId }` from 「部署」, answering the memberships only; owner/admin; a mark in
+  `admin_setup_marks`, `WITHOUT_DEPARTMENT_OK`; changes nobody's access). The admin home lists them too (`attention.withoutDepartment`).
   The console asks on the home and 「部署」 and shows 「所属」 in the members table (`components/departments/belonging.tsx`).
   Its dialog sends **only the departments changed in it**: `PUT /department-memberships/:userId { add, remove, force? }`
   (owner/admin; a manager for the departments they manage, adding only where `addHeldBack` lets them, never `force`)

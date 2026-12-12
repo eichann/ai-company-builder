@@ -65,7 +65,7 @@ import type { InsightCountsAnswer } from '../../../shared/types/insights'
 import type { ShelfListView, ShelfPublishResult, ShelfRequestContent, ShelfRequestDecided, ShelfRequestsView, ShelfVersionsView } from '../../../shared/types/skill-shelf'
 import type { SlackAdminView } from '../../../shared/types/slack'
 import type { DepartmentBelonging, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
-import type { RecordSwitchDefaults } from '../../../shared/types/record-switches'
+import type { RecordSwitchDefaults, RecordUseView } from '../../../shared/types/record-switches'
 import type {
   Capabilities,
   ClientActivity,
@@ -416,6 +416,8 @@ export const featuresSchema = topLevel<FeaturesView>({ features: obj, canEdit: b
 export const recordSwitchDefaultsSchema = topLevel<RecordSwitchDefaults>({
   defaults: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr, following: z.optional(obj), members: z.optional(z.number()),
 })
+// 「使う機能」's one choice: both views after it (shared/types/record-switches.ts RecordUseView).
+export const recordUseSchema = topLevel<RecordUseView>({ features: featuresSchema, defaults: recordSwitchDefaultsSchema })
 
 // Tasks, inbox and absences
 export const taskSettingsSchema = topLevel<TaskSettingsView>({

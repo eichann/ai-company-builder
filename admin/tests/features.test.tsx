@@ -11,7 +11,8 @@ import FeaturesSettingsPage from '@/app/companies/[id]/advanced/features/page'
 import type { Capabilities, FeaturesView, RecordSwitchDefaults } from '@/lib/api'
 import { featuresChanged } from '@/lib/advanced'
 import { DEFAULT_FEATURES, FEATURE_OFF_CONFIRM, FEATURE_WORDS } from '../../shared/core/features'
-import { RECORD_SWITCHES, RECORD_SWITCH_NAMES } from '../../shared/core/record-switches'
+import { RECORD_SWITCHES, RECORD_SWITCH_FEATURE, RECORD_SWITCH_NAMES } from '../../shared/core/record-switches'
+import { STARTING_SHAPES } from '../../shared/core/record-use'
 import { base, companyRoutes, renderInCompany } from './company-harness'
 import { managerCapabilities, ok, ownerCapabilities } from './fixtures'
 import type { Call } from './mock-api'
@@ -44,6 +45,14 @@ function stubApi(caps: Capabilities, features: FeaturesView, defaults: RecordSwi
       return { body: ok(f) }
     },
     [`GET ${base}/record-switch-defaults`]: () => ({ body: ok(d) }),
+    // The server writes both stores of one choice together (services/record-use.ts).
+    [`PUT ${base}/record-use`]: (call) => {
+      const { switch: which, use } = call.body as { switch: keyof RecordSwitchDefaults['defaults']; use: 'on' | 'hidden' | 'off' | 'unused' }
+      const feature = RECORD_SWITCH_FEATURE[which]
+      f = { ...f, features: { ...f.features, [feature]: use !== 'unused' } }
+      if (use !== 'unused') d = { ...d, defaults: { ...d.defaults, [which]: use } }
+      return { body: ok({ features: f, defaults: d }) }
+    },
     [`PUT ${base}/record-switch-defaults`]: (call) => {
       const { switch: which, value } = call.body as { switch: keyof RecordSwitchDefaults['defaults']; value: 'on' }
       d = { ...d, defaults: { ...d.defaults, [which]: value }, updatedAt: '2026-12-12T00:00:00.000Z' }
@@ -112,7 +121,7 @@ describe('使う機能', () => {
     dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: '変更する' }))
     await waitFor(() => expect(row('tasks')).toHaveTextContent('最初は出さない'))
-    expect(puts(calls)).toEqual([['record-switch-defaults', { switch: 'tasks', value: 'off' }]])
+    expect(puts(calls)).toEqual([['record-use', { switch: 'tasks', use: 'off' }]])
   })
 
   it('使わない turns the feature off (asking as a danger, saying past records stay and what stops with it) and keeps the 最初の値', async () => {
@@ -125,7 +134,7 @@ describe('使う機能', () => {
     expect(dialog).toHaveTextContent('「返事のお願い」も一緒に止まります')
     await userEvent.click(within(dialog).getByRole('button', { name: '変更する' }))
     await waitFor(() => expect(row('replyRequests')).toHaveTextContent('使わない'))
-    expect(puts(calls)).toEqual([['features', { feature: 'inbox', on: false }]])
+    expect(puts(calls)).toEqual([['record-use', { switch: 'messages', use: 'unused' }]])
   })
 
   // Review of the admin-departments PR (P2): 使える ↔ 使わない changes the screens of everyone — those who chose for
@@ -146,7 +155,7 @@ describe('使う機能', () => {
     expect(off).not.toHaveTextContent('0人')
   })
 
-  it('from 使わない: the feature on first, then the 最初の値 only when it differs', async () => {
+  it('from 使わない: one request per choice — the server turns the feature on and sets the 最初の値 together', async () => {
     const calls = stubApi(ownerCapabilities, featuresOf({ decisions: false, projects: false }), defaultsOf())
     renderInCompany(<FeaturesSettingsPage />)
     await screen.findByRole('list', { name: '使う記録' })
@@ -157,9 +166,8 @@ describe('使う機能', () => {
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '変更する' }))
     await waitFor(() => expect(row('projects')).toHaveTextContent('最初は出さない'))
     expect(puts(calls)).toEqual([
-      ['features', { feature: 'decisions', on: true }],
-      ['features', { feature: 'projects', on: true }],
-      ['record-switch-defaults', { switch: 'projects', value: 'off' }],
+      ['record-use', { switch: 'decisions', use: 'on' }],
+      ['record-use', { switch: 'projects', use: 'off' }],
     ])
   })
 
@@ -186,8 +194,12 @@ describe('使う機能', () => {
     expect(puts(calls)).toEqual([])
   })
 
-  it('詳しい設定 counts it as 「変えています」 once any feature is off', () => {
+  it('詳しい設定 counts it as 「変えています」 once any feature is off or any 最初の値 is not 最初から出す (業務に集中 included)', () => {
     expect(featuresChanged({ ...DEFAULT_FEATURES })).toBe(false)
-    expect(featuresChanged({ ...DEFAULT_FEATURES, taskList: false })).toBe(true)
+    expect(featuresChanged({ ...DEFAULT_FEATURES }, allOn)).toBe(false)
+    expect(featuresChanged({ ...DEFAULT_FEATURES, taskList: false }, allOn)).toBe(true)
+    expect(featuresChanged({ ...DEFAULT_FEATURES }, { ...allOn, meetings: 'hidden' })).toBe(true)
+    expect(featuresChanged({ ...DEFAULT_FEATURES }, STARTING_SHAPES.focus.defaults)).toBe(true)
+    expect(featuresChanged({ ...DEFAULT_FEATURES }, STARTING_SHAPES.all.defaults)).toBe(false)
   })
 })

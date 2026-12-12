@@ -5,10 +5,12 @@
  *   PUT /api/companies/:id/me/record-switches { switch, value }    → MyRecordSwitches (400 bad body)
  *   GET /api/companies/:id/record-switch-defaults                  → RecordSwitchDefaults (any member)
  *   PUT /api/companies/:id/record-switch-defaults { switch, value } → RecordSwitchDefaults (owner / admin, else 403)
+ *   PUT /api/companies/:id/record-use { switch, use }               → RecordUseView (owner / admin, else 403)
  *
  * An older server has none of them (404): the app then shows everything, as before.
  */
 import type { RecordSwitch, RecordSwitchValue } from '../core/record-switches'
+import type { FeaturesView } from './features'
 
 export type { RecordSwitch, RecordSwitchValue }
 
@@ -53,4 +55,18 @@ export interface RecordSwitchDefaults {
 export interface RecordSwitchChange {
   switch: RecordSwitch
   value: RecordSwitchValue
+}
+
+/**
+ * PUT /api/companies/:id/record-use { switch, use } (owner / admin): one kind's choice in 「使う機能」 — its feature and
+ * its 最初の値 written together (rule: shared/core/record-use.ts). Answers both views after.
+ */
+export interface RecordUseChange {
+  switch: RecordSwitch
+  use: RecordSwitchValue | 'unused'
+}
+
+export interface RecordUseView {
+  features: FeaturesView
+  defaults: RecordSwitchDefaults
 }

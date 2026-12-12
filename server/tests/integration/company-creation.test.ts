@@ -44,12 +44,12 @@ async function offered(user: string) {
   return data.canCreateCompany
 }
 
-async function create(user: string, name: string) {
+async function create(user: string, name: string, extra: Record<string, unknown> = {}) {
   currentUser.id = user
   const res = await app.request('/api/companies', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, ...extra }),
   })
   return { status: res.status, body: await res.json() as Record<string, unknown> }
 }
@@ -90,5 +90,27 @@ describe('POST /api/companies', () => {
     expect((made.body.data as { role: string }).role).toBe('owner')
     expect((await create('cc-someone', 'Still No')).status).toBe(403)
     expect(companyCount()).toBe(2)
+  })
+})
+
+describe('「最初の形」 (POST /api/companies { startingShape })', () => {
+  const storedDefaults = (companyId: string) =>
+    (db.prepare('SELECT defaults FROM company_record_switches WHERE company_id = ?').get(companyId) as { defaults: string } | undefined)?.defaults ?? null
+
+  it('is stored with the company as its 最初の値, in the same operation; none sent stores nothing; an unknown one makes no company', async () => {
+    process.env.OPERATOR_USER_IDS = 'cc-operator'
+    const focus = await create('cc-operator', 'Focus Co', { startingShape: 'focus' })
+    expect(focus.status).toBe(201)
+    expect(JSON.parse(storedDefaults((focus.body.data as { id: string }).id) ?? 'null'))
+      .toEqual({ tasks: 'off', meetings: 'hidden', messages: 'off', replyRequests: 'off', decisions: 'off', projects: 'off' })
+
+    const plain = await create('cc-operator', 'Plain Co')
+    expect(storedDefaults((plain.body.data as { id: string }).id)).toBeNull()
+
+    const before = companyCount()
+    const wrong = await create('cc-operator', 'Wrong Co', { startingShape: 'everything' })
+    expect(wrong.status).toBe(400)
+    expect(wrong.body.code).toBe('INVALID_STARTING_SHAPE')
+    expect(companyCount()).toBe(before)
   })
 })

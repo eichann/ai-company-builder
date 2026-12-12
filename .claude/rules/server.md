@@ -352,8 +352,10 @@ GET  /api/config                                  setup state (no auth)
                                                                              security-alerts.ts
                                                                 (気になる動き: security-alerts.md)
                               GET|PUT /task-settings, GET|PUT /me/work-switches,
-                              GET|PUT /features (「使う機能」: records.md),
-                              GET /department-memberships, PUT …/:userId (所属: tasks.md)    task-settings.ts
+                              GET|PUT /features (「使う機能」: records.md), PUT /record-use (one kind's
+                              feature + 最初の値 together: tasks.md), GET|PUT /record-switch-defaults,
+                              GET /department-memberships, PUT …/:userId (所属: tasks.md),
+                              PUT /without-department-ok (「このままでよい」 from 「部署」)    task-settings.ts
                               GET /home, PUT /home/holidays-checked,
                               PUT /home/without-department                    admin-home.ts
                                                                 (管理画面のホーム: "Admin home" below)

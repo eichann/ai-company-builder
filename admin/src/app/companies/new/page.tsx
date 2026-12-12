@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { toast } from 'sonner'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft } from '@phosphor-icons/react'
 
@@ -15,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { companiesApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
-import { applyStartingShape, NOT_A_MEMBER_YET, offersCompanyCreation, STARTING_SHAPES, type StartingShape } from '@/lib/company-creation'
+import { NOT_A_MEMBER_YET, offersCompanyCreation, STARTING_SHAPES, STARTING_SHAPE_IDS, type StartingShape } from '@/lib/company-creation'
 import { FOLDER_KIND_CHOICES, FOLDER_KIND_HINT } from '@/lib/company-folder'
 import type { CompanyFolderKind } from '../../../../../shared/core/company-folder'
 import { describeError } from '@/lib/errors'
@@ -44,14 +43,8 @@ function NewCompanyForm() {
     setError(null)
     setBusy(true)
     try {
-      // The server derives a unique URL slug from the name.
-      const company = await companiesApi.create(name.trim(), undefined, folderKind)
-      // The company exists now: a failure here leaves it all on (as before) and says where to choose again.
-      try {
-        await applyStartingShape(company.id, shape)
-      } catch (err) {
-        toast.error('最初に出すメニューを保存できませんでした', { description: `詳しい設定の「使う機能」で選び直してください。${describeError(err)}` })
-      }
+      // The server derives a unique URL slug from the name, and stores the shape with the company (or makes neither).
+      const company = await companiesApi.create(name.trim(), undefined, folderKind, shape)
       // The first company of a fresh server: its creator may not make another.
       await refresh()
       router.push(`/companies/${company.id}`)
@@ -117,7 +110,7 @@ function NewCompanyForm() {
             <fieldset className="grid gap-2">
               <legend className="mb-2 text-body font-medium">最初に出すメニュー</legend>
               <div role="radiogroup" aria-label="最初に出すメニュー" aria-describedby="starting-shape-hint" className="grid gap-2">
-                {(Object.keys(STARTING_SHAPES) as StartingShape[]).map((k) => (
+                {STARTING_SHAPE_IDS.map((k) => (
                   <RadioCard key={k} checked={shape === k} onSelect={() => setShape(k)} label={STARTING_SHAPES[k].label} help={STARTING_SHAPES[k].help} />
                 ))}
               </div>

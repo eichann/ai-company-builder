@@ -14,7 +14,7 @@
  *   for owners/admins), like a rule change. In departments without such a
  *   rule (older ones) belonging changes nobody's folder access.
  */
-import { defaultTaskSettings, parseTaskSettings, type TaskSettings } from '../../shared/core/task-settings'
+import { defaultTaskSettings, DEPARTMENT_ADD_HELD_BACK_WORDS, parseTaskSettings, type TaskSettings } from '../../shared/core/task-settings'
 import type { DepartmentAddHeldBack, DepartmentBelonging, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../shared/types/task-settings'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock } from '../ports/clock'
@@ -26,11 +26,6 @@ import { ok, refuse, type Outcome } from './outcome'
 export const TASK_SETTINGS_FORBIDDEN = 'Only owners and admins can change the task settings'
 export const DEPARTMENT_MEMBERS_FORBIDDEN = 'Only owners, admins and this department\'s managers can change who belongs to it'
 export const MAX_DEPARTMENT_MEMBERS = 1000
-/** The refusal of each reason a manager may not add people to a department (`addHeldBack`). */
-export const ADD_HELD_BACK: Record<DepartmentAddHeldBack, string> = {
-  READERS_OWNER_ONLY: 'この部署の人は見られる人を決めた場所を見られるため、人を足せるのはオーナーと管理者だけです。',
-  KEY_USERS_OWNER_ONLY: 'この部署の人は会社の API キーを使えるため、人を足せるのはオーナーと管理者だけです。',
-}
 /**
  * The admin home's mark 「所属なしでよい」 for one member (`admin_setup_marks`, `<prefix><userId>`): they are not listed
  * among the people without a department any more. Set once, kept (no new table: the marks the home already has).
@@ -155,7 +150,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       .map(m => m.userId)
   }
 
-  return {
+  const service = {
     /** The settings in force for a company (for the task list and the AI's turn). */
     settingsOf,
 
@@ -185,6 +180,16 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       if (memberships.roleOf(member.companyId, userId) === null) return refuse('not-found', 'Member not found')
       handle(member.companyId).tasks.saveSetupMark(WITHOUT_DEPARTMENT_OK + userId, member.userId, clock.now())
       return ok(undefined)
+    },
+
+    /**
+     * PUT …/without-department-ok { userId } (owner/admin): the same mark from 「部署」, answered with what that page shows
+     * (every member's departments, 所属なし) — not the whole admin home.
+     */
+    keepWithoutDepartment(member: Member, body: unknown): Outcome<DepartmentMembershipsView> {
+      const marked = service.markWithoutDepartmentOk(member, body)
+      if (!marked.ok) return marked
+      return ok(service.departmentMemberships(member))
     },
 
     /** GET …/task-settings (any member). */
@@ -253,7 +258,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       for (const departmentId of add) {
         if (before(member, departmentId).has(userId)) continue
         const held = addHeldBack(member, departmentId)
-        if (held) return refuse('forbidden', ADD_HELD_BACK[held], { code: held })
+        if (held) return refuse('forbidden', DEPARTMENT_ADD_HELD_BACK_WORDS[held], { code: held })
       }
       if (b?.force === true && !hasFullAccess(member.role)) return refuse('forbidden', FORCE_NOT_ALLOWED_ERROR, { code: 'FORCE_NOT_ALLOWED' })
       const done = guardWrite(member, b?.force === true, [''], () => {
@@ -302,7 +307,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       if (unique.some(id => !current.has(id))) return refuse('bad-request', 'Every user must be a member of this company')
       if (unique.some(id => !before(member, departmentId).has(id))) {
         const held = addHeldBack(member, departmentId)
-        if (held) return refuse('forbidden', ADD_HELD_BACK[held], { code: held })
+        if (held) return refuse('forbidden', DEPARTMENT_ADD_HELD_BACK_WORDS[held], { code: held })
       }
       const force = (body as { force?: unknown }).force === true
       if (force && !hasFullAccess(member.role)) return refuse('forbidden', FORCE_NOT_ALLOWED_ERROR, { code: 'FORCE_NOT_ALLOWED' })
@@ -322,6 +327,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
       return ok(membersView(member, departmentId))
     },
   }
+  return service
 }
 
 export type TaskSettingsService = ReturnType<typeof createTaskSettingsService>
