@@ -29,7 +29,6 @@ import { AI_RUN_PERSON_STATES, type AiRunState } from './ai-runs'
 import { aiClosedAsNoReply } from './interaction-closure'
 import { acceptanceOf, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
 import type { ActorKind, LedgerValue } from './record-ledger'
-import { madeBySelf } from './record-origin'
 import { turnHolder } from './record-turns'
 import { aiTurnStates, type TypeDefinition } from './record-types'
 
