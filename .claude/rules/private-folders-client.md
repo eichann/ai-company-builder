@@ -49,6 +49,13 @@ everyone else's editing kept, owners / admins never named: `src/features/records
   (companyId, version, scopes, `pendingPublic`). Offline syncs and the chat's read-only check use
   it. Without any answer the cached one applies: nothing is deleted or handed over, and an
   existing `info/exclude` block is kept when the cache is missing.
+- **The cache is one account's** (`owner`, `SyncDeps.owner`, security review 2026-12-13 #13): a list written for
+  another account (or an older app's, owner unknown) is never this account's — nothing in it is "gone", nothing deleted.
+  Once the server answered, each of its folders this account may not read (a clone, its own history and unsynced work
+  included) and each private backup holding a file outside the folders it reads are moved as they are to
+  `.git/acb-held-for-other-account/<time>/` (`heldForOtherAccountDir`, `holdForOtherAccount` in `private-sync.ts`): out
+  of the list, the backups and the AI's view, never deleted. Test: `tests/sync/private-folders.test.ts` 「another account
+  syncing the same folder…」.
 - A private folder is downloaded or not as a whole (no exclusions inside). It is excluded when it
   lies at or under an excluded folder. The settings tree lists readable ones under their parent
   (lock, 「非公開」, no size). Applying runs `applyPrivateFolderChoices` at once: an excluded

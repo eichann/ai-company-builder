@@ -888,6 +888,8 @@ export class Member {
       }),
       generateCommitMessage: async () => { this.beforeCommit?.(); return null },
       now: () => this.clock ?? new Date(),
+      // Each member is its own account (the checkout's private list is kept per account).
+      owner: () => `account-${name}`,
       platform: process.platform,
       largeFileThreshold: world.largeFileThreshold,
       otherGitRunning: options => this.otherGitRunning && !options?.ownActivity,
@@ -1333,6 +1335,14 @@ export class Member {
     if (this.inFlight === 0 && !this.mayLeaveOperation) this.assertNoOperationInProgress()
     this.recordCommitted(before)
     return { result, dialogs, logs, durationMs }
+  }
+
+  /**
+   * Press the sync button signed in as this member in another member's folder: the same computer and checkout, another
+   * ACB account (security review 2026-12-13 #13). Not recorded as either member's work.
+   */
+  async syncAt(dir: string): Promise<SyncResultView> {
+    return withTimeout(this.sync_(dir, 'company', 'Sync from AI Company Builder'), this.world.syncTimeoutMs, `${this.name}'s sync in another folder`)
   }
 
   /**

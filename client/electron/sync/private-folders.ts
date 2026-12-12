@@ -47,6 +47,11 @@ export interface PrivateScopesCache {
    * could not answer): still excluded and left alone.
    */
   pendingPublic?: MyPrivateScope[]
+  /**
+   * Whose answer it is (`SyncDeps.owner`: server × account, electron/account-scope.ts); null or absent: not known (an
+   * older app, or nobody was known). Another account's list is never this account's (security review 2026-12-13 #13).
+   */
+  owner?: string | null
 }
 
 const CACHE_FILE = 'acb-private-scopes.json'
@@ -109,6 +114,7 @@ export function readPrivateScopesCache(repoPath: string): PrivateScopesCache | n
         fetchedAt: typeof raw.fetchedAt === 'string' ? raw.fetchedAt : '',
         scopes: parsed.scopes,
         pendingPublic: Array.isArray(raw.pendingPublic) ? raw.pendingPublic.filter(isScope) : [],
+        owner: typeof raw.owner === 'string' ? raw.owner : null,
       }
     }
   } catch {
@@ -123,8 +129,8 @@ export function writePrivateScopesCache(repoPath: string, cache: PrivateScopesCa
   const file = privateScopesCachePath(repoPath)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.tmp`
-  const { companyId, version, fetchedAt, scopes, pendingPublic } = cache
-  fs.writeFileSync(tmp, JSON.stringify({ companyId, version, fetchedAt, scopes, pendingPublic }, null, 2))
+  const { companyId, version, fetchedAt, scopes, pendingPublic, owner } = cache
+  fs.writeFileSync(tmp, JSON.stringify({ companyId, version, fetchedAt, scopes, pendingPublic, owner: owner ?? null }, null, 2))
   fs.renameSync(tmp, file)
 }
 
@@ -337,6 +343,15 @@ export async function localChangesInClone(git: SimpleGit, dir: string, options: 
  */
 export function privateBackupsDir(repoPath: string): string {
   return path.join(repoPath, '.git', 'acb-private-backups')
+}
+
+/**
+ * Where what another account (or an account not known) left of its private folders in this checkout is held when the
+ * account syncing now may not read it: its clones as they are (unsynced work included) and its private backups.
+ * Inside .git like the backups: never in the working tree, never in the list or the AI's view of the account now.
+ */
+export function heldForOtherAccountDir(repoPath: string): string {
+  return path.join(repoPath, '.git', 'acb-held-for-other-account')
 }
 
 /**

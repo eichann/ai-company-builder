@@ -564,7 +564,9 @@ who uses it).
 - `client/electron/services/broker-token-store.ts` (created in `features/broker/wire.ts`, cleared on sign-out):
   `POST /me/broker-tokens` with the session, one token per (company, consultation or
   `tool:<path>`, department), memory only, never logged or sent to the renderer; reused until
-  less than 10 minutes (`REFRESH_MARGIN_MS`) are left, then replaced — every chat turn asks
+  less than 10 minutes (`REFRESH_MARGIN_MS`) are left, then replaced; kept per sign-in (`accountKey`) and asked with the
+  cookies of the sign-in it was asked under — an answer after a sign-out or another sign-in is used by nobody
+  (`electron/account-scope.ts`, security review 2026-12-13 #14) — every chat turn asks
   (`ChatServerConfig.getBrokerEnv`, `features/chat/server-config.ts`), so a turn starts with a
   token that outlives it. Offline / refused / an older server (404) → no broker variables that
   turn (logged without the token); 3 s budget.

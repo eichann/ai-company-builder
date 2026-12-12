@@ -75,6 +75,11 @@ export interface SyncDeps {
   generateCommitMessage(repoPath: string, opts?: { kind?: 'company' | 'scope' }): Promise<string | null>
   /** Clock for backup folder names, metadata and retention. */
   now(): Date
+  /**
+   * Who this sync runs for (server × account, electron/account-scope.ts `ownerFolderName`); null: not known. The
+   * private folders' list kept in the checkout is this account's only (private-sync.ts "another account's").
+   */
+  owner?(): string | null
   /** Decides whether a failed pull is a transient Windows file lock. */
   platform: NodeJS.Platform
   log: SyncLogger

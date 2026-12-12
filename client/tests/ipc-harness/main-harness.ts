@@ -9,7 +9,7 @@
 //
 //   const h = await loadMain()
 //   const root = h.companyDir('acme')            // a folder under the temp dir
-//   await h.invoke('fs:registerAllowedRoot', root)
+//   await h.allowRoot(root)
 //   await h.invoke('fs:readFile', path.join(root, 'a.md'))
 //   ...
 //   after(() => h.shutdown())
@@ -97,6 +97,16 @@ export interface MainHarness {
   startApp(): Promise<void>
   /** A new folder under the temp dir (not registered as an allowed root). */
   companyDir(name: string): string
+  /**
+   * Make `dir` an allowed root the way a member does: picked in the folder dialog (`dialog:selectDirectory`). A screen
+   * naming a path (`fs:registerAllowedRoot`) adds no new root (features/fs/company-roots.ts).
+   */
+  allowRoot(dir: string): Promise<void>
+  /**
+   * Sign in as `id` (signing out whoever was signed in): the fake server answers /api/me for its cookie and lists
+   * `companies` as its own. Main's history and company folders are the signed-in account's (electron/account-scope.ts).
+   */
+  signInAs(id: string, companies?: string[]): Promise<void>
   shutdown(): Promise<void>
 }
 
@@ -165,6 +175,23 @@ export async function loadMain(options: { config?: Record<string, unknown> } = {
         if (Date.now() > deadline) throw new Error('main.ts did not create its window after app.whenReady()')
         await new Promise(resolve => setTimeout(resolve, 10))
       }
+    },
+    async signInAs(id: string, companies: string[] = []) {
+      const user = { id, email: `${id}@example.com`, name: id }
+      const mine = (req: ServerRequest) => req.headers.get('Cookie')?.includes(`${id}.sig`) === true
+      this.server.on('POST', '/api/auth/sign-in/email', { json: { user }, headers: { 'Set-Cookie': `better-auth.session_token=${id}.sig; Path=/; HttpOnly` } })
+      this.server.on('GET', '/api/me', req => (mine(req) ? { json: { success: true, data: user } } : { status: 401, json: {} }))
+      this.server.on('GET', '/api/companies', req => (mine(req) ? { json: { success: true, data: companies.map(c => ({ id: c })) } } : { status: 401, json: {} }))
+      this.server.on('POST', '/api/auth/sign-out', { json: { success: true } })
+      await this.invoke('auth:signOut')
+      const signedIn = await this.invoke<{ success: boolean }>('auth:signIn', user.email, 'pw', SERVER_URL)
+      const session = await this.invoke<{ success: boolean }>('auth:getSession')
+      if (!signedIn.success || !session.success) throw new Error(`could not sign in as ${id}`)
+    },
+    async allowRoot(dir: string) {
+      fake.openDialogResults.push({ canceled: false, filePaths: [dir] })
+      const picked = await this.invoke('dialog:selectDirectory')
+      if (picked !== dir) throw new Error(`the folder dialog answered ${String(picked)}`)
     },
     companyDir(name: string) {
       const dir = path.join(base, 'companies', name)

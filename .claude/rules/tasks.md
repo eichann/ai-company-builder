@@ -335,7 +335,9 @@ What followed the department tab is answered from 所属 instead; the tab went i
   today the tab, later the 案件's or record's) when the member belongs to it; else **every** department they belong to,
   in the company's order; one department → always it; not read → `unknown`: no department's text, the company's only,
   never 全社 in its place. Main reads 所属 per turn (`services/my-affiliation.ts` `createMyAffiliationReader`: the last
-  answer of this app run for the same member and company when the server cannot be reached) and the shelf hands those
+  answer of this app run for the same member and company when the server cannot be reached — for the screen only: the
+  chat asks `{ kept: false }`, so a department's texts come only from a 所属 the server confirmed now; a read begun
+  under another sign-in answers `unreadable`, security review 2026-12-13 #15) and the shelf hands those
   departments' texts and rules (`features/chat/server-config.ts` `shelfTurn`, `skill-shelf/store.ts` `turn`). A company
   with the shared folder loads its instruction files from disk as before. Tests: `server/tests/unit/affiliation-core.test.ts`,
   `client/tests/skill-shelf.test.ts` 「the department instruction texts follow 所属…」 — mutation-checked.

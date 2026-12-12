@@ -36,6 +36,7 @@ import {
   pruneEmptyUp,
   isOsFile,
   readPrivateScopesCache,
+  heldForOtherAccountDir,
   writePrivateExcludes,
   writePrivateScopesCache,
   type MyPrivateScope,
@@ -111,6 +112,50 @@ async function releaseMadePublic(deps: SyncDeps, dir: string, scope: MyPrivateSc
 }
 
 /**
+ * The checkout was synced by another account (or one not known) before this one (security review 2026-12-13 #13):
+ * each of its private folders this account may not read is moved, as it is — its own history and unsynced work
+ * included —, out of the working tree into `heldForOtherAccountDir`, and so is each private backup holding a file
+ * outside the folders this account reads. Nothing is deleted; nothing of it stays in this account's list, its backups
+ * or its AI's view. Folders this account reads too stay where they are (they are its own as well).
+ */
+async function holdForOtherAccount(deps: SyncDeps, repoPath: string, before: PrivateScopesCache, readable: readonly MyPrivateScope[]): Promise<void> {
+  const keys = readable.map(s => pathKey(s.path))
+  const readsNow = (rel: string) => { const k = pathKey(rel); return keys.some(r => k === r || k.startsWith(`${r}/`)) }
+  const held = path.join(heldForOtherAccountDir(repoPath), stampNow(deps))
+  let moved = 0
+  for (const scope of [...before.scopes, ...(before.pendingPublic ?? [])]) {
+    if (readsNow(scope.path)) continue
+    const dir = safeScopeDir(repoPath, scope.path)
+    if (!dir || (await cloneStateOf(deps.createGit, dir, scope)) !== 'clone') continue
+    const target = path.join(held, 'folders', ...scope.path.split('/'))
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.renameSync(dir, target)
+    pruneEmptyUp(path.dirname(dir), repoPath)
+    moved++
+  }
+  const backups = privateBackupsDir(repoPath)
+  let names: string[] = []
+  try { names = fs.readdirSync(backups) } catch { /* none */ }
+  for (const name of names) {
+    const dir = path.join(backups, name)
+    const files: string[] = []
+    const walk = (d: string, rel: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const r = rel ? `${rel}/${e.name}` : e.name
+        if (e.isDirectory()) walk(path.join(d, e.name), r)
+        else if (rel || e.name !== '_metadata.json') files.push(r)
+      }
+    }
+    try { if (fs.lstatSync(dir).isDirectory()) walk(dir, '') } catch { continue }
+    if (files.every(readsNow)) continue
+    fs.mkdirSync(path.join(held, 'backups'), { recursive: true })
+    fs.renameSync(dir, path.join(held, 'backups', name))
+    moved++
+  }
+  if (moved > 0) deps.log.log(`Git sync: Held ${moved} private item(s) another account left in this folder (not deleted)`)
+}
+
+/**
  * Ask the server which private folders the member may read, react to what
  * changed since the last answer, and keep the company repository blind to
  * every readable private path. Never throws: without an answer the cached
@@ -119,7 +164,13 @@ async function releaseMadePublic(deps: SyncDeps, dir: string, scope: MyPrivateSc
 export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, companyId: string, checker: PathChecker): Promise<PrivatePrep> {
   const log = deps.log
   const previousRaw = readPrivateScopesCache(repoPath)
-  const previous = previousRaw && previousRaw.companyId === companyId ? previousRaw : null
+  // Another account's list (or one whose account is not known) is never this account's: nothing of it counts as
+  // this account's folders, nothing in it is "gone" for this account (deleting a clone the account never had would
+  // lose the other one's unsynced work). Once the server answered, what this account may not read is held aside.
+  const owner = deps.owner?.() ?? null
+  const sameCompany = previousRaw && previousRaw.companyId === companyId ? previousRaw : null
+  const previous = sameCompany && (sameCompany.owner ?? null) === owner ? sameCompany : null
+  const otherAccount = sameCompany && !previous ? sameCompany : null
   const prep: PrivatePrep = { cache: previous, fresh: false, lost: [], madePublic: [], madePublicBackup: null }
 
   let answer = null as { version: string; scopes: MyPrivateScope[] } | null
@@ -144,6 +195,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
 
   if (answer) {
     prep.fresh = true
+    if (otherAccount) await holdForOtherAccount(deps, repoPath, otherAccount, answer.scopes)
     const listed = new Set(answer.scopes.map(s => s.scopeId))
     const gone = [...(previous?.scopes ?? []), ...(previous?.pendingPublic ?? [])].filter(s => !listed.has(s.scopeId))
     const pendingPublic: MyPrivateScope[] = []
@@ -214,6 +266,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
     }
     prep.cache = {
       companyId,
+      owner,
       version: answer.version,
       fetchedAt: deps.now().toISOString(),
       scopes: answer.scopes,

@@ -76,6 +76,12 @@ export class AllowedRoots implements Iterable<string> {
     this.realRoots.delete(resolved)
   }
 
+  /** Signed out, or another account signed in: no folder stays reachable (the screen opens the new one's again). */
+  clear(): void {
+    this.roots.clear()
+    this.realRoots.clear()
+  }
+
   [Symbol.iterator](): Iterator<string> {
     return this.roots[Symbol.iterator]()
   }

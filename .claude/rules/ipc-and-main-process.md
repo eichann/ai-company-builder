@@ -402,6 +402,19 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   (lexically outside keeps `Access denied: path is outside allowed directories`). Why: a link a
   teammate committed (`営業/メモ.md -> ~/.zshrc`, `資料 -> /`) let the app read and overwrite
   anything the member's account can (IPC security review, 2026-10). Test: `ipc-path-guard.test.ts`.
+- **Which folders are roots** (security review 2026-12-13 #13): a folder the member picked in the dialog
+  (`dialog:selectDirectory`), a working folder `companySetup:openWorkingFolder` checked, or a remembered company folder
+  `fs:openCompanyFolder(companyId, folder)` opened — only for a company of the signed-in account and only that company's
+  folder (a clone whose origin is its repository, or, without the shared folder, one with no `.git`;
+  `features/fs/company-roots.ts`). `fs:registerAllowedRoot` adds no new root (only a folder already inside one). Every
+  root goes at a sign-out and when another account signs in (`AllowedRoots.clear`, `main.ts`). The harness makes roots
+  through the dialog (`h.allowRoot`). Test: `ipc-fs.test.ts` 「roots: …」.
+- **Whose a copy in main is** (`electron/account-scope.ts`, security review 2026-12-13 #4 / #13–#15; the renderer's
+  copy of the rule is `src/stores/accountCompanyReads.ts`): a read is pinned when it starts (`pinAccount`: server,
+  account, the sign-in's `Session.generation()`, its cookies) and its answer used only while `stillCurrent`; a copy kept
+  in memory is keyed by `accountKey`, one on disk lives in the account's folder (`ownerFolderName`); something written
+  before it had an owner is set aside, never handed to the next person. Users: the chat history, the private folders'
+  list, the broker tokens, the AI policy, the record tokens' renewal, 所属.
 - Operations on the entry itself (`fs:delete`, rename/move source, `git:revertFile` of a new file)
   judge the link, not its target (delete uses `lstat`), so a link inside can still be removed. The
   file tree lists links without descending into them.

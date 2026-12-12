@@ -11,7 +11,7 @@ import { registerBrokerIpc } from './ipc'
 
 export interface KeyBrokerWiring {
   serverUrl: () => string
-  session: Pick<Session, 'cookies'>
+  session: Pick<Session, 'cookies' | 'userId' | 'generation'>
   paths: PathGuard
   shellEnv: ShellEnvironment
   shell: Pick<DesktopShell, 'openExternal'>
@@ -19,7 +19,7 @@ export interface KeyBrokerWiring {
 }
 
 export function wireKeyBroker(ipc: IpcRegistrar, { serverUrl, session, paths, shellEnv, shell, lifecycle }: KeyBrokerWiring) {
-  const tokens = createBrokerTokenStore({ baseUrl: serverUrl, cookies: session.cookies })
+  const tokens = createBrokerTokenStore({ baseUrl: serverUrl, cookies: session.cookies, userId: session.userId, generation: session.generation })
   const tools = registerToolsIpc(ipc, { paths, shellEnv, shell, brokerEnv: request => tokens.envFor(request) })
   lifecycle.beforeQuit(() => tools.stopAll())
   registerBrokerIpc(ipc, { baseUrl: serverUrl, cookies: session.cookies, paths })

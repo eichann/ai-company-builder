@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import i18n from '../i18n'
 import type { CompanyView } from '../types'
-import { canRegisterCompanyFolder, registerCompanyFolder } from '../shared/ipc/allowed-folders'
+import { canRegisterCompanyFolder, openCompanyFolder, registerCompanyFolder } from '../shared/ipc/allowed-folders'
 import { forgetAllShown } from '../shared/lib/shownCache'
 import { forgetAllWork } from '../shared/lib/workThrough'
 import { endCompanyEra } from '../shared/lib/companyEra'
@@ -149,7 +149,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setCurrentCompany: (company) => {
     if (company?.rootPath && canRegisterCompanyFolder()) {
-      registerCompanyFolder(company.rootPath)
+      void openCompanyFolder(company.id, company.rootPath)
     }
     // Another company or none (sign-out sets none): no view shows what it remembered of the last one, no list keeps
     // its place or a 取り消す, and an answer still on its way lands nowhere (tasks-ui.md "Working through a list").

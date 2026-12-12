@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { World, DEFAULT_SCOPES, FAKE_AWS_KEY, privateMarker, type Member, type SyncOutcome } from '../sync-harness/world'
 import { settleAndCheck, assertPrivacy } from '../sync-harness/invariants'
-import { privateBackupsDir, readPrivateExcludes } from '../../electron/sync/private-folders'
+import { heldForOtherAccountDir, privateBackupsDir, readPrivateExcludes, readPrivateScopesCache } from '../../electron/sync/private-folders'
 import { excludedCloneMessage } from '../../electron/sync/private-sync'
 import { checkWritePath, decideReservedWrite } from '../../electron/write-guard'
 
@@ -54,6 +54,31 @@ function backupsWith(m: Member, reason: string) {
 }
 
 describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
+  // Security review 2026-12-13 #13: the checkout's private list was kept by company only. Another account syncing the
+  // same folder took the first one's list as its own: the folders the first could read were "gone" for the second and
+  // deleted without a backup (the first one's unsynced edits with them), and its private backups stayed listed.
+  scenario('another account syncing the same folder: the first one\'s private folder and backups are held aside, never deleted or listed', async t => {
+    const { folder, reader, other } = create(t)
+    ok(await reader.sync(), 'reader')
+    reader.write(`${HR}/評価表.md`, `${privateMarker(folder)}\n評価 未送信\n`)
+    const kept = path.join(privateBackupsDir(reader.dir), '2026-01-01T00-00-00-000_conflict')
+    fs.mkdirSync(path.join(kept, ...HR.split('/')), { recursive: true })
+    fs.writeFileSync(path.join(kept, ...HR.split('/'), '評価表.md'), '評価 前の版\n')
+    fs.writeFileSync(path.join(kept, '_metadata.json'), JSON.stringify({ reason: 'conflict' }))
+
+    const asOther = await other.syncAt(reader.dir)
+    assert.equal(asOther.success, true, JSON.stringify(asOther))
+    assert.equal(fs.existsSync(path.join(reader.dir, ...HR.split('/'))), false, 'not in the working tree for the other account')
+    assert.deepEqual(fs.existsSync(privateBackupsDir(reader.dir)) ? fs.readdirSync(privateBackupsDir(reader.dir)) : [], [], 'nor in its backups')
+    const held = heldForOtherAccountDir(reader.dir)
+    const [stamp] = fs.readdirSync(held)
+    assert.match(fs.readFileSync(path.join(held, stamp, 'folders', ...HR.split('/'), '評価表.md'), 'utf8'), /評価 未送信/, 'the unsynced edit is kept')
+    assert.ok(fs.existsSync(path.join(held, stamp, 'folders', ...HR.split('/'), '.git')), 'with its own history')
+    assert.ok(fs.existsSync(path.join(held, stamp, 'backups', '2026-01-01T00-00-00-000_conflict', ...HR.split('/'), '評価表.md')))
+    assert.equal(readPrivateScopesCache(reader.dir)?.owner, 'account-other')
+    assert.deepEqual(readPrivateScopesCache(reader.dir)?.scopes, [])
+  })
+
   scenario('reader gets the folder as its own clone; an edit reaches only the scope repository; the non-reader never sees it', async t => {
     const { world, folder, reader, other, boss } = create(t)
     const first = ok(await reader.sync(), 'reader')

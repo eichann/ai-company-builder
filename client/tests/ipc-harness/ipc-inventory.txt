@@ -164,6 +164,7 @@ contract.invoke fs:createFile
 contract.invoke fs:delete
 contract.invoke fs:exists
 contract.invoke fs:move
+contract.invoke fs:openCompanyFolder
 contract.invoke fs:openVideo
 contract.invoke fs:readDirectory
 contract.invoke fs:readDirectoryTree
@@ -753,6 +754,7 @@ contract.type ElectronAPI.onWriteAccessChanged = onWriteAccessChanged: Subscribe
 contract.type ElectronAPI.openBrowserSite = openBrowserSite: Invoke<'browser:open'>
 contract.type ElectronAPI.openChatWindow = openChatWindow: Invoke<'chatWindow:open'>
 contract.type ElectronAPI.openClaudeSignInPage = openClaudeSignInPage: Invoke<'claudeSignIn:openPage'>
+contract.type ElectronAPI.openCompanyFolder = openCompanyFolder: Invoke<'fs:openCompanyFolder'>
 contract.type ElectronAPI.openCompanySkillBackup = openCompanySkillBackup: Invoke<'skillShelf:openBackup'>
 contract.type ElectronAPI.openDocView = openDocView: Invoke<'docView:open'>
 contract.type ElectronAPI.openDocViewDriveVideo = openDocViewDriveVideo: Invoke<'docView:openDriveVideo'>
@@ -1174,6 +1176,7 @@ contract.type IpcInvokeChannels.'fs:createFile' = 'fs:createFile': { args: [path
 contract.type IpcInvokeChannels.'fs:delete' = 'fs:delete': { args: [path: string]; result: FileOpResult }
 contract.type IpcInvokeChannels.'fs:exists' = 'fs:exists': { args: [path: string]; result: boolean }
 contract.type IpcInvokeChannels.'fs:move' = 'fs:move': { args: [sourcePath: string, destPath: string]; result: FileOpResult }
+contract.type IpcInvokeChannels.'fs:openCompanyFolder' = 'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string } }
 contract.type IpcInvokeChannels.'fs:openVideo' = 'fs:openVideo': { args: [path: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'fs:readDirectory' = 'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
 contract.type IpcInvokeChannels.'fs:readDirectoryTree' = 'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
@@ -1628,6 +1631,7 @@ main.handle fs:createFile @ features/fs/ipc.ts (filePath: string, content: strin
 main.handle fs:delete @ features/fs/ipc.ts (targetPath: string)
 main.handle fs:exists @ features/fs/ipc.ts (targetPath: string)
 main.handle fs:move @ features/fs/ipc.ts (sourcePath: string, destinationPath: string)
+main.handle fs:openCompanyFolder @ features/fs/ipc.ts (companyId: string, folder: string)
 main.handle fs:openVideo @ features/fs/ipc.ts (filePath: string)
 main.handle fs:readDirectory @ features/fs/ipc.ts (dirPath: string)
 main.handle fs:readDirectoryTree @ features/fs/ipc.ts (dirPath: string, maxDepth: number = 2)
@@ -2403,6 +2407,8 @@ preload openChatWindow -> invoke chatWindow:open($0, $1)
 preload openChatWindow : (sessionId: string, request: ChatWindowOpenRequest) => Promise<ChatWindowOpenResult>
 preload openClaudeSignInPage -> invoke claudeSignIn:openPage()
 preload openClaudeSignInPage : () => Promise<boolean>
+preload openCompanyFolder -> invoke fs:openCompanyFolder($0, $1)
+preload openCompanyFolder : (companyId: string, folder: string) => Promise<{ success: boolean; error?: string | undefined; }>
 preload openCompanySkillBackup -> invoke skillShelf:openBackup($0, $1)
 preload openCompanySkillBackup : (rootPath: string, skillPath: string) => Promise<SimpleResult>
 preload openDocView -> invoke docView:open($0, $1)

@@ -134,6 +134,7 @@ const api: ElectronAPI = {
   // File system operations
   selectDirectory: () => invoke('dialog:selectDirectory'),
   registerAllowedRoot: (path: string) => invoke('fs:registerAllowedRoot', path),
+  openCompanyFolder: (companyId: string, folder: string) => invoke('fs:openCompanyFolder', companyId, folder),
   readDirectory: (path: string) => invoke('fs:readDirectory', path),
   readDirectoryTree: (path: string, maxDepth?: number) => invoke('fs:readDirectoryTree', path, maxDepth ?? 2),
   readFile: (path: string) => invoke('fs:readFile', path),

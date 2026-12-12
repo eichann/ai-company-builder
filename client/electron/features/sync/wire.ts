@@ -9,6 +9,7 @@ import { systemLockProbe } from '../../sync/open-files'
 import { createCommitMessages, type CommitMessagesDeps } from '../../services/commit-messages'
 import { createSyncActivity, gitMayBeRunningElsewhere } from '../../services/sync-activity'
 import type { AppGit } from '../../services/app-git'
+import { ownerFolderName } from '../../account-scope'
 import type { Session } from '../../services/session'
 import type { WriteAccessStore } from '../../write-access-store'
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -24,7 +25,7 @@ export interface SyncWiring extends Omit<CommitMessagesDeps, 'cwd'> {
   /** Sync's questions to the member (the shell's message boxes). */
   dialog: SyncDialog
   serverUrl: () => string
-  session: Pick<Session, 'cookies'>
+  session: Pick<Session, 'cookies' | 'userId'>
   writeAccess: WriteAccessStore
   /** An AI turn is running in some chat (automatic sync waits). */
   aiRunning: () => boolean
@@ -47,6 +48,8 @@ export function wireSync(ipc: IpcRegistrar, { paths, appGit, userDataDir, dialog
     api: createFetchSyncServerApi({ baseUrl: serverUrl, cookies: session.cookies }),
     generateCommitMessage: commitMessagesFor(appGit.create),
     now: () => new Date(),
+    // Whose the private folders' list kept in the checkout is (sync/private-sync.ts "another account's").
+    owner: () => { const id = session.userId(); return id ? ownerFolderName(serverUrl(), id) : null },
     platform: process.platform,
     log: console,
     otherGitRunning: options => gitMayBeRunningElsewhere(activity, aiRunning, options),

@@ -30,7 +30,7 @@ const sha = (data: Uint8Array | string) => createHash('sha256').update(data).dig
 /** A company folder with the shared folder: a checkout with its private-folder cache (what tells main its company). */
 async function company(id: string, skillEditing: { everywhere: boolean; folders: string[] } = { everywhere: false, folders: [] }) {
   const root = h.companyDir(id)
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
   writeFiles(root, {
     '.git/acb-private-scopes.json': JSON.stringify({ companyId: id, version: '1', fetchedAt: '', scopes: [] }),
     '.git/info/exclude': '',
@@ -116,7 +116,7 @@ test('skillAsk:ask sends the folder to the place\'s checker; output-like files s
 
 test('skillAsk refuses a working folder (it asks on the Skill shelf)', async () => {
   const parent = h.companyDir('parent-none-ask')
-  await h.invoke('fs:registerAllowedRoot', parent)
+  await h.allowRoot(parent)
   h.server.on('GET', '/api/companies/none-ask', { json: { success: true, data: { id: 'none-ask', name: 'n', folderKind: 'none' } } })
   h.server.on('GET', '/api/companies/none-ask/departments', { json: { success: true, data: [] } })
   h.server.on('GET', '/api/companies/none-ask/me/skill-shelf', { json: { success: true, data: { items: [] } } })

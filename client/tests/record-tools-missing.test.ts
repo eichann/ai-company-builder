@@ -28,7 +28,7 @@ const FUTURE = '2999-01-01T00:00:00.000Z'
  * `expiresAt(n)`: the n-th token's expiry as the server answers it (default: the first already past, as a turn past
  * the token's life; later ones ahead). `holdIssue(n)`: the n-th issue answers only when the promise settles.
  */
-function server(answers: { issue?: Answer[]; types?: Answer[]; call?: Answer[] }, opts: { run?: boolean; expiresAt?: (n: number) => string; holdIssue?: (n: number) => Promise<void> | undefined } = {}) {
+function server(answers: { issue?: Answer[]; types?: Answer[]; call?: Answer[] }, opts: { run?: boolean; expiresAt?: (n: number) => string; holdIssue?: (n: number) => Promise<void> | undefined; account?: { cookies: () => string[]; userId: () => string | null; generation: () => number } } = {}) {
   const seen: Seen[] = []
   const queues = { issue: [...(answers.issue ?? [])], types: [...(answers.types ?? [])], call: [...(answers.call ?? [])] }
   let issued = 0
@@ -57,7 +57,7 @@ function server(answers: { issue?: Answer[]; types?: Answer[]; call?: Answer[] }
     return reply(next(queues.call, { status: 200, body: { data: { ok: true } } }))
   }) as unknown as typeof globalThis.fetch
   const api = createRecordsApi({
-    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch, retryDelayMs: 0,
+    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch, retryDelayMs: 0, ...opts.account,
     ...(opts.run ? { runOf: () => ({ id: 'run-1', generation: 1 }) } : {}),
   })
   return { api, seen, issues: () => seen.filter(s => s.url.endsWith('/me/record-tokens')) }
@@ -140,6 +140,22 @@ test('a token refused before its expiry (ended because a newer turn started) is 
   assert.ok('access' in older)
   await assert.rejects(older.access.call('GET', '/my-turn'), (e: Error & { code?: string }) => e.code === 'RECORD_TOKEN_INVALID')
   assert.equal(s.issues().length, 1, 'no new token: issuing one would end the newer turn\'s')
+})
+
+// Security review 2026-12-13 item 14: A's turn outliving A's sign-out renewed its expired token with the cookies of
+// whoever was signed in then — B's — and went on as B. A turn's token is renewed (and ended) with the sign-in it began
+// under, and not at all once another sign-in came.
+test('a turn begun as A is never renewed as B: after another sign-in its expired token stays expired', async () => {
+  let user = 'A'; let generation = 1; let cookies = ['s=A']
+  const expired = { status: 401, body: { error: 'Unauthorized', code: 'RECORD_TOKEN_INVALID' } }
+  const s = server({ call: [expired] }, { account: { cookies: () => cookies, userId: () => user, generation: () => generation } })
+  const opened = await s.api.openTurnFor('co', ASK)
+  assert.ok('access' in opened)
+  user = 'B'; generation++; cookies = ['s=B']
+  await assert.rejects(opened.access.call('GET', '/my-turn'), (e: Error & { code?: string }) => e.code === 'RECORD_TOKEN_INVALID')
+  assert.equal(s.issues().length, 1, 'no token asked for B\'s sign-in')
+  await opened.access.close()
+  assert.ok(!s.seen.some(x => x.headers.Cookie === 's=B'), 'nothing of A\'s turn is sent with B\'s cookies')
 })
 
 test('the turn ending while its renewal is on the way: the new token is ended as soon as it comes, and never used', async () => {

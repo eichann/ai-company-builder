@@ -106,3 +106,27 @@ test('reads at the same time: only the one begun last decides what is kept', asy
   offline = true
   assert.equal((await reader.read('co')).state, 'unreadable', 'the older 200 does not bring the 所属 back')
 })
+
+// Security review 2026-12-13 item 15: an answer to a read begun as A that arrives after B signed in was still handed to
+// whoever asked (only what was kept was guarded); and a new consultation took its department texts from the 所属 kept
+// from an earlier read, whose permissions nobody could confirm now.
+test('a read begun before another sign-in answers "unreadable", never the earlier account\'s 所属', async () => {
+  let user = 'A'; let generation = 1; let cookies = ['s=A']
+  const session = { userId: () => user, cookies: () => cookies, generation: () => generation }
+  let release!: () => void
+  const fetch = (async () => { await new Promise<void>(r => { release = r }); return new Response(JSON.stringify({ success: true, data: good }), { status: 200 }) }) as unknown as typeof globalThis.fetch
+  const reader = createMyAffiliationReader({ session, serverUrl: () => 'https://s', fetch })
+  const pending = reader.read('co')
+  await new Promise(r => setTimeout(r, 0))
+  user = 'B'; generation = 2; cookies = ['s=B']
+  release()
+  assert.deepEqual(await pending, { state: 'unreadable' })
+})
+
+test('the chat\'s read takes only an answer read now: the 所属 kept from before is for the screen alone', async () => {
+  const { fetch } = answering(200, 'offline')
+  const reader = createMyAffiliationReader({ session: signedIn(), serverUrl: () => 'https://s', fetch })
+  assert.equal((await reader.read('co')).state, 'known')
+  assert.equal((await reader.read('co', { kept: false })).state, 'unreadable', 'offline: nothing confirmed now')
+  assert.equal((await reader.read('co')).state, 'known', 'the screen still shows the one kept')
+})

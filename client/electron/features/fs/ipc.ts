@@ -17,6 +17,7 @@ import type { DesktopShell, PathGuard, WindowPort } from '../ports'
 import { NAME_TAKEN_MESSAGE } from '../../../shared/file-names'
 import { isAtomicSaveRename, nameTaken, notDownloadedRefusal, personalLinkRefusal } from '../../file-guards'
 import { createCompanyWatchers } from './watchers'
+import { companyRootRefusal, type CompanyRootCheckDeps } from './company-roots'
 import { isVideoFileName } from '../../../shared/video-files'
 import { DROP_WORDS, dropRefusal } from '../../../shared/file-drop'
 import { LINK_ESCAPE_MESSAGE, OUTSIDE_ROOTS_MESSAGE } from '../../allowed-roots'
@@ -38,6 +39,8 @@ export interface FsDeps {
   onFileChanges?: (changes: FileChange[]) => void
   /** The clock a pasted image's name comes from (tests fix it). */
   now?: () => Date
+  /** Whether a folder is the signed-in account's company folder (`fs:openCompanyFolder`, company-roots.ts). */
+  companyRoots: CompanyRootCheckDeps
 }
 
 export interface FsFeature {
@@ -66,11 +69,22 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
     return selected
   })
 
-  // Register a directory as allowed for file system access (called when company folder is set)
+  // A company folder made or picked in this sign-in (already inside a root: the folder dialog's choice). Adds nothing
+  // new: a screen never widens the roots by naming a path (company-roots.ts; security review 2026-12-13 #13).
   ipc.handle('fs:registerAllowedRoot', async (_, dirPath: string) => {
-    if (dirPath && typeof dirPath === 'string') {
-      paths.add(dirPath)
+    try {
+      paths.add(paths.validate(dirPath))
+      return { success: true }
+    } catch {
+      return { success: false }
     }
+  })
+
+  // A remembered company folder opened again: only the signed-in account's company, and only that company's folder.
+  ipc.handle('fs:openCompanyFolder', async (_, companyId: string, folder: string) => {
+    const refusal = await companyRootRefusal(deps.companyRoots, companyId, folder)
+    if (refusal) return { success: false, error: refusal }
+    paths.add(folder)
     return { success: true }
   })
 

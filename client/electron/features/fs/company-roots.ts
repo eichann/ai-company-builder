@@ -1,0 +1,39 @@
+// Which folder a screen may make an allowed root (security review 2026-12-13 #13). A path the renderer names became a
+// root as it was (`fs:registerAllowedRoot`), so a screen could widen what the app's file IPC — and, through it, a
+// consultation — reaches to any folder on this computer, another account's company folder included. Now:
+//   - `fs:registerAllowedRoot` adds nothing new: only a folder already inside a root (one the member picked in the
+//     folder dialog during this sign-in, or a company folder opened below) is accepted.
+//   - `fs:openCompanyFolder(companyId, folder)` opens a remembered company folder: only for a company of the signed-in
+//     account (the server's list, electron/account-scope.ts `createMyCompanies`), and only a folder that is that
+//     company's: a clone whose origin is this company's repository, or — for a company without the shared folder
+//     (`none`) — a folder holding no `.git`.
+//   - Every root goes at a sign-out and when another account signs in (main.ts): the screen opens the new account's
+//     company again through the check.
+import fs from 'node:fs'
+import path from 'node:path'
+import { sameCompanyRemote } from '../../sync/company-folder'
+
+export const NOT_YOUR_COMPANY_FOLDER = 'この会社のフォルダとして開けませんでした。会社を選び直してください。'
+
+export interface CompanyRootCheckDeps {
+  /** The signed-in account belongs to the company (null: not known). */
+  isMine: (companyId: string) => Promise<boolean | null>
+  /** The company's folder kind as the server answers it now (`git`, `none`, …; null when it could not be read). */
+  folderKind: (companyId: string) => Promise<string | null>
+  /** remote.origin.url of the clone at `folder` (null when none). */
+  originOf: (folder: string) => Promise<string | null>
+  serverUrl: () => string
+}
+
+const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
+
+/** null: `folder` is this account's company folder for `companyId`; else the sentence the screen gets. */
+export async function companyRootRefusal(deps: CompanyRootCheckDeps, companyId: unknown, folder: unknown): Promise<string | null> {
+  if (typeof companyId !== 'string' || !COMPANY.test(companyId) || typeof folder !== 'string' || !path.isAbsolute(folder)) return NOT_YOUR_COMPANY_FOLDER
+  if ((await deps.isMine(companyId)) !== true) return NOT_YOUR_COMPANY_FOLDER
+  if (fs.existsSync(path.join(folder, '.git'))) {
+    const origin = await deps.originOf(folder).catch(() => null)
+    return origin && sameCompanyRemote(origin, `${deps.serverUrl()}/api/git-http/${companyId}.git`) ? null : NOT_YOUR_COMPANY_FOLDER
+  }
+  return (await deps.folderKind(companyId).catch(() => null)) === 'none' ? null : NOT_YOUR_COMPANY_FOLDER
+}

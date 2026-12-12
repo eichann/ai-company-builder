@@ -468,7 +468,17 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
 
 ## History store (`client/electron/chat-history-store.ts`, main process)
 
-- One JSON file per company: `<userData>/chat-history/<companyId>.json`, format
+- **Each account's own** (security review 2026-12-13 #4): everything below — consultations, the ones put away, the
+  hand-off memos and the AI's resume ids — lives under `<userData>/chat-history/accounts/<owner>/` and
+  `<userData>/chat-handoffs/accounts/<owner>/` (`owner` = `ownerFolderName`, a digest of server × account,
+  `electron/account-scope.ts`). `features/chat-history/wire.ts` keeps one store per account and hands out forwarders
+  (`forwardToCurrent`) that reach the account signed in last (`signedIn`, from `onSignedIn`); before anyone signed in a
+  call fails. Putting away by itself runs for the current account only. History an older app wrote by company alone is
+  moved once, untouched, to `<userData>/chat-history-unowned/<time>/` (`setAsideUnowned`) and read by nobody — never handed to the
+  next person who signs in. Every `chatHistory:*` / `handoff:*` handler naming a company checks it is one of the signed-in
+  account's (`mayOpen`: `GET /api/companies` once per sign-in, `createMyCompanies`; not known offline = allowed) — the
+  synchronous unload save excepted. Tests: `ipc-app.test.ts` 「chat history is the account's own…」, `chat-history-owners.test.ts`.
+- One JSON file per company (in the account's folder above): `<…>/<companyId>.json`, format
   `{ sessions, deletedSessionIds }` (written compact). Unknown top-level keys are kept, so older
   app versions still read it.
 - Reads come from an in-memory copy, loaded once and reloaded only when the file's identity

@@ -23,7 +23,7 @@ before(async () => {
   outside = h.companyDir('outside')
   commitRepo(h.base, outside, { 'secret.txt': 'outside' })
   root = h.companyDir('acme')
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
 })
 after(() => h.shutdown())
 
@@ -235,11 +235,11 @@ test('git:inspectCompanyFolder: online decision; offline only a clone of this co
   const url = serverRepo('inspect', { '営業/a.md': 'a' })
   h.server.on('GET', '/api/git/repos/co-i', { json: { success: true, data: { companyId: 'co-i', httpsUrl: url } } })
   const empty = h.companyDir('inspect-empty')
-  await h.invoke('fs:registerAllowedRoot', empty)
+  await h.allowRoot(empty)
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', empty, 'co-i'), { success: true, decision: { action: 'firstSetup' } })
   const busy = h.companyDir('inspect-busy')
   writeFiles(busy, { 'mine.txt': 'mine' })
-  await h.invoke('fs:registerAllowedRoot', busy)
+  await h.allowRoot(busy)
   const refused = await h.invoke<{ success: boolean; decision: { action: string; reason: string } }>('git:inspectCompanyFolder', busy, 'co-i')
   assert.deepEqual([refused.success, refused.decision.action, refused.decision.reason], [true, 'refuse', 'notEmpty'])
 
@@ -248,7 +248,7 @@ test('git:inspectCompanyFolder: online decision; offline only a clone of this co
   const clone = h.companyDir('inspect-clone')
   commitRepo(h.base, clone, { 'a.md': 'a' })
   git(h.base, clone, ['remote', 'add', 'origin', `${SERVER_URL}/api/git-http/co-i.git`])
-  await h.invoke('fs:registerAllowedRoot', clone)
+  await h.allowRoot(clone)
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', clone, 'co-i'), { success: true, offline: true, decision: { action: 'existingClone' } })
   const offlineMessage = 'サーバーに接続できませんでした。インターネット接続を確認して、もう一度お試しください。'
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', clone, 'co-other'), { success: false, error: offlineMessage })
@@ -263,7 +263,7 @@ test('git:setupCompanyRemote: join (full or picked departments), owner first pus
   h.server.on('GET', '/api/companies/co-x/departments', { json: { success: true, data: [{ folder: '営業' }, { folder: '開発' }, { folder: 'a/b' }] } })
   const setup = async (name: string, companyId: string, selected?: string[]) => {
     const dir = h.companyDir(name)
-    await h.invoke('fs:registerAllowedRoot', dir)
+    await h.allowRoot(dir)
     return { dir, result: await h.invoke<Record<string, unknown>>('git:setupCompanyRemote', dir, companyId, selected) }
   }
 
@@ -289,7 +289,7 @@ test('git:setupCompanyRemote: join (full or picked departments), owner first pus
   h.server.on('GET', '/api/git/repos/co-o', { json: { success: true, data: { companyId: 'co-o', httpsUrl: ownerUrl } } })
   const owner = h.companyDir('owner')
   writeFiles(owner, { '営業/plan.md': 'p' })
-  await h.invoke('fs:registerAllowedRoot', owner)
+  await h.allowRoot(owner)
   assert.deepEqual(await h.invoke('git:setupCompanyRemote', owner, 'co-o'), { success: true, remoteUrl: ownerUrl, cloned: false, message: `Git remote configured: ${ownerUrl}` })
   assert.equal(fs.readFileSync(path.join(owner, '.gitignore'), 'utf-8'), '.DS_Store\n*.log\nnode_modules/\n.backups/\n.workspace/\n# Secrets — never sync (local only)\n.env\n.env.*\n!.env.example\n!.env.sample\n')
   assert.equal(git(h.base, h.base, ['--git-dir', ownerUrl.slice('file://'.length), 'log', '--format=%s', '--all']).trim(), 'Initial commit')
@@ -297,7 +297,7 @@ test('git:setupCompanyRemote: join (full or picked departments), owner first pus
   // Refusals change nothing in the folder.
   const busy = h.companyDir('setup-busy')
   writeFiles(busy, { 'mine.txt': 'mine' })
-  await h.invoke('fs:registerAllowedRoot', busy)
+  await h.allowRoot(busy)
   const refused = await h.invoke<{ success: boolean; refused: boolean; error: string }>('git:setupCompanyRemote', busy, 'co-x')
   assert.deepEqual([refused.success, refused.refused, typeof refused.error], [false, true, 'string'])
   assert.deepEqual(fs.readdirSync(busy), ['mine.txt'])

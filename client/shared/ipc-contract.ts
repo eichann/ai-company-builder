@@ -535,6 +535,8 @@ export interface IpcInvokeChannels {
   // File system (every path is checked against the allowed roots)
   'dialog:selectDirectory': { args: []; result: string | null }
   'fs:registerAllowedRoot': { args: [path: string]; result: { success: boolean } }
+  /** A remembered company folder opened again: the signed-in account's company, and that company's folder only. */
+  'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string } }
   'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
   'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
   'fs:readFile': { args: [path: string]; result: string | null }
@@ -1268,6 +1270,7 @@ export interface ElectronAPI {
   // File system
   selectDirectory: Invoke<'dialog:selectDirectory'>
   registerAllowedRoot: Invoke<'fs:registerAllowedRoot'>
+  openCompanyFolder: Invoke<'fs:openCompanyFolder'>
   readDirectory: Invoke<'fs:readDirectory'>
   /** maxDepth defaults to 2. */
   readDirectoryTree: (path: string, maxDepth?: number) => Promise<InvokeResult<'fs:readDirectoryTree'>>

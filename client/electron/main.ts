@@ -38,6 +38,7 @@ import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
 import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
 import type { ChatWindowStatus } from '../shared/chat-windows'
 import { createSession } from './services/session'
+import { createMyCompanies, ownerFolderName } from './account-scope'
 import { createInFlightReads } from './services/in-flight-reads'
 import { createPushSignalFanout } from './services/push-signal-fanout'
 import { createTurnReads } from './services/turn-reads'
@@ -552,7 +553,11 @@ registerNotificationsIpc(ipc, notices)
 let archiveUse: ConsultationUse | null = null
 startup.mark('main.servicesWired')
 let historyLoads = 0
+// The companies the signed-in account belongs to (electron/account-scope.ts): what a screen's company id is checked
+// against (the history below, the company folders in fs). Not known (offline): the history opens, as before.
+const myCompanies = createMyCompanies({ serverUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation })
 const chatHistory = wireChatHistory(ipc, {
+  mayOpen: async companyId => session.userId() !== null && (await myCompanies.isMine(companyId)) !== false,
   userDataDir: userDataDir(),
   shellEnv,
   claudeCli,
@@ -704,7 +709,7 @@ const skillUses = createSkillUseReporter({
 // are made below (they need this API); bound once they exist, long before any turn runs.
 let jobRunRefused: (companyId: string, conversationId: string, runId: string, status: number, code: string | undefined) => void = () => {}
 const recordsApi = createRecordsApi({
-  baseUrl: getServerApiUrl, cookies: session.cookies, log: console, runOf: aiRunRegistry.runOf,
+  baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation, log: console, runOf: aiRunRegistry.runOf,
   beforeWrite: conversationId => skillUses.settled(conversationId),
   onRunRefused: (companyId, conversationId, run, status, code) => jobRunRefused(companyId, conversationId, run.id, status, code),
 })
@@ -1244,11 +1249,16 @@ const browserWrites = wireBrowserWriteLines(ipc, {
 // 所属 (tasks.md "Each member's affiliation"): one reader for the screen (IPC) and the chat's instruction texts; what it
 // kept is the signed-in member's alone.
 const myAffiliation = createMyAffiliationReader({ session, serverUrl: getServerApiUrl })
+// The account the allowed roots were opened for (cleared when another one signs in).
+let rootsOwner: string | null = null
 
 registerAuthIpc(ipc, {
   session,
   serverUrl: getServerApiUrl,
   onSignedOut: () => {
+    // No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
+    allowedRoots.clear()
+    rootsOwner = null
     myAffiliation.forget()
     writeAccessStore.clear()
     agentControl.signedOut()
@@ -1280,6 +1290,11 @@ registerAuthIpc(ipc, {
     writingStyles.signedOut()
   },
   onSignedIn: userId => {
+    // Everything of the history is this account's from now on (features/chat-history/wire.ts).
+    const owner = ownerFolderName(getServerApiUrl(), userId)
+    chatHistory.signedIn(owner)
+    // Another account than the folders were opened for: none of them stays reachable.
+    if (rootsOwner !== owner) { allowedRoots.clear(); rootsOwner = owner }
     myAffiliation.forget()
     tomariGate.forget()
     writingStyles.signedOut()
@@ -1352,6 +1367,17 @@ const files = registerFsIpc(ipc, {
   // A skill the AI (or anything else) created, changed or removed is scanned
   // afresh by the next skills:list.
   onFileChanges: changes => skills.invalidateForChanges(changes),
+  // A remembered company folder opened again: the signed-in account's company and that company's folder only.
+  companyRoots: {
+    isMine: companyId => myCompanies.isMine(companyId),
+    folderKind: async companyId => {
+      const res = await fetch(`${getServerApiUrl()}/api/companies/${encodeURIComponent(companyId)}`, { headers: { Cookie: session.cookies().join('; ') }, redirect: 'error' })
+      const body = res.ok ? await res.json() as { data?: { folderKind?: unknown } } | null : null
+      return typeof body?.data?.folderKind === 'string' ? body.data.folderKind : null
+    },
+    originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
+    serverUrl: getServerApiUrl,
+  },
 })
 lifecycle.beforeQuit(() => files.closeWatchers())
 // A rich reply kept as a page in the member's 今日のフォルダ (features/reply-pages): main alone builds its path.
