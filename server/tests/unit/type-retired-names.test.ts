@@ -7,6 +7,8 @@
  * - a company's type file that brings back a field, link, state or action name an earlier stored
  *   version had and the version in force dropped leaves the definition in force (problem
  *   `retired_name_reused`); the same history without the name coming back is accepted;
+ * - only removals stored since the check exists (`RETIRED_NAMES_SINCE`) count: a name dropped
+ *   before stays usable — the core task's `customer` link of task v4 may still be added;
  * - a retired type's file takes no new definition (problem `retired_type`), even an additive one;
  * - a plugin's newer version that brings back a retired name, or any version of a retired type,
  *   is not stored and reported as a conflict.
@@ -20,8 +22,14 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { applyRecordChanges, currentTypes } from '../../src/services/record-index'
 import { businessTypePlan } from '../../src/services/plugin-service-common'
 import { canonicalTypeJson, parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
+import { RETIRED_NAMES_SINCE, reusedRetiredNames } from '../../../shared/core/record-type-retired'
+import { coreTypeDefinitions } from '../../../shared/core/core-types'
+import { TASK_V4_TEXT } from '../helpers/task-v4'
 
 const TS = '2026-12-12T00:00:00.000Z'
+/** Stored once the check exists / before it. */
+const AFTER = '2026-12-20T00:00:00.000Z'
+const BEFORE = '2026-11-20T00:00:00.000Z'
 let conn: Database.Database
 let source: CompanyDataSource
 
@@ -46,9 +54,9 @@ function def(name: string, text: string): TypeDefinition {
 }
 
 /** Store a version as if an earlier build had accepted it (the history a migration leaves). */
-function stored(name: string, text: string, source_: 'file' | 'plugin' = 'file') {
+function stored(name: string, text: string, source_: 'file' | 'plugin' = 'file', createdAt = AFTER) {
   const d = def(name, text)
-  source.forCompany('a').records.insertTypeVersion({ name, version: d.version, definition: canonicalTypeJson(d), source: source_, commitSha: null, createdAt: TS })
+  source.forCompany('a').records.insertTypeVersion({ name, version: d.version, definition: canonicalTypeJson(d), source: source_, commitSha: null, createdAt })
 }
 
 function push(changes: Record<string, string>, retired?: (type: string) => boolean) {
@@ -77,7 +85,7 @@ beforeEach(() => {
     links: '  coach_of: { label: 担当, target: student, cardinality: many }\n  contract: { label: 契約, target: student, cardinality: one }\n',
     states: '[enrolled, paused, completed]',
     actions: '  complete: { label: 修了にする, from: [enrolled], to: completed, who: [admin] }\n  pause: { label: 休む, from: [enrolled], to: paused, who: [admin] }\n',
-  }))
+  }), 'file', BEFORE)
   stored('student', STUDENT(2))
 })
 
@@ -92,6 +100,14 @@ describe('the type index', () => {
     expect(inForce('student')).toBe(2)
     const p = problems().find(x => x.kind === 'retired_name_reused')
     expect(p?.detail).toContain(word)
+  })
+
+  it('a name removed before the check existed may come back (nothing newly refused)', () => {
+    stored('older', STUDENT(1, { states: '[enrolled, paused, completed]' }), 'file', BEFORE)
+    stored('older', STUDENT(2), 'file', BEFORE)
+    push({ '.acb/types/older.md': STUDENT(3, { states: '[enrolled, completed, paused]' }) })
+    expect(inForce('older')).toBe(3)
+    expect(problems()).toEqual([])
   })
 
   it('a new name with the same history is an ordinary additive version', () => {
@@ -109,6 +125,21 @@ describe('the type index', () => {
     expect(inForce('student')).toBe(2)
     expect(inForce('person')).toBe(1)
     expect(problems().map(p => p.kind)).toEqual(['retired_type'])
+  })
+})
+
+describe('the core task’s old customer link', () => {
+  const task = coreTypeDefinitions().find(d => d.name === 'task')!
+  const v4 = def('task', TASK_V4_TEXT)
+  const extended: TypeDefinition = { ...task, version: task.version + 1, links: { ...task.links, customer: v4.links.customer } }
+
+  it('a company extending task with customer is still accepted: the core dropped it before the check', () => {
+    expect(BEFORE < RETIRED_NAMES_SINCE).toBe(true)
+    expect(reusedRetiredNames([{ definition: v4, createdAt: '2026-11-01T00:00:00.000Z' }, { definition: task, createdAt: BEFORE }], extended)).toEqual([])
+  })
+
+  it('the same removal stored after the check exists would retire it', () => {
+    expect(reusedRetiredNames([{ definition: v4, createdAt: BEFORE }, { definition: task, createdAt: AFTER }], extended).join()).toContain('つながり「customer」')
   })
 })
 

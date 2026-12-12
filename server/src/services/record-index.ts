@@ -40,7 +40,7 @@ import { findPrivateScope } from '../../shared/core/permissions'
 import {
   canonicalTypeJson, compareTypeDefinitions, parseTypeFile, storedTypeDefinition, typeNameOfPath, type TypeDefinition,
 } from '../../shared/core/record-types'
-import { retiredTypeWords, reusedRetiredNames } from '../../shared/core/record-type-retired'
+import { retiredTypeWords, reusedRetiredNames, type StoredTypeVersion } from '../../shared/core/record-type-retired'
 import { fileLinkPath, parseRecordFile, RECORD_ID_RE, type ParsedRecordFile } from '../../shared/core/records'
 import type { ScopeWithRules } from '../../shared/core/permissions'
 import type { Clock } from '../ports/clock'
@@ -71,11 +71,11 @@ export function currentTypes(records: RecordRepository): Map<string, CurrentType
 }
 
 /** Every stored version of every type, oldest first per name (what `reusedRetiredNames` reads). */
-export function typeHistory(records: RecordRepository): Map<string, TypeDefinition[]> {
-  const out = new Map<string, TypeDefinition[]>()
+export function typeHistory(records: RecordRepository): Map<string, StoredTypeVersion[]> {
+  const out = new Map<string, StoredTypeVersion[]>()
   for (const row of records.typeVersions()) {
     const list = out.get(row.name) ?? []
-    list.push(storedTypeDefinition(row.definition))
+    list.push({ definition: storedTypeDefinition(row.definition), createdAt: row.createdAt })
     out.set(row.name, list)
   }
   return out

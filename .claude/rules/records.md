@@ -237,8 +237,10 @@ missing or not a boolean is its default —, `TYPE_FEATURE`, `FEATURE_TOOLS`, `F
 - **Retired names are never used again** (stage B, `shared/core/record-type-retired.ts`): the ledger,
   stored values and kept versions name things by their internal names, so a name coming back would
   make old entries read as something they never meant. A field, link, state or action name that a
-  stored version of the type had and the version in force no longer has (the core `task`'s
-  `customer` link of task v4, renamed in the core reshape, is one) is refused when it comes back:
+  stored version of the type had and the version in force no longer has, removed by a version stored
+  from `RETIRED_NAMES_SINCE` (2026-12-13) on, is refused when it comes back — names that disappeared
+  before the check existed stay usable, so nothing a company could do before is newly refused (the
+  core `task`'s `customer` link of task v4, renamed in the core reshape, may still be added):
   the type index reports `retired_name_reused` and keeps the definition in force
   (`applyRecordChanges`); a plugin's newer version is a conflict (`businessTypePlan`, the same 409
   `TYPE_EXTENSION_CONFLICT`). A type a migration retired takes no new definition under its name,

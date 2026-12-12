@@ -6,6 +6,10 @@
  * type retired by a migration (its records moved to new types and kept as 見るだけ) keeps its name
  * the same way: no other definition takes it.
  *
+ * Only names a version stored from `RETIRED_NAMES_SINCE` on removed count: a name that disappeared
+ * before the check existed (the core `task`'s `customer` link, renamed in the core reshape) stays
+ * usable, so nothing a company could do before is newly refused.
+ *
  * Pure: the callers (the server's type index, a business plugin's type store) pass the stored
  * versions and say which types are retired. The push checker does not ask this — it sees only the
  * file before and after a push, not the versions kept on the server.
@@ -19,18 +23,33 @@ const PARTS = [
   { word: '操作', names: (d: TypeDefinition) => Object.keys(d.actions) },
 ] as const
 
+/** When the check began (owner decision 2026-12-12): only removals stored from then on retire a name. */
+export const RETIRED_NAMES_SINCE = '2026-12-13T00:00:00.000Z'
+
+/** One stored version of a type and when it was stored (`record_types.created_at`). */
+export interface StoredTypeVersion {
+  definition: TypeDefinition
+  createdAt: string
+}
+
 /**
  * What `next` brings back that the type retired: a field, link, state or action name some stored
- * version had and the version in force (the highest of `history`) does not. Sentences for the
- * type's author; empty when there is nothing (or no history: a new type has retired nothing).
+ * version had and the version in force (the highest of `history`) does not, removed by a version
+ * stored from `RETIRED_NAMES_SINCE` on (the first version without it after its last one with it).
+ * Sentences for the type's author; empty when there is nothing (or no history).
  */
-export function reusedRetiredNames(history: readonly TypeDefinition[], next: TypeDefinition): string[] {
-  if (history.length === 0) return []
-  const inForce = history.reduce((a, b) => (b.version > a.version ? b : a))
+export function reusedRetiredNames(history: readonly StoredTypeVersion[], next: TypeDefinition): string[] {
+  const versions = [...history].sort((a, b) => a.definition.version - b.definition.version)
+  if (versions.length === 0) return []
   const out: string[] = []
   for (const part of PARTS) {
-    const now = new Set(part.names(inForce))
-    const retired = new Set(history.flatMap(d => part.names(d)).filter(n => !now.has(n)))
+    const retired = new Set<string>()
+    const now = new Set(part.names(versions[versions.length - 1].definition))
+    for (let i = 0; i + 1 < versions.length; i++) {
+      if (versions[i + 1].createdAt < RETIRED_NAMES_SINCE) continue
+      const after = new Set(part.names(versions[i + 1].definition))
+      for (const n of part.names(versions[i].definition)) if (!after.has(n) && !now.has(n)) retired.add(n)
+    }
     for (const n of part.names(next)) if (retired.has(n)) out.push(`${part.word}「${n}」は前の版でやめた名前です。別の名前を付けてください`)
   }
   return out
