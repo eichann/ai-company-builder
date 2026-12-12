@@ -38,6 +38,30 @@ import { checkValue } from './values'
 
 /** The ledger action of a record made by a move (its first entry). */
 export const MIGRATION_CREATE_ACTION = 'migrate_create'
+
+/**
+ * What a move wrote besides state and fields, in its create entry: each link (`links.<name>`, the targets in order) and
+ * the audience (`place.audience`). 戻す compares the record with it (`migrationMadeShapeDiffers`): a link or an audience
+ * changed by a path that writes no entry (an import's link update) is still seen as a change.
+ */
+export function migrationMadeShape(links: readonly RecordLinkRow[], audienceId: string | null): LedgerChange[] {
+  const names = [...new Set(links.map(l => l.name))].sort()
+  return [
+    ...names.map(name => ({ field: `links.${name}`, before: null, after: shapeTargets(links.filter(l => l.name === name)) })),
+    ...(audienceId !== null ? [{ field: 'place.audience', before: null, after: audienceId }] : []),
+  ]
+}
+
+function shapeTargets(rows: readonly RecordLinkRow[]): string {
+  return [...rows].sort((a, b) => a.position - b.position).map(l => l.targetId ?? 'file').join(',')
+}
+
+/** Does the record's links or audience differ from what its create entry says the move wrote? */
+export function migrationMadeShapeDiffers(entry: LedgerEntry, links: readonly RecordLinkRow[], audienceId: string | null): boolean {
+  const want = new Map(entry.changes.filter(c => c.field.startsWith('links.') || c.field === 'place.audience').map(c => [c.field, c.after]))
+  const now = new Map(migrationMadeShape(links, audienceId).map(c => [c.field, c.after]))
+  return want.size !== now.size || [...want].some(([k, v]) => now.get(k) !== v)
+}
 /** The first entry's note (no old id, no run detail: the bookkeeping tables hold those). */
 export const MIGRATION_CREATE_NOTE = '前の形の記録から移しました'
 
@@ -226,6 +250,11 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       const book = bookOf(companyId)
 
       return deps.transactions.run((): MigrationOutcome<{ recordId: string; created: boolean }> => {
+        // The run and the type again, in the write's transaction (Codex review 2026-12-13): a rollback or 済み committed
+        // since the checks above (another process) writes nothing.
+        const still = openRun(companyId, runId)
+        if (!still.ok) return still
+        if (deps.retirement(companyId, input.type) !== 'moving') return refuse('type-not-moving')
         const olds = oldRows(records, run, oldIds)
         if (!olds) return refuse('old-record-missing')
         const made = book.made(run.oldType, input.role, input.groupKey)
@@ -258,6 +287,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
           const changes: LedgerChange[] = [
             { field: 'state', before: null, after: input.state },
             ...Object.entries(fields).filter(([, v]) => v !== null).map(([field, after]) => ({ field, before: null, after })),
+            ...migrationMadeShape(links.rows, place.audience?.id ?? null),
           ]
           const entry: LedgerEntry = {
             recordId: id, version: 1, action: MIGRATION_CREATE_ACTION, fromState: null, toState: input.state,
@@ -299,6 +329,8 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       const records = recordsOf(companyId)
       const book = bookOf(companyId)
       return deps.transactions.run((): MigrationOutcome<{ written: boolean }> => {
+        const still = openRun(companyId, runId)
+        if (!still.ok) return still
         if (!oldRows(records, run, [input.oldId])) return refuse('old-record-missing')
         const was = book.destination(run.oldType, input.oldId, input.role)
         if (was) return was.result === input.result && was.reason === input.reason ? { ok: true, written: false } : refuse('destination-differs', input.oldId)

@@ -40,7 +40,7 @@ import type { MigrationRunRow } from '../ports/record-migrations'
 import type { RecordRow } from '../ports/records'
 import type { Transactions } from '../ports/transactions'
 import { recordReaders } from './record-access'
-import { createMigrationRecordWriter, placeWithinOld, type MigrationRefusal, type Place } from './record-engine/migration-writer'
+import { createMigrationRecordWriter, migrationMadeShapeDiffers, placeWithinOld, type MigrationRefusal, type Place } from './record-engine/migration-writer'
 import { checkValue } from './record-engine/values'
 import { currentTypes } from './record-index'
 import { createTypeRetirement, recordedMigrationRuns } from './type-retirement'
@@ -220,6 +220,9 @@ export type RollbackResult =
   | { ok: false; reason: 'run-not-found' | 'run-not-open' | 'not-latest-run' | 'changed'; changed?: Array<{ id: string; what: string[] }> }
 
 const PAGE = 500
+
+/** A viewer's report: the words for a row whose question also involves a record the viewer does not read. */
+const VAGUE_WORDS = 'ほかの記録とあわせて確かめることがあります（詳しくは管理する人が確かめます）'
 
 /** Thrown inside apply's first transaction to roll the run's start back and answer this instead. */
 class ApplyStop extends Error {
@@ -499,16 +502,22 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
       const header = ['旧記録', '結果', ...plan.roles, '未確認のこと', '確認したこと', '移さなかった情報', '見える人の変化']
       const lines = [`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`]
       const cell = (s: string) => s.replace(/[|\r\n]/g, ' ')
+      // A question about several old records draws its words (a reason to wait, a note) from all of them (Codex review
+      // 2026-12-13): on a row that shares one with a record this member does not read, those words are one fixed line
+      // — nothing about the other record, not even how many there are.
+      const hidden = new Set([...live.rows].filter(([, r]) => !reads(r)).map(([id]) => id))
+      const touched = new Set((plan.questions ?? []).filter(q => q.oldIds.some(o => hidden.has(o))).flatMap(q => q.oldIds))
       for (const id of [...live.rows.keys()].sort()) {
         const old = live.rows.get(id) as RecordRow
         if (!reads(old)) continue
+        const vague = touched.has(id)
         const mine = plan.records.filter(p => p.oldIds.includes(id))
         const left = plan.left.filter(l => l.oldId === id)
         const result = mine.length === 0 && left.length > 0 ? (left.some(l => l.result === 'needs_review') ? '要確認' : '対象外')
           : left.length > 0 ? `一部 要確認（${left.map(l => l.role).join('・')}）` : '移す'
         const groups = plan.roles.map(r => {
           const p = mine.find(x => x.role === r)
-          if (!p) return left.find(l => l.role === r)?.reason ?? '—'
+          if (!p) { const l = left.find(x => x.role === r); return l ? (vague ? VAGUE_WORDS : l.reason) : '—' }
           const all = p.oldIds.every(o => live.rows.has(o) && reads(live.rows.get(o) as RecordRow))
           return `${handleOf(secret, p.role, p.groupKey)}${all && p.oldIds.length > 1 ? `（旧記録${p.oldIds.length}件から）` : ''}`
         })
@@ -524,7 +533,8 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
           }
           return narrower ? '狭くなる' : '変わらない'
         })()
-        const notes = (kind: MigrationNote['kind']) => plan.notes.filter(n => n.oldId === id && n.kind === kind).map(n => n.text).join('／') || '—'
+        const notes = (kind: MigrationNote['kind']) => (vague && kind !== 'not_carried' ? VAGUE_WORDS
+          : plan.notes.filter(n => n.oldId === id && n.kind === kind).map(n => n.text).join('／') || '—')
         lines.push(`| ${[id, result, ...groups, notes('unconfirmed'), notes('confirmed'), notes('not_carried'), change].map(cell).join(' | ')} |`)
       }
       lines.push('', 'あなたが見られない記録があれば、見られる人に別の表を渡します。')
@@ -640,7 +650,10 @@ export function createTypeMigration(deps: TypeMigrationDeps) {
           const what: string[] = []
           if (!row || row.removedAt !== null || row.updatedAt !== row.createdAt) what.push('row')
           if (states.get(id)?.version !== 1) what.push('state')
-          if (records.ledger(id).length !== 1) what.push('ledger')
+          const ledger = records.ledger(id)
+          if (ledger.length !== 1) what.push('ledger')
+          // Links and audience against what the move wrote: a path that writes no entry (an import's link update) too.
+          else if (migrationMadeShapeDiffers(ledger[0], records.linksFrom([id]), row?.audience?.id ?? null)) what.push('links-or-audience')
           if (linkedFrom.has(id)) what.push('linked')
           if (what.length > 0) changed.push({ id, what })
         }

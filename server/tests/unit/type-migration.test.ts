@@ -30,7 +30,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Transactions } from '../../src/ports/transactions'
 import { ensureCoreTypes } from '../../src/services/record-index'
-import { createRecordEngine } from '../../src/services/record-engine'
+import { createExternalRecordWriter, createRecordEngine } from '../../src/services/record-engine'
 import { recordReaders } from '../../src/services/record-access'
 import { createTypeRetirement } from '../../src/services/type-retirement'
 import {
@@ -266,6 +266,32 @@ describe('試す', () => {
     expect(kou.join('\n')).not.toMatch(/\b[PC]\d{2}\b/)
   })
 
+  it('a question shared with a record the viewer does not read: its words are one fixed line (Codex review 2026-12-13)', () => {
+    const listed = EDU_STUDENTS.find(r => 'members' in r.place)!
+    const listedOn = (listed.place as { members: Array<keyof typeof EDU_PEOPLE> }).members
+    const insider = EDU_PEOPLE[listedOn.find(k => EDU_PEOPLE[k].role === 'member')!].id
+    const outsider = EDU_PEOPLE[(['kou', 'otsu', 'hei', 'tei'] as const).find(k => !listedOn.includes(k))!].id
+    const hiddenId = idOf.get(listed.key) as string
+    const waiting = EDU_STUDENTS.find(r => 'folder' in r.place && answerKey[idOf.get(r.key) as string].result === 'needs_review')!
+    const waitingId = idOf.get(waiting.key) as string
+    const asking: MigrationConversion = { ...conversion, convert: x => {
+      const p = conversion.convert(x)
+      p.notes.push({ oldId: waitingId, kind: 'unconfirmed', text: '別の記録の法人名は架空物流C' })
+      p.questions = [{ id: 'corporate:x', kind: 'corporate', oldIds: [waitingId, hiddenId], choices: ['a', 'b'], blocking: true, answered: false }]
+      return p
+    } }
+    const r = migration.trial(CO, asking, answerKey)
+    if (!r.ok) throw new Error(JSON.stringify(r))
+    const line = (u: string) => (migration.viewerReport(CO, u, asking, answerKey, r.plan) as string[]).find(l => l.includes(waitingId)) as string
+    const reasonWords = answerKey[waitingId].reviewReason as string
+    expect(line(insider)).toContain(reasonWords)
+    expect(line(insider)).toContain('架空物流C')
+    expect(line(outsider)).not.toContain(reasonWords)
+    expect(line(outsider)).not.toContain('架空物流C')
+    expect(line(outsider)).toContain('ほかの記録とあわせて確かめることがあります')
+    expect(line(outsider)).not.toMatch(/\d+ ?件/)
+  })
+
   it('a plan that misses an old record, or would be read more widely, is not packaged', () => {
     const answers = structuredClone(answerKey)
     const listed = EDU_STUDENTS.find(r => 'members' in r.place && answers[idOf.get(r.key) as string].result === 'migrated')!
@@ -335,6 +361,20 @@ describe('切り替える', () => {
     expect(r).toMatchObject({ ok: false, reason: 'package-stale' })
     expect(count('record_migration_runs')).toBe(0)
     expect(retirements()).toEqual({})
+    expect(count('records', " AND type IN ('edu_person', 'edu_contract', 'edu_enrollment')")).toBe(0)
+  })
+
+  it('a rollback committed between a make\'s checks and its write: nothing lands in the withdrawn type (Codex review 2026-12-13)', () => {
+    const pkg = trialPackage()
+    conn.close()
+    let n = 0
+    // Write 1 starts the run; write 2 is the first make: another process rolls the run back just before it.
+    open(real => ({ run: fn => {
+      if (++n === 2) conn.prepare("UPDATE record_migration_runs SET state = 'rolled_back' WHERE company_id = ?").run(CO)
+      return real.run(fn)
+    } }))
+    const r = migration.apply(CO, conversion, pkg, OWNER)
+    expect(r.ok).toBe(false)
     expect(count('records', " AND type IN ('edu_person', 'edu_contract', 'edu_enrollment')")).toBe(0)
   })
 
@@ -420,6 +460,26 @@ describe('戻す', () => {
     const made = await engineOn(conn).create({ companyId: CO, userId: OWNER, role: 'owner' }, { kind: 'human' }, { type: 'edu_person', title: '新しく来た人', folder: EDU_DEPARTMENTS[0] })
     if (!made.ok) throw new Error(JSON.stringify(made.body))
     expect(migration.rollback(CO, r.runId)).toEqual({ ok: false, reason: 'changed', changed: [{ id: made.value.record.id, what: ['not-made-by-the-move'] }] })
+    expect(book().run(r.runId)?.state).toBe('done')
+  })
+
+  it('a made record\'s own links changed without an entry (an import): not rolled back (Codex review 2026-12-13)', () => {
+    const r = applied(trialPackage())
+    const contract = conn.prepare("SELECT r.id FROM records r WHERE r.company_id = ? AND r.type = 'edu_contract' AND (SELECT count(*) FROM record_links l WHERE l.company_id = r.company_id AND l.source_id = r.id AND l.name = 'learners') > 1 LIMIT 1").get(CO) as { id: string }
+    const learners = recs().linksFrom([contract.id]).filter(l => l.name === 'learners').map(l => l.targetId as string)
+    const writer = createExternalRecordWriter({
+      companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => 0 },
+      ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID().replace(/-/g, '') },
+      isMember: (co, u) => roleOf(co, u) !== null, roleOf, notify: () => {},
+    })
+    const imported = writer.apply(CO, {
+      recordId: contract.id, type: 'edu_contract', folder: null, audience: null, title: null, fields: {}, links: { learners: learners.slice(0, 1) },
+      action: 'p.import', source: 'p', receipt: { system: 'p', objectId: '1', at: TS } as never,
+    })
+    expect(imported).toMatchObject({ ok: true, changed: false })
+    // The import wrote no entry and no version: only the comparison with what the move wrote sees it.
+    expect(recs().ledger(contract.id)).toHaveLength(1)
+    expect(migration.rollback(CO, r.runId)).toEqual({ ok: false, reason: 'changed', changed: [{ id: contract.id, what: ['links-or-audience'] }] })
     expect(book().run(r.runId)?.state).toBe('done')
   })
 

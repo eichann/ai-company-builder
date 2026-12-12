@@ -2214,13 +2214,19 @@ AI or plugin gets it (the ordinary create and the service / external writers are
   済み; sends no `records` signal — the push is the server process's; apps catch up when they next read). **verify**
   (照合する). **rollback** (戻す: the latest run of its old type only; refused, naming the records, when a new record
   has an entry after the move's, another state version, a changed row or a link from a record the move did not make,
-  or when the new types hold a record the move did not make (`not-made-by-the-move`: closing them would freeze it);
+  or when the new types hold a record the move did not make (`not-made-by-the-move`: closing them would freeze it),
+  or when a made record's links or audience differ from what the move wrote (`links-or-audience`: its create entry
+  lists them, `migrationMadeShape`, so a path that writes no entry — an import's link update — is seen too; file
+  links count by kind, not path, as their location may follow renames);
   else 戻した in one transaction, nothing deleted). **Moving again after a rollback reuses the earlier records** (same
   group keys); a plan that would leave one out or change it stops before writing. Reports print opaque ids, roles,
   types, counts, keyed group handles (never a group key) and the questions (`question <id> open|answered choices …`,
   the id naming old ids only); a viewer's report (`--viewer`) holds only the old
   records that member reads, no totals, a group's size only when they read all of it, and always the closing line
-  「あなたが見られない記録があれば、見られる人に別の表を渡します。」.
+  「あなたが見られない記録があれば、見られる人に別の表を渡します。」. On a row that shares a question with a record the
+  member does not read, its reasons to wait and its notes (not the 移さなかった情報, the row's own) are one fixed line
+  「ほかの記録とあわせて確かめることがあります…」 — the conversion's words may draw on the other record. The migration
+  writer's make and leave check the run (still switching) and the type (`moving`) again inside their transaction.
   Tests: `server/tests/unit/type-migration.test.ts` (each guard mutation-checked), `tests/integration/type-retirement.test.ts`
   「wired to the run table」, and the whole flow with the real conversion on a database file
   (`tests/integration/type-migration-edu.test.ts`, design §5; `tests/fixtures/edu-company/company.ts`): 試す → the
