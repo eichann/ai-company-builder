@@ -299,17 +299,30 @@ What followed the department tab is answered from 所属 instead; the tab went i
   `defaultBundleFolder` (`bundle-place.ts`) is the server's (the AI's create); the app no longer calls it.
 - **The app's reading** (`features/workspace/affiliation.ts` `readAffiliation`, `hooks/useMyAffiliation.ts`): the
   server's answer, else (an older server without `/me/affiliation`) the older per-department read
-  (`companySetup:myDepartments`), else `unreadable`; `loading` until main answers; an unreadable read is tried again when
-  the window comes back to the front. **One copy per account × company** (`affiliationStore.ts`, as `recordSwitchesStore`):
-  a sign-out or another account forgets it and drops an answer still on its way, so one person's 所属 never places
-  another's requests or 案件 on a shared PC (Codex review; `affiliationStore.test.ts`). 今日のフォルダ reads the same copy
+  (`companySetup:myDepartments`), else `unreadable`; `loading` until main answers. **Main's one reader**
+  (`electron/services/my-affiliation.ts`, made in `main.ts` for the IPC and the chat's instruction texts): the company id
+  is checked before it goes into the URL, no redirect is followed, a server out of reach answers the 所属 read a moment
+  ago for the same member, and a refusal (401 / 403 / 404: no longer a member) or a sign-out / another account drops it; of reads
+  at the same time only the one begun last changes what is kept
+  (`tests/affiliation-read.test.ts`). **One copy per account × company** in the window (`affiliationStore.ts`, kept the
+  one way `recordSwitchesStore` is too: `stores/accountCompanyReads.ts`): drawing only looks (the first read starts from
+  the subscription), everything held is read again when the window comes back to the front (kept until the new answer;
+  asked again while a read is on its way, one more read follows it), and a sign-out or another account forgets it and drops an answer still
+  on its way, so one person's 所属 never places another's requests or 案件 on a shared PC (Codex review;
+  `affiliationStore.test.ts`). 今日のフォルダ reads the same copy
   (`useTodayFolder`; it had a read of its own). **Every place taken from it is worked out in one pure function**
-  (`affiliationPlaces`, through `hooks/useAffiliationPlaces.ts`; AppShell only receives it): `request` (every department,
+  (`affiliationPlaces`, through `hooks/useAffiliationPlaces.ts`; AppShell only receives it). The server's answer decides
+  the member's departments, the home one and its 案件・プロジェクト kind (`departments`, `home`, `bundleKind`); only for an
+  older server without it are they worked out there (the first of 所属 in the company's order; the kind from the task
+  list's kinds, `olderBundleKind`). From it: `request` (every department,
   the home one chosen) and `onThisPc` (the member's departments downloaded here, else every department here; the home, or
   the one there is) — `loading` while 所属 or the departments are read (a failed department read waits too), `company`
   only in a company **known** to have no department at all. The Skill tab lists 全社 plus every `onThisPc` choice and the
   new / copy dialogs offer exactly those (`skillPlacesOf`), so a Skill made always shows and runs; a dialog opened before
-  所属 arrives takes the default once it does (`chosenSkillPlace`). What it decides on the screen: the 案件・プロジェクト's name (the home department's
+  所属 arrives takes the default once it does, and with one choice takes that one (`chosenPlace` in
+  `shared/lib/chosenPlace.ts`; `WhereWorkGoes` in `src/types`). 「新しい〇〇にする」 (`chosenBundlePlace`) takes one choice
+  only when it is 全社 in a company with no department: one department is never chosen for a member who belongs nowhere or
+  whose 所属 could not be read (Codex review). What it decides on the screen: the 案件・プロジェクト's name (the home department's
   kind, none → the company's), 「新しい〇〇にする」's default place (`bundlePlacesOf`, on the same `request` answer: the home department; `loading` (also departments that could not be read) →
   「あなたの部署を確かめています…」 and ［作る］ waits; none / unreadable → 「選んでください」, ［作る］ waits for a choice; 全社
   is a choice only in a company known to have no department — `company`, never a failed read: Codex review), where the list's one line shows a task asked of someone

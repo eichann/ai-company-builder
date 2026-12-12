@@ -12,12 +12,11 @@ import {
 const innerWidth = () => (typeof window === 'undefined' ? 0 : window.innerWidth)
 
 function readLayout(key: string | undefined, storage: LayoutStorage): WorkspaceLayout {
-  const width = Math.max(0, innerWidth() - storage.reservedWidth)
-  if (!key) return storage.parse(null, width)
+  if (!key) return storage.parse(null)
   try {
-    return storage.parse(localStorage.getItem(key), width)
+    return storage.parse(localStorage.getItem(key))
   } catch {
-    return storage.parse(null, width)
+    return storage.parse(null)
   }
 }
 

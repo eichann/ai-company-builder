@@ -126,7 +126,7 @@ export interface ChatServerConfig extends AgentHost {
    * I16c): it is marked as having read one, every turn. A throw counts as yes. Absent: never.
    */
   carriesPrivateReads?: (companyId: string, conversationId: string) => boolean
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -695,9 +695,6 @@ export async function startChatServer(config: ChatServerConfig) {
         ...(!aiTurnStep && requestedStep === undefined ? { renewExpired: true } : {}),
         // The department on screen: where a request for someone else goes (records.md "Where the AI puts a request").
         department: activeDepartment?.folder ?? null,
-        // No department tab any more (design memo 2026-12-11 §3): no department is never 「全社を選んだ」. An older app's
-        // tab said so; this app never does.
-        companyScreen: false,
         // How much of long minutes this turn's model is handed (minutes.md "Long minutes").
         largeContext: modelHasLargeContext(authMode, typeof modelId === 'string' ? modelId : undefined),
         // A member's proposal of a time job (jobs.md "Member proposals"): only where the member is present — never an

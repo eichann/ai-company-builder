@@ -7,7 +7,7 @@ import type { BundleChoice } from '../../../../shared/tasks'
 import { SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
 import { namePieces, similarBundles } from '../similarBundles'
-import { mayMakePrivateBundle, type BundlePlace, type NewBundlePlaces } from '../model'
+import { chosenBundlePlace, mayMakePrivateBundle, type BundlePlace, type NewBundlePlaces } from '../model'
 import { Dialog, DialogCloseButton, DialogFooter, DialogTitle } from '../../../shared/ui/Dialog'
 import { Button } from '../../../shared/ui/primitives'
 
@@ -55,8 +55,8 @@ export function NewBundleDialog({ companyId, word, source, places, privateRights
   // What the member chose (undefined = not yet): until then the default from 所属, which may arrive after the dialog opened.
   const [folder, setFolder] = useState<string | null | undefined>(undefined)
   const [changing, setChanging] = useState(false)
-  const shownFolder = folder !== undefined ? folder : places?.defaultFolder
-  const place = places && shownFolder !== undefined ? places.choices.find(c => c.folder === shownFolder) ?? null : null
+  // The pick, else the default, else the one place there is (a company with no department: 全社 alone).
+  const place = places ? chosenBundlePlace(places, folder) ?? null : null
   // No default (they belong nowhere, or 所属 could not be read): the member chooses; never 全社 by itself.
   const asksPlace = !!places && !place && !places.waiting
   const [wantsPrivate, setWantsPrivate] = useState(false)

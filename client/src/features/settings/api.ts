@@ -254,6 +254,14 @@ export function setWorkSwitch(companyId: string, which: WorkSwitch, on: boolean,
 /** 「使う記録」: the member's own record switches, as the company server holds them (an older server: `unsupported`). */
 export type RecordSwitchPort = ElectronPort<'getRecordSwitches' | 'setRecordSwitch'>
 
+/**
+ * A company's records signal (`records:changed`): a change of 「使う記録」 — the member's own in another app, or the
+ * company's 最初の値 — sends it (tasks.md "Each member's record switches"), so what is held is read again.
+ */
+export function onRecordSwitchesMayChange(listener: (companyId: string) => void, port: Partial<ElectronPort<'onRecordsChanged'>> | undefined = window.electronAPI) {
+  return port?.onRecordsChanged?.(change => listener(change.companyId)) ?? (() => {})
+}
+
 export function getRecordSwitches(companyId: string, port: Pick<RecordSwitchPort, 'getRecordSwitches'> | undefined = window.electronAPI) {
   return port.getRecordSwitches(companyId)
 }

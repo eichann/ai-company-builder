@@ -27,8 +27,6 @@ interface TabbedEditorPanelProps {
   openFiles: string[]
   activeFilePath: string | null
   previewFilePath?: string | null
-  /** Department label for tabs whose file is outside the selected department. */
-  tabLabels?: Record<string, string>
   onSelectFile: (path: string) => void
   onCloseFile: (path: string) => void
   onPinFile?: (path: string) => void
@@ -67,7 +65,6 @@ export function TabbedEditorPanel({
   openFiles,
   activeFilePath,
   previewFilePath,
-  tabLabels,
   onSelectFile,
   onCloseFile,
   onPinFile,
@@ -226,8 +223,7 @@ export function TabbedEditorPanel({
         recordLooks={recordLooks}
         viewLooks={viewLooks}
         previewFilePath={previewFilePath}
-        tabLabels={tabLabels}
-        onSelect={handleSelectFile}
+          onSelect={handleSelectFile}
         onPin={onPinFile}
         onClose={handleCloseTab}
         pinnedTabs={pinnedTabs}

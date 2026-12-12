@@ -205,9 +205,9 @@ export const COMMANDS = defineCommands([
     args: z.object({}), keybinding: { key: 'mod+b', area: 'app' },
   },
   {
-    // ⌘J as in VS Code: no editor or composer of the app binds it (CodeMirror has no Mod-j). Does nothing
-    // while there is no inbox (it chooses 受け箱).
-    id: 'layout.toggleBottom', title: '下のパネルを開く・閉じる', class: 'view',
+    // ⌘J as in VS Code: no editor or composer of the app binds it (CodeMirror has no Mod-j). It chooses 受け箱 (the bottom
+    // panel it once opened is gone; the id stays, as kept shortcuts name it). Does nothing while there is no inbox.
+    id: 'layout.toggleBottom', title: '受け箱を開く', class: 'view',
     args: z.object({}), keybinding: { key: 'mod+j', area: 'app' },
   },
   // Working through a list one item after another (tasks-ui.md "Working through a list"): the やること list, a 案件's

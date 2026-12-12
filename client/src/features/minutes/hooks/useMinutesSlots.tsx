@@ -115,10 +115,13 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     choosingBundle,
     bundleChosen: () => setBundleRev(n => n + 1),
     closeBundleChooser: () => setChoosingBundle(null),
-    /** 「会議の記録」: its declaration, whether it has a place, and its list (a row opens the meeting in a tab). */
+    /**
+     * 「会議の記録」: its declaration, whether it has a place — none while the member does not see 会議 (「使う記録」; the
+     * frame only orders) — and its list (a row opens the meeting in a tab).
+     */
     meetingRecords: {
       destination: MEETING_RECORDS_DESTINATION,
-      shown: recordsShown,
+      shown: recordsShown && shown,
       list: (activeRecordId: string | null) => (
         <MeetingRecordsList rows={recordsShown ? recordRows : []} loading={!meetings.read} activeRecordId={activeRecordId} onOpen={openRecord} onShowTable={showMeetingTable} />
       ),

@@ -145,7 +145,7 @@ client/src/features/doc-review/components/ReviewSidePanel.tsx arbitrary-value=9 
 client/src/features/doc-review/components/severity.tsx arbitrary-value=1
 client/src/features/editor/components/BinaryPreviews.tsx palette-color=6 type-scale=3
 client/src/features/editor/components/EditorNotices.tsx palette-color=7 radius-scale=2 type-scale=2 white-black=1
-client/src/features/editor/components/EditorTabBar.tsx arbitrary-value=5 palette-color=24 type-scale=1 white-black=2
+client/src/features/editor/components/EditorTabBar.tsx arbitrary-value=2 palette-color=22 type-scale=1 white-black=2
 client/src/features/editor/components/MarkdownPreview.tsx opacity-scale=2 palette-color=25 shadow-scale=1 type-scale=1 white-black=1 z-index=1
 client/src/features/editor/components/MarkdownPreviewPane.tsx opacity-scale=1 palette-color=18 radius-scale=2 shadow-scale=3 type-scale=1 white-black=2
 client/src/features/editor/components/PlaceNavigation.tsx opacity-scale=1 palette-color=6
@@ -181,7 +181,7 @@ client/src/features/records/components/linkRows.tsx palette-color=2
 client/src/features/search/components/FindEmpty.tsx arbitrary-value=3 palette-color=17 white-black=1
 client/src/features/search/components/FindPalette.tsx arbitrary-value=4 type-scale=1
 client/src/features/search/components/FoundRows.tsx arbitrary-value=11 palette-color=46 radius-scale=1 white-black=3
-client/src/features/search/components/SearchPanel.tsx arbitrary-value=2 opacity-scale=1 palette-color=43 radius-scale=1 type-scale=3 white-black=1
+client/src/features/search/components/SearchPanel.tsx arbitrary-value=2 opacity-scale=1 palette-color=39 radius-scale=1 type-scale=3 white-black=1
 client/src/features/settings/components/AgentEnvSettings.tsx palette-color=16 white-black=4
 client/src/features/settings/components/AutoSyncSettings.tsx opacity-scale=2 palette-color=27 radius-scale=2 white-black=4
 client/src/features/settings/components/BrowserSection.tsx palette-color=9 white-black=1

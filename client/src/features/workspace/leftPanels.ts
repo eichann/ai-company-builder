@@ -17,8 +17,11 @@ export interface LeftPanelParts {
   className?: string
   /** Its tab was clicked (the search panel focuses its box). */
   onOpen?: () => void
-  /** The content. An extension's panel is the app's isolated frame, never the extension's own code. */
-  render: () => ReactNode
+  /**
+   * The content (absent only for a `'chat'` place, which has none of its own: the consultation fills the screen). An
+   * extension's panel is the app's isolated frame, never the extension's own code.
+   */
+  render?: () => ReactNode
   /** Shown while the pointer rests on (or the keyboard is on) the tab: a plugin's peek, drawn by the core. */
   peek?: () => ReactNode
 }

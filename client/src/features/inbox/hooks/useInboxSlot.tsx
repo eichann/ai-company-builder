@@ -9,7 +9,8 @@ import { DEFAULT_FEATURES, type CompanyFeatures } from '../../../../../shared/co
 import { getNoticeSettings, markNoticesRead, refreshNotices, setNoticeSetting, undoNoticedAiChange, undoNoticedChange } from '../../notifications/api'
 import { InboxChips, InboxList, KindChips, type InboxRowButton } from '../components/InboxList'
 import { InboxButton, InboxCounts, NoticesDot } from '../components/InboxButton'
-import { CONTACT_DESTINATION, INBOX_DESTINATION } from '../destinations'
+import { CONTACT_DESTINATION, CONTACT_RECORDS, INBOX_DESTINATION } from '../destinations'
+import type { RecordSwitch } from '../../../../shared/record-switches'
 import type { Destination } from '../../../shared/frame/destinations'
 import { NoticeSettingsDialog } from '../components/NoticeSettingsDialog'
 import { hasFullAccessIn, readContact, type ContactReads, type ContactWrites } from '../api'
@@ -94,12 +95,17 @@ interface InboxSlotInput {
    * and あなた待ち, so the title bar, the strip and the 決めること tab say the same number; 「お知らせ」 has a dot only.
    */
   decideCount?: number
+  /** What the member sees of each kind of record (「使う記録」, the screen's answer): 連絡 has no tab while it shows none of its kinds. */
+  shows?: (which: RecordSwitch) => boolean
 }
 
 /** What the destination frame tells the inbox and lets it do. */
 export interface InboxDestinations {
-  /** The place chosen in the strip now (any destination's id). */
-  selectedId: string
+  /**
+   * The place on screen (any destination's id), told whether each of the inbox's places has a tab now: a remembered place
+   * that has none (やること turned off, 連絡 with nothing to show) opens the first that has, which may be 受け箱.
+   */
+  chosen: (inboxPlaces: ReadonlyArray<{ destination: Destination; visible: boolean }>) => string | null
   /** The list column is on screen (the member did not hide it). */
   listShown: boolean
   /** Choose a place (the title bar's ［受け箱］, ⌘J). */
@@ -116,6 +122,8 @@ export interface InboxPlace {
   destination: Destination
   /** Beside the name in the strip (受け箱: the title bar's two counts; 連絡: none, owner decision 2026-11-29). */
   mark?: ReactNode
+  /** Whether it has a tab (連絡: while the member sees any of its kinds). */
+  visible: boolean
   /** The list column; nothing while another place is chosen (one list on screen publishes the order ↑ ↓ go over). */
   render: () => ReactNode
   /** With `asNotices`: what is drawn at the top of 受け箱 (気づき, とまり), for the wider list to draw once. */
@@ -151,6 +159,7 @@ const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> 
 }
 
 const NO_MEETINGS: readonly MeetingNewsRow[] = []
+const showsEvery = (): boolean => true
 /** The chips of 受け箱 as the new 受け箱's 「お知らせ」 (`asNotices`). */
 const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
 
@@ -160,10 +169,13 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * has no notices (no place, no button, ⌘J declined: never an empty frame). The chosen chip lives here, so moving between
  * the places keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
   InboxSlot | undefined {
-  // Which of the inbox's places is chosen (none: another destination), and whether its list shows.
-  const ownPlace = destinations.selectedId === INBOX_DESTINATION.id || destinations.selectedId === CONTACT_DESTINATION.id ? destinations.selectedId : null
+  // Which of the inbox's places is on screen (none: another destination), and whether its list shows.
+  const available = !!companyId && notices.available
+  const contactShown = available && CONTACT_RECORDS.some(shows)
+  const onScreen = destinations.chosen([{ destination: INBOX_DESTINATION, visible: available }, { destination: CONTACT_DESTINATION, visible: contactShown }])
+  const ownPlace = onScreen === INBOX_DESTINATION.id || onScreen === CONTACT_DESTINATION.id ? onScreen : null
   const place: 'inbox' | 'contact' = ownPlace === CONTACT_DESTINATION.id ? 'contact' : 'inbox'
   const shown = ownPlace !== null && destinations.listShown
   // 受け箱 drawn as the new 受け箱's 「お知らせ」 (連絡 never is).
@@ -206,7 +218,6 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   // (`card.open` and `seeRecord` look in every row).
   const view = useMemo(() => (shownElsewhere ? inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere, noticesLook) : fullView),
     [fullView, notices, meetings, plans.inbox, newsSince, contactsShown, shownElsewhere, noticesLook])
-  const available = !!companyId && notices.available
 
   // What this look shows: the chip's sections with the opened 新着 kept, narrowed to the kind, the first `limit` rows drawn.
   // 連絡 is the same list narrowed to 連絡・メール (the kind chip of that name stays in the whole inbox).
@@ -428,9 +439,9 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
       decide={noticesLook ? decideCount ?? 0 : undefined} />,
     places: [
       // As 「お知らせ」 (the wider 受け箱 draws it beside its tab): a dot, never a number (memo 60).
-      { destination: INBOX_DESTINATION, mark: noticesLook ? <NoticesDot news={view.counts.news} waiting={view.counts.waiting} /> : <InboxCounts news={view.counts.news} waiting={view.counts.waiting} />, render: () => (ownPlace === INBOX_DESTINATION.id ? list : null),
+      { destination: INBOX_DESTINATION, mark: noticesLook ? <NoticesDot news={view.counts.news} waiting={view.counts.waiting} /> : <InboxCounts news={view.counts.news} waiting={view.counts.waiting} />, visible: true, render: () => (ownPlace === INBOX_DESTINATION.id ? list : null),
         top: asNotices ? () => top?.(besideShown?.id ?? null) : undefined },
-      { destination: CONTACT_DESTINATION, render: () => (ownPlace === CONTACT_DESTINATION.id ? list : null) },
+      { destination: CONTACT_DESTINATION, visible: contactShown, render: () => (ownPlace === CONTACT_DESTINATION.id ? list : null) },
     ],
     list: ownPlace ? list : null,
     content: besidePane || null,

@@ -23,7 +23,7 @@ export function TomariTalkPreview({ calls }: { calls: TomariCalls | null }) {
       </label>
       <button type="button" onClick={() => setPalette(true)} className="self-start text-link">探す</button>
       {palette && (
-        <FindPalette onClose={() => setPalette(false)} rootPath="" departmentFolder="" recent={[]} onSelectFile={() => {}} onOpenRecord={() => {}}
+        <FindPalette onClose={() => setPalette(false)} rootPath="" recent={[]} onSelectFile={() => {}} onOpenRecord={() => {}}
           actions={calls ? calls.palette.map(r => r.action) : []} actionIcon={id => calls?.palette.find(r => r.action.id === id)?.icon}
           onAction={id => { calls?.palette.find(r => r.action.id === id)?.run() }} />
       )}

@@ -5,7 +5,7 @@ import { privateFolderOf } from '../../../../shared/private-folder-ui'
 import { getStats } from '../api'
 import type { FileMenuExtraItem } from '../contextMenuItems'
 import {
-  addPlace, choiceToShow, dropPlace, filePlacesKey, isAdded, parseSavedPlaces, placeRows, shownPlace, unhideAll,
+  addPlace, choiceToShow, dropPlace, filePlacesKey, hiddenProvided, isAdded, parseSavedPlaces, placeRows, shownPlace, unhideAll,
   NO_SAVED_PLACES, type PlaceRow, type SavedPlaces,
 } from '../filePlaces'
 import { usePrivateFolderStore } from './usePrivateFolders'
@@ -15,8 +15,6 @@ interface Input {
   rootPath: string
   /** What the company provides now (the member's departments): worked out by the screen each time, never kept. */
   provided: ReadonlyArray<{ path: string; name: string }>
-  /** The folder the tree shows without a place chosen (today: the department tab's). */
-  fallback: string
   /** A folder left out of this PC (not downloaded): there, though not on disk. */
   notDownloaded?: (path: string) => boolean
   /** This PC's storage (absent in a preview that keeps nothing). */
@@ -27,7 +25,7 @@ interface Input {
  * ファイル's 「よく使う場所」 (filePlaces.ts): the pull-down's lines, the folder the tree shows, and the right-click items that
  * add or take off a favourite. Kept on this PC per account and company.
  */
-export function useFilePlaces({ companyId, rootPath, provided, fallback, notDownloaded, store }: Input) {
+export function useFilePlaces({ companyId, rootPath, provided, notDownloaded, store }: Input) {
   const accountId = useAuthStore(s => s.user?.id)
   const key = accountId && companyId ? filePlacesKey(accountId, companyId) : null
   const [state, setState] = useState<{ key: string | null; saved: SavedPlaces }>(() => ({ key, saved: read(store, key) }))
@@ -75,11 +73,11 @@ export function useFilePlaces({ companyId, rootPath, provided, fallback, notDown
     rows,
     /** The place chosen (company-relative), null = ［すべて］. */
     chosen: shown,
-    /** The folder the tree shows. */
-    treeFolder: shown ?? fallback,
+    /** The folder the tree shows ('' = everything). */
+    treeFolder: shown ?? '',
     choose: (path: string | null) => save({ ...saved, chosen: path }),
     drop: (row: PlaceRow) => save(dropPlace(saved, row)),
-    hiddenCount: saved.hidden.filter(h => provided.some(p => p.path === h)).length,
+    hiddenCount: hiddenProvided(saved, provided),
     unhide: () => save(unhideAll(saved)),
     check,
     menuItems,

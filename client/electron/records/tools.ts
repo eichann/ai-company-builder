@@ -644,7 +644,7 @@ const UNDO_TOOL: RecordToolSpec = {
  * (the server refuses them anyway) — and a feature's own tools (decisions_record,
  * minutes_propose_bundle) are offered only while it is on, whatever types exist.
  */
-export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; companyScreen?: boolean; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES): RecordToolSpec[] {
+export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES): RecordToolSpec[] {
   const specs: RecordToolSpec[] = []
   const othersInRecords = place.tools?.othersInRecords !== false
   const actionsAtRequest = place.tools?.actionsAtRequest !== false
@@ -690,7 +690,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
       request: input => ({
         method: 'POST', path: '/item',
         body: !othersInRecords ? { ...input, personal: true } : input.place === 'company' ? { ...input, personal: input.personal ?? false }
-          : place.department ? { ...input, defaultFolder: place.department } : place.companyScreen ? { ...input, defaultPlace: 'company' } : input,
+          : place.department ? { ...input, defaultFolder: place.department } : input,
       }),
       format: createdAnswer,
     })
@@ -1122,11 +1122,6 @@ export interface RecordToolsOptions {
   /** The department folder the consultation is in (null / absent = 全社): where a request for someone else goes by default. */
   department?: string | null
   /**
-   * The member is on the 全社 tab (a consultation with no department on screen — not an unattended run or a
-   * step): sent as `defaultPlace: 'company'`, so 全社 is said on purpose (records.md "全社 is a choice").
-   */
-  companyScreen?: boolean
-  /**
    * The turn's model has a one-million-token context (`modelHasLargeContext`): it is handed up to
    * `MINUTES_READ_CHARS_LARGE` of long minutes, else `MINUTES_READ_CHARS_STANDARD` (minutes.md "Long minutes").
    */
@@ -1196,7 +1191,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
   const specs: RecordToolSpec[] = [
     ...LOOKUPS, ...(types.some(t => t.name === 'meeting') ? [minutesReadTool(features)] : []), ...(types.some(t => t.name === 'approval') ? APPROVAL_LOOKUPS : []),
-    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, companyScreen: options.companyScreen, askedTurn, tools: options.tools }, features) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
+    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools }, features) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onAppCard && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),

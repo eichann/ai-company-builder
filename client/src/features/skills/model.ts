@@ -1,6 +1,7 @@
 // Pure parts of skills: the SKILL.md a new skill starts with, renaming a
 // copied one, and the slash commands the chat offers.
-import type { DepartmentConfig } from '../../types'
+import type { DepartmentConfig, WhereWorkGoes } from '../../types'
+import { chosenPlace } from '../../shared/lib/chosenPlace'
 import { setFrontmatterField, yamlQuoted } from '../../../shared/skill-frontmatter'
 import type { KeptAside, SkillShelfMark, SkillShelfRequestInfo } from '../../../shared/skill-shelf'
 import { chosenSkillPathOf } from '../../../shared/chosen-skill'
@@ -161,20 +162,13 @@ export function skillCommands(skills: readonly Skill[], departments: readonly De
   return out
 }
 
-/**
- * The department a dialog puts the Skill in: the member's pick while it is still offered, else the default, else the one
- * choice there is. Worked out on every draw, so 所属 arriving after the dialog opened chooses (Codex review: it kept none).
- */
+/** The department a dialog puts the Skill in (`chosenPlace`: the pick, else the default, else the one there is). */
 export function chosenSkillPlace(places: { choices: readonly SkillPlace[]; defaultFolder?: string }, picked: string | null): SkillPlace | undefined {
-  const of = (folder: string | null | undefined) => (folder ? places.choices.find(p => p.folder === folder) : undefined)
-  return of(picked) ?? of(places.defaultFolder) ?? (places.choices.length === 1 ? places.choices[0] : undefined)
+  return chosenPlace(places, picked || undefined)
 }
 
 /** Where a Skill may be made on this PC, as 所属 answers it (`affiliationPlaces().onThisPc`, handed in by the screen). */
-export type SkillPlacesAnswer =
-  | { state: 'loading' }
-  | { state: 'known'; choices: SkillPlace[]; home?: SkillPlace }
-  | { state: 'company' }
+export type SkillPlacesAnswer = WhereWorkGoes<SkillPlace>
 
 /** 全社's place in the list (the company folder's own `.claude/skills`). */
 export const COMPANY_SKILL_PLACE: SkillPlace = { id: COMPANY_TAB_ID, folder: '', name: '全社' }

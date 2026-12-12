@@ -197,7 +197,7 @@ export function dragPane(paneId: string, startSize: number, offset: number, rang
  */
 export interface LayoutStorage {
   key: (companyId: string) => string
-  parse: (raw: string | null, windowWidth: number) => WorkspaceLayout
+  parse: (raw: string | null) => WorkspaceLayout
   serialize: (layout: WorkspaceLayout) => string
   /** Width the frame spends beside the split tree (the destination strip); the size rules apply to the rest. */
   reservedWidth: number

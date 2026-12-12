@@ -373,7 +373,7 @@ function Preview() {
   const inbox = useInboxSlot({
     companyId: 'co-preview', notices,
     // The inbox as the destination frame draws it, the list beside the card (the frame puts the card in the middle's tab).
-    destinations: { selectedId: 'inbox', listShown: true, select: id => setOpened(`select ${id}`),
+    destinations: { chosen: () => 'inbox', listShown: true, select: id => setOpened(`select ${id}`),
       cardTab: { open: cardOpen, shown: cardOpen, show: () => setCardOpen(true), close: () => setCardOpen(false) } },
     // The manual's fixed clock (2026-11-20) is before the inbox's first day: its notices count as 新着 here.
     newsSince: '2026-01-01T00:00:00.000Z',

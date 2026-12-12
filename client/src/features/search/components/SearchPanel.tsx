@@ -22,8 +22,6 @@ interface SearchPanelProps {
   rootPath: string
   /** Records are found with the member's session (what they may read); none without a company. */
   companyId?: string
-  /** The department on screen ('' = 全社): the scope starts there. */
-  departmentFolder: string
   /** Department folder → its name on screen. */
   departmentNames?: Readonly<Record<string, string>>
   inputRef?: React.RefObject<HTMLInputElement>
@@ -50,14 +48,12 @@ const pill = (on: boolean) =>
     ? 'border-selected-border bg-selected-bg text-selected-text'
     : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 hover:border-primary'}`
 const PERIODS: Record<Period, string> = { week: '1週間', month: '1か月', all: 'いつでも' }
-const under = (folder: string, p: string) => folder === '' || p === folder || p.startsWith(`${folder}/`) || folder.startsWith(`${p}/`)
 
 export function SearchPanel(props: SearchPanelProps) {
-  const { rootPath, companyId, departmentFolder, inputRef, onOpenFile, bundleWord = 'プロジェクト', activeRecordId } = props
+  const { rootPath, companyId, inputRef, onOpenFile, bundleWord = 'プロジェクト', activeRecordId } = props
   const [text, setText] = useState('')
   const [period, setPeriod] = useState<Period>('all')
   const [mineOnly, setMineOnly] = useState(false)
-  const [wide, setWide] = useState(false)
   const [chip, setChip] = useState<string | null>(null)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [hubConsults, setHubConsults] = useState<string | null>(null)
@@ -70,22 +66,12 @@ export function SearchPanel(props: SearchPanelProps) {
   const home = useFindHome(companyId)
   const today = localDay(new Date())
 
-  const dept = departmentFolder || null
-  const scope = dept === null || wide ? null : dept
-  const grepFolder = scope ?? ''
-  const run = (q: string, folder = grepFolder) => {
+  // The whole company is searched (no department tab: design memo 2026-12-11 §3); a row of a department carries its name.
+  const run = (q: string) => {
     setChip(null); setOpen(new Set()); setHubConsults(null)
     if (listRef.current) listRef.current.scrollTop = 0
-    void search.run(q, folder, today)
+    void search.run(q, '', today)
   }
-  // Another department on screen: the scope starts there again, and the words are searched there.
-  const [shownDept, setShownDept] = useState(departmentFolder)
-  if (shownDept !== departmentFolder) {
-    setShownDept(departmentFolder)
-    setWide(false)
-    if (text.trim()) void search.run(text, departmentFolder, today)
-  }
-  const setScopeWide = (w: boolean) => { setWide(w); if (text.trim()) run(text, w || !dept ? '' : dept) }
   // Live: ~250 ms after the last key, never while a word is still being converted (IME).
   const typed = (v: string) => {
     setText(v)
@@ -102,9 +88,8 @@ export function SearchPanel(props: SearchPanelProps) {
     query: st.query, hits: st.hits, hubs: st.hubs, files: st.files, lines: st.lines, fileTimes: st.fileTimes,
     consultations, bundleKinds: props.bundleKinds,
   }) : []), [st, consultations, props.bundleKinds])
-  const filters: FindFilters = { scope, period, mineOnly, today }
+  const filters: FindFilters = { scope: null, period, mineOnly, today }
   const found = classify(things, st?.hubs ?? [], q, filters)
-  const elsewhere = scope === null ? 0 : foundCount(classify(things, st?.hubs ?? [], q, { ...filters, scope: null })) - foundCount(found)
   const chips = chipsOf(found)
   const shownChip = chip && chips.some(c => c.key === chip) ? chip : null
   const hubById = new Map((st?.hubs ?? []).map(h => [h.id, h]))
@@ -116,7 +101,7 @@ export function SearchPanel(props: SearchPanelProps) {
   const searching = text.trim().length > 0
   const pendingWords = text.trim() !== q || (st?.pending ?? 0) > 0
   const nameOf = (folder: string | null) => (folder === null ? '全社' : props.departmentNames?.[folder] ?? folder)
-  const notOnDisk = (props.notDownloaded ?? []).some(p => under(grepFolder, p))
+  const notOnDisk = (props.notDownloaded ?? []).length > 0
 
   const actions: FoundRowActions = {
     open: (t, words) => {
@@ -127,7 +112,6 @@ export function SearchPanel(props: SearchPanelProps) {
     openConsultation: id => props.onOpenConsultation?.(id),
     consultationsOf: consultsOf,
     activeRecordId,
-    department: dept,
     departmentName: nameOf,
     today,
     rootPath,
@@ -167,13 +151,8 @@ export function SearchPanel(props: SearchPanelProps) {
 
         {searching ? <>
           <div className="flex items-center gap-1.5 text-caption font-normal text-gray-500 dark:text-zinc-400" data-scope>
-            {scope === null ? <Globe size={12} /> : <MagnifyingGlass size={12} />}
-            <span><span className="font-medium text-gray-700 dark:text-zinc-200">{scope === null ? '全社' : `${nameOf(scope)}の中`}</span>で {count}件</span>
-            {dept !== null && (
-              <button type="button" onClick={() => setScopeWide(!wide)} className={`ml-auto ${pill(wide)}`} aria-pressed={wide}>
-                <Globe size={11} />{wide ? `${nameOf(dept)}の中だけ` : '全社で探す'}
-              </button>
-            )}
+            <Globe size={12} />
+            <span><span className="font-medium text-gray-700 dark:text-zinc-200">全社</span>で {count}件</span>
           </div>
           <div className="flex items-center gap-1" role="group" aria-label="期間と自分">
             {(['week', 'month', 'all'] as const).map(p => (
@@ -220,7 +199,6 @@ export function SearchPanel(props: SearchPanelProps) {
         ) : count === 0 ? (
           <div className="px-4 py-8 text-center text-xs text-gray-400 dark:text-zinc-500 space-y-3" data-not-found>
             <p>{CALM.notFound}</p>
-            {elsewhere > 0 && <button type="button" onClick={() => setScopeWide(true)} className={pill(false)}><Globe size={11} />全社で探すと {elsewhere}件</button>}
             {(period !== 'all' || mineOnly) && <button type="button" onClick={() => { setPeriod('all'); setMineOnly(false) }} className={`ml-1 ${pill(false)}`}>期間と「自分」を外す</button>}
           </div>
         ) : <>
@@ -240,12 +218,6 @@ export function SearchPanel(props: SearchPanelProps) {
           )}
           <Section id="name" title="名前で見つかったもの" list={view.byName} q={q} open={open} setOpen={setOpen} a={actions} />
           <Section id="content" title="中身で見つかったもの" list={view.byContent} q={q} open={open} setOpen={setOpen} a={actions} />
-          {!hub && scope !== null && elsewhere > 0 && (
-            <button type="button" onClick={() => setScopeWide(true)} data-elsewhere
-              className="w-full flex items-center gap-1.5 px-3 py-3 text-caption font-normal text-gray-500 dark:text-zinc-400 hover:text-link border-t border-gray-100 dark:border-zinc-800">
-              <Globe size={12} />ほかの部署にも {elsewhere}件 あります（全社で探す）
-            </button>
-          )}
         </>}
         {searching && st && (
           <div className="px-3 pb-3 space-y-0.5 text-[10px] text-gray-400 dark:text-zinc-500" data-find-notes>

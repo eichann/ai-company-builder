@@ -34,3 +34,18 @@ test('opening something outside the chosen place shows everything; a damaged kee
   assert.deepEqual(parseSavedPlaces('{"added":[{"path":"../etc"},{"path":"a/b"}],"hidden":[1],"chosen":"/"}'), { added: [{ path: 'a/b' }], hidden: [], chosen: null })
   assert.deepEqual(parseSavedPlaces('not json'), NO_SAVED_PLACES)
 })
+
+// Review of #1185–#1194: places were compared as raw strings, so a Mac's NFD spelling or another A–Z case of the same
+// folder (what the push checker takes as one path, `pathKey`) made a second line, kept a hidden place shown, or lost the
+// chosen place.
+test('one folder spelled two ways (NFD, A–Z case) is one place: hidden, chosen and added alike', () => {
+  const nfd = '営業部/ガイド'.normalize('NFD')
+  const provided = facts({ provided: [{ path: 'Sales', name: 'Sales' }, { path: '営業部/ガイド', name: 'ガイド' }] })
+  const hidden: SavedPlaces = { added: [{ path: nfd }], hidden: ['SALES'], chosen: nfd }
+  assert.deepEqual(placeRows(hidden, provided).map(r => r.path), ['営業部/ガイド'], 'hidden stays hidden; an added copy is no second line')
+  assert.equal(shownPlace(hidden, placeRows(hidden, provided)), '営業部/ガイド')
+  assert.equal(choiceToShow('Sales', 'sales/a/b.md'), 'Sales')
+  assert.equal(addPlace(hidden, { path: '営業部/ガイド' }), hidden, 'already added')
+  assert.deepEqual(dropPlace(hidden, { kind: 'company', path: '営業部/ガイド' }).chosen, null)
+  assert.deepEqual(parseSavedPlaces(JSON.stringify({ added: [{ path: 'a/B' }, { path: 'a/b' }], hidden: ['x', 'X'] })), { added: [{ path: 'a/B' }], hidden: ['x'], chosen: null })
+})
