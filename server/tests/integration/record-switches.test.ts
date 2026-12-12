@@ -26,6 +26,9 @@ import { app } from '../../src/app'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { services } from '../../src/composition'
 import { ensureCoreTypes } from '../../src/services/record-index'
+import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
+import { createServiceRecordWriter } from '../../src/services/record-engine'
+import { MEETING_READ_REQUEST_ACTION } from '../../../shared/core/minutes'
 
 const CO = 'rs-co'
 const BASE = `/api/companies/${CO}`
@@ -116,5 +119,48 @@ describe('what the app and the member\'s own AI get', () => {
     expect(await record(null)).not.toBe('RECORD_SWITCH_OFF')
     await set('decisions', 'on')
     expect(await record('rs-run')).not.toBe('RECORD_SWITCH_OFF')
+  })
+})
+
+describe('「AI の番」 and a meeting the member\'s 会議 does not read by itself', () => {
+  const alice = { companyId: CO, userId: 'rs-alice', role: 'member' }
+  const set = (which: string, value: string) => call('rs-alice', 'PUT', '/me/record-switches', { switch: which, value })
+  const listed = () => {
+    const r = services.records.aiTurn(alice)
+    return r.ok ? r.value.records.map(x => x.id) : []
+  }
+
+  it('the list and the claim agree: left out while 会議 is off, in again once on or once they press ［AI に読ませる］', async () => {
+    const companyData = sqliteCompanyData(db)
+    const writer = createServiceRecordWriter({
+      companyData, transactions: sqliteTransactions(db), clock: { now: () => TS, nowMs: () => Date.parse(TS) },
+      ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID().replace(/-/g, '') },
+      isMember: (_c: string, u: string) => u in ROLE, roleOf: (_c: string, u: string) => ROLE[u] ?? null, notify: () => {},
+    })
+    const meeting = (state: string) => {
+      const made = writer.create(CO, { type: 'meeting', title: '定例', folder: null, members: ['rs-alice'], state, fields: { assignee: 'rs-alice' }, actor: { id: 'google', kind: 'external', source: 'google' } } as never)
+      if (!made.ok) throw new Error(made.reason)
+      return made.record.id
+    }
+    const id = meeting('received')
+
+    await set('meetings', 'on')
+    expect(listed()).toContain(id)
+    expect(services.records.aiTurnOf(alice, id, 'minutes-reading')).toBe('yes')
+
+    await set('meetings', 'off')
+    expect(listed()).not.toContain(id)
+    expect(services.records.aiTurnOf(alice, id, 'minutes-reading')).toBe('not-ai-turn')
+
+    // Their own press (［AI に読ませる］): read once, in the list and the claim alike.
+    const pressed = meeting('arrived')
+    const r = writer.transition(CO, {
+      recordId: pressed, action: MEETING_READ_REQUEST_ACTION, expectedVersion: 1, to: 'received', fields: { assignee: 'rs-alice' },
+      actor: { id: 'rs-alice', kind: 'human' }, quiet: true,
+    } as never)
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(listed()).toContain(pressed)
+    expect(listed()).not.toContain(id)
+    expect(services.records.aiTurnOf(alice, pressed, 'minutes-reading')).toBe('yes')
   })
 })
