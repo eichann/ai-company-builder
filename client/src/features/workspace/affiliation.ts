@@ -19,11 +19,12 @@ export const AFFILIATION_LOADING: AffiliationRead = { affiliation: { state: 'loa
  * 全社 and never "belongs nowhere".
  */
 export async function readAffiliation(companyId: string, reads: {
-  myAffiliation: (companyId: string) => Promise<MyAffiliationAnswer>
-  myDepartments: (companyId: string) => Promise<{ success: boolean; departmentIds?: string[] }>
+  myAffiliation: (companyId: string) => Promise<MyAffiliationAnswer | undefined>
+  myDepartments: (companyId: string) => Promise<{ success: boolean; departmentIds?: string[] } | undefined>
 }): Promise<AffiliationRead> {
+  // An answer that is no answer (an older main resolving nothing) is not readable, like a failure.
   const answer = await Promise.resolve().then(() => reads.myAffiliation(companyId)).catch((): MyAffiliationAnswer => ({ state: 'unreadable' }))
-  if (answer.state === 'known') {
+  if (answer?.state === 'known') {
     const rest: MyAffiliation = { departmentIds: answer.departmentIds, departments: answer.departments, home: answer.home, bundleKind: answer.bundleKind }
     return { affiliation: affiliationFromAnswer(rest), answer: rest }
   }

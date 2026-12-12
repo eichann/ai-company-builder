@@ -16,7 +16,10 @@ test('所属 comes from the server; an older server is asked the older way; neit
   assert.equal(fromServer.answer?.home?.folder, '開発部')
   const olderServer = await readAffiliation('co', { myAffiliation: async () => ({ state: 'unreadable' }), myDepartments: async () => older })
   assert.deepEqual(olderServer, { affiliation: { state: 'known', departmentIds: ['s'] }, answer: null })
-  for (const myDepartments of [async () => ({ success: false }), async () => { throw new Error('offline') }, async () => ({ success: true })]) {
+  // An older main that answers nothing at all is asked the older way too (it once left 所属 loading for good).
+  const olderMain = await readAffiliation('co', { myAffiliation: async () => undefined, myDepartments: async () => older })
+  assert.deepEqual(olderMain.affiliation, { state: 'known', departmentIds: ['s'] })
+  for (const myDepartments of [async () => ({ success: false }), async () => { throw new Error('offline') }, async () => ({ success: true }), async () => undefined]) {
     // A port that throws at once (a preload without the call) counts as not readable too.
     const none = await readAffiliation('co', { myAffiliation: () => { throw new Error('no such call') }, myDepartments })
     assert.deepEqual(none.affiliation, { state: 'unreadable' })

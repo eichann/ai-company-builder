@@ -11,7 +11,9 @@ const notify = () => listeners.forEach(fn => fn())
 
 function ask(companyId: string) {
   asked.add(companyId)
-  void readAffiliation(companyId, affiliationReads()).then(read => { reads.set(companyId, read); notify() })
+  void readAffiliation(companyId, affiliationReads())
+    .catch((): AffiliationRead => ({ affiliation: { state: 'unreadable' }, answer: null }))
+    .then(read => { reads.set(companyId, read); notify() })
 }
 
 if (typeof window !== 'undefined') {
