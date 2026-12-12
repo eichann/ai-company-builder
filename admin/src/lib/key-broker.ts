@@ -16,6 +16,8 @@ import {
   relayBaseUrl,
   isValidRelayServiceId,
   serviceAllowsOwnKeys,
+  decideCompanyKey,
+  NOBODY,
   upgradeBrokerAudience,
   type BrokerAudience,
   type BrokerCaps,
@@ -82,10 +84,23 @@ export interface KeyChoice {
   keys: BrokerKeySummary[]
   chosenId: string | null
   /**
-   * Nothing chosen while a key could be: the server then refuses the company key
-   * to anyone who may use more than one of them (never picks one by itself).
+   * How many members' calls would stop until a key is chosen: the server's ① (each key's `usableBy`) weighed by the
+   * core's ② (`decideCompanyKey`, with no work clue — the case a clue cannot settle). 0 = nobody: the choice is
+   * offered, nothing is said to stop.
    */
-  needed: boolean
+  stoppedFor: number
+}
+
+/** The members a service's company keys leave without one key until the admin chooses (see `KeyChoice.stoppedFor`). */
+function stoppedWithoutChoice(keys: readonly BrokerKeySummary[], chosenKeyId: string | null): number {
+  // The server already decided ① per key (usableBy): each key reads here as "these people, by name", so the core's
+  // decision runs on exactly the server's answer.
+  const candidates = keys.map((k) => ({ id: k.id, active: k.status === 'active', audience: { ...NOBODY, allDepartments: true, addUserIds: k.usableBy.map((u) => u.userId) } }))
+  const people = [...new Set(keys.flatMap((k) => k.usableBy.map((u) => u.userId)))]
+  return people.filter((userId) => {
+    const decided = decideCompanyKey({ keys: candidates, person: { userId, departmentIds: null, groupIds: [] }, hintDepartmentId: null, includeStopped: false, connectionKeyId: null, chosenKeyId })
+    return decided === 'not-chosen' || decided === 'unsettled'
+  }).length
 }
 
 export function keyChoices(view: BrokerView): KeyChoice[] {
@@ -93,20 +108,39 @@ export function keyChoices(view: BrokerView): KeyChoice[] {
     const all = view.keys.filter((k) => k.scope === 'company' && k.service === s.service)
     if (all.length < 2) return []
     const keys = all.filter((k) => k.status === 'active')
-    return [{ service: s.service, label: s.label, keys, chosenId: s.defaultKeyId, needed: s.defaultKeyId === null && keys.length > 0 }]
+    return [{ service: s.service, label: s.label, keys, chosenId: s.defaultKeyId, stoppedFor: stoppedWithoutChoice(all, s.defaultKeyId) }]
   })
 }
 
 export const KEY_CHOICE_HELP =
-  '同じサービスに会社の鍵が2つ以上あるときは、どの鍵を使うかをここで選びます。選んだ鍵を止めたり削除したりすると「選んでいない」に戻り、もう一度選ぶまで別の鍵が勝手に使われることはありません。'
+  '同じサービスに会社の鍵が2つ以上あるときは、どの鍵を使うかをここで選びます。使える鍵が1つだけの人はその鍵を、仕事の部署で1つに決まるときはその鍵を使います。選んだ鍵を止めたり削除したりすると「選んでいない」に戻り、もう一度選ぶまで別の鍵が勝手に使われることはありません。'
 
-/** The warning under a service whose key is not chosen yet. */
-export function keyChoiceNeededText(label: string): string {
-  return `${label} の会社の鍵が複数あります。どの鍵を使うか選んでください。選ぶまで、AI は ${label} の会社の鍵を使えません（使える鍵が1つだけの人を除く）。`
+/** The warning under a service whose key is not chosen while some members' calls need it. */
+export function keyChoiceNeededText(label: string, people: number): string {
+  return `${label} の会社の鍵を2つ以上使える人が${people}人います。どの鍵を使うか選んでください。選ぶまで、その人の AI は、仕事の部署で1つに決まらないとき ${label} の会社の鍵を使えません（「会社の鍵が優先」で自分の鍵があれば、自分の鍵を使います）。`
 }
 
 /** One chosen key as a choice / history label: its name and last 4 (never its value). */
 export const keyChoiceLabel = (k: { displayName: string; last4: string }) => `${k.displayName}（…${k.last4}）`
+
+/** Per person on a company key: follow the key's people (全員, or its 所属 / groups), always (added), or never (removed). */
+export type PersonChoice = 'follow' | 'add' | 'remove'
+
+/**
+ * The choices the form offers a person, as the key reads them (shared/core `companyKeyPeople`). Under 全員 an addition
+ * means nothing; under 指定した人 a removal counts only while people come by 所属 or group — then all three are offered,
+ * so someone taken off is shown as taken off and can be put back off (never shown as "follow", which the lists let in).
+ */
+export function personChoiceOptions(everyone: boolean, byLists: boolean): Array<{ value: PersonChoice; label: string }> {
+  if (everyone) return [{ value: 'follow', label: '使える' }, { value: 'remove', label: '使えない（除外）' }]
+  if (byLists) return [{ value: 'follow', label: '所属・グループのとおり' }, { value: 'add', label: '使える' }, { value: 'remove', label: '使えない（除外）' }]
+  return [{ value: 'follow', label: '使えない' }, { value: 'add', label: '使える' }]
+}
+
+/** What the form shows for a person's stored choice: itself when offered, else what it amounts to (follow). */
+export function personChoiceShown(choice: PersonChoice, everyone: boolean, byLists: boolean): PersonChoice {
+  return personChoiceOptions(everyone, byLists).some((o) => o.value === choice) ? choice : 'follow'
+}
 
 export const STATUS_LABELS: Record<BrokerKeyStatus, string> = {
   active: '使用中',

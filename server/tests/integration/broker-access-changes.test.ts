@@ -113,6 +113,20 @@ describe('widening who may use a company key', () => {
     expect(audience).toMatchObject({ groupIds: ['ac-g'], removeUserIds: ['ac-alice'] })
   })
 
+  it('an older admin page adding by name someone the lists took off: refused, nothing stored in both lists', () => {
+    // Before 12/12 the save kept the stored removal and took the addition too: Alice was added and removed at once (the
+    // invariant parseBrokerAudience checks), and the admin's choice was dropped without a word.
+    const older = { allDepartments: true, departmentIds: [], everyone: false, addUserIds: ['ac-alice'], removeUserIds: [] }
+    const before = services.keyBroker.get(owner).value.keys.find((k: Json) => k.id === keyId).audience
+    const r = services.keyBroker.update(owner, keyId, { audience: older })
+    expect(r.ok).toBe(false)
+    expect((r as { kind: string }).kind).toBe('bad-request')
+    const after = services.keyBroker.get(owner).value.keys.find((k: Json) => k.id === keyId).audience
+    expect(after).toEqual(before)
+    expect(after.addUserIds.filter((u: string) => after.removeUserIds.includes(u))).toEqual([])
+    expect(usable('ac-alice')).toBe(false)
+  })
+
   it('a department manager cannot add people to a department whose 所属 gives a company key', () => {
     const addTo = (by: typeof owner, department: string, userIds: string[]) =>
       services.taskSettings.setDepartmentMembers(by, department, { userIds })

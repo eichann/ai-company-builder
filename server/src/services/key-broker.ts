@@ -43,6 +43,7 @@ import {
   isValidBrokerServiceName,
   isPersonRelayService,
   isValidRelayServiceId,
+  brokerAudienceAfterSave,
   parseBrokerAudience,
   parseBrokerRelayDefinition,
   readBrokerRelayDefinition,
@@ -499,18 +500,10 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
       if (body.audience !== undefined) {
         const v = parseBrokerAudience(body.audience)
         if ('error' in v) return refuse('bad-request', v.error)
-        // An admin page from before 12/12 sends no 所属 / group lists: the key keeps the ones it has (never narrowed
-        // by an older page's save). A page that knows them sends `[]` to clear them.
-        const kept = {
-          ...(v.value.memberDepartmentIds === undefined && before.audience.memberDepartmentIds !== undefined ? { memberDepartmentIds: before.audience.memberDepartmentIds } : {}),
-          ...(v.value.groupIds === undefined && before.audience.groupIds !== undefined ? { groupIds: before.audience.groupIds } : {}),
-        }
-        // Nor does it know that a removal now counts under 指定した人 too (it sends `[]` there): while the key's people
-        // come by 所属 or group, the stored removals stay (an older page can take people off, never bring one back).
-        const olderPage = v.value.memberDepartmentIds === undefined && v.value.groupIds === undefined
-        const byLists = (before.audience.memberDepartmentIds?.length ?? 0) > 0 || (before.audience.groupIds?.length ?? 0) > 0
-        const removeUserIds = olderPage && byLists ? [...new Set([...v.value.removeUserIds, ...before.audience.removeUserIds])] : v.value.removeUserIds
-        const audience = { ...v.value, ...kept, removeUserIds }
+        // What an older admin page sends is read with the key's own lists and removals (shared/core `brokerAudienceAfterSave`).
+        const merged = brokerAudienceAfterSave(v.value, before.audience)
+        if ('error' in merged) return refuse('bad-request', merged.error)
+        const audience = merged.value
         const audienceError = checkAudience(member.companyId, audience)
         if (audienceError) return refuse('bad-request', audienceError)
         after.audience = audience

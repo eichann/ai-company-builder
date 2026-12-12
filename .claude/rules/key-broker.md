@@ -162,7 +162,13 @@ disable and delete still work). Audience departments must be the company's, peop
   `PATCH` with an audience that omits the two lists keeps the stored ones (an admin page from before 12/12); `[]` clears.
   Such an older page also sends `removeUserIds: []` under 指定した人 (removals meant nothing there before): while the key's
   people come by 所属 or group, the stored removals stay (union) — an older page can take people off, never bring one
-  back. The admin form sends back the lists and every removal it holds.
+  back (`brokerAudienceAfterSave` in shared/core, the one place that merges). What is stored always keeps the
+  invariant that nobody is both added and removed (`brokerAudienceConflict`): an older page adding by name someone a
+  kept removal takes off gets 400, nothing changed (`broker-access-changes.test.ts`). The admin form sends back the lists
+  and every removal it holds; while a key's people come by 所属 or group it offers 所属・グループのとおり / 使える /
+  使えない（除外） per person (`personChoiceOptions`), so someone taken off is shown and kept off. The 「この鍵を使う」 warning
+  counts the members whose call would stop without a choice — the server's `usableBy` weighed by `decideCompanyKey` —
+  and says nothing when there are none (`admin/tests/key-broker.test.tsx`).
   **Only who manages keys widens who may use one** (owner / admin; Codex review 2026-12-12): a department manager may
   not add people to a department named in any company key's `memberDepartmentIds` (any status; 403
   `KEY_USERS_OWNER_ONLY`, `task-settings.ts` `addHeldBack` via `keyBroker.departmentGivesKeys`, as `READERS_OWNER_ONLY`
