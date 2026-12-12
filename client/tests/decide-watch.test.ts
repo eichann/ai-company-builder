@@ -127,12 +127,17 @@ test('「AI が済ませたもの」 is read only for the watched company with �
   }) as typeof globalThis.fetch
   const reads = createDecideReads({ baseUrl: () => BASE, cookies: () => ['s=1'], reads: createInFlightReads(() => BASE), fetch })
   const watch = createDecideWatch({ reads, onChanged: () => {} })
-  registerDecideIpc(ipc as never, watch, reads)
-  const ask = (companyId: unknown) => handlers.get('inbox:decideAiDone')!({}, companyId) as Promise<{ status: string }>
+  registerDecideIpc(ipc as never, watch, reads, { isMainWindow: id => id === 1 })
+  const ask = (companyId: unknown) => handlers.get('inbox:decideAiDone')!({ sender: { id: 1 } }, companyId) as Promise<{ status: string }>
 
   assert.deepEqual(await ask('c1'), { status: 'none' })
   assert.equal(asked.length, 0, 'nothing asked while the switch is off')
-  await watch.watch('c1')
+  // The switch is the main window's: a consultation window (another sender) neither turns it on nor off.
+  await handlers.get('inbox:decideWatch')!({ sender: { id: 2 } }, 'c1')
+  assert.equal(watch.state('c1').status === 'ready', false)
+  await handlers.get('inbox:decideWatch')!({ sender: { id: 1 } }, 'c1')
+  assert.equal((await ask('c1')).status, 'ready')
+  await handlers.get('inbox:decideWatch')!({ sender: { id: 2 } }, null)
   assert.equal((await ask('c1')).status, 'ready')
   asked.length = 0
   assert.deepEqual(await ask('c2'), { status: 'none' })

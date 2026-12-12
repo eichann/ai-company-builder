@@ -1,5 +1,6 @@
 // The new 受け箱's 「決めること」 (notifications.md "The new 受け箱"), additive channels:
-//   inbox:decideWatch   the company whose switch is on in the window (null: off) — read now and on the watcher's moments;
+//   inbox:decideWatch   the company whose switch is on in the main window (null: off) — read now and on the watcher's moments;
+//                       the switch is the main window's alone: another window (a consultation's) neither sets nor clears it;
 //                       `handed` asks 頼まれごと too (`?include=handed`: the member turned やること off, 「使う記録」)
 //   inbox:decide        what main holds for it (DecideState: no session, never another company's)
 // and the event inbox:decideChanged (main.ts sends it). The read itself is `decide-watch.ts`.
@@ -15,8 +16,9 @@ import { AI_DONE_NONE, aiDoneStateOf, DECIDE_NONE } from '../../../shared/decide
 
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200
 
-export function registerDecideIpc(ipc: IpcRegistrar, watch: DecideWatch, reads: Pick<DecideReads, 'aiDone'>): void {
-  ipc.handle('inbox:decideWatch', async (_event, companyId, handed) => {
+export function registerDecideIpc(ipc: IpcRegistrar, watch: DecideWatch, reads: Pick<DecideReads, 'aiDone'>, deps: { isMainWindow: (senderId: number) => boolean }): void {
+  ipc.handle('inbox:decideWatch', async (event, companyId, handed) => {
+    if (!deps.isMainWindow(event.sender.id)) return
     if (companyId !== null && !str(companyId)) return
     await watch.watch(companyId, handed === true)
   })

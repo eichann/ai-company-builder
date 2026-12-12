@@ -838,7 +838,7 @@ registerWritingStyleIpc(ipc, writingStyles)
 const tomariSettings = createTomariSettings({ config, userId: session.userId })
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 // The new 受け箱's 「決めること」 (features/inbox/decide-watch.ts): read on the title bar's watcher's moments, only while the switch is on.
-registerDecideIpc(ipc, decideWatch, decideReads)
+registerDecideIpc(ipc, decideWatch, decideReads, { isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
 registerInsightsIpc(ipc, insights)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
 // Who sees とまり (owner decision 2026-11-30: every member of the company, with their own 「とまりを使う」 on — 「気づき」

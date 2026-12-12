@@ -32,3 +32,10 @@ test('an older server (404 for the path) is unsupported, not a failure to show; 
   const refused = await api({ status: 403, body: { success: false, error: 'だめです', code: 'FORBIDDEN' } }).switches.get('c1')
   assert.deepEqual(refused, { success: false, offline: false, code: 'FORBIDDEN', error: 'だめです' })
 })
+
+test('an answer whose switches are not the shape the screen reads is not taken (the app then shows everything)', async () => {
+  const bad = await api({ status: 200, body: { data: { switches: { tasks: { value: 'off', show: 'false', runs: false } } } } }).switches.get('c1')
+  assert.equal(bad.success, false)
+  const good = await api({ status: 200, body: { data: { switches: { tasks: { value: 'off', show: false, runs: false, chosen: 'off', companyDefault: 'on' } } } } }).switches.get('c1')
+  assert.equal(good.success, true)
+})

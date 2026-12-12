@@ -24,8 +24,18 @@ const OFFLINE: RecordSwitchesFailure = { success: false, offline: true, code: nu
 
 type Answer = { status: number; json: Record<string, unknown> | null }
 
-const isSwitches = (data: unknown): data is MyRecordSwitches =>
-  !!data && typeof data === 'object' && !!(data as { switches?: unknown }).switches && typeof (data as { switches: unknown }).switches === 'object'
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * The server's answer as the screen reads it: each switch it names has a value that switch takes and boolean
+ * `show` / `runs`. Anything else is not taken (a failure: the app shows everything, never hides by a misread value);
+ * a switch an older or newer server leaves out or adds is fine.
+ */
+const isSwitches = (data: unknown): data is MyRecordSwitches => {
+  if (!isObject(data) || !isObject(data.switches)) return false
+  return Object.entries(data.switches).every(([which, state]) => !isRecordSwitch(which)
+    || (isObject(state) && isRecordSwitchValue(which, state.value) && typeof state.show === 'boolean' && typeof state.runs === 'boolean'))
+}
 
 export function createRecordSwitchesApi(deps: RecordSwitchesDeps) {
   const doFetch = deps.fetch ?? fetch
