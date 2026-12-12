@@ -834,9 +834,11 @@ test('chat commands: a new consultation sends its message; inserted text waits i
     page.evaluate(([id, args]) => (window as unknown as { __acbCommands: { run: (id: string, args: unknown) => Promise<unknown> } }).__acbCommands.run(id, args), [id, args] as const)
   const chatBodies = () => chat(page, c => c.requests.filter(r => r.path === '/api/chat').map(r => JSON.stringify(r.body)))
   await expect(input(page)).toBeVisible()
-  await run('chat.newConsultation', { message: '/monthly-report ' })
+  // Run from the Skill tab it names the Skill by its place (plugins.md "The chosen Skill"): that request only.
+  await run('chat.newConsultation', { message: '/monthly-report ', skill: { path: '営業部/.claude/skills/monthly-report' } })
   await expect.poll(async () => (await chatBodies()).length).toBe(1)
   expect((await chatBodies())[0]).toContain('/monthly-report')
+  expect(await chat(page, c => c.requests.filter(r => r.path === '/api/chat')[0].body?.skill)).toEqual({ path: '営業部/.claude/skills/monthly-report' })
   // The app sent it in the member's place: marked, so it is never taken as the member's own request (app-instruction.ts).
   const sent = await chat(page, c => c.requests.filter(r => r.path === '/api/chat')[0].body as { messages: Array<{ role: string; metadata?: { appSent?: boolean } }> })
   expect(sent.messages.filter(m => m.role === 'user').at(-1)?.metadata?.appSent).toBe(true)

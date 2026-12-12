@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import type { DepartmentConfig } from '../../../types'
-import type { Skill, SkillTool } from '../model'
+import { chosenSkillOf, type Skill, type SkillTool } from '../model'
 import { runCommand } from '../../../shared/commands/commands'
 import type { NewSkillInput } from '../model'
 import { useSkillActions } from './useSkillActions'
@@ -34,10 +34,11 @@ export function useSkillsTab({ rootPath, departments, departmentFolder, departme
 
   const executeSkill = useCallback((id: string) => {
     const skill = skills.find((s) => s.id === id)
-    // The skill's folder name is its slash command.
+    // The skill's folder name is its slash command; its place says which of the same name it is (chosen-skill.ts).
     const folderName = skill?.skillPath?.split('/').pop()
-    if (folderName) void runCommand('chat.newConsultation', { message: `/${folderName} ` })
-  }, [skills])
+    const chosen = chosenSkillOf(skill?.skillPath, rootPath)
+    if (folderName) void runCommand('chat.newConsultation', { message: `/${folderName} `, ...(chosen ? { skill: chosen } : {}) })
+  }, [skills, rootPath])
 
   /**
    * 「AI と一緒に直す」: a new consultation whose first message names the Skill and its folder

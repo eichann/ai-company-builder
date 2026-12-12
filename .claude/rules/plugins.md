@@ -1019,7 +1019,10 @@ folder's Skills, commands and subagents, and of its `.claude/settings.json` only
 - The request may name the Skill to run by its place: `skill: { path }` (`ChatRequestOptions`, company-relative
   `<place>/.claude/skills/<name>`, the root's `.claude/skills/<name>`; `client/shared/chosen-skill.ts` `chosenSkillPathOf`:
   NFC, plain folder names above it, at most `CHOSEN_SKILL_MAX_DEPTH` (8) of them). Additive: absent — every renderer
-  released so far, and today's screen until the Skill list sends it — the turn is exactly as before.
+  released so far — the turn is exactly as before. **The Skill tab sends it** (step 7 「部署タブを外す」): ［実行］ runs
+  `chat.newConsultation { message: '/<name> ', skill }` (`useSkillsTab` `executeSkill`, the place from
+  `features/skills/model.ts` `chosenSkillOf`: the Skill's folder inside the company folder, NFC, else nothing sent); the
+  consultation sends it with that first request only (`chatRequestBody.ts` `chosenSkill`). Typing `/<name>` sends none.
 - **Main trusts none of it** (`features/chat/chosen-skill.ts`, injected as `chosenSkill`): an ordinary consultation
   (never an unattended step) working at the company root itself, `<root>/<path>/SKILL.md` a regular file reached through
   no link (its real path exactly where it is named), in no folder this PC left out (`notDownloadedFolders`, any depth).
@@ -1032,7 +1035,9 @@ folder's Skills, commands and subagents, and of its `.claude/settings.json` only
 - Left as is: the root's same-named Skill still wins inside Claude's Skill tool; the line is what steers the AI there
   (instructions, not a hard switch). `skill-use-reporter.ts` still finds a Skill by name from the working folder.
 - Tests: `client/tests/chosen-skill.test.ts` (the spelling; link, left out, another working folder, no SKILL.md; the
-  turn's line and the folder first; an older request and a refused choice unchanged) — mutation-checked.
+  turn's line and the folder first; an older request and a refused choice unchanged; the first request only),
+  `src/features/skills/model.test.ts` (the place inside the company folder), `tests/ui/chat-panel.spec.ts` 「chat
+  commands…」 — mutation-checked.
 - **Instruction texts never become files**: `turn()` gives the company's text and those of the departments 所属
   decides (owner decision 2026-12-12: the clue's department when the member belongs to it, else all of theirs, none when
   not read — `tasks.md` "Each member's affiliation") to `chat-server.ts`, which adds it to the system prompt (`withShelfInstructions`) for every

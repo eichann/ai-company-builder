@@ -235,8 +235,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     setWaitingRequest(next)
   }, [inputRequestRef])
   // A person step's procedure is the app's instruction to the AI: sent, shown only as a chip (app-instruction.ts).
-  useCommandHandler('chat.newConsultation', ({ message, title, minutesId, pluginStep }) => setInputRequest({
-    kind: 'newConsultation', message, title, minutesId, pluginStep,
+  useCommandHandler('chat.newConsultation', ({ message, title, minutesId, pluginStep, skill }) => setInputRequest({
+    kind: 'newConsultation', message, title, minutesId, pluginStep, ...(skill ? { skill } : {}),
     ...(pluginStep && message ? { instruction: { kind: 'step', recordId: pluginStep.recordId, title: title ?? '' } } : {}),
   }), { target: paneId })
   useCommandHandler('chat.insertText', ({ text }) => setInputRequest({ kind: 'insertText', text }), { target: paneId })

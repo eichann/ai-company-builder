@@ -3,6 +3,7 @@
 import type { DepartmentConfig } from '../../types'
 import { setFrontmatterField, yamlQuoted } from '../../../shared/skill-frontmatter'
 import type { KeptAside, SkillShelfMark, SkillShelfRequestInfo } from '../../../shared/skill-shelf'
+import { chosenSkillPathOf } from '../../../shared/chosen-skill'
 
 /** A web app inside a skill's folder (`tools/<name>/`). */
 export interface SkillTool {
@@ -94,6 +95,20 @@ ${promptContent}
 /** A copied skill's SKILL.md with the new name in its frontmatter. */
 export function renameSkillMarkdown(content: string, name: string): string {
   return setFrontmatterField(content, 'name', name)
+}
+
+/**
+ * The Skill run from the Skill tab, named by its place (plugins.md "The chosen Skill"): its folder relative to the company
+ * folder, `<place>/.claude/skills/<name>` (NFC, `/`). Undefined when the folder is not a Skill inside the company folder:
+ * the run then sends `/<name>` alone, as before.
+ */
+export function chosenSkillOf(skillPath: string | undefined, rootPath: string | undefined): { path: string } | undefined {
+  if (!skillPath || !rootPath) return undefined
+  const root = rootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/').normalize('NFC')
+  const full = skillPath.replace(/\\/g, '/').replace(/\/+$/, '').normalize('NFC')
+  if (!full.startsWith(`${root}/`)) return undefined
+  const chosen = chosenSkillPathOf({ path: full.slice(root.length + 1) })
+  return chosen ? { path: chosen.path } : undefined
 }
 
 export interface SkillCommand { command: string; name: string; description?: string; color?: string }
