@@ -7,6 +7,8 @@
  * server clock's poll (A1 Gmail); one that is told by events (A3 Slack)
  * calls the inbox's `receive` itself.
  */
+import type { MailAddressFilter } from './mail'
+
 /** The inbox's channels (shared/types/inbox.ts `InboxChannel`; ports import no API contract). */
 export type InboxChannel = 'email' | 'chat'
 
@@ -88,9 +90,9 @@ export interface InboxSource {
    * kept: when they reconnect, the window starts where it stopped).
    * `{ messages, readFrom }` when the source stopped at its limit: only what
    * came at or after `readFrom` was listed (the span before is an unchecked gap).
-   * `withAddresses`: only messages with one of these addresses in From, To or Cc are asked for (the member's own mail stays unread).
+   * `withAddresses`: only messages with one of these addresses in From, To or Cc are asked for (the member's own mail stays unread); never empty, and a source given an empty one lists nothing.
    */
-  listSince(companyId: string, userId: string, since: string, withAddresses?: string[]): Promise<unknown[] | { messages: unknown[]; readFrom: string } | 'not-connected'>
+  listSince(companyId: string, userId: string, since: string, withAddresses?: MailAddressFilter): Promise<unknown[] | { messages: unknown[]; readFrom: string } | 'not-connected'>
   /**
    * Whether a read of the member works now (for Gmail: granted, their 受信を読む
    * and the company's switches on): the poll connects such a member before

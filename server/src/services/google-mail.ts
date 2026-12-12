@@ -25,7 +25,7 @@ import { GMAIL_ARCHIVE_BODY, GMAIL_UNARCHIVE_BODY, GMAIL_UPLOAD_SEND_PATH, googl
 import { normalizeEmail } from '../../shared/core/mail'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
-import type { MailAddress, MailArchiver, MailInboxWatcher, MailMessage, MailRead, MailReader, MailReadFailure, MailSender, MailSenderAccount, MailSummary } from '../ports/mail'
+import type { MailAddress, MailAddressFilter, MailArchiver, MailInboxWatcher, MailMessage, MailRead, MailReader, MailReadFailure, MailSender, MailSenderAccount, MailSummary } from '../ports/mail'
 import type { GoogleResult } from './google-client'
 import type { GoogleRequester } from './google-meetings'
 
@@ -229,6 +229,9 @@ export function createGoogleMail(deps: GoogleMailDeps): MailReader & MailSender 
       const max = Math.min(Math.max(Math.trunc(query.max ?? PAGE_DEFAULT), 1), PAGE_MAX)
       if (query.pageToken !== undefined && !PAGE_TOKEN_RE.test(query.pageToken)) return { ok: false, reason: 'unavailable' }
       const after = Math.max(0, Math.floor(query.afterMs / 1000))
+      // An address filter is never empty (ports/mail.ts `MailAddressFilter`); one that slips past the type
+      // narrows to nothing — `{}` would ask Gmail for every message, the member's own mail included.
+      if (query.withAddresses !== undefined && query.withAddresses.length === 0) return { ok: true, value: { messages: [], nextPageToken: null } }
       const r = await request(companyId, userId, {
         api: 'gmail', method: 'GET', path: '/gmail/v1/users/me/messages',
         query: { q: query.withAddresses ? `after:${after} {${query.withAddresses.flatMap(a => [`from:${a}`, `to:${a}`, `cc:${a}`]).join(' ')}}` : `after:${after}`, labelIds: query.label === 'sent' ? 'SENT' : 'INBOX', maxResults: String(max), ...(query.pageToken ? { pageToken: query.pageToken } : {}) },
@@ -468,7 +471,7 @@ export function googleMailInboxSource(reader: Pick<MailReader, 'listMessages'> &
     } : {}),
   }
   const party = (a: MailAddress) => ({ address: a.email, name: a.name || null })
-  async function listAll(companyId: string, userId: string, afterMs: number, label: 'inbox' | 'sent', withAddresses?: string[]): Promise<{ found: MailSummary[]; cut: boolean } | null> {
+  async function listAll(companyId: string, userId: string, afterMs: number, label: 'inbox' | 'sent', withAddresses?: MailAddressFilter): Promise<{ found: MailSummary[]; cut: boolean } | null> {
     const found: MailSummary[] = []
     let pageToken: string | undefined
     do {
@@ -483,6 +486,8 @@ export function googleMailInboxSource(reader: Pick<MailReader, 'listMessages'> &
   const oldestOf = (list: MailSummary[]) => list.map(m => m.receivedAt).filter((t): t is string => t !== null).at(-1) ?? null
   return {
     async listSince(companyId, userId, since, withAddresses) {
+      // Narrowed to no address: nothing to read (never the whole mailbox).
+      if (withAddresses !== undefined && withAddresses.length === 0) return []
       const afterMs = Date.parse(since)
       const received = await listAll(companyId, userId, afterMs, 'inbox', withAddresses)
       if (!received) return 'not-connected'
