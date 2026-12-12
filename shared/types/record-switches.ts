@@ -37,6 +37,16 @@ export interface RecordSwitchDefaults {
   updatedAt: string | null
   updatedBy: string | null
   updatedByName: string | null
+  /**
+   * Owner / admin only (absent for anyone else, and from an older server): how many members never chose each switch —
+   * the people whose screen a change of the company's value changes (design 4-2 「○人の画面が変わります」).
+   */
+  following?: Record<RecordSwitch, number>
+  /**
+   * Owner / admin only (absent like `following`): how many members the company has — whose screens turning a kind's
+   * feature off or on changes (「使わない」 ↔ the rest), those who chose for themselves included.
+   */
+  members?: number
 }
 
 /** PUT body of both. */

@@ -97,6 +97,9 @@ import {
   slackSchema,
   taskSettingsSchema,
   featuresSchema,
+  recordSwitchDefaultsSchema,
+  departmentBelongingSchema,
+  departmentMembershipsSchema,
   userSchema,
   memberGroupSchema,
   memberGroupsSchema,
@@ -421,6 +424,8 @@ export interface AdminHome {
     securityAlerts?: SecurityAlertView[]
     /** 「預かり」 the caller may review, and those discarded by the clock within 7 days; absent from an older server. */
     holding?: { waiting: number; expiringSoon: number }
+    /** Owner / admin: members who belong to no department and were not marked 「このままでよい」; absent from an older server. */
+    withoutDepartment?: Array<{ userId: string; name: string | null; email: string | null }>
   }
   counts: { members: number; departments: number }
 }
@@ -430,6 +435,9 @@ export const homeApi = {
   /** 「会社の休みを確かめた」 (owner/admin). */
   checkHolidays: (companyId: string) =>
     getData(`/api/companies/${enc(companyId)}/home/holidays-checked`, adminHomeSchema, { method: 'PUT', body: { checked: true } }),
+  /** 「このままでよい」: this member stays without a department and is not asked about again (owner/admin). */
+  keepWithoutDepartment: (companyId: string, userId: string) =>
+    getData(`/api/companies/${enc(companyId)}/home/without-department`, adminHomeSchema, { method: 'PUT', body: { userId } }),
 }
 
 // ---------------------------------------------------------------------------
@@ -1078,6 +1086,18 @@ export const featuresApi = {
     getData(`/api/companies/${enc(companyId)}/features`, featuresSchema, { method: 'PUT', body: { feature, on } }),
 }
 
+// 「使う記録」 (tasks.md "Each member's record switches"): what a member who never chose starts with. Not a permission.
+export type { RecordSwitchDefaults } from '../../../shared/types/record-switches'
+export type { RecordSwitch, RecordSwitchValue } from '../../../shared/core/record-switches'
+
+import type { RecordSwitch, RecordSwitchValue } from '../../../shared/core/record-switches'
+
+export const recordSwitchDefaultsApi = {
+  get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/record-switch-defaults`, recordSwitchDefaultsSchema),
+  set: (companyId: string, which: RecordSwitch, value: RecordSwitchValue) =>
+    getData(`/api/companies/${enc(companyId)}/record-switch-defaults`, recordSwitchDefaultsSchema, { method: 'PUT', body: { switch: which, value } }),
+}
+
 // ---------------------------------------------------------------------------
 // Emergency stop (「AI の緊急停止」, M2): shapes from shared/types/agent-stop.ts
 // ---------------------------------------------------------------------------
@@ -1369,6 +1389,20 @@ export const departmentsApi = {
       method: 'PUT',
       body: force ? { userIds, force: true } : { userIds },
     }),
+
+  /** Every member's departments at once (所属), and 所属なし for owner/admin. */
+  memberships: (companyId: string) =>
+    getData(`/api/companies/${enc(companyId)}/department-memberships`, departmentMembershipsSchema),
+
+  /**
+   * Owner/admin: one person put in `add` and taken out of `remove`, each department as it is now on the server (the
+   * 所属 dialog; departments not named are left alone). 409 OUTDATED_CLIENTS as `setMembers`; `force` for the same.
+   */
+  setBelonging: (companyId: string, userId: string, change: { add: string[]; remove: string[] }, { force = false }: ForceOption = {}) =>
+    getData(`/api/companies/${enc(companyId)}/department-memberships/${enc(userId)}`, departmentBelongingSchema, {
+      method: 'PUT',
+      body: force ? { ...change, force: true } : change,
+    }),
 }
 
 // ---------------------------------------------------------------------------
@@ -1376,7 +1410,7 @@ export const departmentsApi = {
 // shared/types/task-settings.ts, rules in shared/core/task-settings.ts.
 // ---------------------------------------------------------------------------
 
-export type { DepartmentMember, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+export type { DepartmentAddHeldBack, DepartmentBelonging, DepartmentMember, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
 export type { CompanyHoliday, ReplyRule, TaskSettings } from '../../../shared/core/task-settings'
 
 import type { TaskSettings } from '../../../shared/core/task-settings'

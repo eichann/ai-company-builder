@@ -13,7 +13,9 @@
  *   PUT  /record-switch-defaults      owner/admin: one switch { switch, value }
  *
  * Department membership (所属する部署) is under the departments:
- * GET|PUT /departments/:id/members (routes/departments.ts).
+ * GET|PUT /departments/:id/members (routes/departments.ts); all of it at once:
+ *   GET  /department-memberships    any member: every member's departments (+ 所属のない人, owner/admin)
+ *   PUT  /department-memberships/:userId { add, remove, force? }   owner/admin: one person in / out of the departments named
  * Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
@@ -26,6 +28,16 @@ const { taskSettings } = services
 
 taskSettingsRoute.get('/task-settings', companyMember, (c) => {
   return c.json({ success: true, data: taskSettings.get(c.var.member) })
+})
+
+taskSettingsRoute.get('/department-memberships', companyMember, (c) => {
+  return c.json({ success: true, data: taskSettings.departmentMemberships(c.var.member) })
+})
+
+taskSettingsRoute.put('/department-memberships/:userId', companyMember, serviceBody, (c) => {
+  const result = taskSettings.setBelonging(c.var.member, c.req.param('userId') ?? '', c.var.body)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
 })
 
 taskSettingsRoute.put('/task-settings', companyMember, serviceBody, (c) => {

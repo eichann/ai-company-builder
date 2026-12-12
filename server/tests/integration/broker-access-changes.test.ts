@@ -132,6 +132,40 @@ describe('widening who may use a company key', () => {
   })
 })
 
+describe('the 所属 dialog (one person, the departments named) holds the same rule', () => {
+  const belong = (by: typeof owner, userId: string, add: string[], remove: string[] = [], force?: true) =>
+    services.taskSettings.setBelonging(by, userId, { add, remove, ...(force ? { force } : {}) })
+  const membersOf = (department: string) => db.prepare('SELECT user_id FROM department_members WHERE department_id = ? ORDER BY user_id').all(department).map((r: Json) => r.user_id)
+
+  it('a manager cannot put anyone in a department whose 所属 gives a company key; off, and other departments, stay theirs', () => {
+    expect(membersOf('ac-d-sales')).toEqual(['ac-alice'])
+    expect(belong(manager, 'ac-manager', ['ac-d-sales'])).toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'KEY_USERS_OWNER_ONLY' } })
+    // All or nothing: 開発 named with it is not written either.
+    expect(belong(manager, 'ac-owner', ['ac-d-dev', 'ac-d-sales'])).toMatchObject({ ok: false, body: { code: 'KEY_USERS_OWNER_ONLY' } })
+    expect(membersOf('ac-d-dev')).toEqual(['ac-manager'])
+    // A department the manager does not manage, and `force`, are owner / admin only.
+    db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('ac-d-hr', CO, '人事', '人事', ts(), ts())
+    expect(belong(manager, 'ac-alice', ['ac-d-hr'])).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(belong(manager, 'ac-alice', ['ac-d-dev'], [], true)).toMatchObject({ ok: false, body: { code: 'FORCE_NOT_ALLOWED' } })
+    // Taking off a department that gives the key, and putting into one that does not: the manager's.
+    expect(belong(manager, 'ac-alice', ['ac-d-dev'], ['ac-d-sales']).ok).toBe(true)
+    expect(membersOf('ac-d-sales')).toEqual([])
+    expect(membersOf('ac-d-dev')).toEqual(['ac-alice', 'ac-manager'])
+    // The owner may put people in.
+    expect(belong(owner, 'ac-alice', ['ac-d-sales'], ['ac-d-dev']).ok).toBe(true)
+    expect(membersOf('ac-d-sales')).toEqual(['ac-alice'])
+  })
+
+  it('the memberships answer says, per department the viewer may change, whether they may add and why not', () => {
+    expect(services.taskSettings.departmentMemberships(manager).mayChange).toEqual([
+      { departmentId: 'ac-d-sales', add: false, why: 'KEY_USERS_OWNER_ONLY' },
+      { departmentId: 'ac-d-dev', add: true },
+    ])
+    expect(services.taskSettings.departmentMemberships(owner).mayChange.every((d: Json) => d.add)).toBe(true)
+    expect(services.taskSettings.departmentMemberships(alice).mayChange).toEqual([])
+  })
+})
+
 describe('the relay decides again right before it forwards', () => {
   it('taken off, token revoked or key stopped while the body arrives: nothing is sent', async () => {
     expect(usable('ac-alice')).toBe(true)

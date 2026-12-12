@@ -74,7 +74,7 @@ export interface NavContext {
 }
 
 /**
- * The menu (管理画面の見直し 2-3, owner decisions 2026-11-02; 見える人のまとまり added 2026-11-09; 定期の仕事 2026-11-11): six places used day to day, and
+ * The menu (管理画面の見直し 2-3, owner decisions 2026-11-02; グループ管理 (見える人のまとまり until 2026-12-12) added 2026-11-09; 定期の仕事 2026-11-11): six places used day to day, and
  * 「詳しい設定」 alone at the bottom (`ADVANCED_ITEM`) — 仕事の進め方・会社の暦・来た連絡の決まり・
  * AI の安全・会社の情報 are inside it. A department manager (部署の管理役) sees ホーム・部署・フォルダ;
  * a member ホーム・部署. Pages left out of the menu still answer their own URL (each checks who may
@@ -83,8 +83,8 @@ export interface NavContext {
 export const NAV_ITEMS: NavItem[] = [
   { segment: '', label: 'ホーム', icon: House },
   { segment: 'members', label: 'メンバー', icon: Users, visible: (c) => c.isAdmin },
-  // 見える人のまとまり (owners and admins): who may see a place, reached from the menu too (owner decision 2026-11-09).
-  { segment: 'groups', label: '見える人のまとまり', icon: UsersFour, visible: (c) => c.isAdmin },
+  // グループ管理 (owners and admins): who may see a place, reached from the menu too (owner decision 2026-11-09).
+  { segment: 'groups', label: 'グループ管理', icon: UsersFour, visible: (c) => c.isAdmin },
   { segment: 'departments', label: '部署', icon: TreeStructure },
   // 「権限」 and 「非公開フォルダ」 as one (管理画面の見直し 2-3).
   // Not for a company without the shared folder: nothing there to manage (the page itself says so).

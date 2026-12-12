@@ -52,7 +52,11 @@ The task list screen, the AI's turn running by itself and the shared inbox come 
 - `taskListDepartmentIds`: departments that show the task list; `null` = every department (the
   default, also departments created later). Ids must be departments of the company (another
   company's id is refused exactly like one that exists nowhere); departments deleted later are
-  dropped on read.
+  dropped on read. **The admin console no longer asks it** (「どの部署で、やることの一覧を使いますか？」, owner
+  decision 2026-12-12): the value is still read and answered as today until the app's department bar goes
+  (nobody's screen changes before), and is not read after that — then 「使う機能」 and each member's 「使う記録」
+  decide. The console saves it back unchanged and tells a company that narrowed it (not `null`) in one line that it
+  moves to 「使う機能」 and 「使う記録」 (`admin/tests/task-list.test.tsx`).
 - `reply` (返事の目安 of a message that names no deadline): `next-business-day` (翌営業日, the
   default) or `same-day` (当日中) with `sameDayCutoff` (`HH:MM`, default 17:00). Only `same-day`
   uses the cutoff.
@@ -122,6 +126,17 @@ company and a member that set nothing see no change.
   on, or from a department's message). A business plugin's step and a job go on. A consultation is only told (`onlyWhenAsked` of `GET /records-ai/types` →
   `onlyWhenAskedInstructions`, `client/electron/records/tools.ts`): nobody can tell there what was asked for.
 - `GET /me/decide?include=handed` (`decide-list.md`): nothing asked of a member is missed.
+- `GET /record-switch-defaults` answers owners / admins also `following` (per switch, the current members who never
+  chose it): the admin's 「○人の画面が変わります」 for a change of the 最初の値; and `members` (the company's member count):
+  turning a kind's feature off or on (使わない ↔ the rest) reaches everyone, those who chose included, so that is said as
+  「会社の全員（N人）」, never as `following` (which is 0 when all chose; review of the admin-departments PR). Nobody else
+  learns who chose.
+- Admin console 「使う機能」 (`admin/src/components/advanced/features-page.tsx`, design 4-2 / 4-3): one choice per kind —
+  最初から出す (`on`) / 最初は出さない (`off`) / 使わない (its feature off, `RECORD_SWITCH_FEATURE`) and for 会議 裏で読む
+  (`hidden`); no new storage. Every change asks first with the count; 使わない says that kinds sharing the feature
+  (来た連絡・返事のお願い) stop together. A new company picks 「業務に集中」 (everything but 会議 `off`, 会議 `hidden`) or
+  「全部使う」 (nothing set) when it is made (`admin/src/lib/company-creation.ts` `STARTING_SHAPES`; sent after the create,
+  a failure leaves it all on and says so). Tests: `admin/tests/features.test.tsx`, `admin/tests/belonging.test.tsx`.
 - Tests: `server/tests/unit/record-switches.test.ts`, `record-switch-rules.test.ts`, `tests/integration/record-switches.test.ts`.
 
 ## Each member's switches (設定 →「AI に任せること」, formerly 自分の設定; owner decision 2026-11-02)
@@ -233,7 +248,24 @@ company and a member that set nothing see no change.
 - Starts empty for every department: nobody belongs until an admin or manager says so.
 - A manager may take people off, but only owners / admins add people to a department whose people may read a
   read-restricted place (`READERS_OWNER_ONLY`) or use a company key through 所属 (`KEY_USERS_OWNER_ONLY`,
-  `key-broker.md` "Who may use a company key").
+  `key-broker.md` "Who may use a company key"). **One rule for every way people are added**: `addHeldBack` in
+  `services/task-settings.ts`, asked by a department's `PUT …/members`, by the 所属 dialog's
+  `PUT /department-memberships/:userId` (below) and for `GET /department-memberships`' `mayChange` (per department the
+  viewer may change: `add`, and `why` not), which the console uses to grey a department out with the reason. Tests:
+  `server/tests/integration/broker-access-changes.test.ts`, `admin/tests/belonging.test.tsx`.
+- **所属なし** (design 4-3: without the app's department bar, 所属 is the one clue to whose department Skills and AI
+  instructions reach a member): `GET /department-memberships` (any member) answers every member's departments at
+  once, and owners / admins `withoutDepartment` — members in no department, while the company has one, minus those
+  marked 「このままでよい」 (`PUT /home/without-department { userId }`, owner/admin; a mark in `admin_setup_marks`,
+  `WITHOUT_DEPARTMENT_OK`; changes nobody's access). The admin home lists them too (`attention.withoutDepartment`).
+  The console asks on the home and 「部署」 and shows 「所属」 in the members table (`components/departments/belonging.tsx`).
+  Its dialog sends **only the departments changed in it**: `PUT /department-memberships/:userId { add, remove, force? }`
+  (owner/admin; a manager for the departments they manage, adding only where `addHeldBack` lets them, never `force`)
+  puts that person in / takes them out of each named department against its list as it is then, all in one transaction
+  under the outdated-app guard (one refused department writes none); departments not named are left alone, so a dialog left open never
+  undoes another admin's change (which could give back a folder's access; review of the admin-departments PR, P1).
+  Tests: `server/tests/integration/admin-home.test.ts`, `task-settings.test.ts` 「one person's 所属…」,
+  `admin/tests/belonging.test.tsx`.
 - Absences (代わりの人, `records.md` "Absence and the delegate") are stored next to it
   (`member_absences`, same repository) and use it: a department's managers set the absences of
   the people who belong to it.

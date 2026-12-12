@@ -32,7 +32,7 @@ const KNOWN_MESSAGES: Array<[RegExp, string]> = [
   [/at most \d+ managers/i, '1つの部署に設定できる管理役は50人までです。'],
   [/already a member/i, 'すでにこの会社のメンバーです。'],
   [/read access is not available yet/i, '閲覧の制限はまだ使えません（今後のアップデートで対応予定）。いまは「編集できる」か「閲覧のみ」を選べます。'],
-  [/^unknown group$/i, '選んだ見える人のまとまりが見つかりません。削除されたかもしれません。ページを再読み込みしてから選び直してください。'],
+  [/^unknown group$/i, '選んだグループが見つかりません。削除されたかもしれません。ページを再読み込みしてから選び直してください。'],
   [/a rule that lets someone edit must also let them read/i, '記録を置ける人は、見られる人の中から選んでください。'],
   [/^path (contains invalid characters|is too long)$|a folder name in path is too long/i, 'この場所の名前は使えません。短く、記号の少ない名前にしてください。'],
   [/always read and edit everything/i, 'オーナーと管理者は常にすべて閲覧・編集できるため、ルールは不要です。'],

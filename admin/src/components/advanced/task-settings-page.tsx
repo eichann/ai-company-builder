@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useContext, useState } from 'react'
+import Link from 'next/link'
 import { toast } from 'sonner'
 import { CalendarBlank, ChatCircleText, CheckCircle, Database, EnvelopeSimple, Handshake, Info, ListChecks, Robot, ShieldSlash, Target, Trash, UsersThree } from '@phosphor-icons/react'
 
@@ -9,6 +10,7 @@ import { RadioCard } from '@/components/app/radio-card'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { DepartmentMembersDialog, MemberAbsenceDialog, membershipNote } from '@/components/departments/department-members-dialog'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -67,7 +69,6 @@ export function TaskSettingsPage({ part }: { part: TaskSettingsPart }) {
   const { companyId, isAdmin, role } = useCompany()
   const settings = useQuery(isAdmin ? `task-settings:${companyId}` : null, () => taskSettingsApi.get(companyId))
   const records = useQuery(isAdmin && part === 'work' ? `records-settings:${companyId}` : null, () => recordSettingsApi.get(companyId))
-  const departments = useQuery(`departments:${companyId}`, () => departmentsApi.list(companyId))
   const title = TITLES[part]
 
   if (role !== null && !isAdmin) {
@@ -98,7 +99,7 @@ export function TaskSettingsPage({ part }: { part: TaskSettingsPart }) {
           />
         )}
         <RecordsOff.Provider value={part === 'work' && records.data?.enabled === false}>
-        {settings.loading || departments.loading ? (
+        {settings.loading ? (
           <ListSkeleton rows={4} />
         ) : settings.error && !settings.data ? (
           <ErrorState error={settings.error} onRetry={settings.reload} />
@@ -109,7 +110,6 @@ export function TaskSettingsPage({ part }: { part: TaskSettingsPart }) {
               key={settings.data.updatedAt ?? 'defaults'}
               part={part}
               view={settings.data}
-              departments={departments.data ?? []}
               onSaved={(next) => settings.setData(() => next)}
             />
           </>
@@ -260,12 +260,10 @@ function HolidaysCheckedCard() {
 function SettingsForm({
   part,
   view,
-  departments,
   onSaved,
 }: {
   part: TaskSettingsPart
   view: TaskSettingsView
-  departments: Department[]
   onSaved: (next: TaskSettingsView) => void
 }) {
   const features = useCompanyFeatures()
@@ -318,9 +316,18 @@ function SettingsForm({
             <ReplyCard draft={draft} change={change} />
           </WhenFeatureOn>
           {draft.teamMode && <AcceptanceCard draft={draft} change={change} />}
-          <WhenFeatureOn feature="taskList" features={features} title="どの部署で、やることの一覧を使いますか？" icon={<ListChecks size={16} />}>
-            <DepartmentsCard draft={draft} change={change} departments={departments} />
-          </WhenFeatureOn>
+          {/* 「どの部署で、やることの一覧を使いますか？」 is no longer asked (owner decision 2026-12-12). The stored choice is
+              still read (and saved back unchanged) until the app's department bar goes; a company that narrowed it is told
+              where it is moving (tasks.md). */}
+          {view.settings.taskListDepartmentIds !== null && (
+            <Callout variant="info">
+              やることの一覧を使う部署を絞っています。この設定は近く
+              <Link className="text-link underline underline-offset-4 hover:text-link-hover" href={`/companies/${encodeURIComponent(companyId)}/advanced/features`}>
+                「使う機能」
+              </Link>
+              と各自の「使う記録」に移ります。
+            </Callout>
+          )}
         </>
       ) : (
         <HolidaysCard draft={draft} change={change} />
@@ -670,66 +677,6 @@ function AcceptanceCard({ draft, change }: CardProps) {
   )
 }
 
-function DepartmentsCard({ draft, change, departments }: CardProps & { departments: Department[] }) {
-  const chosen = new Set(draft.taskListDepartmentIds ?? [])
-  return (
-    <Card>
-      <CardHeader className="pb-4">
-        <CardTitle className="flex items-center gap-2">
-          <ListChecks size={16} />
-          どの部署で、やることの一覧を使いますか？
-        </CardTitle>
-        <NeedsRecordsNote />
-      </CardHeader>
-      <div role="radiogroup" aria-label="やることの一覧を使う部署" className="grid gap-3 border-t px-5 py-4 md:grid-cols-2">
-        <RadioCard
-          checked={draft.taskListDepartmentIds === null}
-          onSelect={() => change((d) => { d.taskListDepartmentIds = null })}
-          label="すべての部署"
-          help="あとから作った部署でも使えます。"
-        />
-        <RadioCard
-          checked={draft.taskListDepartmentIds !== null}
-          onSelect={() => change((d) => { d.taskListDepartmentIds = d.taskListDepartmentIds ?? [] })}
-          label="選んだ部署だけ"
-          help="少しずつ使い始めるときに。"
-        />
-      </div>
-      {draft.taskListDepartmentIds !== null && (
-        <fieldset className="border-t px-5 py-4">
-          <legend className="sr-only">使う部署</legend>
-          {departments.length === 0 ? (
-            <p className="text-sm text-muted-foreground">部署がまだありません。</p>
-          ) : (
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {departments.map((dep) => (
-                <li key={dep.id}>
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-brand"
-                      checked={chosen.has(dep.id)}
-                      onChange={(e) =>
-                        change((d) => {
-                          const set = new Set(d.taskListDepartmentIds ?? [])
-                          if (e.target.checked) set.add(dep.id)
-                          else set.delete(dep.id)
-                          d.taskListDepartmentIds = [...set]
-                        })
-                      }
-                    />
-                    {dep.name}
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-        </fieldset>
-      )}
-    </Card>
-  )
-}
-
 function HolidaysCard({ draft, change }: CardProps) {
   const [date, setDate] = useState('')
   const [name, setName] = useState('')
@@ -819,6 +766,7 @@ export function MembershipCard({
   onRetry,
   openFor,
   onOpened,
+  onChanged,
 }: {
   departments: Department[] | undefined
   error: unknown
@@ -826,6 +774,8 @@ export function MembershipCard({
   /** A department whose 「所属する人を変える」 should open by itself (one just created). */
   openFor?: string | null
   onOpened?: () => void
+  /** After a department's people were saved here (the page's 「所属なし」 reads again). */
+  onChanged?: () => void
 }) {
   const { companyId, hasCompanyFolder } = useCompany()
   const members = useQuery(`members:${companyId}`, () => companiesApi.getMembers(companyId))
@@ -926,6 +876,7 @@ export function MembershipCard({
         onSaved={(view) => {
           const id = shown?.id
           if (id) membership.setData((prev) => ({ ...(prev ?? {}), [id]: view }))
+          onChanged?.()
         }}
       />
       <MemberAbsenceDialog

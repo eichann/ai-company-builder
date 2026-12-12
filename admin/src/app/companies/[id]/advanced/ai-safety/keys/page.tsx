@@ -23,6 +23,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
   companiesApi,
+  groupsApi,
   keyBrokerApi,
   pluginsApi,
   type BrokerKeyRule,
@@ -54,6 +55,7 @@ import {
   keyChoices,
   misdirectedKeyText,
   ownKeysOn,
+  KEY_USER_VIA,
   type Names,
 } from '@/lib/key-broker'
 import { useCompany } from '@/lib/company-context'
@@ -76,6 +78,8 @@ export default function ApiKeysPage() {
   const members = useQuery(isAdmin ? `members:${companyId}` : null, () => companiesApi.getMembers(companyId))
   // Which connector uses which company key (its install's `keyId`): the row says so and leads there.
   const plugins = useQuery(isAdmin ? `plugins:${companyId}` : null, () => pluginsApi.list(companyId))
+  // Group names for a key whose people come by group (key-broker.md "Who may use a company key").
+  const groups = useQuery(isAdmin ? `groups:${companyId}` : null, () => groupsApi.list(companyId))
   const [dialog, setDialog] = useState<Dialogs>(null)
   const [busy, setBusy] = useState(false)
 
@@ -94,6 +98,7 @@ export default function ApiKeysPage() {
   const names: Names = {
     member: (id) => memberList.find((m) => m.userId === id)?.name || memberList.find((m) => m.userId === id)?.email || '（メンバー）',
     department: (id) => data?.departments.find((d) => d.id === id)?.name ?? '（削除された部署）',
+    group: (id) => groups.data?.groups.find((g) => g.id === id)?.name ?? '（グループ）',
   }
 
   /** Run a change; the answer is the whole new view. Resolves whether it was saved. */
@@ -466,6 +471,7 @@ function KeyRow({
             k.usableBy.map((u) => (
               <li key={u.userId} className="rounded-md border px-1.5 py-0.5">
                 {u.name || u.email || u.userId}
+                {KEY_USER_VIA[u.via] ? `（${KEY_USER_VIA[u.via]}）` : ''}
               </li>
             ))
           )}

@@ -444,6 +444,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 「使う記録」 (tasks.md "Each member's record switches"): a member's change tells their own apps, the company's everyone's.
   const recordSwitches = createRecordSwitches({
     ...shared,
+    memberships: repos.memberships,
     changed: (companyId, userId) => userId === null ? readAgain(companyId)
       : push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
@@ -1065,6 +1066,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       meetingDuplicates: m => { const r = meetingOutputs.duplicates(m); return r.ok ? r.value.groups.length : null },
       securityAlerts: m => securityAlerts.forHome(m),
       holding: m => holdingReview.attention(m),
+      withoutDepartment: taskSettings.withoutDepartment,
       stoppedPlugins: async m => {
         const r = await plugins.list(m)
         if (!r.ok) return []
