@@ -72,3 +72,11 @@ test('会議 画面に出さずに読む: no 会議の記録 on the rail; the ot
   await expect(place(page, 'meetings')).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+test('notices are the server\'s to leave out: a notice it sends is shown whatever the member turned off', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { ...BASE, decide: '1', records: 'tasks:off,replyRequests:off,meetings:off' })
+  await place(page, 'inbox').click()
+  await page.locator('[data-decide-tab="notices"]').click()
+  await expect(page.getByText('佐藤さんが「見積書の確認」を完了にしました')).toBeVisible()
+  expectNoPageErrors(state)
+})

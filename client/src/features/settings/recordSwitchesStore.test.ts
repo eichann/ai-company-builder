@@ -10,18 +10,44 @@ const tick = () => new Promise(r => setTimeout(r, 0))
 test('a change the server refused keeps what it answered last: a switch never flips back to shown by a failure', async () => {
   let next: RecordSwitchesResult = { success: true, switches: OFF_TASKS }
   const store = createRecordSwitchesStore({ getRecordSwitches: async () => next, setRecordSwitch: async () => next })
-  store.view('c1')
+  store.view('u1', 'c1')
   await tick()
-  assert.equal(store.view('c1').switches, OFF_TASKS)
+  assert.equal(store.view('u1', 'c1').switches, OFF_TASKS)
   next = { success: false, offline: true, code: null, error: 'つながりません' }
-  await store.change('c1', 'tasks', 'on')
-  assert.equal(store.view('c1').switches, OFF_TASKS)
-  assert.equal(store.view('c1').error, 'つながりません')
+  await store.change('u1', 'c1', 'tasks', 'on')
+  assert.equal(store.view('u1', 'c1').switches, OFF_TASKS)
+  assert.equal(store.view('u1', 'c1').error, 'つながりません')
 })
 
 test('an older server is unsupported, with nothing to hide', async () => {
   const store = createRecordSwitchesStore({ getRecordSwitches: async () => ({ success: false, offline: false, code: 'NOT_FOUND', error: '', unsupported: true }), setRecordSwitch: async () => ({ success: false, offline: true, code: null, error: '' }) })
-  store.view('c1')
+  store.view('u1', 'c1')
   await tick()
-  assert.deepEqual(store.view('c1'), { switches: null, status: 'unsupported', error: null, busy: null })
+  assert.deepEqual(store.view('u1', 'c1'), { switches: null, status: 'unsupported', error: null, busy: null })
+})
+
+test('another account, or a sign-out, never sees the last one\'s switches: each account reads its own', async () => {
+  let reads = 0
+  const store = createRecordSwitchesStore({ getRecordSwitches: async () => { reads++; return { success: true, switches: OFF_TASKS } }, setRecordSwitch: async () => ({ success: true, switches: OFF_TASKS }) })
+  store.view('u1', 'c1')
+  await tick()
+  assert.equal(store.view('u1', 'c1').switches, OFF_TASKS)
+  assert.equal(store.view('u2', 'c1').switches, null, 'another account on the same company starts from nothing')
+  await tick()
+  store.forget()
+  assert.equal(store.view('u1', 'c1').switches, null, 'after a sign-out nothing is kept')
+  await tick()
+  assert.equal(reads, 3)
+})
+
+test('a failed first read is not kept: asked again (the settings opened, the company back, back on line) it reads again', async () => {
+  let next: RecordSwitchesResult = { success: false, offline: true, code: null, error: 'つながりません' }
+  const store = createRecordSwitchesStore({ getRecordSwitches: async () => next, setRecordSwitch: async () => next })
+  store.view('u1', 'c1')
+  await tick()
+  assert.equal(store.view('u1', 'c1').status, 'failed')
+  next = { success: true, switches: OFF_TASKS }
+  store.retry('u1', 'c1')
+  await tick()
+  assert.equal(store.view('u1', 'c1').switches, OFF_TASKS)
 })

@@ -1174,9 +1174,10 @@ held once per window and company (`features/settings/recordSwitchesStore.ts`, `u
   `screenShows` adds the screen's one guard — やること is left out **only while 決めること takes 頼まれごと** (the answer to
   `?include=handed` carries `handed`; `decideTakesHanded`). An older server, or nothing read yet: やること stays.
 - **Where it acts**: the rail (a destination's `records` in its declaration; the frame's `destinationLeftTabs(panels, shows)`
-  leaves out one whose kinds are all unseen: やること, 連絡 = 来た連絡 + 返事のお願い, 会議の記録), the notices
-  (`noticesShown`: a 頼まれごと's `asked` and approvals always stay; the unread count follows), 今日の予定 and the
-  inbox's meeting rows (`useMinutesSlots` `shown`, `calendarShown`).
+  leaves out one whose kinds are all unseen: やること, 連絡 = 来た連絡 + 返事のお願い, 会議の記録), 今日の予定 and the
+  inbox's meeting rows (`useMinutesSlots` `shown`, `calendarShown`). **Not the notices**: which ones a switch stops is
+  the server's rule (`notifications.md`; `record-switch-notices`), so the app shows every notice it is sent and keeps no
+  copy of that rule (Codex review of #1191: a copy hid 返事が来ました, 返事待ちの見込み and 頼まれたものの知らせ).
 - **やること off brings the new 受け箱** (`useDecideSlot` `tasksOff`): used whatever this PC's switch says (its menu item
   goes), and 決めること asks `?include=handed` (`watchDecide(companyId, true)`, a read of its own in main). A
   頼まれごと row says 「頼まれています」 and its 期限 (`dueWords`). Once やること is left out, no row names it: ⑦'s 「やること」 tag goes (`DecideInbox` `tasksHidden`).

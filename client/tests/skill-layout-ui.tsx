@@ -98,6 +98,7 @@ import { NO_INSIGHTS, type InsightItem, type InsightMarkInput, type InsightsStat
 import { insightWords } from '../../shared/core/insight-words'
 import { aiDoneStateOf, DECIDE_NONE, nextDecideState } from '../shared/decide-inbox'
 import { recordSwitchesApi } from './ui/fixtures/record-switches'
+import { runCommand } from '../src/shared/commands/commands'
 
 const params = new URLSearchParams(location.search)
 const featuresParam = (params.get('features') ?? '').split(',')
@@ -1386,6 +1387,8 @@ new MutationObserver(records => {
 
 Object.assign((window as unknown as { __acbLayout: object }).__acbLayout, {
   editorWasEmpty: () => editorWasEmpty,
+  /** A folder link of a record is opened (the command 「フォルダを開く」 a record's card runs). */
+  revealFolder: (path: string) => runCommand('folder.reveal', { path }),
   /** ?decide=…: main's next read of 決めること got no answer (off line). */
   goOffline: () => decideHooks.goOffline?.(),
   /** ?decide=…: main's answers to 「決めること」 wait until released (false). */

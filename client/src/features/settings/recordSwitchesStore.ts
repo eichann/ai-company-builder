@@ -1,7 +1,11 @@
-// 「使う記録」 held once in the window per company (design 「左レールと記録のオンオフ」 §4): the settings' section changes it,
-// the screen (AppShell) reads `show` from it to leave out what the member turned off. Read when first asked for a
-// company; a change keeps what the server answered. Nothing is kept on this PC.
+// 「使う記録」 held once in the window per account × company (design 「左レールと記録のオンオフ」 §4): the settings' section
+// changes it, the screen (AppShell) reads `show` from it to leave out what the member turned off. Read when first asked
+// for; a change keeps what the server answered. Nothing is kept on this PC, and nothing outlives the account: a sign-out
+// or another account forgets everything (`forget`), so one member's choices never show on another's screen.
+// A failed read is not the answer: it is read again when asked again (`retry`: the settings opened, the company shown
+// again) and when the PC is back on line (`retryFailed`); meanwhile nothing is hidden.
 import type { MyRecordSwitches, RecordSwitch, RecordSwitchesResult, RecordSwitchValue } from '../../../shared/record-switches'
+import { useAuthStore } from '../../stores/authStore'
 import { getRecordSwitches, setRecordSwitch, type RecordSwitchPort } from './api'
 
 export interface RecordSwitchesView {
@@ -15,13 +19,16 @@ export interface RecordSwitchesView {
 }
 
 const LOADING: RecordSwitchesView = { switches: null, status: 'loading', error: null, busy: null }
+const keyOf = (accountId: string, companyId: string) => `${accountId}\u0000${companyId}`
 
 /** `port`: the API's two calls; absent = the window's (through api.ts). */
 export function createRecordSwitchesStore(port?: RecordSwitchPort) {
-  const views = new Map<string, RecordSwitchesView>()
+  let views = new Map<string, RecordSwitchesView>()
+  /** Bumped by `forget`: an answer to a read asked before it is dropped. */
+  let era = 0
   const listeners = new Set<() => void>()
   const tell = () => { for (const l of listeners) l() }
-  const put = (companyId: string, view: RecordSwitchesView) => { views.set(companyId, view); tell() }
+  const put = (key: string, view: RecordSwitchesView) => { views.set(key, view); tell() }
 
   function fromResult(before: RecordSwitchesView, r: RecordSwitchesResult | undefined): RecordSwitchesView {
     // No answer at all (an app without the channel): as a failure, which hides nothing.
@@ -31,10 +38,11 @@ export function createRecordSwitchesStore(port?: RecordSwitchPort) {
     return { ...before, status: before.switches ? before.status : 'failed', error: r.error, busy: null }
   }
 
-  async function load(companyId: string) {
+  async function load(key: string, companyId: string) {
+    const asked = era
     let r: RecordSwitchesResult | undefined
     try { r = await getRecordSwitches(companyId, port) } catch { r = { success: false, offline: true, code: null, error: '表示できませんでした。' } }
-    put(companyId, fromResult(views.get(companyId) ?? LOADING, r))
+    if (asked === era) put(key, fromResult(views.get(key) ?? LOADING, r))
   }
 
   return {
@@ -42,21 +50,38 @@ export function createRecordSwitchesStore(port?: RecordSwitchPort) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    /** The company's view; the first ask starts the read. */
-    view(companyId: string): RecordSwitchesView {
-      const known = views.get(companyId)
+    /** The view for this account and company; the first ask starts the read. */
+    view(accountId: string, companyId: string): RecordSwitchesView {
+      const key = keyOf(accountId, companyId)
+      const known = views.get(key)
       if (known) return known
-      views.set(companyId, LOADING)
-      void load(companyId)
+      views.set(key, LOADING)
+      void load(key, companyId)
       return LOADING
     },
-    reload: (companyId: string) => load(companyId),
-    async change(companyId: string, which: RecordSwitch, value: RecordSwitchValue) {
-      const before = views.get(companyId) ?? LOADING
-      put(companyId, { ...before, busy: which, error: null })
+    /** Asked again (the settings opened, the company shown again): a failed read is read again. */
+    retry(accountId: string, companyId: string) {
+      const key = keyOf(accountId, companyId)
+      if (views.get(key)?.status === 'failed') void load(key, companyId)
+    },
+    /** Back on line: every failed read is read again. */
+    retryFailed() {
+      for (const [key, v] of views) if (v.status === 'failed') void load(key, key.slice(key.indexOf('\u0000') + 1))
+    },
+    /** Signed out, or another account: nothing of what was read stays. */
+    forget() {
+      era++
+      views = new Map()
+      tell()
+    },
+    async change(accountId: string, companyId: string, which: RecordSwitch, value: RecordSwitchValue) {
+      const key = keyOf(accountId, companyId)
+      const before = views.get(key) ?? LOADING
+      const asked = era
+      put(key, { ...before, busy: which, error: null })
       let r: RecordSwitchesResult | undefined
       try { r = await setRecordSwitch(companyId, which, value, port) } catch { r = { success: false, offline: true, code: null, error: 'うまくいきませんでした。少し待ってから、もう一度選んでください' } }
-      put(companyId, fromResult(before, r))
+      if (asked === era) put(key, fromResult(before, r))
     },
   }
 }
@@ -64,8 +89,15 @@ export function createRecordSwitchesStore(port?: RecordSwitchPort) {
 export type RecordSwitchesStore = ReturnType<typeof createRecordSwitchesStore>
 
 let shared: RecordSwitchesStore | null = null
-/** The window's one store (made on first use, so a preview's stand-in API is in place by then). */
+/**
+ * The window's one store (made on first use, so a preview's stand-in API is in place by then). It forgets everything when
+ * the signed-in account changes or signs out, and reads again what failed when the PC is back on line.
+ */
 export function recordSwitchesStore(): RecordSwitchesStore {
-  shared ??= createRecordSwitchesStore()
-  return shared
+  if (shared) return shared
+  const store = createRecordSwitchesStore()
+  shared = store
+  useAuthStore.subscribe((now, before) => { if (now.user?.id !== before.user?.id) store.forget() })
+  if (typeof window !== 'undefined') window.addEventListener('online', () => store.retryFailed())
+  return store
 }

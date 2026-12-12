@@ -36,6 +36,7 @@ import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
 import { useAppStore } from '../src/stores/appStore'
+import { useAuthStore } from '../src/stores/authStore'
 import { SettingsPanel } from '../src/features/settings/components/SettingsPanel'
 import type { SettingsUnsavedAsk } from '../src/features/settings/unsaved'
 import { FileTreePanel } from '../src/features/files/components/FileTreePanel'
@@ -471,4 +472,6 @@ function Preview() {
   )
 }
 
+// Signed in, as the settings always are (「使う記録」 are this account's).
+useAuthStore.setState({ user: { id: 'u_me', email: 'yamada@example.com', name: '山田 花子', image: null, emailVerified: true } })
 createRoot(document.getElementById('root')!).render(<Preview />)

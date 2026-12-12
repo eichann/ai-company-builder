@@ -66,3 +66,14 @@ test('a place not found says so and is taken off (never another place); one no l
   await expect(list.locator('[data-file-place="総務/旧資料"]')).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+test('a record\'s folder link outside the chosen place shows everything, so the folder is found', async ({ page }) => {
+  const seed = { [KEY]: JSON.stringify({ added: [{ path: '総務' }], hidden: [], chosen: '総務' }) }
+  const state = await openPreview(page, 'skill-layout', { seed: JSON.stringify(seed) })
+  await files(page)
+  await expect(picker(page).locator('[data-file-place-current]')).toHaveText('総務')
+  await page.evaluate(() => (window as unknown as { __acbLayout: { revealFolder: (p: string) => Promise<void> } }).__acbLayout.revealFolder('/Users/demo/会社/営業部/提案書'))
+  await expect(picker(page).locator('[data-file-place-current]')).toHaveText('すべて')
+  await expect(page.locator('[data-tree-path$="/営業部/提案書"]')).toBeVisible()
+  expectNoPageErrors(state)
+})

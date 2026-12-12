@@ -126,7 +126,7 @@ import { CompanySwitcher } from '../features/company/components/CompanySwitcher'
 import { DestinationFrame } from './frames/DestinationFrame'
 import { destinationLeftTabs } from './frames/destinationOrder'
 import { useRecordSwitches } from '../features/settings/hooks/useRecordSwitches'
-import { noticesShown, screenShows } from '../../shared/record-switches'
+import { screenShows } from '../../shared/record-switches'
 import type { FrameParts } from './frames/frameParts'
 import { DESTINATION_LAYOUT_STORAGE, consultationListOpen, type ConsultationListChoice } from '../features/workspace/destinationLayout'
 import { Tray } from '@phosphor-icons/react'
@@ -429,6 +429,8 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     const top = inside.split('/')[0]
     const dept = departments.find(d => d.folder === top)
     if (dept && selectedDeptId !== dept.id) handleSelectDept(dept.id)
+    // Outside the place chosen in 「よく使う場所」: the tree shows everything, so the folder is found.
+    filePlaces.showing(inside)
     showLeftTab('files')
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
     await treeControls.current?.reveal(path)
@@ -721,7 +723,6 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // What the screen shows of each kind: やること is left out only once 決めること takes 頼まれごと.
   const takesHanded = decide.takesHanded === true
   const shows = useMemo(() => screenShows(recordSwitches.shows, takesHanded), [recordSwitches.shows, takesHanded])
-  const shownNotices = useMemo(() => noticesShown(notices, shows), [notices, shows])
   const inbox = useInboxSlot({
     shownElsewhere: decide.shownHere,
     // While the new 受け箱 is on, 受け箱 is its 「お知らせ」 and とまり's area sits above both of its tabs.
@@ -729,7 +730,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     // …and its one count (決めること's) is the title bar's too (memo 60).
     decideCount: decide.count,
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
-    companyId: currentCompany?.id, notices: shownNotices, features,
+    companyId: currentCompany?.id, notices, features,
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
     meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, newsSince: inboxNewsSince,
     onOpenRecord: openRecordFromInbox,
