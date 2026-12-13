@@ -29,7 +29,8 @@ const plainText = (v: unknown, max: number): string | null =>
 /**
  * Null when this app (`appVersion`, X-ACB-Client-Version's form) may use the package whose `plugin.yaml` is
  * `manifestText`; else what its screens show. No `min_app_build`, or a declaration that does not parse at all (the
- * full parser refuses it later anyway): null.
+ * full parser refuses it later anyway): null. A build without a commit date (`nogit`, unknown) needs one; a
+ * development build with a date is judged by that date, as every `builtSince` gate.
  */
 export function packageNeedingNewerApp(manifestText: string, appVersion: string | undefined): PackageNeedingNewerApp | null {
   const parsed = parseYamlLite(manifestText)
@@ -42,7 +43,7 @@ export function packageNeedingNewerApp(manifestText: string, appVersion: string 
   const label = plainText(m.label, 60) ?? plainText(m.id, 80) ?? 'プラグイン'
   const ui = isYamlMap(m.ui) ? m.ui : null
   const tab = ui && isYamlMap(ui.tab) ? ui.tab : null
-  const tabLabel = tab ? plainText(tab.label, 30) : null
+  const tabLabel = tab ? plainText(tab.label, 200) : null
   const icon = tab && typeof tab.icon === 'string' && /^[A-Za-z]{1,40}$/.test(tab.icon) ? tab.icon : ''
   return { label, ...(tabLabel ? { tab: { label: tabLabel, icon } } : {}) }
 }

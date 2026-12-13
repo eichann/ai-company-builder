@@ -43,6 +43,9 @@ test('the rule: a min_app_build this build is before (or unknown, dev, unreadabl
   assert.deepEqual(packageNeedingNewerApp(MANIFEST(`"${MIN}"`), OLD_APP), { label: '見本の業務', tab: { label: '案件', icon: 'Briefcase' } })
   for (const app of [undefined, '0.0.1+nogit.00000000000000', 'not-a-build']) assert.ok(packageNeedingNewerApp(MANIFEST(`"${MIN}"`), app), String(app))
   for (const min of [`"${MIN}"`, MIN]) assert.equal(packageNeedingNewerApp(MANIFEST(min), NEW_APP), null, min)
+  // A tab label the full parser takes (longer than a file action's 30) keeps the tab, so the notice shows.
+  const long = 'あ'.repeat(40)
+  assert.equal(packageNeedingNewerApp(MANIFEST(`"${MIN}"`).replace('label: 案件', `label: ${long}`), OLD_APP)?.tab?.label, long)
   // A value that is no commit date: the safe side.
   for (const min of ['"2026-12-14"', 'yes', '[1]']) assert.ok(packageNeedingNewerApp(MANIFEST(min), NEW_APP), min)
 })
@@ -76,11 +79,18 @@ test('the store keeps no package that needs a newer app: nothing reads its folde
     await store.sync('co1', [])
     assert.equal(store.needsNewerApp('co1', 'sample-flow'), false)
 
-    // An app at or after it keeps it as any other package.
+    // The app updated: the same fingerprint is judged again by the new build (not left as "needs a newer app").
+    await store.sync('co1', [entry])
     const newer = storeOn(NEW_APP)
     await newer.sync('co1', [entry])
     assert.ok(newer.folderOf('co1', 'sample-flow', '0.2.0'))
     assert.equal(newer.needsNewerApp('co1', 'sample-flow'), false)
+    // Back to an older build (or a folder kept before this rule): the kept folder is judged again and not used.
+    const back = storeOn(OLD_APP)
+    await back.sync('co1', [entry])
+    assert.equal(back.folderOf('co1', 'sample-flow', '0.2.0'), null)
+    assert.equal(back.needsNewerApp('co1', 'sample-flow'), true)
+    await back.sync('co1', [])
     // A package without it, on the old app: kept.
     files = filesOf(null)
     const plain = storeOn(OLD_APP)

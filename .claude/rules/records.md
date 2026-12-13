@@ -1029,7 +1029,8 @@ Three interfaces have new names: **`work`** (仕事, was `request`), **`actor`**
   it apart (`MappingObject.interfaceLinks`, never in `links`, so it is neither matched nor counted by `hasLinks`),
   and saving a mapping or 「確かめる」 with one is refused in plain words (`newMappingProblems` →
   `mappingInterfaceLinkProblems`: 「…共通の型へのつながりです。取り込みでは埋められないので、外してください」); a
-  mapping in force with one keeps working, the link skipped. Test: `server/tests/unit/plugins.test.ts`. Tests: `server/tests/unit/interface-names.test.ts`, `client/tests/interface-names.test.ts`.
+  mapping in force with one keeps working, the link skipped, but 「確かめる」 on it and restoring a version holding one
+  say so too. Test: `server/tests/unit/plugins.test.ts`. Tests: `server/tests/unit/interface-names.test.ts`, `client/tests/interface-names.test.ts`.
 - **「始めた人」**: `requested_by` stays in the contract; its label 「依頼した人」 on a type claiming `work` is shown as
   「始めた人」 (`fieldLabel`, display only: the card's fields, the records table's columns, an action's arguments;
   a label a company or plugin chose is shown as written). The AI's tool words say 始めた人.

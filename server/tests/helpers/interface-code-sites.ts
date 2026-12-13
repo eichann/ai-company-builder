@@ -62,8 +62,10 @@ const isHeldName = (id: ts.Identifier, held: HeldNames): boolean => {
 const holdsInterface = (e: ts.Expression, held: HeldNames = new Map()): boolean => {
   for (;;) {
     if (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) e = e.expression
-    // `(x.implements ?? [])`, `(l.target || '')`: the held value is the left side.
-    else if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind)) e = e.left
+    // `(x.implements ?? [])`, `(override ?? item.typeImplements)`: either side may hold it.
+    else if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind)) {
+      return holdsInterface(e.left, held) || holdsInterface(e.right, held)
+    }
     // One element of a held list: `item.typeImplements[0]`.
     else if (ts.isElementAccessExpression(e) && ts.isNumericLiteral(e.argumentExpression)) e = e.expression
     else break

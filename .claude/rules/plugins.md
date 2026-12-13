@@ -191,7 +191,11 @@ The dependency points one way: **business → connector**. (#372's first cut had
   it; a value that is no commit date, a development or unknown build → needs one): the app's package store
   (`electron/features/plugins/store.ts`, given `BUILD_INFO.version`) verifies it as any package, then **does not keep
   it** — no folder, so the procedure reader, the frame's files and the bridge (all read only what the store keeps) find
-  none — and remembers it by fingerprint (not fetched again). The entry points that start work ask the store's one gate
+  none — and remembers it by fingerprint and build (not fetched again by the same build; a new build judges it again,
+  and a folder kept before — by a build before this rule, or after a downgrade — is judged again at every sync and
+  removed when it needs a newer app). **Known, left to the owner**: an app released before this rule, and the moment
+  before this app has verified a newly listed package, are not held back by this gate (the server does not check the
+  caller's build on a step's start or a claim); today no package needs it (the new names are refused on the shelf). The entry points that start work ask the store's one gate
   `needsNewerApp(companyId, pluginId)` (any version of the plugin the company lists needing one: the safe side), handed
   in by `main.ts`: 「AI の番」's plugin steps (`claims.ts`: not listed, not claimed — another PC with a newer app takes
   them), outside works (`outside-work-runs.ts`, the same), a person's start of a step (`plugin-steps/ipc.ts`: refused

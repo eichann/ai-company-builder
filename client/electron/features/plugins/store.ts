@@ -48,7 +48,7 @@ interface StoreIndex {
   /** Package name → the fingerprint its folder was verified against. */
   kept: Record<string, string>
   /** Package name → a verified package not kept because it needs a newer app: its fingerprint and what its screens show. */
-  newer: Record<string, PackageNeedingNewerApp & { fingerprint: string }>
+  newer: Record<string, PackageNeedingNewerApp & { fingerprint: string; appVersion: string }>
 }
 
 const INDEX_FILE = 'index.json'
@@ -59,6 +59,8 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
   let chain: Promise<void> = Promise.resolve()
 
   const indexPath = () => path.join(deps.dir(), INDEX_FILE)
+  const readText = (file: string): string => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } }
+
   function readIndex(): StoreIndex {
     try {
       const raw = JSON.parse(fs.readFileSync(indexPath(), 'utf8')) as Partial<StoreIndex>
@@ -70,7 +72,7 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
       for (const [k, v] of Object.entries(raw.newer ?? {})) {
         if (!PLUGIN_PACKAGE_DIR_RE.test(k) || typeof v !== 'object' || v === null || typeof v.fingerprint !== 'string' || typeof v.label !== 'string') continue
         const tab = typeof v.tab === 'object' && v.tab !== null && typeof v.tab.label === 'string' && typeof v.tab.icon === 'string' ? { label: v.tab.label, icon: v.tab.icon } : undefined
-        newer[k] = { fingerprint: v.fingerprint, label: v.label, ...(tab ? { tab } : {}) }
+        newer[k] = { fingerprint: v.fingerprint, appVersion: typeof v.appVersion === 'string' ? v.appVersion : '', label: v.label, ...(tab ? { tab } : {}) }
       }
       return { listed, kept, newer }
     } catch {
@@ -119,9 +121,18 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
 
     for (const entry of plugins) {
       const name = pluginPackageName(entry)
-      if (index.kept[name] === entry.fingerprint && fs.existsSync(path.join(root, name, 'plugin.yaml'))) continue
-      // Verified before and needing a newer app: nothing would change by fetching it again.
-      if (index.newer[name]?.fingerprint === entry.fingerprint) continue
+      // Kept before: asked again with this build (a folder kept by a build before this rule, or after a downgrade).
+      if (index.kept[name] === entry.fingerprint && fs.existsSync(path.join(root, name, 'plugin.yaml'))) {
+        const newer = packageNeedingNewerApp(readText(path.join(root, name, 'plugin.yaml')), deps.appVersion)
+        if (!newer) continue
+        fs.rmSync(path.join(root, name), { recursive: true, force: true })
+        delete index.kept[name]
+        index.newer[name] = { fingerprint: entry.fingerprint, appVersion: deps.appVersion ?? '', ...newer }
+        log.info(`[plugins] ${name}: needs a newer app, not kept`)
+        continue
+      }
+      // Verified before by this very build and needing a newer app: nothing would change by fetching it again.
+      if (index.newer[name]?.fingerprint === entry.fingerprint && index.newer[name]?.appVersion === (deps.appVersion ?? '')) continue
       const got = await deps.fetchPackage(companyId, entry)
       if (!got.ok) {
         log.warn(`[plugins] ${name}: not kept (${got.reason})`)
@@ -138,7 +149,7 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
       if (newer) {
         fs.rmSync(path.join(root, name), { recursive: true, force: true })
         delete index.kept[name]
-        index.newer[name] = { fingerprint: entry.fingerprint, ...newer }
+        index.newer[name] = { fingerprint: entry.fingerprint, appVersion: deps.appVersion ?? '', ...newer }
         log.info(`[plugins] ${name}: needs a newer app, not kept`)
         continue
       }

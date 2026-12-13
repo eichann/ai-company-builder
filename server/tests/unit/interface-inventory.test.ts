@@ -146,6 +146,7 @@ describe('the code scan', () => {
       "const { target } = l; if (target === 'work') return 1",
       "['request', 'work'].includes(l.target)",
       "['actor'].indexOf(item.typeImplements[0]) >= 0",
+      "(override ?? item.typeImplements).includes('request')",
     ]
     for (const form of forms) expect(sitesOf(`function f(def, l, item) { ${form} }`).bypasses, form).toHaveLength(1)
     for (const form of [
