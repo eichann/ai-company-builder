@@ -136,7 +136,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const { plugin, op, link, place } = c
 
       if (op.kind === 'read') {
-        const r = await importer.refreshRecord(member, pluginId, recordId)
+        const r = await importer.refreshRecord(member, pluginId, recordId, undefined, actor)
         return r.ok ? ok({ operation: null, record: { id: recordId, version: r.value.version } }) : r
       }
       const b = isObj(body) ? body : null

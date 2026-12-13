@@ -312,6 +312,32 @@ describe('after a write is awaited, and the operator\'s stop (authorization revi
     } finally { spy.mockRestore() }
   })
 
+  it('a link line naming a record the person does not read leaves the entry (follow-up round 3)', async () => {
+    const real = services.recordEngine.act.bind(services.recordEngine)
+    const spy = vi.spyOn(services.recordEngine, 'act').mockImplementationOnce(async (...a: Json[]) => {
+      const r = await (real as (...x: Json[]) => Promise<Json>)(...a)
+      if (!r.ok) return r
+      return { ok: true, value: { ...r.value, entry: { ...r.value.entry, changes: [...r.value.entry.changes, { field: 'links.related', before: null, after: 'deal-hidden0000000001' }] } } }
+    })
+    try {
+      const v = versionOf(deal)
+      const got = await bridge(member, 'records.act', { recordId: deal, action: 'set_next', expectedVersion: v, args: { next_step: 'つながりの行' } })
+      expect(got.ok, JSON.stringify(got)).toBe(true)
+      expect(JSON.stringify(got)).not.toContain('deal-hidden0000000001')
+      expect(got.value.value.entry.changes.map((c: Json) => c.field)).toContain('next_step')
+    } finally { spy.mockRestore() }
+  })
+
+  it('the approval card is the one read for the person now, not the one made before the grant was read again (follow-up round 3)', async () => {
+    const spy = vi.spyOn(services.approvals, 'request').mockImplementationOnce(async () => (
+      { ok: true, value: { outcome: 'approval-requested', approval: { id: 'approval-not-theirs', summary: '前に読まれたカード' } } }
+    ))
+    try {
+      const got = await bridge(member, 'approvals.request', { recordId: deal, operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 5 } } })
+      expect(JSON.stringify(got)).not.toContain('前に読まれたカード')
+    } finally { spy.mockRestore() }
+  })
+
   it('the person removed while an approval request is made: nothing of it is answered', async () => {
     const spy = vi.spyOn(services.approvals, 'request').mockImplementationOnce(async () => {
       db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, member.userId)

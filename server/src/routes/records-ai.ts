@@ -62,7 +62,7 @@ import { aiActor, holderAgain, keyedWrite, noteEffect } from './record-ai-auth'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
-import { aiActs, aiReads, recordTokenNow, serviceBody } from './guards'
+import { aiActs, aiReads, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const recordsAiRoute = new Hono()
@@ -98,7 +98,7 @@ recordsAiRoute.post('/decisions', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
   return keyedWrite(c, h, 'decision', body, async (now) => {
-    const result = await decisions.record(now.member, aiActor(now), body)
+    const result = await decisions.record(now.member, aiActor(c, now), body)
     return answer(c, result, result.ok && result.value.created ? 201 : 200)
   })
 })
@@ -110,13 +110,13 @@ recordsAiRoute.get('/minutes/:recordId/text', aiReads, async (c) => {
   return answer(c, await minutes.text(h.member, c.req.param('recordId'), {
     paged: c.req.query('paged') === '1',
     // The token read again after Google answered: revoked, fenced, stopped or out of its run's grant → nothing leaves.
-    current: () => { const now = recordTokenNow(c, 'read'); return now instanceof Response || now.tokenId !== h.tokenId ? null : now.member },
+    current: () => { const now = holderAgain(c, h, 'read'); return now instanceof Response ? null : now.member },
   }))
 })
 
 recordsAiRoute.post('/minutes/:recordId/bundle', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
-  const { kind, source, conversationId, runId } = aiActor(h)
+  const { kind, source, conversationId, runId } = aiActor(c, h)
   return answer(c, await minutes.linkBundle(h.member, { kind, source, conversationId, runId }, c.req.param('recordId'), c.var.body))
 })
 
@@ -129,8 +129,8 @@ recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {
   const h = c.var.holder
   // The token read again after git answered: revoked, fenced or stopped meanwhile → the missing-record answer.
   return named(c, h.member, await records.get(h.member, c.req.param('recordId'), () => {
-    const now = recordTokenNow(c, 'read')
-    return now instanceof Response || now.tokenId !== h.tokenId ? null : now.member
+    const now = holderAgain(c, h, 'read')
+    return now instanceof Response ? null : now.member
   }))
 })
 
@@ -149,30 +149,30 @@ recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
     // The place check awaited the repository: the holder is read again before the create (Codex follow-up round 1).
     const after = holderAgain(c, now)
     if (after instanceof Response) return after
-    const result = recordEngine.createByAi(after.member, aiActor(after), body)
+    const result = recordEngine.createByAi(after.member, aiActor(c, after), body)
     return answer(c, result, result.ok && result.value.reused ? 200 : 201)
   })
 })
 
 recordsAiRoute.post('/item/:recordId/actions/:action', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await recordEngine.act(h.member, aiActor(h), c.req.param('recordId'), c.req.param('action'), c.var.body))
+  return answer(c, await recordEngine.act(h.member, aiActor(c, h), c.req.param('recordId'), c.req.param('action'), c.var.body))
 })
 
 // The member's own recent change taken back at their request (the engine decides: a member's turn, their own entry, recent).
 recordsAiRoute.post('/item/:recordId/undo', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, recordEngine.undo(h.member, aiActor(h), c.req.param('recordId'), c.var.body))
+  return answer(c, recordEngine.undo(h.member, aiActor(c, h), c.req.param('recordId'), c.var.body))
 })
 
 recordsAiRoute.post('/item/:recordId/file-links', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, recordEngine.fileLink(h.member, aiActor(h), c.req.param('recordId'), 'link', c.var.body))
+  return answer(c, recordEngine.fileLink(h.member, aiActor(c, h), c.req.param('recordId'), 'link', c.var.body))
 })
 
 recordsAiRoute.post('/item/:recordId/file-links/remove', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, recordEngine.fileLink(h.member, aiActor(h), c.req.param('recordId'), 'unlink', c.var.body))
+  return answer(c, recordEngine.fileLink(h.member, aiActor(c, h), c.req.param('recordId'), 'unlink', c.var.body))
 })
 
 // The operations the app turns into this AI's tools (a read token: reads only).
@@ -204,11 +204,10 @@ recordsAiRoute.post('/plugins/:pluginId/records/:recordId/operations/:operation'
   const body = c.var.body
   const run = async (cur: RecordTokenHolder = h) => {
     // Needing approval: the request is made (202) — the AI asks, a person approves (routes/approvals.ts, session only).
-    const r0 = await approvals.runOrRequest(cur.member, aiActor(cur), c.req.param('pluginId'), c.req.param('recordId'), c.req.param('operation'), body)
+    const r0 = await approvals.runOrRequest(cur.member, aiActor(c, cur), c.req.param('pluginId'), c.req.param('recordId'), c.req.param('operation'), body)
     // The token read again after the outside system answered (Codex round 2): revoked, fenced or stopped meanwhile →
     // the missing-record answer; what was sent or asked stays known to the run's key (`effect`), never in the body.
-    const now = recordTokenNow(c, 'read')
-    const r: Outcome<unknown> = now instanceof Response || now.tokenId !== h.tokenId ? withheld(r0) : r0
+    const r: Outcome<unknown> = holderAgain(c, h, 'read') instanceof Response ? withheld(r0) : r0
     const requested = r.ok && typeof r.value === 'object' && r.value !== null && (r.value as { outcome?: unknown }).outcome === 'approval-requested'
     noteEffect(c, r)
     return answer(c, r, requested ? 202 : 200)
@@ -219,7 +218,7 @@ recordsAiRoute.post('/plugins/:pluginId/records/:recordId/operations/:operation'
 
 recordsAiRoute.post('/plugins/:pluginId/calls/:call', aiReads, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await services.pluginCalls.read(h.member, aiActor(h), c.req.param('pluginId'), c.req.param('call'), c.var.body))
+  return answer(c, await services.pluginCalls.read(h.member, aiActor(c, h), c.req.param('pluginId'), c.req.param('call'), c.var.body))
 })
 
 // Approval requests, read only: the AI lists and shows them (「承認待ちを見せて」); it has no way to approve.
@@ -238,7 +237,7 @@ recordsAiRoute.post('/plugins/:pluginId/create/:operation', aiActs, serviceBody,
   const h = c.var.holder
   const body = c.var.body
   return keyedWrite(c, h, 'plugin-create', body, async (now) => {
-    const r = await approvals.createOrRequest(now.member, aiActor(now), c.req.param('pluginId'), c.req.param('operation'), body)
+    const r = await approvals.createOrRequest(now.member, aiActor(c, now), c.req.param('pluginId'), c.req.param('operation'), body)
     const requested = r.ok && typeof r.value === 'object' && r.value !== null && (r.value as { outcome?: unknown }).outcome === 'approval-requested'
     return answer(c, r, requested ? 202 : 200)
   })
@@ -259,7 +258,7 @@ recordsAiRoute.post('/outbound', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
   return keyedWrite(c, h, 'mail-draft', body, async (now) => {
-    const result = await outboundMail.create(now.member, aiActor(now), body)
+    const result = await outboundMail.create(now.member, aiActor(c, now), body)
     return answer(c, result, result.ok && result.value.reused ? 200 : 201)
   })
 })
@@ -272,7 +271,7 @@ recordsAiRoute.get('/outbound/:messageId', aiReads, (c) => {
 recordsAiRoute.put('/outbound/:messageId', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
-  return keyedWrite(c, h, 'mail-draft-version', body, async (now) => answer(c, await outboundMail.update(now.member, aiActor(now), c.req.param('messageId'), body)))
+  return keyedWrite(c, h, 'mail-draft-version', body, async (now) => answer(c, await outboundMail.update(now.member, aiActor(c, now), c.req.param('messageId'), body)))
 })
 
 // The PDF a company Skill wrote, attached by the AI (outbound-mail.md "Attachments"). It still cannot
@@ -280,7 +279,7 @@ recordsAiRoute.put('/outbound/:messageId', aiActs, serviceBody, async (c) => {
 recordsAiRoute.post('/outbound/:messageId/attachments', aiActs, attachmentBodyLimit, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
-  return keyedWrite(c, h, 'mail-draft-version', body, async (now) => answer(c, outboundMail.attach(now.member, aiActor(now), c.req.param('messageId'), body)))
+  return keyedWrite(c, h, 'mail-draft-version', body, async (now) => answer(c, outboundMail.attach(now.member, aiActor(c, now), c.req.param('messageId'), body)))
 })
 
 recordsAiRoute.delete('/outbound/:messageId/attachments/:sha256', aiActs, async (c) => {
@@ -288,5 +287,5 @@ recordsAiRoute.delete('/outbound/:messageId/attachments/:sha256', aiActs, async 
   const sha256 = c.req.param('sha256')
   const expected = c.req.query('expectedVersion')
   return keyedWrite(c, h, 'mail-draft-version', { sha256, expectedVersion: expected ?? null }, async (now) =>
-    answer(c, outboundMail.detach(now.member, aiActor(now), c.req.param('messageId'), sha256, expected)))
+    answer(c, outboundMail.detach(now.member, aiActor(c, now), c.req.param('messageId'), sha256, expected)))
 })

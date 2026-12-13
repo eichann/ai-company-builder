@@ -28,6 +28,11 @@ export interface OutboundMailWiringDeps {
   serviceRecords: ServiceRecordWriter
   fixedPayloads: OutboundMailDeps['payloads']
   minutes: Pick<MinutesService, 'meetingAttendees' | 'attendsNow'>
+  /**
+   * Whether the member's own calendar permission still holds now (no await; google-client.ts `callableNow`): the
+   * attendees read with it are offered only while it does (authorization review follow-up round 3).
+   */
+  calendarGrantNow: (companyId: string, userId: string) => boolean
   pluginImport: Pick<PluginImportService, 'recordContacts' | 'contactProviders'>
   /** The core roles メールを送る / メールを読む / チャットに返す (connector-roles.md). */
   roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'mailSender' | 'mailReader' | 'chatSender'>
@@ -69,7 +74,10 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
       if (!role) return null
       const r = await minutes.meetingAttendees(companyId, userId, role, meetingId)
       // The same right, asked again later with the role as it is then (outbound-mail.ts `collect`).
-      const still = () => { const now = access.memberOf(companyId, userId)?.role; return !!now && minutes.attendsNow(companyId, userId, now, meetingId) }
+      const still = () => {
+        const now = access.memberOf(companyId, userId)?.role
+        return !!now && minutes.attendsNow(companyId, userId, now, meetingId) && deps.calendarGrantNow(companyId, userId)
+      }
       return r.ok ? { attendees: r.value, still } : null
     },
     bundleContacts: (member, bundleId) => pluginImport.recordContacts(member, bundleId),

@@ -150,6 +150,13 @@ POST /api/companies/:id/approvals/:approvalId/withdraw
 POST /api/companies/:id/approvals/:approvalId/same-as     { recordId, linkMeeting? }
 ```
 
+- **The approver asked again before the send** (round 3): `approve` hands `executeApproved` an `approverNow` (role,
+  the approval still pending and theirs to approve, the record still read) asked inside every precheck and after each
+  outside await; gone → nothing sent, 403 `NOT_APPROVER`, the request stays pending (also when the precheck stopped it
+  inside the send: that operation is recorded failed, the approval is not). The outside answer is written into the
+  record only after the whole precheck is asked again. Tests 「the approver removed while the outside record is read…」,
+  「…right before the write leaves…」. A failed create on no record carries its operation only to an approver still a
+  member.
 - **No other credential reaches them**: no record-token route (the AI lists and reads only), no
   admin-API or rule route. Tests: `approvals.test.ts` (an AI token on both route sets), the
   permission matrix rows.

@@ -74,16 +74,16 @@ export const recordsAiOutsideWorksRoute = new Hono<RecordTokenEnv>()
 
 recordsAiOutsideWorksRoute.post('/:workId/read', aiReads, async (c) => {
   const h = c.var.holder
-  return answer(c, await outsideWorks.read(h.member, aiActor(h), c.req.param('workId')))
+  return answer(c, await outsideWorks.read(h.member, aiActor(c, h), c.req.param('workId')))
 })
 
 // A read around the work its kind declares (outside-works.md "Reads around a work"): only from the work's own run.
 recordsAiOutsideWorksRoute.post('/:workId/context/:name', aiReads, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await outsideWorks.context(h.member, aiActor(h), c.req.param('workId'), c.req.param('name'), c.var.body))
+  return answer(c, await outsideWorks.context(h.member, aiActor(c, h), c.req.param('workId'), c.req.param('name'), c.var.body))
 })
 
 recordsAiOutsideWorksRoute.post('/:workId/write', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await outsideWorks.write(h.member, aiActor(h), c.req.param('workId'), c.var.body))
+  return answer(c, await outsideWorks.write(h.member, aiActor(c, h), c.req.param('workId'), c.var.body))
 })

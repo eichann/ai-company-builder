@@ -59,7 +59,7 @@ import { logError } from '../lib/error-log'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { primed, recordReader, type ConcernedReading } from './record-access'
-import { listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
+import { actorGone, credentialGone, listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes } from './record-index'
 import { RECORDS_DISABLED } from './records'
 import { findMeetingOutput } from './meeting-outputs'
@@ -334,7 +334,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   async function collect(
     member: Member, ctx: Ctx,
     need: ReadonlySet<RecipientSource> | null = null,
-  ): Promise<{ recipients: OutboundRecipientRow[]; unreadable: RecipientSource[]; thread: MailThread | null }> {
+  ): Promise<{ recipients: OutboundRecipientRow[]; unreadable: RecipientSource[]; thread: MailThread | null; still: (chosen: readonly OutboundRecipientRow[]) => boolean }> {
     const scope = contextScope(member.userId, ctx.meetingId, ctx.bundleId, ctx.interactionId)
     const out: OutboundRecipientRow[] = []
     const unreadable: RecipientSource[] = []
@@ -369,12 +369,6 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         for (const c of r.contacts) add(CONTACTS_SOURCE, c.email, c.name)
       }
     }
-    if (wants('member')) {
-      for (const m of deps.members(member.companyId)) if (m.userId !== member.userId) add('member', m.email, m.name)
-    }
-    if (ctx.messageId && wants('typed')) {
-      for (const t of companyData.forCompany(member.companyId).outbound.typedRecipients(ctx.messageId)) add('typed', t.email, t.name, `typed|${ctx.messageId}`)
-    }
     // A reply: everyone on the thread in the member's own mailbox, read now (the member left out).
     let thread: MailThread | null = null
     if (ctx.interactionId && wants('thread')) {
@@ -386,9 +380,44 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         }
       }
     }
+    // The company's members and the typed addresses are read after the last await (authorization review follow-up
+    // round 3: a member removed while the thread was looked up was still offered).
+    if (wants('member')) {
+      for (const m of deps.members(member.companyId)) if (m.userId !== member.userId) add('member', m.email, m.name)
+    }
+    if (ctx.messageId && wants('typed')) {
+      for (const t of companyData.forCompany(member.companyId).outbound.typedRecipients(ctx.messageId)) add('typed', t.email, t.name, `typed|${ctx.messageId}`)
+    }
     const lost = new Set(rights.filter(r => !r.still()).map(r => r.source))
-    if (lost.size === 0) return { recipients: out, unreadable, thread }
-    return { recipients: out.filter(r => !lost.has(r.source)), unreadable: [...unreadable, ...lost], thread }
+    const recipients = lost.size === 0 ? out : out.filter(r => !lost.has(r.source))
+    return { recipients, unreadable: lost.size === 0 ? unreadable : [...unreadable, ...lost], thread, still: chosen => recipientsStill(member, chosen, rights) }
+  }
+
+  /**
+   * The rights `collect`'s recipients were read with, asked again now with no await (authorization review follow-up
+   * round 3): the member still a member, every outside source's right (`still`), and every company member offered still
+   * one. The one copy a later step asks — a draft's write after its awaits, a send right before it leaves.
+   */
+  function recipientsStill(member: Member, recipients: readonly OutboundRecipientRow[], rights: ReadonlyArray<{ source: RecipientSource; still: () => boolean }>): boolean {
+    if (deps.roleOf(member.companyId, member.userId) === null) return false
+    const sources = new Set(recipients.map(r => r.source))
+    if (rights.some(r => sources.has(r.source) && !r.still())) return false
+    if (!sources.has('member')) return true
+    const members = new Set(deps.members(member.companyId).filter(m => m.userId !== member.userId).map(m => normalizeEmail(m.email)))
+    return recipients.every(r => r.source !== 'member' || members.has(r.email))
+  }
+
+  /**
+   * After a draft's awaits (its recipients' sources, the thread), before it is written: the AI's token (`actorGone`),
+   * the member's role and the rights its recipients were read with (`still`), each asked again with no await. The
+   * member as they are now, or the refusal (authorization review follow-up round 3: the token was read before them).
+   */
+  function draftAfterAwait(member: Member, actor: ActorInput, still: () => boolean): Member | Refusal {
+    if (actorGone(actor)) return credentialGone()
+    const role = deps.roleOf(member.companyId, member.userId)
+    if (role === null) return notFound()
+    if (!still()) return refuse('conflict', recipientGoneText(deps.contactSources?.(member.companyId) ?? []), { code: 'RECIPIENT_GONE' })
+    return { ...member, role }
   }
 
   interface Ctx { meetingId: string | null; bundleId: string | null; interactionId: string | null; messageId: string | null; from: string }
@@ -400,17 +429,25 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * The domains of the sends this member reads in full (「初めての相手」): a mail the company's setting keeps from them
    * is not counted, so the mark never tells of it (outbound-mail.md "Who reads a sent mail").
    */
-  function sentDomainsFor(member: Member): Set<string> {
-    const handle = companyData.forCompany(member.companyId)
+  function sentDomainsFor(asked: Member): Set<string> {
+    const handle = companyData.forCompany(asked.companyId)
     const byMail = handle.outbound.sentDomains()
     if (byMail.length === 0) return new Set()
-    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+    // The role read now (authorization review follow-up round 3): a caller that awaited may hold the role of before.
+    const role = deps.roleOf(asked.companyId, asked.userId)
+    if (role === null) return new Set()
+    const reader = recordReader({ ...asked, role }, handle.scopes.listWithRules(), deps.concerned)
     const rows = primed(reader, handle.records.byIds(byMail.map(m => m.messageId)))
     const reads = new Set(rows.filter(r => r.removedAt === null && reader.record(r)).map(r => r.id))
     return new Set(byMail.filter(m => reads.has(m.messageId)).flatMap(m => m.domains))
   }
 
-  function viewOf(member: Member, mail: OutboundMailRow, recordId: string): OutboundMailView | null {
+  function viewOf(asked: Member, mail: OutboundMailRow, recordId: string): OutboundMailView | null {
+    // The one place a draft is shown: for the member as they are now (a send, a reply or a late answer awaited before
+    // it; Codex follow-up rounds 1–2) — removed → nothing.
+    const role = deps.roleOf(asked.companyId, asked.userId)
+    if (role === null) return null
+    const member: Member = { ...asked, role }
     const companyId = member.companyId
     const handle = companyData.forCompany(companyId)
     const s = handle.records.states([recordId])[0]
@@ -552,16 +589,23 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   async function resolveRefs(
     member: Member, refs: { to: string[]; cc: string[] }, known: OutboundRecipientRow[],
     ctx: Ctx,
-  ): Promise<{ to: OutboundRecipientRow[]; cc: OutboundRecipientRow[] } | Refusal> {
+  ): Promise<{ to: OutboundRecipientRow[]; cc: OutboundRecipientRow[]; still: () => boolean } | Refusal> {
     const byRef = new Map(known.map(r => [r.ref, r]))
+    // The chosen recipients' rights, asked again later (`recipientsStill`): kept ones (checked when their version was
+    // made) for the company's membership, fresh ones with the rights they were read with.
+    let rightsOf: (chosen: readonly OutboundRecipientRow[]) => boolean = chosen => recipientsStill(member, chosen, [])
     if ([...refs.to, ...refs.cc].some(r => !byRef.has(r))) {
-      for (const r of (await collect(member, ctx)).recipients) if (!byRef.has(r.ref)) byRef.set(r.ref, r)
+      const fresh = await collect(member, ctx)
+      for (const r of fresh.recipients) if (!byRef.has(r.ref)) byRef.set(r.ref, r)
+      rightsOf = fresh.still
     }
     const missing = [...refs.to, ...refs.cc].filter(r => !byRef.has(r))
     if (missing.length > 0) {
       return bad('この宛先は、確かめた宛先の中にありません。宛先は mail_recipients で示されたものから選んでください（アドレスを直接は書けません）。', 'RECIPIENT_NOT_OFFERED', { refs: missing })
     }
-    return { to: refs.to.map(r => byRef.get(r)!), cc: refs.cc.map(r => byRef.get(r)!) }
+    const to = refs.to.map(r => byRef.get(r)!)
+    const cc = refs.cc.map(r => byRef.get(r)!)
+    return { to, cc, still: () => rightsOf([...to, ...cc]) }
   }
 
   function contentCheck(from: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[], subject: unknown, body: unknown, reply?: MailReplyHeaders, attachments: readonly MailAttachment[] = []): { canonical: string; subject: string } | Refusal {
@@ -782,6 +826,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const { sendId, gate, recordVersion } = claim
     // 6. Gmail, once (a reply: into the member's own conversation, with the thread's ids; files: the upload way).
     let result: MailSendResult
+    let recipientsLost = false
     try {
       const raw = gmailRaw(buildMailMessage({
         from: content.from, to: content.to, cc: content.cc, subject: content.subject, body: content.body, date: new Date(deps.clock.nowMs()),
@@ -791,7 +836,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       }))
       // Right before it leaves (after any token refresh): still this send's `sending` row — not made `unknown` by the
       // clock meanwhile (outbound-mail.md "A send left half-done"), so a cut-off send is never sent after all.
-      const stillSending = () => handle.outbound.lastSend(d.mail.messageId)?.id === sendId && handle.outbound.lastSend(d.mail.messageId)?.outcome === 'sending'
+      // And the rights the recipients were verified with (step 3) and the sender's membership (`recipientsStill`): a
+      // right taken away while the token refreshed sends nothing (authorization review follow-up round 3).
+      const stillSending = () => {
+        if (!(handle.outbound.lastSend(d.mail.messageId)?.id === sendId && handle.outbound.lastSend(d.mail.messageId)?.outcome === 'sending')) return false
+        if (fresh.still(all)) return true
+        recipientsLost = true
+        return false
+      }
       const options = fileBytes.length > 0 ? { upload: true, beforeSend: stillSending } : content.reply ? { threadId: content.reply.threadId, beforeSend: stillSending } : { beforeSend: stillSending }
       result = await deps.mail.send(member.companyId, member.userId, raw, options)
     } catch (err) {
@@ -809,6 +861,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
     if (result.kind === 'not-sent' || result.kind === 'refused' || result.kind === 'rate-limited') {
       if (!handle.outbound.finishSend(sendId, result.kind === 'not-sent' ? 'not-sent' : 'refused', result.googleReason ?? result.reason, null, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
+      if (result.kind === 'not-sent' && recipientsLost) return refuse('conflict', recipientGoneText(contactSources), { code: 'RECIPIENT_GONE', goneRefs: [] })
       if (result.kind === 'not-sent' && ['no-grant', 'grant-revoked', 'grant-stopped', 'scope-not-granted'].includes(result.reason)) {
         return refuse('conflict', 'メールを送るには、Google で「メールを送る許可」が要ります。', { code: 'GOOGLE_CONSENT_NEEDED', needsGoogleConsent: 'mail' })
       }
@@ -1229,32 +1282,39 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     },
 
     /** A new draft (person or their AI): POST /outbound. */
-    async create(member: Member, actor: ActorInput, rawBody: unknown): Promise<Outcome<{ draft: OutboundMailView; reused?: true; note?: string; alreadySent?: MailAlreadySent }>> {
-      const off = enabled(member.companyId)
+    async create(asked: Member, actor: ActorInput, rawBody: unknown): Promise<Outcome<{ draft: OutboundMailView; reused?: true; note?: string; alreadySent?: MailAlreadySent }>> {
+      const off = enabled(asked.companyId)
       if (off) return off
       const body = isObj(rawBody) ? rawBody : {}
-      const ctx = contextOf(member, body)
+      const ctx = contextOf(asked, body)
       if ('ok' in ctx) return ctx
       // A reply answers its 連絡 in the same thread: Slack → a reply in the thread; mail → a reply in the member's own conversation.
-      const pointer = ctx.interactionId ? pointerOf(member.companyId, ctx.interactionId).pointer : null
+      const pointer = ctx.interactionId ? pointerOf(asked.companyId, ctx.interactionId).pointer : null
       if (ctx.interactionId && !pointer) return refuse('conflict', 'この連絡には、返事をするスレッドがありません。', { code: 'THREAD_UNKNOWN' })
-      if (pointer?.kind === 'chat') return createChatReply(member, actor, body, ctx, pointer)
+      if (pointer?.kind === 'chat') return createChatReply(asked, actor, body, ctx, pointer)
       const expects = expectsReplyOf(body)
       if (expects !== undefined && typeof expects !== 'boolean') return expects
       const to = refList(body.toRefs, MAIL_LIMITS.to, 'toRefs')
       if (!Array.isArray(to)) return to
       const cc = refList(body.ccRefs, MAIL_LIMITS.cc, 'ccRefs')
       if (!Array.isArray(cc)) return cc
-      const from = fromOf(member)
+      const from = fromOf(asked)
       if (!from) return notFound()
-      const resolved = await resolveRefs(member, { to, cc }, [], { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from })
+      const resolved = await resolveRefs(asked, { to, cc }, [], { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from })
       if ('ok' in resolved) return resolved
       let reply: MailReplyHeaders | undefined
       if (ctx.interactionId) {
-        const thread = await mailThreadOf(member, ctx.interactionId)
+        const thread = await mailThreadOf(asked, ctx.interactionId)
         reply = thread ? replyHeadersOf(thread) ?? undefined : undefined
         if (!reply) return refuse('conflict', 'いまは返事をするメールのスレッドを読めません。少し待ってから、もう一度作ってください。', { code: 'THREAD_UNREADABLE' })
       }
+      // Everything after the awaits is decided for the member (and their AI's token) as they are now: the token, the
+      // role, the recipients' rights, and what the mail is about read again (authorization review follow-up round 3).
+      const member = draftAfterAwait(asked, actor, resolved.still)
+      if ('ok' in member) return member
+      const again = contextOf(member, body)
+      if ('ok' in again) return again
+      if (again.meetingId !== ctx.meetingId || again.bundleId !== ctx.bundleId || again.interactionId !== ctx.interactionId || again.taskId !== ctx.taskId) return notFound()
       const checked = contentCheck(from, resolved.to, resolved.cc, body.subject, body.body, reply)
       if ('ok' in checked) return checked
       const handle = companyData.forCompany(member.companyId)
@@ -1348,12 +1408,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         [...current.to, ...current.cc, ...handle.outbound.typedRecipients(d.mail.messageId)],
         draftCtx(member.companyId, d.mail))
       if ('ok' in resolved) return resolved
+      // After the sources' awaits: the token, the role, the recipients' rights and the draft itself, as they are now.
+      const now = draftAfterAwait(member, actor, resolved.still)
+      if ('ok' in now) return now
+      if (!ownDraft(now, messageId)) return notFound()
       // A reply keeps the thread it was drafted for, every edit the files attached (the hash covers both).
       const kept = current.attachments ?? []
       const checked = contentCheck(d.mail.fromEmail, resolved.to, resolved.cc, body.subject ?? old.subject, body.body ?? old.body, old.reply, kept)
       if ('ok' in checked) return checked
       const mark: Record<string, LedgerValue> = expects !== undefined && offersAwait(member.companyId, d.mail.messageId, d.fields) ? { expects_reply: expects } : {}
-      return newVersion(member, actor, d, version, checked.canonical, checked.subject, resolved.to, resolved.cc, mark, { list: kept })
+      return newVersion(now, actor, d, version, checked.canonical, checked.subject, resolved.to, resolved.cc, mark, { list: kept })
     },
 
     /**

@@ -20,6 +20,18 @@
  *    again after the write (plugin-bridge.ts `stillNow`).
  * 5. **A write done, its answer refused** (Codex round 1): the refusal carries `effect` apart from the
  *    body, so a run's idempotency key is settled and the write never goes out twice.
+ * 9. **A check made before an await, used after it** (authorization review follow-up round 3): each kind is asked again
+ *    after the last await by one shared re-check, and the places that must call it are listed below —
+ *    - the AI's token after the body is read (guards.ts `holderAfterAwait`, the body guards' one copy);
+ *    - the AI's token deep in a service, after its outside awaits (`aiActor(c, h).held` → `actorGone`);
+ *    - the installs a plugin request was prepared on, connection and key included (`installsAsPrepared`);
+ *    - the approver, before an approved operation is sent (`asApproved` / `approverNow`);
+ *    - a page of an import before it is written (`stillWrites`);
+ *    - a mail's recipients and its writer, before a draft is written or a mail leaves (`draftAfterAwait`,
+ *      `recipientsStill` in `beforeSend`);
+ *    - the bridge's answer: the card read again for the person now, link lines naming only records they read;
+ *    - the calendar's own permission behind the attendees offered (`calendarGrantNow`);
+ *    - a plugin package after its files are read (`listedNow` and the membership).
  */
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
@@ -170,5 +182,113 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     const using = files().filter(f => /\breadsRecordNow\b/.test(text(f)))
     expect(using.filter(f => !(f in READ_AFTER_AWAIT))).toEqual([])
     expect(Object.keys(READ_AFTER_AWAIT).filter(f => !using.includes(f))).toEqual([])
+  })
+})
+
+/** The lines after the first match of `at` in `src` (to the next `limit` lines). */
+function after(src: string, at: number, limit: number): string {
+  return src.slice(at).split('\n').slice(0, limit).join('\n')
+}
+/** Each match of `call` (its index), definitions left out. */
+function callsOf(src: string, call: RegExp): number[] {
+  return [...src.matchAll(call)].filter(m => !/function\s+$/.test(src.slice(Math.max(0, (m.index ?? 0) - 30), m.index))).map(m => m.index ?? 0)
+}
+
+describe('a check made before an await is asked again after it (authorization review follow-up round 3)', () => {
+  it('the body guards ask the AI\'s token again after reading the body, and no records-ai route reads a body itself', () => {
+    const guards = text('routes/guards.ts')
+    const reads = callsOf(guards, /await jsonOrNull\(/g)
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.filter(i => !/holderAfterAwait\(c\)/.test(after(guards, i, 3))), 'call holderAfterAwait(c) right after the await').toEqual([])
+    // One re-read of a token after an await (`holderAgain`): `recordTokenNow` is called only at the door and inside it.
+    const readers = files().flatMap(f => [...text(f).matchAll(/\brecordTokenNow\(/g)].filter(m => !/function\s+$/.test(text(f).slice(Math.max(0, (m.index ?? 0) - 30), m.index))).map(() => f))
+    expect(readers.sort(), 'read a token again with holderAgain(c, h, needs)').toEqual(['routes/guards.ts', 'routes/record-ai-auth.ts'])
+    // The answer gate: every record-token request's success leaves only while the same token holds (Codex round 1).
+    expect(guards).toMatch(/await next\(\)\n\s*answeredWhileHeld\(c, needs, holder\)/)
+    const tokenRoutes = files().filter(f => f.startsWith('routes/') && f !== 'routes/guards.ts' && /\b(aiReads|aiActs|recordToken\()/.test(text(f)))
+    expect(tokenRoutes.length).toBeGreaterThan(0)
+    expect(tokenRoutes.filter(f => /c\.req\.(json|text|arrayBuffer|parseBody|formData)\(/.test(text(f))), 'read the body through body() / serviceBody').toEqual([])
+  })
+
+  it('every AI actor carries the token read again (aiActor(c, h)), and the places deep in a service ask it', () => {
+    const oneArg = files().flatMap(f => [...text(f).matchAll(/\baiActor\((?!c, )[^)]*\)/g)].filter(m => !/function aiActor|const aiActor = /.test(text(f).slice(Math.max(0, (m.index ?? 0) - 20), (m.index ?? 0) + 10))).map(() => f))
+    expect(oneArg, 'pass the context: aiActor(c, h)').toEqual([])
+    expect(text('routes/record-ai-auth.ts')).toMatch(/held: \(\) => tokenHeld\(c, h\)/)
+    const ASKS: Record<string, RegExp> = {
+      'services/plugin-operation-checks.ts': /function precheckFor\([\s\S]*?actorGone\(actor\)/,
+      'services/google-drive.ts': /const runStillHolds = \(\) => \{[\s\S]{0,700}actorGone\(actor\)/,
+      'services/record-engine/act.ts': /write: \(\) => \{[\s\S]{0,400}actorGone\(actor\)/,
+      'services/plugin-import.ts': /const readsNow = \(\) => !actorGone\(actor\)/,
+      'services/outbound-mail.ts': /function draftAfterAwait\([\s\S]{0,200}actorGone\(actor\)/,
+    }
+    for (const [f, re] of Object.entries(ASKS)) expect(text(f), f).toMatch(re)
+    const users = files().filter(f => f.startsWith('services/') && /\bactorGone\(/.test(text(f)) && f !== 'services/record-engine/types.ts')
+    expect(users.sort()).toEqual(Object.keys(ASKS).sort())
+    // Every outside write of a Drive put asks runStillHolds right before it leaves.
+    const drive = text('services/google-drive.ts')
+    expect([...drive.matchAll(/beforeSend: (\w+)/g)].map(m => m[1]).filter(n => n !== 'runStillHolds')).toEqual([])
+  })
+
+  it('every precheck\'s synchronous part compares the installs with the ones it was prepared on (installsAsPrepared)', () => {
+    const builders = files().filter(f => f !== 'services/plugin-connector.ts' && /function precheckFor\(|withNow\(/.test(text(f)) && f.startsWith('services/'))
+    const WITHOUT: Record<string, string> = {
+      'services/plugin-calls.ts': 'contract-3 calls: built on plugin-operation-checks precheckFor (installsAsPrepared there)',
+      'services/plugin-operation-approvals.ts': 'asApproved wraps the precheckFor of plugin-operation-checks',
+    }
+    expect(builders.filter(f => !(f in WITHOUT) && !/installsAsPrepared\(/.test(text(f))), 'ask installsAsPrepared in its now').toEqual([])
+    expect(Object.keys(WITHOUT).filter(f => !builders.includes(f))).toEqual([])
+    expect(text('services/plugin-import.ts')).toMatch(/const mayStill = \(\) => installsAsPrepared\(/)
+  })
+
+  it('an approved operation asks the approver again before it is sent', () => {
+    const src = text('services/plugin-operation-approvals.ts')
+    const start = src.indexOf('async executeApproved(')
+    expect(start).toBeGreaterThan(0)
+    const body = src.slice(start)
+    const calls = [...body.matchAll(/precheckFor\(/g)].map(m => body.slice(Math.max(0, (m.index ?? 0) - 11), m.index))
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.filter(l => l !== 'asApproved('), 'wrap it: asApproved(precheckFor(…))').toEqual([])
+    expect(text('services/approvals.ts')).toMatch(/executeApproved\([^\n]*approverNow\)/)
+  })
+
+  it('an import writes an object only after asking its run\'s right again (stillWrites)', () => {
+    const src = text('services/plugin-import.ts')
+    const writes = callsOf(src, /applyOne\(/g).filter(i => !/function applyOne\($/.test(src.slice(i - 9, i + 9)))
+    expect(writes.length).toBeGreaterThan(0)
+    const before = (i: number) => src.slice(0, i).split('\n').slice(-3).join('\n') + src.slice(i, src.indexOf('\n', i))
+    expect(writes.filter(i => !/stillWrites\(/.test(before(i))), 'ask stillWrites(precheck) right before applyOne').toEqual([])
+  })
+
+  it('a mail is drafted or sent only after its recipients\' rights and its writer are asked again', () => {
+    const src = text('services/outbound-mail.ts')
+    const resolved = callsOf(src, /await resolveRefs\(/g)
+    expect(resolved.length).toBeGreaterThan(0)
+    expect(resolved.filter(i => !/draftAfterAwait\(/.test(after(src, i, 12))), 'call draftAfterAwait after resolving the recipients').toEqual([])
+    const sends = callsOf(src, /deps\.mail\.send\(/g)
+    expect(sends.length).toBeGreaterThan(0)
+    expect(sends.filter(i => !/options\)/.test(after(src, i, 1)))).toEqual([])
+    expect(src).toMatch(/const stillSending = \(\) => \{[\s\S]{0,300}fresh\.still\(all\)/)
+    expect(src).toMatch(/function sentDomainsFor\([\s\S]{0,400}deps\.roleOf\(/)
+    // Members and typed addresses are read after the last await of collect.
+    const collect = src.slice(src.indexOf('async function collect('), src.indexOf('function recipientsStill('))
+    const awaits = [...collect.matchAll(/= await \w/g)].map(m => m.index ?? 0)
+    expect(awaits.length).toBeGreaterThan(0)
+    expect(Math.max(...awaits)).toBeLessThan(collect.indexOf('deps.members('))
+    expect(text('composition/outbound-mail.ts')).toMatch(/const still = \(\) => \{[\s\S]{0,300}calendarGrantNow\(/)
+  })
+
+  it('the bridge answers an approval with the card read for the person now, and link lines only of records they read', () => {
+    const bridge = text('services/plugin-bridge.ts')
+    const cards = callsOf(bridge, /await deps\.approvalCard\(/g)
+    expect(cards.length).toBeGreaterThan(0)
+    expect(cards.filter(i => !/holdsNow\(/.test(after(bridge, i, 2)))).toEqual([])
+    expect(bridge).toMatch(/changes\.filter\(shownLine\)/)
+  })
+
+  it('a plugin package is handed out only while still listed and the caller still a member, after its files are read', () => {
+    const src = text('services/plugin-distribution.ts')
+    const reads = callsOf(src, /await shelf\.files\(/g)
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.filter(i => !(/listedNow\(/.test(after(src, i, 5)) && /deps\.isMember\(/.test(after(src, i, 6))))).toEqual([])
   })
 })

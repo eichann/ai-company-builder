@@ -42,10 +42,21 @@ export async function connectorRoleRefusal(c: Context, h: RecordTokenHolder, rol
 // The conversation and the execution run come from the token, never the body (a body's proposedBy / conversationId is ignored here).
 // The run's generation rides along so the engine and the Drive put fence the run again at the write (records.md "Execution runs").
 // `askedTurn`: only a member's turn's token, never one bound to a run (records.md "The AI at the member's request").
-export const aiActor = (h: RecordTokenHolder) => ({
+// `held`: the token as it is now (`tokenHeld`), asked by a service right before anything leaves for the outside and
+// after its last await before a write (record-engine/types.ts `ActorInput.held`; authorization review follow-up round 3).
+export const aiActor = (c: Context, h: RecordTokenHolder) => ({
   kind: 'ai' as const, source: h.agent, conversationId: h.conversationId, runId: h.run?.id ?? null, runGeneration: h.run?.generation ?? null,
   askedTurn: h.memberTurn && !h.run ? { tokenId: h.tokenId } : null,
+  held: () => tokenHeld(c, h),
 })
+
+/**
+ * Whether the token `h` still holds now — the same token, not revoked, its run not fenced or stopped, the route still
+ * in its run's grant, its member still a member (`holderAgain`, the one re-read). Synchronous: a service asks it after its awaits.
+ */
+export function tokenHeld(c: Context, h: RecordTokenHolder): boolean {
+  return !(holderAgain(c, h, 'read') instanceof Response)
+}
 
 /**
  * An outside operation (or a create) made within an execution run (S10b,
@@ -81,10 +92,10 @@ export function noteEffect(c: Context, outcome: { ok: boolean; effect?: Refusal[
  * A run stopped meanwhile answers as the write fence does (403 `AI_STOPPED`, records.md "Fenced at the write": a 4xx,
  * so a keyed write's key stays free), not the guard's 503 at the door.
  */
-export function holderAgain(c: Context, h: RecordTokenHolder): RecordTokenHolder | Response {
+export function holderAgain(c: Context, h: RecordTokenHolder, needs: 'read' | 'act' = 'act'): RecordTokenHolder | Response {
   const auth = recordAiTokens.authenticate(c.req.header('Authorization'))
   if (!auth.ok && auth.body.code === AI_RUN_STOPPED.code) return c.json(auth.body, 403)
-  const now = recordTokenNow(c, 'act')
+  const now = recordTokenNow(c, needs)
   if (now instanceof Response) return now
   if (now.tokenId !== h.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
   return now

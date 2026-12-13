@@ -49,6 +49,7 @@ import type { GoogleClient, GoogleRequest, GoogleResult } from './google-client'
 import { cleanExportText } from './google-meetings'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { recordReader } from './record-access'
+import { actorGone, credentialGone } from './record-engine/types'
 
 export interface GoogleDriveDeps {
   companyData: CompanyDataSource
@@ -121,6 +122,8 @@ export interface DriveActor {
   runId: string | null
   /** The run's generation the AI's token is bound to (from the token): with it the run is fenced before the upload. */
   runGeneration?: number | null
+  /** For the AI: its token still holds now (`ActorInput.held`); asked right before every write leaves, a consultation's too. */
+  held?: () => boolean
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -1562,9 +1565,14 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       // is checked again by the Google client right before each write below leaves, after its own awaits (the token).
       const fence: { refused: Refusal | null } = { refused: null }
       const runStillHolds = () => {
-        if (actor.kind !== 'ai' || !actor.runId || typeof actor.runGeneration !== 'number' || !deps.runFence) return true
-        fence.refused = deps.runFence(member, { id: actor.runId, generation: actor.runGeneration })
-        return fence.refused === null
+        // The run's fence first (its own answers: RUN_SUPERSEDED, AI_STOPPED), then the token itself, a consultation's
+        // included (authorization review follow-up round 3: only a run was fenced).
+        if (actor.kind === 'ai' && actor.runId && typeof actor.runGeneration === 'number' && deps.runFence) {
+          fence.refused = deps.runFence(member, { id: actor.runId, generation: actor.runGeneration })
+          if (fence.refused) return false
+        }
+        if (actorGone(actor)) { fence.refused = credentialGone(); return false }
+        return true
       }
 
       // The revision a record may point to stays in Drive: a file's head revision is kept forever before it is replaced

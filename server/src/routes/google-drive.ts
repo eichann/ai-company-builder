@@ -177,8 +177,8 @@ googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
   const scope = jobScope(c, h)
   if (scope instanceof Response) return scope
   return keyedWrite(c, h, 'drive-put', body, async (now) => {
-    const actor = aiActor(now)
-    const put = await googleDrive.put(now.member, { kind: 'ai', conversationId: actor.conversationId, runId: actor.runId, runGeneration: actor.runGeneration }, body, scope)
+    const actor = aiActor(c, now)
+    const put = await googleDrive.put(now.member, { kind: 'ai', conversationId: actor.conversationId, runId: actor.runId, runGeneration: actor.runGeneration, held: actor.held }, body, scope)
     if (!put.ok) return answer(c, put)
     // A job's run links its puts to the やること its finish makes (jobs.md), never to a record its body names.
     const recordId = scope ? undefined : (body as { recordId?: unknown } | null)?.recordId
@@ -201,6 +201,8 @@ googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
  */
 function linkPutToRecord(member: Member, actor: ActorInput, recordId: string, put: DrivePutAnswer): true | { code: string } | null {
   if (put.existing || put.drivePut.state !== 'done') return null
+  // The upload was awaited: a second write (the link) only while the AI's token still holds (Codex follow-up round 3).
+  if (actor.held && !actor.held()) return { code: 'UNAUTHORIZED' }
   try {
     const file = googleDrive.putLinkable(member, put.drivePut.id)
     if (!file) return { code: 'NOT_LINKABLE' }

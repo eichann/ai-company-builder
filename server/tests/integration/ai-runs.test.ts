@@ -391,6 +391,30 @@ describe('a consultation\'s token read again before it writes (Codex follow-up r
     } finally { spy.mockRestore() }
   })
 
+  it('revoked after the guard read it, while the body was read: a query, an action, an undo and a file link answer 401 and change nothing (follow-up round 3)', async () => {
+    const id = await preparingTask('本文の読み込み中に取り消し')
+    const auth = services.recordAiTokens.authenticate.bind(services.recordAiTokens)
+    const revokedMeanwhile = async (method: string, path: string, body: unknown) => {
+      const token = await consultationToken('u-bob')
+      let seen = 0
+      const spy = vi.spyOn(services.recordAiTokens, 'authenticate').mockImplementation((header) => {
+        const r = auth(header)
+        if (++seen === 1) revokeAll()
+        return r
+      })
+      try { return await ai(token, method, path, body) } finally { spy.mockRestore() }
+    }
+    const version = () => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as { version: number }).version
+    const v = version()
+    const query = await revokedMeanwhile('POST', '/query', { type: 'task' })
+    expect(query.status).toBe(401)
+    expect(JSON.stringify(query.body)).not.toContain('本文の読み込み中に取り消し')
+    expect((await revokedMeanwhile('POST', `/item/${id}/actions/set_tags`, { expectedVersion: v, args: { tags: ['取消後'] } })).status).toBe(401)
+    expect((await revokedMeanwhile('POST', `/item/${id}/undo`, { expectedVersion: v })).status).toBe(401)
+    expect((await revokedMeanwhile('POST', `/item/${id}/file-links`, { path: '取消後/メモ.md', expectedVersion: v })).status).toBe(401)
+    expect(version()).toBe(v)
+  })
+
   it('revoked while the place was checked: nothing is made', async () => {
     const token = await consultationToken('u-bob')
     const real = services.recordEngine.checkPlace.bind(services.recordEngine)
@@ -505,6 +529,14 @@ describe('the fence again at the write (records.md "Execution runs": "Fenced at 
     expect(count('期限切れの後に作る')).toBe(0)
     // Both refusals are 4xx: the keys are free, nothing waits for a person.
     expect(opRows(a.id)).toEqual([])
+  })
+
+  it('an action whose AI token is gone by the write is not written, a consultation\'s included (Codex follow-up round 3)', async () => {
+    const id = await preparingTask('書く時に資格を確かめる')
+    const before = await ledger(id)
+    const gone = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-gone', runId: null, runGeneration: null, held: () => false }
+    expect(await services.recordEngine.act(bob, gone, id, 'set_tags', { expectedVersion: 1, args: { tags: ['資格切れ'] } })).toMatchObject({ ok: false, kind: 'unauthorized' })
+    expect(await ledger(id)).toEqual(before)
   })
 
   it('an action, a create or a file link of the AI in a run: refused at the write once the lease ran out or the run moved on, or while the AI is stopped; nothing in the ledger', async () => {

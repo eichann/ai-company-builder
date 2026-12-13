@@ -421,6 +421,21 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     /** Forget every cached access token of a member (a grant ended or was replaced). */
     forget,
 
+    /**
+     * Whether a member call needing `scope` could go out now, read with no await: the company's client on, the member a
+     * member, their grant active and the scope granted and not turned off (`grantStop`, `scopeStop`: the same checks as
+     * every call). For a caller that read something with the member's own permission and answers after another await
+     * (authorization review follow-up round 3: a meeting's attendees offered after the calendar grant was revoked).
+     * The operator's stop (read from a file, awaited) is not asked here.
+     */
+    callableNow(companyId: string, userId: string, scope: string): boolean {
+      const connectors = deps.companyData.forCompany(companyId).connectors
+      const client = connectors.client()
+      if (!client || !client.enabled || !deps.isMember(companyId, userId)) return false
+      const grant = connectors.grant('google', userId)
+      return grantStop(grant) === null && scopeStop(companyId, connectors, grant!, scope) === null
+    },
+
     /** Forget every cached access token of a company (the client changed, stop-all). */
     forgetCompany(companyId: string): void {
       const prefix = `${companyId}|`

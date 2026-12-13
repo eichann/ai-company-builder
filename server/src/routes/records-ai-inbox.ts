@@ -31,7 +31,7 @@ recordsAiInboxRoute.post('/items/:recordId/judgement', aiActs, serviceBody, asyn
   const h = c.var.holder
   const body = c.var.body
   return keyedWrite(c, h, 'inbox-judgement', body, async (now) => {
-    const actor = { id: now.member.userId, ...aiActor(now) }
+    const actor = { id: now.member.userId, ...aiActor(c, now) }
     const r = inbox.judge(now.member, actor, c.req.param('recordId'), body)
     if (!r.ok) return refusal(c, r)
     return c.json({ success: true, data: r.value }, 200)
@@ -42,7 +42,7 @@ recordsAiInboxRoute.post('/items/:recordId/reply-check', aiActs, serviceBody, as
   const h = c.var.holder
   const body = c.var.body
   return keyedWrite(c, h, 'inbox-reply-check', body, async (now) => {
-    const actor = { id: now.member.userId, ...aiActor(now) }
+    const actor = { id: now.member.userId, ...aiActor(c, now) }
     const r = inbox.replyCheck(now.member, actor, c.req.param('recordId'), body)
     if (!r.ok) return refusal(c, r)
     return c.json({ success: true, data: r.value }, 200)

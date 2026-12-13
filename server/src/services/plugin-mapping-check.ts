@@ -22,7 +22,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire } from '../ports/connector-wire'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { withNow, type PluginConnector } from './plugin-connector'
+import { installsAsPrepared, withNow, type PluginConnector } from './plugin-connector'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, type PluginService } from './plugins'
 
 export interface PluginMappingCheckDeps {
@@ -62,7 +62,9 @@ export function createPluginMappingCheckService(deps: PluginMappingCheckDeps) {
       // The role is asked again synchronously right before each request leaves, after the host lookup (`withNow`).
       const roleNow = (): string | null => {
         const role = deps.roleOf(companyId, member.userId)
-        return role === null || !hasFullAccess(role) ? 'not-allowed' : null
+        if (role === null || !hasFullAccess(role)) return 'not-allowed'
+        // The installs and the connection as the check was prepared (`installsAsPrepared`: one copy).
+        return installsAsPrepared(companyData.forCompany(companyId).plugins, plugin, { whileOff: true })
       }
       const precheck = withNow(async (): Promise<string | null> => {
         const again = await plugins.forChecking(companyId, pluginId, text)
