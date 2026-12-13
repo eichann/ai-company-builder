@@ -12,7 +12,9 @@
  *
  * Its parties: the sender and every member of the company whose ACB email is in To / CC of a version that was sent
  * (or whose send started). A draft is its author's alone whatever the setting (review 2026-12-13 #7); a received mail
- * is not a sent mail and never reaches this rule.
+ * is not a sent mail and is never narrowed by this rule — on a sent mail's 「やりとり」 their reply is read in full by
+ * every member it reached. What is made from a sent mail and carries its subject (a 返事のお願い from its 「やりとり」) is
+ * read exactly as its 「やりとり」.
  */
 
 export const MAIL_VISIBILITY_LEVELS = ['place', 'parties_notice', 'parties'] as const
@@ -61,6 +63,10 @@ export const MAIL_VISIBILITY_WIDEN_CONFIRM = 'これまでに送ったメール�
 
 /** What a stub shows instead of the subject (its title) and beside it (its notice). */
 export const MAIL_STUB_TITLE = 'メールを送りました'
+/** A 返事のお願い made from a sent mail (its 返事待ち, or one made when their answer came) carries its subject: in its stub this. */
+export const MAIL_STUB_REPLY_TITLE = '送ったメールの返事のお願い'
+/** The stub's title of a record of this type. */
+export const mailStubTitle = (type: string): string => (type === 'reply_request' ? MAIL_STUB_REPLY_TITLE : MAIL_STUB_TITLE)
 export const MAIL_STUB_NOTICE = '件名・本文・宛先は、送った人と宛先のメンバーだけが見られます'
 
 /** The fields a stub keeps — who sent it, when, by which channel; none carries content or an address. */

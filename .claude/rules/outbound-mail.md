@@ -220,7 +220,7 @@ stops in between (a crash, a deploy, a restore of the database) leaves it `sendi
 
 A per-company setting for who reads an `outbound_message` once a send of it started (`sending` / `sent` / `unknown`
 in `outbound_sends`). Drafts stay their author's alone ("Records read by the people they concern", `records.md`);
-received mail is not affected. Words and levels: `shared/core/mail-visibility.ts`.
+received mail is never narrowed by it (below). Words and levels: `shared/core/mail-visibility.ts`.
 
 | Level (`MAIL_VISIBILITY_LEVELS`) | Label | Parties | Other readers of the place |
 |---|---|---|---|
@@ -243,12 +243,24 @@ received mail is not affected. Words and levels: `shared/core/mail-visibility.ts
   `recordReaders`) shows nothing — a forgotten road shows too little, never too much. Counts and limits are taken
   after the rule. A stub is never found by text, nor by a filter or sort on a field it does not show.
 - **The 「やりとり」 of a sent mail** (the interaction made at send, with the subject as its title) is read by its
-  mail's rule: `outbound_mails.receipt_id` ties them (set at send, `setReceipt`; mails sent before the column are
-  found once by `migrateMailVisibility` — Gmail's message id as `source_ref`, else the send's time — in one
-  transaction with the `ALTER`). Every `interaction` (`MAIL_RECEIPT_TYPE`) is asked of the
+  mail's rule: `outbound_mails.receipt_id` ties them (`setReceipt`, **in the receipt's own transaction**: never a
+  receipt without its tie; a failure writes neither and the send stays sent). A sent mail whose receipt is not tied
+  (before the column, an older build, a crash before the shared transaction) is found again **at every startup** by
+  `migrateMailVisibility` — Gmail's message id as `source_ref`, else the send's time; never an interaction already
+  another mail's receipt. Every `interaction` (`MAIL_RECEIPT_TYPE`) is asked of the
   rule (`asksRule`), so **a road that hands in no rule reads no 「やりとり」 at all** (default deny, like approvals and
   mails): message-work and identities hand in the rule; a new road that forgets it shows too little, never a sent
   mail's subject (`tests/unit/record-access-default-deny.test.ts`). `BY_PLACE` still asks the place alone.
+- **What is made from it** (`MAIL_DERIVED_TYPES`: a `reply_request`, which copies the 「やりとり」's subject into its
+  title — the 返事待ち of 「返事を待つ」 (`inbox.awaitOwnMessage`), or one made when their answer came) is read exactly as
+  the 「やりとり」 it links to (`interaction` link); also default deny. Its stub's title is 「送ったメールの返事のお願い」
+  (`mailStubTitle`). A task made from a message is written by its maker, not copied, and reads by its place.
+- **Received mail is never narrowed**: their reply continues the sent mail's 「やりとり」 (one per thread, inbox.md), and
+  every member it reached — its reporter and the members in its To / CC, or another mailbox that reported the same
+  message (`inbox_message_reached`, `inbox.addReached` / `reachedOf`; older rows: a received message's `reporter_id`)
+  — reads that 「やりとり」 (and what is made from it) in full whatever the level. Others still read it by the setting.
+- **「初めての相手」** (`firstTime` on recipients) counts only the sends the asker reads in full (`sentDomainsFor`):
+  a send kept from them by the setting never shows through as 「この相手には送ったことがある」.
 - **The mail's own API follows the setting** (`openable` in `services/outbound-mail.ts`): `GET /outbound/:id` (also
   the AI's `/records-ai/outbound/:id`) and `GET /outbound/:id/attachments/:sha256` answer a mail whose send started
   to whoever reads it **in full** by the same rule — the To / CC members under 当事者だけ, the place's readers under
@@ -265,8 +277,8 @@ received mail is not affected. Words and levels: `shared/core/mail-visibility.ts
 - Tests: `server/tests/integration/outbound-mail.test.ts` 「who reads a sent mail」 (each level × sender / CC member /
   other reader of the place / non-reader on the item, the mail's own API, its 「やりとり」, text search, a type listing, the count, history,
   notices, the contact card, the AI's item and query; the stub's fields; the duplicate-send answer under B and C;
-  owner / admin only, widen needs the confirmation, history; the backfill — mutation-checked: everyone full fails
-  three), `admin/tests/mail-visibility.test.tsx`, the permission matrix and admin contract rows.
+  owner / admin only, widen needs the confirmation, history; the backfill at every startup; the receipt and its tie
+  together; the 返事待ち per level; their reply read by a member it reached; 「初めての相手」 per level — mutation-checked), `admin/tests/mail-visibility.test.tsx`, the permission matrix and admin contract rows.
 
 ## One send per source (owner decision 2026-11-06, design 「出どころの枠」 §10 order 1)
 

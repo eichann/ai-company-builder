@@ -58,7 +58,7 @@ import { buildMailMessage, gmailRaw } from '../lib/mail-message'
 import { logError } from '../lib/error-log'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { recordReader, type ConcernedReading } from './record-access'
+import { primed, recordReader, type ConcernedReading } from './record-access'
 import { listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes } from './record-index'
 import { RECORDS_DISABLED } from './records'
@@ -379,7 +379,22 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     meetingId: mail.meetingId, bundleId: mail.bundleId, interactionId: interactionOf(companyId, mail.messageId), messageId: mail.messageId, from: mail.fromEmail,
   })
 
-  function viewOf(companyId: string, mail: OutboundMailRow, recordId: string): OutboundMailView | null {
+  /**
+   * The domains of the sends this member reads in full (「初めての相手」): a mail the company's setting keeps from them
+   * is not counted, so the mark never tells of it (outbound-mail.md "Who reads a sent mail").
+   */
+  function sentDomainsFor(member: Member): Set<string> {
+    const handle = companyData.forCompany(member.companyId)
+    const byMail = handle.outbound.sentDomains()
+    if (byMail.length === 0) return new Set()
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+    const rows = primed(reader, handle.records.byIds(byMail.map(m => m.messageId)))
+    const reads = new Set(rows.filter(r => r.removedAt === null && reader.record(r)).map(r => r.id))
+    return new Set(byMail.filter(m => reads.has(m.messageId)).flatMap(m => m.domains))
+  }
+
+  function viewOf(member: Member, mail: OutboundMailRow, recordId: string): OutboundMailView | null {
+    const companyId = member.companyId
     const handle = companyData.forCompany(companyId)
     const s = handle.records.states([recordId])[0]
     if (!s) return null
@@ -398,7 +413,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (typeof c.body === 'string') body = c.body
       } catch { /* shown without a body */ }
     }
-    const sentDomains = new Set(handle.outbound.sentDomains())
+    const sentDomains = sentDomainsFor(member)
     const internal = internalDomains(companyId, mail.fromEmail)
     const shown = (r: OutboundRecipientRow): MailRecipientView => ({
       ...r, firstTime: isExternalAddress(r.email, internal) && !sentDomains.has(emailDomain(r.email)),
@@ -476,7 +491,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   function draftAnswer(member: Member, mail: OutboundMailRow): Outcome<{ draft: OutboundMailView }> {
-    const view = viewOf(member.companyId, mail, mail.messageId)
+    const view = viewOf(member, mail, mail.messageId)
     return view ? ok({ draft: view }) : notFound()
   }
 
@@ -652,7 +667,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       // The content itself still there (retention may have erased it meanwhile: the hash stays, the body is gone).
       if (!payload || payload.canonical === null) return notFound()
       if (now.fields.payload_version !== version || now.fields.payload_hash !== hash || payload.version !== version || payload.hash !== hash) {
-        const view = viewOf(member.companyId, now.mail, messageId)
+        const view = viewOf(member, now.mail, messageId)
         return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED', ...(view ? { draft: view } : {}) })
       }
       const gate = sourceGate(member, now.mail, resendReason)
@@ -695,7 +710,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!payload || !v || payload.canonical === null || payload.version !== version) return notFound()
     // 1. The content on screen is the content now (one character's difference is another hash).
     if (payload.hash !== body.hash || d.fields.payload_hash !== body.hash) {
-      const view = viewOf(member.companyId, d.mail, d.mail.messageId)
+      const view = viewOf(member, d.mail, d.mail.messageId)
       return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED', ...(view ? { draft: view } : {}) })
     }
     if (d.fields.channel === 'slack') return chatSendStep(member, d, version, body.hash, payload.canonical, resendReason)
@@ -792,7 +807,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       ...(gate.reason ? { note: resendNote(gate.reason)! } : {}),
     })
     if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: d.mail.messageId, reason: moved.reason })
-    const view = viewOf(member.companyId, d.mail, d.mail.messageId)
+    const view = viewOf(member, d.mail, d.mail.messageId)
     return view ? ok({ outcome: 'unknown', draft: view, message: MAIL_UNKNOWN_TEXT }) : notFound()
   }
 
@@ -818,7 +833,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const receipt = recordInteraction(member, mail, at, gmailId, recipients, waiting)
       if (receipt && ownId && awaiting.waitDay) tellAwaiting(member, mail, receipt, ownId, gmailId, at, awaiting.waitDay)
     }
-    const view = viewOf(member.companyId, mail, mail.messageId)
+    const view = viewOf(member, mail, mail.messageId)
     return view ? ok({ outcome: 'sent', draft: view }) : notFound()
   }
 
@@ -894,7 +909,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!handle.outbound.finishSend(sendId, 'unknown', result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
     const moved = writer.transition(member.companyId, { recordId: d.mail.messageId, action: 'send_unknown', expectedVersion: recordVersion, to: 'unknown', actor, ...(gate.reason ? { note: resendNote(gate.reason)! } : {}) })
     if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: d.mail.messageId, reason: moved.reason })
-    const view = viewOf(member.companyId, d.mail, d.mail.messageId)
+    const view = viewOf(member, d.mail, d.mail.messageId)
     return view ? ok({ outcome: 'unknown', draft: view, message: CHAT_UNKNOWN_TEXT }) : notFound()
   }
 
@@ -904,7 +919,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    */
   function lateAnswer(member: Member, mail: OutboundMailRow, message: string): Outcome<MailSendAnswer> {
     logError('outbound-mail', 'answer came after the send was made unknown', undefined, { message: mail.messageId })
-    const view = viewOf(member.companyId, mail, mail.messageId)
+    const view = viewOf(member, mail, mail.messageId)
     return view ? ok({ outcome: 'unknown', draft: view, message }) : notFound()
   }
 
@@ -917,7 +932,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     companyData.forCompany(member.companyId).outbound.setFinished(mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
     if (interactionId && ts) tellReplySent(member, interactionId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)
-    const view = viewOf(member.companyId, mail, mail.messageId)
+    const view = viewOf(member, mail, mail.messageId)
     return view ? ok({ outcome: 'sent', draft: view }) : notFound()
   }
 
@@ -961,19 +976,32 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     // Always where the mail itself is (its まとまり's, else its meeting's, 連絡's or やること's place):
     // never wider than the mail — a department task's mail outside any まとまり is not company-wide (audit B-M2).
     const place = placeOfRow(own)
-    const made = writer.create(member.companyId, {
-      type: 'interaction', title: titleOf(subject), summary: subject.slice(0, 300), ...place,
-      fields: {
-        occurred_at: at, channel: 'email', counterpart_text: domains, source_ref: gmailId ? `gmail:${gmailId}` : null, needs_reply: false,
-        ...(waiting ? { message_id: waiting.messageId, thread_ref: waiting.threadId ? `gmail:${waiting.threadId}` : null, assignee: member.userId } : {}),
-      },
-      links: bundle ? { bundle: [bundle.id], ...counterpartLink(member, bundle.id) } : {},
-      actor: { id: member.userId, kind: 'human', source: null },
-      ...(waiting ? { state: 'handled', quiet: true } : {}),
-    })
+    // The receipt and its tie to the mail in one transaction: a receipt is never readable at its place alone, not even
+    // after a crash between the two (the startup backfill, `migrateMailVisibility`, catches one an older build made).
+    let made: ReturnType<typeof writer.create>
+    try {
+      made = tryWrite(() => {
+        const r = writer.create(member.companyId, {
+          type: 'interaction', title: titleOf(subject), summary: subject.slice(0, 300), ...place,
+          fields: {
+            occurred_at: at, channel: 'email', counterpart_text: domains, source_ref: gmailId ? `gmail:${gmailId}` : null, needs_reply: false,
+            ...(waiting ? { message_id: waiting.messageId, thread_ref: waiting.threadId ? `gmail:${waiting.threadId}` : null, assignee: member.userId } : {}),
+          },
+          links: bundle ? { bundle: [bundle.id], ...counterpartLink(member, bundle.id) } : {},
+          actor: { id: member.userId, kind: 'human', source: null },
+          ...(waiting ? { state: 'handled', quiet: true } : {}),
+        })
+        if (!r.ok) throw new WriteFailed(r)
+        // It says what was sent: read by the mail's rule from now on (outbound-mail.md "Who reads a sent mail").
+        handle.outbound.setReceipt(mail.messageId, r.record.id)
+        return r
+      })
+    } catch (err) {
+      // The mail went out: its send is not undone by a receipt that could not be written (neither half was).
+      logError('outbound-mail', 'interaction not recorded', err, { message: mail.messageId, reason: 'tie-failed' })
+      return null
+    }
     if (!made.ok) { logError('outbound-mail', 'interaction not recorded', undefined, { message: mail.messageId, reason: made.reason }); return null }
-    // It says what was sent: read by the mail's rule from now on (outbound-mail.md "Who reads a sent mail").
-    handle.outbound.setReceipt(mail.messageId, made.record.id)
     return made.record.id
   }
 
@@ -1140,7 +1168,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const from = fromOf(member)
       if (!from) return notFound()
       const got = await collect(member, { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from })
-      const sent = new Set(companyData.forCompany(member.companyId).outbound.sentDomains())
+      const sent = sentDomainsFor(member)
       const internal = internalDomains(member.companyId, from)
       return ok({
         recipients: got.recipients.map(r => ({ ...r, firstTime: isExternalAddress(r.email, internal) && !sent.has(emailDomain(r.email)) })),
@@ -1155,7 +1183,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const d = ownDraft(member, messageId)
       if (!d) return notFound()
       const got = await collect(member, draftCtx(member.companyId, d.mail))
-      const sent = new Set(companyData.forCompany(member.companyId).outbound.sentDomains())
+      const sent = sentDomainsFor(member)
       const internal = internalDomains(member.companyId, d.mail.fromEmail)
       return ok({
         recipients: got.recipients.map(r => ({ ...r, firstTime: isExternalAddress(r.email, internal) && !sent.has(emailDomain(r.email)) })),
@@ -1369,9 +1397,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (handle.outbound.typedRecipients(d.mail.messageId).length >= 50) return bad('入力できる宛先は 50 件までです。', 'TOO_MANY')
       const row: OutboundRecipientRow = { ref: refOf(`typed|${d.mail.messageId}`, 'typed', email), email, name, source: 'typed' }
       handle.outbound.addTypedRecipient(d.mail.messageId, row, member.userId, deps.clock.now())
-      const view = viewOf(member.companyId, d.mail, d.mail.messageId)
+      const view = viewOf(member, d.mail, d.mail.messageId)
       if (!view) return notFound()
-      const sent = new Set(handle.outbound.sentDomains())
+      const sent = sentDomainsFor(member)
       return ok({ recipient: { ...row, firstTime: isExternalAddress(email, internalDomains(member.companyId, d.mail.fromEmail)) && !sent.has(emailDomain(email)) }, draft: view })
     },
 

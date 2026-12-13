@@ -30,7 +30,7 @@ import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { linkAllowed, primed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
-import { MAIL_STUB_FIELDS, MAIL_STUB_NOTICE, MAIL_STUB_TITLE, mailStubFields } from '../../shared/core/mail-visibility'
+import { MAIL_STUB_FIELDS, MAIL_STUB_NOTICE, mailStubFields, mailStubTitle } from '../../shared/core/mail-visibility'
 import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
@@ -268,7 +268,7 @@ export function recordSummaries(records: RecordRepository, rows: RecordRow[], ol
     // 「送ったことだけ」 (outbound-mail.md "Who reads a sent mail"): the same record, reduced — who, when, the channel.
     if (reduced?.(r)) {
       return [r.id, {
-        id: r.id, type: r.type, typeVersion: r.typeVersion, title: MAIL_STUB_TITLE, summary: '', path: null,
+        id: r.id, type: r.type, typeVersion: r.typeVersion, title: mailStubTitle(r.type), summary: '', path: null,
         state: s?.state ?? null, fields: mailStubFields(fields), version: s?.version ?? 0, updatedAt: s && s.updatedAt > r.updatedAt ? s.updatedAt : r.updatedAt,
         reduced: true as const, reducedNotice: MAIL_STUB_NOTICE,
         ...(r.personalOwner !== null ? { personal: true as const } : {}),

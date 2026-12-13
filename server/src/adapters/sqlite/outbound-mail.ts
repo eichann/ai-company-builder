@@ -201,12 +201,16 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         ORDER BY started_at, rowid LIMIT ?`).all(companyId, userId, since, limit) as SendRow[]).map(toSend)
     },
     sentDomains() {
-      const rows = conn.prepare(`SELECT v.to_json, v.cc_json FROM outbound_sends s
+      const rows = conn.prepare(`SELECT s.message_id, v.to_json, v.cc_json FROM outbound_sends s
         JOIN outbound_mail_versions v ON v.company_id = s.company_id AND v.message_id = s.message_id AND v.version = s.version
-        WHERE s.company_id = ? AND s.outcome = 'sent'`).all(companyId) as Array<{ to_json: string; cc_json: string }>
-      const out = new Set<string>()
-      for (const r of rows) for (const x of [...recipientsOf(r.to_json), ...recipientsOf(r.cc_json)]) out.add(x.email.slice(x.email.lastIndexOf('@') + 1).toLowerCase())
-      return [...out]
+        WHERE s.company_id = ? AND s.outcome = 'sent'`).all(companyId) as Array<{ message_id: string; to_json: string; cc_json: string }>
+      const out = new Map<string, Set<string>>()
+      for (const r of rows) {
+        const set = out.get(r.message_id) ?? new Set<string>()
+        for (const x of [...recipientsOf(r.to_json), ...recipientsOf(r.cc_json)]) set.add(x.email.slice(x.email.lastIndexOf('@') + 1).toLowerCase())
+        out.set(r.message_id, set)
+      }
+      return [...out].map(([messageId, domains]) => ({ messageId, domains: [...domains] }))
     },
   }
 }

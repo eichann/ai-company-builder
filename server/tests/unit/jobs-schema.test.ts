@@ -131,6 +131,8 @@ const LATER_TABLES = [
   'plugin_users',
   // outbound-mail.md "Who reads a sent mail".
   'mail_visibility_settings',
+  // outbound-mail.md "Who reads a sent mail": who a received message on a sent mail's 「やりとり」 reached.
+  'inbox_message_reached',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

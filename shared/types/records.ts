@@ -200,8 +200,8 @@ export interface RecordSummary {
    */
   membersOnly?: true
   /**
-   * Read only as 「送ったことだけ」 (a sent mail or its 「やりとり」 under 当事者だけ（チームには送ったことだけ）,
-   * outbound-mail.md "Who reads a sent mail"): `title` is `MAIL_STUB_TITLE`, `summary` empty, `fields` only who sent it,
+   * Read only as 「送ったことだけ」 (a sent mail, its 「やりとり」 or a 返事のお願い made from it under 当事者だけ（チームには送ったことだけ）,
+   * outbound-mail.md "Who reads a sent mail"): `title` is `mailStubTitle(type)`, `summary` empty, `fields` only who sent it,
    * when and by which channel (`MAIL_STUB_FIELDS`), `reducedNotice` the sentence to show. Absent for every other record.
    */
   reduced?: true

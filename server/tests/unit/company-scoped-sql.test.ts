@@ -196,6 +196,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   inbox_connections: ['adapters/sqlite/inbox.ts'],
   inbox_gaps: ['adapters/sqlite/inbox.ts'],
   inbox_archived: ['adapters/sqlite/inbox.ts'],
+  inbox_message_reached: ['adapters/sqlite/inbox.ts'],
   // lane B ▲
   // lane C ▼
   // A plugin step's pins and the company's Skill per step (plugin-steps.md).
@@ -331,7 +332,8 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
     ['UPDATE department_managers SET company_id = (SELECT d.company_id FROM departments d WHERE d.id = department_managers.department_id) WHERE company_id IS NULL', MIGRATION],
   ],
   'db/schema/outbound-mail.ts': [
-    [`UPDATE outbound_mails SET receipt_id = ( SELECT r.id FROM records r JOIN record_state st ON st.company_id = r.company_id AND st.record_id = r.id WHERE r.company_id = outbound_mails.company_id AND r.type = 'interaction' AND json_valid(st.fields) AND json_extract(st.fields, '$.channel') = 'email' AND ( json_extract(st.fields, '$.source_ref') IN ( SELECT 'gmail:' || s.provider_message_id FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.provider_message_id IS NOT NULL) OR (json_extract(st.fields, '$.source_ref') IS NULL AND json_extract(st.fields, '$.occurred_at') = ( SELECT json_extract(ms.fields, '$.sent_at') FROM record_state ms WHERE ms.company_id = outbound_mails.company_id AND ms.record_id = outbound_mails.message_id AND json_valid(ms.fields))) ) ORDER BY r.created_at, r.id LIMIT 1) WHERE EXISTS (SELECT 1 FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.outcome = 'sent')`, MIGRATION],
+    ['SELECT COUNT(*) AS n FROM outbound_mails WHERE receipt_id IS NOT NULL', MIGRATION],
+    [`UPDATE outbound_mails SET receipt_id = ( SELECT r.id FROM records r JOIN record_state st ON st.company_id = r.company_id AND st.record_id = r.id WHERE r.company_id = outbound_mails.company_id AND r.type = 'interaction' AND json_valid(st.fields) AND json_extract(st.fields, '$.channel') = 'email' AND r.id NOT IN (SELECT o.receipt_id FROM outbound_mails o WHERE o.company_id = outbound_mails.company_id AND o.receipt_id IS NOT NULL) AND ( json_extract(st.fields, '$.source_ref') IN ( SELECT 'gmail:' || s.provider_message_id FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.provider_message_id IS NOT NULL) OR (json_extract(st.fields, '$.source_ref') IS NULL AND json_extract(st.fields, '$.occurred_at') = ( SELECT json_extract(ms.fields, '$.sent_at') FROM record_state ms WHERE ms.company_id = outbound_mails.company_id AND ms.record_id = outbound_mails.message_id AND json_valid(ms.fields))) ) ORDER BY r.created_at, r.id LIMIT 1) WHERE receipt_id IS NULL AND EXISTS (SELECT 1 FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.outcome = 'sent')`, MIGRATION],
   ],
   'db/schema/tasks.ts': [
     ["SELECT company_id, user_id, provider, scopes, features_off FROM connector_grants WHERE status = 'active' AND provider IN ('google', 'slack')", MIGRATION],

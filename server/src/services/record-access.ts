@@ -120,8 +120,16 @@ export const BY_PLACE = 'by-place' as const
  */
 export const MAIL_RECEIPT_TYPE = 'interaction'
 
+/**
+ * What is made from a 「やりとり」 and copies its subject into its own title: a 返事のお願い (the 返事待ち of a mail sent
+ * with 「返事を待つ」, or one made when their answer came). Made from a sent mail's receipt, it is read exactly as that
+ * receipt, so it too is asked of the rule — and unreadable on a road without it. (A task made from a message is written
+ * by its maker, not copied, and reads by its place.)
+ */
+export const MAIL_DERIVED_TYPES: readonly string[] = ['reply_request']
+
 /** Whether a record of this type is asked of the rule (`ConcernedReading`) after its place: unreadable without it. */
-export const asksRule = (type: string): boolean => CONCERNED_TYPES.has(type) || type === MAIL_RECEIPT_TYPE
+export const asksRule = (type: string): boolean => CONCERNED_TYPES.has(type) || type === MAIL_RECEIPT_TYPE || MAIL_DERIVED_TYPES.includes(type)
 
 export interface RecordReader {
   record(row: RecordAccessRow): boolean

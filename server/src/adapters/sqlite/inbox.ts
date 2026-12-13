@@ -66,6 +66,17 @@ export function sqliteInboxRepository(conn: Database.Database, companyId: string
         .run(companyId, row.channel, row.messageId, row.interactionId, row.direction, row.occurredAt, row.seenAt, row.sourceRef, row.reporterId ?? null)
       return r.changes === 1
     },
+    addReached(interactionId, userIds) {
+      const put = conn.prepare('INSERT OR IGNORE INTO inbox_message_reached (company_id, interaction_id, user_id) VALUES (?, ?, ?)')
+      for (const u of new Set(userIds)) put.run(companyId, interactionId, u)
+    },
+    reachedOf(interactionIds, userId) {
+      if (interactionIds.length === 0) return []
+      const ids = JSON.stringify(interactionIds)
+      return (conn.prepare(`SELECT interaction_id FROM inbox_message_reached WHERE company_id = ? AND user_id = ? AND interaction_id IN (SELECT value FROM json_each(?))
+          UNION SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND reporter_id = ? AND direction = 'in' AND interaction_id IN (SELECT value FROM json_each(?))`)
+        .all(companyId, userId, ids, companyId, userId, ids) as Array<{ interaction_id: string }>).map(r => r.interaction_id)
+    },
 
     connection(userId, channel) {
       const r = conn.prepare(`SELECT ${CONNECTION_READ_COLS} FROM inbox_connections WHERE company_id = ? AND user_id = ? AND channel = ?`)

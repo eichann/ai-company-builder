@@ -1,7 +1,8 @@
 /**
  * The one rule of who reads a record is not optional for the types it decides (records.md "Records read by the people
- * they concern", outbound-mail.md "Who reads a sent mail"): an approval, an outbound mail and any 「やりとり」 (it may be a
- * sent mail's receipt, whose title is the mail's subject) are unreadable on a road that hands in no rule. So a new road
+ * they concern", outbound-mail.md "Who reads a sent mail"): an approval, an outbound mail, any 「やりとり」 (it may be a
+ * sent mail's receipt, whose title is the mail's subject) and any 返事のお願い (made from a 「やりとり」, it copies that
+ * subject into its title) are unreadable on a road that hands in no rule. So a new road
  * that forgets `deps.concerned` shows too little, never a sent mail to someone the company's setting keeps it from —
  * the inventory of "every reader of a sent mail goes through the rule" is this default, not a list of call sites.
  */
@@ -18,7 +19,7 @@ const open: ScopeWithRules[] = [{ id: 's-root', path: '', kind: 'company', depar
 const rule = (full: boolean): ConcernedReading => () => ({ reads: () => full, stub: () => false, prime: () => {} })
 
 describe('a record the rule decides, on a road without the rule', () => {
-  for (const type of ['approval', 'outbound_message', 'interaction']) {
+  for (const type of ['approval', 'outbound_message', 'interaction', 'reply_request']) {
     it(`${type}: unreadable without the rule, for one member and for "who should hear"`, () => {
       expect(recordReader(member, open).record(at(type))).toBe(false)
       expect(recordReaders('co', at(type), [{ userId: 'u-bob', role: 'member' }], open)).toEqual([])

@@ -1232,7 +1232,8 @@ person asked, whoever qualifies to approve it — themselves or as an absentee's
 of a record also whoever reads its source: `approvals.md` "Reading") and an **outbound draft** (its author alone while
 `draft` or `discarded` with no send started; once a send of it is in the ledger as `sending` / `sent` / `unknown` it is
 read by the company's 「送ったメールを見られる人」: `outbound-mail.md` "Who reads a sent mail" — the whole mail for its
-parties, a stub (`reader.stub`) or nothing for the place's other readers; its 「やりとり」 follows it).
+parties, a stub (`reader.stub`) or nothing for the place's other readers; its 「やりとり」 and a 返事のお願い made from
+that 「やりとり」 (`MAIL_DERIVED_TYPES`) follow it — except for a member their reply reached, who reads it in full).
 Their own APIs always asked that; every other road only asked the place, so a colleague's AI found other people's
 requests (a Skill's name, who asked whom, the state) and draft subjects through `POST /records-ai/query`.
 
