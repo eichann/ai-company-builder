@@ -34,6 +34,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { recordReader, type RecordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+import { implementsInterface } from '../../shared/core/record-types'
 
 export const IDENTITY_PROPOSAL_NOT_FOUND = { error: '提案が見つかりません', code: 'IDENTITY_PROPOSAL_NOT_FOUND' }
 /**
@@ -76,7 +77,7 @@ export function createIdentityService(deps: IdentityDeps) {
 
   function counterpartTypes(handle: CompanyData): Set<string> {
     const out = new Set<string>()
-    for (const [name, t] of currentTypes(handle.records)) if (t.definition.implements.includes('counterpart')) out.add(name)
+    for (const [name, t] of currentTypes(handle.records)) if (implementsInterface(t.definition, 'counterpart')) out.add(name)
     return out
   }
 

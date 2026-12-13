@@ -10,6 +10,7 @@ import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import { recordToolDisplay } from '../../shared/acb-tool-displays'
 import { BUNDLE_PROPOSAL_TOOL_NAME, MINUTES_BUNDLE_CHOICE_CARD, bundleProposalCard } from '../../shared/minutes-app'
 import type { RecordTurnAccess } from './api'
+import { implementsInterface } from '../../../shared/core/record-types'
 
 export const BUNDLE_PROPOSAL_SCHEMA = z.object({
   id: z.string().regex(/^(?:meeting|minutes)-[0-9a-z]{6,32}$/).describe('会議の記録の id / the meeting record'),
@@ -66,7 +67,7 @@ export async function proposeBundleLink(input: z.infer<typeof BUNDLE_PROPOSAL_SC
   const b = bundle?.record
   const def = typeof b?.type === 'string' ? ctx.types.find(t => t.name === b.type) : undefined
   // Missing, unreadable or not a まとまり: one answer (nothing about an unread record is told).
-  if (!b || b.id !== input.bundleId || !def || !def.implements.includes('bundle')) {
+  if (!b || b.id !== input.bundleId || !def || !implementsInterface(def, 'bundle')) {
     return err('その案件・プロジェクトは見つかりません（あなたが見られる案件・プロジェクトだけを案にできます）。', 'BAD_LINK')
   }
   // Every name on the card comes from what the member's token read, never from the AI's input.

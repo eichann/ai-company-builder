@@ -34,7 +34,6 @@ import { nameKey, normalizeRepoPath, isSameOrAncestorPath } from '../../shared/c
 import { findPrivateScope, resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
-import { INTERFACES } from '../../shared/core/record-types'
 import type { RecordSummary } from '../../shared/types/records'
 import type { IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -50,6 +49,7 @@ import { recordReader } from './record-access'
 import { ASSIGNEE_CANNOT_READ, listReadsSources, restrictedPlaceOf, type ActorInput, type ServiceRecordWriter } from './record-engine'
 import { currentTypes } from './record-index'
 import { RECORDS_DISABLED, recordSummaries } from './records'
+import { implementsInterface, interfaceDef } from '../../shared/core/record-types'
 
 export interface DecisionServiceDeps {
   companyData: CompanyDataSource
@@ -163,14 +163,14 @@ export function createDecisionService(deps: DecisionServiceDeps) {
       const linked: RecordRow[] = []
       const types = currentTypes(records)
       const fits = (name: string, type: string) => (name === 'bundle'
-        ? types.get(type)?.definition.implements.includes('bundle') === true
+        ? implementsInterface(types.get(type)?.definition, 'bundle')
         : type === name)
       for (const [name, value] of Object.entries(rawLinks)) {
         if (!['bundle', 'meeting', 'approval'].includes(name)) return bad(`links: ${name} is not a link of a decision`)
         if (value === undefined || value === null) continue
         const row = typeof value === 'string' && RECORD_ID_RE.test(value) ? records.byIds([value]).find(r => r.removedAt === null && reader.record(r)) : undefined
         if (!row || !fits(name, row.type)) {
-          return bad(`links.${name}: a ${name === 'bundle' ? `${INTERFACES.bundle.label} (bundle)` : name} record you can read`, 'BAD_LINK')
+          return bad(`links.${name}: a ${name === 'bundle' ? `${interfaceDef('bundle')?.label} (bundle)` : name} record you can read`, 'BAD_LINK')
         }
         links[name] = row.id
         linked.push(row)

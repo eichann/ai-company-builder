@@ -3,7 +3,7 @@
  * a link's targets as one ledger value (`links.<name>` before / after) and back,
  * and a record's link rows with one link replaced.
  */
-import { INTERFACES, type LinkDef } from '../../../shared/core/record-types'
+import { implementsInterface, interfaceDef, type LinkDef } from '../../../shared/core/record-types'
 import { RECORD_TITLE_CHANGE, type LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository } from '../../ports/records'
@@ -19,14 +19,14 @@ export function interfaceLinkMisses(records: RecordRepository, link: LinkDef, ta
   if (!link.targetIsInterface || targets.length === 0) return []
   const types = currentTypes(records)
   const fit = new Set(records.byIds(targets)
-    .filter(r => types.get(r.type)?.definition.implements.includes(link.target) && (!readable || readable(r)))
+    .filter(r => implementsInterface(types.get(r.type)?.definition, link.target) && (!readable || readable(r)))
     .map(r => r.id))
   return targets.filter(t => !fit.has(t))
 }
 
 /** One answer whether the record does not exist, cannot be read or is of another kind (nothing about it leaks). */
 export const interfaceLinkRefusal = (name: string, link: LinkDef) => ({
-  error: `つながり「${link.label}」には、あなたが見られる「${INTERFACES[link.target]?.label ?? link.target}」の記録だけをつなげます`,
+  error: `つながり「${link.label}」には、あなたが見られる「${interfaceDef(link.target)?.label ?? link.target}」の記録だけをつなげます`,
   code: 'BAD_LINK',
   link: name,
 })

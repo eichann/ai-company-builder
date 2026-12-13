@@ -969,6 +969,65 @@ migration, once, per company), `record-types.test.ts` (each interface's fields, 
 final states; no interface of one's own), `record-service-types.test.ts` (a decision's `bundle`
 takes any まとまり) — mutation-checked.
 
+### Interface inventory (型の型の影響一覧, design 2026-12-12 第2版, owner approval 2026-12-13)
+
+What leans on each interface is listed in **one place**, `shared/core/interface-inventory.txt`, one fact per
+line, the interface's name first (never a count: two PRs adding one fact each change two lines, as the IPC
+inventory): each promise (`field`, `option`, `finishes`), each core type claiming it (`claimed-by`), each
+core link targeting it (`linked-by`), each core who-entry `link:<link>.<field>` naming its field (`who` —
+also on a type that claims nothing: core `decision`'s `link:bundle.owner`), and **each place code branches
+on it** (`code`, the file and the nearest named function; `*` = the name comes in a variable) **with what
+that code does there**, after `\t# `, written by hand. Built by `interfaceInventoryLines`
+(`shared/core/interface-usage.ts`) from `INTERFACES`, the core types and a TypeScript scan of `server/src`,
+`client/{src,electron,shared}`, `admin/src` and `shared/core` (tests left out;
+`server/tests/helpers/interface-code-sites.ts`).
+
+- **One accessor**: code asks `implementsInterface(def, name)`, `interfaceDef(name)`, `isInterfaceName`,
+  `interfaceNames` (`record-types.ts`) — never `x.implements.includes/some/indexOf/…` nor `INTERFACES`
+  outside `record-types.ts` and `interface-usage.ts`. So reading an old interface name as a new one (design
+  2026-12-13, Work / Actor / Artifact: `canonicalInterface`) changes the accessor and the inventory's data,
+  not its callers.
+- `server/tests/unit/interface-inventory.test.ts` fails when code goes around the accessor, names something
+  that is no interface, claims / links / branches on an interface without the inventory listing it, when a
+  listed fact is gone (stale), or when a code place says nothing (or `TODO`) about what it does. After an
+  intended change: `cd server && UPDATE_INTERFACE_INVENTORY=1 npx vitest run tests/unit/interface-inventory.test.ts`
+  (kept descriptions stay; a new place gets `TODO` and still fails until described), then review the diff.
+  So adding or changing a behaviour of an interface is a change of the inventory, never a silent edit.
+- **A known list, not a proof**: code reading only a promised field's name (`identity.ts` reading `domain`,
+  `email`) is not found; a second branch inside an already listed function adds no line (say it in the
+  existing description).
+- **Before a PR that changes a promise** (a field, an option, final states, an interface added or dropped):
+  run `node --import tsx src/cli/interface-usage.ts --proposal <interfaces after.json> [<companyId>]` on the
+  server (read only: DB opened `readonly`, nothing written, the plugin shelf only read; prints internal names
+  and per-company record counts, never a title, label or person; the guards of `identity-domain-rejudge.ts`)
+  and answer in the PR **which companies' types it breaks** — `interfaceImpact`: claiming types that no
+  longer keep the promise (`interfaceProblems` against the proposal), links and who-entries that would point
+  at nothing, installed plugins' `ui.peek` of an interface that goes (by plugin and version). Not needed for
+  a PR that only adds code branching on an interface (the inventory shows that). The operator's tool, not a
+  company admin's permission. Tests: `interface-usage.test.ts`, `interface-usage-cli.test.ts`.
+- What is not built (design §3): interface versions, automatic migration on a change (a broken type moves
+  type by type with the business-type migration), looking at plugin repositories before they are installed
+  (the shelf's parse applies the new promise then), a screen.
+
+**Adding or changing an interface** (plan 2026-12-12 §6-2; agy: the five are neither renamed nor changed in
+their fields unless the gain outweighs the migration). Only when **all** of these hold:
+
+1. the same meaning and behaviour are reused across several industries and kinds of work;
+2. the core knowing the meaning makes the AI's context or the actions it can offer concretely better;
+3. it gives shared operations, constraints or screens;
+4. built from ordinary types and fields, each plugin would repeat the same construction;
+5. bringing in or changing the next kind of work actually gets cheaper, migration and upkeep included;
+6. listing it across types leaks no visibility or counts and keeps answers fast;
+7. a mark on a field, link or action (`money: true` and the like) does not do;
+8. the promised fields are minimal and filled with one same meaning in every kind of work;
+9. it can come in additively and step by step, beside older servers and released apps (a type that once
+   claimed an interface is as heavy to un-claim as a migration);
+10. three kinds of work were written out as real types and got stuck at the same place.
+
+**`counterpart` is claimed only by people / companies that may be matched automatically by email and
+domain** (a client's contact). A type of people who share a family address or whose visibility splits by
+department (students, guardians) does not claim it (agy, 2026-12-12; stage C's 人物 type does not).
+
 ### Bundle kinds (束ねる種類, owner decision 2026-11-02)
 
 What a department makes as its 束ねるもの is decided **without a setting** (`services/bundle-kinds.ts`,

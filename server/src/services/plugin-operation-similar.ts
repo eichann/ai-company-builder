@@ -35,6 +35,7 @@ import { isObj, type PluginOperationDeps } from './plugin-operation-common'
 import { TITLE_MAX } from './plugin-operation-inputs'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
+import { implementsInterface } from '../../shared/core/record-types'
 
 /** One search carries up to 2 相手 and 3 words (within the wire's `maxSearchGroups`; checked in createOperationSimilar). */
 const COUNTERPART_GROUPS = 2
@@ -58,7 +59,7 @@ export function createOperationSimilar(
     const reader = recordReader(member, handle.scopes.listWithRules())
     const meeting = handle.records.byIds([meetingId])[0]
     if (!meeting || meeting.type !== MEETING_TYPE || meeting.removedAt !== null || !reader.record(meeting)) return []
-    const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => t.definition.implements.includes('counterpart')).map(([n]) => n))
+    const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'counterpart')).map(([n]) => n))
     const first = handle.records.linksFrom([meeting.id]).filter(l => l.name === 'counterpart' && l.targetId).map(l => l.targetId as string)
     const ids = new Set<string>(first)
     for (const id of first) {

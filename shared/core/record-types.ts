@@ -548,11 +548,41 @@ export const INTERFACES: Record<string, InterfaceDef> = {
 }
 
 /**
- * Why a definition does not keep the promise of interface `name` (empty =
- * it does): the parser's check of `implements`.
+ * Whether a type claims interface `name` — **the one place code asks it** (records.md "Interface
+ * inventory"). Every branch on an interface goes through here (and `interfaceDef` /
+ * `isInterfaceName`), never through `implements` itself, so a later renamed interface read under its
+ * old name too (design 2026-12-13, `canonicalInterface`) changes this function, not the callers. The
+ * places that call it are listed in `shared/core/interface-inventory.txt`
+ * (`server/tests/unit/interface-inventory.test.ts` fails on an unlisted one).
  */
-export function interfaceProblems(name: string, def: Pick<TypeDefinition, 'fields' | 'final'>): string[] {
-  const i = Object.prototype.hasOwnProperty.call(INTERFACES, name) ? INTERFACES[name] : undefined
+export function implementsInterface(def: { readonly implements?: readonly string[] } | null | undefined, name: string): boolean {
+  const claimed = def?.implements
+  return claimed !== undefined && claimed.includes(name)
+}
+
+/** Whether `name` is an interface of `INTERFACES` (the parser's and the plugin declarations' check). */
+export function isInterfaceName(name: unknown): name is string {
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, name)
+}
+
+/** Interface `name`'s promise (its label, fields…), or undefined for a name that is none. */
+export function interfaceDef(name: string): InterfaceDef | undefined {
+  return isInterfaceName(name) ? INTERFACES[name] : undefined
+}
+
+/** Every interface's name (the parser's messages). */
+export function interfaceNames(): string[] {
+  return Object.keys(INTERFACES)
+}
+
+/**
+ * Why a definition does not keep the promise of interface `name` (empty =
+ * it does): the parser's check of `implements`. `interfaces`: the set to check
+ * against — `INTERFACES` unless a proposed change is being weighed
+ * (`interfaceImpact`, `shared/core/interface-usage.ts`).
+ */
+export function interfaceProblems(name: string, def: Pick<TypeDefinition, 'fields' | 'final'>, interfaces: Readonly<Record<string, InterfaceDef>> = INTERFACES): string[] {
+  const i = Object.prototype.hasOwnProperty.call(interfaces, name) ? interfaces[name] : undefined
   if (!i) return [`共通の型「${name}」はありません`]
   const out: string[] = []
   for (const [fname, kind] of Object.entries(i.fields)) {
@@ -856,7 +886,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       }
       let handTo: string | null = null
       if (a.hand_to !== undefined && a.hand_to !== null) {
-        if (!implementsList.includes('request')) err(`操作「${aname}」の hand_to は共通の型 request を持つ型だけに書けます`)
+        if (!implementsInterface({ implements: implementsList }, 'request')) err(`操作「${aname}」の hand_to は共通の型 request を持つ型だけに書けます`)
         else if (typeof a.hand_to !== 'string' || !(personFields.has(a.hand_to) || args[a.hand_to] === 'person')) err(`操作「${aname}」の hand_to は人の欄か人の引数の名前で書いてください`)
         else handTo = a.hand_to
       }
@@ -996,7 +1026,7 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
   }
   for (const s of prev.states) if (!next.states.includes(s)) breaking.push(`状態「${s}」を消す（名前を変える）`)
   for (const a of Object.keys(prev.actions)) if (!(a in next.actions)) breaking.push(`操作「${a}」を消す（名前を変える）`)
-  for (const i of prev.implements) if (!next.implements.includes(i)) breaking.push(`共通の型「${i}」をやめる`)
+  for (const i of prev.implements) if (!implementsInterface(next, i)) breaking.push(`共通の型「${i}」をやめる`)
   if (prev.storage !== next.storage) breaking.push('記録の置き場所（storage）を変える')
   // Adding it only narrows what is made next (a version bump, like any change); dropping it or
   // pointing it at another link would let what is made next be wider than its parent.
