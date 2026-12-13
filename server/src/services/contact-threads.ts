@@ -22,11 +22,13 @@ import type {
 } from '../../shared/types/inbox'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { recordReader, type RecordReader } from './record-access'
+import { keepPrimed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import type { ActorInput, RecordEngine } from './record-engine'
 import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
 export interface ContactThreadDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   engine: Pick<RecordEngine, 'actTogether' | 'undoTogether' | 'whoMay'>
 }
@@ -82,7 +84,7 @@ export function createContactThreads(deps: ContactThreadDeps) {
   function open(member: Member): { handle: CompanyData; reader: RecordReader } | null {
     const handle = deps.companyData.forCompany(member.companyId)
     if (!handle.records.settings().enabled) return null
-    return { handle, reader: recordReader(member, handle.scopes.listWithRules()) }
+    return { handle, reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned) }
   }
 
   /** A live record of `type` the member reads, else null (missing, unreadable, another type, another company: one answer). */
@@ -108,7 +110,7 @@ export function createContactThreads(deps: ContactThreadDeps) {
    * cannot read — and the view never looks complete when it is not.
    */
   function linkedTo(handle: CompanyData, reader: RecordReader, interactionId: string, type: string, link: string, cut: { truncated: boolean }): RecordRow[] {
-    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, r => reader.record(r), CONTACT_READ_LIMIT)
+    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, keepPrimed(reader, r => reader.record(r)), CONTACT_READ_LIMIT)
     if (found.more) cut.truncated = true
     return handle.records.byIds(found.rows.map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
   }

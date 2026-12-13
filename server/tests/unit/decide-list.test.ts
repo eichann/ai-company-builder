@@ -24,6 +24,7 @@ import { createDecideListService, DECIDE_PAGE } from '../../src/services/decide-
 import type { Member } from '../../src/services/access'
 import { AI_DONE_MAX, DECIDE_MAX } from '../../../shared/core/decide-list'
 import type { DecideListAnswer } from '../../../shared/types/decide-list'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-12-01T00:00:00.000Z'
 const ROLES: Record<string, Record<string, string>> = {
@@ -67,6 +68,7 @@ beforeEach(() => {
     clock: { now: () => '2026-12-02T01:00:00.000Z', nowMs: () => Date.parse('2026-12-02T01:00:00.000Z') },
     actsFor: (_co, userId) => covers[userId] ?? [],
     typeOff: (_co, type) => offTypes.has(type),
+    concerned: concernedOver(source),
   })
 })
 

@@ -29,7 +29,7 @@ import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
-import { linkAllowed, recordReader, type RecordReader } from './record-access'
+import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
@@ -50,6 +50,8 @@ const TOPIC_CHUNK = 25
 type ReadView = { records: RecordRepository; scopes: ScopeWithRules[]; reader: RecordReader; types: Map<string, CurrentType>; oldConnection: Set<string> }
 
 export interface RecordServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   indexer: RecordIndexer
@@ -304,6 +306,8 @@ export function firstShown(records: RecordRepository, ids: readonly string[], ke
  * answer's own order, before the read check decides what is shown. The same budget the query always had.
  */
 export const SCAN_CAP = MAX_CANDIDATES
+/** Candidates handed to a primed read check at once (`readableCandidates`). */
+const PRIME_PAGE = 500
 
 /** What the caller reads among the candidates, and whether there may be more (「続きあり」). */
 export interface ReadableCandidates {
@@ -321,13 +325,15 @@ export interface ReadableCandidates {
  * before, the first `MAX_CANDIDATES` rows were cut before the check). Reading stops once `want` readable ones and one
  * more are found, or after `cap` candidates: then `capped`, and the answer says 「続きあり」 without a count.
  */
-export function readableCandidates(records: RecordRepository, filter: RecordCandidateFilter, keep: (r: RecordAccessRow) => boolean,
+export function readableCandidates(records: RecordRepository, filter: RecordCandidateFilter, keep: KeepRow,
   want: number, cap: number = SCAN_CAP): ReadableCandidates {
   const scanned = records.candidates(filter, cap + 1)
   const capped = scanned.length > cap
   const rows: RecordAccessRow[] = []
   const end = Math.min(scanned.length, cap)
   for (let i = 0; i < end; i++) {
+    // A primed check reads the concerned types' facts a page at a time (`keepPrimed`), never row by row.
+    if (keep.prime && i % PRIME_PAGE === 0) keep.prime(scanned.slice(i, Math.min(end, i + PRIME_PAGE)))
     if (!keep(scanned[i])) continue
     if (rows.length >= want) return { rows, more: true, capped: false }
     rows.push(scanned[i])
@@ -381,14 +387,14 @@ function parseFields(raw: string | undefined): Record<string, Scalar> {
  * cannot see never pushes a readable one out); `capped` when that budget ran
  * out (「続きあり」). A record of an earlier connection (`old`) waits for nobody.
  */
-export function waitingFor(records: RecordRepository, userIds: string[], old: ReadonlySet<string>, keep: (r: RecordAccessRow) => boolean):
+export function waitingFor(records: RecordRepository, userIds: string[], old: ReadonlySet<string>, keep: KeepRow):
   { items: Array<{ row: RecordAccessRow; userId: string }>; capped: boolean } {
   const types = [...currentTypes(records)].filter(([, t]) => implementsInterface(t.definition, 'request'))
   if (types.length === 0 || userIds.length === 0) return { items: [], capped: false }
   const names = types.map(([n]) => n)
   // Not final, not the AI's turn (a task being prepared reaches the person when the AI hands it over), not a proposal (案).
   const finalOf = new Map(types.map(([n, t]) => [n, noTurnStates(t.definition)]))
-  const shown = (r: RecordAccessRow) => !old.has(r.id) && keep(r)
+  const shown: KeepRow = Object.assign((r: RecordAccessRow) => !old.has(r.id) && keep(r), { prime: keep.prime })
   const next = readableCandidates(records, { types: names, fields: [{ name: 'next_actor', values: userIds }] }, shown, Infinity)
   const assignedOnly = readableCandidates(records, {
     types: names, fields: [{ name: 'assignee', values: userIds }, { name: 'next_actor', values: [null] }],
@@ -553,7 +559,7 @@ export function createRecordService(deps: RecordServiceDeps) {
   function readView(member: Member): ReadView {
     const records = handleOf(member).records
     const scopes = handleOf(member).scopes.listWithRules()
-    return { records, scopes, reader: recordReader(member, scopes), types: currentTypes(records), oldConnection: oldConnectionIds(member) }
+    return { records, scopes, reader: recordReader(member, scopes, deps.concerned), types: currentTypes(records), oldConnection: oldConnectionIds(member) }
   }
 
   return {
@@ -670,7 +676,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       // Only these records — read access is applied below as for every query, so an id the caller cannot read is simply absent.
       if (q.ids) filter.ids = q.ids
 
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       /** The linked records were cut (more than `MAX_NEIGHBOURS`, or the scan budget spent): 「続きあり」. */
       let linksCut = false
       if (q.linkedTo) {
@@ -715,8 +721,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       const old = oldConnectionIds(member)
       // The whole budget is read for `total`: an exact count of what the caller reads, or — the budget spent — 「続きあり」
       // (`more`) with `total` only what was found within it.
-      const { rows: visible, capped } = readableCandidates(records, filter,
-        r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)), Infinity)
+      const { rows: visible, capped } = readableCandidates(records, filter, keepPrimed(reader,
+        r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget))), Infinity)
       const more = capped || linksCut ? { more: true as const } : {}
       if (q.countOnly) return ok({ total: visible.length, records: [], ...more })
       const page = visible.slice(q.offset, q.offset + q.limit)
@@ -736,9 +742,9 @@ export function createRecordService(deps: RecordServiceDeps) {
     myTurn(member: Member): Outcome<RecordQueryResult> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const viewOnly = viewOnlyOf(member)
-      const found = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member), r => reader.record(r) && !viewOnly(r.type))
+      const found = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member), keepPrimed(reader, r => reader.record(r) && !viewOnly(r.type)))
       const answer = turnAnswer(records, member, found.items, found.capped)
       // Given back by the clock (task version 12): 「先方からの返事が来ていません（n日）」 and the Mac notice.
       for (const r of answer.records) {
@@ -770,12 +776,12 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (aiStates.size === 0) return ok({ total: 0, records: [] })
       const names = [...aiStates.keys()]
       const ids = [member.userId, ...actsFor(member)]
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const seen = new Set<string>()
       const viewOnly = viewOnlyOf(member)
       // Cut after the read check (records.md "No leaks"), like 「あなたの番」.
       const scans = ['assignee', 'next_actor']
-        .map(field => readableCandidates(records, { types: names, fields: [{ name: field, values: ids }] }, r => reader.record(r) && !viewOnly(r.type), Infinity))
+        .map(field => readableCandidates(records, { types: names, fields: [{ name: field, values: ids }] }, keepPrimed(reader, r => reader.record(r) && !viewOnly(r.type)), Infinity))
       const visible = scans.flatMap(x => x.rows).filter(r => !seen.has(r.id) && (seen.add(r.id), true))
       const states = new Map(records.states(visible.map(r => r.id)).map(s => [s.recordId, s]))
       const waiting = visible.filter(r => aiStates.get(r.type)?.has(states.get(r.id)?.state ?? '') && aiTakesUp(member, r)).map(row => {
@@ -799,7 +805,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     aiTurnOf(member: Member, recordId: string, step?: string): 'yes' | 'not-ai-turn' | 'not-found' | 'disabled' {
       const records = handleOf(member).records
       if (!records.settings().enabled) return 'disabled'
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
       if (!row) return 'not-found'
       // 「見るだけ」 (its feature off): no AI step runs on it until the feature is on again.
@@ -831,7 +837,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     opened(member: Member, recordId: string): Outcome<Record<string, never>> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules())
+      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const def = currentTypes(records).get(row.type)?.definition

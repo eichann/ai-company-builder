@@ -29,6 +29,7 @@ import type { Member } from '../../src/services/access'
 import type { PushEvent } from '../../../shared/types/agent-stop'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { INBOX_ACTIONS, INBOX_ACTOR } from '../../../shared/core/core-types'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const MEMBERS: Record<string, string[]> = {
@@ -124,6 +125,7 @@ function wire() {
   const roleOf = (co: string, userId: string) => ((MEMBERS[co] ?? []).includes(userId) ? (userId === 'u-owner' ? 'owner' : 'member') : null)
   const service = createNotificationService({
     ...shared,
+    concerned: concernedOver(shared.companyData),
     roleOf,
     accounts: { byIds: ids => new Map(ids.map(id => [id, { email: `${id}@example.com`, name: id.replace('u-', '').replace(/^./, c => c.toUpperCase()) }])) },
     push: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
@@ -184,7 +186,7 @@ describe('notices from the engine', () => {
 
   it('an approval’s result is the requester’s notice', async () => {
     const created = writer.create('a', {
-      type: 'approval', title: '金額の変更', folder: null, fields: { assignee: 'u-bob', operation: 'hubspot.update_deal', payload_hash: 'sha256:aa', payload_version: 1 },
+      type: 'approval', title: '金額の変更', folder: null, fields: { requested_by: 'u-alice', assignee: 'u-bob', operation: 'hubspot.update_deal', payload_hash: 'sha256:aa', payload_version: 1 },
       actor: { id: 'u-alice', kind: 'human', source: null },
     })
     if (!created.ok) throw new Error(created.reason)

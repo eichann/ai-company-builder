@@ -55,7 +55,7 @@ import type { Transactions } from '../ports/transactions'
 import type { RecordRow } from '../ports/records'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { inAudience, onList, recordReader } from './record-access'
+import { inAudience, onList, recordReader, type ConcernedReading } from './record-access'
 import { memberReads, seenWorkFrom } from './message-work'
 import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWriteResult } from './record-engine'
 import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
@@ -130,6 +130,8 @@ const DEFAULT_MAILBOX_LABEL = 'メール'
 const DM_REPLY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
 
 export interface InboxDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   /**
    * 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). Off: nothing comes in
@@ -335,7 +337,7 @@ export function createInboxService(deps: InboxDeps) {
     const handle = handleOf(member.companyId)
     const row = handle.records.byIds([recordId])[0]
     if (!row || row.removedAt !== null || row.type !== type) return null
-    if (!recordReader(member, handle.scopes.listWithRules()).record(row)) return null
+    if (!recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(row)) return null
     return { handle, row }
   }
 
@@ -401,7 +403,7 @@ export function createInboxService(deps: InboxDeps) {
    * (`REPLY_CHECK_TASK_STATES`). Never another's task.
    */
   function replyCheckTasks(member: Member, handle: CompanyData, interactionId: string) {
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const ids = handle.records.candidates({ types: ['task'], link: { name: 'interaction', id: interactionId } }, 50).map(r => r.id)
     return handle.records.byIds(ids)
       .filter(r => r.type === 'task' && r.removedAt === null && reader.record(r))
@@ -452,7 +454,7 @@ export function createInboxService(deps: InboxDeps) {
   /** What the AI sees of an interaction: pointers, its state, what was made for it — only what the member reads. */
   function itemView(member: Member, handle: CompanyData, row: RecordRow): InboxItemView {
     const { state, version, fields } = fieldsOf(handle, row.id)
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const live = (ids: string[]) => handle.records.byIds(ids).filter(r => r.removedAt === null && reader.record(r))
     const tasks = live(handle.records.candidates({ types: ['task'], link: { name: 'interaction', id: row.id } }, 20).map(r => r.id))
     const requests = replyRequestsOf(handle, row.id)
@@ -560,7 +562,7 @@ export function createInboxService(deps: InboxDeps) {
       const replier = memberOf(companyId, reporterId)
       const mayName = (id: string) => {
         const row = handle.records.byIds([id])[0]
-        return !!replier && !!row && recordReader(replier, handle.scopes.listWithRules()).record(row)
+        return !!replier && !!row && recordReader(replier, handle.scopes.listWithRules(), deps.concerned).record(row)
       }
       for (const r of replies) {
         const to = close ? 'closed' : (r.state === 'preparing' || r.state === 'open' ? 'checking' : null)
@@ -643,7 +645,7 @@ export function createInboxService(deps: InboxDeps) {
     const reporterAndRecipients = new Set([reporterId, ...recipients])
     const reporter = memberOf(companyId, reporterId)
     const inRowsAudience = (row: RecordRow, userId: string) => { const m = memberOf(companyId, userId); return m !== null && inAudience(row.audience, m) }
-    const reporterReads = (row: RecordRow) => !!reporter && recordReader(reporter, handle.scopes.listWithRules()).record(row)
+    const reporterReads = (row: RecordRow) => !!reporter && recordReader(reporter, handle.scopes.listWithRules(), deps.concerned).record(row)
     for (const id of handle.inbox.interactionsOf(msg.channel, msg.references ?? [])) {
       const row = handle.records.byIds([id])[0]
       if (!row || row.removedAt !== null || row.type !== 'interaction') continue
@@ -1259,7 +1261,7 @@ export function createInboxService(deps: InboxDeps) {
     setAside(member: Member): Outcome<SetAsideList> {
       const handle = handleOf(member.companyId)
       if (!handle.records.settings().enabled) return disabled()
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const rows = handle.records.candidates({ types: ['interaction'], states: ['excluded'], fields: [{ name: 'assignee', values: [member.userId] }] }, 500)
         .filter(r => reader.record(r))
       const full = handle.records.byIds(rows.map(r => r.id))
@@ -1280,7 +1282,7 @@ export function createInboxService(deps: InboxDeps) {
     department(member: Member): Outcome<{ records: RecordSummary[] }> {
       const handle = handleOf(member.companyId)
       if (!handle.records.settings().enabled) return disabled()
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const rows = handle.records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).filter(r => reader.record(r))
       const sums = recordSummaries(handle.records, handle.records.byIds(rows.map(r => r.id)))
       return ok({ records: rows.map(r => sums.get(r.id)).filter((s): s is RecordSummary => !!s).slice(0, 200) })

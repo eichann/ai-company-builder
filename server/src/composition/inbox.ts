@@ -24,6 +24,7 @@ import type { PluginShelf } from '../services/plugin-shelf'
 import type { SlackSignal } from '../services/slack-events'
 import type { RecordEngine, ServiceRecordWriter } from '../services/record-engine'
 import { createContactThreads } from '../services/contact-threads'
+import type { ConcernedReading } from '../services/record-access'
 
 /** What 「連絡」1枚 asks of the record engine (built before this lane). */
 export type ContactEngine = Pick<RecordEngine, 'actTogether' | 'undoTogether' | 'whoMay'>
@@ -40,6 +41,8 @@ export interface InboxLaneDeps {
   serviceRecords: ServiceRecordWriter
   /** The engine's own actions and undo, all or none (「連絡」1枚, inbox.md "One contact"); called only after construction. */
   contactEngine: ContactEngine
+  /** Who reads an approval request or a draft (services/record-access.ts `CONCERNED_TYPES`). */
+  concerned: ConcernedReading
   roleOf: (companyId: string, userId: string) => string | null
   taskSettings: (companyId: string) => TaskSettings
   /** 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). */
@@ -114,6 +117,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
   // Messages that came in (来た連絡, inbox.md): connectors call `receive` / register a source.
   const inbox = createInboxService({
     companyData: deps.companyData,
+    concerned: deps.concerned,
     clock: deps.clock,
     ids: deps.ids,
     transactions: deps.transactions,
@@ -148,6 +152,6 @@ export function wireInboxLane(deps: InboxLaneDeps) {
   // A plugin screen's bridge (plan 4b B6 「橋の関所」, plugin-frame.md).
   const pluginBridge = createPluginBridge(deps.bridge)
   // 「連絡」1枚 (inbox.md "One contact"): the contact and its 返事のお願い read, finished and taken back together.
-  const contactThreads = createContactThreads({ companyData: deps.companyData, engine: deps.contactEngine })
+  const contactThreads = createContactThreads({ companyData: deps.companyData, engine: deps.contactEngine, concerned: deps.concerned })
   return { identities, inbox, pluginBridge, contactThreads }
 }

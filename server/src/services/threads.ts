@@ -25,7 +25,7 @@ import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { NOT_IN_STEP } from './not-in-step'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import { RECORDS_DISABLED } from './records'
 
 export const THREAD_NOT_FOUND = { error: '元の連絡が見つかりません', code: 'THREAD_NOT_FOUND' }
@@ -93,6 +93,8 @@ const TEXTS: Record<ThreadChannel, Record<ThreadUnavailableReason, string>> = {
 }
 
 export interface ThreadServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   /** メールを読む (the role, routed). */
   mailReader: Pick<MailReader, 'getThread' | 'getMessage'>
@@ -125,7 +127,7 @@ export function createThreadService(deps: ThreadServiceDeps) {
   function interactionFor(member: Member, recordId: unknown): { record: RecordRow; interaction: RecordRow } | null {
     if (typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return null
     const handle = companyData.forCompany(member.companyId)
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const readable = (id: string | null | undefined): RecordRow | null => {
       if (!id) return null
       const row = handle.records.byIds([id])[0]

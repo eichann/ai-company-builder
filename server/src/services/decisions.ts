@@ -45,13 +45,15 @@ import { MEETING_OUTPUT_REUSED_NOTE } from '../../shared/core/meeting-outputs'
 import { slotQuote } from '../../shared/core/source-slot-candidates'
 import { neutralizeOutsideText } from '../../shared/core/outside-text'
 import { decideSlot, slotScope } from './source-slot-candidates'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import { ASSIGNEE_CANNOT_READ, listReadsSources, restrictedPlaceOf, type ActorInput, type ServiceRecordWriter } from './record-engine'
 import { currentTypes } from './record-index'
 import { RECORDS_DISABLED, recordSummaries } from './records'
 import { implementsInterface, interfaceDef } from '../../shared/core/record-types'
 
 export interface DecisionServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   writer: ServiceRecordWriter
   tokenDigest: TokenDigest
@@ -156,7 +158,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
       if (b.folder !== undefined && typeof b.folder !== 'string') return bad('folder: a department folder')
 
       // Links: readable records of the type the link names (`bundle`: of any type implementing it).
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const rawLinks = (b.links ?? {}) as Record<string, unknown>
       if (typeof rawLinks !== 'object' || rawLinks === null || Array.isArray(rawLinks)) return bad('links: { bundle?, meeting?, approval? }')
       const links: Record<string, string> = {}

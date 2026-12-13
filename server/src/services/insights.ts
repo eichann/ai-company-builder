@@ -43,7 +43,7 @@ import type { InsightMarkChange, InsightMarkRow } from '../ports/insights'
 import type { RecordAccessRow } from '../ports/records'
 import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
 
 export const INSIGHTS_OFF = { error: '気づきはいまオフになっています。設定でオンにすると使えます。', code: 'INSIGHTS_OFF' } as const
@@ -68,6 +68,8 @@ const NOTICES_READ = 500
 const ASKED_TYPE = 'task'
 
 export interface InsightServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   /** The member's own switch 「気づき」 (services/work-switches.ts `isOn(…, 'insights')`). */
@@ -101,7 +103,7 @@ export function createInsightService(deps: InsightServiceDeps) {
     const handle = handleOf(member)
     const records = handle.records
     const types = currentTypes(records)
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const visible = (rows: RecordAccessRow[]) => ({ rows: rows.filter(r => reader.record(r) && !deps.typeOff(member.companyId, r.type)), scanned: rows.length })
     const none = { rows: [], scanned: 0 }
 
@@ -180,7 +182,7 @@ export function createInsightService(deps: InsightServiceDeps) {
   function reads(member: Member, recordId: string): boolean {
     const handle = handleOf(member)
     if (!handle.records.settings().enabled) return false
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     return handle.records.byIds([recordId]).some(r => reader.record(r) && !deps.typeOff(member.companyId, r.type))
   }
 

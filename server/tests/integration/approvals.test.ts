@@ -383,6 +383,90 @@ describe('precedents and materials', () => {
   })
 })
 
+describe('every other road to a record (security review 2026-12-13 #1, #2, #8)', () => {
+  it('someone who reads the folder but is not among a request\'s people finds it on no road: query, count, item, history, the deal\'s links', async () => {
+    const { approval, deal } = await aiAsksAmount('1000000001', 1700000)
+    // ap-boss2 reads 営業部 (rule r4) but neither asked nor qualifies: the request's own API already says 404.
+    expect((await person('ap-boss2', 'GET', `/${approval.id}`)).status).toBe(404)
+    const outsider = await tokenFor('ap-boss2')
+    const viaAi = await call({ token: outsider, method: 'POST', path: '/api/records-ai/query', body: { type: 'approval' } })
+    expect(viaAi.status).toBe(200)
+    expect(JSON.stringify(viaAi.body)).not.toContain(approval.id)
+    expect(viaAi.body.data.total ?? viaAi.body.data.records.length).toBe(0)
+    const missing = await call({ token: outsider, method: 'GET', path: '/api/records-ai/item/approval-0000000000000000' })
+    expect(await call({ token: outsider, method: 'GET', path: `/api/records-ai/item/${approval.id}` })).toEqual(missing)
+    expect((await call({ token: outsider, method: 'GET', path: `/api/records-ai/item/${approval.id}/history` })).status).toBe(missing.status)
+    const viaSession = await call({ user: 'ap-boss2', method: 'POST', path: `/api/companies/${CO}/records/query`, body: { type: 'approval' } })
+    expect(JSON.stringify(viaSession.body)).not.toContain(approval.id)
+    expect((await call({ user: 'ap-boss2', method: 'GET', path: `/api/companies/${CO}/records/item/${approval.id}` })).status).toBe(404)
+    // The deal it is about is read by ap-boss2: its links (an approval's 'bundle' back link) never name the request.
+    const dealSeen = await call({ user: 'ap-boss2', method: 'GET', path: `/api/companies/${CO}/records/item/${deal}` })
+    expect(dealSeen.status).toBe(200)
+    expect(JSON.stringify(dealSeen.body)).not.toContain(approval.id)
+    // Its people do find it: the requester's AI and the approver.
+    const own = await call({ token: await tokenFor('ap-member'), method: 'POST', path: '/api/records-ai/query', body: { type: 'approval' } })
+    expect(JSON.stringify(own.body)).toContain(approval.id)
+    expect(JSON.stringify((await call({ user: 'ap-boss', method: 'POST', path: `/api/companies/${CO}/records/query`, body: { type: 'approval' } })).body)).toContain(approval.id)
+  })
+
+  it('a card\'s precedents are only requests its viewer may open themselves — not every one in a folder they read (counts too)', async () => {
+    const { approval } = await aiAsksAmount('1000000010', 640000)
+    const seen = async (user: string) => (await person(user, 'GET', `/${approval.id}`)).body.data.approval.precedents
+    const before = await seen('ap-member')
+    expect(before.total).toBeGreaterThan(0)
+    // One earlier request becomes someone else's (asked by and of the admin): the member reads its folder, not it.
+    const other = before.items[0].approvalId as string
+    const fieldsBefore = (db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, other) as Json).fields as string
+    const theirs = { ...JSON.parse(fieldsBefore), requested_by: 'ap-admin', assignee: 'ap-admin', next_actor: null }
+    db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(JSON.stringify(theirs), CO, other)
+    try {
+      const after = await seen('ap-member')
+      expect(after.total).toBe(before.total - 1)
+      expect(after.items.map((p: Json) => p.approvalId)).not.toContain(other)
+      expect(JSON.stringify(after)).not.toContain(other)
+      // 営業部's manager qualifies to approve it and still sees (and counts) it.
+      expect((await seen('ap-boss')).items.map((p: Json) => p.approvalId)).toContain(other)
+    } finally {
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(fieldsBefore, CO, other)
+    }
+  })
+
+  it('a request whose record its viewer no longer reads shows no values of it (the change is left out)', async () => {
+    const { approval, deal } = await aiAsksAmount('1000000002', 2100000)
+    expect((await person('ap-member', 'GET', `/${approval.id}`)).body.data.approval.changes).toHaveLength(1)
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('ap-s-hidden', ?, '営業部/秘', 'folder', ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r7', 'ap-s-hidden', 'user', 'ap-member', 0, 0, ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r8', 'ap-s-hidden', 'user', 'ap-boss', 1, 1, ?)`).run(CO, ts())
+    const before = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json).folder
+    db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run('営業部/秘', CO, deal)
+    try {
+      const card = (await person('ap-member', 'GET', `/${approval.id}`)).body.data.approval
+      expect(card.recordId).toBeNull()
+      expect(card.changes).toEqual([])
+      expect(JSON.stringify(card)).not.toMatch(/2,?100,?000/)
+      // Nor in the requester's list line.
+      const line = (await person('ap-member', 'GET', '?scope=mine')).body.data.approvals.find((x: Json) => x.id === approval.id)
+      expect(line.summary).not.toMatch(/2,?100,?000/)
+      // The approver still reads the deal and sees the change.
+      expect((await person('ap-boss', 'GET', `/${approval.id}`)).body.data.approval.changes).toHaveLength(1)
+      // The approver loses it too: no values, and approving it is refused (what they cannot see they cannot approve).
+      db.prepare("UPDATE scope_rules SET can_read = 0, can_write = 0 WHERE company_id = ? AND id = 'ap-r8'").run(CO)
+      const blind = (await person('ap-boss', 'GET', `/${approval.id}`)).body.data.approval
+      expect(blind.changes).toEqual([])
+      const before = patches()
+      const refused = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: blind.hash, reason: '妥当' })
+      expect(refused).toMatchObject({ status: 403, body: { code: 'TARGET_UNREADABLE', error: '対象の記録を読めないので、承認できません。依頼した人に確かめてください' } })
+      expect(patches()).toBe(before)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
+      // Sending it back stays open.
+      expect((await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '中身を確かめられません' })).status).toBe(200)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'sent_back' })
+    } finally {
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
+    }
+  })
+})
+
 describe('another company (CROSS)', () => {
   it('another company\'s request id is the same 404 there, and nothing changes', async () => {
     const { approval } = await aiAsksAmount('1000000001', 1600000)

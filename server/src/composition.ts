@@ -148,6 +148,7 @@ import { BUILTIN_CONNECTORS } from '../shared/core/builtin-connectors'
 import { createFixedPayloads } from './services/fixed-payloads'
 import { googleRelayOffered } from './services/google-relay'
 import { createApprovalService } from './services/approvals'
+import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
 
 import { builtinBrokerService, relayCredentialValue } from '../shared/core/key-broker'
@@ -466,6 +467,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     delegateCannotRead: (companyId, absenteeId, delegateId, setterId) => notifications.delegateCannotRead(companyId, absenteeId, delegateId, setterId),
   })
   const actsFor = (companyId: string, userId: string) => absences.actsFor(companyId, userId)
+  // Who reads an approval request (its people) or a draft (its author): one rule, handed to every road that reads
+  // records (record-access.ts `CONCERNED_TYPES`, services/approval-access.ts; security review 2026-12-13 #1).
+  const fixedPayloads = createFixedPayloads(shared)
+  const approvalAccess = createApprovalAccess({
+    companyData: shared.companyData, fixed: fixedPayloads, actsFor,
+    managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
+  })
+  const concerned = concernedReadingOf(shared.companyData, approvalAccess)
   const peopleNames = createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts })
   // The Skill shelf and 定期の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
   // occurrences and the server's operation below (PR 3b).
@@ -497,6 +506,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   const notifications = createNotificationService({
     ...shared,
+    concerned,
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey) : browserLines.noticeText(member, dedupeKey)),
@@ -533,13 +543,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     try { notifications.recordChange(companyId, userIds, change) } catch (err) { logError('notifications', 'Writing notices failed', err, { company: companyId }) }
   }
   // The `records` push signal: every connected member who reads the changed record now (records.md, notifications.md).
-  const recordChanged = createRecordSignal({ ...shared, memberships: repos.memberships, push })
+  const recordChanged = createRecordSignal({ ...shared, concerned, memberships: repos.memberships, push })
   // Acceptance (引き受け, records.md "Acceptance"): the company's setting decides when a request waits.
   const taskAcceptance = createTaskAcceptance({ ...shared, settingsOf: companyId => taskSettings.settingsOf(companyId) })
   // Which app builds members run (built here: the record engine's 全社 gate asks it; records.md "全社 is a choice").
   const clientActivity = createClientActivityService({ ...repos, ...shared })
   const recordEngine = createRecordEngine({
     ...shared,
+    concerned,
     files: gitRecordFileWriter(),
     // Is a folder in the company folder? (audit B-M1: a missing one answers like a private one.)
     // Without the shared folder (services/company-folder.ts) the places are the departments (and below them).
@@ -601,6 +612,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // The content store's eraser: only the server clock's retention run here (no route; records.md).
   const contentEraser = sqliteRecordContentEraser(conn)
   const decisions = createDecisionService({
+    concerned,
     ...shared,
     enabled: featureOn('decisions'),
     ownAiMakes,
@@ -654,7 +666,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
   // shape would be chosen per declaration here, never by a service.
   const connectorWire = hubspotWire
-  const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
+  const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain, concerned })
   const pluginUsers = createPluginUsersService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,
@@ -711,7 +723,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Approval requests with fixed content (milestone 4 G6, approvals.md): the service writer and the
   // operations' approval seam are handed to it only; its routes take a session (no AI route approves).
-  const fixedPayloads = createFixedPayloads(shared)
   // 出どころ (source-slots.ts): one rule for what work came from, shared by approvals and outbound mail.
   const sourceSlots = createSourceSlots(shared)
   const approvals = createApprovalService({
@@ -720,6 +731,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     writer: serviceRecords,
     fixed: fixedPayloads,
+    access: approvalAccess,
     operations: pluginOperations,
     decisions,
     decisionsOn: featureOn('decisions'),
@@ -779,7 +791,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
 
   const records = createRecordService({
-    ...shared, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
+    ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
     onlyWhenAsked: member => AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)),
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
@@ -822,7 +834,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
   })
   const aiRuns = createAiRunService({
-    ...shared, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects }),
+    ...shared, concerned, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects }),
     // The emergency stop: no run with nobody present starts while stopped; a renew is not refused (agent-stop.md).
     aiStops: member => agentStops.policyFor(member),
   })
@@ -840,6 +852,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // only its own call, and the marker lines keep the three calls apart for git.
   // lane A ▼
   const connectorsLane = wireConnectorsLane({
+    concerned,
     conn, core: coreConnectors, ...shared, brokerVault, upstream, practiceList, memberOAuth,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
@@ -872,7 +885,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   outboundMail.onAwaitingReply(a => { inboxLane.inbox.awaitOwnMessage({ ...a, channel: 'email' }) })
   // lane B ▼
   const inboxLane = wireInboxLane({
-    conn, ...shared, memberships: repos.memberships, serviceRecords, contactEngine: recordEngine,
+    conn, ...shared, memberships: repos.memberships, serviceRecords, contactEngine: recordEngine, concerned,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     taskSettings: companyId => taskSettings.settingsOf(companyId),
     inboxOn: featureOn('inbox'),
@@ -1011,7 +1024,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     recordUse: createRecordUse({ transactions: shared.transactions, features, recordSwitches }),
     workSwitches,
     // 見られる人 for the lists (records.md "Who can see it").
-    viewers: createViewersService({ ...repos, ...shared, hasCompanyFolder: companyFolders.has }),
+    viewers: createViewersService({ ...repos, ...shared, concerned, hasCompanyFolder: companyFolders.has }),
     // The server clock (notifications.md "The server clock"): started once per process by index.ts.
     serverClock: createServerClock({
       // Scheduled jobs (jobs.md): occurrences first for every company, then the runner, not awaited.
@@ -1129,7 +1142,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     affiliation: createAffiliationService({ companyData: shared.companyData, bundleKinds: member => bundleKinds.kinds(member) }),
     // The names behind person ids in the AI's record answers (records.md "Typed tools in the app").
     // 探す (records.md "探す"): records found by words, with department, mine, 案件 and summaries.
-    recordFind: createRecordFind({ companyData: shared.companyData }),
+    recordFind: createRecordFind({ companyData: shared.companyData, concerned }),
     peopleNames,
     absences,
     aiRuns,
@@ -1138,6 +1151,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     skillUses: createSkillUseService(shared),
     // 気づき, the watch (notifications.md "気づき"): read only toward records; the member's own switch.
     insights: createInsightService({
+      concerned,
       ...shared,
       insightsOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
       settingsOf: companyId => taskSettings.settingsOf(companyId),
@@ -1147,7 +1161,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       namesOf: (member, ids) => peopleNames.namesIn(member, ids),
     }),
     // 「決めること」 of the new inbox (decide-list.md): read only, the member's own.
-    decideList: createDecideListService({ ...shared, actsFor, typeOff }),
+    decideList: createDecideListService({ ...shared, actsFor, typeOff, concerned }),
     // とまりの数 (notifications.md "とまりの数"): per-metric day totals only; とまり comes with the member's 「気づき」.
     tomariCounts: createTomariCountService({
       ...shared,

@@ -6,7 +6,7 @@ import { SYSTEM_ACTOR_PREFIX, type LedgerChange, type LedgerEntry, type LedgerVa
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository } from '../../ports/records'
-import { listedUserIds, recordReader } from '../record-access'
+import { BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import { recordSummaries } from '../records'
 import { combinedRules, inheritedAudience, linksNeedAudience } from './audience'
@@ -216,7 +216,8 @@ export function listReadsSources(
     const role = roleOf(userId)
     // Not a member of the company (any more): reads nothing through any route, so widens nothing.
     if (role === null) return true
-    const reader = recordReader({ companyId, userId, role }, scopes)
+    // A question about places (could they all read where the sources are), not about whom a request concerns.
+    const reader = recordReader({ companyId, userId, role }, scopes, BY_PLACE)
     return placed.every(r => reader.record(r))
   })
 }
@@ -243,7 +244,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     return Object.entries(values).every(([name, v]) => {
       if (def.fields[name]?.kind !== 'person' || typeof v !== 'string') return true
       const role = deps.roleOf(companyId, v)
-      return role !== null && recordReader({ companyId, userId: v, role }, scopes).record(place)
+      return role !== null && recordReader({ companyId, userId: v, role }, scopes, BY_PLACE).record(place)
     })
   }
 

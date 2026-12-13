@@ -18,12 +18,14 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository } from '../ports/records'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { linkAllowed, recordReader, type RecordReader } from './record-access'
+import { keepPrimed, linkAllowed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes, type CurrentType } from './record-index'
 import { implementsInterface } from '../../shared/core/record-types'
 import { neighbours, readableCandidates, RECORDS_DISABLED, recordSummaries } from './records'
 
 export interface RecordFindDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
 }
 
@@ -133,7 +135,7 @@ export function createRecordFind(deps: RecordFindDeps) {
     if (!records.settings().enabled) return null
     return {
       records,
-      reader: recordReader(member, handle.scopes.listWithRules()),
+      reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned),
       defs: currentTypes(records),
       old: new Set(handle.plugins.oldConnectionRecordIds()),
     }
@@ -147,7 +149,7 @@ export function createRecordFind(deps: RecordFindDeps) {
       if (typeof b.today !== 'string' || !DAY.test(b.today)) return refuse('bad-request', 'today must be a date (YYYY-MM-DD)')
       const c = context(member)
       if (!c) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const { rows: visible, capped } = readableCandidates(c.records, { text }, r => c.reader.record(r) && !c.old.has(r.id), Infinity)
+      const { rows: visible, capped } = readableCandidates(c.records, { text }, keepPrimed(c.reader, r => c.reader.record(r) && !c.old.has(r.id)), Infinity)
       const hits = hitsOf(c.records, c.reader, c.defs, member, visible.slice(0, FIND_MAX_HITS), c.old)
       const words = foldAsciiCase(text)
       const hubs = hits
@@ -163,7 +165,7 @@ export function createRecordFind(deps: RecordFindDeps) {
       const c = context(member)
       if (!c) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const bundleTypes = [...c.defs].filter(([, t]) => implementsInterface(t.definition, 'bundle')).map(([n]) => n)
-      const readable = (filter: RecordCandidateFilter) => readableCandidates(c.records, filter, r => c.reader.record(r) && !c.old.has(r.id), Infinity).rows
+      const readable = (filter: RecordCandidateFilter) => readableCandidates(c.records, filter, keepPrimed(c.reader, r => c.reader.record(r) && !c.old.has(r.id)), Infinity).rows
       // Newest first already; only the caller's own and unfinished, read until five are found.
       const bundles: RecordFindHome['bundles'] = []
       const candidates = bundleTypes.length > 0 ? readable({ types: bundleTypes }) : []

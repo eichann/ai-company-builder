@@ -17,7 +17,7 @@ import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import type { ScopeWithRules } from '../../../shared/core/permissions'
 import { implementsInterface, interfaceDef, type LinkDef, type TypeDefinition } from '../../../shared/core/record-types'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository } from '../../ports/records'
-import { audienceUserIds, listedUserIds, recordReader } from '../record-access'
+import { audienceUserIds, BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 
 /** A record's place that is wider than its parent's (400; names no place, so no private name leaks). The task's words; `followWords` for other types. */
@@ -79,7 +79,7 @@ export function placeWithin(
     if (role !== null) people.push({ userId: id, role })
   }
   return people.every(p => {
-    const reader = recordReader({ companyId, userId: p.userId, role: p.role }, scopes)
+    const reader = recordReader({ companyId, userId: p.userId, role: p.role }, scopes, BY_PLACE)
     return !reader.record(task) || reader.record(bundle)
   })
 }
