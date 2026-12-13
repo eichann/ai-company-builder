@@ -164,7 +164,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       }
       const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, fieldsAuto(operation, names, writeValues))
 
-      return serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
+      // What is answered after the outside system was read is for whoever reads the record now (refusalNow).
+      return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
         const properties = Object.keys(translated.properties)
@@ -193,7 +194,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         companyData.forCompany(member.companyId).plugins.insertOperation(row0)
         const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${pluginId}.${operation}`, note, decision: op.decision })
         return answerFor(member, settled)
-      })
+      }), true)
     },
 
     /**
@@ -254,9 +255,17 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const account = await importer.verifyAccount(member.companyId, active.plugin, async () => null)
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccount, 'ACCOUNT_CHANGED')
       const kind = kindOf(op)
-      if (kind === 'create') return ok({ operation: view(member.companyId, await reconcileCreate(member.companyId, active.plugin, op)) })
-      if (kind === 'undo' && op.previous === '{}') return ok({ operation: view(member.companyId, await reconcileArchive(member.companyId, active.plugin, op)) })
-      return ok({ operation: view(member.companyId, await reconcileUpdate(member.companyId, active.plugin, op)) })
+      const settled = kind === 'create' ? await reconcileCreate(member.companyId, active.plugin, op)
+        : kind === 'undo' && op.previous === '{}' ? await reconcileArchive(member.companyId, active.plugin, op)
+          : await reconcileUpdate(member.companyId, active.plugin, op)
+      // Answered after the outside system: the operation's record is read as it is now (the facts are kept either way);
+      // one on no record, by the same rule as before the awaits with the role now — its actor, or an owner / admin.
+      if (settled.recordId === null) {
+        const role = deps.roleOf(member.companyId, member.userId)
+        if (role === null || (op.actorId !== member.userId && !FULL_ACCESS_ROLES.has(role))) return opNotFound()
+      }
+      const answer = records.refusalNow(member, settled.recordId, ok({ operation: view(member.companyId, settled) }), true)
+      return answer.ok ? answer : opNotFound()
     },
 
     /**
@@ -291,7 +300,10 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       } else {
         result = await service.run(member, human, pluginId, op.recordId, op.operation, asked)
       }
-      if (result.ok && result.value.operation) companyData.forCompany(member.companyId).plugins.updateOperation(op.id, { replacedBy: result.value.operation.id }, clock.now())
+      // The replacement is recorded whenever one was sent — also when its answer is withheld from someone who lost the
+      // record meanwhile (`effect`): the original is then no longer recreatable, so it is never sent a third time.
+      const replacement = result.ok ? result.value.operation?.id ?? null : result.effect?.ref.kind === 'plugin-operation' ? result.effect.ref.id : null
+      if (replacement) companyData.forCompany(member.companyId).plugins.updateOperation(op.id, { replacedBy: replacement }, clock.now())
       return result
     },
 

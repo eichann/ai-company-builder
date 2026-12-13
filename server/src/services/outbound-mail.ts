@@ -1169,6 +1169,13 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const from = fromOf(member)
       if (!from) return notFound()
       const got = await collect(member, { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from })
+      // The outside sources were awaited: the context is read again for the member as they are now (second authorization
+      // review #3, Codex round 1); one they no longer read, or a member removed, gets the ordinary missing answer.
+      const role = deps.roleOf(member.companyId, member.userId)
+      if (role === null) return notFound()
+      const again = contextOf({ ...member, role }, isObj(rawBody) ? rawBody : {})
+      if ('ok' in again) return again
+      if (again.meetingId !== ctx.meetingId || again.bundleId !== ctx.bundleId || again.interactionId !== ctx.interactionId) return notFound()
       const sent = sentDomainsFor(member)
       const internal = internalDomains(member.companyId, from)
       return ok({

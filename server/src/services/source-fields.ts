@@ -1,0 +1,111 @@
+/**
+ * Values a record copied from somewhere else into its own fields (records.md "Values from a source", second
+ * authorization review #2): the minutes quote a task rests on (`basis`), the earlier candidate a task looks like
+ * (`similar_to`), a decision's identity in its meeting's slot (`source_key`). The record's readers are not always the
+ * source's — the source can be narrowed or taken away later, or a candidate is narrower than the task that points at it
+ * — so each such field is shown by the source's **current** read rule (`recordReader`, the one rule), never by the
+ * record's alone. One list, one decision: summaries, 経緯, a replayed version and query predicates all ask it.
+ * Dedup keys stay internal: `source_key` is never answered (the slot reads it from storage).
+ */
+import type { RecordLinkRow, RecordRepository } from '../ports/records'
+import { linkAllowed, type RecordReader } from './record-access'
+import { currentTypes } from './record-index'
+
+type SourceRule =
+  /** Shown while the record's origin link `link` points at a live record the reader reads (and may follow). */
+  | { from: 'link'; link: string }
+  /** The value is a record id: shown while the reader reads that record (and may follow it). */
+  | { from: 'record' }
+  /** Never answered: a key kept for the server's own look-ups. */
+  | { from: 'internal' }
+
+/**
+ * By field name. The server writes these values (a meeting's quote into `basis`, the earlier candidate into
+ * `similar_to`: record-engine/create.ts; a decision's key into `source_key`: decisions.ts) into **any** type that
+ * declares the field `source: server` — a company's or a plugin's type too (Codex round 1) — so the rule follows the
+ * field, not a type's name.
+ */
+export const SOURCE_RULES: Readonly<Record<string, SourceRule>> = {
+  basis: { from: 'link', link: 'meeting' },
+  similar_to: { from: 'record' },
+  source_key: { from: 'internal' },
+}
+
+/** The core types' source fields (always, whatever their stored definition says). */
+const CORE_SOURCE_FIELDS: Readonly<Record<string, readonly string[]>> = { task: ['basis', 'similar_to'], decision: ['source_key'] }
+
+/** Every field name that may hold a source's value (a query naming one on a type that has it is refused). */
+export const SOURCE_FIELD_NAMES: ReadonlySet<string> = new Set(Object.keys(SOURCE_RULES))
+
+/**
+ * The type's fields that hold a source's value: a core type's listed ones, and any field named in `SOURCE_RULES` the
+ * type's current definition fills on the server (`source: server`).
+ */
+export function sourceFieldsOf(records: RecordRepository, type: string): readonly string[] {
+  const def = currentTypes(records).get(type)?.definition
+  const declared = Object.keys(SOURCE_RULES).filter(name => def?.fields[name]?.source === 'server')
+  return [...new Set([...(CORE_SOURCE_FIELDS[type] ?? []), ...declared])]
+}
+
+type Row = { id: string; type: string; scopeId: string | null }
+
+export interface SourceFieldsView {
+  /** Whether `field` of `row`, holding `value`, may be shown to this reader now. A field that is no source's: true. */
+  shows(row: Row, field: string, value: unknown): boolean
+  /** `fields` without the source values this reader may not see now. */
+  project<T>(row: Row, fields: Record<string, T>): Record<string, T>
+  /** A ledger entry without the changes of a source field this reader may not see (both values shown, or the line out). */
+  entry<E extends { changes: Array<{ field: string; before: unknown; after: unknown }> }>(row: Row, entry: E): E
+}
+
+/**
+ * The view for one reader. Without a reader (a caller that has none at hand) every source value is left out:
+ * failing closed, never shown by default.
+ */
+export function sourceFieldsView(records: RecordRepository, reader: RecordReader | null): SourceFieldsView {
+  const linksOf = new Map<string, RecordLinkRow[]>()
+  const fieldsOfType = new Map<string, readonly string[]>()
+  const rulesOf = (type: string): readonly string[] => {
+    if (!fieldsOfType.has(type)) fieldsOfType.set(type, sourceFieldsOf(records, type))
+    return fieldsOfType.get(type)!
+  }
+  const readable = new Map<string, Row | null>()
+  const target = (id: string): Row | null => {
+    if (!readable.has(id)) {
+      const row = records.byIds([id]).find(r => r.removedAt === null && reader !== null && reader.record(r))
+      readable.set(id, row ?? null)
+    }
+    return readable.get(id) ?? null
+  }
+  const reaches = (row: Row, id: string): boolean => {
+    const t = target(id)
+    return t !== null && linkAllowed(row, t)
+  }
+  const shows = (row: Row, field: string, value: unknown): boolean => {
+    const rule = rulesOf(row.type).includes(field) ? SOURCE_RULES[field] : undefined
+    if (!rule) return true
+    if (value === null || value === undefined || value === '') return true
+    if (reader === null || rule.from === 'internal') return false
+    if (rule.from === 'record') return typeof value === 'string' && reaches(row, value)
+    if (!linksOf.has(row.id)) linksOf.set(row.id, records.linksFrom([row.id]))
+    return (linksOf.get(row.id) ?? []).some(l => l.name === rule.link && l.targetId !== null && reaches(row, l.targetId))
+  }
+  return {
+    shows,
+    entry(row, e) {
+      const changes = e.changes.filter(c => shows(row, c.field, c.before) && shows(row, c.field, c.after))
+      return changes.length === e.changes.length ? e : { ...e, changes }
+    },
+    project(row, fields) {
+      const names = rulesOf(row.type)
+      if (names.length === 0) return fields
+      let out: Record<string, (typeof fields)[string]> | null = null
+      for (const name of names) {
+        if (!(name in fields) || shows(row, name, fields[name])) continue
+        out ??= { ...fields }
+        delete out[name]
+      }
+      return out ?? fields
+    },
+  }
+}

@@ -71,6 +71,20 @@ describe('the connector', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('the caller\'s check is the last await before the send: access taken away while the key is read stops it (Codex round 1)', async () => {
+    const sent: UpstreamRequest[] = []
+    let allowed = true
+    const connector = createPluginConnector({
+      upstream: { async send(req) { sent.push(req); return { ok: false, reason: 'refused' } } },
+      reveal: async () => { await Promise.resolve(); allowed = false; return KEY },
+      credential: () => ({ header: 'authorization', value: k => `Bearer ${k}` }),
+      sleep: async () => {}, nowMs: () => 1,
+    })
+    const r = await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1000000001', query: {} }, async () => (allowed ? null : 'not-allowed'))
+    expect(r).toEqual({ ok: false, kind: 'not-sent', reason: 'not-allowed' })
+    expect(sent).toHaveLength(0)
+  })
+
   it('reads: a 429 waits (Retry-After, capped) and retries; 5xx retried; at most 3 retries', async () => {
     const { connector, sent, waits } = world([{ status: 429, headers: [['retry-after', '2']] }, { status: 503 }, { status: 200, body: '{"results":[]}' }])
     expect(await connector.call('co', plugin, { endpoint: 'search', object: 'deal', body: {} }, go)).toMatchObject({ ok: true })

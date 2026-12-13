@@ -221,6 +221,28 @@ export function recordReaders(
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)
 }
 
+/**
+ * Whether `member`, as their membership is **now**, reads record `recordId` now — for a service that awaited something
+ * outside after its first check (second authorization review #3): the role is read again (`roleOf`; none = no longer a
+ * member) and the record, its place and its list are read again; `recordReader` decides, as everywhere. A record
+ * removed meanwhile is not read.
+ */
+export function readsRecordNow(
+  handle: {
+    records: { byIds(ids: string[]): Array<RecordAccessRow & { removedAt: string | null }>; settings(): { enabled: boolean } }
+    scopes: { listWithRules(): ScopeWithRules[] }
+  },
+  member: Member, recordId: string, roleOf: (companyId: string, userId: string) => string | null,
+  concerned?: ConcernedReading,
+): boolean {
+  // The company's records switched off: nothing of a record is answered, as the record routes refuse (Codex round 2).
+  if (!handle.records.settings().enabled) return false
+  const role = roleOf(member.companyId, member.userId)
+  if (role === null) return false
+  const row = handle.records.byIds([recordId])[0]
+  return !!row && row.removedAt === null && recordReader({ ...member, role }, handle.scopes.listWithRules(), concerned).record(row)
+}
+
 /** May a link from `source` to `target` be shown or followed at all (for anyone)? */
 export function linkAllowed(source: { scopeId: string | null }, target: { scopeId: string | null }): boolean {
   return target.scopeId === null || target.scopeId === source.scopeId

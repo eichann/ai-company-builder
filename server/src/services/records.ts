@@ -32,6 +32,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS, MAIL_STUB_NOTICE, mailStubFields, mailStubTitle } from '../../shared/core/mail-visibility'
 import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
+import { SOURCE_FIELD_NAMES, sourceFieldsView } from './source-fields'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
 export const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }
@@ -83,6 +84,11 @@ export interface RecordServiceDeps {
    * action can be taken on them). Absent → every feature on.
    */
   features?: (companyId: string) => CompanyFeatures
+  /**
+   * The member's role now (null = no longer a member): read again after an await before answering
+   * (second authorization review #3). Without it the role the request started with stands.
+   */
+  roleOf?: (companyId: string, userId: string) => string | null
 }
 
 /**
@@ -259,8 +265,11 @@ function parseQuery(body: unknown): ParsedQuery | string {
  * (`oldConnectionIds`), marked so that people and the AI can tell them from
  * the ones in use.
  */
-export function recordSummaries(records: RecordRepository, rows: RecordRow[], old?: ReadonlySet<string>, reduced?: (r: RecordRow) => boolean): Map<string, RecordSummary> {
+export function recordSummaries(records: RecordRepository, rows: RecordRow[], old?: ReadonlySet<string>, reduced?: (r: RecordRow) => boolean, reader: RecordReader | null = null): Map<string, RecordSummary> {
   const states = new Map(records.states(rows.map(r => r.id)).map(s => [s.recordId, s]))
+  // A source's values (the minutes quote, a similar candidate, a slot key) by the source's read rule now; without a
+  // reader, none of them (source-fields.ts, records.md "Values from a source").
+  const sources = sourceFieldsView(records, reader)
   return new Map(rows.map((r): [string, RecordSummary] => {
     const s = states.get(r.id)
     let fields: Record<string, Scalar> = {}
@@ -275,6 +284,7 @@ export function recordSummaries(records: RecordRepository, rows: RecordRow[], ol
         ...(r.members !== null ? { membersOnly: true as const } : {}),
       } satisfies RecordSummary]
     }
+    fields = sources.project(r, fields)
     return [r.id, {
       id: r.id, type: r.type, typeVersion: r.typeVersion, title: r.title, summary: r.summary, path: r.path,
       state: s?.state ?? null, fields, version: s?.version ?? 0, updatedAt: s && s.updatedAt > r.updatedAt ? s.updatedAt : r.updatedAt,
@@ -458,7 +468,7 @@ export function createRecordService(deps: RecordServiceDeps) {
   /** A turn list's answer: the first 200, those of an absentee marked `actingFor`. */
   function turnAnswer(records: RecordRepository, member: Member, waiting: Array<{ row: RecordAccessRow; userId: string }>, capped = false): RecordQueryResult {
     const page = waiting.slice(0, 200)
-    const byId = recordSummaries(records, records.byIds(page.map(w => w.row.id)))
+    const byId = recordSummaries(records, records.byIds(page.map(w => w.row.id)), undefined, undefined, recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned))
     const out: RecordSummary[] = []
     for (const w of page) {
       const sum = byId.get(w.row.id)
@@ -488,7 +498,33 @@ export function createRecordService(deps: RecordServiceDeps) {
    * deleted and missing ids are one answer: null. `extras: false` leaves out what only the card shows
    * (whether linked files still exist, who may confirm a decision); the record and its links are the same.
    */
-  async function readDetail(member: Member, view: ReadView, recordId: string, extras: boolean): Promise<RecordDetail | null> {
+  async function readDetail(
+    member: Member, view: ReadView, recordId: string, extras: boolean, current?: () => Member | null | Promise<Member | null>,
+  ): Promise<RecordDetail | null> {
+    const first = detailOf(member, view, recordId, extras, null)
+    if (!first || !extras || !deps.recordFiles || first.filePaths.length === 0) return first?.detail ?? null
+    const files = await missingPaths(deps.recordFiles, member.companyId, first.filePaths, view.scopes)
+    // Access may be taken away while git answers (second authorization review #3): the caller's credential (`current`:
+    // the session or the AI's token, read again by the route; its last await comes first), the member, the records
+    // switch, the record and its links are read again after the await, and only what they read now is answered (the
+    // file facts kept for the paths still shown). Any of them gone → the same answer as a missing record.
+    if (current) {
+      const holder = await current()
+      if (!holder || holder.companyId !== member.companyId || holder.userId !== member.userId) return null
+    }
+    if (!enabled(member)) return null
+    const now = deps.roleOf ? deps.roleOf(member.companyId, member.userId) : member.role
+    if (now === null) return null
+    const fresh = { ...member, role: now }
+    return detailOf(fresh, readView(fresh), recordId, extras, files)?.detail ?? null
+  }
+
+  /**
+   * The detail from one synchronous read (`readDetail`'s two halves; `detailNow` for a record-only projection):
+   * `files` are the linked paths' facts looked up meanwhile (null = not looked up), `filePaths` the company paths
+   * shown to this reader, which `readDetail` looks up.
+   */
+  function detailOf(member: Member, view: ReadView, recordId: string, extras: boolean, files: Awaited<ReturnType<typeof missingPaths>> | null): { detail: RecordDetail; filePaths: string[] } | null {
     const { records, scopes, reader, types } = view
     const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r) || reader.stub(r)) : undefined
     if (!row) return null
@@ -525,12 +561,9 @@ export function createRecordService(deps: RecordServiceDeps) {
       const s = others.get(l.sourceId)
       if (s && linkAllowed(s, row) && shows(s)) { shown.set(s.id, s); links.push({ name: l.name, direction: 'in', id: s.id, fixed: fixed(s, l.name), origin: isOrigin(s, l.name) }) }
     }
-    const sums = recordSummaries(records, [row, ...shown.values()], view.oldConnection, r => !reader.record(r) && reader.stub(r))
+    const sums = recordSummaries(records, [row, ...shown.values()], view.oldConnection, r => !reader.record(r) && reader.stub(r), reader)
     // Only paths already shown to this reader are looked up.
     const filePaths = links.flatMap(l => (l.path !== undefined ? [l.path] : []))
-    const files = extras && deps.recordFiles && filePaths.length > 0
-      ? await missingPaths(deps.recordFiles, member.companyId, filePaths, scopes)
-      : null
     // A 非公開 案件・プロジェクト (records.md "Private 案件・プロジェクト"): the private folder that is its
     // 見える範囲, for its participants' card. The caller reads the record, so they read that folder.
     const own = row.path === null && row.folder !== null && implementsInterface(types.get(row.type)?.definition, 'bundle')
@@ -549,7 +582,7 @@ export function createRecordService(deps: RecordServiceDeps) {
         cannotRead: readsBundle ? answer.cannotRead : [],
       }
     }
-    return {
+    const detail: RecordDetail = {
       record: sums.get(row.id)!,
       ...(own ? { privateFolder: { scopeId: own.id, path: own.path } } : {}),
       ...(Object.keys(decisionChecks).length > 0 ? { decisionChecks } : {}),
@@ -565,6 +598,7 @@ export function createRecordService(deps: RecordServiceDeps) {
         ...(l.origin ? { origin: true as const } : {}),
       })),
     }
+    return { detail, filePaths }
   }
 
   /** What `member` may read now (read once per answer). */
@@ -649,6 +683,9 @@ export function createRecordService(deps: RecordServiceDeps) {
         const implementing = [...types].filter(([, t]) => implementsInterface(t.definition, q.implements!)).map(([n]) => n)
         filter.types = filter.types ? filter.types.filter(t => implementing.includes(t)) : implementing
       }
+      // A source's value is shown only to the source's readers: never a predicate (records.md "Values from a source").
+      const sourceField = q.fields.find(f => SOURCE_FIELD_NAMES.has(f.name))
+      if (sourceField) return refuse('bad-request', `Field ${sourceField.name} cannot be searched`)
       if (q.type && types.has(q.type)) {
         const def = types.get(q.type)!.definition
         for (const f of q.fields) {
@@ -744,7 +781,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       const more = capped || linksCut ? { more: true as const } : {}
       if (q.countOnly) return ok({ total: visible.length, records: [], ...more })
       const page = visible.slice(q.offset, q.offset + q.limit)
-      const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r))
+      const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r), reader)
       return ok({ total: visible.length, records: page.map(r => byId.get(r.id)).filter((s): s is RecordSummary => !!s), ...more })
     },
 
@@ -867,9 +904,22 @@ export function createRecordService(deps: RecordServiceDeps) {
       return ok({})
     },
 
-    async get(member: Member, recordId: string): Promise<Outcome<RecordDetail>> {
+    /**
+     * One record and its record links, read in one synchronous stretch: no file facts, no decision checks
+     * (`extras: false`). For a caller that hands the answer on at once and must not await between the read
+     * check and the answer — a plugin screen's bridge (second authorization review #3).
+     */
+    detailNow(member: Member, recordId: string): Outcome<RecordDetail> {
       if (!enabled(member)) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const detail = await readDetail(member, readView(member), recordId, true)
+      const read = detailOf(member, readView(member), recordId, false, null)
+      if (!read) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      return ok(read.detail)
+    },
+
+    /** `current`: the caller's credential read again after git answered (routes: the session, the AI's token). */
+    async get(member: Member, recordId: string, current?: () => Member | null | Promise<Member | null>): Promise<Outcome<RecordDetail>> {
+      if (!enabled(member)) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+      const detail = await readDetail(member, readView(member), recordId, true, current)
       if (!detail) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       return ok(detail)
     },
@@ -896,6 +946,18 @@ export function createRecordService(deps: RecordServiceDeps) {
         read++
         const detail = await readDetail(member, view, id, false)
         topics[id] = detail ? recordTopicOf(detail) : null
+      }
+      // Answered after the yields: every topic found is built again, in one synchronous stretch, by the member and
+      // what they read now (Codex rounds 1–2, second authorization review) — not only whether it is still shown: a
+      // source value or a full summary narrowed to a stub meanwhile is answered as it reads now.
+      const role = deps.roleOf ? deps.roleOf(member.companyId, member.userId) : member.role
+      if (role === null || !enabled(member)) return ok({ topics: Object.fromEntries(Object.keys(topics).map(id => [id, null])) })
+      const fresh = { ...member, role }
+      const now = readView(fresh)
+      for (const [id, t] of Object.entries(topics)) {
+        if (!t) continue
+        const again = detailOf(fresh, now, id, false, null)?.detail
+        topics[id] = again ? recordTopicOf(again) : null
       }
       return ok({ topics })
     },

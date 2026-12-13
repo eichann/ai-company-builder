@@ -57,7 +57,7 @@ import { services } from '../composition'
 import type { Outcome } from '../services/outcome'
 import { selfReportedProvenance } from '../services/record-engine'
 import { refusal } from './respond'
-import { companyMember, serviceBody } from './guards'
+import { companyMember, serviceBody, sessionMemberNow } from './guards'
 
 export const recordsRoute = new Hono()
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
@@ -116,7 +116,8 @@ recordsRoute.post('/records/find-home', companyMember, serviceBody, async (c) =>
 
 recordsRoute.get('/records/item/:recordId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await records.get(member, c.req.param('recordId')))
+  // The session read again after git answered (signed out meanwhile → the missing-record answer).
+  return answer(c, await records.get(member, c.req.param('recordId'), () => sessionMemberNow(c, member)))
 })
 
 recordsRoute.post('/records/topics', companyMember, serviceBody, async (c) => {

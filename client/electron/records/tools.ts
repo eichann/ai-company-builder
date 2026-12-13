@@ -324,6 +324,12 @@ export function minutesReadText(answer: MinutesText, part = 1, chars: number = M
   return `${lead}${part === 1 ? cut : ''}${wrapOutsideText(piece, { header, footer })}\n\n${flags}${!more && part > 1 ? cut : ''}${outsideBracketsNote(piece)}${JSON.stringify(tail)}`
 }
 
+/** A later part whose minutes changed since the earlier parts were read (second authorization review, Codex). */
+export const MINUTES_CHANGED_BETWEEN_PARTS = {
+  code: 'MINUTES_CHANGED',
+  error: '読んでいるあいだに議事録が変わりました。part: 1 から読み直してください。 / The minutes changed while being read: read again from part 1.',
+}
+
 /** The answers a turn keeps to hand on the later parts of the same reading (a few meetings at most). */
 const MINUTES_KEPT = 4
 
@@ -1205,6 +1211,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // minutes_read's answers of this turn: a later part comes from the text the first part was cut from
   // (the same parts, no second read from Google). Gone with the turn's tools.
   const minutesKept = new Map<string, unknown>()
+  // Minutes that changed between parts: their later parts wait until part 1 is read again (not forgotten after one refusal).
+  const minutesRestart = new Set<string>()
   const fieldKindOf = (type: string, field: string) => types.find(t => t.name === type)?.fields[field]?.kind
   // A provider's tool never replaces a record tool or an earlier provider's (first one wins).
   const provided = await Promise.all((options.toolProviders ?? []).map(p => p(access, signal, { features }).catch(() => null)))
@@ -1283,10 +1291,22 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       try {
         const minutesId = spec.name === MINUTES_READ_NAME ? String(parsed.data.id) : null
         const laterPart = minutesId !== null && typeof parsed.data.part === 'number' && parsed.data.part > 1
-        const kept = laterPart ? minutesKept.get(minutesId) : undefined
-        const answer = kept ?? await access.call(req.method, req.path, req.body, signal)
-        if (minutesId !== null && kept === undefined) {
-          minutesKept.delete(minutesId)
+        // Every part asks the server (second authorization review #1): access taken away between parts — the meeting's
+        // list, the token, the run — is refused there, never answered from what an earlier part read.
+        if (minutesId !== null && laterPart && minutesRestart.has(minutesId)) return JSON.stringify(MINUTES_CHANGED_BETWEEN_PARTS)
+        if (minutesId !== null && !laterPart) minutesRestart.delete(minutesId)
+        // Asked again: until the server answers, nothing read before stands for these minutes (the quote check included).
+        const before = minutesId !== null ? minutesKept.get(minutesId) as { docVersion?: unknown } | undefined : undefined
+        if (minutesId !== null) minutesKept.delete(minutesId)
+        const keptVersion = laterPart && typeof before?.docVersion === 'string' ? before.docVersion : null
+        const answer = await access.call(req.method, req.path, req.body, signal)
+        if (minutesId !== null) {
+          // A later part cut from minutes that changed since part 1 would not join the earlier parts: read again from part 1.
+          const nowVersion = (answer as { docVersion?: unknown } | undefined)?.docVersion
+          if (keptVersion !== null && typeof nowVersion === 'string' && nowVersion !== keptVersion) {
+            minutesRestart.add(minutesId)
+            return JSON.stringify(MINUTES_CHANGED_BETWEEN_PARTS)
+          }
           minutesKept.set(minutesId, answer)
           const text = (answer as { text?: unknown } | undefined)?.text
           const docVersion = (answer as { docVersion?: unknown } | undefined)?.docVersion

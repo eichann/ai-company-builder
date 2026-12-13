@@ -112,7 +112,7 @@ export function createMeetingOutputService(deps: MeetingOutputServiceDeps) {
       const live = g.rows.filter(r => !GONE_STATES.has(states.get(r.id) ?? ''))
         .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
       if (live.length < 2) continue
-      const summaries = recordSummaries(records, live)
+      const summaries = recordSummaries(records, live, undefined, undefined, reader)
       const [keep, ...dups] = live.map(r => summaries.get(r.id) as RecordSummary)
       out.push({ meetingId: g.meetingId, meetingTitle: meetingTitle.get(g.meetingId) ?? '', type: keep.type, keep, duplicates: dups, mergeable: keep.type in MERGE_ACTION })
       if (out.length >= MAX_GROUPS) break

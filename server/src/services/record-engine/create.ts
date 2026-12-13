@@ -506,7 +506,7 @@ export function creating(ctx: EngineContext) {
         const slot = decideSlot(records, r => reader.record(r), deps.tokenDigest, {
           slot: { sourceId: meetingId, linkName: 'meeting', kind: def.name }, title: b.title as string, quote, serialKey: itemKey, scope: slotScope(actor),
         })
-        if (slot.kind === 'existing') return ok({ record: summaryOf(records, slot.row.id), entry: null, reused: true as const, note: slot.note })
+        if (slot.kind === 'existing') return ok({ record: summaryOf(records, slot.row.id, reader), entry: null, reused: true as const, note: slot.note })
         if (slot.id !== null) {
           id = slot.id
           for (const l of links) l.sourceId = slot.id
@@ -564,7 +564,7 @@ export function creating(ctx: EngineContext) {
       if (initial === null || !noTurnStates(def).has(initial)) tell(member, [fields.next_actor, fields.assignee], { type: def.name, entry, fields })
       else changed(member.companyId, id)
       return ok({
-        record: summaryOf(records, id), entry, placed: { personal: personalOwner !== null, folder, ...(members !== null ? { membersOnly: true as const } : {}) },
+        record: summaryOf(records, id, reader), entry, placed: { personal: personalOwner !== null, folder, ...(members !== null ? { membersOnly: true as const } : {}) },
         ...(similar ? { similar, ...(slotNote ? { note: slotNote } : {}) } : {}),
       })
     },

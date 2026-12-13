@@ -37,11 +37,19 @@ const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'
 export interface PluginBridgeDeps {
   /** What the company's apps may keep now (services/plugin-distribution.ts `pluginsFor`). */
   listed: (companyId: string) => Promise<DistributedPlugin[]>
+  /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
+  listedNow: (companyId: string, pluginId: string, version: string, fingerprint: string) => boolean
   shelf: Pick<PluginShelf, 'find'>
   records: {
     query(member: Member, body: unknown): Outcome<RecordQueryResult>
-    get(member: Member, recordId: string): Promise<Outcome<RecordDetail>>
+    /**
+     * The record and its record links, read with no await between the read check and the answer (records.ts
+     * `detailNow`, second authorization review #3): a frame never gets what was read before a revocation.
+     */
+    get(member: Member, recordId: string): Outcome<RecordDetail>
   }
+  /** The membership now (null = no longer a member): read again after the grant's await (second authorization review #3). */
+  memberNow: (companyId: string, userId: string) => Member | null
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>>
@@ -55,7 +63,8 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
   /** The package the frame runs, when the company grants it a bridge now; else null. */
   async function granted(member: Member, pluginId: string, version: string) {
     const listed = (await deps.listed(member.companyId)).find(p => p.id === pluginId && p.version === version)
-    if (!listed) return null
+    // The list was awaited: turned off, moved on or unpinned meanwhile → not granted.
+    if (!listed || !deps.listedNow(member.companyId, pluginId, version, listed.fingerprint)) return null
     const found = deps.shelf.find(member.companyId, pluginId, version)
     if (!found) return null
     const m = found.pkg.manifest
@@ -65,15 +74,18 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
 
   return {
     /** One bridge call (POST /plugin-bridge). The route has parsed the shape; everything else is checked here. */
-    async call(member: Member, req: { pluginId: string; version: string; op: PluginBridgeOp; args: Record<string, unknown> }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
-      const plugin = await granted(member, req.pluginId, req.version)
+    async call(asked: Member, req: { pluginId: string; version: string; op: PluginBridgeOp; args: Record<string, unknown> }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+      const plugin = await granted(asked, req.pluginId, req.version)
       if (!plugin) return refused()
+      // The membership as it is after that await: a member removed or demoted meanwhile reads with what they have now.
+      const member = deps.memberNow(asked.companyId, asked.userId)
+      if (!member) return refused()
       const actor: ActorInput = { kind: 'human', via: { plugin: req.pluginId, version: req.version } }
       const a = req.args
       /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
-      const recordOf = async (recordId: unknown) => {
+      const recordOf = (recordId: unknown) => {
         if (typeof recordId !== 'string') return null
-        const got = await deps.records.get(member, recordId)
+        const got = deps.records.get(member, recordId)
         return got.ok && plugin.types.has(got.value.record.type) ? got.value : null
       }
 
@@ -85,7 +97,7 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
         }
         case 'records.get': {
           if (Object.keys(a).some(k => k !== 'recordId')) return refused()
-          const detail = await recordOf(a.recordId)
+          const detail = recordOf(a.recordId)
           if (!detail) return refused()
           // Only what the screen's scope covers: links to records of the plugin's types (no files).
           const links = detail.links.filter(l => 'record' in l && l.record !== undefined && plugin.types.has(l.record.type))
@@ -94,7 +106,7 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
         case 'records.act': {
           const { recordId, action, ...body } = a
           if (typeof action !== 'string' || Object.keys(body).some(k => !ACT_KEYS.has(k))) return refused()
-          const detail = await recordOf(recordId)
+          const detail = recordOf(recordId)
           if (!detail) return refused()
           // The action's `via` is the engine's to check (one rule for every caller); its refusal is the bridge's one answer here.
           const r = await deps.act(member, actor, detail.record.id, action, body)
@@ -110,7 +122,7 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
           if (!use || !viaOf(use).includes('plugin')) return refused()
           let target: string | null = null
           if (recordId !== null && recordId !== undefined) {
-            const detail = await recordOf(recordId)
+            const detail = recordOf(recordId)
             if (!detail) return refused()
             target = detail.record.id
           }

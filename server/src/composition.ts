@@ -801,6 +801,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const records = createRecordService({
     ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
+    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     onlyWhenAsked: member => AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)),
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
@@ -820,7 +821,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
   const jobRuns = createJobRuns({
-    ...shared, jobs, writer: serviceRecords,
+    ...shared, concerned, jobs, writer: serviceRecords,
     // A `new_meetings` check (B PR 5a-2): the meetings the responsible person attended, as minutes knows them.
     meetings: (member, since, until, limit) => minutes.attendedSince(member, since, until, limit),
     // A deliverable place outside: usable at the claim; what the run put there linked to its やること after a done finish.
@@ -917,8 +918,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     bridge: {
       // Lane C's list (built below; called only after construction): what the company's apps may keep now.
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
+      listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
       shelf: pluginShelf,
-      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.get(m, id) },
+      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id) },
+      memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
     },

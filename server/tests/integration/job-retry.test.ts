@@ -449,25 +449,40 @@ describe('the press', () => {
   })
 })
 
+/** A record of the company only `owner` reads (what an earlier run made, standing in for its draft). */
+function madeRecord(id: string, owner = 'jy-alice'): void {
+  const at = new Date().toISOString()
+  db.prepare('INSERT OR IGNORE INTO records (company_id, id, type, scope_id, path, folder, personal_owner, title, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)')
+    .run(CO, id, 'task', owner, 'made', at, at)
+}
+
 describe('what an earlier run already made', () => {
   it('a draft made before the run failed: the owner / admin is told before pressing, and the next run’s turn names it', async () => {
+    madeRecord('outbound_message-0000000000000001')
+    // Second authorization review #4: what she cannot read now is told by kind, never by id.
+    madeRecord('outbound_message-0000000000000003', 'jy-owner')
     const job = await approvedJob()
     const occ = occurrence(job, 'due')
     const run = (await claim(occ)).body.data.run
     const at = new Date().toISOString()
     // Two versions of one draft (done), and a second draft a person said was not made (not_done): one thing made.
-    for (const [key, kind, ref, state] of [['d1', 'mail-draft', 'outbound_message-0000000000000001', 'done'], ['d1v2', 'mail-draft-version', 'outbound_message-0000000000000001', 'done'], ['d2', 'mail-draft', 'outbound_message-0000000000000002', 'not_done']]) {
+    for (const [key, kind, ref, state] of [['d1', 'mail-draft', 'outbound_message-0000000000000001', 'done'], ['d1v2', 'mail-draft-version', 'outbound_message-0000000000000001', 'done'], ['d2', 'mail-draft', 'outbound_message-0000000000000002', 'not_done'], ['d3', 'mail-draft', 'outbound_message-0000000000000003', 'done']]) {
       db.prepare(`INSERT INTO ai_run_operations (company_id, run_id, key, fingerprint, kind, state, generation, ref_kind, ref_id, created_at, updated_at)
         VALUES (?, ?, ?, 'f', ?, ?, 1, 'outbound', ?, ?, ?)`).run(CO, run.id, key, kind, state, ref, at, at)
     }
     expect((await finish(run, { outcome: 'failed', failure: { class: 'bad-input' } })).status).toBe(200)
     // One draft (its second version is the same draft), by kind and count only — no id to the owner / admin.
     const view = await occurrenceView('jy-owner', job, occ)
-    expect(view.madeBefore).toEqual([{ kind: 'mail-draft', count: 1 }])
+    expect(view.madeBefore).toEqual([{ kind: 'mail-draft', count: 2 }])
     expect(JSON.stringify(view)).not.toContain('outbound_message-')
     expect((await retry('jy-owner', job, occ)).status).toBe(200)
-    expect((await as('jy-alice', 'GET', '/me/job-turns')).body.data.turns[0].madeBefore).toEqual([{ kind: 'mail-draft', ref: { kind: 'outbound', id: 'outbound_message-0000000000000001' } }])
-    expect((await claim(occ, 'device-alice-2')).body.data.turn.madeBefore).toHaveLength(1)
+    expect((await as('jy-alice', 'GET', '/me/job-turns')).body.data.turns[0].madeBefore).toEqual([
+      { kind: 'mail-draft', ref: { kind: 'outbound', id: 'outbound_message-0000000000000001' } },
+      { kind: 'mail-draft', ref: null },
+    ])
+    const turn = (await claim(occ, 'device-alice-2')).body.data.turn
+    expect(turn.madeBefore).toHaveLength(2)
+    expect(JSON.stringify(turn)).not.toContain('outbound_message-0000000000000003')
   })
 })
 
@@ -478,6 +493,7 @@ describe('what an earlier run already made, many things', () => {
     const run = (await claim(occ)).body.data.run
     const at = new Date().toISOString()
     for (let i = 0; i < 25; i++) {
+      madeRecord(`outbound_message-${String(i).padStart(16, '0')}`)
       db.prepare(`INSERT INTO ai_run_operations (company_id, run_id, key, fingerprint, kind, state, generation, ref_kind, ref_id, created_at, updated_at)
         VALUES (?, ?, ?, 'f', 'mail-draft', 'done', 1, 'outbound', ?, ?, ?)`).run(CO, run.id, `d${i}`, `outbound_message-${String(i).padStart(16, '0')}`, at, at)
     }

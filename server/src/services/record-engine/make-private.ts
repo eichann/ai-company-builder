@@ -313,7 +313,7 @@ export function makingPrivate(ctx: EngineContext) {
       }
       changed(member.companyId, row.id)
       for (const t of wider) changed(member.companyId, t.id)
-      return ok({ record: summaryOf(records, row.id), entry, narrowed: wider.length })
+      return ok({ record: summaryOf(records, row.id, reader), entry, narrowed: wider.length })
     },
   }
 }

@@ -111,7 +111,8 @@ export function engineContext(deps: RecordEngineDeps) {
     }
   }
 
-  const summaryOf = (records: RecordRepository, id: string) => recordSummaries(records, records.byIds([id])).get(id) as RecordSummary
+  /** The record as answered to the one acting: their reader decides what of a source they see (source-fields.ts); none = none of it. */
+  const summaryOf = (records: RecordRepository, id: string, reader: RecordReader | null = null) => recordSummaries(records, records.byIds([id]), undefined, undefined, reader).get(id) as RecordSummary
 
   return { deps, companyData, transactions, clock, open, fileOf, canRead, placeFolder, stateOf, historyLine, changed, tell, summaryOf, roles, useRoles, afterAction, useAfterAction }
 }

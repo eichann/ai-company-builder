@@ -191,6 +191,60 @@ describe("the operation's scope", () => {
   })
 })
 
+describe('a frame read after the grant is awaited (second authorization review #3)', () => {
+  it('a member removed while the grant is read gets the one answer, nothing of the record', async () => {
+    const real = services.pluginDistribution.pluginsFor.bind(services.pluginDistribution)
+    let open!: () => void
+    const gate = new Promise<void>(resolve => { open = resolve })
+    let arrived!: () => void
+    const reached = new Promise<void>(resolve => { arrived = resolve })
+    const spy = vi.spyOn(services.pluginDistribution, 'pluginsFor').mockImplementationOnce(async (companyId: string) => {
+      const listed = await real(companyId)
+      arrived()
+      await gate
+      return listed
+    })
+    try {
+      const pending = bridge(member, 'records.get', { recordId: deal })
+      await reached
+      db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, member.userId)
+      open()
+      const got = await pending
+      expect(got).toEqual(REFUSED)
+      expect(JSON.stringify(got)).not.toContain('見本の案件')
+    } finally {
+      spy.mockRestore()
+      db.prepare('INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${member.userId}`, member.userId, CO, member.role, ts(), ts())
+    }
+    // Back in the company, the same read works again.
+    expect((await bridge(member, 'records.get', { recordId: deal })).ok).toBe(true)
+  })
+  it('the plugin turned off while the grant is read: the one answer (Codex round 1)', async () => {
+    const real = services.pluginDistribution.pluginsFor.bind(services.pluginDistribution)
+    let open!: () => void
+    const gate = new Promise<void>(resolve => { open = resolve })
+    let arrived!: () => void
+    const reached = new Promise<void>(resolve => { arrived = resolve })
+    const spy = vi.spyOn(services.pluginDistribution, 'pluginsFor').mockImplementationOnce(async (companyId: string) => {
+      const listed = await real(companyId)
+      arrived()
+      await gate
+      return listed
+    })
+    try {
+      const pending = bridge(member, 'records.get', { recordId: deal })
+      await reached
+      db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-flow'").run(CO)
+      open()
+      expect(await pending).toEqual(REFUSED)
+    } finally {
+      spy.mockRestore()
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-flow'").run(CO)
+    }
+    expect((await bridge(member, 'records.get', { recordId: deal })).ok).toBe(true)
+  })
+})
+
 describe("the person's own rights", () => {
   it('who still decides: a colleague who is not the assignee cannot do it through the screen', async () => {
     const v = versionOf(deal)

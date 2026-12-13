@@ -1644,7 +1644,28 @@ that can provide contacts"); a member reads the service's **display name**.
 - `refreshRecord(member, pluginId, recordId)` (for P6's reads and writes): only a record the
   member may read (else the same 404 as a missing one, and **nothing is asked outside**; review
   §5.1 — there is no read by outside id); only one imported through the current connection and
-  account.
+  account. **Read again around every await** (second authorization review #3, 2026-12-13): before each request
+  leaves (its precheck, also before a retry) and after each answer, the member's role and the record are read again
+  (`readsRecordNow`, `services/record-access.ts`: `recordReader` decides); taken away → nothing more is asked and the
+  answer is the ordinary 404 `RECORD_NOT_FOUND`. Every typed operation's answer is built the same way
+  (`plugin-operation-records.ts` `answerFor`): a write already sent stays recorded, but someone who lost the record
+  meanwhile gets the missing-record answer, not the operation (the write stays known to a run's key and the
+  approval through `Refusal.effect`, never in the body; `records.md` "Execution runs"). A refusal built from the outside
+  system after its awaits (a conflict naming the outside values, an account change) goes through `refusalNow` the same
+  way — direct runs, undo, an approval request's payload — and so does reconcile's answer. Similar records
+  (`plugin-operation-similar.ts`) and a deal's contacts (`recordContacts`) are read again before they are answered.
+  The connector reads the key **before** the caller's precheck, so nothing outside is awaited between the last
+  check and the send (`plugin-connector.ts`). Approving is answered to the approver, who saw the request: a create
+  sent on approval is not checked against the requester (`sendNewRecord`), so the approval always learns what was sent.
+  `readsRecordNow` also answers no while the company's records are off. A contacts read asks the connector's read
+  scope as well as the record before each request and before answering. An update that changes nothing outside is
+  answered by the same rule; reconciling a create on no record asks the actor-or-owner/admin rule again with the role
+  now; 「もう一度作る」 records its replacement also when the answer was withheld (`effect`), so the original is never
+  recreated twice; the AI route of an operation reads its token again before answering. Not yet: the HTTPS adapter's
+  DNS lookup after the precheck is guarded only for declared calls (`beforeRequest`), not the typed `call`.
+  Tests: `tests/integration/plugin-operations.test.ts` 「access taken away while the outside system answers…」, 「…never a
+  third create」, 「reconciling a create on no record…」,
+  `tests/unit/plugin-connector.test.ts` 「the caller's check is the last await…」 (mutation-checked).
 
 ## Who sees its records (「見られる人」, owner decision 2026-12-11; `services/plugin-audience.ts`)
 

@@ -55,12 +55,13 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
+import type { Outcome, Refusal } from '../services/outcome'
+import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
-import { aiActor, keyedWrite } from './record-ai-auth'
+import { aiActor, keyedWrite, noteEffect } from './record-ai-auth'
 import { refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
-import { aiActs, aiReads, serviceBody } from './guards'
+import { aiActs, aiReads, recordTokenNow, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const recordsAiRoute = new Hono()
@@ -105,7 +106,11 @@ recordsAiRoute.get('/minutes/:recordId/text', aiReads, async (c) => {
   const h = c.var.holder
   c.header('Cache-Control', 'no-store')
   // `paged=1`: an app that reads the minutes in parts (minutes.md "Long minutes"); an older app asks without it.
-  return answer(c, await minutes.text(h.member, c.req.param('recordId'), { paged: c.req.query('paged') === '1' }))
+  return answer(c, await minutes.text(h.member, c.req.param('recordId'), {
+    paged: c.req.query('paged') === '1',
+    // The token read again after Google answered: revoked, fenced, stopped or out of its run's grant → nothing leaves.
+    current: () => { const now = recordTokenNow(c, 'read'); return now instanceof Response || now.tokenId !== h.tokenId ? null : now.member },
+  }))
 })
 
 recordsAiRoute.post('/minutes/:recordId/bundle', aiActs, serviceBody, async (c) => {
@@ -121,7 +126,11 @@ recordsAiRoute.post('/query', aiReads, serviceBody, async (c) => {
 
 recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {
   const h = c.var.holder
-  return named(c, h.member, await records.get(h.member, c.req.param('recordId')))
+  // The token read again after git answered: revoked, fenced or stopped meanwhile → the missing-record answer.
+  return named(c, h.member, await records.get(h.member, c.req.param('recordId'), () => {
+    const now = recordTokenNow(c, 'read')
+    return now instanceof Response || now.tokenId !== h.tokenId ? null : now.member
+  }))
 })
 
 recordsAiRoute.get('/item/:recordId/history', aiReads, (c) => {
@@ -168,6 +177,19 @@ recordsAiRoute.get('/plugins', aiReads, async (c) => {
   return answer(c, await services.plugins.aiTools(h.member, h.scope, h.run?.id ?? null, h.conversationId))
 })
 
+/** A plugin operation's answer withheld from a token gone meanwhile: the missing-record answer, its effect kept apart. */
+function withheld(r: Outcome<unknown>): Refusal {
+  const missing: Refusal = { ok: false, kind: 'not-found', body: { error: RECORD_NOT_FOUND.error, code: RECORD_NOT_FOUND.code } }
+  if (!r.ok) return r.effect ? { ...missing, effect: r.effect } : missing
+  const v = (typeof r.value === 'object' && r.value !== null ? r.value : {}) as { operation?: { id?: unknown; state?: unknown }; approval?: { id?: unknown } }
+  if (v.operation && typeof v.operation.id === 'string' && v.operation.state !== 'failed') {
+    const unknown = v.operation.state === 'sent-unknown' || v.operation.state === 'pending'
+    return { ...missing, effect: { state: unknown ? 'unknown' : 'done', ref: { kind: 'plugin-operation', id: v.operation.id } } }
+  }
+  if (v.approval && typeof v.approval.id === 'string') return { ...missing, effect: { state: 'done', ref: { kind: 'approval', id: v.approval.id } } }
+  return missing
+}
+
 // A plugin's typed operation: a read token may only run operations that read (refresh).
 recordsAiRoute.post('/plugins/:pluginId/records/:recordId/operations/:operation', aiReads, serviceBody, async (c) => {
   const h = c.var.holder
@@ -178,8 +200,13 @@ recordsAiRoute.post('/plugins/:pluginId/records/:recordId/operations/:operation'
   const body = c.var.body
   const run = async () => {
     // Needing approval: the request is made (202) — the AI asks, a person approves (routes/approvals.ts, session only).
-    const r = await approvals.runOrRequest(h.member, aiActor(h), c.req.param('pluginId'), c.req.param('recordId'), c.req.param('operation'), body)
+    const r0 = await approvals.runOrRequest(h.member, aiActor(h), c.req.param('pluginId'), c.req.param('recordId'), c.req.param('operation'), body)
+    // The token read again after the outside system answered (Codex round 2): revoked, fenced or stopped meanwhile →
+    // the missing-record answer; what was sent or asked stays known to the run's key (`effect`), never in the body.
+    const now = recordTokenNow(c, 'read')
+    const r: Outcome<unknown> = now instanceof Response || now.tokenId !== h.tokenId ? withheld(r0) : r0
     const requested = r.ok && typeof r.value === 'object' && r.value !== null && (r.value as { outcome?: unknown }).outcome === 'approval-requested'
+    noteEffect(c, r)
     return answer(c, r, requested ? 202 : 200)
   }
   // A read changes nothing outside: no key needed.

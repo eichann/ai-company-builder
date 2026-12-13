@@ -93,7 +93,7 @@ export function recordLinking(ctx: EngineContext) {
           const label = l.targetIsInterface ? (interfaceDef(l.target)?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
           return refuse('bad-request', `つながり「${l.label}」には、あなたが見られる「${label}」の記録だけをつなげます`, { code: 'BAD_LINK', link: name })
         }
-        if (before.includes(target)) return ok({ record: summaryOf(records, row.id), entry: null, changed: false })
+        if (before.includes(target)) return ok({ record: summaryOf(records, row.id, reader), entry: null, changed: false })
         targetRow = t
         after = l.cardinality === 'one' ? [target] : [...before, target]
         if (after.length > MAX_LINK_TARGETS) return bad(`At most ${MAX_LINK_TARGETS} records per link`, 'TOO_MANY_LINKS')
@@ -181,7 +181,7 @@ export function recordLinking(ctx: EngineContext) {
       // The answer's entry as this member may see it: the link's other targets they do not read now left out
       // (records.md "Links in 経緯 and versions"); the change they made is theirs, so it stays.
       const shown = linksShown(member.userId, row, [entry], nextLinks, reader, records)
-      return ok({ record: summaryOf(records, row.id), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] }, changed: true })
+      return ok({ record: summaryOf(records, row.id, reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] }, changed: true })
     },
   }
 }

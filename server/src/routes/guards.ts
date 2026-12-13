@@ -71,6 +71,17 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
 
 const notMemberAnswer = (c: Context) => c.json({ error: NOT_MEMBER_ERROR }, 404)
 
+/**
+ * The `companyMember` check run again, now: the same session still signed in (a revoked session → null) and the same
+ * account still a member of the company, with its role now. For a handler that awaited something outside before it
+ * answers (second authorization review #1). The last await of the check is the session's: the membership is read after it.
+ */
+export async function sessionMemberNow(c: Context, asked: { companyId: string; userId: string }): Promise<Member | null> {
+  const user = await getUserFromRequest(c.req.raw, { fresh: true })
+  if (!user || user.id !== asked.userId) return null
+  return services.access.memberOf(asked.companyId, user.id)
+}
+
 export const companyMember = memberGuard(notMemberAnswer)
 
 /**
@@ -137,17 +148,28 @@ export type RecordTokenEnv = { Variables: { holder: RecordTokenHolder } }
  */
 function recordToken(needs: 'read' | 'act') {
   return tagged('record-token', createMiddleware<RecordTokenEnv>(async (c, next) => {
-    const holder = holderOf(c, needs)
+    const holder = recordTokenNow(c, needs)
     if (holder instanceof Response) return holder
-    // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
-    if (holder.run) {
-      const route = `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
-      const refused = services.aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param())
-      if (refused) return c.json(refused.body, 403)
-    }
     c.set('holder', holder)
     await next()
   }))
+}
+
+/**
+ * The record token's holder as it is now — the token, its run's fence and stop, its member, the run's route grant —
+ * or the refusal. The guard asks it at the start; a handler that awaited something outside asks it again before
+ * handing anything out (second authorization review #1), so access taken away meanwhile is seen.
+ */
+export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHolder | Response {
+  const holder = holderOf(c, needs)
+  if (holder instanceof Response) return holder
+  // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
+  if (holder.run) {
+    const route = `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
+    const refused = services.aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param())
+    if (refused) return c.json(refused.body, 403)
+  }
+  return holder
 }
 
 /** A record token of either scope (a read token or an act token). */

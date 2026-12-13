@@ -7,6 +7,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
 import { evidenceToShow, scrubEvidence } from './evidence'
 import { linksShown, scrubLedger, scrubLinkValue } from './personal-links'
+import { sourceFieldsView } from '../source-fields'
 
 export function ledgerReading(ctx: EngineContext) {
   const { open } = ctx
@@ -30,7 +31,12 @@ export function ledgerReading(ctx: EngineContext) {
       const shown = linksShown(member.userId, row, ledger, opened.records.linksFrom([row.id]), opened.reader, opened.records)
       // 判断の材料 and attached versions as this reader may see them now (records.md "Evidence"; stored entries unchanged).
       const check = evidenceToShow(opened.reader, opened.records)
-      return ok({ entries: scrubEvidence(scrubLedger(ledger, shown), member.userId, check).map(e => ({ ...e, runId: e.runId ?? null, cause: ledgerCause(e) })) })
+      // A source's values (the minutes quote, a similar candidate, a slot key) by the source's read rule now (source-fields.ts).
+      const sources = sourceFieldsView(opened.records, opened.reader)
+      return ok({ entries: scrubEvidence(scrubLedger(ledger, shown), member.userId, check).map(e => ({
+        ...sources.entry(row, e),
+        runId: e.runId ?? null, cause: ledgerCause(e),
+      })) })
     },
 
     /** The record's server values as they were at `version` (§13.11). */
@@ -53,7 +59,8 @@ export function ledgerReading(ctx: EngineContext) {
         proposedBy: entry.proposedBy, conversationId: entry.conversationId,
       }
       const replayed = replayRecordState(ledger, n)
-      const fields = Object.fromEntries(Object.entries(replayed.fields).map(([k, v]) => [k, k.startsWith('links.') ? scrubLinkValue(v, shown) : v]))
+      const sources = sourceFieldsView(opened.records, opened.reader)
+      const fields = sources.project(row, Object.fromEntries(Object.entries(replayed.fields).map(([k, v]) => [k, k.startsWith('links.') ? scrubLinkValue(v, shown) : v])))
       return ok({ ...replayed, fields, origin })
     },
   }

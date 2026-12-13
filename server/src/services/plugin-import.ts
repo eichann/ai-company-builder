@@ -31,7 +31,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { EXTERNAL_ID_RE, type ConnectorCall, type ConnectorResult, type PluginConnector } from './plugin-connector'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin, PluginService } from './plugins'
-import { recordReader } from './record-access'
+import { readsRecordNow, recordReader } from './record-access'
 import type { ExternalRecordWriter } from './record-engine'
 import { RECORD_NOT_FOUND } from './records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
@@ -312,11 +312,18 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (!link || link.pluginId !== pluginId || link.connectionId !== plugin.connectionId) {
         return refuse('conflict', 'この記録は、いまの接続から取り込んだものではありません', { code: 'NOT_LINKED' })
       }
-      const check = precheck ?? precheckFor(member.companyId, pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      // Access may be taken away while the outside system answers (second authorization review #3): the record is read
+      // again, by the one read rule, before each request leaves and before anything is answered.
+      const readsNow = () => readsRecordNow(handle, member, recordId, deps.roleOf)
+      const base = precheck ?? precheckFor(member.companyId, pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      const check = async () => (await base()) ?? (readsNow() ? null : 'not-allowed')
       const account = await verifyAccount(member.companyId, plugin, check)
+      if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       if (!account.ok) return refuse('conflict', words.accountNotConfirmed, { code: account.reason === 'account-changed' ? 'ACCOUNT_CHANGED' : 'NOT_CONFIRMED', reason: account.reason })
       if (account.accountId !== link.accountId) return refuse('conflict', words.recordOfOtherAccount, { code: 'ACCOUNT_CHANGED' })
       const r = await connector.call(member.companyId, plugin, { endpoint: 'get', object: link.object, id: link.externalId, query: wire.getQuery({ properties: propertiesOf(plugin, link.object) }) }, check)
+      // Gone while it was asked: the ordinary missing-record answer, nothing of the outside answer (the import keeps it up to date anyway).
+      if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const item = r.ok ? objectOf(r.body) : null
       if (!item) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: r.ok ? 'unreadable-answer' : r.reason })
       const applied = applyOne(member.companyId, plugin, account.accountId, link.object, item, {}, null)
@@ -347,7 +354,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (link.connectionId !== plugin.connectionId) return { ok: false, reason: 'not-linked' }
       if (!plugins.readAllowed(member.companyId, member.userId, plugin.connectorId)) return { ok: false, reason: 'read-not-allowed' }
       if (!plugin.manifest.objects[CONTACT_OBJECT]?.endpoints.get) return { ok: false, reason: 'contacts-not-declared' }
-      const check = precheckFor(member.companyId, link.pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      const base = precheckFor(member.companyId, link.pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      // Both rights are asked before every request and before answering (Codex round 2): the connector's read and the record.
+      const mayStill = () => plugins.readAllowed(member.companyId, member.userId, plugin.connectorId) && readsRecordNow(handle, member, recordId, deps.roleOf)
+      const check = async () => (await base()) ?? (mayStill() ? null : 'not-allowed')
       const account = await verifyAccount(member.companyId, plugin, check)
       if (!account.ok) return { ok: false, reason: account.reason }
       if (account.accountId !== link.accountId) return { ok: false, reason: 'account-changed' }
@@ -361,6 +371,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!c) return { ok: false, reason: r.ok ? 'unreadable-answer' : r.reason }
         contacts.push({ externalId, ...wire.contactOf(c.properties) })
       }
+      // Read from the outside system for a reader of before: handed out only while the record is still theirs to read.
+      if (!mayStill()) return { ok: false, reason: 'not-found' }
       return { ok: true, contacts }
     },
 
