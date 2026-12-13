@@ -24,12 +24,12 @@ import { createHash, randomBytes } from 'crypto'
 import type { AddressInfo } from 'net'
 import { serve, type ServerType } from '@hono/node-server'
 import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
-import { GOOGLE_SEED } from '../fakes/google/seed'
+import { GOOGLE_SEED, defaultGoogleSeed } from '../fakes/google/seed'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { holdPoints } from '../helpers/hold'
-import { awaitReplyDefault } from '../../../shared/core/mail'
+import { ALREADY_SENT_OLD_APP_TEXT, awaitReplyDefault } from '../../../shared/core/mail'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
@@ -39,8 +39,9 @@ const EMAILS: Record<string, string> = {
   'm-sato': GOOGLE_SEED.member,
   'm-tanaka': GOOGLE_SEED.colleague,
   'm-other-owner': 'boss@other.example',
+  'm-kato': 'kato@div.example',
 }
-const NAMES: Record<string, string> = { 'm-owner': '阿部', 'm-sato': '佐藤 健', 'm-tanaka': '田中', 'm-other-owner': '他社' }
+const NAMES: Record<string, string> = { 'm-owner': '阿部', 'm-sato': '佐藤 健', 'm-tanaka': '田中', 'm-other-owner': '他社', 'm-kato': '加藤' }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockImplementation(async () =>
@@ -121,7 +122,10 @@ const stateOf = (id: string) => (db.prepare('SELECT state, fields, version FROM 
 const pick = (recipients: Json[], source: string, email: string) => recipients.find(r => r.source === source && r.email === email)
 
 beforeAll(async () => {
-  google = createFakeGoogle()
+  const seed = defaultGoogleSeed()
+  // 加藤: a third member of the meeting (who reads a sent mail).
+  seed.users.push({ email: 'kato@div.example', sub: '110000000000000000009', name: '加藤', givenName: '', familyName: '加藤', hd: 'div.example' })
+  google = createFakeGoogle({ seed })
   google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
   googleServer = serve({ fetch: google.app.fetch, port: 0, hostname: '127.0.0.1' })
   hub = createFakeHubSpot()
@@ -1263,8 +1267,9 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     const writer = createServiceRecordWriter({
       companyData, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {},
     })
+    const { concernedOver } = await import('../helpers/concerned')
     service = createOutboundMailService({
-      companyData, transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
+      companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
       payloads: createFixedPayloads({ companyData, clock: systemClock }),
       digest: text => createHash('sha256').update(text).digest('hex'),
       members: () => [{ userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] }],
@@ -1469,5 +1474,335 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     expect(sent.at(-1)).toContain(CONTACTS[1].email)
     expect(sendsOf(d.id)).toEqual([{ outcome: 'sent' }])
     expect(stateOf(d.id).state).toBe('sent')
+  })
+})
+
+describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ（送ったことだけ） / 当事者だけ (outbound-mail.md "Who reads a sent mail")', () => {
+  // A members-only meeting of 佐藤, 田中 and 加藤: its mail is placed on that list. 佐藤 sends it To 阿部 (the owner, not on
+  // the list: To / CC never opens a place) and CC 田中. So: sender 佐藤, CC member 田中, other reader of the place 加藤,
+  // non-reader 阿部.
+  let writer: Json
+  let satoToken: string, katoToken: string
+  let meeting: string, mail: Json, receipt: string, subjectWord: string
+  const viewers = { sender: 'm-sato', cc: 'm-tanaka', other: 'm-kato', nonReader: 'm-owner' } as const
+  const roleOf = (u: string) => (u === 'm-owner' ? 'owner' : 'member')
+  const memberOf = (u: string) => ({ companyId: CO, userId: u, role: roleOf(u) })
+  const setLevel = (level: string) => {
+    const r = services.mailVisibility.update(owner, { level, confirmWiden: true })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+  }
+  /** Every road, for one viewer: what each shows of the mail and its 「やりとり」. 'full' | 'stub' | 'none'. */
+  async function roads(user: string, token: string | null) {
+    const seen = (text: string, id: string) => (!text.includes(id) ? 'none' : text.includes(subjectWord) ? 'full' : 'stub')
+    const itemOf = async (id: string) => {
+      const r = await person(user, 'GET', `/records/item/${id}`)
+      return r.status === 404 ? 'none' : seen(r.text, id)
+    }
+    const search = await person(user, 'POST', '/records/query', { type: 'outbound_message', text: subjectWord })
+    const byType = await person(user, 'POST', '/records/query', { type: 'outbound_message' })
+    const count = await person(user, 'POST', '/records/query', { ids: [mail.id, receipt], countOnly: true })
+    const history = services.recordEngine.history(memberOf(user), mail.id)
+    const historyShown = !history.ok ? 'none' : JSON.stringify(history.value).includes(subjectWord) ? 'full' : 'stub'
+    db.prepare('INSERT INTO notifications (company_id, id, user_id, kind, record_id, record_version, action, actor_id, actor_kind, dedupe_key, created_at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, NULL)')
+      .run(CO, `n-${user}-${Math.random()}`, user, 'request_done', mail.id, 1, 'send', ts())
+    const notices = services.notifications.list(memberOf(user))
+    const card = services.contactThreads.view(memberOf(user), receipt)
+    const ai = token ? await call({ token, method: 'GET', path: `/api/records-ai/item/${mail.id}` }) : null
+    const aiQuery = token ? await call({ token, method: 'POST', path: '/api/records-ai/query', body: { type: 'outbound_message' } }) : null
+    return {
+      item: await itemOf(mail.id), receipt: await itemOf(receipt),
+      search: seen(search.text, mail.id), byType: seen(byType.text, mail.id), count: count.body.data.total,
+      history: historyShown,
+      notice: notices.ok && JSON.stringify(notices.value).includes(mail.id) ? 'shown' : 'none',
+      card: card.ok ? (JSON.stringify(card.value).includes(subjectWord) ? 'full' : 'stub') : 'none',
+      ai: ai ? (ai.status === 404 ? 'none' : seen(ai.text, mail.id)) : null,
+      aiQuery: aiQuery ? seen(aiQuery.text, mail.id) : null,
+    }
+  }
+
+  beforeAll(async () => {
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    writer = createServiceRecordWriter({
+      companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+      isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-m-kato', 'm-kato', CO, 'member', ts(), ts())
+    await allow('m-sato', ['mail'])
+    await allow('m-kato', ['mail'])
+    satoToken = await tokenFor('m-sato')
+    katoToken = await tokenFor('m-kato')
+    const made = writer.create(CO, {
+      type: 'meeting', title: '三人の打ち合わせ', members: ['m-sato', 'm-tanaka', 'm-kato'], state: 'received', fields: { assignee: 'm-sato', external_count: 1 },
+      links: {}, actor: { id: 'm-sato', kind: 'human', source: null },
+    })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    meeting = made.record.id
+    const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: meeting })).body.data.recipients as Json[]
+    subjectWord = `極秘の値引き${Math.random().toString(36).slice(2, 8)}`
+    const created = await ai(satoToken, 'POST', '/outbound', {
+      meetingId: meeting, toRefs: [pick(refs, 'member', EMAILS['m-owner']).ref], ccRefs: [pick(refs, 'member', EMAILS['m-tanaka']).ref],
+      subject: `${subjectWord}のご案内`, body: '本文です。',
+    })
+    expect(created.status, created.text).toBe(201)
+    mail = created.body.data.draft
+    const sent = await person('m-sato', 'POST', `/outbound/${mail.id}/send`, { hash: mail.hash })
+    expect(sent.body.data?.outcome, sent.text).toBe('sent')
+    receipt = (db.prepare('SELECT receipt_id FROM outbound_mails WHERE company_id = ? AND message_id = ?').get(CO, mail.id) as Json).receipt_id
+    expect(receipt).toMatch(/^interaction-/)
+  })
+
+  it('B is the default: no row, and a company made before the setting reads B', () => {
+    expect(db.prepare('SELECT COUNT(*) AS n FROM mail_visibility_settings WHERE company_id = ?').get(CO)).toEqual({ n: 0 })
+    expect(services.mailVisibility.get(owner).value).toEqual({ level: 'parties_notice', updatedAt: null, updatedByName: null })
+  })
+
+  it('each level × each viewer on every road: search, item, count, history, notice, contact card, the AI\'s item and query', async () => {
+    const full = { item: 'full', receipt: 'full', search: 'full', byType: 'full', count: 2, history: 'full', notice: 'shown', card: 'full' }
+    const none = { item: 'none', receipt: 'none', search: 'none', byType: 'none', count: 0, history: 'none', notice: 'none', card: 'none' }
+    // 「送ったことだけ」: found and counted (not by its words), opened reduced; no notice or card (they show the subject).
+    const stub = { item: 'stub', receipt: 'stub', search: 'none', byType: 'stub', count: 2, history: 'stub', notice: 'none', card: 'none' }
+    const expected: Record<string, Record<string, object>> = {
+      place: { sender: full, cc: full, other: full, nonReader: none },
+      parties_notice: { sender: full, cc: full, other: stub, nonReader: none },
+      parties: { sender: full, cc: full, other: none, nonReader: none },
+    }
+    for (const level of ['parties_notice', 'parties', 'place'] as const) {
+      setLevel(level)
+      for (const [who, user] of Object.entries(viewers)) {
+        const token = user === 'm-sato' ? satoToken : user === 'm-kato' ? katoToken : null
+        const got = await roads(user, token)
+        const want = expected[level][who] as Record<string, unknown>
+        expect({ ...got, ai: undefined, aiQuery: undefined }, `${level} / ${who}`).toEqual({ ...want, ai: undefined, aiQuery: undefined })
+        if (token) expect({ ai: got.ai, aiQuery: got.aiQuery }, `${level} / ${who} (AI)`).toEqual({ ai: want.item, aiQuery: want.byType })
+      }
+    }
+  })
+
+  it('a stub says who sent it and when, never the subject, an address or the reason', async () => {
+    setLevel('parties_notice')
+    const r = await person('m-kato', 'GET', `/records/item/${mail.id}`)
+    expect(r.body.data.record).toMatchObject({ reduced: true, title: 'メールを送りました', summary: '', fields: { requested_by: 'm-sato', sent_at: expect.any(String) } })
+    for (const hidden of [subjectWord, EMAILS['m-owner'], EMAILS['m-tanaka'], 'payload_hash', 'provider_message_id']) expect(r.text).not.toContain(hidden)
+    const rr = await person('m-kato', 'GET', `/records/item/${receipt}`)
+    expect(rr.body.data.record).toMatchObject({ reduced: true, title: 'メールを送りました' })
+    expect(rr.text).not.toContain('div.example')
+    // A field it does not show finds nothing (subject), one it shows does.
+    expect((await person('m-kato', 'POST', '/records/query', { type: 'outbound_message', fields: { subject: `${subjectWord}のご案内` } })).body.data.total).toBe(0)
+    expect((await person('m-kato', 'POST', '/records/query', { type: 'outbound_message', fields: { requested_by: 'm-sato' } })).text).toContain(mail.id)
+  })
+
+  it('the mail\'s own API follows the setting: a party opens the sent mail in full (read-only); others and drafts stay closed', async () => {
+    const open = async (user: string) => (await person(user, 'GET', `/outbound/${mail.id}`)).status
+    const expected: Record<string, Record<string, number>> = {
+      place: { sender: 200, cc: 200, other: 200, nonReader: 404 },
+      parties_notice: { sender: 200, cc: 200, other: 404, nonReader: 404 },
+      parties: { sender: 200, cc: 200, other: 404, nonReader: 404 },
+    }
+    for (const level of ['parties_notice', 'parties', 'place'] as const) {
+      setLevel(level)
+      const got = Object.fromEntries(await Promise.all(Object.entries(viewers).map(async ([who, user]) => [who, await open(user)] as const)))
+      expect(got, level).toEqual(expected[level])
+    }
+    setLevel('parties')
+    const cc = await person('m-tanaka', 'GET', `/outbound/${mail.id}`)
+    expect(cc.body.data.draft).toMatchObject({ id: mail.id, subject: `${subjectWord}のご案内`, body: '本文です。', state: 'sent' })
+    // Read-only: no write of a mail that is not theirs.
+    expect((await person('m-tanaka', 'PUT', `/outbound/${mail.id}`, { expectedVersion: 1, subject: 'x' })).status).toBe(404)
+    expect((await person('m-tanaka', 'POST', `/outbound/${mail.id}/discard`)).status).toBe(404)
+    // The AI of a stub reader opens nothing either.
+    setLevel('parties_notice')
+    expect((await call({ token: katoToken, method: 'GET', path: `/api/records-ai/outbound/${mail.id}` })).status).toBe(404)
+    // A draft stays its author's alone, whoever is on its To / CC.
+    const other = writer.create(CO, {
+      type: 'meeting', title: '別の打ち合わせ', members: ['m-sato', 'm-tanaka', 'm-kato'], state: 'received', fields: { assignee: 'm-sato', external_count: 1 },
+      links: {}, actor: { id: 'm-sato', kind: 'human', source: null },
+    })
+    expect(other.ok, JSON.stringify(other)).toBe(true)
+    const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: other.record.id })).body.data.recipients as Json[]
+    const created = await ai(satoToken, 'POST', '/outbound', { meetingId: other.record.id, toRefs: [pick(refs, 'member', EMAILS['m-tanaka']).ref], subject: '下書き', body: '本文' })
+    expect(created.status, created.text).toBe(201)
+    const draftId = created.body.data.draft.id as string
+    for (const level of ['place', 'parties_notice', 'parties']) {
+      setLevel(level)
+      expect((await person('m-tanaka', 'GET', `/outbound/${draftId}`)).status, level).toBe(404)
+      expect((await person('m-sato', 'GET', `/outbound/${draftId}`)).status, level).toBe(200)
+    }
+  })
+
+  it('one send per source without a leak: B names who sent it; C stops the second sender with the anonymous sentence only', async () => {
+    const send = (user: string, d: Json, extra: Record<string, unknown> = {}) => person(user, 'POST', `/outbound/${d.id}/send`, { hash: d.hash, ...extra })
+    const draftOf = async () => {
+      const refs = (await ai(katoToken, 'POST', '/outbound-recipients', { meetingId: meeting })).body.data.recipients as Json[]
+      const made = await ai(katoToken, 'POST', '/outbound', { meetingId: meeting, toRefs: [pick(refs, 'member', EMAILS['m-sato']).ref], subject: '別のお礼', body: '本文' })
+      expect([200, 201], made.text).toContain(made.status)
+      return made.body.data as Json
+    }
+    // 加藤 drafts a second thank-you on the same meeting (made once, then reused).
+    const d = await draftOf()
+    setLevel('parties_notice')
+    const rb = await send('m-kato', d.draft)
+    expect([rb.status, rb.body.code], rb.text).toEqual([409, 'ALREADY_SENT_FOR_SOURCE'])
+    expect(rb.body.alreadySent).toMatchObject({ messageId: mail.id, by: 'm-sato', byName: '佐藤 健' })
+
+    setLevel('parties')
+    const hidden = { messageId: null, by: null, byName: null, at: null, kind: 'meeting', hidden: true, message: 'この会議のお礼メールは、すでにほかのメンバーが送っています（だれが・いつ・何を送ったかは表示できません）' }
+    expect((await draftOf()).alreadySent ?? hidden).toEqual(hidden)
+    const sentBefore = sentCount()
+    const rc = await send('m-kato', d.draft)
+    expect([rc.status, rc.body.code]).toEqual([409, 'ALREADY_SENT_FOR_SOURCE'])
+    expect(rc.body.alreadySent).toEqual(hidden)
+    for (const leak of [mail.id, 'm-sato', '佐藤', subjectWord]) expect(rc.text).not.toContain(leak)
+    // A released app (its parser wants a record id) reads no earlier send and shows `error` as is: a refusal in plain
+    // words that says nothing went and to update the app — never a crash, never a send.
+    expect(rc.body.error).toBe(`${hidden.message}。${ALREADY_SENT_OLD_APP_TEXT}`)
+    expect(sentCount()).toBe(sentBefore)
+    // A reason still lets it go (not a hard block).
+    expect((await send('m-kato', d.draft, { resendReason: '先方に頼まれたため' })).body.data?.outcome).toBe('sent')
+  })
+
+  it('a sent mail without its 「やりとり」 tied (before the column, an older build, a crash) is tied again at every startup', async () => {
+    const { migrateMailVisibility } = await import('../../src/db')
+    const receiptOf = () => (db.prepare('SELECT receipt_id FROM outbound_mails WHERE company_id = ? AND message_id = ?').get(CO, mail.id) as Json).receipt_id
+    db.exec('DROP INDEX IF EXISTS idx_outbound_mails_receipt; ALTER TABLE outbound_mails DROP COLUMN receipt_id')
+    migrateMailVisibility(db)
+    expect(receiptOf()).toBe(receipt)
+    // The column already there and the tie lost (a crash between the receipt and its tie, an older build's send): found
+    // at the next start too — and until then the receipt is read at its place, so it must be.
+    db.prepare('UPDATE outbound_mails SET receipt_id = NULL WHERE company_id = ? AND message_id = ?').run(CO, mail.id)
+    expect(migrateMailVisibility(db)).toBe(1)
+    expect(receiptOf()).toBe(receipt)
+    // A second start changes nothing more; a receipt already another mail's is never taken twice.
+    expect(migrateMailVisibility(db)).toBe(0)
+    expect((db.prepare('SELECT COUNT(*) AS n FROM outbound_mails WHERE company_id = ? AND receipt_id = ?').get(CO, receipt) as Json).n).toBe(1)
+  })
+
+  it('the receipt and its tie are written together: a failed tie leaves no receipt readable at its place', async () => {
+    const before = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'interaction'").get(CO) as Json).n
+    db.exec(`CREATE TEMP TRIGGER fail_receipt_tie BEFORE UPDATE OF receipt_id ON outbound_mails WHEN NEW.receipt_id IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'tie failed'); END`)
+    try {
+      const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: meeting })).body.data.recipients as Json[]
+      const made = await ai(satoToken, 'POST', '/outbound', { meetingId: meeting, toRefs: [pick(refs, 'member', EMAILS['m-tanaka']).ref], subject: `${subjectWord} 追伸`, body: '本文' })
+      expect([200, 201], made.text).toContain(made.status)
+      const d = (made.body.data.draft ?? made.body.data) as Json
+      const r = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash, resendReason: '追伸のため' })
+      expect(r.body.data?.outcome, r.text).toBe('sent')
+    } finally {
+      db.exec('DROP TRIGGER IF EXISTS temp.fail_receipt_tie')
+    }
+    expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'interaction'").get(CO) as Json).n).toBe(before)
+  })
+
+  describe('what is made from a sent mail, their reply, and 「初めての相手」', () => {
+    let rr: string, receipt2: string, ownId: string
+    beforeAll(async () => {
+      setLevel('parties_notice')
+      const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: meeting })).body.data.recipients as Json[]
+      const made = await ai(satoToken, 'POST', '/outbound', {
+        meetingId: meeting, toRefs: [pick(refs, 'member', EMAILS['m-owner']).ref], ccRefs: [pick(refs, 'member', EMAILS['m-tanaka']).ref],
+        subject: `${subjectWord}のお返事のお願い`, body: 'ご確認ください。', expectsReply: true,
+      })
+      expect([200, 201], made.text).toContain(made.status)
+      const d = (made.body.data.draft ?? made.body.data) as Json
+      const until = new Date(Date.now() + 5 * 24 * 3600_000 + 9 * 3600_000).toISOString().slice(0, 10)
+      const r = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash, awaitReply: { until }, resendReason: '返事が要るため' })
+      expect(r.body.data?.outcome, r.text).toBe('sent')
+      receipt2 = (db.prepare('SELECT receipt_id FROM outbound_mails WHERE company_id = ? AND message_id = ?').get(CO, d.id) as Json).receipt_id
+      ownId = JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, receipt2) as Json).fields).message_id
+      rr = (db.prepare("SELECT source_id FROM record_links WHERE company_id = ? AND name = 'interaction' AND target_id = ?").get(CO, receipt2) as Json).source_id
+      expect(rr).toMatch(/^reply_request-/)
+    })
+    const shown = async (user: string, id: string) => {
+      const r = await person(user, 'GET', `/records/item/${id}`)
+      return r.status === 404 ? 'none' : r.text.includes(subjectWord) ? 'full' : 'stub'
+    }
+
+    it('its 返事待ち (the sent subject in its title) reads as the mail: in full by the parties, 「送ったメールの返事のお願い」 or nothing for others', async () => {
+      const expected: Record<string, Record<string, string>> = {
+        place: { sender: 'full', cc: 'full', other: 'full' },
+        parties_notice: { sender: 'full', cc: 'full', other: 'stub' },
+        parties: { sender: 'full', cc: 'full', other: 'none' },
+      }
+      for (const level of ['parties_notice', 'parties', 'place'] as const) {
+        setLevel(level)
+        const got: Record<string, string> = {}
+        for (const who of ['sender', 'cc', 'other'] as const) got[who] = await shown(viewers[who], rr)
+        expect(got, level).toEqual(expected[level])
+        // Listing and searching never give its title to whom the mail is kept from.
+        const listed = await person('m-kato', 'POST', '/records/query', { type: 'reply_request' })
+        expect(listed.text.includes(subjectWord), level).toBe(level === 'place')
+      }
+      setLevel('parties_notice')
+      const stub = await person('m-kato', 'GET', `/records/item/${rr}`)
+      expect(stub.body.data.record).toMatchObject({ reduced: true, title: '送ったメールの返事のお願い', summary: '' })
+    })
+
+    it('their reply adding another member: that member reads the reply (received mail is never narrowed by the setting)', async () => {
+      setLevel('parties')
+      expect(await shown('m-kato', receipt2)).toBe('none')
+      const answered = services.inbox.receive(CO, 'm-sato', {
+        channel: 'email', messageId: `<answer-${Math.random()}@a-corp.example>`, references: [ownId], sourceRef: 'gmail:answer-vis',
+        occurredAt: new Date().toISOString(), subject: `Re: ${subjectWord}のお返事のお願い`, from: { address: GOOGLE_SEED.customerSuzuki },
+        to: [{ address: EMAILS['m-sato'] }], cc: [{ address: EMAILS['m-kato'] }],
+      })
+      expect(answered).toBe('continued')
+      for (const level of ['parties', 'parties_notice'] as const) {
+        setLevel(level)
+        expect(await shown('m-kato', receipt2), level).toBe('full')
+        // The other reader of the place it did not reach: still as the setting says.
+        expect(await shown('m-owner', receipt2), level).toBe('none')
+      }
+      // The first mail's 「やりとり」 (no reply to 加藤) stays as the setting says.
+      setLevel('parties')
+      expect(await shown('m-kato', receipt)).toBe('none')
+    })
+
+    it('「初めての相手」 counts only the sends the asker reads in full: a hidden send never shows through', async () => {
+      // 佐藤's first mail also went to a partner's address (only he and 田中 read it under B / C).
+      const v = db.prepare('SELECT version, to_json FROM outbound_mail_versions WHERE company_id = ? AND message_id = ? ORDER BY version DESC LIMIT 1').get(CO, mail.id) as Json
+      const to = JSON.parse(v.to_json) as Json[]
+      db.prepare('UPDATE outbound_mail_versions SET to_json = ? WHERE company_id = ? AND message_id = ? AND version = ?')
+        .run(JSON.stringify([...to, { ...to[0], ref: 'r-hidden', email: 'boss@hidden-partner.example', name: null, source: 'typed' }]), CO, mail.id, v.version)
+      try {
+        const firstTime = async (user: string, token: string) => {
+          const refs = (await ai(token, 'POST', '/outbound-recipients', { meetingId: meeting })).body.data.recipients as Json[]
+          const made = await ai(token, 'POST', '/outbound', { meetingId: meeting, toRefs: [pick(refs, 'member', EMAILS['m-tanaka']).ref], subject: '確認', body: '本文' })
+          expect([200, 201], made.text).toContain(made.status)
+          const d = (made.body.data.draft ?? made.body.data) as Json
+          const typed = await person(user, 'POST', `/outbound/${d.id}/recipients`, { email: 'someone@hidden-partner.example' })
+          expect(typed.status, typed.text).toBe(200)
+          const listed = await person(user, 'GET', `/outbound/${d.id}/recipients`)
+          return [typed.body.data.recipient.firstTime, pick(listed.body.data.recipients, 'typed', 'someone@hidden-partner.example').firstTime]
+        }
+        const expected: Record<string, boolean> = { place: false, parties_notice: true, parties: true }
+        for (const level of ['parties', 'parties_notice', 'place'] as const) {
+          setLevel(level)
+          expect(await firstTime('m-kato', katoToken), `${level} / other`).toEqual([expected[level], expected[level]])
+          expect(await firstTime('m-sato', satoToken), `${level} / sender`).toEqual([false, false])
+        }
+      } finally {
+        db.prepare('UPDATE outbound_mail_versions SET to_json = ? WHERE company_id = ? AND message_id = ? AND version = ?').run(v.to_json, CO, mail.id, v.version)
+      }
+    })
+  })
+
+  it('only owners / admins change it; widening needs confirmWiden; every change is in permission_history', () => {
+    setLevel('parties')
+    expect(services.mailVisibility.update(memberOf('m-sato'), { level: 'place' }).ok).toBe(false)
+    const before = db.prepare("SELECT COUNT(*) AS n FROM permission_history WHERE company_id = ? AND action = 'mail-visibility'").get(CO) as Json
+    for (const level of ['parties_notice', 'place']) {
+      const refused = services.mailVisibility.update(owner, { level })
+      expect(refused.ok === false && refused.body.code, level).toBe('MAIL_VISIBILITY_CONFIRM_WIDEN')
+      expect(services.mailVisibility.levelOf(CO)).toBe('parties')
+    }
+    expect(services.mailVisibility.update(owner, { level: 'parties_notice', confirmWiden: true }).ok).toBe(true)
+    // Narrowing needs nothing.
+    expect(services.mailVisibility.update(owner, { level: 'parties' }).ok).toBe(true)
+    const rows = db.prepare("SELECT detail, by_user FROM permission_history WHERE company_id = ? AND action = 'mail-visibility' ORDER BY seq DESC LIMIT 2").all(CO) as Json[]
+    expect(rows.map(r => [JSON.parse(r.detail), r.by_user])).toEqual([[{ from: 'parties_notice', to: 'parties' }, 'm-owner'], [{ from: 'parties', to: 'parties_notice' }, 'm-owner']])
+    expect((db.prepare("SELECT COUNT(*) AS n FROM permission_history WHERE company_id = ? AND action = 'mail-visibility'").get(CO) as Json).n).toBe(before.n + 2)
   })
 })

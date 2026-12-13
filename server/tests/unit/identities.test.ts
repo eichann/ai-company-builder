@@ -25,6 +25,7 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { createIdentityService, type IdentityService } from '../../src/services/identities'
 import type { Member } from '../../src/services/access'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
@@ -87,6 +88,7 @@ beforeEach(() => {
     transactions: sqliteTransactions(conn),
     clock: { now: () => `2026-11-02T01:00:${String(tick++ % 60).padStart(2, '0')}.000Z`, nowMs: () => 0 },
     ids: { newId: () => `id-${++id}`, newToken: () => 't' },
+    concerned: concernedOver(source),
   })
   company('a')
   company('b')

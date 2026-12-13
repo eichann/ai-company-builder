@@ -1676,7 +1676,7 @@ mixed (at least one). **Until someone chooses** (no `plugin_audiences` row) noth
   is not added afterwards (a new one is refused such a place: `combinedRules`).
 - It holds while the plugin is off or stopped, and can be changed then.
 - Routes (owner / admin; 403, unknown 404, a connector 409 `NOT_A_BUSINESS`): `GET` / `PUT …/plugins/:id/audience`,
-  `POST …/audience/preview` (who would newly see how many; changes nothing). `cannotReadFolder`: whom it names who still see
+  `POST …/audience/preview` (who would newly see how many; changes nothing; the count and the preview ask the one rule of who reads a record, records.md, so an approval request or a 「やりとり」 is counted for its people only and never "gained" by an audience). `cannotReadFolder`: whom it names who still see
   nothing of a folder the records are in (the mapping's, and those of records already there); empty for the whole company.
 - **The admin's 「見られる人」 tab** (`admin/src/components/business/business-audience.tsx`; the list is `ReaderPicker`, shared with a
   department's 見られる人): says 「いまは全社に見えています」 until chosen; a save asks `preview` first and, when anyone gains, confirms with

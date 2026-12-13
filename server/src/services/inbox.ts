@@ -548,12 +548,15 @@ export function createInboxService(deps: InboxDeps) {
   }
 
   /** The thread went on: a message answering one the interaction already has. */
-  function continueThread(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, outgoing: boolean, reporterId: string): void {
+  function continueThread(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, outgoing: boolean, reporterId: string, reached: string[]): void {
     const at = clock.now()
     handle.inbox.insertMessage({
       channel: msg.channel, messageId: msg.messageId, interactionId: interaction.id, direction: outgoing ? 'out' : 'in', occurredAt: msg.occurredAt, seenAt: at,
       sourceRef: msg.sourceRef, reporterId,
     })
+    // Who their message reached reads it, also on a sent mail's 「やりとり」 the company's setting keeps from others
+    // (outbound-mail.md "Who reads a sent mail": received mail is never narrowed by it).
+    if (!outgoing) handle.inbox.addReached(interaction.id, reached)
     const replies = replyRequestsOf(handle, interaction.id)
     if (outgoing) {
       // Someone of the company replied in the thread (spec §7-3: 返事と終わりは別 — the AI checks, or the setting ends it).
@@ -625,7 +628,12 @@ export function createInboxService(deps: InboxDeps) {
     // The inbox turned off: nothing comes in (Slack's signals, our own replies) until it is on again.
     if (!featureOn(companyId)) return 'skipped'
     if (deps.roleOf(companyId, reporterId) === null) return 'skipped'
-    if (handle.inbox.message(msg.channel, msg.messageId)) return 'duplicate'
+    const known = handle.inbox.message(msg.channel, msg.messageId)
+    if (known) {
+      // The same message in another member's mailbox (Bcc, a list): it reached them too.
+      if (known.direction === 'in' && msg.outgoing !== true) handle.inbox.addReached(known.interactionId, [reporterId])
+      return 'duplicate'
+    }
     const settings = settingsOf(companyId)
     const members = deps.memberAddresses(companyId)
     const byEmail = new Map<string, string>()
@@ -663,7 +671,7 @@ export function createInboxService(deps: InboxDeps) {
       // One exception: a member's own sent reply that went to the record's owner (To / CC of their
       // Sent mail — they did send it to her) counts in her own thread (owner FB #19).
       if (outgoing && !reporterReads(row) && !(row.personalOwner !== null && recipients.has(row.personalOwner))) continue
-      continueThread(companyId, handle, row, msg, outgoing, reporterId)
+      continueThread(companyId, handle, row, msg, outgoing, reporterId, [...reporterAndRecipients])
       return 'continued'
     }
     // A member's plain (unthreaded) message in a chat DM answers the latest message they got there
@@ -675,7 +683,7 @@ export function createInboxService(deps: InboxDeps) {
       const row = last ? handle.records.byIds([last.interactionId])[0] : undefined
       if (row && row.removedAt === null && row.type === 'interaction' && (row.personalOwner === null || row.personalOwner === reporterId)
         && (row.members === null || onList(row, reporterId)) && inRowsAudience(row, reporterId)) {
-        continueThread(companyId, handle, row, msg, outgoing, reporterId)
+        continueThread(companyId, handle, row, msg, outgoing, reporterId, [...reporterAndRecipients])
         return 'continued'
       }
     }
@@ -1501,7 +1509,7 @@ export function createInboxService(deps: InboxDeps) {
         if (cur.version !== expected) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
         // Work made from it as the member sees it — the list's own judgement (message-work.ts), any state, never capped:
         // her 返事のお願い is always hers to read, so one press never makes a second; work only others read changes nothing.
-        const made = seenWorkFrom(handle, [found.row], memberReads(member, handle, deps.typeOff ?? (() => false))).get(recordId) ?? []
+        const made = seenWorkFrom(handle, [found.row], memberReads(member, handle, deps.typeOff ?? (() => false), deps.concerned)).get(recordId) ?? []
         if (made.length > 0) {
           const own = made.find(r => r.type === 'reply_request')
           return refuse('conflict', ALREADY_MADE.error, { code: ALREADY_MADE.code, ...(own ? { replyRequestId: own.id } : {}) })

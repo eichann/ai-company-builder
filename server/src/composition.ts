@@ -90,6 +90,7 @@ import { createAbsenceService } from './services/absences'
 import { createAgentStopService } from './services/agent-stops'
 import { createAgentPolicyService } from './services/agent-policy'
 import { createSecondOpinionSettingService } from './services/second-opinion-setting'
+import { createMailVisibilityService } from './services/mail-visibility'
 import { createPushChannel } from './services/push-channel'
 import { createBrokerVault } from './services/broker-vault'
 import { sqliteWebhookSecretRewrap } from './adapters/sqlite/webhooks'
@@ -474,7 +475,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     companyData: shared.companyData, fixed: fixedPayloads, actsFor,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
   })
-  const concerned = concernedReadingOf(shared.companyData, approvalAccess)
+  // Who reads a sent mail (outbound-mail.md "Who reads a sent mail"): the company's setting, asked at every read.
+  const mailVisibility = createMailVisibilityService(shared)
+  const concerned = concernedReadingOf(shared.companyData, approvalAccess, {
+    visibility: companyId => mailVisibility.levelOf(companyId),
+    emailOf: userId => shared.accounts.byIds([userId]).get(userId)?.email ?? null,
+  })
   const peopleNames = createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts })
   // The Skill shelf and 定期の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
   // occurrences and the server's operation below (PR 3b).
@@ -732,6 +738,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     writer: serviceRecords,
     fixed: fixedPayloads,
     access: approvalAccess,
+    concerned,
     operations: pluginOperations,
     decisions,
     decisionsOn: featureOn('decisions'),
@@ -788,6 +795,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     sourceSlots, serviceRecords, fixedPayloads, minutes, pluginImport, taskSettings,
     roleProviders: coreConnectors.roleProviders,
     inboxOn: featureOn('inbox'),
+    concerned,
   })
 
   const records = createRecordService({
@@ -1110,6 +1118,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     agentStops,
     agentPolicy,
     secondOpinion,
+    mailVisibility,
     push,
     brokerVault,
     keyBroker,

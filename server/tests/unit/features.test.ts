@@ -34,6 +34,7 @@ import { createBundleKinds } from '../../src/services/bundle-kinds'
 import type { Member } from '../../src/services/access'
 import { noticeTurnedOff } from '../../../shared/core/features'
 import type { MeetingRecordsReader } from '../../src/ports/meeting-records'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-01T00:00:00.000Z'
 let conn: Database.Database
@@ -99,8 +100,9 @@ beforeEach(() => {
     files: { appendHistoryLine: async () => true, fileAtCommit: async () => false },
     managedFolders: () => [],
     featureOff: typeOff,
+    concerned: concernedOver(source),
   })
-  records = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} }, features: co => features.of(co) })
+  records = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} }, features: co => features.of(co), concerned: concernedOver(source) })
   writer = createServiceRecordWriter({ ...base, featureOff: typeOff })
   decisions = createDecisionService({
     companyData: source, writer, ids,
@@ -276,6 +278,7 @@ describe('the clock and the notices', () => {
       push: () => {},
       roleOf: (_c, u) => (PEOPLE.includes(u) ? 'member' : null),
       noticeOff: (co, kind, type) => noticeTurnedOff(features.of(co), kind, type),
+      concerned: concernedOver(source),
     })
     const id = waitingReplyRequest('2026-11-30')
     const change = (version: number): RecordChange => ({

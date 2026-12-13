@@ -11,6 +11,8 @@
 
 import * as z from 'zod/mini'
 
+import { MAIL_VISIBILITY_LEVELS } from '../../../shared/core/mail-visibility'
+import type { MailVisibilityView } from '../../../shared/types/mail-visibility'
 import type { AbsenceCreated, MemberAbsencesView } from '../../../shared/types/absences'
 import type {
   AgentEventPage,
@@ -406,6 +408,9 @@ export const agentStopSchema = topLevel<AgentStopView>({ active: list, history: 
 
 // 「もう一方の AI に聞く」 (shared/types/second-opinion.ts)
 export const secondOpinionSchema = topLevel<SecondOpinionView>({ allowed: bool, updatedAt: nullableStr, updatedByName: nullableStr })
+
+// 「送ったメールを見られる人」 (shared/types/mail-visibility.ts)
+export const mailVisibilitySchema = topLevel<MailVisibilityView>({ level: z.enum(MAIL_VISIBILITY_LEVELS), updatedAt: nullableStr, updatedByName: nullableStr })
 
 // 「記録とやることの一覧を使う」 (shared/types/records.ts)
 export const recordSettingsSchema = topLevel<RecordSettings>({ enabled: bool, updatedAt: nullableStr })

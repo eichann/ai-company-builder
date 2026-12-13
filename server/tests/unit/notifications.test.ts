@@ -136,7 +136,7 @@ function wire() {
     if (change) service.recordChange(companyId, userIds, change)
   }
   const isMember = (co: string, userId: string) => (MEMBERS[co] ?? []).includes(userId)
-  engine = createRecordEngine({ ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify, ...(autoAccepts ? { autoAccepts } : {}) })
+  engine = createRecordEngine({ ...shared, concerned: concernedOver(shared.companyData), files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify, ...(autoAccepts ? { autoAccepts } : {}) })
   writer = createServiceRecordWriter({ ...shared, isMember, roleOf, notify })
   return service
 }
@@ -736,7 +736,7 @@ describe('a colleague’s nudge', () => {
   it('stays inside ACB: never handed to the outside hook (Slack DMs)', async () => {
     const outside: unknown[] = []
     const service = createNotificationService({
-      companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+      companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
       ids: { newId: () => crypto.randomUUID(), newToken: () => 'x' },
       roleOf: (co, userId) => ((MEMBERS[co] ?? []).includes(userId) ? 'member' : null),
       accounts: { byIds: () => new Map() }, push: () => {}, outside: (_co, rows) => { outside.push(...rows) },
@@ -748,7 +748,7 @@ describe('a colleague’s nudge', () => {
 
   it('a record whose feature is off (見るだけ) is not nudged', async () => {
     const service = createNotificationService({
-      companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+      companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
       ids: { newId: () => crypto.randomUUID(), newToken: () => 'x' },
       roleOf: (co, userId) => ((MEMBERS[co] ?? []).includes(userId) ? 'member' : null),
       accounts: { byIds: () => new Map() }, push: () => {}, noticeOff: (_co, _kind, type) => type === 'task',

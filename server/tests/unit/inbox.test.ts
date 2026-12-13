@@ -70,6 +70,7 @@ import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import type { IncomingMessage } from '../../../shared/types/inbox'
 import type { ConnectorRole } from '../../../shared/core/connector-roles'
 import type { ConnectedNotifier } from '../../../shared/core/notification-senders'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const ROLES: Record<string, string> = { 'u-owner': 'owner', 'u-admin': 'admin' }
@@ -154,7 +155,7 @@ const stateOf = (id: string, co = 'a') => handle(co).records.states([id])[0]
 const fieldsOf = (id: string, co = 'a') => JSON.parse(stateOf(id, co).fields) as Record<string, unknown>
 const canRead = (userId: string, id: string, co = 'a') => {
   const row = handle(co).records.byIds([id])[0]
-  return recordReader(m(userId, co), handle(co).scopes.listWithRules()).record(row)
+  return recordReader(m(userId, co), handle(co).scopes.listWithRules(), concernedOver(source)).record(row)
 }
 /** The notices the engine's notify would write: member → kind (never the actor). */
 function notices(): Array<{ userId: string; kind: string }> {
@@ -206,7 +207,7 @@ beforeEach(() => {
     notify: (companyId, userIds, change) => { told.push({ companyId, userIds, change }) },
   })
   serviceWriter = writer
-  const identities = createIdentityService({ companyData: source, transactions: sqliteTransactions(conn), clock, ids })
+  const identities = createIdentityService({ companyData: source, transactions: sqliteTransactions(conn), clock, ids, concerned: concernedOver(source) })
   const choices = new Map<string, string | null>()
   roles = createConnectorRoles({
     choices: { choice: (co, role) => choices.get(`${co}:${role}`) ?? null, setChoice: (co, role, c) => { choices.set(`${co}:${role}`, c) } },
@@ -214,7 +215,7 @@ beforeEach(() => {
   })
   roles.register({ id: 'fakemail', servings: [{ role: 'mail', operations: ['read', 'send'], capabilities: [] }], usable: async () => true })
   inbox = createInboxService({
-    companyData: source, clock, ids, writer, transactions: sqliteTransactions(conn),
+    companyData: source, concerned: concernedOver(source), clock, ids, writer, transactions: sqliteTransactions(conn),
     resolveAddress: (member, address) => identities.resolveAddress(member, address),
     roleOf,
     memberAddresses: () => MEMBERS.map(u => ({ userId: u, email: EMAILS[u] })),
@@ -231,7 +232,7 @@ beforeEach(() => {
     stoppedRun: (_co, id, step) => step === 'inbox-triage' && stopped.has(id),
   })
   engine = createRecordEngine({
-    companyData: source, transactions: sqliteTransactions(conn), clock, ids,
+    companyData: source, concerned: concernedOver(source), transactions: sqliteTransactions(conn), clock, ids,
     files: { appendHistoryLine: async () => true, fileAtCommit: async () => true },
     managedFolders: () => [], isMember: (co, u) => roleOf(co, u) !== null, roleOf, notify: () => {},
     afterAct: (co, change) => inbox.afterAct(co, change),
@@ -742,7 +743,7 @@ describe('polling through the role, reconnecting', () => {
 
   it('no connector serving the mail role: nothing is read and the window stays', async () => {
     const lone = createInboxService({
-      companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }, ids: { newId: () => 'x', newToken: () => 'x' }, transactions: sqliteTransactions(conn),
+      companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }, ids: { newId: () => 'x', newToken: () => 'x' }, transactions: sqliteTransactions(conn),
       writer: { create: () => { throw new Error('no') }, transition: () => { throw new Error('no') }, retitle: () => { throw new Error('no') } },
       resolveAddress: () => ({ ok: true, value: { person: [], company: [] } }), roleOf: () => 'member', memberAddresses: () => [], taskSettings: () => defaultTaskSettings(),
     })
@@ -1190,7 +1191,7 @@ describe('B4: the member already replied (Gmail, Slack, or somewhere ACB cannot 
     const clock = { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }
     const roleOf = (_co: string, userId: string) => (MEMBERS.includes(userId) ? ROLES[userId] ?? 'member' : null)
     const lost = createRecordEngine({
-      companyData: racing, transactions: sqliteTransactions(conn), clock, ids: { newId: () => 'x', newToken: () => 'y' },
+      companyData: racing, concerned: concernedOver(racing), transactions: sqliteTransactions(conn), clock, ids: { newId: () => 'x', newToken: () => 'y' },
       files: { appendHistoryLine: async () => true, fileAtCommit: async () => true },
       managedFolders: () => [], isMember: (co, u) => roleOf(co, u) !== null, roleOf, notify: () => {}, aiAskedOn: (_co, u) => askedOn.has(u),
     })
@@ -1209,7 +1210,7 @@ describe('B4: the member already replied (Gmail, Slack, or somewhere ACB cannot 
     // On when the call is checked, off by the time it writes.
     let asks = 0
     const flipping = createRecordEngine({
-      companyData: source, transactions: sqliteTransactions(conn), clock, ids: { newId: () => 'x', newToken: () => 'y' },
+      companyData: source, concerned: concernedOver(source), transactions: sqliteTransactions(conn), clock, ids: { newId: () => 'x', newToken: () => 'y' },
       files: { appendHistoryLine: async () => true, fileAtCommit: async () => true },
       managedFolders: () => [], isMember: (co, u) => roleOf(co, u) !== null, roleOf, notify: () => {}, aiAskedOn: () => ++asks === 1,
     })
@@ -1745,7 +1746,7 @@ describe('owner FB #19: a reply sent elsewhere (the phone, Gmail / Slack itself)
 describe('「AI が済ませたもの」 over the real inbox', () => {
   const person = (u: string) => ({ id: u, kind: 'human' as const, source: null })
   const aiDone = (userId: string) => createDecideListService({
-    companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+    companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
     actsFor: () => [], typeOff: (co, type) => inboxOff.has(co) && type === 'interaction',
   }).aiDone(m(userId))
   const idOf = (subject: string) => interactions().find(r => r.id && handle().records.byIds([r.id])[0].title === subject)!.id
@@ -1828,7 +1829,7 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
 describe('返事が要る', () => {
   const person = (u: string) => ({ id: u, kind: 'human' as const, source: null })
   const aiDone = (userId: string) => createDecideListService({
-    companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+    companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
     actsFor: () => [], typeOff: (_co, type) => typesOff.has(type),
   }).aiDone(m(userId))
   const idOf = (subject: string) => interactions().find(r => handle().records.byIds([r.id])[0].title === subject)!.id

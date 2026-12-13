@@ -171,12 +171,19 @@ export interface MailSendInput {
  * (for a send whose result is unknown: 「…送ろうとしました（届いたか分かりません）」).
  */
 export interface MailAlreadySent {
-  messageId: string
-  by: string
+  /**
+   * null (with `by`, `at` null and `hidden: true`) when that mail is its parties' alone (当事者だけ, outbound-mail.md
+   * "Who reads a sent mail"): the sender is stopped all the same, told only `message` (`alreadySentHiddenText`), and
+   * nothing opens. Released apps read such an answer as none and show `error` (the sentence) as is.
+   */
+  messageId: string | null
+  by: string | null
   byName: string | null
-  at: string
+  at: string | null
   kind: SourceKind
   message: string
+  /** The earlier mail is not shown to this sender (see `messageId`). Absent otherwise. */
+  hidden?: true
   /**
    * True when nobody knows whether that send went out (`unknown`, 「届いたか分かりません」): `message`
    * then says 「…送ろうとしました（届いたか分かりません）」. Absent when it went (or is going) out.

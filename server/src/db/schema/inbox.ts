@@ -33,6 +33,15 @@ export const inboxSchema = `
     );
     CREATE INDEX IF NOT EXISTS idx_inbox_messages_interaction ON inbox_messages(company_id, interaction_id);
 
+    -- The members a received message reached (its reporter and the members in its To / CC): a received mail is read by
+    -- those it reached even on a sent mail's 「やりとり」 (outbound-mail.md "Who reads a sent mail"). Additive.
+    CREATE TABLE IF NOT EXISTS inbox_message_reached (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      interaction_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      PRIMARY KEY (company_id, interaction_id, user_id)
+    );
+
     -- A member's connection per channel: from where the next poll reads.
     CREATE TABLE IF NOT EXISTS inbox_connections (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,

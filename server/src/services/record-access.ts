@@ -94,7 +94,13 @@ export const CONCERNED_TYPES: ReadonlySet<string> = new Set(['approval', 'outbou
  * `reads` of a row not primed reads it alone.
  */
 export interface ConcernedCheck {
+  /** All of it: the record as it is. */
   reads(row: RecordAccessRow): boolean
+  /**
+   * Only a reduced view of it (a sent mail's 「送ったことだけ」, outbound-mail.md "Who reads a sent mail"), for a row
+   * `reads` refused. Absent = never.
+   */
+  stub?(row: RecordAccessRow): boolean
   prime(rows: readonly RecordAccessRow[]): void
 }
 export type ConcernedReading = (member: Member) => ConcernedCheck
@@ -106,8 +112,33 @@ export type ConcernedReading = (member: Member) => ConcernedCheck
  */
 export const BY_PLACE = 'by-place' as const
 
+/**
+ * A sent mail's 「やりとり」 (its receipt) says what was sent, so it is read by the mail's rule — asked of the rule for
+ * every `interaction` (a received message is not a receipt and the rule reads it by its place alone). Like
+ * `CONCERNED_TYPES`, a road that hands in no rule reads no interaction at all: a new road that forgets the rule shows
+ * too little, never a sent mail's subject (tests/unit/record-access-default-deny.test.ts).
+ */
+export const MAIL_RECEIPT_TYPE = 'interaction'
+
+/**
+ * What is made from a 「やりとり」 and copies its subject into its own title: a 返事のお願い (the 返事待ち of a mail sent
+ * with 「返事を待つ」, or one made when their answer came). Made from a sent mail's receipt, it is read exactly as that
+ * receipt, so it too is asked of the rule — and unreadable on a road without it. (A task made from a message is written
+ * by its maker, not copied, and reads by its place.)
+ */
+export const MAIL_DERIVED_TYPES: readonly string[] = ['reply_request']
+
+/** Whether a record of this type is asked of the rule (`ConcernedReading`) after its place: unreadable without it. */
+export const asksRule = (type: string): boolean => CONCERNED_TYPES.has(type) || type === MAIL_RECEIPT_TYPE || MAIL_DERIVED_TYPES.includes(type)
+
 export interface RecordReader {
   record(row: RecordAccessRow): boolean
+  /**
+   * Readable only as a reduced view (`ConcernedCheck.stub`): `record` says false for it, so a road that does not ask
+   * this shows nothing of it; a road that shows records (search, counts, the item, the hub, history) asks it and shows
+   * the reduced view only (`services/records.ts` `recordSummaries`'s `reduced`).
+   */
+  stub(row: RecordAccessRow): boolean
   /** Before asking `record` of many rows (a page of candidates): reads the concerned types' facts in one go. Optional to call. */
   prime(rows: readonly RecordAccessRow[]): void
   /** A file of the company folder (a file link's target). */
@@ -143,11 +174,15 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   }
   // Without the rule, a record of a concerned type is unreadable: a road that forgets it shows nothing too much.
   const concerns: ConcernedCheck | null = concerned === BY_PLACE ? null : concerned ? concerned(member) : { reads: () => false, prime: () => {} }
+  // A 「やりとり」 may be a sent mail's (`MAIL_RECEIPT_TYPE`, outbound-mail.md "Who reads a sent mail"): asked of the
+  // rule like the concerned types, so a road without it reads no interaction at all (default deny, not by place).
+  const asks = (r: RecordAccessRow): boolean => asksRule(r.type)
   return {
-    record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !CONCERNED_TYPES.has(r.type) || concerns.reads(r)),
+    record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
+    stub: r => concerns !== null && !!concerns.stub && asks(r) && inAudience(r.audience, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
     prime: rows => {
       if (concerns === null) return
-      const of = rows.filter(r => CONCERNED_TYPES.has(r.type))
+      const of = rows.filter(asks)
       if (of.length > 0) concerns.prime(of)
     },
     file,
@@ -180,7 +215,7 @@ export function recordReaders(
   concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
   // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
-  if (row.audience || CONCERNED_TYPES.has(row.type)) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
+  if (row.audience || (concerned !== BY_PLACE && asksRule(row.type))) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
   if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
   if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)

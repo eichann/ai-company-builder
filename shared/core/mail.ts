@@ -319,5 +319,14 @@ export function triedToSendText(kind: SourceKind, who: string | null, at: string
   return `${ALREADY_SENT_WHAT[kind]}は${by}が${when ? ` ${when} に` : ''}送ろうとしました（届いたか分かりません）`
 }
 
+/**
+ * The sentence when the earlier send is its parties' alone (当事者だけ, `mail-visibility.ts`; outbound-mail.md "Who reads a
+ * sent mail"): enough not to send twice — that a mail on this source already exists — and nothing else: not who, not
+ * when, not what, not whether it surely went (a send whose result is unknown reads the same: the safe reading).
+ */
+export function alreadySentHiddenText(kind: SourceKind): string {
+  return `${ALREADY_SENT_WHAT[kind]}は、すでにほかのメンバーが送っています（だれが・いつ・何を送ったかは表示できません）`
+}
+
 /** What a released app (which knows no 「それでも送る」) shows, as is, after the sentence. */
 export const ALREADY_SENT_OLD_APP_TEXT = 'それでも送るときは、アプリを新しくしてから、理由をひとこと書いて送ってください。何も送っていません。'

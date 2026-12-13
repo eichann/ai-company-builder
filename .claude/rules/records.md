@@ -1329,7 +1329,9 @@ Two types are read by their people, not by everyone at their place: an **approva
 person asked, whoever qualifies to approve it — themselves or as an absentee's delegate —, owners / admins; for a create
 of a record also whoever reads its source: `approvals.md` "Reading") and an **outbound draft** (its author alone while
 `draft` or `discarded` with no send started; once a send of it is in the ledger as `sending` / `sent` / `unknown` it is
-read at its place, as 「すでに〇〇さんが送りました」 / 「送ろうとしました」 need — they name those same sends).
+read by the company's 「送ったメールを見られる人」: `outbound-mail.md` "Who reads a sent mail" — the whole mail for its
+parties, a stub (`reader.stub`) or nothing for the place's other readers; its 「やりとり」 and a 返事のお願い made from
+that 「やりとり」 (`MAIL_DERIVED_TYPES`) follow it — except for a member their reply reached, who reads it in full).
 Their own APIs always asked that; every other road only asked the place, so a colleague's AI found other people's
 requests (a Skill's name, who asked whom, the state) and draft subjects through `POST /records-ai/query`.
 
@@ -1338,16 +1340,22 @@ requests (a Skill's name, who asked whom, the state) and draft subjects through 
   (`services/approval-access.ts` `createApprovalAccess` + `concernedReadingOf`, the approval service uses the same
   object) and hands it to every reading service: records (search, counts, a record, the hub, history, back links),
   the engine, record-find, 決めること, notices and the push signal, 見られる人, 気づき, the contact card, the inbox,
-  decisions' links, ai-runs. **Without it a record of such a type is unreadable** (a road that forgets it shows too
-  little, never too much).
+  decisions' links, ai-runs, message-work, identities. **Without it a record of such a type — and any `interaction`,
+  which may be a sent mail's receipt — is unreadable** (a road that forgets it shows too little, never too much;
+  `tests/unit/record-access-default-deny.test.ts`).
 - **A page at a time**: a road that checks many candidates calls `reader.prime(rows)` first (`primed(reader, rows)`;
   records' query and 「あなたの番」, record-find, 決めること's `readAll`), so the rule reads states, links, fixed
   contents and source records for 500 rows in a few queries; a row not primed is read alone. Measured: the AI's
   count of approval requests over 5,000 of them, 238 ms → 29 ms for a member not among their people (place only: 11 ms).
 - `BY_PLACE` (the third argument) is for questions about a place only — whether a person named on a record can read
   where it is (the service writer, `canRead`, `bundle-place`), whether an approver reads a request's folder, the
-  claims `source-slots.ts` `heldBy` reads (an approval with a source is read by its folder's and source's readers
-  anyway; a send is a draft whose send started) — never for an answer that shows a record.
+  claims `source-slots.ts` `heldBy` reads and the source record itself (a 連絡 may be a sent mail's 「やりとり」;
+  `heldBy`, `approval-access.ts` `readsSource` and a create's source) (an approval with a source is read by its folder's and source's readers
+  anyway; a send is a draft whose send started; whether its sender is told who sent it asks the full rule again) —
+  never for an answer that shows a record.
+- **A stub** (`ConcernedReading.stub`, `RecordReader.stub`): a reduced view of the same record from the same rule
+  (sent mail under 当事者だけ（チームには送ったことだけ）). `record()` stays false for it, so a road that does not know
+  stubs shows nothing; the roads that do reduce the summary (`recordSummaries(…, reduced)`: `reduced: true`).
 - Tests: `approvals.test.ts` 「every other road to a record」 (the AI's query and its count, the item, its history, a
   person's query and item, the deal's back links; precedents; values of an unreadable record), `outbound-mail.test.ts`
   (a colleague finds no draft, then finds the sent mail), `insights-service.test.ts` (another author's draft is no

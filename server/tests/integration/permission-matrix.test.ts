@@ -388,6 +388,8 @@ const MATRIX: Row[] = [
   // 「もう一方の AI に聞く」 (chat-and-agents.md "Asking the other AI"): owner/admin, like the other AI settings.
   r('GET /api/companies/:companyId/second-opinion', w => ({ path: `${C(w)}/second-opinion` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/second-opinion', w => ({ path: `${C(w)}/second-opinion`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/mail-visibility', w => ({ path: `${C(w)}/mail-visibility` }), [200, 200, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/mail-visibility', w => ({ path: `${C(w)}/mail-visibility`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
 
   // Task settings (tasks.md): every member reads, owner/admin change
   // The admin console's home: owner/admin; a department manager sees their departments' attention only

@@ -30,6 +30,7 @@ import { agentEventsRoute } from './routes/agent-events'
 import { agentSandboxRoute } from './routes/agent-sandbox'
 import { agentBrowserRoute } from './routes/agent-browser'
 import { secondOpinionRoute } from './routes/second-opinion'
+import { mailVisibilityRoute } from './routes/mail-visibility'
 import { taskSettingsRoute } from './routes/task-settings'
 import { adminHomeRoute } from './routes/admin-home'
 import { securityAlertsRoute } from './routes/security-alerts'
@@ -216,6 +217,7 @@ app.route('/api/companies/:companyId', agentEventsRoute)
 app.route('/api/companies/:companyId', agentSandboxRoute)
 app.route('/api/companies/:companyId', agentBrowserRoute)
 app.route('/api/companies/:companyId', secondOpinionRoute)
+app.route('/api/companies/:companyId', mailVisibilityRoute)
 app.route('/api/companies/:companyId', taskSettingsRoute)
 app.route('/api/companies/:companyId', adminHomeRoute)
 app.route('/api/companies/:companyId', securityAlertsRoute)

@@ -30,6 +30,7 @@ import { createRecordService, type RecordService } from '../../src/services/reco
 import { createDecisionService, type DecisionService } from '../../src/services/decisions'
 import { createRecordContentErasure, type RecordContentErasure } from '../../src/services/record-contents'
 import type { Member } from '../../src/services/access'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-01T00:00:00.000Z'
 let conn: Database.Database
@@ -90,8 +91,8 @@ beforeEach(() => {
     companyData: source, transactions: sqliteTransactions(conn), clock, ids,
     isMember: (_c: string, userId: string) => PEOPLE.includes(userId), roleOf, notify: () => {},
   }
-  engine = createRecordEngine({ ...base, files: { appendHistoryLine: async () => true, fileAtCommit: async () => false }, managedFolders: () => [] })
-  service = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} } })
+  engine = createRecordEngine({ ...base, concerned: concernedOver(source), files: { appendHistoryLine: async () => true, fileAtCommit: async () => false }, managedFolders: () => [] })
+  service = createRecordService({ companyData: source, concerned: concernedOver(source), clock, indexer: { schedule: async () => {} } })
   const writer = createServiceRecordWriter(base)
   decisions = createDecisionService({ companyData: source, writer, ids, tokenDigest: { digest: (t: string) => createHash('sha256').update(t).digest('hex') } })
   erasure = createRecordContentErasure({

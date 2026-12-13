@@ -23,7 +23,7 @@ import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginService } from './plugins'
-import { audienceUserIds, BY_PLACE, CONCERNED_TYPES, recordReader, recordReaders, type ConcernedReading } from './record-access'
+import { asksRule, audienceUserIds, BY_PLACE, recordReader, recordReaders, type ConcernedReading } from './record-access'
 import { recordsMadeFrom } from './record-engine'
 
 const SUBJECTS_MAX = 200
@@ -46,7 +46,7 @@ export interface PluginAudienceDeps {
   plugins: Pick<PluginService, 'businessPlugin' | 'typeOwner'>
   /** The company's apps read their records again. */
   changed: (companyId: string) => void
-  /** Who reads an approval request or an outbound draft (record-access.ts `CONCERNED_TYPES`); without it none is counted. */
+  /** The one rule of who reads a record (records.md "Records read by the people they concern"); without it none of the types it decides is counted. */
   concerned?: ConcernedReading
 }
 
@@ -203,8 +203,9 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       // Records read by the same rules are asked about once: hundreds share one folder.
       const places = new Map<string, { row: RecordAccessRow; count: number }>()
       for (const row of rows) {
-        // A record read by its people (an approval request, a draft) is its own group: its readers are not its place's.
-        const key = CONCERNED_TYPES.has(row.type) ? JSON.stringify(['record', row.id])
+        // A record the rule decides (an approval, a mail, a 「やりとり」, a 返事のお願い) is its own group: its readers are
+        // its people, not its place's.
+        const key = asksRule(row.type) ? JSON.stringify(['record', row.id])
           : JSON.stringify([row.scopeId, row.path, row.folder, row.personalOwner, row.members, row.memberSets ?? null, row.audience?.id ?? null])
         const seen = places.get(key)
         if (seen) seen.count++

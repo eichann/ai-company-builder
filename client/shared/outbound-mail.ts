@@ -85,6 +85,8 @@ export const MAIL_WORDS = {
   attachmentOpened: 'ファイルを開きました。',
   alreadySentOpen: '開く',
   alreadySentAsk: '送る前に、先に送られたメールを確かめてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
+  /** The earlier mail is its parties' alone (当事者だけ): nothing to open, so nothing to check first. */
+  alreadySentAskHidden: '二重に送らないよう、本当に送るかを考えてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
   resendReason: 'それでも送る理由',
   resendReasonPlaceholder: '例：先方から別の担当者にも送ってほしいと言われたため',
   resendButton: 'それでも送る',
@@ -287,8 +289,12 @@ export function isResendReason(v: unknown): v is string {
 export function readAlreadySent(v: unknown): MailAlreadySent | null {
   if (!v || typeof v !== 'object') return null
   const o = v as Record<string, unknown>
-  if (typeof o.messageId !== 'string' || !RECORD_ID.test(o.messageId) || typeof o.by !== 'string' || typeof o.at !== 'string' || typeof o.message !== 'string') return null
-  if (!(SOURCE_KINDS as readonly unknown[]).includes(o.kind)) return null
+  if (!(SOURCE_KINDS as readonly unknown[]).includes(o.kind) || typeof o.message !== 'string') return null
+  // Its parties' alone (当事者だけ, outbound-mail.md "Who reads a sent mail"): the sentence only, nothing to open.
+  if (o.hidden === true) {
+    return { messageId: null, by: null, byName: null, at: null, kind: o.kind as MailAlreadySent['kind'], message: o.message.slice(0, 300), hidden: true }
+  }
+  if (typeof o.messageId !== 'string' || !RECORD_ID.test(o.messageId) || typeof o.by !== 'string' || typeof o.at !== 'string') return null
   return {
     messageId: o.messageId, by: o.by, byName: typeof o.byName === 'string' ? o.byName : null, at: o.at,
     kind: o.kind as MailAlreadySent['kind'], message: o.message.slice(0, 300),

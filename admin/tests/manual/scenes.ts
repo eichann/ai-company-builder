@@ -330,7 +330,7 @@ export const scenes: Scene[] = [
   // ── 8節 仕事の進め方 ─────────────────────────────────────────────────────
   {
     id: 'advanced-index',
-    about: '「詳しい設定」: its six headings, with 「変えています」 where 検証A社 changed something.',
+    about: '「詳しい設定」: its seven headings, with 「変えています」 where 検証A社 changed something.',
     path: at('/advanced'),
     api: { [`GET ${API}/features`]: ok(firstMonthFeatures), [`GET ${API}/task-settings`]: ok(firstMonthTasks) },
     annotations: [

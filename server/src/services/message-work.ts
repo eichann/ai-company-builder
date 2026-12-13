@@ -14,11 +14,11 @@ import { WORK_FROM_MESSAGE_TYPES } from '../../shared/core/interaction-closure'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordAccessRow } from '../ports/records'
 import type { Member } from './access'
-import { linkAllowed, recordReader } from './record-access'
+import { linkAllowed, recordReader, type ConcernedReading } from './record-access'
 
-/** What a member reads now, as 決めること reads it: their reader, the type's 「使う機能」 on, not a stopped connection's record. */
-export function memberReads(member: Member, handle: CompanyData, typeOff: (companyId: string, type: string) => boolean): (r: RecordAccessRow) => boolean {
-  const reader = recordReader(member, handle.scopes.listWithRules())
+/** What a member reads now, as 決めること reads it: their reader (with the one rule, records.md), the type's 「使う機能」 on, not a stopped connection's record. */
+export function memberReads(member: Member, handle: CompanyData, typeOff: (companyId: string, type: string) => boolean, concerned: ConcernedReading | undefined): (r: RecordAccessRow) => boolean {
+  const reader = recordReader(member, handle.scopes.listWithRules(), concerned)
   const old = new Set(handle.plugins.oldConnectionRecordIds())
   return r => !old.has(r.id) && !typeOff(member.companyId, r.type) && reader.record(r)
 }

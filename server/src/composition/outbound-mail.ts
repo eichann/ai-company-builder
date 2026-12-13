@@ -34,6 +34,8 @@ export interface OutboundMailWiringDeps {
   taskSettings: Pick<TaskSettingsService, 'settingsOf'>
   /** 「使う機能」 受信の振り分け・返事のお願い (records.md "Features on and off"). */
   inboxOn: (companyId: string) => boolean
+  /** The one rule of concerned records (approval-access.ts): who reads an earlier send (outbound-mail.md "Who reads a sent mail"). */
+  concerned: OutboundMailDeps['concerned']
 }
 
 export function wireOutboundMail(deps: OutboundMailWiringDeps) {
@@ -47,6 +49,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
   const outboundMail = createOutboundMailService({
     ...shared,
     slots: sourceSlots,
+    concerned: deps.concerned,
     writer: serviceRecords,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     payloads: fixedPayloads,

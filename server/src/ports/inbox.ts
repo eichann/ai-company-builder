@@ -64,6 +64,10 @@ export interface InboxRepository {
   recentSourceRefs(reporterId: string, channel: InboxChannel, limit: number): string[]
   /** false when the message was already there (another reporter got there first). */
   insertMessage(row: InboxMessageRow): boolean
+  /** A received message on this interaction reached these members (its reporter, the members in its To / CC). */
+  addReached(interactionId: string, userIds: string[]): void
+  /** Which of these interactions a received message reached this member on (`addReached`, or a received message they reported). */
+  reachedOf(interactionIds: string[], userId: string): string[]
 
   connection(userId: string, channel: InboxChannel): InboxConnectionRow | null
   connections(userId: string): InboxConnectionRow[]

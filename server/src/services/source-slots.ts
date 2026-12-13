@@ -79,20 +79,23 @@ export function createSourceSlots(deps: SourceSlotsDeps) {
     readsSource(member: Member, source: Source): boolean {
       const handle = deps.companyData.forCompany(member.companyId)
       const row = handle.records.byIds([sourceRecordId(source)])[0]
-      return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
+      // A place question (a 連絡 may be a sent mail's 「やりとり」, which the rule decides only when shown): BY_PLACE.
+      return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules(), BY_PLACE).record(row)
     },
 
     /**
-     * The earlier work on `source` the member may be told about, oldest first: only when they read
-     * the source, and only claims whose record they read. Synchronous, so a caller can check and
-     * write in one stretch (no other request runs in between).
+     * The earlier work on `source` that stops the member, oldest first: only when they read the
+     * source, and only claims whose record they read by its place (BY_PLACE). Whether they are told
+     * who sent it is the caller's question to the full rule (outbound-mail.ts `earlierSend`: a sent
+     * mail they may not read is an anonymous answer; outbound-mail.md "Who reads a sent mail").
+     * Synchronous, so a caller can check and write in one stretch (no other request runs in between).
      */
     heldBy<C extends SourceClaim>(member: Member, source: Source, claims: readonly C[]): C[] {
       if (claims.length === 0) return []
       const handle = deps.companyData.forCompany(member.companyId)
       const scopes = handle.scopes.listWithRules()
       const sourceRow = handle.records.byIds([sourceRecordId(source)])[0]
-      if (!sourceRow || sourceRow.removedAt !== null || !recordReader(member, scopes).record(sourceRow)) return []
+      if (!sourceRow || sourceRow.removedAt !== null || !recordReader(member, scopes, BY_PLACE).record(sourceRow)) return []
       // A claim is an approval request or a send (both concerned types: record-access.ts `CONCERNED_TYPES`), read by
       // its place here — for both, its place and its source are exactly who reads it: an approval with a source is a
       // create, read by whoever reads its folder and its source (approval-access.ts); a send is a draft whose send has started, which its place may know of (outbound-mail.md "One send per source").

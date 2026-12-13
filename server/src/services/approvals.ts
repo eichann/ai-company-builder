@@ -59,6 +59,7 @@ import type { FixedPayloadService } from './fixed-payloads'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, recordReader } from './record-access'
+import type { ConcernedReading } from './record-access'
 import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { audienceOfSources, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
@@ -137,6 +138,8 @@ export interface ApprovalDeps {
   memberName?: (companyId: string, userId: string) => string | null
   /** Who reads a request (services/approval-access.ts; default: built over these deps). Composition shares one with every other road. */
   access?: ApprovalAccess
+  /** The one rule every road reads concerned records by (composition's, with who reads a sent mail); built here without it. */
+  concerned?: ConcernedReading
 }
 
 interface Loaded extends ApprovalFacts {
@@ -177,7 +180,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   const slots = deps.slots ?? createSourceSlots({ companyData })
   const access = deps.access ?? createApprovalAccess({ companyData, fixed, managedFolders: deps.managedFolders, actsFor: deps.actsFor })
   /** Every reader of other records here also reads approval requests by the one rule (precedents, similar requests). */
-  const concerned = concernedReadingOf(companyData, access)
+  const concerned = deps.concerned ?? concernedReadingOf(companyData, access)
   /** Bound once by composition (`useMeetingLink`); without it 「同じ」 never links the meeting. */
   let meetingLink: MeetingBundleLink | null = null
   const locks = new Map<string, Promise<unknown>>()
