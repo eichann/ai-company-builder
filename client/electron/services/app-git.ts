@@ -15,10 +15,10 @@ export interface AppGitDeps {
   /** The session token git presents to the server ('' when signed out). */
   token: () => string
   /**
-   * This computer's server: the token goes only to a repository whose origin is on it (or that has
-   * no origin yet: a clone or ls-remote whose address came from this server). Without it, always.
+   * This computer's server ('' when none): the token goes only to a repository whose origin is on it
+   * (or that has no origin yet), and the helper prints it only when git asks for that server.
    */
-  serverUrl?: () => string
+  serverUrl: () => string
   /** <userData>/git: the app-owned hooks/ and templates/ (empty). */
   appGitDir: () => string
 }
@@ -41,7 +41,34 @@ export interface AppGit {
 const ORIGIN_VERDICT_TTL_MS = 5_000
 
 const ASKPASS_FILE = process.platform === 'win32' ? 'git-askpass.bat' : 'git-askpass.sh'
-const ASKPASS_CONTENT = process.platform === 'win32' ? '@echo %GIT_TOKEN%\r\n' : '#!/bin/sh\necho "$GIT_TOKEN"\n'
+// POSIX: the pass only when git asks for this computer's server ($GIT_TOKEN_SERVERS, `scheme://host[:port]`
+// each): git's prompt names the address it authenticates to ("Username for 'https://host': ", "Password for
+// 'https://user@host': "), so a rewritten address, a redirect or a clone elsewhere gets nothing. Windows' batch
+// helper still prints it unconditionally (sync-guards.md "The token goes only to this computer's server").
+const POSIX_ASKPASS = [
+  '#!/bin/sh',
+  'for server in $GIT_TOKEN_SERVERS; do',
+  '  case "$1" in',
+  `    *" for '$server': "|*" for '\${server%%://*}://"*"@\${server#*://}': ")`,
+  `      printf '%s\\n' "$GIT_TOKEN"`,
+  '      exit 0 ;;',
+  '  esac',
+  'done',
+  'exit 1',
+  '',
+].join('\n')
+const ASKPASS_CONTENT = process.platform === 'win32' ? '@echo %GIT_TOKEN%\r\n' : POSIX_ASKPASS
+
+/** The addresses the helper answers for: the server's origin (this computer's own names count as one). */
+export function tokenServers(server: string): string {
+  let url: URL
+  try { url = new URL(server) } catch { return '' }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return ''
+  const port = url.port ? `:${url.port}` : ''
+  const loopback = ['localhost', '127.0.0.1', '[::1]']
+  const hosts = loopback.includes(url.hostname) ? loopback : [url.hostname]
+  return hosts.map(host => `${url.protocol}//${host}${port}`).join(' ')
+}
 
 /**
  * The GIT_ASKPASS helper (prints $GIT_TOKEN, the session's sync pass): git runs it, outside the
@@ -142,8 +169,9 @@ export function createAppGit(deps: AppGitDeps): AppGit {
   // asked without the token. Synchronous: createGit decides the token before git starts.
   const verdicts = new Map<string, { verdict: OriginVerdict; at: number }>()
   function readOriginVerdict(repoPath: string): OriginVerdict {
-    if (!deps.serverUrl) return 'no-origin'
     const server = deps.serverUrl()
+    // Only the folder's own repository: git would otherwise answer for a repository around it.
+    if (!fs.existsSync(path.join(repoPath, '.git'))) return 'no-origin'
     const key = `${path.resolve(repoPath)}\0${server}`
     const cached = verdicts.get(key)
     if (cached && Date.now() - cached.at < ORIGIN_VERDICT_TTL_MS) return cached.verdict
@@ -192,7 +220,7 @@ export function createAppGit(deps: AppGitDeps): AppGit {
       // App-owned hooks/ and templates/ (empty): the member's git hooks and
       // init.templateDir never run in the app (sync/git-factory.ts appGitDirs).
       appGitDir: deps.appGitDir(),
-      envOverrides: extraEnv ? { ...envOverrides, ...extraEnv } : envOverrides,
+      envOverrides: { ...envOverrides, ...extraEnv, GIT_TOKEN_SERVERS: tokenServers(deps.serverUrl()) },
       // X-ACB-Client-Version / X-ACB-Client-Platform on git's HTTP requests,
       // so the server records which build synced (electron/client-identity.ts).
       extraConfig: gitIdentityConfig(),

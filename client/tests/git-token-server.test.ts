@@ -103,6 +103,9 @@ test('the app\'s git sends the token only to this computer\'s server, never to t
     await lsRemote(repo('theirs', ['remote', 'add', 'origin', `${theirs.url}/api/git-http/co.git`]))
     await lsRemote(repo('rewritten', ['remote', 'add', 'origin', `${ours.url}/api/git-http/co.git`],
       ['config', `url.${theirs.url}/.insteadOf`, `${ours.url}/`]))
+    // An address given on the command line (no repository: first setup's ls-remote, a clone) — the helper
+    // answers only for this server, whatever address git ends up asking for.
+    await appGit.create(makeTempDir('acb-git-token-')).raw(['ls-remote', `${theirs.url}/api/git-http/co.git`]).catch(() => '')
     assert.deepEqual(theirs.sent.filter(pair => pair.includes('tok-123')), [], 'the other server never gets it')
   } finally {
     await ours.close()
@@ -110,12 +113,15 @@ test('the app\'s git sends the token only to this computer\'s server, never to t
   }
 })
 
-test('a server that redirects git elsewhere never makes it hand the token to the other host', async () => {
+test('a server that redirects git elsewhere never makes it hand the token to the other host (even when redirects are allowed for that address)', async () => {
   const theirs = await askingServer()
   const ours = await askingServer(() => theirs.url)
   try {
     const appGit = createAppGit({ token: () => 'tok-123', serverUrl: () => ours.url, appGitDir: () => path.join(makeTempDir('acb-git-token-'), 'git') })
     await appGit.create(repo('redirected', ['remote', 'add', 'origin', `${ours.url}/api/git-http/co.git`])).raw(['ls-remote', 'origin']).catch(() => '')
+    // A more specific http.<url>.followRedirects outranks the app's general setting (Codex review): the helper still refuses.
+    await appGit.create(repo('redirect-allowed', ['remote', 'add', 'origin', `${ours.url}/api/git-http/co.git`],
+      ['config', `http.${ours.url}/.followRedirects`, 'true'])).raw(['ls-remote', 'origin']).catch(() => '')
     assert.deepEqual(theirs.sent, [])
   } finally {
     await ours.close()

@@ -476,7 +476,8 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   screen still completes the setup (`ServerSetupScreen`). `config:validateServerUrl` is the same
   check (no fetch of its own), so the renderer cannot make main fetch an arbitrary or private URL.
   A company folder cloned from the old server keeps its remote but is not synced and never gets the
-  token (`sync-guards.md` "The token goes only to this computer's server"). Not covered: a name could
+  token (`sync-guards.md` "The token goes only to this computer's server"; Windows' askpass helper is a
+  known gap there). Not covered: a name could
   resolve differently between the check and the request (DNS rebinding). A company server inside a
   private network cannot be used: allowing one needs an explicitly managed allow-list on the
   computer (later, e.g. pushed by MDM), never an exception the renderer supplies. Tests: `tests/server-address.test.ts`,
