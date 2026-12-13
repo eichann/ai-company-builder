@@ -442,7 +442,9 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
   }
 
   it('whenever it says no, the first rows decide exactly as all of them (2000 seeded lives, also when covering someone)', () => {
+    // Counted apart: the cases as before (a task and a reply request, no `workArrivals`) and the new ones.
     let decided = 0
+    let decidedNew = 0
     let differ = 0
     for (let seed = 1; seed <= 2000; seed++) {
       // A task (⑦ only) and a reply request (① takes its time from the arrival).
@@ -456,7 +458,8 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
         const same = JSON.stringify(decisionKindOf(first)) === JSON.stringify(decisionKindOf(all))
         if (!same) differ++
         if (!needsOlderRows(first)) {
-          decided++
+          if (type !== 'deal_task' && !workArrivals) decided++
+          else decidedNew++
           expect(decisionKindOf(first)).toEqual(decisionKindOf(all))
         }
       }
@@ -465,6 +468,7 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
     // The lives do hold answers the first rows alone get wrong (so the check above means something)…
     expect(differ).toBeGreaterThan(100)
     // …and most are decided by their first rows (the point of reading a few first).
-    expect(decided).toBeGreaterThan(4000)
+    expect(decided).toBeGreaterThan(2000)
+    expect(decidedNew).toBeGreaterThan(2000)
   })
 })

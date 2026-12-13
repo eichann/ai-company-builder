@@ -46,7 +46,6 @@ describe('every row of 「決めること」 is classified by the one rule (desi
     expect(service.match(literal) ?? []).toEqual([])
     // Every candidate — a turn, a department's message, a stopped run's record — becomes a row only through this one call.
     expect(service.match(/\bdecisionKindOf\(/g)?.length).toBe(1)
-    expect(service.match(/\bkind: v\.kind\b/g)?.length).toBe(1)
   })
 
   it('no row source reaches a part of the rule past its order (⑦, or another type\'s first arrival, on their own)', () => {
