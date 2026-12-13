@@ -327,11 +327,14 @@ describe('before saving', () => {
     expect(save(people('pa-member')).ok).toBe(true)
     const before = JSON.stringify([linked(), get()])
     // pa-reader cannot read 営業部, so gains nothing and is named as such; an admin always reads.
-    expect(preview(people('pa-member', 'pa-boss2', 'pa-reader', 'pa-admin'))).toEqual({
-      // The two approval requests of the earlier test are read by their people (the rule), not by the audience: never gained.
-      records: get().records, gained: { userIds: ['pa-boss2'], records: get().records - 2 },
-      cannotReadFolder: [{ userId: 'pa-reader', folders: ['営業部'] }],
-    })
+    // Approval requests are read by their people, not by the audience's place (review 2026-12-13 #1): pa-boss2 gains
+    // every record but the requests they are not among (the one they asked for themselves they gain).
+    const requests = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval' AND removed_at IS NULL AND audience_id = ?").get(CO, chosenId()) as { n: number }).n
+    expect(requests).toBeGreaterThan(1)
+    const shown = preview(people('pa-member', 'pa-boss2', 'pa-reader', 'pa-admin'))
+    expect(shown).toMatchObject({ records: get().records, gained: { userIds: ['pa-boss2'] }, cannotReadFolder: [{ userId: 'pa-reader', folders: ['営業部'] }] })
+    expect(shown.gained.records).toBeLessThan(get().records)
+    expect(shown.gained.records).toBeGreaterThanOrEqual(get().records - requests)
     expect(preview(EVERYONE)).toMatchObject({ gained: { userIds: ['pa-boss', 'pa-boss2'] }, cannotReadFolder: [] })
     expect(JSON.stringify([linked(), get()])).toBe(before)
     expect(save(people('pa-reader'))).toMatchObject({ ok: true, value: { cannotReadFolder: [{ userId: 'pa-reader', folders: ['営業部'] }] } })

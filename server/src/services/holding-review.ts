@@ -6,7 +6,7 @@
  * take it into the folder or discard it. So:
  *
  * - **Who** (I5, one check: `reviewable`): someone who reads the folder now and is an owner / admin
- *   or a 部署の管理役 of its department (`canManagePath`, the private folders' own rule); an item of a
+ *   or a 部署の管理役 of its department (`canManagePrivateFolder`, the private folders' own rule); an item of a
  *   folder that is no longer private (deleted, made public): owners / admins only. Anyone else gets
  *   the same 404 as an item that does not exist — never a hint that the folder or the item exists.
  * - **Taking in is the reviewer's own push** (I6): ONE commit into the folder's repository, pushed
@@ -77,8 +77,11 @@ export interface HoldingReviewDeps {
   transactions: Transactions
   clock: Clock
   companyLock: CompanyLock
-  /** Owner/admin anywhere; a manager inside their department (services/private-folders.ts `canManagePath`). */
-  canManagePath: (actor: Member, path: string) => boolean
+  /**
+   * Owner/admin anywhere; a manager of its department who reads it (services/private-folders.ts
+   * `canManagePrivateFolder`: one they do not read is not theirs to know of, owner decision 2026-12-13).
+   */
+  canManagePrivateFolder: (actor: Member, folder: PrivateFolderRecord) => boolean
   /** The reviewer as the push checker sees them (the snapshot git-http builds for their own push). */
   pushSnapshot: (actor: Member) => PusherSnapshot
   /** The caller's membership read now (services/access.ts): under the lock, a role changed meanwhile counts. */
@@ -162,7 +165,7 @@ function standingOf(key: string, tip: Map<string, FolderFile>, base: Map<string,
 }
 
 export function createHoldingReviewService(deps: HoldingReviewDeps) {
-  const { companyData, accounts, blobs, transactions, clock, companyLock, canManagePath, pushSnapshot, memberOf } = deps
+  const { companyData, accounts, blobs, transactions, clock, companyLock, canManagePrivateFolder, pushSnapshot, memberOf } = deps
 
   const expiresAt = (item: HoldingItem) => new Date(Date.parse(item.finishedAt ?? item.createdAt) + HOLDING_ITEM_DAYS * DAY_MS).toISOString()
 
@@ -177,7 +180,7 @@ export function createHoldingReviewService(deps: HoldingReviewDeps) {
     const folder = handle.privateFolders.get(item.scopeId)
     if (!folder) return hasFullAccess(actor.role) ? ok({ handle, item, folder: null }) : NOT_FOUND()
     if (!canReadPrivateScope(folder.scope, actor.userId, actor.role)) return NOT_FOUND()
-    if (!hasFullAccess(actor.role) && !canManagePath(actor, folder.scope.path)) return NOT_FOUND()
+    if (!canManagePrivateFolder(actor, folder)) return NOT_FOUND()
     return ok({ handle, item, folder })
   }
 

@@ -476,8 +476,6 @@ export interface SkillsResult {
   error?: string
 }
 
-export interface StartToolResult { success: boolean; port?: number; pid?: number; alreadyRunning?: boolean; error?: string }
-export interface StopToolResult { success: boolean; message?: string; error?: string }
 
 export interface ClaudeCodeStatus {
   available: boolean
@@ -535,6 +533,8 @@ export interface IpcInvokeChannels {
   // File system (every path is checked against the allowed roots)
   'dialog:selectDirectory': { args: []; result: string | null }
   'fs:registerAllowedRoot': { args: [path: string]; result: { success: boolean } }
+  /** A remembered company folder opened again: the signed-in account's company, and that company's folder only. */
+  'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string } }
   'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
   'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
   'fs:readFile': { args: [path: string]; result: string | null }
@@ -894,8 +894,6 @@ export interface IpcInvokeChannels {
   'skillAsk:ask': { args: [rootPath: string, skillPath: string]; result: SkillAskResult }
   'skillAsk:place': { args: [rootPath: string, approvalId: string, hash: string, reason: string]; result: SkillPlaceResult }
   'skillShelf:openBackup': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
-  'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
-  'tools:stop': { args: [toolPath: string]; result: StopToolResult }
   'shell:openExternal': { args: [url: string]; result: SimpleResult }
 
   // Settings
@@ -1268,6 +1266,7 @@ export interface ElectronAPI {
   // File system
   selectDirectory: Invoke<'dialog:selectDirectory'>
   registerAllowedRoot: Invoke<'fs:registerAllowedRoot'>
+  openCompanyFolder: Invoke<'fs:openCompanyFolder'>
   readDirectory: Invoke<'fs:readDirectory'>
   /** maxDepth defaults to 2. */
   readDirectoryTree: (path: string, maxDepth?: number) => Promise<InvokeResult<'fs:readDirectoryTree'>>
@@ -1335,9 +1334,7 @@ export interface ElectronAPI {
   makeSkillPrivate: Invoke<'skills:makePrivate'>
   toggleSkillNurturing: Invoke<'skills:toggleNurturing'>
 
-  // Tools (Web apps)
-  startTool: Invoke<'tools:start'>
-  stopTool: Invoke<'tools:stop'>
+  // Opening a link in the member's browser
   openExternal: Invoke<'shell:openExternal'>
 
   // Config

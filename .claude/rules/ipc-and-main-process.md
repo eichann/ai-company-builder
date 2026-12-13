@@ -42,8 +42,10 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   the member's own API keys, and `brokerKeys:moveFromEnv`, which reads a `.env` key in main, sends
   it and removes it locally only after the server kept it: `key-broker.md`), `download-choices`
   (git:sparse*, git:folderSizes), `skills` (skills:*, scan + cache), `skill-shelf` (skillShelf:publish / editLocally / restoreCompany / requestPublish / openBackup and the event
-  `skillShelf:changed`: a company without the shared folder, `plugins.md` "The Skill shelf in the app"; and `asks.ts` skillAsk:state / ask / place: 「管理する人に頼む」 in a company with the shared folder, `approvals.md` "Skills asked to be shared"), `tools` (tools:start/stop,
-  shell:openExternal; running tools stop on quit), `app-link` (appLink:serverOffer / acceptServer /
+  `skillShelf:changed`: a company without the shared folder, `plugins.md` "The Skill shelf in the app"; and `asks.ts` skillAsk:state / ask / place: 「管理する人に頼む」 in a company with the shared folder, `approvals.md` "Skills asked to be shared"), `shell` (shell:openExternal: http / https / mailto
+  and a connector's declared app link, `external-url.ts`; a skill's `tools/<tool>` web app is no longer started from
+  the app — tools:start / stop removed 2026-12-13, owner decision: it ran a skill's code unasked, 12/5 audit High #7;
+  plugins replace it; `ipc-app.test.ts` pins that neither channel is registered), `app-link` (appLink:serverOffer / acceptServer /
   dismissServer: the invitation link's server address, below), `chat` (`server-config.ts`: what the embedded
   chat server gets; `system-prompt.ts`; `own-words-ipc.ts` chat:markOwnWords: 「本人の頼み」's one-turn mark, from a
   window that shows the consultation, at a send press the shell saw on it, `chat-and-agents.md` "The person's own words"; `hidden-starts.ts` chat:hiddenClaim / hiddenStatus and the event
@@ -122,7 +124,7 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   IPC and its quit hooks (`AppLifecycle` in `features/ports.ts`), and returns what other features
   need. `agent-control` (AI policy, emergency stop + push channel, AI action log), `chat-history`
   (history store, hand-offs), `sync` (git:sync, commit messages, git-history), `private-folders`,
-  `broker` (tokens, own keys, tools). No Electron, and no window event is sent from a wire
+  `broker` (tokens, own keys). No Electron, and no window event is sent from a wire
   module: sends stay where `ipc-inventory.txt` records them (`main.ts` passes a callback).
 - `electron/services/` — shared state as explicit objects instead of module variables:
   `config-store.ts` (config.json, cached, written atomically), `api-key-store.ts` (the API key,
@@ -201,7 +203,7 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
 - **Features do not reach into each other.** `electron/features/<a>` imports a value from
   `electron/features/<b>` only through the files listed in `MAIN_FEATURE_IMPORT_EXCEPTIONS`
   (`architecture-boundaries.test.ts`, one entry per imported file with its reason, each must keep
-  occurring): today agent-control → plugins (fetch, store), broker → tools/ipc, fs and
+  occurring): today agent-control → plugins (fetch, store), fs and
   git-history → backups/keep-current, sync → git-history/ipc. Otherwise main.ts (or a wire
   module) injects what one feature needs from another, or the shared part leaves `features/`
   (`electron/file-guards.ts`, used by fs and backups, moved out on 2026-11-09 so the two no
@@ -393,7 +395,7 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
 ## Guards on what the renderer hands main (keep them)
 
 - Every renderer path (all `fs:*`, `local-file://`, `editor:backupBeforeOverwrite`, `editor:backupEdits`, `editor:saveImage`, `env:*`,
-  `git:*` incl. sync / log / commitFileDiff, `backup:*`, `skills:*`, `tools:start`)
+  `git:*` incl. sync / log / commitFileDiff, `backup:*`, `skills:*`)
   goes through `AllowedRoots.validate` (`client/electron/allowed-roots.ts`): inside a registered
   company root **by name and by real location** — every symlink resolved (`realpathSync.native`;
   for a missing path its deepest existing ancestor, dangling links followed), compared in NFC
@@ -402,6 +404,34 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   (lexically outside keeps `Access denied: path is outside allowed directories`). Why: a link a
   teammate committed (`営業/メモ.md -> ~/.zshrc`, `資料 -> /`) let the app read and overwrite
   anything the member's account can (IPC security review, 2026-10). Test: `ipc-path-guard.test.ts`.
+- **Which folders are roots** (security review 2026-12-13 #13): a folder the member picked in the dialog
+  (`dialog:selectDirectory`), a working folder `companySetup:openWorkingFolder` checked, or a remembered company folder
+  `fs:openCompanyFolder(companyId, folder)` opened — only for a company of the signed-in account and only that company's
+  folder (a clone whose origin is its repository, or, without the shared folder, one with no `.git` that this account
+  chose as the company's working folder before — `services/account-folders.ts`, per account; at the update, the first
+  account signed in after it keeps the folders it opens, unless another account chose one since (`upgrade.json`,
+  `claimUpdate`/`usedBeforeUpdate`) —; `features/fs/company-roots.ts`). The default parent
+  (`companySetup:defaultParentFolder`, `~/AI Company Builder`) is never a root: the setup handlers take only a company
+  folder directly in it (no link, never deeper: `placeOf`), and the folder becomes a root once it is set up as this
+  account's (Codex review 2026-12-13 round 2 #1; `ipc-app.test.ts` 「the default company folder…」). `fs:registerAllowedRoot` adds no new root (only a folder already inside one). Every
+  root goes at a sign-out and when another account signs in (`AllowedRoots.clear`, `main.ts`). The folder dialog,
+  `fs:openCompanyFolder`, `companySetup:openWorkingFolder` and `git:setupCompanyRemote` are pinned to the sign-in they
+  were asked in (`generation`): one answered after a sign-out or another sign-in adds and remembers nothing. Offline,
+  `git:setupCompanyRemote` on this company's clone still settles and opens it (the screen goes on with it). Before a folder is added, what another account or an older app left in it is put away
+  (`beforeOpening`, `private-folders-client.md`). The harness makes roots through the dialog (`h.allowRoot`). Tests:
+  `ipc-fs.test.ts` 「roots: …」.
+- **A history request is answered under the sign-in it arrived in** (`features/chat-history/ipc.ts`
+  `withinOneSignIn` and `own`): another sign-in while it waited refuses it, whatever it read or wrote (Codex review
+  2026-12-13 #4; `chat-history-owners.test.ts`). The record tools' tokens likewise: one answered after another
+  sign-in (first issue or renewal) is ended and never used, and a turn's call after it ends with `TURN_ENDED`
+  (`records/api.ts`; `record-tools-missing.test.ts`).
+- **Whose a copy in main is** (`electron/account-scope.ts`, security review 2026-12-13 #4 / #13–#15; the renderer's
+  copy of the rule is `src/stores/accountCompanyReads.ts`): a read is pinned when it starts (`pinAccount`: server,
+  account, the sign-in's `Session.generation()`, its cookies) and its answer used only while `stillCurrent`; a copy kept
+  in memory is keyed by `accountKey`, one on disk lives in the account's folder (`ownerFolderName`); something written
+  before it had an owner goes to the signed-in account only when the company folder's git identity is its email
+  (`legacyOwnerIsMe`), and is set aside otherwise — never handed to the next person. Users: the chat history, the private folders'
+  list, the broker tokens, the AI policy, the record tokens' renewal, 所属.
 - Operations on the entry itself (`fs:delete`, rename/move source, `git:revertFile` of a new file)
   judge the link, not its target (delete uses `lstat`), so a link inside can still be removed. The
   file tree lists links without descending into them.
@@ -454,8 +484,6 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   a newer link while typing clears the form, a typed address's late check saves nothing and every
   sign-in names the address on screen — mutation-checked).
 - `backup:openFolder` opens only a folder directly under `.backups/` or `acb-private-backups/`;
-  `tools:start` only `<…>/.claude/skills/<skill>/tools/<tool>` with `dev` / `start` (its optional
-  company id only selects the key broker's token, `key-broker.md` K6);
   `editor:saveImage` takes only the bytes and the document (main makes the path: `images/` beside it, a real folder —
   never a link —, the kind from the bytes, `wx`); `skills:publish` / `makePrivate` refuse a multi-line entry (`makePrivate` also a skill already
   shared); `fs:createFile` / `rename` / `move` / `copyFromExternal` / `copy` never replace an

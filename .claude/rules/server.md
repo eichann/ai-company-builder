@@ -25,7 +25,7 @@ routes/    HTTP only: a guard (routes/guards.ts), parsed input, call a service, 
                       private-folders.ts (scope repositories + their rows),
                       local-secret-cipher.ts, kek-file.ts, upstream-https.ts
 src/composition.ts — the only module that imports adapters (with its lane parts composition/*.ts); routes take `services` from it
-src/cli/           operator commands (generate-broker-kek.ts, company-archive.ts, erase-content.ts), each its own composition root
+src/cli/           operator commands (generate-broker-kek.ts, company-archive.ts, erase-content.ts; read-only: identity-domain-rejudge.ts, interface-usage.ts — records.md "Interface inventory"), each its own composition root
 ```
 
 - `server/tests/unit/layering.test.ts` enforces the direction: ports import only ports (and
@@ -608,6 +608,14 @@ The admin console's calls are pinned by `server/tests/integration/admin-contract
   and read-restricted places"), `user`. Managers (`departments/:id/managers`) may manage their
 
   departments' private folders and instruction files, and the skill files in their departments.
+  **A private folder only when they read it** (owner decision 2026-12-13): one of their department
+  they are not a reader of is not theirs to know of — no name, members, count or existence on any
+  path — and its management (who reads it, make-public, delete) is the owners' / admins'.
+  Why: managing a department is not reading it (`shared/core/permissions.ts`: a manager gets no file
+  access by being one), and an HR or evaluation folder may be kept from the department's manager on
+  purpose; letting the manager list it, or add themselves as a reader, would undo that.
+  One check, `isHiddenFrom` (`shared/core/permissions.ts`), asked by every management path
+  (`private-folders.md` "Names never leak").
 - `PUT …/departments/:id/managers` replaces the whole list, so it acts on what the admin saw
   (2026-11-23, review R5-2): `expectedUserIds` (optional) is that list; when today's managers
   differ from it as a set, nothing is written and 409 `MANAGERS_CHANGED` (Japanese `error`)
@@ -778,7 +786,9 @@ restriction there stays private folders; groups cannot be named in their rules).
   `restricted-places.test.ts` 「an open department's manager…」). Left as they were: a rule or scope id
   the manager already knows answers 404 once deleted, 403 while it exists; move's 409
   `TARGET_HAS_RULES` says that rules lie below a place (no name); placing a record there
-  answers the same `FOLDER_NOT_PLACEABLE` as a place that does not exist; a meeting inside a gate is
+  answers the same `FOLDER_NOT_PLACEABLE` as a place that does not exist (a member places below a department only
+  at or below a place made inside it, so a missing path is refused too; `POST /viewers` judges paths over
+  `scopesKnownTo`, so one inside such a place is answered like a missing one — 2026-12-13); a meeting inside a gate is
   not named in its まとまり's step note (`plugin-steps.ts`). Department names stay visible to
   every member (they are the organisation, already in invitations and 所属): a restricted
   department hides its records and the places inside it, not its own name.

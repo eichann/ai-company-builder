@@ -1,0 +1,123 @@
+*	code	client/shared/link-drop.ts	linkTakes	# a record dropped on a link fits an interface link when its type claims the link's interface
+*	code	client/src/features/plugins/model.ts	peekItems	# a plugin tab's peek lists the member's items whose type claims the interface its ui.peek names
+*	code	server/src/services/minutes.ts	typesImplementing	# the types in force claiming bundle / counterpart: the まとまり kinds a meeting may be filed under
+*	code	server/src/services/record-engine/act.ts	prepare	# an action's record links: a target fits an interface link when its type claims the interface
+*	code	server/src/services/record-engine/bundle-place.ts	followLinkRefusal	# a parent link's refusal names the interface by its label (interfaceDef)
+*	code	server/src/services/record-engine/bundle-place.ts	parentFits	# a place_follows parent fits its link when its type claims the link's interface
+*	code	server/src/services/record-engine/links.ts	interfaceLinkMisses	# a create's interface link takes only live, readable records whose type claims the interface (else BAD_LINK)
+*	code	server/src/services/record-engine/links.ts	interfaceLinkRefusal	# an interface link's BAD_LINK refusal names the interface by its label (interfaceDef)
+*	code	server/src/services/record-engine/record-links.ts	recordLink	# linking a record later: the target fits an interface link when its type claims the interface
+*	code	server/src/services/records.ts	query	# POST /records/query { implements }: the types claiming the asked interface
+*	code	shared/core/interface-usage.ts	has	# a proposal keeps an interface when it has the canonical name
+*	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names made canonical
+*	code	shared/core/interface-usage.ts	interfaceInventoryLines	# code places listed under the interface's canonical name
+*	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under the canonical name
+*	code	shared/core/interface-usage.ts	interfaceWho	# a who-entry's interface named canonically
+*	code	shared/core/plugin-flow-declaration.ts	parseUi	# a plugin's ui.peek.implements must be an interface (isInterfaceName; the message lists interfaceNames)
+*	code	shared/core/record-types.ts	compareTypeDefinitions	# a new version that stops claiming an interface is a breaking change
+*	code	shared/core/record-types.ts	implementsInterface	# the accessor: a claim matches under its canonical name (old names read as new)
+*	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise under its canonical name
+*	code	shared/core/record-types.ts	interfaceProblems	# a definition keeps an interface's promise (fields, options, final states); against a proposal for interfaceImpact
+*	code	shared/core/record-types.ts	isInterfaceName	# the accessor: a name (or an old name) is an interface
+*	code	shared/core/record-types.ts	linkPersonOk	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
+*	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a request
+bundle	claimed-by	project
+bundle	code	client/electron/features/after-meeting/ipc.ts	readDeals	# the after-meeting card reads deals from the bundle type that has a 確度 field
+bundle	code	client/electron/features/record-views/ipc.ts	card	# the record card treats a bundle as a 案件・プロジェクト (its work list, members, private choice)
+bundle	code	client/electron/features/tasks/ipc.ts	bundles	# the task list's 案件・プロジェクト choices: types claiming bundle, queried with implements: bundle
+bundle	code	client/electron/records/bundle-proposal-tool.ts	(module)	# the AI is told to look a 案件 up with records_query implements: bundle
+bundle	code	client/electron/records/bundle-proposal-tool.ts	proposeBundleLink	# the bundle proposal card is drawn only for a record whose type claims bundle
+bundle	code	client/shared/minutes-app.ts	bundleChoiceToldToAi	# the minutes AI is told to search 案件・プロジェクト with records_query implements: bundle
+bundle	code	client/shared/record-views.ts	recordKindOf	# a record whose type claims bundle shows as the bundle kind
+bundle	code	client/shared/records-table.ts	rank	# the records table orders bundle types right after tasks
+bundle	code	client/shared/thing-words.ts	thingKindOf	# a bundle record is called a 案件・プロジェクト in the app's words
+bundle	code	client/src/app/AppShell.tsx	recordCard	# a bundle card opened is remembered as a bundle (recent looks)
+bundle	code	client/src/features/search/model.ts	paletteItems	# a palette hit of a bundle is remembered as a bundle (recent looks)
+bundle	code	server/src/services/approvals.ts	recordDecision	# the approval's decision links the bundle when the approved record is one
+bundle	code	server/src/services/approvals.ts	request	# an approval request is linked to its record under bundle when that record is one
+bundle	code	server/src/services/approvals.ts	sameAs	# 「同じものがある」 links the existing record under bundle when it is one
+bundle	code	server/src/services/bundle-kinds.ts	businessBundles	# a department's 束ねる種類: an enabled business plugin's type claiming bundle
+bundle	code	server/src/services/decisions.ts	fits	# a decision's bundle link takes any record whose type claims bundle
+bundle	code	server/src/services/decisions.ts	record	# a decision's bad bundle link is refused naming the bundle interface's label
+bundle	code	server/src/services/outbound-mail.ts	readable	# a mail draft's source of kind bundle must be a record whose type claims bundle
+bundle	code	server/src/services/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
+bundle	code	server/src/services/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle
+bundle	code	server/src/services/record-engine/act.ts	prepare	# an action setting a bundle's owner: the new 責任者 must read it (OWNER_CANNOT_READ)
+bundle	code	server/src/services/record-engine/create.ts	aiPlacement	# the AI's new まとまり without a place goes to the member's department
+bundle	code	server/src/services/record-engine/create.ts	create	# a new bundle gets the creator as owner when none is named; a named owner must read it
+bundle	code	server/src/services/record-engine/create.ts	ownPrivate	# a person's own bundle may be placed in their private folder
+bundle	code	server/src/services/record-engine/make-private.ts	load	# 「非公開にする」 applies only to a record whose type claims bundle
+bundle	code	server/src/services/record-engine/share.ts	mayWiden	# a bundle's owner may widen its list to groups / departments
+bundle	code	server/src/services/record-engine/share.ts	share	# sharing a bundle: its owner must read the new place (OWNER_CANNOT_READ)
+bundle	code	server/src/services/record-find.ts	home	# 探す with nothing typed lists the member's bundles
+bundle	code	server/src/services/record-find.ts	hubOf	# a 探す hub's summary counts the bundles one hop away and lists tasks / bundles as members
+bundle	code	server/src/services/record-find.ts	isHubType	# a bundle is a hub in 探す (its linked records summed up)
+bundle	code	server/src/services/records.ts	readDetail	# a 非公開 bundle's card names the private folder that is its 見える範囲
+bundle	code	server/src/services/viewers.ts	labels	# 見られる人 says 「『<案件>』の参加者」 for a private bundle
+bundle	field	owner	person
+bundle	field	purpose	text
+bundle	finishes
+bundle	linked-by	approval.bundle
+bundle	linked-by	decision.bundle
+bundle	linked-by	interaction.bundle
+bundle	linked-by	meeting.bundle
+bundle	linked-by	outbound_message.bundle
+bundle	linked-by	reply_request.bundle
+bundle	linked-by	task.bundle
+bundle	who	owner	decision.confirm
+bundle	who	owner	decision.reject
+bundle	who	owner	decision.retract
+bundle	who	owner	decision.set_exception
+counterpart	code	client/shared/record-drop.ts	droppedRecordSummary	# a dropped record's summary lists its linked counterparts
+counterpart	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is called 相手 in the app's words
+counterpart	code	server/src/services/identities.ts	counterpartTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups)
+counterpart	code	server/src/services/outbound-mail.ts	counterpartLink	# a mail draft's 相手: the first live, readable linked record whose type claims counterpart
+counterpart	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
+counterpart	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
+counterpart	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
+counterpart	field	counterpart_kind	choice
+counterpart	field	domain	text
+counterpart	field	email	text
+counterpart	linked-by	interaction.counterpart
+counterpart	linked-by	meeting.counterpart
+counterpart	linked-by	project.counterpart
+counterpart	linked-by	reply_request.counterpart
+counterpart	linked-by	task.counterpart
+counterpart	option	counterpart_kind	company
+counterpart	option	counterpart_kind	person
+outside_event	claimed-by	interaction
+outside_event	claimed-by	meeting
+outside_event	claimed-by	reply_request
+outside_event	field	occurred_at	datetime
+prepared	claimed-by	approval
+prepared	claimed-by	outbound_message
+prepared	claimed-by	reply_request
+prepared	field	assignee	person
+prepared	field	requested_by	person
+prepared	linked-by	reply_request.prepared
+prepared	linked-by	task.prepared
+request	claimed-by	approval
+request	claimed-by	interaction
+request	claimed-by	reply_request
+request	claimed-by	task
+request	code	client/shared/record-views.ts	summaryView	# a request in a final state is marked finished on the card
+request	code	server/src/services/decide-list.ts	list	# 決めること: candidates are records whose type claims request (also stopped AI runs' records)
+request	code	server/src/services/notifications.ts	askedOf	# 「頼まれました」 notice: only for a request whose assignee became the member
+request	code	server/src/services/notifications.ts	fromMessageOf	# 「連絡から来たやること」 notice: only for a request
+request	code	server/src/services/notifications.ts	requestTypes	# the server clock's turn notices read the types claiming request
+request	code	server/src/services/record-engine/act.ts	prepare	# an action's hand_to copies the person into next_actor (whose turn)
+request	code	server/src/services/record-engine/create.ts	aiPlacement	# the AI's create of a request is placed for the member (owner-only or a department) and assigned
+request	code	server/src/services/record-engine/create.ts	create	# a new request gets requested_by = the creator and next_actor = its assignee
+request	code	server/src/services/record-engine/create.ts	messageDue	# a request made from a message always gets a due (the company's reply 目安)
+request	code	server/src/services/record-engine/service-writer.ts	prepare	# a service's new request gets requested_by = its actor and next_actor = its assignee
+request	code	server/src/services/records.ts	opened	# the turn-holder's first opening is kept only for a request
+request	code	server/src/services/records.ts	waitingFor	# 「あなたの番」: records of types claiming request whose next_actor is the member
+request	code	server/src/services/slack-notices.ts	turnNotices	# Slack's turn DMs only for a request
+request	code	shared/core/decide-list.ts	comeBackOf	# 決めること's 戻ってきた (came back) only for a request
+request	code	shared/core/record-turns.ts	turnHolder	# whose turn it is (turnHolder) only for a request
+request	code	shared/core/record-types.ts	validateTypeDefinition	# an action's hand_to is allowed only on a type claiming request
+request	field	assignee	person
+request	field	due	date
+request	field	next_actor	person
+request	field	requested_by	person
+request	field	waiting_on	text

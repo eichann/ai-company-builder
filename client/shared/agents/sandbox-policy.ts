@@ -268,16 +268,18 @@ export function commandHosts(command: string): string[] {
 /** What enforce would refuse about a call: a host outside the list, or a read of a denied place. */
 export type SandboxConcern = 'host' | 'read'
 
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'View', 'ListDirectory', 'readFile', 'listDirectory'])
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'View', 'ListDirectory', 'readFile', 'listDirectory', 'readSkillFile'])
 const COMMAND_TOOLS = new Set(['Bash', 'executeCommand'])
 
 /**
  * Would `enforce` refuse this call? Commands: a named host the list does not
  * allow, or a denied place spelled in the command (absolute, `~/`, `$HOME/`).
- * Read tools: a path inside a denied place. Best effort (a script can reach
- * anything) — this marks the log in observe mode; enforcing is the CLI's job.
+ * Read tools: a path inside a denied place — a relative one from the tool's
+ * working folder `cwd` (the API key's tools name paths that way). Best effort
+ * (a script can reach anything) — this marks the log in observe mode;
+ * enforcing is the CLI's job.
  */
-export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: unknown, home: string): SandboxConcern | undefined {
+export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: unknown, home: string, cwd?: string): SandboxConcern | undefined {
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
   if (COMMAND_TOOLS.has(tool)) {
     const command = Array.isArray(value.command) ? value.command.filter(w => typeof w === 'string').join(' ') : typeof value.command === 'string' ? value.command : ''
@@ -290,7 +292,8 @@ export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: u
   }
   if (READ_TOOLS.has(tool)) {
     const raw = [value.file_path, value.path, value.notebook_path].find((v): v is string => typeof v === 'string' && v.length > 0)
-    const path = raw ? expandHomePath(raw, home) : undefined
+    const named = raw ? expandHomePath(raw, home) ?? (cwd?.startsWith('/') ? `${cwd}/${raw}` : undefined) : undefined
+    const path = named ? lexicalPath(named) : undefined
     if (path && resolved.denyRead.some(place => isSameOrInside(path, place))) return 'read'
   }
   return undefined

@@ -256,7 +256,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // The folder's managers take what was handed over into the folder, or discard it (private-folders.md "Holding: review").
   const holdingReview = createHoldingReviewService({
     ...shared, blobs: holdingBlobs, companyLock: processCompanyLock,
-    canManagePath: privateFolders.canManagePath,
+    canManagePrivateFolder: privateFolders.canManagePrivateFolder,
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     // The reviewer exactly as git-http's push snapshot names them for their own push (called after construction).
     pushSnapshot: m => {
@@ -672,7 +672,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
   // shape would be chosen per declaration here, never by a service.
   const connectorWire = hubspotWire
-  const pluginAudiences = createPluginAudienceService({ ...shared, concerned, memberships: repos.memberships, plugins, changed: readAgain })
+  const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain, concerned })
   const pluginUsers = createPluginUsersService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,

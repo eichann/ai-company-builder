@@ -2,12 +2,13 @@
 //
 // The server reserves every private folder's path in the company repository
 // for everyone (stage 3a): a push adding or changing anything at or under one
-// is rejected with [RESERVED_PATH], each path followed by a reason line that
-// names the folder exactly as the pusher typed it:
+// is rejected with [RESERVED_PATH], each path followed by a reason line —
+// since 2026-12-13 one generic line naming no folder; older servers named the
+// folder exactly as the pusher typed it (both are read):
 //
 //     [RESERVED_PATH] 使えない名前のフォルダが含まれています
 //       - 人事/評価/メモ.md
-//           （『人事/評価』というフォルダ名は使えません。別の名前にしてください。）
+//           （この場所は使えません。別の名前のフォルダに保存してください。）
 //
 // It happens when a member who cannot see a private folder (or their chat
 // AI) creates a folder of the same name. Sync resolves it without a dialog,
@@ -38,6 +39,8 @@ import type { BackupReason } from '../../shared/backup-reasons'
 
 export const RESERVED_PATH_MARKER = '[RESERVED_PATH]'
 export const RESERVED_PATH_REASON = 'reserved_path' satisfies BackupReason
+/** The server's one reason line since 2026-12-13: the same for every refused path, naming no folder. */
+export const RESERVED_PATH_GENERIC_REASON = '（この場所は使えません。別の名前のフォルダに保存してください。）'
 
 export function isReservedPathRejection(errorMessage: string): boolean {
   return errorMessage.includes(RESERVED_PATH_MARKER)
@@ -78,6 +81,9 @@ export function parseReservedPathRejection(errorMessage: string): ReservedReject
     if (m && last !== null) {
       out.folderOf[last] = m[1]
       if (!out.reasons.includes(trimmed)) out.reasons.push(trimmed)
+    } else if (trimmed === RESERVED_PATH_GENERIC_REASON && last !== null && !out.reasons.includes(trimmed)) {
+      // Servers since 2026-12-13 name no folder (private-folders.md "Names never leak").
+      out.reasons.push(trimmed)
     }
   }
   return out

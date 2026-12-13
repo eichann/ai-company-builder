@@ -53,7 +53,7 @@ is missing, the rule files are the complete working instructions.
 
 - **Company repository** — one bare repo per company on the server (`data/repos/<id>.git`); each
   member's company folder is a clone of it. **Department** — a root folder of it (DB rows add
-  display settings only). **Skill** — `.claude/skills/<name>/SKILL.md` (+ tools), shared by sync.
+  display settings only). **Skill** — `.claude/skills/<name>/SKILL.md` (+ rules, references, scripts), shared by sync.
 - **Sync** — the app's one button (`git:sync`): commit, `pull --rebase`, push, with automatic
   conflict handling; the server's version wins and the member's is saved to `.backups/`.
 - **Private folder** — a folder only some members can read; its own "scope repository", cloned
@@ -66,7 +66,8 @@ is missing, the rule files are the complete working instructions.
   for read/write. **Exceptions**: an owner-only record (「持ち主だけ」, `personal_owner`) is
   seen by its owner alone, and a members-only record (「この人たちだけ」, `record_viewers`) by the
   members on its list alone — not by owners, admins or managers either unless listed (`records.md`). Any member can also be a **department manager** (`department_managers`), which
-  allows managing that department's private folders, AI instruction files and skills. **Skill
+  allows managing that department's private folders (only those they are a reader of: the others stay
+  invisible to them, owner decision 2026-12-13), AI instruction files and skills. **Skill
   editors** (「Skill を直せる人」, `skill_editors`) may also change skill files, for the whole
   company or one department.
 
@@ -177,6 +178,8 @@ that is correct, easy to follow and easy to change. Before and while writing cod
 6. **Spend design effort on what cannot be undone**: data already stored (DB shape), contracts
    released apps read (IPC, wire formats, push markers), deleting or sending, permission
    boundaries. Internal function splits and names are cheap — write, then fix.
+   A change of an interface's promise (`INTERFACES`) says in the PR which companies' types it breaks
+   (`server/src/cli/interface-usage.ts`; records.md "Interface inventory").
 7. **Failure, time and concurrency.** What happens if it stops halfway, runs twice, runs at the same
    time as another, reads stale data, or the clock is off? Keep mutable state small, one owner per
    state, "done" records against doing it twice, and stop visibly rather than continue silently.

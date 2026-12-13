@@ -88,7 +88,6 @@ const GUARDED: Record<string, { args: unknown[]; paths: number[]; fromChatWindow
   'claudeSignIn:start': { args: [IN], paths: [0] },
   'skills:makePrivate': { args: [IN, 'x/.claude/skills/s/'], paths: [0] },
   'skills:toggleNurturing': { args: [IN_FILE, true], paths: [0] },
-  'tools:start': { args: [IN, 'dev'], paths: [0] },
   'chatWindow:openFile': { args: [IN_FILE], paths: [0], fromChatWindow: true },
   'afterMeeting:read': { args: ['c1', IN, `occ.${'a'.repeat(32)}`], paths: [1] },
   'afterMeeting:note': { args: ['c1', IN, `occ.${'a'.repeat(32)}`, { kind: 'draft-dismissed' }], paths: [1] },
@@ -116,9 +115,9 @@ const EXEMPT: Record<string, Record<string, string>> = {
   'tomari:made': { root: 'the company folder on screen, taken only when it is exactly one of the registered roots (allowedRoots.rootOf) and its private-scopes record names the company; the files read or opened are company paths from とまり\'s own record, each checked there (no link, real path inside)' },
   'tomari:openMade': { root: 'the company folder on screen, taken only when it is exactly one of the registered roots (allowedRoots.rootOf) and its private-scopes record names the company; the files read or opened are company paths from とまり\'s own record, each checked there (no link, real path inside)' },
   'viewers:canOpen': { companyPath: 'a company path sent to the server (fileLinkPath-checked); nothing on this PC is read or written' },
-  'fs:registerAllowedRoot': { dirPath: 'adds a root (the company folder the member chose); nothing is read or written' },
+  'fs:registerAllowedRoot': { dirPath: 'adds no new root: only a folder already inside one (validated in the handler, features/fs/company-roots.ts)' },
+  'fs:openCompanyFolder': { folder: 'opens a root only for the signed-in account\'s company and that company\'s own folder (features/fs/company-roots.ts; ipc-fs.test.ts 「roots: …」); nothing is read or written' },
   'fs:copyFromExternal': { sourcePath: 'a Finder drop comes from outside by design; it is only read (copied), and checked against the drop rule' },
-  'tools:stop': { toolPath: 'only a key into the tools tools:start started (after validating); nothing on disk is touched' },
   'backup:restore': { filePath: 'relative to the backup and the repository; both joined paths are checked' },
   'git:revertFile': { filePath: 'a repository pathspec; a new file is checked after joining' },
   'git:fileDiff': { filePath: 'a repository pathspec; a new file is checked after joining' },
@@ -172,7 +171,7 @@ before(async () => {
   h = await loadMain()
   root = h.companyDir('guard')
   writeFiles(root, { 'a.txt': 'a' })
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
 })
 after(() => h.shutdown())
 

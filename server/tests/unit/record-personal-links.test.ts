@@ -97,7 +97,8 @@ describe('a link into .personal/ is its maker’s alone', () => {
       expect(history).not.toContain('.personal')
       // The entry that only linked bob's file says nothing to others, so it is not there at all.
       expect(ok(engine.history(m(who), t.id)).entries.map(e => e.action)).toEqual(['create'])
-      expect(JSON.stringify(ok(engine.atVersion(m(who), t.id, '2')))).not.toContain('.personal')
+      // …nor its version: its origin would say who changed it (records.md "Links in 経緯 and versions").
+      expect(engine.atVersion(m(who), t.id, '2')).toMatchObject({ ok: false, body: { code: 'VERSION_NOT_FOUND' } })
     }
   })
 

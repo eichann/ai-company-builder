@@ -14,7 +14,7 @@ import type { PluginTrust } from '../plugins/trust'
 
 export interface AgentControlDeps {
   serverUrl: () => string
-  session: Pick<Session, 'cookies' | 'userId'>
+  session: Pick<Session, 'cookies' | 'userId' | 'generation'>
   userDataDir: () => string
   home: string
   /** The chat server's running turns, once it started. */
@@ -69,6 +69,7 @@ export function wireAgentControl({ serverUrl, session, userDataDir, home, turns,
     baseUrl: serverUrl,
     cookies: session.cookies,
     userId: session.userId,
+    generation: session.generation,
     dir: () => path.join(userDataDir(), 'agent-policy'),
   })
   // The business plugins' packages the policy lists (plan C2): fetched, verified and kept under

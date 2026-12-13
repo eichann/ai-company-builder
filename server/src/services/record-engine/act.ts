@@ -1,7 +1,7 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
 import { FULL_ACCESS_ROLES, findPrivateScope } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, INTERFACES, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, normalizeRecordTitle, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, normalizeRecordTitle, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../shared/core/records'
@@ -22,6 +22,7 @@ import { linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
+import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { callVia, type ActorInput } from './types'
 import { checkValue, NOTE_MAX, OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
@@ -450,7 +451,7 @@ export function acting(ctx: EngineContext) {
         return bad(REVIEWER_CANNOT_READ, 'REVIEWER_CANNOT_READ')
       }
       // A まとまり's 責任者 (責任者を替える): never someone who cannot open what they are responsible for.
-      if (def.implements.includes('bundle') && typeof args.owner === 'string' && !canRead(member.companyId, args.owner, row)) {
+      if (implementsInterface(def, 'bundle') && typeof args.owner === 'string' && !canRead(member.companyId, args.owner, row)) {
         return bad(OWNER_CANNOT_READ, 'OWNER_CANNOT_READ')
       }
 
@@ -467,11 +468,11 @@ export function acting(ctx: EngineContext) {
           if (targets.length > MAX_LINK_TARGETS || !targets.every(t => typeof t === 'string' && RECORD_ID_RE.test(t))) return bad(`${name}: record ids`, 'BAD_LINK')
           const ids = [...new Set(targets as string[])]
           const fit = new Set(records.byIds(ids)
-            .filter(r => (l.targetIsInterface ? types.get(r.type)?.definition.implements.includes(l.target) : r.type === l.target) && reader.record(r))
+            .filter(r => (l.targetIsInterface ? implementsInterface(types.get(r.type)?.definition, l.target) : r.type === l.target) && reader.record(r))
             .map(r => r.id))
           if (ids.some(t => !fit.has(t))) {
             // One answer for another type, an unreadable record, another company's and a missing id.
-            const label = l.targetIsInterface ? (INTERFACES[l.target]?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
+            const label = l.targetIsInterface ? (interfaceDef(l.target)?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
             return refuse('bad-request', `つながり「${l.label}」には、あなたが見られる「${label}」の記録だけをつなげます`, { code: 'BAD_LINK', link: name })
           }
           // A record never seen by more people than the parent it follows (`place_follows`; records.md "Following the
@@ -579,7 +580,7 @@ export function acting(ctx: EngineContext) {
 
       // The new values: the target state, the arguments copied into their fields, hand_to into next_actor.
       const nextFields: Record<string, LedgerValue> = { ...current.fields, ...args }
-      if (action.handTo && def.implements.includes('request')) nextFields.next_actor = nextFields[action.handTo] ?? null
+      if (action.handTo && implementsInterface(def, 'request')) nextFields.next_actor = nextFields[action.handTo] ?? null
       let nextState = action.to ?? current.state
       // Acceptance (records.md "Acceptance"): a new assignee — or the AI handing work over — may
       // leave it 引き受け待ち; the assignee acting (「引き受ける」) accepts. A correction of words (件名・目的を直す,
@@ -670,7 +671,11 @@ export function acting(ctx: EngineContext) {
           if (action.historyLine) historyLine(member, row, action.label, actor, note, at)
           // A lane's reaction to the action (plan C5), after it was written.
           await ctx.afterAction(member, actor, { recordId: row.id, type: row.type, action: actionName, toState: nextState })
-          return { record: summaryOf(records, row.id), entry }
+          // The answer's entry as this member may see it: a changed link's other targets they do not read now left
+          // out (records.md "Links in 経緯 and versions"; what was written is unchanged).
+          if (!nextLinks) return { record: summaryOf(records, row.id), entry }
+          const shown = linksShown(member.userId, row, [entry], nextLinks, reader, records)
+          return { record: summaryOf(records, row.id), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
         },
       })
   }

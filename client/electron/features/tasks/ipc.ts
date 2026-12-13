@@ -37,7 +37,7 @@ import { CORE_BUNDLE_TYPE, MESSAGE_TYPE } from '../../../../shared/core/core-typ
 import { featuresFrom } from '../../../../shared/core/features'
 import { drivePreselectIds } from '../../../../shared/core/google-drive'
 import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
-import { isDateValue, normalizeTagsValue } from '../../../../shared/core/record-types'
+import { implementsInterface, isDateValue, normalizeTagsValue } from '../../../../shared/core/record-types'
 import type { BundleKindsResult, RecordDetail, RecordQueryResult, RecordSummary, RecordTypeView } from '../../../../shared/types/records'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import type { TypeDefinition } from '../../../../shared/core/record-types'
@@ -351,7 +351,7 @@ export function createTasksApi(deps: TasksDeps) {
       if (!COMPANY.test(companyId)) return { success: false, offline: false, error: '入力が正しくありません。' }
       const words = typeof text === 'string' ? text.normalize('NFC').trim().slice(0, BUNDLE_TEXT_MAX) : ''
       const [defs, me, kindsAnswer] = await Promise.all([typeDefs(companyId), myId(), words ? null : call(companyId, 'GET', '/records/bundle-kinds')])
-      const bundleTypes = [...defs.values()].filter(d => (d.implements ?? []).includes('bundle'))
+      const bundleTypes = [...defs.values()].filter(d => implementsInterface(d, 'bundle'))
       const open = (types: TypeDefinition[]) => {
         const states = [...new Set(types.flatMap(d => (d.states ?? []).filter(s => !(d.final ?? []).includes(s))))]
         return states.length > 0 && states.length <= 20 ? { state: states } : {}

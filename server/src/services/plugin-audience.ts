@@ -23,7 +23,7 @@ import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginService } from './plugins'
-import { asksRule, audienceUserIds, recordReader, recordReaders, type ConcernedReading } from './record-access'
+import { asksRule, audienceUserIds, BY_PLACE, recordReader, recordReaders, type ConcernedReading } from './record-access'
 import { recordsMadeFrom } from './record-engine'
 
 const SUBJECTS_MAX = 200
@@ -46,7 +46,7 @@ export interface PluginAudienceDeps {
   plugins: Pick<PluginService, 'businessPlugin' | 'typeOwner'>
   /** The company's apps read their records again. */
   changed: (companyId: string) => void
-  /** The one rule of who reads a record (records.md "Records read by the people they concern"), for the count it shows. */
+  /** The one rule of who reads a record (records.md "Records read by the people they concern"); without it none of the types it decides is counted. */
   concerned?: ConcernedReading
 }
 
@@ -133,7 +133,8 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
     const scopes = handle.scopes.listWithRules()
     return membersOf(handle.companyId).flatMap(m => {
       if (!named.has(m.userId) || FULL_ACCESS_ROLES.has(m.role)) return []
-      const reader = recordReader({ companyId: handle.companyId, ...m }, scopes)
+      // A question about folders only (no record is shown): the place's rule.
+      const reader = recordReader({ companyId: handle.companyId, ...m }, scopes, BY_PLACE)
       const not = folders.filter(folder => !reader.record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: null }))
       return not.length > 0 ? [{ userId: m.userId, folders: not }] : []
     })
@@ -145,6 +146,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
 
   /** The records it decides that the asker may read: an owner-only or members-only one is not counted for anyone else. */
   function recordsFor(member: Member, handle: CompanyData, pluginId: string, types: string[]) {
+    // A count shown to the asker: what they read, approval requests and drafts by their people (review 2026-12-13 #1).
     const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     return handle.records.byIds(recordIdsOf(handle, pluginId, types)).filter(r => reader.record(r))
   }
@@ -201,8 +203,10 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       // Records read by the same rules are asked about once: hundreds share one folder.
       const places = new Map<string, { row: RecordAccessRow; count: number }>()
       for (const row of rows) {
-        // A record the rule decides (an approval, a mail, a 「やりとり」) is read by its people, not its place alone: its own key.
-        const key = JSON.stringify([row.scopeId, row.path, row.folder, row.personalOwner, row.members, row.memberSets ?? null, row.audience?.id ?? null, asksRule(row.type) ? row.id : null])
+        // A record the rule decides (an approval, a mail, a 「やりとり」, a 返事のお願い) is its own group: its readers are
+        // its people, not its place's.
+        const key = asksRule(row.type) ? JSON.stringify(['record', row.id])
+          : JSON.stringify([row.scopeId, row.path, row.folder, row.personalOwner, row.members, row.memberSets ?? null, row.audience?.id ?? null])
         const seen = places.get(key)
         if (seen) seen.count++
         else places.set(key, { row, count: 1 })

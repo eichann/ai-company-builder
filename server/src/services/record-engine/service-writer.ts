@@ -1,7 +1,7 @@
 import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE_TRANSITIONS, serviceCreateStateAllowed, serviceTransitionAllowed } from '../../../shared/core/core-types'
 import { findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
 import { normalizeRepoPath } from '../../../shared/core/paths'
-import { normalizeRecordTitle, titleOnOneLine, type TypeDefinition } from '../../../shared/core/record-types'
+import { implementsInterface, normalizeRecordTitle, titleOnOneLine, type TypeDefinition } from '../../../shared/core/record-types'
 import { SYSTEM_ACTOR_PREFIX, type LedgerChange, type LedgerEntry, type LedgerValue, type LedgerVia } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
@@ -319,7 +319,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     const checked = checkFields(companyId, def, input.fields)
     if (!('values' in checked)) return checked
     const values = checked.values
-    if (def.implements.includes('request')) {
+    if (implementsInterface(def, 'request')) {
       if (input.actor.kind !== 'external') values.requested_by ??= input.actor.id
       values.next_actor ??= values.assignee ?? null
     }

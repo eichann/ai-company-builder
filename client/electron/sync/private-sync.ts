@@ -36,6 +36,9 @@ import {
   pruneEmptyUp,
   isOsFile,
   readPrivateScopesCache,
+  heldForOtherAccountDir,
+  OWNER_BEFORE_UPDATE,
+  readPrivateExcludes,
   writePrivateExcludes,
   writePrivateScopesCache,
   type MyPrivateScope,
@@ -111,6 +114,100 @@ async function releaseMadePublic(deps: SyncDeps, dir: string, scope: MyPrivateSc
 }
 
 /**
+ * The checkout was synced by another account (or one not known) before this one (security review 2026-12-13 #13):
+ * each of its private folders this account may not read is moved, as it is — its own history and unsynced work
+ * included —, out of the working tree into `heldForOtherAccountDir`, and so is each private backup holding a file
+ * outside the folders this account reads. Nothing is deleted; nothing of it stays in this account's list, its backups
+ * or its AI's view. Folders this account reads too stay where they are (they are its own as well).
+ */
+type HoldDeps = Pick<SyncDeps, 'createGit' | 'log' | 'now' | 'heldRoot'>
+
+/** A move that also works to another volume (the app's folder and the company folder may be on two disks). */
+function moveAway(from: string, to: string): void {
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  try {
+    fs.renameSync(from, to)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+    // Copied whole first; the original goes only once the copy is complete.
+    fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false })
+    fs.rmSync(from, { recursive: true, force: true })
+  }
+}
+
+async function holdForOtherAccount(deps: HoldDeps, repoPath: string, before: PrivateScopesCache, readable: readonly MyPrivateScope[]): Promise<void> {
+  const keys = readable.map(s => pathKey(s.path))
+  const readsNow = (rel: string) => { const k = pathKey(rel); return keys.some(r => k === r || k.startsWith(`${r}/`)) }
+  const held = path.join(heldForOtherAccountDir(deps.heldRoot, repoPath), stampNow(deps))
+  let moved = 0
+  for (const scope of [...before.scopes, ...(before.pendingPublic ?? [])]) {
+    if (readsNow(scope.path)) continue
+    const dir = safeScopeDir(repoPath, scope.path)
+    if (!dir || (await cloneStateOf(deps.createGit, dir, scope)) !== 'clone') continue
+    moveAway(dir, path.join(held, 'folders', ...scope.path.split('/')))
+    pruneEmptyUp(path.dirname(dir), repoPath)
+    moved++
+  }
+  const backups = privateBackupsDir(repoPath)
+  let names: string[] = []
+  try { names = fs.readdirSync(backups) } catch { /* none */ }
+  for (const name of names) {
+    const dir = path.join(backups, name)
+    const files: string[] = []
+    const walk = (d: string, rel: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const r = rel ? `${rel}/${e.name}` : e.name
+        if (e.isDirectory()) walk(path.join(d, e.name), r)
+        else if (rel || e.name !== '_metadata.json') files.push(r)
+      }
+    }
+    try { if (fs.lstatSync(dir).isDirectory()) walk(dir, '') } catch { continue }
+    if (files.every(readsNow)) continue
+    moveAway(dir, path.join(held, 'backups', name))
+    moved++
+  }
+  // The list and the exclude lines name the other account's private folders: what went out goes out of them too, kept
+  // whole beside what was moved (Codex review 2026-12-13 round 2 #3). What still stands in the checkout stays listed and
+  // excluded — never staged into the company folder — and its name is on disk to see anyway.
+  const stays = (scope: MyPrivateScope) => {
+    if (readsNow(scope.path)) return true
+    const dir = safeScopeDir(repoPath, scope.path)
+    return !!dir && fs.existsSync(dir)
+  }
+  const scopes = before.scopes.filter(stays)
+  const pendingPublic = (before.pendingPublic ?? []).filter(stays)
+  const excludes = readPrivateExcludes(repoPath)
+  const keptKeys = new Set([...scopes, ...pendingPublic].map(s => pathKey(s.path)))
+  const keptExcludes = excludes.filter(p => keptKeys.has(pathKey(p)))
+  if (scopes.length + pendingPublic.length < before.scopes.length + (before.pendingPublic ?? []).length || keptExcludes.length < excludes.length) {
+    fs.mkdirSync(held, { recursive: true })
+    fs.writeFileSync(path.join(held, 'private-list.json'), JSON.stringify({ ...before, excludes }, null, 2))
+    writePrivateScopesCache(repoPath, { ...before, scopes, pendingPublic })
+    writePrivateExcludes(repoPath, keptExcludes)
+  }
+  if (moved > 0) deps.log.log(`Git sync: Held ${moved} private item(s) another account left in this folder (not deleted)`)
+}
+
+/**
+ * Before a checkout is shown to the account signed in now (opened, set up again or picked: main.ts, before anything of
+ * it is reachable or its git identity is rewritten — Codex review 2026-12-13 #1 #3): an older app's list (no owner) is
+ * given its owner — this account when `sameAccount` (the folder's identity named it, account-scope.ts
+ * `legacyOwnerIsMe`), else `OWNER_BEFORE_UPDATE` —, and when the list is another account's, every private folder in it
+ * and every private backup is moved, as it is, out of the company folder (`heldForOtherAccountDir`). Nothing is
+ * deleted. This account's sync clones again what it may read.
+ */
+export async function isolateCheckoutFor(deps: HoldDeps, repoPath: string, owner: string, sameAccount: boolean): Promise<void> {
+  const cache = readPrivateScopesCache(repoPath)
+  if (!cache) return
+  let list = cache
+  if (cache.owner == null) {
+    list = { ...cache, owner: sameAccount ? owner : OWNER_BEFORE_UPDATE }
+    writePrivateScopesCache(repoPath, list)
+  }
+  if (list.owner !== owner) await holdForOtherAccount(deps, repoPath, list, [])
+}
+
+/**
  * Ask the server which private folders the member may read, react to what
  * changed since the last answer, and keep the company repository blind to
  * every readable private path. Never throws: without an answer the cached
@@ -119,7 +216,16 @@ async function releaseMadePublic(deps: SyncDeps, dir: string, scope: MyPrivateSc
 export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, companyId: string, checker: PathChecker): Promise<PrivatePrep> {
   const log = deps.log
   const previousRaw = readPrivateScopesCache(repoPath)
-  const previous = previousRaw && previousRaw.companyId === companyId ? previousRaw : null
+  // Another account's list (or one whose account is not known) is never this account's: nothing of it counts as
+  // this account's folders, nothing in it is "gone" for this account (deleting a clone the account never had would
+  // lose the other one's unsynced work). Once the server answered, what this account may not read is held aside.
+  const owner = deps.owner?.() ?? null
+  const sameCompany = previousRaw && previousRaw.companyId === companyId ? previousRaw : null
+  // An older app's list (no owner) was given one when the checkout was opened (`isolateCheckoutFor`); one still without
+  // is nobody's here: held like another account's, never deleted.
+  // Without an owner of its own (no sign-in told): a list without one is the only one it can use.
+  const previous = sameCompany && (sameCompany.owner ?? null) === owner ? sameCompany : null
+  const otherAccount = sameCompany && !previous ? sameCompany : null
   const prep: PrivatePrep = { cache: previous, fresh: false, lost: [], madePublic: [], madePublicBackup: null }
 
   let answer = null as { version: string; scopes: MyPrivateScope[] } | null
@@ -144,6 +250,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
 
   if (answer) {
     prep.fresh = true
+    if (otherAccount) await holdForOtherAccount(deps, repoPath, otherAccount, answer.scopes)
     const listed = new Set(answer.scopes.map(s => s.scopeId))
     const gone = [...(previous?.scopes ?? []), ...(previous?.pendingPublic ?? [])].filter(s => !listed.has(s.scopeId))
     const pendingPublic: MyPrivateScope[] = []
@@ -214,6 +321,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
     }
     prep.cache = {
       companyId,
+      owner,
       version: answer.version,
       fetchedAt: deps.now().toISOString(),
       scopes: answer.scopes,

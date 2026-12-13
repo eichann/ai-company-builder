@@ -35,7 +35,7 @@ import type { NotificationItem, NotificationKind, NotificationList, Notification
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
 import { jobOutcomeWords } from '../../shared/core/job-words'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
-import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import { addDays, isBusinessDay, nextBusinessDay } from '../../shared/core/business-days'
 import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, messageOriginLinks, WAIT_OVER_ACTION, waitCameBack } from '../../shared/core/core-types'
 import { restingTask, turnTiming } from '../../shared/core/turn-timing'
@@ -326,7 +326,7 @@ export function noticeKind(userId: string, change: RecordChange, final: Readonly
  * hand-over after a create that already told them tells nothing more.
  */
 export function askedOf(userId: string, change: RecordChange, def: TypeDefinition | undefined, ledger: () => LedgerEntry[]): { asker: string; since: number } | null {
-  if (!def || !def.implements.includes('request')) return null
+  if (!def || !implementsInterface(def, 'request')) return null
   const { entry, fields } = change
   if (str(fields.assignee) !== userId || entry.toState === null) return null
   const quiet = noTurnStates(def)
@@ -366,7 +366,7 @@ export function minutesArrivedOf(change: RecordChange): boolean {
  * what someone else asked of them stays `asked`. Once per record (dedupe key).
  */
 export function fromMessageOf(userId: string, change: RecordChange, def: TypeDefinition | undefined, ledger: () => LedgerEntry[], originIds: (names: string[]) => string[]): boolean {
-  if (!def || !def.implements.includes('request')) return false
+  if (!def || !implementsInterface(def, 'request')) return false
   const { entry, fields } = change
   if (entry.actorKind !== 'ai' || entry.actorId !== userId || str(fields.assignee) !== userId || entry.toState === null) return false
   const quiet = noTurnStates(def)
@@ -479,8 +479,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const handle = companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return { cannotRead: 0, written: 0 }
     const mayRead = readersIn(companyId, handle)
-    const waiting = waitingFor(handle.records, [absenteeId], new Set(handle.plugins.oldConnectionRecordIds()))
-      .filter(w => mayRead(absenteeId, w.row))
+    const waiting = waitingFor(handle.records, [absenteeId], new Set(handle.plugins.oldConnectionRecordIds()), r => mayRead(absenteeId, r)).items
       .slice(0, MAX_COMPUTED_CANDIDATES)
     const versions = new Map(handle.records.states(waiting.map(w => w.row.id)).map(s => [s.recordId, s.version]))
     const blocked = cover.kind === 'stopped' ? waiting : waiting.filter(w => !mayRead(cover.delegateId, w.row))
@@ -549,7 +548,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   }
 
   function requestTypes(handle: CompanyData): Map<string, TypeDefinition> {
-    return new Map([...currentTypes(handle.records)].filter(([, t]) => t.definition.implements.includes('request')).map(([n, t]) => [n, t.definition]))
+    return new Map([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'request')).map(([n, t]) => [n, t.definition]))
   }
 
   /** Write computed rows (a dedupe key already there is skipped); signal the members who got a new one with its kind on. */
@@ -585,7 +584,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
    * many are due today and past due (company day).
    */
   function turnCounts(companyId: string, handle: CompanyData, userId: string, mayRead: (userId: string, rec: RecordAccessRow) => boolean, today: string, hidden = deps.hiddenFrom?.(companyId)) {
-    const waiting = waitingFor(handle.records, [userId, ...(deps.actsFor?.(companyId, userId) ?? [])], new Set(handle.plugins.oldConnectionRecordIds()))
+    const waiting = waitingFor(handle.records, [userId, ...(deps.actsFor?.(companyId, userId) ?? [])], new Set(handle.plugins.oldConnectionRecordIds()),
+      r => mayRead(userId, r)).items
       // 「見るだけ」 records (their feature off) are out of 「あなたの番」, as in `records.myTurn`.
       // Nor what the member does not have shown: the counts are a notice too.
       .filter(w => mayRead(userId, w.row) && !deps.noticeOff?.(companyId, '', w.row.type) && !hidden?.(userId, 'morning_summary', w.row.id))

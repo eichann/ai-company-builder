@@ -25,6 +25,7 @@ import { currentTypes } from './record-index'
 import { recordReader, type RecordReader } from './record-access'
 import { RECORDS_DISABLED } from './records'
 import type { PluginShelf } from './plugin-shelf'
+import { implementsInterface } from '../../shared/core/record-types'
 
 export interface BundleKindDeps {
   companyData: CompanyDataSource
@@ -72,7 +73,7 @@ export function createBundleKinds(deps: BundleKindDeps) {
       for (const [type, def] of Object.entries(pkg.types)) {
         // The definition in force decides (a company's own extension of it counts too).
         const now = inForce.get(type)?.definition ?? def
-        if (!now.implements.includes('bundle')) continue
+        if (!implementsInterface(now, 'bundle')) continue
         const places: string[] = []
         for (const [object, use] of Object.entries(pkg.manifest.uses?.objects ?? {})) {
           const p = use.recordType === type ? placed.get(object) : undefined

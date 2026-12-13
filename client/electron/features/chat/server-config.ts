@@ -135,7 +135,7 @@ export interface ChatServerConfigDeps {
    * The member's 所属 (`services/my-affiliation.ts`): decides whose department instruction texts a working folder's turn
    * gets (owner decision 2026-12-12). Absent or not readable: the company's text only, no department's.
    */
-  myAffiliation?: (companyId: string) => Promise<MyAffiliationAnswer>
+  myAffiliation?: (companyId: string, options?: { kept?: boolean }) => Promise<MyAffiliationAnswer>
   /** Before every AI turn: a browser login kept on this PC goes first unless the turn is enclosed (agent-browser.md "Keeping a login on disk"). */
   beforeAiTurn?: ChatServerConfig['beforeAiTurn']
   /**
@@ -209,10 +209,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     departmentSkillFolders: input => departmentSkillFolders({ ...input, notDownloaded: notDownloadedFolders(input.companyRoot) }),
     chosenSkill: input => chosenSkill({ ...input, notDownloaded: notDownloadedFolders(input.companyRoot) }),
     // The department texts follow 所属 (owner decision 2026-12-12): the clue's department when the member belongs to it,
-    // else every one of theirs; 所属 not read → none (never the whole company's in its place).
+    // else every one of theirs; 所属 not read → none (never the whole company's in its place). Only a 所属 the server
+    // confirmed now (`kept: false`): one kept from an earlier read may name a department no longer theirs.
     shelfTurn: async (companyId, root, departmentFolder) => {
       if (!deps.workingFolders?.has(root) || !deps.skillShelf) return undefined
-      const answer: MyAffiliationAnswer = await (deps.myAffiliation?.(companyId) ?? Promise.resolve({ state: 'unreadable' as const })).catch(() => ({ state: 'unreadable' as const }))
+      const answer: MyAffiliationAnswer = await (deps.myAffiliation?.(companyId, { kept: false }) ?? Promise.resolve({ state: 'unreadable' as const })).catch(() => ({ state: 'unreadable' as const }))
       const decided = instructionDepartments(answer.state === 'known' ? { state: 'known', departmentIds: answer.departmentIds } : { state: 'unreadable' },
         answer.state === 'known' ? answer.departments : [], departmentFolder ?? null)
       return deps.skillShelf.turn(companyId, root, decided.kind === 'departments' ? decided.departments.map(d => d.folder) : [])
@@ -315,6 +316,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     createBrowserRequest: turn => (toolsOf(turn.conversationId).browser ? browserRequestForTurn(deps.browserPlans, turn) : undefined),
     createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : browserInspectForTurn(deps.browserInspections, turn, deps.browserWrites, deps.browserBrowses, deps.browserWorks, deps.browserSkillDrafts)),
     requestToolApproval: (toolName, toolInput, toolUseId, appSessionId, reason) => deps.toolApprovals.request(toolName, toolInput, toolUseId, appSessionId, reason),
+    // The API key's file tools open only what the app lets this member open (chat-tools.ts `ToolPlaces`).
+    localPaths: deps.paths,
     cancelInteractions: appSessionId => {
       deps.toolApprovals.cancel(appSessionId)
       deps.cancelChoicePrompts(appSessionId)

@@ -86,7 +86,6 @@ admin/src/components/ui/skeleton.tsx radius-scale=1
 admin/src/components/ui/table.tsx color-opacity=1 type-scale=2
 admin/src/components/ui/textarea.tsx arbitrary-value=2 color-opacity=2 opacity-scale=1 radius-scale=1 shadow-scale=1 type-scale=1
 admin/src/components/ui/tooltip.tsx radius-scale=1 type-scale=1 z-index=1
-client/src/app/AppDialogs.tsx arbitrary-value=1
 client/src/app/ChatWindowApp.tsx palette-color=10 shadow-scale=1 type-scale=2 white-black=2 z-index=2
 client/src/app/FileSidePanel.tsx arbitrary-value=1 palette-color=13 white-black=1
 client/src/app/TitleBar.tsx palette-color=16 radius-scale=1 shadow-scale=1 type-scale=3 white-black=2 z-index=1
@@ -201,10 +200,9 @@ client/src/features/settings/components/TodayFolderSetting.tsx arbitrary-value=1
 client/src/features/skills/components/CopySkillModal.tsx arbitrary-value=4 opacity-scale=1 palette-color=80 type-scale=20 white-black=5
 client/src/features/skills/components/NewSkillWizard.tsx arbitrary-value=2 opacity-scale=1 type-scale=23 white-black=2
 client/src/features/skills/components/SkillCard.tsx arbitrary-value=4 palette-color=19 radius-scale=2 type-scale=4 white-black=5
-client/src/features/skills/components/SkillDetailPanel.tsx arbitrary-value=1 opacity-scale=4 palette-color=202 type-scale=48 white-black=17
+client/src/features/skills/components/SkillDetailPanel.tsx arbitrary-value=1 opacity-scale=2 palette-color=178 type-scale=41 white-black=13
 client/src/features/skills/components/SkillGrid.tsx arbitrary-value=2 opacity-scale=2 palette-color=92 radius-scale=3 type-scale=16 white-black=2
 client/src/features/skills/components/SkillsPanel.tsx palette-color=6 type-scale=1
-client/src/features/skills/components/ToolViewer.tsx arbitrary-value=1 palette-color=23 radius-scale=1 type-scale=6 white-black=3
 client/src/features/sync/components/BackupHistorySlideOver.tsx opacity-scale=2 palette-color=54 type-scale=9 white-black=3
 client/src/features/sync/components/SyncNotification.tsx opacity-scale=1 shadow-scale=1 type-scale=3 z-index=1
 client/src/features/sync/components/SyncPreviewDialog.tsx arbitrary-value=3 type-scale=9

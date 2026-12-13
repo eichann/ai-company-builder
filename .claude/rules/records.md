@@ -568,6 +568,19 @@ company path:
   「a put in a consultation about a task」 (a company with the shared folder links the put too) — every
   guard mutation-checked.
 
+### Links in 経緯 and versions (audit 3, 2026-12-13)
+
+The ledger keeps a link change's whole target list (`links.<name>` before / after). What a reader is shown of it follows
+the detail (`readDetail`), by **the reader's current** access, the stored ledger unchanged
+(`record-engine/personal-links.ts` `linksShown` + `scrubLedger`): a linked record only when they read it and the record may
+reach it (`linkAllowed`), a company file only when they read it (`reader.file`), a Drive file always, a `.personal/` or PC
+file as "Links into .personal/". Applied to 経緯 (`history`, the AI's `records_history`), a version (`atVersion`), and the
+entry answered by `recordLink`, `fileLink`, an action that changes links (`act`) and `undo`. An entry left saying nothing is
+left out of 経緯; **its version is not there either** (`VERSION_NOT_FOUND`: its origin would name who changed it and from
+which consultation), and undoing an entry that adds or removes a target the caller is not shown answers 404
+`ENTRY_NOT_FOUND` (it would act on something they cannot see). Test: `server/tests/unit/record-history-hidden-links.test.ts`
+(each guard mutation-checked), `record-personal-links.test.ts`, `record-typed-links.test.ts`.
+
 ### Evidence: decision materials and attached versions (code review RECORDS-1, 2026-11-22)
 
 A decision's `materials`, `precedents` / `supersedes` and an action's attached versions
@@ -970,6 +983,75 @@ migration, once, per company), `record-types.test.ts` (each interface's fields, 
 final states; no interface of one's own), `record-service-types.test.ts` (a decision's `bundle`
 takes any まとまり) — mutation-checked.
 
+### Interface inventory (型の型の影響一覧, design 2026-12-12 第2版, owner approval 2026-12-13)
+
+What leans on each interface is listed in **one place**, `shared/core/interface-inventory.txt`, one fact per
+line, the interface's name first (never a count: two PRs adding one fact each change two lines, as the IPC
+inventory): each promise (`field`, `option`, `finishes`), each core type claiming it (`claimed-by`), each
+core link targeting it (`linked-by`), each core who-entry `link:<link>.<field>` naming its field (`who` —
+also on a type that claims nothing: core `decision`'s `link:bundle.owner`), and **each place code branches
+on it** (`code`, the file and the nearest named function; `*` = the name comes in a variable) **with what
+that code does there**, after `\t# `, written by hand. Built by `interfaceInventoryLines`
+(`shared/core/interface-usage.ts`) from `INTERFACES`, the core types and a TypeScript scan of `server/src`,
+`client/{src,electron,shared}`, `admin/src` and `shared/core` (tests left out;
+`server/tests/helpers/interface-code-sites.ts`).
+
+- **One accessor**: code asks `implementsInterface(def, name)`, `interfaceDef(name)`, `isInterfaceName`,
+  `interfaceNames` (`record-types.ts`) — the parser, `interfaceProblems` and `compareTypeDefinitions` too.
+  Each goes through `canonicalInterface`, which reads an old name as the new one from `INTERFACE_ALIASES`
+  (empty today). So the Work / Actor / Artifact rename (design 2026-12-13) is: rename the key of
+  `INTERFACES`, add the old name to `INTERFACE_ALIASES` — stored definitions, plugin files, links and the
+  wire keep the name they were written with, and claims, links, `link:<link>.<field>` who-entries and
+  breaking-change checks all answer under the new one (test: `interface-usage.test.ts` "an alias").
+- **The guard is structural** (the TypeScript syntax tree, not a pattern): every read of an `implements`
+  property (`x.implements`, `x?.implements`, `x['implements']`, `{ implements } = x` — so a variable in
+  between or `.filter` does not get round it) outside the accessor and the reviewed copies in
+  `IMPLEMENTS_READS` (`server/tests/helpers/interface-code-sites.ts`, each with why; an entry no read uses
+  fails as stale), and every read of `INTERFACES` / `INTERFACE_ALIASES` outside their accessors, fails.
+  Inventory lines come from every accessor call and every interface name declared in code (`implements:` /
+  `interface:` properties, also under a condition; `implements:` / `interface:` in a string, quoted or not).
+  A fully computed key (`x[k]`) is not seen.
+- `server/tests/unit/interface-inventory.test.ts` fails when code goes around the accessor, names something
+  that is no interface, claims / links / branches on an interface without the inventory listing it, when a
+  listed fact is gone (stale), or when a code place says nothing (or `TODO`) about what it does. After an
+  intended change: `cd server && UPDATE_INTERFACE_INVENTORY=1 npx vitest run tests/unit/interface-inventory.test.ts`
+  (kept descriptions stay; a new place gets `TODO` and still fails until described), then review the diff.
+  So adding or changing a behaviour of an interface is a change of the inventory, never a silent edit.
+- **A known list, not a proof**: code reading only a promised field's name (`identity.ts` reading `domain`,
+  `email`) is not found; **a new branch inside an already listed function adds no line** (say it in the
+  existing description — review, not the test, catches it).
+- **Before a PR that changes a promise** (a field, an option, final states, an interface added or dropped):
+  run `node --import tsx src/cli/interface-usage.ts --proposal <interfaces after.json> [<companyId>]` on the
+  server (read only: DB opened `readonly`, nothing written, the plugin shelf only read; prints internal names
+  and per-company record counts, never a title, label or person; the guards of `identity-domain-rejudge.ts`)
+  and answer in the PR **which companies' types it breaks** — `interfaceImpact`: claiming types that no
+  longer keep the promise (`interfaceProblems` against the proposal), links and who-entries that would point
+  at nothing, installed plugins' `ui.peek` of an interface that goes (by plugin and version). Not needed for
+  a PR that only adds code branching on an interface (the inventory shows that). The operator's tool, not a
+  company admin's permission. Tests: `interface-usage.test.ts`, `interface-usage-cli.test.ts`.
+- What is not built (design §3): interface versions, automatic migration on a change (a broken type moves
+  type by type with the business-type migration), looking at plugin repositories before they are installed
+  (the shelf's parse applies the new promise then), a screen.
+
+**Adding or changing an interface** (plan 2026-12-12 §6-2; agy: the five are neither renamed nor changed in
+their fields unless the gain outweighs the migration). Only when **all** of these hold:
+
+1. the same meaning and behaviour are reused across several industries and kinds of work;
+2. the core knowing the meaning makes the AI's context or the actions it can offer concretely better;
+3. it gives shared operations, constraints or screens;
+4. built from ordinary types and fields, each plugin would repeat the same construction;
+5. bringing in or changing the next kind of work actually gets cheaper, migration and upkeep included;
+6. listing it across types leaks no visibility or counts and keeps answers fast;
+7. a mark on a field, link or action (`money: true` and the like) does not do;
+8. the promised fields are minimal and filled with one same meaning in every kind of work;
+9. it can come in additively and step by step, beside older servers and released apps (a type that once
+   claimed an interface is as heavy to un-claim as a migration);
+10. three kinds of work were written out as real types and got stuck at the same place.
+
+**`counterpart` is claimed only by people / companies that may be matched automatically by email and
+domain** (a client's contact). A type of people who share a family address or whose visibility splits by
+department (students, guardians) does not claim it (agy, 2026-12-12; stage C's 人物 type does not).
+
 ### Bundle kinds (束ねる種類, owner decision 2026-11-02)
 
 What a department makes as its 束ねるもの is decided **without a setting** (`services/bundle-kinds.ts`,
@@ -1187,7 +1269,23 @@ GET     /records/item/:recordId    any member: the record + its readable links (
   record by its owner alone, a members-only record
   by its listed members alone ("Owner-only records", "Members-only records" below). Answers, `total`, link lists and traversals all apply it, so an
   unreadable private record is identical to a nonexistent one (same 404 body). `total` counts up
-  to `MAX_CANDIDATES` (20,000) rows.
+  to `MAX_CANDIDATES` (20,000) rows **the caller reads**. **The scan budget** (`SCAN_CAP` = `MAX_CANDIDATES`, the
+  per-company performance budget of one answer; 2026-12-13, audit 10): candidates are read in the answer's own order
+  (recency or its sort) up to that many, and the read check comes before every cut (`readableCandidates`): reading stops
+  once the answer is full of readable records (and one more tells "more"), or when the budget is spent — then the answer
+  says 「続きあり」 (`more: true`, additive on `RecordQueryResult` / `RecordFindResult`; `total` is only what was found within
+  the budget, never presented as complete). Applied to the query and its count, 探す and its empty tab, 「あなたの番」
+  (`waitingFor`, also the morning counts and a delegate's cover check), 「AI の番」, the contact card (`truncated`: more
+  than it shows, or the budget spent), the plugin's similar records (each search's first 50 readable: "Similar records",
+  `plugins.md`); the detail's links, `linkedTo` and `linkedToFile` read linked ids until `MAX_NEIGHBOURS` readable ones are
+  found, at most `SCAN_CAP` of them (`firstShown`): cut there, the detail says `linksMore: true` and the query `more`.
+  **The app shows it** (`PARTIAL_RESULTS_NOTE` 「ほかにもある可能性があります（探す範囲の上限に達しました）」, `client/shared/record-views.ts`):
+  `recordViews:find` and the list reads carry `more` (additive), 探す's notes and the open file's 「つながっているもの」 say it
+  (`client/tests/record-views-partial.test.ts`); the record card does not show `linksMore` yet. So records the caller cannot read never push readable ones out nor make a count; what remains is
+  whether the budget ran out at all, which unreadable candidates do count toward (accepted: the cost bound). Timing on
+  50,000 tasks, half unreadable (`query` limit 50 / count / 探す / あなたの番, ms): before 81 / 65 / 136 / 17, after 57 / 55 /
+  127 / 16. Tests: `tests/unit/record-cut-after-read.test.ts` (the budget too: no answer reads more candidates than it),
+  `contact-threads.test.ts`, `tests/integration/approvals.test.ts` 「the same domain…」 (mutation-checked).
 - Records imported through an earlier connection of an outside system are marked
   (`fromOldConnection`, `notice`) and left out of the query unless `includeOldConnection: true`
   and out of 「あなたの番」 (`plugins.md` "Connections").
@@ -1316,7 +1414,10 @@ unchanged (storage keeps that meaning; what a create may leave unsaid is "全社
   403 「You cannot read that folder」. Test: `record-ai-placement.test.ts` "a private folder's name
   is never confirmed by the answer" (mutation-checked). In a company without the shared folder the
   places are its departments: a department's folder or a path below it is placeable, anything else
-  `FOLDER_NOT_PLACEABLE` (composition's `folderExists` from the rows; who sees the record is still
+  `FOLDER_NOT_PLACEABLE` — for anyone but an owner/admin a path below a department only at or below a
+  place made inside it (a scope row; `checkPlace`), so a read-restricted place they cannot read answers
+  exactly like a path that names none (2026-12-13; before, the missing one was taken and the hidden one
+  refused: test `restricted-places.test.ts` 「a member who reads the department…」) (composition's `folderExists` from the rows; who sees the record is still
   the scopes' rules, owner-only and members-only lists — nothing depends on a repository:
   `company-without-folder.test.ts`). Clears
   `personal_owner`, sets `folder` (`RecordRepository.setPlace`); ledger action `share`, state
@@ -1542,8 +1643,8 @@ everyone / departments / groups / people; `records.audience_id`, null = none). W
 - **Not widened from the record**: `share`, `invite`, `make-private` on a record with one → 409 `AUDIENCE_DECIDED`.
 - Elsewhere: 見られる人 judges it outside the per-place cache; the inbox joins a message to such a やりとり only when it reached someone in
   it; its meeting is not named in a step move's note; an approval's approver must be in it and a meeting of another rule is not linked.
-- **Known, not from this**: a record's ledger and old versions hold the opaque ids of its links, also of records the reader cannot read
-  (a private folder's 案件 likewise); no title or name.
+- A record's ledger and old versions hold the ids of its links; 経緯 and a version show only those the reader reads now ("Links in
+  経緯 and versions").
 - **Rolling back**: an older build ignores the column and would read such a record **by its place alone (wider)**. Harmless
   until a company chooses an audience; from then on production never goes back before the migration (`deployment.md`).
 - Tests: `server/tests/unit/record-audiences.test.ts` (a frozen copy of the reader before × every kind of place × role; an audience of everyone

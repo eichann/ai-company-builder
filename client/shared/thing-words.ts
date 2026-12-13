@@ -1,3 +1,4 @@
+import { implementsInterface } from '../../shared/core/record-types'
 /**
  * The words members see for the things in the app (「新しい画面のデモ（言葉の決まり）」, owner
  * 2026-11-02): one plain name per kind of thing — never 「型」, a category (「やりとり」,
@@ -63,8 +64,8 @@ export function thingKindOf(r: ThingRecord): ThingKind {
     case 'approval': return 'approval'
     case 'reply_request': return 'reply_request'
   }
-  if (r.implements?.includes('bundle')) return 'bundle'
-  if (r.implements?.includes('counterpart')) return 'counterpart'
+  if (implementsInterface(r, 'bundle')) return 'bundle'
+  if (implementsInterface(r, 'counterpart')) return 'counterpart'
   return 'other'
 }
 

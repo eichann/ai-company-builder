@@ -59,6 +59,28 @@ folder keeps refusing `read: false` outside private folders exactly as described
 Someone who cannot read a private folder must not learn its name, that it exists as private,
 or who can see it. So:
 
+- **Department managers too** (owner decision 2026-12-13): a 部署の管理役 who is not a reader of a
+  private folder of their department gets nothing about it — not in `/private-folders` (list,
+  detail, members: the detail and `PUT …/members` answer the 404 of a folder that does not exist),
+  `/permissions`, `/permissions/folders`, the permission editor (every route 403 at or inside it via
+  `canEditPath`, so no adding themselves as a reader), the holding review, or the client IPC and AI
+  that read these answers. Its management (who reads it, make-public, delete) is owner/admin only;
+  folders the manager reads are managed as before. Why: managing a department is not reading it,
+  and a folder kept from the manager on purpose (評価, 人事面談) must stay so — even its name says
+  too much. The one check is `shared/core` `isHiddenFrom` (gate at or above the path the member
+  cannot read), asked by `services/private-folders.ts` `canManagePrivateFolder` (detail, members,
+  list, holding review), `permission-editor.ts` `canEditPath` and `permission-views.ts`
+  (`scopesKnownTo`); `canManagePath` alone is only the department's reach for a NEW folder. Tests:
+  `tests/integration/private-folders.test.ts` 「a department manager who is not a reader…」 and the
+  permission matrix's sweep (every GET route as the 営業部 manager never names 営業部/人事面談), and
+  `tests/unit/manager-reach-inventory.test.ts` (every server file that asks who manages what is
+  listed with why it keeps this; a new one fails until checked).
+  In the permission editor every route answers a path at or inside one (and a rule or scope id of
+  one) exactly as a folder / id that does not exist there (`permission-editor.ts` `reach`: `missing`;
+  `effective` reads only the scopes the viewer may know of; a move's destination likewise, one below
+  it answers `TARGET_HAS_RULES` as any place with rules) — test 「every permission-editor answer about
+  it is the answer for a path that does not exist」. The AI action log leaves out everything that
+  happened inside one, rows and counts (`agent-events.md`). What stays is the accepted disclosure below.
 - Admin console: 「フォルダ」 (`/companies/:id/folders`, 管理画面の見直し 2-3) holds what were the
   pages 「権限」 (tab 「だれが変えられるか」, `components/folders/permissions-view.tsx`) and
   「非公開フォルダ」 (`?tab=private`, 「見られる人を決めたフォルダ」, `private-folders-view.tsx`);
@@ -67,8 +89,19 @@ or who can see it. So:
   content. `/me/write-access` omits unreadable private folders. `/permissions*`, `/overview`,
   `/push-rejections`, `/private-folders*` are owner/admin/manager-only, and managers see only
   their departments'. Orphan warnings never consider private folders or rules inside them.
-- `[RESERVED_PATH]` and 409 messages name only what the caller typed:
-  「『<path>』というフォルダ名は使えません。別の名前にしてください。」
+- 409 messages name only what the caller typed:
+  「『<path>』というフォルダ名は使えません。別の名前にしてください。」 A `[RESERVED_PATH]` rejection names
+  no folder at all (2026-12-13, Codex review): each refused path is followed by the same one line
+  「（この場所は使えません。別の名前のフォルダに保存してください。）」, whatever the cause (inside one, or a
+  file where a folder above one must stay); released apps parse the path lines only (the reason
+  line is shown; `client/electron/sync/reserved-path.ts` reads both the old and the new one).
+- **Accepted, known disclosure** (owner decision 2026-12-13): that a path is taken cannot be hidden —
+  two folders cannot share one path, so `POST /paths/check` (`usable`, never a reason), a
+  `[RESERVED_PATH]` rejection, a 409 on create and moving rules from a place that holds one
+  (`PRIVATE_FOLDER`) all tell someone who guesses the exact path that something is there. They tell
+  nothing else (not that it is private, nor who reads it, nor what is inside), and `/paths/check`
+  is rate-limited (60 paths a minute). The app's own refusal names the first unusable prefix of
+  what the member typed (found with `/paths/check`): the same fact. Findings 5 and 17 accept this.
 - `/me/scopes` sends nothing about unreadable folders (salted hashes were dropped on
   2026-10-22: short Japanese names were brute-forceable). `company_path_salts` stays in the
   schema, unused.
@@ -79,7 +112,7 @@ or who can see it. So:
   it links to takes that 案件's private folder, for a reader of the 案件 only (`records.md` "A task and
   its 案件・プロジェクト"); the refusal for anything else stays the same one answer.
 - A 非公開 案件・プロジェクト (`records.md` "Private 案件・プロジェクト") is a まとまり placed exactly in its own
-  private folder, made only by who may manage that folder (owner/admin, the department's managers). Its
+  private folder, made only by who may manage that folder (owner/admin, the department's managers who read it). Its
   参加者 are the folder's readers, changed through `PUT /private-folders/:scopeId/members` from the 案件's
   card; 見られる人 says 「『<title>』の参加者（N人）」 to its readers only. An existing public one becomes one
   through 「非公開にする」 (`records.md` "Making a 案件・プロジェクト private"): only into an empty private folder
@@ -304,8 +337,8 @@ below, is its caller). Code: `routes/holding-review.ts` → `services/holding-re
   'alongside' | 'overwrite' }`, `POST /holding/:itemId/discard`. Zip download of a whole item: not
   yet (A1 may download entry by entry).
 - **Who** (I5, one check `reviewable`): someone who reads the folder now (`canReadPrivateScope`) and
-  is owner / admin or manages its path (`services/private-folders.ts` `canManagePath`, injected: a
-  manager of its department); an item whose folder is no longer a private folder (deleted, or made
+  is owner / admin or manages it (`services/private-folders.ts` `canManagePrivateFolder`, injected: a
+  manager of its department who reads it); an item whose folder is no longer a private folder (deleted, or made
   public — owner decision on the safe side) → owners / admins only, and only download / discard (409
   `FOLDER_GONE` on take; owner decision 7). A receiving item, another company's item, or anyone else
   → the same 404 `{ error: 'Not found' }`, before the body is read. The list leaves such items out.
@@ -429,9 +462,10 @@ below, is its caller). Code: `routes/holding-review.ts` → `services/holding-re
   `20261022085300`, the 3b merge; unknown = not ready). Owner/admin `force: true` overrides; a
   manager's `force` → 403 `FORCE_NOT_ALLOWED`. Why: older apps never receive the folder and retry
   the `[RESERVED_PATH]` rejection forever. Tests use `setPrivateFoldersClientCutoffForTests`.
-- `GET /private-folders` (owner/admin: all; managers: their departments'),
+- `GET /private-folders` (owner/admin: all; managers: their departments' that they read),
   `GET /private-folders/:scopeId`, `PUT /private-folders/:scopeId/members` `{ viewers, editors? }`
-  (owner/admin and the department's managers; anyone else 404). Counts include owners/admins.
+  (owner/admin and the department's managers who read it — `canManagePrivateFolder`; anyone else
+  404). Counts include owners/admins. A manager who takes themselves off loses it at once.
   A change of readers is recorded in `permission_history` (`private-folder-members`, before /
   after, in one transaction with the change; `server.md` "Groups and read-restricted places"), and
   so is a creation (`private-folder-create`, its first viewers and editors).

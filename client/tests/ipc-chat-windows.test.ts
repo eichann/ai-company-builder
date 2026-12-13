@@ -18,7 +18,7 @@ before(async () => {
   h = await loadMain()
   await h.startApp()
   root = h.companyDir('acme')
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
 })
 after(() => h.shutdown())
 
@@ -91,6 +91,9 @@ test('a window opens only in a registered company folder', async () => {
 })
 
 test('conversation changes reach the consultation windows too (a deleted conversation closes its window)', async () => {
+  // History is the signed-in account's; a sign-in also closes the folders opened before it, so the member opens it again.
+  await h.signInAs('u-windows', ['acme'])
+  await h.allowRoot(root)
   const win = await openWindow('session-events')
   const session: ChatSession = { id: 'session-events', companyId: 'acme', title: 't', messages: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
   await h.invoke('chatHistory:saveSession', 'acme', session)
@@ -110,10 +113,12 @@ test('signing out closes every consultation window without asking', async () => 
 })
 
 test('a file link in a consultation window opens in the main window: checked by main (own company folder, real location, on disk), then the main window comes up', async () => {
+  // Signing out (above) left no folder reachable: the member opens the company again.
+  await h.allowRoot(root)
   const win = await openWindow('session-file')
   const page: FakeWebContents = win.webContents
   const other = h.companyDir('other-company')
-  await h.invoke('fs:registerAllowedRoot', other)
+  await h.allowRoot(other)
   writeFiles(root, { '営業部/企画/骨子.md': '# 骨子' })
   writeFiles(other, { 'a.md': 'x' })
   fs.symlinkSync(path.join(other, 'a.md'), path.join(root, 'link.md'))

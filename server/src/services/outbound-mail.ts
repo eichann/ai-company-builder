@@ -66,6 +66,7 @@ import { findMeetingOutput } from './meeting-outputs'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../shared/core/meeting-outputs'
 import { createSourceSlots, type SourceSlots } from './source-slots'
 import { fieldsOf, mailThreadIdOf, threadPointerOf, type ThreadPointer } from './threads'
+import { implementsInterface } from '../../shared/core/record-types'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9). */
 export const MAIL_BODY_RETENTION_DAYS = 30
@@ -309,7 +310,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       ? row.type === MEETING_TYPE
       : kind === 'interaction' || kind === 'task'
         ? row.type === kind
-        : currentTypes(handle.records).get(row.type)?.definition.implements.includes('bundle') === true
+        : implementsInterface(currentTypes(handle.records).get(row.type)?.definition, 'bundle')
     if (!fits) return null
     return recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(row) ? row : null
   }
@@ -947,7 +948,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const types = currentTypes(records)
     const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const targets = records.linksFrom([bundleId]).map(l => l.targetId).filter((t): t is string => !!t)
-    const found = records.byIds(targets).find(r => r.removedAt === null && types.get(r.type)?.definition.implements.includes('counterpart') && reader.record(r))
+    const found = records.byIds(targets).find(r => r.removedAt === null && implementsInterface(types.get(r.type)?.definition, 'counterpart') && reader.record(r))
     return found ? { counterpart: [found.id] } : {}
   }
 
