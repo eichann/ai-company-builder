@@ -257,10 +257,11 @@ Main drops stale scans in `sendFileChanges`; the renderer rescans the shown list
 company-wide skills behind slash commands with `{ force: true }` (coalesced 120 ms, deferred
 ≤ 1 s while typing in chat; `src/features/skills/hooks/useSkillsAutoRefresh.ts`) and after every
 successful sync, keeping the list on screen.
-`.claude/commands` / `.claude/agents` are not listed.
+`.claude/commands` / `.claude/agents` are not listed, nor is a skill's `tools/` folder: its web app is no longer
+started from the app (removed 2026-12-13, owner decision: it ran a skill's code unasked, 12/5 audit High #7; plugins
+replace it); the folder's files stay as they are and sync like any other skill file.
 The renderer reaches skills only through `src/features/skills/api.ts`: ports `SkillReads` (list,
-read a file), `SkillToolRuns` (start / stop a skill's tool), `SkillOutbound` (open the tool's
-page in the browser), `SkillWrites` (new skill, copy, 育成中) and `SkillSharingWrites` (private /
+read a file), `SkillWrites` (new skill, copy, 育成中) and `SkillSharingWrites` (private /
 publish: the `.git/info/exclude` line — or an older app's line in the shared `.gitignore`, which
 publish also removes — that decides whether the next sync shares the skill; a company folder
 without a `.git` folder is refused).

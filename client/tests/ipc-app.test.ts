@@ -322,7 +322,7 @@ test('chat history: saves answer with a receipt and broadcast to the window; the
   assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-1'), [])
 })
 
-test('skills: the scan (company-wide vs department, nested groups, private, nurturing, tools) and its edits', async () => {
+test('skills: the scan (company-wide vs department, nested groups, private, nurturing; a tools/ folder not listed) and its edits', async () => {
   const root = h.companyDir('skills-co')
   await h.invoke('fs:registerAllowedRoot', root)
   const skill = (name: string, extra = '') => `---\nname: ${name}\ndescription: ${name} の説明\n${extra}---\n\n# ${name}\n`
@@ -352,15 +352,13 @@ test('skills: the scan (company-wide vs department, nested groups, private, nurt
   assert.deepEqual({
     skillPath: rel(beta.skillPath), skillMd: rel(beta.files.skillMd), rules: (beta.files.rules as string[]).map(rel),
     references: (beta.files.references as string[]).map(rel), scripts: (beta.files.scripts as string[]).map(rel),
-    tools: (beta.files.tools as Array<Record<string, unknown>>).map(t => ({ ...t, path: rel(t.path) })).sort((a, b) => String(a.name).localeCompare(String(b.name))),
   }, {
     skillPath: '営業/.claude/skills/beta', skillMd: '営業/.claude/skills/beta/SKILL.md', rules: ['営業/.claude/skills/beta/rules/r.md'],
     references: ['営業/.claude/skills/beta/references/ref.pdf'], scripts: ['営業/.claude/skills/beta/scripts/run.sh'],
-    tools: [
-      { name: 'app', displayName: 'beta-app', path: '営業/.claude/skills/beta/tools/app', hasPackageJson: true, startCommand: 'start' },
-      { name: 'plain', displayName: 'plain', path: '営業/.claude/skills/beta/tools/plain', hasPackageJson: false, startCommand: undefined },
-    ],
   })
+  // A skill's tools/ is not listed (the app no longer runs it, 2026-12-13); its files stay as they are.
+  assert.deepEqual(Object.keys(beta.files).sort(), ['references', 'rules', 'scripts', 'skillMd'])
+  assert.equal(fs.existsSync(path.join(root, '営業/.claude/skills/beta/tools/app/package.json')), true)
   assert.deepEqual(Object.keys(dept[1].files), ['skillMd'])
 
   // Reused until forced (watcher events and the member's own edits force it).
@@ -436,23 +434,21 @@ test('skills: the scan (company-wide vs department, nested groups, private, nurt
   assert.equal(fs.readFileSync(path.join(outside, 'SKILL.md'), 'utf-8'), skill('外'))
 })
 
-test('tools:start runs npm only in a skill tool folder inside a company, with a script the scan offers', async () => {
+// Owner decision 2026-12-13: a Skill's `tools/<tool>` web app is no longer started from the app (it ran
+// `npm install` + `npm run` with the shell's variables and a key broker token, unasked — 12/5 audit High #7).
+// The files stay where they are; no handler may run them.
+test('a skill\'s tool cannot be started or stopped: tools:start / tools:stop are not registered', async () => {
   const root = h.companyDir('tools-co')
   await h.invoke('fs:registerAllowedRoot', root)
-  const outside = h.companyDir('tools-outside')
   const pkg = JSON.stringify({ name: 't', scripts: { dev: 'x' } })
-  writeFiles(outside, { 'app/package.json': pkg })
-  writeFiles(root, { 'app/package.json': pkg, '営業/.claude/skills/s/tools/app/package.json': pkg })
+  writeFiles(root, { '営業/.claude/skills/s/tools/app/package.json': pkg })
   const tool = path.join(root, '営業', '.claude', 'skills', 's', 'tools', 'app')
-  const table: Array<[unknown[], unknown]> = [
-    [[path.join(outside, 'app')], { success: false, error: 'Access denied: path is outside allowed directories' }],
-    [[path.join(root, 'app')], { success: false, error: 'Not a skill tool folder' }],
-    [[path.join(tool, '..')], { success: false, error: 'Not a skill tool folder' }],
-    [[tool, 'build && rm -rf ~'], { success: false, error: 'Unknown start command' }],
-    [[tool, '--prefix=/'], { success: false, error: 'Unknown start command' }],
-  ]
-  for (const [args, expected] of table) assert.deepEqual(await h.invoke('tools:start', ...args), expected, JSON.stringify(args))
-  for (const dir of [path.join(outside, 'app'), path.join(root, 'app'), tool]) assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false)
+  for (const channel of ['tools:start', 'tools:stop']) {
+    assert.equal(h.fake.handlers.has(channel), false, channel)
+    await assert.rejects(h.invoke(channel, tool, 'dev'), /No handler registered/)
+  }
+  assert.equal(fs.existsSync(path.join(tool, 'node_modules')), false)
+  assert.equal(fs.existsSync(path.join(tool, '.tool-output.log')), false)
 })
 
 test('shell:openExternal opens web pages and mail links only', async () => {

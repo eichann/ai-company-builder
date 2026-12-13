@@ -476,8 +476,6 @@ export interface SkillsResult {
   error?: string
 }
 
-export interface StartToolResult { success: boolean; port?: number; pid?: number; alreadyRunning?: boolean; error?: string }
-export interface StopToolResult { success: boolean; message?: string; error?: string }
 
 export interface ClaudeCodeStatus {
   available: boolean
@@ -894,8 +892,6 @@ export interface IpcInvokeChannels {
   'skillAsk:ask': { args: [rootPath: string, skillPath: string]; result: SkillAskResult }
   'skillAsk:place': { args: [rootPath: string, approvalId: string, hash: string, reason: string]; result: SkillPlaceResult }
   'skillShelf:openBackup': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
-  'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
-  'tools:stop': { args: [toolPath: string]; result: StopToolResult }
   'shell:openExternal': { args: [url: string]; result: SimpleResult }
 
   // Settings
@@ -1335,9 +1331,7 @@ export interface ElectronAPI {
   makeSkillPrivate: Invoke<'skills:makePrivate'>
   toggleSkillNurturing: Invoke<'skills:toggleNurturing'>
 
-  // Tools (Web apps)
-  startTool: Invoke<'tools:start'>
-  stopTool: Invoke<'tools:stop'>
+  // Opening a link in the member's browser
   openExternal: Invoke<'shell:openExternal'>
 
   // Config
