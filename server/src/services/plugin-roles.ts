@@ -31,6 +31,7 @@ import type { PluginShelf } from './plugin-shelf'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
+import { implementsInterface } from '../../shared/core/record-types'
 
 export const ROLE_NOT_FOUND = { error: 'この役割はありません', code: 'ROLE_NOT_FOUND' } as const
 export const ROLE_HOLDERS_INVALID = 'この会社のメンバーを20人まで選んでください'
@@ -82,7 +83,7 @@ export function createPluginRoleService(deps: PluginRoleDeps) {
     const records = companyData.forCompany(companyId).records
     const row = records.byIds([recordId])[0]
     if (!row) return null
-    if (currentTypes(records).get(row.type)?.definition.implements.includes('bundle')) return row.id
+    if (implementsInterface(currentTypes(records).get(row.type)?.definition, 'bundle')) return row.id
     return records.linksFrom([row.id]).find(l => l.name === 'bundle' && l.targetId !== null)?.targetId ?? null
   }
 
@@ -180,7 +181,7 @@ export function createPluginRoleService(deps: PluginRoleDeps) {
       const handle = companyData.forCompany(member.companyId)
       const row = RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId])[0] : undefined
       const readable = !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
-      const isBundle = readable && m.types.includes(row.type) && currentTypes(handle.records).get(row.type)?.definition.implements.includes('bundle') === true
+      const isBundle = readable && m.types.includes(row.type) && implementsInterface(currentTypes(handle.records).get(row.type)?.definition, 'bundle')
       if (!row || !isBundle) return refuse('not-found', 'このまとまりはありません', { code: 'BUNDLE_NOT_FOUND' })
       const manages = row.folder !== null && deps.managedFolders(member.companyId, member.userId).some(f => isSameOrAncestorPath(f, row.folder!.normalize('NFC')))
       if (!hasFullAccess(member.role) && !manages) return refuse('forbidden', 'まとまりの役割を変えられるのは、オーナー・管理者と部署の管理役だけです')

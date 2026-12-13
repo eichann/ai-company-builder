@@ -35,6 +35,7 @@ import { isObj, type PluginOperationDeps } from './plugin-operation-common'
 import { TITLE_MAX } from './plugin-operation-inputs'
 import { linkAllowed, recordReader } from './record-access'
 import { currentTypes } from './record-index'
+import { implementsInterface } from '../../shared/core/record-types'
 import { readableCandidates } from './records'
 
 /** One search carries up to 2 相手 and 3 words (within the wire's `maxSearchGroups`; checked in createOperationSimilar). */
@@ -59,7 +60,7 @@ export function createOperationSimilar(
     const reader = recordReader(member, handle.scopes.listWithRules())
     const meeting = handle.records.byIds([meetingId])[0]
     if (!meeting || meeting.type !== MEETING_TYPE || meeting.removedAt !== null || !reader.record(meeting)) return []
-    const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => t.definition.implements.includes('counterpart')).map(([n]) => n))
+    const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'counterpart')).map(([n]) => n))
     // Only the 相手 the member can follow from the meeting are where it starts (a link they may follow to a
     // record they read): one they cannot read must not lead to its 名寄せ group or its domain, and a 相手 a
     // person split off (held) is not widened to its group (plugins.md "Similar records").

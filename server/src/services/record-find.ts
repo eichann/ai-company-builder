@@ -20,6 +20,7 @@ import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { linkAllowed, recordReader, type RecordReader } from './record-access'
 import { currentTypes, type CurrentType } from './record-index'
+import { implementsInterface } from '../../shared/core/record-types'
 import { neighbours, readableCandidates, RECORDS_DISABLED, recordSummaries } from './records'
 
 export interface RecordFindDeps {
@@ -63,7 +64,7 @@ export function involves(userId: string, r: RecordSummary, def: TypeDefinition |
   return attendeeIds(r.fields.attendees).includes(userId)
 }
 
-const isHubType = (def: TypeDefinition | undefined) => !!def && (def.implements.includes('bundle') || def.implements.includes('counterpart'))
+const isHubType = (def: TypeDefinition | undefined) => !!def && (implementsInterface(def, 'bundle') || implementsInterface(def, 'counterpart'))
 const meetingAt = (r: RecordSummary): string | null => {
   const v = r.fields.meeting_at ?? r.fields.occurred_at
   return typeof v === 'string' && v ? v : null
@@ -96,8 +97,8 @@ export function createRecordFind(deps: RecordFindDeps) {
   function hubOf(records: RecordRepository, reader: RecordReader, defs: Defs, hub: RecordAccessRow, today: string, viewerId: string): RecordFindHub {
     const def = defs.get(hub.type)?.definition
     const hop1 = neighbours(records, reader, [hub])
-    const bundles = hop1.filter(r => defs.get(r.type)?.definition.implements.includes('bundle'))
-    const linked = def?.implements.includes('counterpart') && bundles.length > 0
+    const bundles = hop1.filter(r => implementsInterface(defs.get(r.type)?.definition, 'bundle'))
+    const linked = implementsInterface(def, 'counterpart') && bundles.length > 0
       ? [...new Map([...hop1, ...neighbours(records, reader, bundles)].filter(r => r.id !== hub.id).map(r => [r.id, r])).values()]
       : hop1
     const sums = recordSummaries(records, records.byIds([hub.id, ...linked.map(r => r.id)]))
@@ -114,7 +115,7 @@ export function createRecordFind(deps: RecordFindDeps) {
     return {
       id: hub.id,
       counts: {
-        bundles: def?.implements.includes('counterpart') ? bundles.length : 0,
+        bundles: implementsInterface(def, 'counterpart') ? bundles.length : 0,
         openTasks: list.filter(s => s.type === 'task' && !finalOf(s)).length,
         meetings: meetings.length,
         decisions: list.filter(s => s.type === 'decision').length,
@@ -122,7 +123,7 @@ export function createRecordFind(deps: RecordFindDeps) {
       },
       nextMeetingAt: next,
       lastMovedAt: moved[moved.length - 1] ?? '',
-      memberIds: list.filter(s => s.type === 'task' || defs.get(s.type)?.definition.implements.includes('bundle')).map(s => s.id).slice(0, MAX_MEMBER_IDS),
+      memberIds: list.filter(s => s.type === 'task' || implementsInterface(defs.get(s.type)?.definition, 'bundle')).map(s => s.id).slice(0, MAX_MEMBER_IDS),
     }
   }
 
@@ -161,7 +162,7 @@ export function createRecordFind(deps: RecordFindDeps) {
       if (![b.today, b.from, b.to].every(d => typeof d === 'string' && DAY.test(d))) return refuse('bad-request', 'today, from and to must be dates (YYYY-MM-DD)')
       const c = context(member)
       if (!c) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const bundleTypes = [...c.defs].filter(([, t]) => t.definition.implements.includes('bundle')).map(([n]) => n)
+      const bundleTypes = [...c.defs].filter(([, t]) => implementsInterface(t.definition, 'bundle')).map(([n]) => n)
       const readable = (filter: RecordCandidateFilter) => readableCandidates(c.records, filter, r => c.reader.record(r) && !c.old.has(r.id), Infinity).rows
       // Newest first already; only the caller's own and unfinished, read until five are found.
       const bundles: RecordFindHome['bundles'] = []
