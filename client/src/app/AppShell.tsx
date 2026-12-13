@@ -699,7 +699,6 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
           onAddSkill={() => skillsTab.setWizardOpen(true)}
           onCopySkill={() => skillsTab.setCopyOpen(true)}
           onEditFile={handleEditFile}
-          onOpenTool={(tool, port) => skillsTab.setActiveTool({ tool, port })}
           onPublish={sharedFolder ? skillsTab.shareSkill : undefined}
           rootPath={syncedRoot}
           onToggleNurturing={skillsTab.toggleNurturing}

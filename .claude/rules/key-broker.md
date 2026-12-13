@@ -68,8 +68,8 @@ member's **own key**
 「会社の鍵だけ／自分の鍵だけ／会社優先」 (defaults: a service that acts as a person → own key
 only; a tool or company system → company key only); members may register own keys (default
 on) for destinations the admin allowed. Stage 1 has **no KMS** and **no issuer-side IP
-restriction**; it covers every API call the app makes (chat skills, tools started from the
-app). Order: K1 vault → K2 admin page → K3 tokens → K4 relay (Gemini → OpenAI → Anthropic)
+restriction**; it covers every API call the app makes (chat skills; tools started from the
+app until they were removed on 2026-12-13). Order: K1 vault → K2 admin page → K3 tokens → K4 relay (Gemini → OpenAI → Anthropic)
 → K5 log and stop → K6 app → K9 generic relay → K7 migration → K8 own keys (K8 was moved
 up by the owner, 2026-10-30: right after the two dials).
 
@@ -559,11 +559,11 @@ who uses it).
 - Logs: never a header, body, key or token; the request log prints no URL or query at all, so
   no `?key=` token (`lib/request-log.ts`, `tests/integration/request-log.test.ts`).
 
-## The app (K6): tokens into the AI's and tools' environment
+## The app (K6): tokens into the AI's environment
 
 - `client/electron/services/broker-token-store.ts` (created in `features/broker/wire.ts`, cleared on sign-out):
-  `POST /me/broker-tokens` with the session, one token per (company, consultation or
-  `tool:<path>`, department), memory only, never logged or sent to the renderer; reused until
+  `POST /me/broker-tokens` with the session, one token per (company, consultation,
+  department), memory only, never logged or sent to the renderer; reused until
   less than 10 minutes (`REFRESH_MARGIN_MS`) are left, then replaced — every chat turn asks
   (`ChatServerConfig.getBrokerEnv`, `features/chat/server-config.ts`), so a turn starts with a
   token that outlives it. Offline / refused / an older server (404) → no broker variables that
@@ -592,9 +592,9 @@ who uses it).
   key (and `OPENAI_*` Codex). Scripts in those chats use the `ACB_ANTHROPIC_*` / `ACB_OPENAI_*`
   names (K7 list).
 - Where it goes: the chat's AI process (`turnEnv` on the turn request: Claude Code `env`, Codex's
-  app-server, the API-key mode's commands) of a consultation a person is in, and tools started from the app (`tools:start` takes
-  the company id; `tool:<rel path>` token, the skill's department; the shell variables of the same
-  names are replaced). A tool running longer than the token (≤ 60 min) must be restarted.
+  app-server, the API-key mode's commands) of a consultation a person is in. (Skills' web-app tools started from the app
+  — `tools:start`, a `tool:<rel path>` token — were removed on 2026-12-13, owner decision: they ran a skill's code
+  unasked with the shell's variables and a token, 12/5 audit High #7; plugins replace them.)
 - **Unattended turns get no pass** (owner decision D3, 4b-4 memo §G-3): a turn with a step ceiling (`aiTurnStep` in
   `chat-server.ts` — a scheduled job's run, an automatic 「AI の番」, a business plugin's unattended step) never asks
   `getBrokerEnv` and gets no `turnEnv`, so its AI process has no broker token, placeholder or relay URL (the member's

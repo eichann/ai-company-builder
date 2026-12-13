@@ -5,10 +5,6 @@ import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 
 /** Reading on this computer: the skill list of a folder, a skill's files, whether a folder name is taken. */
 export type SkillReads = ElectronPort<'listSkills' | 'readFile' | 'exists'>
-/** Running a skill's tool (a local dev server under `.claude/skills/<skill>/tools/`). */
-export type SkillToolRuns = ElectronPort<'startTool' | 'stopTool'>
-/** Leaving the app: opening a URL in the member's browser. */
-export type SkillOutbound = ElectronPort<'openExternal'>
 /** Making or changing a skill's files on this computer: new skill, copy, 育成中 mark. */
 export type SkillWrites = ElectronPort<'createDirectory' | 'createFile' | 'writeFile' | 'copyItem' | 'toggleSkillNurturing'>
 /** Why the member may not write this skill path, in a sentence (main decides). */
@@ -38,20 +34,6 @@ export function listSkills(
 /** A skill file's text (SKILL.md for the preview), or null. */
 export function readSkillFile(filePath: string, reads: SkillReads = window.electronAPI) {
   return reads.readFile(filePath)
-}
-
-/** Starts a skill's tool; with the company, it gets that company's API key broker variables (key-broker.md). */
-export function startSkillTool(toolPath: string, startCommand?: string, companyId?: string, runs: SkillToolRuns = window.electronAPI) {
-  return runs.startTool(toolPath, startCommand, companyId)
-}
-
-export function stopSkillTool(toolPath: string, runs: SkillToolRuns = window.electronAPI) {
-  return runs.stopTool(toolPath)
-}
-
-/** Opens the tool's local page in the member's browser. */
-export function openInBrowser(url: string, outbound: SkillOutbound = window.electronAPI) {
-  return outbound.openExternal(url)
 }
 
 /** Something (a skill folder, a file) is already at `path` on this computer. */
