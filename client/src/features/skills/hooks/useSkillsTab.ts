@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import type { DepartmentConfig } from '../../../types'
-import { chosenSkillOf, type Skill, type SkillPlace, type SkillTool } from '../model'
+import { chosenSkillOf, type Skill, type SkillPlace } from '../model'
 import { runCommand } from '../../../shared/commands/commands'
 import type { NewSkillInput } from '../model'
 import { useSkillActions } from './useSkillActions'
@@ -14,15 +14,13 @@ interface Options {
 }
 
 /**
- * The Skill tab's state: the chosen skill, the new-skill and copy dialogs, a
- * skill's tool shown full screen, and running a skill (a new consultation
- * that sends its slash command).
+ * The Skill tab's state: the chosen skill, the new-skill and copy dialogs, and
+ * running a skill (a new consultation that sends its slash command).
  */
 export function useSkillsTab({ rootPath, departments, skills, refreshSkills }: Options) {
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [copyOpen, setCopyOpen] = useState(false)
-  const [activeTool, setActiveTool] = useState<{ tool: SkillTool; port: number } | null>(null)
   const selectedSkill = useMemo(() => skills.find((s) => s.id === selectedSkillId), [skills, selectedSkillId])
 
   const { createSkill, copySkillHere, shareSkill, publishToCompany, editLocally, restoreCompany, requestToCompany, openBackup, toggleNurturing } = useSkillActions({
@@ -65,7 +63,7 @@ export function useSkillsTab({ rootPath, departments, skills, refreshSkills }: O
 
   return {
     selectedSkillId, selectedSkill, selectSkill: setSelectedSkillId,
-    wizardOpen, setWizardOpen, copyOpen, setCopyOpen, activeTool, setActiveTool,
+    wizardOpen, setWizardOpen, copyOpen, setCopyOpen,
     executeSkill, create, copy, shareSkill, publishToCompany, editLocally, restoreCompany, requestToCompany, openBackup, fixWithAi, toggleNurturing,
   }
 }

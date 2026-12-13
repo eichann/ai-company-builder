@@ -383,8 +383,6 @@ contract.invoke tomari:settings
 contract.invoke tomari:shown
 contract.invoke tomari:view
 contract.invoke tool-approval-response
-contract.invoke tools:start
-contract.invoke tools:stop
 contract.invoke viewers:canOpen
 contract.invoke viewers:get
 contract.invoke voice:cancel
@@ -873,10 +871,8 @@ contract.type ElectronAPI.startBrowserRecording = startBrowserRecording: Invoke<
 contract.type ElectronAPI.startClaudeSignIn = startClaudeSignIn: Invoke<'claudeSignIn:start'>
 contract.type ElectronAPI.startDrag = startDrag: (...args: SendArgs<'fs:startDrag'>) => void
 contract.type ElectronAPI.startPersonStep = startPersonStep: Invoke<'pluginSteps:start'>
-contract.type ElectronAPI.startTool = startTool: Invoke<'tools:start'>
 contract.type ElectronAPI.stopBrowserRecording = stopBrowserRecording: Invoke<'browserRecording:stop'>
 contract.type ElectronAPI.stopDrivePick = stopDrivePick: Invoke<'tasks:cancelDrivePick'>
-contract.type ElectronAPI.stopTool = stopTool: Invoke<'tools:stop'>
 contract.type ElectronAPI.submitJobProposal = submitJobProposal: Invoke<'jobProposals:submit'>
 contract.type ElectronAPI.suggestTaskTags = suggestTaskTags: Invoke<'tasks:suggestTags'>
 contract.type ElectronAPI.toggleSkillNurturing = toggleSkillNurturing: Invoke<'skills:toggleNurturing'>
@@ -1393,8 +1389,6 @@ contract.type IpcInvokeChannels.'tomari:settings' = 'tomari:settings': { args: [
 contract.type IpcInvokeChannels.'tomari:shown' = 'tomari:shown': { args: [companyId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:view' = 'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tool-approval-response' = 'tool-approval-response': { args: [toolUseId: string, approved: boolean]; result: boolean }
-contract.type IpcInvokeChannels.'tools:start' = 'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
-contract.type IpcInvokeChannels.'tools:stop' = 'tools:stop': { args: [toolPath: string]; result: StopToolResult }
 contract.type IpcInvokeChannels.'viewers:canOpen' = 'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
 contract.type IpcInvokeChannels.'viewers:get' = 'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
 contract.type IpcInvokeChannels.'voice:cancel' = 'voice:cancel': { args: [requestId: string]; result: void }
@@ -1466,16 +1460,6 @@ contract.type SparseUncommittedChangesResult = export interface SparseUncommitte
 contract.type SparseUncommittedChangesResult.error = error?: string
 contract.type SparseUncommittedChangesResult.files = files: string[]
 contract.type SparseUncommittedChangesResult.success = success: boolean
-contract.type StartToolResult = export interface StartToolResult { }
-contract.type StartToolResult.alreadyRunning = alreadyRunning?: boolean
-contract.type StartToolResult.error = error?: string
-contract.type StartToolResult.pid = pid?: number
-contract.type StartToolResult.port = port?: number
-contract.type StartToolResult.success = success: boolean
-contract.type StopToolResult = export interface StopToolResult { }
-contract.type StopToolResult.error = error?: string
-contract.type StopToolResult.message = message?: string
-contract.type StopToolResult.success = success: boolean
 contract.type SyncArgs = export type SyncArgs<C extends SyncChannel> = IpcSyncChannels[C]['args']
 contract.type SyncChannel = export type SyncChannel = keyof IpcSyncChannels
 contract.type SyncErrorType = export type SyncErrorType = | 'network' | 'auth' | 'conflict' | 'locked' | 'push_failed' | 'protected_config' | 'write_denied' | 'personal_path' | 'local_only_path' | 'reserved_path' | 'needs_member' | 'file_open' | 'unknown' | (string & Record<never, never>)
@@ -1774,7 +1758,7 @@ main.handle relay:requeue @ features/relay/ipc.ts (relayId: unknown, companyId: 
 main.handle relay:settle @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown)
 main.handle relay:withdraw @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sourceSessionId: unknown)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
-main.handle shell:openExternal @ features/tools/ipc.ts (url: string)
+main.handle shell:openExternal @ features/shell/ipc.ts (url: string)
 main.handle skillAsk:ask @ features/skill-shelf/asks.ts (rootPath: string, skillPath: string)
 main.handle skillAsk:place @ features/skill-shelf/asks.ts (rootPath: string, approvalId: string, hash: string, reason: string)
 main.handle skillAsk:state @ features/skill-shelf/asks.ts (rootPath: string, skillPath: string)
@@ -1847,8 +1831,6 @@ main.handle tomari:settings @ features/tomari/ipc.ts ()
 main.handle tomari:shown @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tomari:view @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tool-approval-response @ features/agent-interactions/ipc.ts (toolUseId: string, approved: boolean)
-main.handle tools:start @ features/tools/ipc.ts (unsafeToolPath: string, startCommand: string = 'dev', companyId?: string)
-main.handle tools:stop @ features/tools/ipc.ts (toolPath: string)
 main.handle viewers:canOpen @ features/viewers/ipc.ts (companyId, companyPath, userIds)
 main.handle viewers:get @ features/viewers/ipc.ts (companyId, query)
 main.handle voice:cancel @ voice-input.ts (id: string)
@@ -2643,14 +2625,10 @@ preload startDrag -> send fs:startDrag($0)
 preload startDrag : (filePath: string) => void
 preload startPersonStep -> invoke pluginSteps:start($0, $1, $2, $3, $4)
 preload startPersonStep : (companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string | undefined) => Promise<PluginStepStartResult>
-preload startTool -> invoke tools:start($0, $1, $2)
-preload startTool : (toolPath: string, startCommand?: string | undefined, companyId?: string | undefined) => Promise<StartToolResult>
 preload stopBrowserRecording -> invoke browserRecording:stop($0)
 preload stopBrowserRecording : (companyId: string) => Promise<BrowserRecordingResult>
 preload stopDrivePick -> invoke tasks:cancelDrivePick($0)
 preload stopDrivePick : (companyId: string) => Promise<{ stopped: boolean; }>
-preload stopTool -> invoke tools:stop($0)
-preload stopTool : (toolPath: string) => Promise<StopToolResult>
 preload submitJobProposal -> invoke jobProposals:submit($0, $1, $2)
 preload submitJobProposal : (companyId: string, candidateId: string, fingerprint: string) => Promise<JobProposalResult>
 preload suggestTaskTags -> invoke tasks:suggestTags($0, $1, $2)

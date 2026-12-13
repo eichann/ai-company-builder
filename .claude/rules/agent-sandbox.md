@@ -152,7 +152,9 @@ company's `rootPath`), so the sandbox applies there exactly as for a git company
 ## Enforce with Claude Code (S3, macOS / Linux)
 
 - Registry `capabilities.sandbox` (Claude Code: true; Codex, API key: false until S4) and
-  `sandboxPlatform` (darwin, linux — Windows is record only, owner decision). `chat-server.ts`:
+  `sandboxPlatform` (darwin, linux — Windows is record only, owner decision). The API key's turns are decided
+  too (its commands run as the member's OS user, no sandbox of their own; Codex audit #6): enforce + stop refuses
+  them, otherwise they run marked as observe (`sandbox-observe.test.ts`). `chat-server.ts`:
   enforce that cannot run here → `onUnavailable: 'stop'` answers 403
   `SANDBOX_MESSAGES.unavailableStop`, `record-only` runs the turn as observe (logged). Under
   enforce the system prompt gets `SANDBOX_INSTRUCTIONS` (relay the company's sentence, never

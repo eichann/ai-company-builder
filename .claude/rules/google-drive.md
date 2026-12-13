@@ -708,6 +708,11 @@ same PR**.
     nothing overwritten. A Google document's revisions cannot be kept that way (Drive keeps them itself), so **a file a
     decision or an attachment rests on is never overwritten** (`RecordRepository.driveFileFixed`: a ledger entry naming
     it), 409 `DRIVE_FILE_FIXED`, before Google is asked — for every kind.
+    **A known, accepted disclosure** (owner decision 2026-12-13, audit 20): the refusal tells the member that some record
+    rests on a file their own put made, also when they cannot read that record (never which record, its title or place).
+    Kept on purpose: overwriting would lose the exact basis of a Google document a decision or an attachment fixed (Drive
+    cannot keep its revisions forever), which is worse than that one bit. Test: `tests/integration/google-drive.test.ts`
+    「a file a decision or an attachment rests on is never overwritten」.
   - **The request key of an update names the revision it replaces** (`drivePutRequestKey(…, { updateFileId,
     baseRevision })`, from the status's `puts[].revisionId`): A → B → A is three operations, a repeat of one is not. The
     app sends an update only for a file the status lists (`putFiles`).

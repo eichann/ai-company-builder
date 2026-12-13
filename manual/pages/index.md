@@ -62,7 +62,7 @@ AI Company Builder（ACB）の使い方をまとめたページです。アプ�
 35. [相談の近道：一覧・別ウィンドウ・音声入力・入力候補](35-soudan-no-chikamichi.md)
 36. [AI が作った資料を見る・確かめる](36-shiryou-wo-miru.md)
 37. [AI にもっと頼む](37-ai-ni-motto.md)
-38. [Skill をもっと：自分で作る・会社に渡す・道具のある Skill](38-skill-wo-motto.md)
+38. [Skill をもっと：自分で作る・会社に渡す](38-skill-wo-motto.md)
 
 ### 困ったとき・知っておくこと
 
