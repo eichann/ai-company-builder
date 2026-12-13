@@ -90,6 +90,7 @@ const TYPES: Record<string, string> = {
   BrowserSkillRevoked: '{ revoked: true }',
   AgentStops: 'AgentStopView',
   SecondOpinion: 'SecondOpinionView',
+  MailVisibility: 'MailVisibilityView',
   SecurityAlerts: 'SecurityAlertsView',
   SecurityAlertSettings: 'SecurityAlertSettings',
   InsightCounts: 'InsightCountsAnswer',
@@ -292,6 +293,7 @@ beforeAll(async () => {
   const { agentSandboxRoute } = await import('../../src/routes/agent-sandbox')
   const { agentBrowserRoute } = await import('../../src/routes/agent-browser')
   const { secondOpinionRoute } = await import('../../src/routes/second-opinion')
+  const { mailVisibilityRoute } = await import('../../src/routes/mail-visibility')
   const { taskSettingsRoute } = await import('../../src/routes/task-settings')
   const { inboxRoute } = await import('../../src/routes/inbox')
   const { agentStopsRoute } = await import('../../src/routes/agent-stops')
@@ -320,6 +322,7 @@ beforeAll(async () => {
   app.route('/api/companies/:companyId', (await import('../../src/routes/browser-skills')).browserSkillsRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/browser-lines')).browserLinesRoute)
   app.route('/api/companies/:companyId', secondOpinionRoute)
+  app.route('/api/companies/:companyId', mailVisibilityRoute)
   app.route('/api/companies/:companyId', taskSettingsRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/admin-home')).adminHomeRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/security-alerts')).securityAlertsRoute)
@@ -561,6 +564,8 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
   it('「もう一方の AI に聞く」', async () => {
     await expectShape('SecondOpinion', USERS.owner, 'GET', `${base}/second-opinion`)
     await expectShape('SecondOpinion', USERS.admin, 'PUT', `${base}/second-opinion`, { allowed: true })
+    await expectShape('MailVisibility', USERS.owner, 'GET', `${base}/mail-visibility`)
+    await expectShape('MailVisibility', USERS.admin, 'PUT', `${base}/mail-visibility`, { level: 'parties' })
   })
 
   it('「気になる動き」', async () => {

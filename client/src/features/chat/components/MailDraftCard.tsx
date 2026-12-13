@@ -102,9 +102,9 @@ function EarlierSend({ earlier, reason, onReason, busy }: { earlier: MailAlready
     <div role="group" aria-label="先に送られたメール" className={`w-full rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS.warn}`}>
       <p className="flex flex-wrap items-center gap-2 font-medium text-gray-900 dark:text-zinc-100">
         <Warning size={13} weight="bold" aria-hidden className="text-amber-500" />{earlier.message}
-        {canOpen && <button type="button" className={BUTTON} onClick={() => { void runCommand('record.open', { recordId: earlier.messageId }) }}>{MAIL_WORDS.alreadySentOpen}</button>}
+        {canOpen && earlier.messageId && <button type="button" className={BUTTON} onClick={() => { if (earlier.messageId) void runCommand('record.open', { recordId: earlier.messageId }) }}>{MAIL_WORDS.alreadySentOpen}</button>}
       </p>
-      <p className="mt-1 text-gray-700 dark:text-zinc-300">{MAIL_WORDS.alreadySentAsk}</p>
+      <p className="mt-1 text-gray-700 dark:text-zinc-300">{earlier.hidden ? MAIL_WORDS.alreadySentAskHidden : MAIL_WORDS.alreadySentAsk}</p>
       <label className="mt-1 block text-gray-700 dark:text-zinc-300">{MAIL_WORDS.resendReason}
         <input value={reason} disabled={busy} maxLength={RESEND_REASON_MAX} onChange={e => onReason(e.target.value)} placeholder={MAIL_WORDS.resendReasonPlaceholder}
           className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900" />

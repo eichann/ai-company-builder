@@ -110,3 +110,46 @@ export function migrateOutboundSendSources(conn: Database.Database): void {
   if (!cols.has('resend_reason')) conn.exec('ALTER TABLE outbound_sends ADD COLUMN resend_reason TEXT')
   conn.exec('CREATE INDEX IF NOT EXISTS idx_outbound_sends_source ON outbound_sends(company_id, source_key)')
 }
+
+/**
+ * Who reads a sent mail (outbound-mail.md "Who reads a sent mail", owner decision 2026-12-13): the company's setting
+ * (`mail_visibility_settings`, no row = the default 当事者だけ（送ったことだけ）) and, per mail, the 「やりとり」 its send
+ * made (`outbound_mails.receipt_id`): that record says what was sent, so it is read by the mail's rule. Additive: an
+ * older build ignores both (and writes no `receipt_id`: a receipt made by it is read at its place, as before).
+ *
+ * The receipts made before the column are found once, when it is added: the company's `interaction` with channel email
+ * whose `source_ref` is `gmail:<the id Gmail gave one of the mail's sends>`, or — a send settled 「送られていた」 has no
+ * id — none and `occurred_at` equal to the mail's `sent_at` (both are written from the same instant).
+ */
+export function migrateMailVisibility(conn: Database.Database): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS mail_visibility_settings (
+      company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      level TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL
+    );
+  `)
+  const cols = new Set((conn.prepare('PRAGMA table_info(outbound_mails)').all() as Array<{ name: string }>).map(c => c.name))
+  if (cols.has('receipt_id')) return
+  conn.transaction(() => {
+    conn.exec('ALTER TABLE outbound_mails ADD COLUMN receipt_id TEXT')
+    conn.exec('CREATE INDEX IF NOT EXISTS idx_outbound_mails_receipt ON outbound_mails(company_id, receipt_id)')
+    conn.exec(`
+      UPDATE outbound_mails SET receipt_id = (
+        SELECT r.id FROM records r JOIN record_state st ON st.company_id = r.company_id AND st.record_id = r.id
+        WHERE r.company_id = outbound_mails.company_id AND r.type = 'interaction' AND json_valid(st.fields)
+          AND json_extract(st.fields, '$.channel') = 'email'
+          AND (
+            json_extract(st.fields, '$.source_ref') IN (
+              SELECT 'gmail:' || s.provider_message_id FROM outbound_sends s
+              WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.provider_message_id IS NOT NULL)
+            OR (json_extract(st.fields, '$.source_ref') IS NULL AND json_extract(st.fields, '$.occurred_at') = (
+              SELECT json_extract(ms.fields, '$.sent_at') FROM record_state ms
+              WHERE ms.company_id = outbound_mails.company_id AND ms.record_id = outbound_mails.message_id AND json_valid(ms.fields)))
+          )
+        ORDER BY r.created_at, r.id LIMIT 1)
+      WHERE EXISTS (SELECT 1 FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.outcome = 'sent')
+    `)
+  })()
+}

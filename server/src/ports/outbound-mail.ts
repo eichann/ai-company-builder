@@ -133,6 +133,16 @@ export interface OutboundMailRepository {
    */
   withStartedSend(messageIds: string[]): string[]
   /**
+   * The To / CC addresses of every version of these mails whose send went out, is going out or may have gone out
+   * (`sent`, `sending`, `unknown`): who a sent mail's internal parties are (outbound-mail.md "Who reads a sent mail").
+   * A mail with no such send is absent.
+   */
+  startedSendRecipients(messageIds: string[]): Array<{ messageId: string; emails: string[] }>
+  /** The 「やりとり」 a mail's send made (`receipt_id`), kept when it is made: that record is read by the mail's rule. */
+  setReceipt(messageId: string, receiptId: string): void
+  /** Which of these records are a sent mail's 「やりとり」, with that mail. */
+  receiptsOf(recordIds: string[]): Array<{ receiptId: string; messageId: string }>
+  /**
    * A member's own sends that went out, are going out or may have gone out (`sending`, `sent`, `unknown`) started at
    * or after `since`, oldest first, at most `limit`: what 「わたしの書き方に合わせる」 leaves out of the member's samples
    * (writing-style.md "ACB's own sends"). Pointers only.

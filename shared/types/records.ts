@@ -200,6 +200,13 @@ export interface RecordSummary {
    */
   membersOnly?: true
   /**
+   * Read only as 「送ったことだけ」 (a sent mail or its 「やりとり」 under 当事者だけ（チームには送ったことだけ）,
+   * outbound-mail.md "Who reads a sent mail"): `title` is `MAIL_STUB_TITLE`, `summary` empty, `fields` only who sent it,
+   * when and by which channel (`MAIL_STUB_FIELDS`), `reducedNotice` the sentence to show. Absent for every other record.
+   */
+  reduced?: true
+  reducedNotice?: string
+  /**
    * 「あなたの番」 and 「AI の番」 only: the absent member this item waits for,
    * when it is in the caller's list as their delegate (代わりの人,
    * records.md "Absence and the delegate"). Absent otherwise.

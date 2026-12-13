@@ -30,6 +30,7 @@ import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { linkAllowed, primed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { MAIL_STUB_FIELDS, MAIL_STUB_NOTICE, MAIL_STUB_TITLE, mailStubFields } from '../../shared/core/mail-visibility'
 import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
@@ -258,12 +259,22 @@ function parseQuery(body: unknown): ParsedQuery | string {
  * (`oldConnectionIds`), marked so that people and the AI can tell them from
  * the ones in use.
  */
-export function recordSummaries(records: RecordRepository, rows: RecordRow[], old?: ReadonlySet<string>): Map<string, RecordSummary> {
+export function recordSummaries(records: RecordRepository, rows: RecordRow[], old?: ReadonlySet<string>, reduced?: (r: RecordRow) => boolean): Map<string, RecordSummary> {
   const states = new Map(records.states(rows.map(r => r.id)).map(s => [s.recordId, s]))
-  return new Map(rows.map(r => {
+  return new Map(rows.map((r): [string, RecordSummary] => {
     const s = states.get(r.id)
     let fields: Record<string, Scalar> = {}
     try { fields = s ? JSON.parse(s.fields) as Record<string, Scalar> : {} } catch { fields = {} }
+    // 「送ったことだけ」 (outbound-mail.md "Who reads a sent mail"): the same record, reduced — who, when, the channel.
+    if (reduced?.(r)) {
+      return [r.id, {
+        id: r.id, type: r.type, typeVersion: r.typeVersion, title: MAIL_STUB_TITLE, summary: '', path: null,
+        state: s?.state ?? null, fields: mailStubFields(fields), version: s?.version ?? 0, updatedAt: s && s.updatedAt > r.updatedAt ? s.updatedAt : r.updatedAt,
+        reduced: true as const, reducedNotice: MAIL_STUB_NOTICE,
+        ...(r.personalOwner !== null ? { personal: true as const } : {}),
+        ...(r.members !== null ? { membersOnly: true as const } : {}),
+      } satisfies RecordSummary]
+    }
     return [r.id, {
       id: r.id, type: r.type, typeVersion: r.typeVersion, title: r.title, summary: r.summary, path: r.path,
       state: s?.state ?? null, fields, version: s?.version ?? 0, updatedAt: s && s.updatedAt > r.updatedAt ? s.updatedAt : r.updatedAt,
@@ -278,7 +289,7 @@ export function recordSummaries(records: RecordRepository, rows: RecordRow[], ol
   }))
 }
 
-/** Readable records linked to `from` (either direction), the link allowed for anyone. */
+/** Readable records linked to `from` (either direction), the link allowed for anyone — 「送ったことだけ」 ones too (shown reduced). */
 export function neighbours(records: RecordRepository, reader: RecordReader, from: RecordAccessRow[]): RecordAccessRow[] {
   const ids = from.map(r => r.id)
   const byId = new Map(from.map(r => [r.id, r]))
@@ -289,11 +300,11 @@ export function neighbours(records: RecordRepository, reader: RecordReader, from
   const found = new Map<string, RecordAccessRow>()
   for (const l of out) {
     const t = others.get(l.targetId as string)
-    if (t && linkAllowed(byId.get(l.sourceId)!, t) && reader.record(t)) found.set(t.id, t)
+    if (t && linkAllowed(byId.get(l.sourceId)!, t) && (reader.record(t) || reader.stub(t))) found.set(t.id, t)
   }
   for (const l of inn) {
     const s = others.get(l.sourceId)
-    if (s && linkAllowed(s, byId.get(l.targetId as string)!) && reader.record(s)) found.set(s.id, s)
+    if (s && linkAllowed(s, byId.get(l.targetId as string)!) && (reader.record(s) || reader.stub(s))) found.set(s.id, s)
   }
   return [...found.values()]
 }
@@ -398,8 +409,9 @@ export function createRecordService(deps: RecordServiceDeps) {
    */
   async function readDetail(member: Member, view: ReadView, recordId: string, extras: boolean): Promise<RecordDetail | null> {
     const { records, scopes, reader, types } = view
-    const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
+    const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r) || reader.stub(r)) : undefined
     if (!row) return null
+    const shows = (r: RecordRow) => reader.record(r) || reader.stub(r)
     const out = records.linksFrom([row.id])
     const inn = records.linksTo([row.id])
     const otherIds = [...new Set([...out.flatMap(l => (l.targetId ? [l.targetId] : [])), ...inn.map(l => l.sourceId)])].slice(0, MAX_NEIGHBOURS)
@@ -421,13 +433,13 @@ export function createRecordService(deps: RecordServiceDeps) {
         continue
       }
       const t = others.get(l.targetId as string)
-      if (t && linkAllowed(row, t) && reader.record(t)) { shown.set(t.id, t); links.push({ name: l.name, direction: 'out', id: t.id, fixed: fixed(row, l.name), origin: isOrigin(row, l.name) }) }
+      if (t && linkAllowed(row, t) && shows(t)) { shown.set(t.id, t); links.push({ name: l.name, direction: 'out', id: t.id, fixed: fixed(row, l.name), origin: isOrigin(row, l.name) }) }
     }
     for (const l of inn) {
       const s = others.get(l.sourceId)
-      if (s && linkAllowed(s, row) && reader.record(s)) { shown.set(s.id, s); links.push({ name: l.name, direction: 'in', id: s.id, fixed: fixed(s, l.name), origin: isOrigin(s, l.name) }) }
+      if (s && linkAllowed(s, row) && shows(s)) { shown.set(s.id, s); links.push({ name: l.name, direction: 'in', id: s.id, fixed: fixed(s, l.name), origin: isOrigin(s, l.name) }) }
     }
-    const sums = recordSummaries(records, [row, ...shown.values()], view.oldConnection)
+    const sums = recordSummaries(records, [row, ...shown.values()], view.oldConnection, r => !reader.record(r) && reader.stub(r))
     // Only paths already shown to this reader are looked up.
     const filePaths = links.flatMap(l => (l.path !== undefined ? [l.path] : []))
     const files = extras && deps.recordFiles && filePaths.length > 0
@@ -623,11 +635,18 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [] })
 
       const old = oldConnectionIds(member)
+      // 「送ったことだけ」 is found only by what it shows (outbound-mail.md "Who reads a sent mail"): never by its subject's
+      // words or a field it does not show, so neither a hit nor a count tells what was hidden.
+      // (A typed text never finds one: the candidates were matched on the title and summary it does not show.)
+      const stubFound = !q.text
+        && [...q.fields, ...q.contains, ...q.ranges].every(f => MAIL_STUB_FIELDS.includes(f.name))
+        && (!q.sort || MAIL_STUB_FIELDS.includes(q.sort.field))
       const visible = primed(reader, records.candidates(filter, MAX_CANDIDATES))
-        .filter(r => reader.record(r) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)))
+        .filter(r => (reader.record(r) || (stubFound && reader.stub(r))) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget)))
+      // Counts and limits after the rule: `total` is of what this member reads.
       if (q.countOnly) return ok({ total: visible.length, records: [] })
       const page = visible.slice(q.offset, q.offset + q.limit)
-      const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old)
+      const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r))
       return ok({ total: visible.length, records: page.map(r => byId.get(r.id)).filter((s): s is RecordSummary => !!s) })
     },
 

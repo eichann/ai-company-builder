@@ -216,6 +216,54 @@ stops in between (a crash, a deploy, a restore of the database) leaves it `sendi
   wiring, the late-answer gate, the pre-send check and its pass-through in `google-mail.ts`, the orphaned row (mail;
   the Slack reply's gate is the same code shape, untested).
 
+## Who reads a sent mail (「送ったメールを見られる人」, owner decision 2026-12-13)
+
+A per-company setting for who reads an `outbound_message` once a send of it started (`sending` / `sent` / `unknown`
+in `outbound_sends`). Drafts stay their author's alone ("Records read by the people they concern", `records.md`);
+received mail is not affected. Words and levels: `shared/core/mail-visibility.ts`.
+
+| Level (`MAIL_VISIBILITY_LEVELS`) | Label | Parties | Other readers of the place |
+|---|---|---|---|
+| `place` | 案件のメンバー全員 | the whole mail | the whole mail (as before 2026-12-13) |
+| `parties_notice` (**default**, `MAIL_VISIBILITY_DEFAULT`) | 当事者だけ（チームには送ったことだけ） | the whole mail | a stub: who sent it, when, the channel (`MAIL_STUB_FIELDS`); title 「メールを送りました」, no subject, body, address, attachment or reason |
+| `parties` | 当事者だけ | the whole mail | nothing: the record does not exist for them |
+
+- **Parties** = the sender (`requested_by`) and the members whose ACB account email (`normalizeEmail`) is in To or CC
+  of a version whose send started (`outbound.startedSendRecipients`). Owners and admins are **not** parties by role
+  (stub under B, nothing under C), as with members-only records. Readers of the place only: To / CC never opens a
+  place to someone who cannot read it.
+- **One rule, at read time** (`mailReading(level, party)`; `services/approval-access.ts` `concernedReadingOf` with
+  `MailReadingDeps { visibility, emailOf }` from composition): every road that already asked `recordReader` gets it —
+  search, counts, a record, the hub, history, back links, the AI's tools, notices, the contact card, the inbox, the
+  push signal. A change applies to past mail at once; nothing is copied or stored per mail. `reader.record(row)` is
+  true only for a full reader; `reader.stub(row)` for a stub reader. A road that can show a stub (`records.ts`
+  `readDetail` / `query` / `neighbours`, `record-find.ts` hits and hubs, `record-engine/history.ts`) accepts it and
+  reduces the summary (`RecordSummary.reduced: true`, `reducedNotice`; history: entries with no note, change,
+  attachment, decision or receipt); every other road (notices, the contact card, the inbox, the push signal,
+  `recordReaders`) shows nothing — a forgotten road shows too little, never too much. Counts and limits are taken
+  after the rule. A stub is never found by text, nor by a filter or sort on a field it does not show.
+- **The 「やりとり」 of a sent mail** (the interaction made at send, with the subject as its title) is read by its
+  mail's rule: `outbound_mails.receipt_id` ties them (set at send, `setReceipt`; mails sent before the column are
+  found once by `migrateMailVisibility` — Gmail's message id as `source_ref`, else the send's time — in one
+  transaction with the `ALTER`). `MAIL_RECEIPT_TYPE` is asked of the rule only when a rule function is given.
+  Roads that call `recordReader` without the rule (message-work, identities) still read a receipt by its place:
+  known gap.
+- **The mail's own API** (`GET /outbound/:id`, body, addresses, attachments) stays the author's alone: it was not
+  widened to CC members.
+- **The setting**: `GET|PUT /api/companies/:companyId/mail-visibility` (`routes/mail-visibility.ts`,
+  `services/mail-visibility.ts`; table `mail_visibility_settings`, handle `mailVisibility`; no row = the default,
+  for companies made before too). Owners / admins only (403 `MAIL_VISIBILITY_FORBIDDEN`); a bad body 400. A wider
+  level (`mailVisibilityWidens`: C→B, B→A, C→A) without `confirmWiden: true` → 409 `MAIL_VISIBILITY_CONFIRM_WIDEN`
+  (`MAIL_VISIBILITY_WIDEN_CONFIRM` 「これまでに送ったメールも、案件のメンバーに見えるようになります」), nothing saved;
+  narrowing saves at once. Every change → `permission_history` action `mail-visibility`, detail `{ from, to }`, in
+  the save's transaction. Admin console: 詳しい設定 › 「送ったメールを見られる人」
+  (`admin/src/app/companies/[id]/advanced/mail/page.tsx`; widening opens the confirm, cancelling sends nothing).
+- Tests: `server/tests/integration/outbound-mail.test.ts` 「who reads a sent mail」 (each level × sender / CC member /
+  other reader of the place / non-reader on the item, its 「やりとり」, text search, a type listing, the count, history,
+  notices, the contact card, the AI's item and query; the stub's fields; the duplicate-send answer under B and C;
+  owner / admin only, widen needs the confirmation, history; the backfill — mutation-checked: everyone full fails
+  three), `admin/tests/mail-visibility.test.tsx`, the permission matrix and admin contract rows.
+
 ## One send per source (owner decision 2026-11-06, design 「出どころの枠」 §10 order 1)
 
 Two attendees could each send the client a thank-you mail. Sending reaches outside, so it is
@@ -237,7 +285,7 @@ Two attendees could each send the client a thank-you mail. Sending reaches outsi
   draft's own left out; a send settled 送られていなかった is `not-sent` and never counts) and that the
   **sender may see** — they read the source record **and** that mail's record, through `recordReader`
   (`slots.heldBy`; owner decision B: one they cannot read is neither mentioned nor a reason to stop
-  them). The first one found — one that went or is going out before an `unknown` one — → 409
+  them; since 2026-12-13 see below for a send the sender cannot read). The first one found — one that went or is going out before an `unknown` one — → 409
   `ALREADY_SENT_FOR_SOURCE` with `alreadySent { messageId, by, byName, at, kind, message, unknown? }`
   (contract `MailAlreadySent`; `message` 「この会議のお礼メールは〇〇さんが MM/DD HH:MM に送りました」,
   Japan time, `shared/core/mail.ts` `alreadySentText`: 連絡への返事・この件の催促 by kind, 「あなた」 for
@@ -273,6 +321,14 @@ Two attendees could each send the client a thank-you mail. Sending reaches outsi
   reason is written, 「送らない」 closes the step. IPC `outboundMail:send`'s 6th argument
   (`resendReason`; main lets only `isResendReason` leave) and the failure's `alreadySent`
   (`readAlreadySent`: a record id and a known kind, else dropped).
+- **A send the sender may not read** (「送ったメールを見られる人」 = 当事者だけ, owner decision 2026-12-13): `heldBy`
+  decides by place (`BY_PLACE`) that an earlier send exists; the sender is then told who and when only if they read
+  that mail in full or as a stub. Otherwise the 409 carries `alreadySent { messageId: null, by: null, byName: null,
+  at: null, kind, hidden: true, message }` with 「この会議のお礼メールは、すでにほかのメンバーが送っています（だれが・いつ・何を
+  送ったかは表示できません）」 (`alreadySentHiddenText`; the same for an `unknown` send) — the least that still stops a
+  double send: it says only that the source already has one. A reason still lets it go. The card shows no ［開く］
+  and asks 「二重に送らないよう、本当に送るかを考えてください…」 (`MAIL_WORDS.alreadySentAskHidden`). A released app reads
+  such an answer as none (no record id) and shows `error`: it cannot send until updated.
 - Not yet: sends made before the column are not matched (no backfill).
 
 Tests: `server/tests/integration/outbound-mail.test.ts` 「one send per source」 (the second sender
@@ -542,6 +598,7 @@ POST /outbound/:messageId/send             —   (no route: the AI cannot send; 
 
 POST /outbound/:messageId/resolve          —
 POST /outbound/:messageId/discard          —
+GET|PUT /mail-visibility (owner/admin)     —   (「送ったメールを見られる人」, above)
 ```
 
 `/outbound-recipients`, not `/outbound/recipients`: a static segment next to `:messageId` makes

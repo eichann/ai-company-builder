@@ -1231,7 +1231,8 @@ Two types are read by their people, not by everyone at their place: an **approva
 person asked, whoever qualifies to approve it — themselves or as an absentee's delegate —, owners / admins; for a create
 of a record also whoever reads its source: `approvals.md` "Reading") and an **outbound draft** (its author alone while
 `draft` or `discarded` with no send started; once a send of it is in the ledger as `sending` / `sent` / `unknown` it is
-read at its place, as 「すでに〇〇さんが送りました」 / 「送ろうとしました」 need — they name those same sends).
+read by the company's 「送ったメールを見られる人」: `outbound-mail.md` "Who reads a sent mail" — the whole mail for its
+parties, a stub (`reader.stub`) or nothing for the place's other readers; its 「やりとり」 follows it).
 Their own APIs always asked that; every other road only asked the place, so a colleague's AI found other people's
 requests (a Skill's name, who asked whom, the state) and draft subjects through `POST /records-ai/query`.
 
@@ -1249,7 +1250,11 @@ requests (a Skill's name, who asked whom, the state) and draft subjects through 
 - `BY_PLACE` (the third argument) is for questions about a place only — whether a person named on a record can read
   where it is (the service writer, `canRead`, `bundle-place`), whether an approver reads a request's folder, the
   claims `source-slots.ts` `heldBy` reads (an approval with a source is read by its folder's and source's readers
-  anyway; a send is a draft whose send started) — never for an answer that shows a record.
+  anyway; a send is a draft whose send started; whether its sender is told who sent it asks the full rule again) —
+  never for an answer that shows a record.
+- **A stub** (`ConcernedReading.stub`, `RecordReader.stub`): a reduced view of the same record from the same rule
+  (sent mail under 当事者だけ（チームには送ったことだけ）). `record()` stays false for it, so a road that does not know
+  stubs shows nothing; the roads that do reduce the summary (`recordSummaries(…, reduced)`: `reduced: true`).
 - Tests: `approvals.test.ts` 「every other road to a record」 (the AI's query and its count, the item, its history, a
   person's query and item, the deal's back links; precedents; values of an unreadable record), `outbound-mail.test.ts`
   (a colleague finds no draft, then finds the sent mail), `insights-service.test.ts` (another author's draft is no

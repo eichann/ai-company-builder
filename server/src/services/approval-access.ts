@@ -19,7 +19,9 @@ import type { RecordAccessRow, RecordLinkRow, RecordStateRow } from '../ports/re
 import type { Member } from './access'
 import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
-import { recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
+import { MAIL_RECEIPT_TYPE, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
+import { mailReading, type MailReading, type MailVisibility } from '../../shared/core/mail-visibility'
+import { normalizeEmail } from '../../shared/core/mail'
 
 export const APPROVAL_TYPE = 'approval'
 
@@ -220,44 +222,95 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
 
 export type ApprovalAccess = ReturnType<typeof createApprovalAccess>
 
+/** What the rule needs to read a sent mail (outbound-mail.md "Who reads a sent mail"). */
+export interface MailReadingDeps {
+  /** The company's setting now (no row: `MAIL_VISIBILITY_DEFAULT`). */
+  visibility(companyId: string): MailVisibility
+  /** The member's ACB email (how a member in To / CC is recognised), null when not known. */
+  emailOf(userId: string): string | null
+}
+
+/** Without the setting's reader (a service built alone): the narrowest reading — a sent mail is its sender's alone. */
+const NARROWEST: MailReadingDeps = { visibility: () => 'parties', emailOf: () => null }
+
 /**
- * The rule `recordReader` takes for every concerned type (`CONCERNED_TYPES`): an approval request by
- * `approval.reading`, an outbound draft by its author alone (outbound-mail.md "Drafts and versions": 「Only the author
- * sees … a draft」; review #7 — its subject was readable to everyone at its place). Once a send of it started
- * (`sending`, `sent`, `unknown` in the send ledger — even while its record still says `draft`, or after an unknown
- * send's draft was discarded) or its record left `draft` / `discarded`, it is read at its place as before:
- * 「すでに〇〇さんが送りました」 / 「送ろうとしました」 judge from those same sends, and their ［開く］ relies on it.
+ * The rule `recordReader` takes for every concerned type (`CONCERNED_TYPES`) and a sent mail's receipt
+ * (`MAIL_RECEIPT_TYPE`), the one copy:
+ *
+ * - an approval request by `approval.reading`;
+ * - an outbound draft by its author alone (outbound-mail.md "Drafts and versions": 「Only the author sees … a draft」;
+ *   review #7). Once a send of it started (`sending`, `sent`, `unknown` in the send ledger — even while its record still
+ *   says `draft`, or after an unknown send's draft was discarded) or its record left `draft` / `discarded`, it is a
+ *   **sent mail**, read by the company's setting (`shared/core/mail-visibility.ts` `mailReading`, at read time — a
+ *   change applies to every mail already sent): its parties — the sender (`requested_by`) and every member whose ACB
+ *   email is in To / CC of a version whose send started — read all of it; the others at its place all of it (A), only
+ *   that it was sent (B, `stub`) or nothing (C);
+ * - a sent mail's 「やりとり」 (`outbound_mails.receipt_id`) exactly as its mail; any other interaction as before (true).
  */
-export function concernedReadingOf(companyData: CompanyDataSource, approval: Pick<ApprovalAccess, 'reading'>): ConcernedReading {
+export function concernedReadingOf(companyData: CompanyDataSource, approval: Pick<ApprovalAccess, 'reading'>, mail: MailReadingDeps = NARROWEST): ConcernedReading {
   return member => {
     const approvals = approval.reading(member)
     const handle = companyData.forCompany(member.companyId)
     const records = handle.records
-    const drafts = new Map<string, boolean>()
-    const decideDrafts = (ids: string[]): void => {
+    const level = mail.visibility(member.companyId)
+    let myEmail: string | null | undefined
+    const emailOfMe = () => (myEmail === undefined ? (myEmail = normalizeEmail(mail.emailOf(member.userId))) : myEmail)
+    /** Per mail: all of it, only that it was sent, or nothing. */
+    const mails = new Map<string, MailReading>()
+    /** Per interaction: the mail it is the receipt of, or null (not a receipt). */
+    const receipts = new Map<string, string | null>()
+    const decideMails = (ids: string[]): void => {
       for (let i = 0; i < ids.length; i += PRIME_CHUNK) {
         const chunk = ids.slice(i, i + PRIME_CHUNK)
-        for (const id of chunk) drafts.set(id, false)
-        // A send that started (sent, sending, unknown) makes it a mail at its place, whatever its record's state says —
-        // the sends 「すでに〇〇さんが送りました」/「送ろうとしました」 name, so that notice's ［開く］ always opens.
+        for (const id of chunk) mails.set(id, null)
+        // A send that started (sent, sending, unknown) makes it a sent mail, whatever its record's state says — the
+        // sends 「すでに〇〇さんが送りました」/「送ろうとしました」 name.
         const started = new Set(handle.outbound.withStartedSend(chunk))
+        const sent: Array<{ id: string; by: unknown }> = []
         for (const f of records.stateFields(chunk, ['requested_by'])) {
-          drafts.set(f.recordId, started.has(f.recordId) || (f.state !== 'draft' && f.state !== 'discarded') || f.values.requested_by === member.userId)
+          const isSent = started.has(f.recordId) || (f.state !== 'draft' && f.state !== 'discarded')
+          if (!isSent) mails.set(f.recordId, f.values.requested_by === member.userId ? 'full' : null)
+          else sent.push({ id: f.recordId, by: f.values.requested_by })
         }
+        if (sent.length === 0) continue
+        const me = emailOfMe()
+        const inTo = new Set(me === null ? [] : handle.outbound.startedSendRecipients(sent.map(x => x.id))
+          .filter(r => r.emails.some(e => normalizeEmail(e) === me)).map(r => r.messageId))
+        for (const x of sent) mails.set(x.id, mailReading(level, x.by === member.userId || inTo.has(x.id)))
       }
+    }
+    const decideReceipts = (ids: string[]): void => {
+      for (let i = 0; i < ids.length; i += PRIME_CHUNK) {
+        const chunk = ids.slice(i, i + PRIME_CHUNK)
+        for (const id of chunk) receipts.set(id, null)
+        for (const r of handle.outbound.receiptsOf(chunk)) receipts.set(r.receiptId, r.messageId)
+      }
+      const of = [...new Set(ids.map(id => receipts.get(id)).filter((m): m is string => !!m && !mails.has(m)))]
+      if (of.length > 0) decideMails(of)
+    }
+    const readingOf = (row: RecordAccessRow): MailReading | 'other' => {
+      if (row.type === 'outbound_message') {
+        if (!mails.has(row.id)) decideMails([row.id])
+        return mails.get(row.id) ?? null
+      }
+      if (row.type === MAIL_RECEIPT_TYPE) {
+        if (!receipts.has(row.id)) decideReceipts([row.id])
+        const of = receipts.get(row.id)
+        return of ? (mails.get(of) ?? null) : 'full'
+      }
+      return 'other'
     }
     return {
       reads: row => {
         if (row.type === APPROVAL_TYPE) return approvals.reads(row)
-        if (row.type === 'outbound_message') {
-          if (!drafts.has(row.id)) decideDrafts([row.id])
-          return drafts.get(row.id) === true
-        }
-        return false
+        const r = readingOf(row)
+        return r === 'full'
       },
+      stub: row => readingOf(row) === 'stub',
       prime: rows => {
         approvals.prime(rows.filter(r => r.type === APPROVAL_TYPE))
-        decideDrafts([...new Set(rows.filter(r => r.type === 'outbound_message' && !drafts.has(r.id)).map(r => r.id))])
+        decideMails([...new Set(rows.filter(r => r.type === 'outbound_message' && !mails.has(r.id)).map(r => r.id))])
+        decideReceipts([...new Set(rows.filter(r => r.type === MAIL_RECEIPT_TYPE && !receipts.has(r.id)).map(r => r.id))])
       },
     }
   }

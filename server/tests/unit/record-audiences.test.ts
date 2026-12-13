@@ -372,6 +372,9 @@ describe('what is made from a record of an audience', () => {
   })
 
   it('after a 商談 whose people were chosen: the 決めたこと, the お礼メール and the sent mail’s やりとり are made, read by who is on its list AND in the audience — whoever joins or leaves later', async () => {
+    // The place rule is what is tested here: 「送ったメールを見られる人」 = 案件のメンバー全員, so the owner (not a party of
+    // the mail) reads it by place (outbound-mail.md "Who reads a sent mail").
+    source.forCompany(CO).mailVisibility.save({ level: 'place', updatedAt: TS, updatedBy: 'u-owner' })
     const d = deal('aud')
     const made = writer.create(CO, { type: 'meeting', title: '商談', members: ['u-bob', 'u-carol', 'u-owner'], state: 'received', fields: { assignee: 'u-bob' }, links: { bundle: [d] }, actor, quiet: true })
     if (!made.ok) throw new Error(made.reason)

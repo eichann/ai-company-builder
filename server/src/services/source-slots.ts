@@ -83,9 +83,11 @@ export function createSourceSlots(deps: SourceSlotsDeps) {
     },
 
     /**
-     * The earlier work on `source` the member may be told about, oldest first: only when they read
-     * the source, and only claims whose record they read. Synchronous, so a caller can check and
-     * write in one stretch (no other request runs in between).
+     * The earlier work on `source` that stops the member, oldest first: only when they read the
+     * source, and only claims whose record they read by its place (BY_PLACE). Whether they are told
+     * who sent it is the caller's question to the full rule (outbound-mail.ts `earlierSend`: a sent
+     * mail they may not read is an anonymous answer; outbound-mail.md "Who reads a sent mail").
+     * Synchronous, so a caller can check and write in one stretch (no other request runs in between).
      */
     heldBy<C extends SourceClaim>(member: Member, source: Source, claims: readonly C[]): C[] {
       if (claims.length === 0) return []

@@ -75,7 +75,7 @@ export function createRecordFind(deps: RecordFindDeps) {
   const handleOf = (member: Member) => deps.companyData.forCompany(member.companyId)
 
   function hitsOf(records: RecordRepository, reader: RecordReader, defs: Defs, member: Member, rows: RecordAccessRow[], old: ReadonlySet<string>): RecordFindHit[] {
-    const sums = recordSummaries(records, records.byIds(rows.map(r => r.id)), old)
+    const sums = recordSummaries(records, records.byIds(rows.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r))
     // Each one's 案件: its outgoing `bundle` link, shown only when the caller reads it and may follow it.
     const bundleLinks = records.linksFrom(rows.map(r => r.id)).filter(l => l.name === 'bundle' && l.targetId !== null)
     const targets = new Map(records.byIds([...new Set(bundleLinks.map(l => l.targetId as string))]).map(t => [t.id, t]))
@@ -102,7 +102,8 @@ export function createRecordFind(deps: RecordFindDeps) {
     const linked = def?.implements.includes('counterpart') && bundles.length > 0
       ? [...new Map([...hop1, ...neighbours(records, reader, bundles)].filter(r => r.id !== hub.id).map(r => [r.id, r])).values()]
       : hop1
-    const sums = recordSummaries(records, records.byIds([hub.id, ...linked.map(r => r.id)]))
+    // 「送ったことだけ」 neighbours are counted and shown reduced (outbound-mail.md "Who reads a sent mail").
+    const sums = recordSummaries(records, records.byIds([hub.id, ...linked.map(r => r.id)]), undefined, r => !reader.record(r) && reader.stub(r))
     const list = linked.flatMap(r => { const s = sums.get(r.id); return s ? [s] : [] })
     const finalOf = (s: RecordSummary) => (s.state !== null && defs.get(s.type)?.definition.final.includes(s.state)) ?? false
     const meetings = list.filter(s => s.type === 'meeting')

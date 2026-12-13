@@ -166,6 +166,12 @@ test('「それでも送る」: only a one-line reason leaves main; the earlier 
   answer = { status: 409, body: { error: '…', code: 'ALREADY_SENT_FOR_SOURCE', alreadySent: { ...earlier, messageId: '../../x', kind: 'deal' } } }
   const odd = await api.send('co', draft().id, HASH)
   assert.equal(!odd.success && odd.alreadySent, undefined)
+  // 当事者だけ (outbound-mail.md "Who reads a sent mail"): the sentence reaches the card with nothing to open — never an
+  // id, a sender or a time the server did not send, even when a malformed answer carries them.
+  const hidden = { messageId: null, by: null, byName: null, at: null, kind: 'meeting', message: 'この会議のお礼メールは、すでにほかのメンバーが送っています（だれが・いつ・何を送ったかは表示できません）', hidden: true }
+  answer = { status: 409, body: { error: '…', code: 'ALREADY_SENT_FOR_SOURCE', alreadySent: { ...hidden, messageId: earlier.messageId, by: 'm-sato', at: earlier.at } } }
+  const anonymous = await api.send('co', draft().id, HASH)
+  assert.deepEqual(!anonymous.success && anonymous.alreadySent, { ...hidden })
 })
 
 test('a stored card keeps 「返事を待つ」 as offered; one stored before (or a reply) offers nothing', () => {

@@ -14,8 +14,15 @@ export function ledgerReading(ctx: EngineContext) {
     history(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause }> }> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const row = RECORD_ID_RE.test(recordId) ? opened.records.byIds([recordId]).find(r => opened.reader.record(r)) : undefined
+      const row = RECORD_ID_RE.test(recordId) ? opened.records.byIds([recordId]).find(r => opened.reader.record(r) || opened.reader.stub(r)) : undefined
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      // 「送ったことだけ」 (outbound-mail.md "Who reads a sent mail"): who did what when, and the states — no note (a reason
+      // may quote the mail), no field's value, no evidence.
+      if (!opened.reader.record(row)) {
+        return ok({ entries: opened.records.ledger(row.id).map(e => ({
+          ...e, note: '', changes: [], attachments: [], decision: null, receipt: null, runId: e.runId ?? null, cause: ledgerCause(e),
+        })) })
+      }
       // Who caused each change: a person, their AI in a consultation, an automated run, the server, outside (records.md).
       const ledger = opened.records.ledger(row.id)
       // Another member's `.personal/` links are not there for this one (records.md "Links into .personal/").

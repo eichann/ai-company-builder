@@ -39,7 +39,7 @@ import {
   awaitReplyDefault, awaitReplyUntilProblem, awaitReplyWaitUntil,
   chatReplyCanonical, chatReplyProblems, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
   MESSAGE_ID_RE, normalizeEmail, REPLY_REFERENCES_MAX, type MailReplyHeaders, type RecipientSource,
-  ALREADY_SENT_OLD_APP_TEXT, alreadySentText, CONTACTS_SOURCE, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
+  ALREADY_SENT_OLD_APP_TEXT, alreadySentHiddenText, alreadySentText, CONTACTS_SOURCE, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
 } from '../../shared/core/mail'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../shared/core/minutes'
@@ -58,7 +58,7 @@ import { buildMailMessage, gmailRaw } from '../lib/mail-message'
 import { logError } from '../lib/error-log'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import { listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes } from './record-index'
 import { RECORDS_DISABLED } from './records'
@@ -146,6 +146,12 @@ export interface OutboundMailDeps {
   holidaysOf?: (companyId: string) => string[]
   /** 出どころ (services/source-slots.ts): a draft's source and the earlier sends on it the sender may see (default: over `companyData`). */
   slots?: SourceSlots
+  /**
+   * The one rule of concerned records (approval-access.ts `concernedReadingOf`): how the sender reads an earlier send on
+   * the same source — named (all of it, or 「送ったことだけ」) or not at all (当事者だけ: the anonymous sentence).
+   * Absent → every earlier send is anonymous (the narrowest).
+   */
+  concerned?: ConcernedReading
 }
 
 /** A new mail sent with 「返事を待つ」 ticked: the inbox starts waiting for their answer (outbound-mail.md "Waiting for their answer"). */
@@ -537,7 +543,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * mail's record (the one reader, never what they cannot see). One that went (or is going) out
    * comes before one whose result is unknown (owner decision 2026-11-24: an unknown send counts,
    * in its own words 「送ろうとしました（届いたか分かりません）」, at the time it was started). Null
-   * when there is none they may be told of.
+   * when there is none they may be told of. Whether one exists is told by place (`heldBy`); who sent it, when and its
+   * ［開く］ only when the sender reads that mail (all of it or 「送ったことだけ」) — else the anonymous answer.
    */
   function earlierSend(member: Member, source: Source, ownId: string): MailAlreadySent | null {
     const rows = companyData.forCompany(member.companyId).outbound.sendsForSource(sourceKey(source)).filter(r => r.messageId !== ownId)
@@ -549,6 +556,17 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }))
     const first = seen.find(c => !c.unknown) ?? seen[0]
     if (!first) return null
+    // The mail itself may be its parties' alone (当事者だけ, outbound-mail.md "Who reads a sent mail"): then the sender is
+    // still stopped — a mail on this source exists at a place they read — but told nothing of who, when or what.
+    const handle = companyData.forCompany(member.companyId)
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+    const named = seen.filter(c => { const r = handle.records.byIds([c.recordId])[0]; return !!r && (reader.record(r) || reader.stub(r)) })
+    if (named.length === 0) return { messageId: null, by: null, byName: null, at: null, kind: source.kind, message: alreadySentHiddenText(source.kind), hidden: true }
+    const shown = named.find(c => !c.unknown) ?? named[0]
+    return namedSend(member, source, shown)
+  }
+
+  function namedSend(member: Member, source: Source, first: { recordId: string; by: string; at: string; unknown: boolean }): MailAlreadySent {
     const name = first.by === member.userId ? null : (deps.members(member.companyId).find(m => m.userId === first.by)?.name ?? '')
     return {
       messageId: first.recordId, by: first.by, byName: name || null, at: first.at, kind: source.kind,
@@ -933,6 +951,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       ...(waiting ? { state: 'handled', quiet: true } : {}),
     })
     if (!made.ok) { logError('outbound-mail', 'interaction not recorded', undefined, { message: mail.messageId, reason: made.reason }); return null }
+    // It says what was sent: read by the mail's rule from now on (outbound-mail.md "Who reads a sent mail").
+    handle.outbound.setReceipt(mail.messageId, made.record.id)
     return made.record.id
   }
 

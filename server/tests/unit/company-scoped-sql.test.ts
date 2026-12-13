@@ -148,7 +148,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   google_drive_folder_trust: ['adapters/sqlite/google-drive.ts'],
   google_drive_view_picks: ['adapters/sqlite/google-drive.ts'],
   // Outbound mail (outbound-mail.md).
-  outbound_mails: ['adapters/sqlite/outbound-mail.ts'],
+  // db/schema/outbound-mail.ts: each mail's 「やりとり」 found once when receipt_id is added (outbound-mail.md "Who reads a sent mail").
+  outbound_mails: ['adapters/sqlite/outbound-mail.ts', 'db/schema/outbound-mail.ts'],
   outbound_mail_versions: ['adapters/sqlite/outbound-mail.ts'],
   outbound_typed_recipients: ['adapters/sqlite/outbound-mail.ts'],
   outbound_sends: ['adapters/sqlite/outbound-mail.ts'],
@@ -167,6 +168,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   member_work_switches: ['adapters/sqlite/task-settings.ts', 'db/schema/tasks.ts'],
   // 「もう一方の AI に聞く」 (chat-and-agents.md); db/schema/agents.ts: the one-time 'on' for the companies existing when the table is made.
   second_opinion_settings: ['adapters/sqlite/second-opinion.ts', 'db/schema/agents.ts'],
+  // Who reads a sent mail (outbound-mail.md).
+  mail_visibility_settings: ['adapters/sqlite/mail-visibility.ts'],
   // 「気になる動き」 (security-alerts.md).
   security_alerts: ['adapters/sqlite/security-alerts.ts'],
   security_alert_settings: ['adapters/sqlite/security-alerts.ts'],
@@ -252,6 +255,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
 const HANDLE_FACTORIES = [
   'sqliteDepartmentRepository', 'sqliteInvitationRepository', 'sqliteScopeRepository', 'sqlitePrivateFolderRepository', 'gitOrphanedScopeReader', 'sqliteRecordRepository', 'sqlitePluginRepository', 'sqliteConnectorRepository', 'sqliteGoogleDriveRepository', 'sqliteOutboundMailRepository', 'sqliteFixedPayloadRepository',
   'sqliteSecondOpinionSettingRepository',
+  'sqliteMailVisibilityRepository',
   'sqliteSecurityAlertRepository',
   'sqliteSkillShelfRepository',
   'sqliteGroupRepository', 'sqlitePermissionHistoryRepository',
@@ -325,6 +329,9 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
     ['UPDATE scope_rules SET company_id = (SELECT s.company_id FROM scopes s WHERE s.id = scope_rules.scope_id) WHERE company_id IS NULL', MIGRATION],
     ['DELETE FROM department_managers WHERE company_id IS NULL AND department_id NOT IN (SELECT id FROM departments)', MIGRATION],
     ['UPDATE department_managers SET company_id = (SELECT d.company_id FROM departments d WHERE d.id = department_managers.department_id) WHERE company_id IS NULL', MIGRATION],
+  ],
+  'db/schema/outbound-mail.ts': [
+    [`UPDATE outbound_mails SET receipt_id = ( SELECT r.id FROM records r JOIN record_state st ON st.company_id = r.company_id AND st.record_id = r.id WHERE r.company_id = outbound_mails.company_id AND r.type = 'interaction' AND json_valid(st.fields) AND json_extract(st.fields, '$.channel') = 'email' AND ( json_extract(st.fields, '$.source_ref') IN ( SELECT 'gmail:' || s.provider_message_id FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.provider_message_id IS NOT NULL) OR (json_extract(st.fields, '$.source_ref') IS NULL AND json_extract(st.fields, '$.occurred_at') = ( SELECT json_extract(ms.fields, '$.sent_at') FROM record_state ms WHERE ms.company_id = outbound_mails.company_id AND ms.record_id = outbound_mails.message_id AND json_valid(ms.fields))) ) ORDER BY r.created_at, r.id LIMIT 1) WHERE EXISTS (SELECT 1 FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.outcome = 'sent')`, MIGRATION],
   ],
   'db/schema/tasks.ts': [
     ["SELECT company_id, user_id, provider, scopes, features_off FROM connector_grants WHERE status = 'active' AND provider IN ('google', 'slack')", MIGRATION],

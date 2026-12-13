@@ -33,6 +33,7 @@ import {
   agentStopSchema,
   recordSettingsSchema,
   secondOpinionSchema,
+  mailVisibilitySchema,
   securityAlertSettingsSchema,
   securityAlertsSchema,
   insightCountsSchema,
@@ -1060,6 +1061,20 @@ export const secondOpinionApi = {
   get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/second-opinion`, secondOpinionSchema),
   update: (companyId: string, allowed: boolean) =>
     getData(`/api/companies/${enc(companyId)}/second-opinion`, secondOpinionSchema, { method: 'PUT', body: { allowed } }),
+}
+
+// ---------------------------------------------------------------------------
+// 「送ったメールを見られる人」 (outbound-mail.md "Who reads a sent mail"): shapes from
+// shared/types/mail-visibility.ts. Owners/admins; widening needs `confirmWiden` (the screen asks first).
+// ---------------------------------------------------------------------------
+
+import type { MailVisibility } from '../../../shared/core/mail-visibility'
+export type { MailVisibilityView } from '../../../shared/types/mail-visibility'
+
+export const mailVisibilityApi = {
+  get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/mail-visibility`, mailVisibilitySchema),
+  update: (companyId: string, level: MailVisibility, confirmWiden: boolean) =>
+    getData(`/api/companies/${enc(companyId)}/mail-visibility`, mailVisibilitySchema, { method: 'PUT', body: { level, ...(confirmWiden ? { confirmWiden: true } : {}) } }),
 }
 
 // ---------------------------------------------------------------------------

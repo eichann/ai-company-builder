@@ -351,6 +351,8 @@ GET  /api/config                                  setup state (no auth)
                                                                 (枠の中の書き込み: agent-browser.md "Writes within frames")
                               GET|PUT /second-opinion                         second-opinion.ts
                                                                 (もう一方の AI に聞く: chat-and-agents.md)
+                              GET|PUT /mail-visibility (owner/admin)           mail-visibility.ts
+                                                                (送ったメールを見られる人: outbound-mail.md)
                               GET /security-alerts, PUT /security-alerts/settings (owner/admin)
                                                                              security-alerts.ts
                                                                 (気になる動き: security-alerts.md)
@@ -803,7 +805,8 @@ restriction there stays private folders; groups cannot be named in their rules).
   (`private-folder-create`: `scopeId`, `path`, `after` = its first viewers and editors; owners /
   admins are implicit, as in `private-folder-members`), and holding tickets opened or cancelled
   when someone stops / starts reading a private folder again (`holding-ticket`,
-  `holding-ticket-cancel`: `private-folders.md` "Access removed"). The holding place adds `holding-received`, `holding-expired`, `holding-erased` (`private-folders.md` "Holding: the
+  `holding-ticket-cancel`: `private-folders.md` "Access removed"), and who reads a sent mail (`mail-visibility`:
+  `from`, `to`; `outbound-mail.md` "Who reads a sent mail"). The holding place adds `holding-received`, `holding-expired`, `holding-erased` (`private-folders.md` "Holding: the
   member's upload") and `holding-taken`, `holding-discarded`, `holding-downloaded` ("Holding: review"). No endpoint reads it yet.
 - Tests: `tests/unit/permissions-groups.test.ts`, `tests/integration/restricted-places.test.ts`
   (each guard mutation-checked; 所属 history, a department deleted), `private-folders.test.ts` (a
