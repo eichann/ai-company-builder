@@ -17,7 +17,7 @@ export interface AuthDeps {
   /** After sign-out (also offline): drop everything cached for the old session. */
   onSignedOut: () => void
   /** The server confirmed who is signed in (/api/me, after sign-in and when the session is restored). */
-  onSignedIn?: (userId: string) => void
+  onSignedIn?: (userId: string, email: string | null) => void
 }
 
 // Pressing again would be refused the same way (the screen keeps its address): opening the app again shows the saved one.
@@ -199,7 +199,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
         // Only for the cookies this request carried (a sign-in meanwhile replaced them).
         if (typeof data.data.id === 'string' && session.cookies() === cookies) {
           session.setUserId(data.data.id)
-          try { onSignedIn?.(data.data.id) } catch (error) { console.warn('[auth] after sign-in:', error instanceof Error ? error.message : 'unknown') }
+          try { onSignedIn?.(data.data.id, typeof data.data.email === 'string' ? data.data.email : null) } catch (error) { console.warn('[auth] after sign-in:', error instanceof Error ? error.message : 'unknown') }
         }
         return { success: true, user: data.data }
       }

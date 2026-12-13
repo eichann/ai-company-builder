@@ -33,6 +33,7 @@ import type { ViewersAnswer, ViewersLabel } from '../../../../shared/types/viewe
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { originLineage, type RecordLineage } from '../../../shared/record-lineage'
 import { consultationTopicFrom, consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
+import { implementsInterface } from '../../../../shared/core/record-types'
 
 export interface RecordViewsDeps {
   baseUrl: () => string
@@ -270,7 +271,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
           ? { label, record: summaryView(l.record, defs.get(l.record.type)), ...(l.direction === 'out' && l.name === 'bundle' ? { bundle: true as const } : {}), ...(l.direction === 'out' && l.name === 'counterpart' ? { counterpart: true as const } : {}), recordVersion: l.record.version, ...(removable ? { removable } : {}) }
           : { label, ...linkedPathOf({ ...l, path: l.path as string }, cannotOpen) }
       })
-      const isBundle = def?.implements.includes('bundle') ?? false
+      const isBundle = implementsInterface(def, 'bundle')
       // ［Google Drive のファイルをつなぐ］ on a 案件・プロジェクト whose type has exactly one file link (the server takes
       // it without a link name), its feature on (owner decision 2026-11-13).
       const driveLink = isBundle && !typeIsViewOnly(detail.record.type, features) && Object.values(def?.links ?? {}).filter(l => l.target === 'file').length === 1

@@ -23,6 +23,10 @@
  *
  * Every request says the app follows the stop (X-ACB-Agent-Stop), which is how
  * the admin counts the apps that do not.
+ *
+ * Whose (electron/account-scope.ts, security review 2026-12-13 item 14): a request is pinned to the sign-in it
+ * started under (its cookies); an answer that arrives after a sign-out or another sign-in changes nothing kept and
+ * tells no listener, and a refresh joins only a request of the same sign-in.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,6 +38,7 @@ import type { AgentPolicy, AgentSandboxPolicy, BrowserSiteLevel } from '../../..
 import type { SecondOpinionPolicy } from '../../../shared/types/second-opinion'
 import { AGENT_STOP_SUPPORT_HEADER, parseAgentStopPolicy, type AgentStopPolicy } from '../../shared/agent-stop'
 import { parseDistributedPlugins } from '../../shared/plugin-packages'
+import { accountKey, pinAccount, stillCurrent, type AccountSource } from '../account-scope'
 
 export interface AgentPolicyStoreDeps {
   baseUrl: () => string
@@ -42,6 +47,8 @@ export interface AgentPolicyStoreDeps {
   log?: Pick<Console, 'warn'>
   /** The signed-in account (session.ts); the stop is kept on disk only under a known account. */
   userId?: () => string | null
+  /** The sign-in's generation (session.ts): an answer to a request of an earlier sign-in is kept for nobody. */
+  generation?: () => number
   /** Where the last stop received is kept (<userData>/agent-policy). */
   dir?: () => string
   /**
@@ -237,17 +244,23 @@ export function createAgentPolicyStore(deps: AgentPolicyStoreDeps): AgentPolicyS
     }
   }
 
+  const source: AccountSource = { serverUrl: deps.baseUrl, cookies: deps.cookies, userId: deps.userId, generation: deps.generation }
+
   async function load(companyId: string): Promise<AgentPolicy | undefined> {
+    const pin = pinAccount(source)
     const base = deps.baseUrl()
     const cached = cache.get(companyId)
     if (!base) { failed(companyId); return cached }
+    // Another sign-in meanwhile: the answer is nobody's now (nothing kept, nobody told).
+    const over = () => !stillCurrent(source, pin)
     const keep = cached ? 'keeping the last policy' : 'unknown, the AI sandbox stays off this turn'
     try {
-      const headers: Record<string, string> = { Cookie: deps.cookies().join('; '), [AGENT_STOP_SUPPORT_HEADER]: '1' }
+      const headers: Record<string, string> = { Cookie: pin.cookies.join('; '), [AGENT_STOP_SUPPORT_HEADER]: '1' }
       if (cached) headers['If-None-Match'] = `"${cached.version}"`
       const res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/me/agent-policy`, {
         headers, redirect: 'error', signal: AbortSignal.timeout(deps.fetchTimeoutMs ?? 15_000),
       })
+      if (over()) return undefined
       if (res.status === 304) {
         confirm(companyId, cached)
         if (cached) answered(companyId, cached)
@@ -261,6 +274,7 @@ export function createAgentPolicyStore(deps: AgentPolicyStoreDeps): AgentPolicyS
         return cached
       }
       const data = (await res.json() as { data?: unknown })?.data
+      if (over()) return undefined
       const policy = parseAgentPolicy(data)
       if (!policy) {
         log.warn(`[agent-policy] ${companyId}: unexpected response; ${keep}`)
@@ -279,6 +293,7 @@ export function createAgentPolicyStore(deps: AgentPolicyStoreDeps): AgentPolicyS
       answered(companyId, policy)
       return policy
     } catch (error) {
+      if (over()) return undefined
       log.warn(`[agent-policy] ${companyId}: ${error instanceof Error ? error.message : 'request failed'}; ${keep}`)
       failed(companyId)
       return cached
@@ -288,10 +303,11 @@ export function createAgentPolicyStore(deps: AgentPolicyStoreDeps): AgentPolicyS
   return {
     get: companyId => cache.get(companyId),
     refresh(companyId, options) {
-      let pending = inflight.get(companyId)
+      const key = `${accountKey(pinAccount(source))}\0${companyId}`
+      let pending = inflight.get(key)
       if (!pending) {
-        pending = load(companyId).finally(() => inflight.delete(companyId))
-        inflight.set(companyId, pending)
+        pending = load(companyId).finally(() => inflight.delete(key))
+        inflight.set(key, pending)
       }
       const timeoutMs = options?.timeoutMs
       if (!timeoutMs) return pending

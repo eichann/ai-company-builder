@@ -11,6 +11,7 @@
 import type { LinkDef, TypeDefinition } from '../../shared/core/record-types'
 import { SERVICE_STATE_TYPES } from '../../shared/core/core-types'
 import { thingName } from './thing-words'
+import { implementsInterface } from '../../shared/core/record-types'
 
 /** What was dropped: a record (by id), or a company path (a file or a folder). */
 /**
@@ -39,7 +40,7 @@ export function typeWord(def: Pick<TypeDefinition, 'name' | 'label' | 'implement
 }
 
 const linkTakes = (l: LinkDef, type: string, def: TypeDefinition | undefined): boolean =>
-  l.origin !== true && (l.targetIsInterface ? !!def?.implements.includes(l.target) : l.target === type)
+  l.origin !== true && (l.targetIsInterface ? implementsInterface(def, l.target) : l.target === type)
 
 /** The link's name in members' words: a link to an interface says the kind it reached (never 「まとまり」). */
 function choiceLabel(l: LinkDef, reached: string): string {

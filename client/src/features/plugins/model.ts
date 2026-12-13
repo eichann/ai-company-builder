@@ -9,6 +9,7 @@ import { fileActionApplies } from '../../../../shared/core/plugin-file-kinds'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import type { PluginScreens } from '../../../shared/plugin-screens'
 import type { TaskListItem, TaskTurn } from '../../../shared/tasks'
+import { implementsInterface } from '../../../../shared/core/record-types'
 
 /** The left tab's panel id of a plugin (one tab per plugin; the version is not part of it, so an upgrade keeps the tab chosen). */
 export const pluginTabId = (plugin: Pick<PluginPackageRef, 'id'>): string => `plugin:${plugin.id}`
@@ -40,7 +41,7 @@ export const PEEK_GROUP_LABELS: Record<string, string> = {
 export function peekItems(peek: PluginScreens['peek'], items: readonly TaskListItem[]): TaskListItem[] {
   if (!peek) return []
   const turns = PEEK_TURNS[peek.stateGroup] ?? []
-  return items.filter(i => turns.includes(i.turn) && (i.implements ?? []).includes(peek.implements))
+  return items.filter(i => turns.includes(i.turn) && implementsInterface(i, peek.implements))
 }
 
 export interface RecordSectionSlot {

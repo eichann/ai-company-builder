@@ -68,6 +68,7 @@ import type { ServiceActor, ServiceRecordWriter } from './record-engine'
 import type { AfterActionListener } from './record-engine/types'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+import { implementsInterface } from '../../shared/core/record-types'
 
 export interface MinutesMember {
   userId: string
@@ -345,7 +346,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
   /** The names of the types in force implementing an interface (`bundle`, `counterpart`). */
   function typesImplementing(handle: CompanyData, iface: string): Map<string, TypeDefinition> {
     const out = new Map<string, TypeDefinition>()
-    for (const [name, t] of currentTypes(handle.records)) if (t.definition.implements.includes(iface)) out.set(name, t.definition)
+    for (const [name, t] of currentTypes(handle.records)) if (implementsInterface(t.definition, iface)) out.set(name, t.definition)
     return out
   }
 

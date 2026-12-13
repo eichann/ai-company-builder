@@ -19,6 +19,7 @@ import {
 } from '../../../shared/after-meeting'
 import { SET_WATCH_OUTSIDE_TARGET, SET_WATCH_UPDATES_FILE } from '../../../shared/ai-turn-steps/set-watch'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { implementsInterface } from '../../../../shared/core/record-types'
 
 export interface AfterMeetingDeps {
   /** The registered company folders (the renderer's path checked by name and by real location). */
@@ -197,7 +198,7 @@ export function createAfterMeetingApi(deps: AfterMeetingDeps) {
     const defs = ((types.data as { types?: Array<Partial<RecordTypeView>> } | null)?.types ?? []).flatMap(t => (t.definition ? [t.definition] : []))
     type Def = typeof defs[number]
     const field = (d: Def, label: string) => Object.entries(d.fields ?? {}).find(([, f]) => (f as Partial<FieldDef>).label === label)
-    const def = defs.find(d => (d.implements ?? []).includes('bundle') && field(d, '確度'))
+    const def = defs.find(d => implementsInterface(d, 'bundle') && field(d, '確度'))
     if (!def) return { deals: null, meetingBundle: null }
     const members = await call(companyId, 'GET', '/members')
     const names = new Map<string, string>()

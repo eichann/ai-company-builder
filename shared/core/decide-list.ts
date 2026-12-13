@@ -30,7 +30,7 @@ import { aiClosedAsNoReply } from './interaction-closure'
 import { acceptanceOf, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
 import type { ActorKind, LedgerValue } from './record-ledger'
 import { turnHolder } from './record-turns'
-import { aiTurnStates, type TypeDefinition } from './record-types'
+import { aiTurnStates, implementsInterface, type TypeDefinition } from './record-types'
 
 /** Phase 1's kinds. Later: `reply_promise` (⑥) is added — added only, never renamed (the app reads these). */
 export const DECIDE_KINDS = ['reply_needed', 'unsorted', 'asked', 'approval', 'minutes_proposals', 'came_back'] as const
@@ -248,7 +248,7 @@ export function needsOlderRows(f: DecideFacts): boolean {
  * (version order of the same record; no clock), or once the turn leaves them.
  */
 export function comeBackOf(f: DecideFacts): ComeBackVerdict | null {
-  if (!f.def.implements.includes('request')) return null
+  if (!implementsInterface(f.def, 'request')) return null
   if (f.state !== null && aiTurnStates(f.def).has(f.state)) {
     const run = stoppedRun(f.runs ?? [])
     return run ? { back: 'stopped', returnKey: `run:${run.id}:${run.generation}`, at: run.updatedAt } : null

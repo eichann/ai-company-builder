@@ -11,7 +11,7 @@
  */
 import type { RecordSwitch } from '../../shared/core/record-switches'
 import { findPrivateScope, type ScopeWithRules } from '../../shared/core/permissions'
-import { aiTurnStates, noTurnStates, normalizeTag, ONTOLOGY_NAME_RE, type FieldKind } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, type FieldKind } from '../../shared/core/record-types'
 import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPath, RECORD_ID_RE } from '../../shared/core/records'
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
@@ -383,7 +383,7 @@ function parseFields(raw: string | undefined): Record<string, Scalar> {
  */
 export function waitingFor(records: RecordRepository, userIds: string[], old: ReadonlySet<string>, keep: (r: RecordAccessRow) => boolean):
   { items: Array<{ row: RecordAccessRow; userId: string }>; capped: boolean } {
-  const types = [...currentTypes(records)].filter(([, t]) => t.definition.implements.includes('request'))
+  const types = [...currentTypes(records)].filter(([, t]) => implementsInterface(t.definition, 'request'))
   if (types.length === 0 || userIds.length === 0) return { items: [], capped: false }
   const names = types.map(([n]) => n)
   // Not final, not the AI's turn (a task being prepared reaches the person when the AI hands it over), not a proposal (案).
@@ -515,7 +515,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       : null
     // A 非公開 案件・プロジェクト (records.md "Private 案件・プロジェクト"): the private folder that is its
     // 見える範囲, for its participants' card. The caller reads the record, so they read that folder.
-    const own = row.path === null && row.folder !== null && types.get(row.type)?.definition.implements.includes('bundle')
+    const own = row.path === null && row.folder !== null && implementsInterface(types.get(row.type)?.definition, 'bundle')
       ? scopes.find(s => s.repoId !== null && pathKey(s.path) === pathKey(row.folder as string)) : undefined
     // Who may confirm each decision here (decision version 6): the engine's answer; the 責任者's id only
     // to a caller who reads that まとまり (it is a field of the まとまり).
@@ -628,7 +628,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       const filter: RecordCandidateFilter = {}
       if (q.type) filter.types = [q.type]
       if (q.implements) {
-        const implementing = [...types].filter(([, t]) => t.definition.implements.includes(q.implements!)).map(([n]) => n)
+        const implementing = [...types].filter(([, t]) => implementsInterface(t.definition, q.implements!)).map(([n]) => n)
         filter.types = filter.types ? filter.types.filter(t => implementing.includes(t)) : implementing
       }
       if (q.type && types.has(q.type)) {
@@ -835,7 +835,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const def = currentTypes(records).get(row.type)?.definition
-      if (!def?.implements.includes('request')) return ok({})
+      if (!def || !implementsInterface(def, 'request')) return ok({})
       const turn = turnsOf(def, records.ledger(row.id)).at(-1)
       const holder = turn?.holder
       if (!turn || !holder || (holder !== member.userId && !actsFor(member).includes(holder))) return ok({})

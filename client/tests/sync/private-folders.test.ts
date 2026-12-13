@@ -14,8 +14,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { World, DEFAULT_SCOPES, FAKE_AWS_KEY, privateMarker, type Member, type SyncOutcome } from '../sync-harness/world'
 import { settleAndCheck, assertPrivacy } from '../sync-harness/invariants'
-import { privateBackupsDir, readPrivateExcludes } from '../../electron/sync/private-folders'
-import { excludedCloneMessage } from '../../electron/sync/private-sync'
+import { heldForOtherAccountDir, privateBackupsDir, readPrivateExcludes, readPrivateScopesCache } from '../../electron/sync/private-folders'
+import { excludedCloneMessage, isolateCheckoutFor } from '../../electron/sync/private-sync'
+import { simpleGit } from 'simple-git'
 import { checkWritePath, decideReservedWrite } from '../../electron/write-guard'
 
 const CONCURRENCY = Number(process.env.SYNC_HARNESS_CONCURRENCY) || 4
@@ -38,6 +39,9 @@ function ok(outcome: SyncOutcome, who = ''): SyncOutcome {
 const HR = '人事/評価'
 
 /** reader (member who may read 人事/評価), other (may not), boss (owner). */
+/** Where another account's private folders found in `dir` are held (the harness's app folder). */
+const heldIn = (world: World, dir: string) => heldForOtherAccountDir(path.join(world.root, 'app-held'), dir)
+
 function create(t: TestContext, extra: Partial<Parameters<typeof World.create>[1]> = {}) {
   const world = World.create(t, {
     members: [{ name: 'reader' }, { name: 'other' }, { name: 'boss', role: 'owner' }],
@@ -54,6 +58,80 @@ function backupsWith(m: Member, reason: string) {
 }
 
 describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
+  // Security review 2026-12-13 #13: the checkout's private list was kept by company only. Another account syncing the
+  // same folder took the first one's list as its own: the folders the first could read were "gone" for the second and
+  // deleted without a backup (the first one's unsynced edits with them), and its private backups stayed listed.
+  scenario('another account syncing the same folder: the first one\'s private folder and backups are held aside — outside the company folder —, never deleted or listed', async t => {
+    const { world, folder, reader, other } = create(t)
+    ok(await reader.sync(), 'reader')
+    reader.write(`${HR}/評価表.md`, `${privateMarker(folder)}\n評価 未送信\n`)
+    const kept = path.join(privateBackupsDir(reader.dir), '2026-01-01T00-00-00-000_conflict')
+    fs.mkdirSync(path.join(kept, ...HR.split('/')), { recursive: true })
+    fs.writeFileSync(path.join(kept, ...HR.split('/'), '評価表.md'), '評価 前の版\n')
+    fs.writeFileSync(path.join(kept, '_metadata.json'), JSON.stringify({ reason: 'conflict' }))
+
+    const asOther = await other.syncAt(reader.dir)
+    assert.equal(asOther.success, true, JSON.stringify(asOther))
+    assert.equal(fs.existsSync(path.join(reader.dir, ...HR.split('/'))), false, 'not in the working tree for the other account')
+    assert.deepEqual(fs.existsSync(privateBackupsDir(reader.dir)) ? fs.readdirSync(privateBackupsDir(reader.dir)) : [], [], 'nor in its backups')
+    const held = heldIn(world, reader.dir)
+    assert.ok(!path.relative(reader.dir, held).split(path.sep).every(p => p !== '..'), 'held outside the company folder')
+    const [stamp] = fs.readdirSync(held)
+    assert.match(fs.readFileSync(path.join(held, stamp, 'folders', ...HR.split('/'), '評価表.md'), 'utf8'), /評価 未送信/, 'the unsynced edit is kept')
+    assert.ok(fs.existsSync(path.join(held, stamp, 'folders', ...HR.split('/'), '.git')), 'with its own history')
+    assert.ok(fs.existsSync(path.join(held, stamp, 'backups', '2026-01-01T00-00-00-000_conflict', ...HR.split('/'), '評価表.md')))
+    assert.equal(readPrivateScopesCache(reader.dir)?.owner, 'account-other')
+    assert.deepEqual(readPrivateScopesCache(reader.dir)?.scopes, [])
+  })
+
+  // Owner's call (2026-12-13) and Codex review #1 #3: an older app's list has no owner. When the checkout is opened
+  // (main.ts `beforeOpening`, before its identity is rewritten), it is given the account the folder's identity names;
+  // another account's folders leave the company folder before anything of it is reachable. A sync never deletes
+  // what a list without an owner names.
+  scenario('an older app\'s list (no owner): kept for the account that used the folder; another account\'s opening holds it at once; a sync never deletes it', async t => {
+    const { world, folder, reader, other } = create(t)
+    ok(await reader.sync(), 'reader')
+    reader.write(`${HR}/評価表.md`, `${privateMarker(folder)}\n評価 未送信\n`)
+    const cacheFile = path.join(reader.dir, '.git', 'acb-private-scopes.json')
+    const olderApps = () => {
+      const cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) as Record<string, unknown>
+      delete cache.owner
+      fs.writeFileSync(cacheFile, JSON.stringify(cache))
+    }
+    const holdDeps = { createGit: (d: string) => simpleGit(d), log: { log() {}, warn() {}, error() {} }, now: () => new Date('2026-12-13T00:00:00Z'), heldRoot: path.join(world.root, 'app-held') }
+    olderApps()
+    await isolateCheckoutFor(holdDeps, reader.dir, 'account-reader', true)
+    assert.equal(readPrivateScopesCache(reader.dir)?.owner, 'account-reader')
+    ok(await reader.sync(), 'reader again')
+    assert.equal(fs.existsSync(heldIn(world, reader.dir)), false, 'nothing held from the one who used it')
+    assert.match(reader.readText(`${HR}/評価表.md`), /評価 未送信/)
+
+    // A list still without an owner at a sync (never opened through main): nothing in it is this account's to delete.
+    olderApps()
+    world.revokePrivate(HR, 'reader')
+    ok(await reader.sync(), 'reader after losing access')
+    const [first] = fs.readdirSync(heldIn(world, reader.dir))
+    assert.match(fs.readFileSync(path.join(heldIn(world, reader.dir), first, 'folders', ...HR.split('/'), '評価表.md'), 'utf8'), /評価 未送信/, 'held, not deleted')
+    world.grantPrivate(HR, 'reader')
+    ok(await reader.sync(), 'reader with access again')
+    reader.write(`${HR}/評価表.md`, `${privateMarker(folder)}\n評価 二度目\n`)
+
+    // Opened by another account: every private folder leaves the company folder before anything is reachable.
+    olderApps()
+    await isolateCheckoutFor({ ...holdDeps, now: () => new Date('2026-12-14T00:00:00Z') }, reader.dir, 'account-other', false)
+    assert.equal(fs.existsSync(path.join(reader.dir, ...HR.split('/'))), false, 'gone from the folder before any sync')
+    const stamps = fs.readdirSync(heldIn(world, reader.dir)).sort()
+    assert.match(fs.readFileSync(path.join(heldIn(world, reader.dir), stamps.at(-1)!, 'folders', ...HR.split('/'), '評価表.md'), 'utf8'), /評価 二度目/)
+    // Round 2 #3: nothing left in .git names the folder (the list and the exclude lines went with it).
+    const hrName = HR.split('/').at(-1)!
+    assert.doesNotMatch(fs.readFileSync(cacheFile, 'utf8').normalize('NFC'), new RegExp(hrName), 'not in the private list')
+    assert.doesNotMatch(fs.readFileSync(path.join(reader.dir, '.git', 'info', 'exclude'), 'utf8').normalize('NFC'), new RegExp(hrName), 'not in the exclude lines')
+    assert.match(fs.readFileSync(path.join(heldIn(world, reader.dir), stamps.at(-1)!, 'private-list.json'), 'utf8').normalize('NFC'), new RegExp(hrName), 'kept beside what was held')
+    const asOther = await other.syncAt(reader.dir)
+    assert.equal(asOther.success, true, JSON.stringify(asOther))
+    assert.equal(fs.existsSync(path.join(reader.dir, ...HR.split('/'))), false)
+  })
+
   scenario('reader gets the folder as its own clone; an edit reaches only the scope repository; the non-reader never sees it', async t => {
     const { world, folder, reader, other, boss } = create(t)
     const first = ok(await reader.sync(), 'reader')
@@ -204,7 +282,8 @@ describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
     other.rename('人事/規程.md', `${HR}/規程.md`)
     const out = ok(await other.sync(), 'other')
     assert.deepEqual([...(out.result.reservedPathFiles ?? [])].sort(), [`${HR}/メモ.md`, `${HR}/規程.md`].sort())
-    assert.match(out.result.message ?? '', /（『人事\/評価』というフォルダ名は使えません。別の名前にしてください。）/, 'the server reason, verbatim')
+    assert.match(out.result.message ?? '', /（この場所は使えません。別の名前のフォルダに保存してください。）/, 'the server reason, verbatim')
+    assert.doesNotMatch(out.result.message ?? '', /『人事\/評価』/, 'the server names no folder')
     assert.equal(other.readText('人事/規程.md'), '規程 v1\n', 'the moved file is back where it was')
     assert.equal(world.serverFile('人事/規程.md')?.toString(), '規程 v1\n')
     assert.equal(world.serverFile('営業部/別件.md')?.toString(), 'other work\n')
