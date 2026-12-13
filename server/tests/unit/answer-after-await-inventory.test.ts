@@ -221,6 +221,7 @@ describe('a check made before an await is asked again after it (authorization re
       'services/record-engine/act.ts': /write: \(\) => \{[\s\S]{0,400}actorGone\(actor\)/,
       'services/plugin-import.ts': /const readsNow = \(\) => !actorGone\(actor\)/,
       'services/outbound-mail.ts': /function draftAfterAwait\([\s\S]{0,200}actorGone\(actor\)/,
+      'services/approvals.ts': /deps\.transactions\.run\(\(\) => \{[\s\S]{0,400}actorGone\(actor\)/,
     }
     for (const [f, re] of Object.entries(ASKS)) expect(text(f), f).toMatch(re)
     const users = files().filter(f => f.startsWith('services/') && /\bactorGone\(/.test(text(f)) && f !== 'services/record-engine/types.ts')
@@ -291,5 +292,41 @@ describe('a check made before an await is asked again after it (authorization re
     const reads = callsOf(src, /await shelf\.files\(/g)
     expect(reads.length).toBeGreaterThan(0)
     expect(reads.filter(i => !(/listedNow\(/.test(after(src, i, 5)) && /deps\.isMember\(/.test(after(src, i, 6))))).toEqual([])
+  })
+
+  /**
+   * Writes and sends after an await (the answer gate covers answers, not these): each site asks its kind's re-check in the
+   * synchronous stretch right before it writes. A new site of these kinds is listed here with its re-check.
+   */
+  it('every write after an outside await asks its re-check right before it (the answer gate\'s other half)', () => {
+    const before = (src: string, call: RegExp, check: RegExp, lines: number) => callsOf(src, call)
+      .filter(i => !check.test(src.slice(0, i).split('\n').slice(-lines).join('\n')))
+    // Drive: a confirmation (the content kept for the member's press) only while the run and the token hold.
+    const drive = text('services/google-drive.ts')
+    expect(callsOf(drive, /askBeforeOverwrite\(h\./g).length).toBe(2)
+    expect(before(drive, /askBeforeOverwrite\(h\./g, /if \(!runStillHolds\(\)\) return fence\.refused/, 2)).toEqual([])
+    // An import: the account's first bind and the run's types only after `stillWrites`.
+    const imp = text('services/plugin-import.ts')
+    expect(before(imp, /repo\.bindAccount\(/g, /stillWrites\(precheck\)/, 6)).toEqual([])
+    expect(before(imp, /storeBusinessTypes\(companyData/g, /const stop = account\.ok \? stillWrites\(precheck\)/, 12)).toEqual([])
+    // An approval request: the requester (token, membership and role, the record) asked in the creating transaction.
+    const approvals = text('services/approvals.ts')
+    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,200}roleLowered\(member\.role, role\)[\s\S]{0,200}readsRecordNow\([\s\S]{0,1600}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
+    // 「同じ」: the person's standing asked again after the plugin's await, and the record read as they are now.
+    expect(approvals).toMatch(/async sameAs\([\s\S]{0,3000}await deps\.plugin\([\s\S]{0,900}standing\(now, again\)[\s\S]{0,600}recordReader\(now,/)
+    // A typed operation: a refresh asks the operation's own `who` (its precheck); an update writes the outside read only
+    // while its precheck still holds.
+    const ops = text('services/plugin-operations.ts')
+    expect(ops).toMatch(/importer\.refreshRecord\(member, pluginId, recordId, precheckFor\(member, actor, plugin, op\.who/)
+    expect(before(ops, /importer\.applyOne\(/g, /precheck\.now\?\.\(\)/, 3)).toEqual([])
+    // A Drive put's link to its record: for the member read again after the upload.
+    const driveRoutes = text('routes/google-drive.ts')
+    const links = callsOf(driveRoutes, /linkPutToRecord\((?!member: Member)/g)
+    expect(links.length).toBe(2)
+    expect(links.filter(i => !/^linkPutToRecord\((await sessionMemberNow\(c, member\)|after instanceof Response \? null : after\.member),/.test(driveRoutes.slice(i)))).toEqual([])
+    // A mail: placed by its context read again; a reply's thread recipients carry the mail-read right.
+    const mail = text('services/outbound-mail.ts')
+    expect(mail).toMatch(/const again = contextOf\(member, body\)[\s\S]{0,2500}draftPlace\(member, again\)/)
+    expect(mail).toMatch(/rights\.push\(\{ source: 'thread', still: \(\) => deps\.mailReadNow/)
   })
 })

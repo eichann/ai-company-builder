@@ -1385,9 +1385,25 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         if (confirmed) return confirmed.audienceSig === sig ? null : refuse('conflict', SHARING_CHANGED, { code: 'DRIVE_SHARING_CHANGED' })
         return { view: { anyone: aud.anyone, outsideDomains: aud.outsideDomains, insideOthers: aud.insideOthers, privateSource }, sig, trustOffered: !privateSource && !aud.anyone }
       }
+      // The run's fence (records.md "Execution runs"): the token was checked before the lookups below are awaited; it
+      // is checked again by the Google client right before each write leaves, after its own awaits (the token), and
+      // before a confirmation (the content kept for the member's press) is stored after them.
+      const fence: { refused: Refusal | null } = { refused: null }
+      const runStillHolds = () => {
+        // The run's fence first (its own answers: RUN_SUPERSEDED, AI_STOPPED), then the token itself, a consultation's
+        // included (authorization review follow-up round 3: only a run was fenced).
+        if (actor.kind === 'ai' && actor.runId && typeof actor.runGeneration === 'number' && deps.runFence) {
+          fence.refused = deps.runFence(member, { id: actor.runId, generation: actor.runGeneration })
+          if (fence.refused) return false
+        }
+        if (actorGone(actor)) { fence.refused = credentialGone(); return false }
+        return true
+      }
+
       const isAsk = (v: Outcome<never> | AudienceAsk | null): v is AudienceAsk => v !== null && 'sig' in v
       /** The put waits for the member's press (the app's card): nothing sent, the content kept on the server. */
       const askAudience = (ask: AudienceAsk): Outcome<never> => {
+        if (!runStillHolds()) return fence.refused as Refusal
         const asked = askBeforeOverwrite(h.googleDrive, member, actor.conversationId as string, {
           requestKey: body.requestKey as string, folderId: row.folderId, fileId: targetId, name: target?.name ?? named.name, kind: form.kind, as: form.as,
           sha256: body.sha256 as string, content: bytes, recordId, fingerprint: null, revision: null, revisionAt: null, commentsSeen: null, editors: [], commented: false,
@@ -1538,6 +1554,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
               // Who sees the place, when that is asked too: on the same card.
               const ask = pendingAsk as AudienceAsk | null
               pendingAsk = null
+              if (!runStillHolds()) return fence.refused as Refusal
               const asked = askBeforeOverwrite(h.googleDrive, member, actor.conversationId as string, {
                 requestKey: body.requestKey as string, folderId: row.folderId, fileId: targetId, name: target?.name ?? named.name, kind: form.kind, as: form.as,
                 sha256: body.sha256 as string, content: bytes, recordId,
@@ -1559,20 +1576,6 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       if (refusedBefore) {
         h.googleDrive.dropPut(id)
         return refusedBefore
-      }
-
-      // The run's fence (records.md "Execution runs"): the token was checked before the lookups above were awaited; it
-      // is checked again by the Google client right before each write below leaves, after its own awaits (the token).
-      const fence: { refused: Refusal | null } = { refused: null }
-      const runStillHolds = () => {
-        // The run's fence first (its own answers: RUN_SUPERSEDED, AI_STOPPED), then the token itself, a consultation's
-        // included (authorization review follow-up round 3: only a run was fenced).
-        if (actor.kind === 'ai' && actor.runId && typeof actor.runGeneration === 'number' && deps.runFence) {
-          fence.refused = deps.runFence(member, { id: actor.runId, generation: actor.runGeneration })
-          if (fence.refused) return false
-        }
-        if (actorGone(actor)) { fence.refused = credentialGone(); return false }
-        return true
       }
 
       // The revision a record may point to stays in Drive: a file's head revision is kept forever before it is replaced

@@ -143,6 +143,18 @@ take `serviceBody` and parse it with a zod schema in the handler after that chec
   `getUserFromRequest`, `c.req.json()` and `c.req.param('companyId')` in `src/routes`
   (`guards.ts` and the app-wide `client-activity-middleware.ts` excepted) — errors, no
   exceptions list (every route was moved by 2026-11-02).
+- **The answer gate** (2026-12-14, `guards.ts` `answerGate`): every guard but `publicRoute` and `ownCredential` asks
+  the caller's standing again after its handler — the session read fresh, still a member, the role not taken down
+  (`roleLowered`, `services/access.ts`), for `fullAccessSomewhereElse` still owner / admin somewhere, for a record
+  token `holderAgain` — and, when it was lost while the handler awaited something, answers the guard's own refusal
+  (401; the non-member's 404; 403 with the guard's text for a role taken down) instead of whatever the handler
+  answered, a refusal naming a file included, with none of the handler's headers. A write the handler already did
+  stays done: writes after an await ask their own kind's re-check (`answer-after-await-inventory.test.ts`). An event
+  stream is cut at the first chunk after membership or role is lost (no session re-read per chunk). A request that
+  changes its caller's own membership or role (leaving, stepping down) marks it (`changedOwnStanding`), so only the
+  session is asked. `ownCredential` endpoints (git over HTTP, the key broker's relay, browser reports) are listed in
+  `auth-guards.test.ts` `OWN_CREDENTIAL_NOT_GATED` with why. Tests: `answer-gate.test.ts`, `auth-guards.test.ts`
+  (every endpoint's guard gated or listed; every gated guard calls the gate after `next()`).
 - `guard-tags.ts` holds the guard registry and `publicRoute` without the session or composition
   imports, so a public route factory (`slack.ts`) stays light.
 

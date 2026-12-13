@@ -33,6 +33,8 @@ export interface OutboundMailWiringDeps {
    * attendees read with it are offered only while it does (authorization review follow-up round 3).
    */
   calendarGrantNow: (companyId: string, userId: string) => boolean
+  /** The same for the member's own permission to read their mail (a reply's thread recipients). */
+  mailReadNow: (companyId: string, userId: string) => boolean
   pluginImport: Pick<PluginImportService, 'recordContacts' | 'contactProviders'>
   /** The core roles メールを送る / メールを読む / チャットに返す (connector-roles.md). */
   roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'mailSender' | 'mailReader' | 'chatSender'>
@@ -86,6 +88,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     mail: coreConnectors.roleProviders.mailSender,
     // A reply into its 連絡's thread (outbound-mail.md "Replies"): the thread read through メールを読む; Slack's チャットに返す.
     mailReader: coreConnectors.roleProviders.mailReader,
+    mailReadNow: deps.mailReadNow,
     chat: coreConnectors.roleProviders.chatSender,
     companyIds: () => repos.companies.allIds(),
     // 「返事を待つ」's default day counts the company's business days (task settings).

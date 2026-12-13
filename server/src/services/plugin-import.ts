@@ -94,7 +94,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
    * bound on first sight; another account → refused (a new connection is an
    * owner/admin's decision). Returns the account id or why not.
    */
-  async function verifyAccount(companyId: string, plugin: ActivePlugin, precheck: () => Promise<string | null>): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }> {
+  async function verifyAccount(companyId: string, plugin: ActivePlugin, precheck: Precheck): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }> {
     if (!plugin.manifest.accountInfo) return { ok: true, accountId: plugin.accountId ?? '-' }
     const r = await connector.call(companyId, plugin, { endpoint: 'account_info' }, precheck)
     if (!r.ok) return { ok: false, reason: r.reason }
@@ -102,6 +102,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (!seen || !EXTERNAL_ID_RE.test(seen)) return { ok: false, reason: 'account-unreadable' }
     if (plugin.accountId === seen) return { ok: true, accountId: seen }
     if (plugin.accountId === null) {
+      // The first bind is a write after the answer's await: the caller's right asked again first (`stillWrites`).
+      const stop = stillWrites(precheck)
+      if (stop) return { ok: false, reason: stop }
       const repo = companyData.forCompany(companyId).plugins
       const at = clock.now()
       // The connection and its account are the connector's (shared by every business plugin using it).
@@ -289,9 +292,14 @@ export function createPluginImportService(deps: PluginImportDeps) {
         const plugin = active.plugin
         const precheck = precheckFor(companyId, plugin, { userId: member.userId, needsFullAccess: true })
         const account = await verifyAccount(companyId, plugin, precheck)
+        // The account was awaited: the run's right asked again before the types are stored (`stillWrites`).
+        const stop = account.ok ? stillWrites(precheck) : null
         if (!account.ok) {
           report.status = account.reason === 'account-changed' ? 'failed' : 'stopped'
           report.reason = account.reason
+        } else if (stop) {
+          report.status = 'stopped'
+          report.reason = stop
         } else {
           storeBusinessTypes(companyData, companyId, plugin.types, startedAt)
           const cache = new Map<string, string | null>()

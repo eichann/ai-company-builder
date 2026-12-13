@@ -298,6 +298,25 @@ describe('outbound mail', () => {
     }
   })
 
+  it('the meeting made owner-only while the recipients are read: the draft is placed as the meeting is now (its owner only)', async () => {
+    const refs = (await ai(token, 'POST', '/outbound-recipients', { meetingId })).body.data.recipients
+    const to = [pick(refs, 'calendar', GOOGLE_SEED.customerSuzuki).ref]
+    const seen = google.requests.length
+    google.faults.delayMs = 300
+    const kept = db.prepare('SELECT personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, meetingId) as Json
+    try {
+      const pending = ai(token, 'POST', '/outbound', { meetingId, toRefs: to, subject: '狭まった会議', body: '本文' })
+      for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('m-sato', CO, meetingId)
+      const r = await pending
+      expect(r.status, r.text).toBe(201)
+      expect((db.prepare('SELECT personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, r.body.data.draft.id) as Json).personal_owner).toBe('m-sato')
+    } finally {
+      google.faults.delayMs = 0
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(kept.personal_owner, CO, meetingId)
+    }
+  })
+
   it('the recipients read while the member is removed from the company: nothing is handed out (second authorization review #3, Codex round 1)', async () => {
     const seen = google.requests.length
     google.faults.delayMs = 300

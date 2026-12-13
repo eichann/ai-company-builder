@@ -2503,10 +2503,11 @@ the fresh one), so no record-token route answers from the guard's read once its 
 carries the token read again (`aiActor(c, h).held` → `actorGone` / `credentialGone`, `record-engine/types.ts`): a service
 that awaits the outside asks it before it sends or writes (a plugin precheck's `now`, a Drive put's `beforeSend`, a
 mail draft's `draftAfterAwait`), the engine's action asks it at its write. **The answer gate** (`guards.ts`
-`answeredWhileHeld`, after the handler): a 2xx answer of any record-token route leaves only while the same token
-still holds (`holderAgain`, no await) — else the token's own refusal replaces it, headers
-included; a refusal passes as it is, and a write already done stays done (its run key settled inside the handler).
-Test: `outbound-mail.test.ts` 「the AI's token revoked while the calendar is read: 401…」. `tokenHeld` (an actor's
+`answerGate`, after the handler; the same one every session guard runs, server.md "Route guards"): any answer of a
+record-token route — a success or a refusal that may name something — leaves only while the same token still holds
+(`holderAgain`, no await); else the token's own refusal replaces it, none of the handler's headers kept; a write
+already done stays done (its run key settled inside the handler).
+Test: `outbound-mail.test.ts` 「the AI's token revoked while the calendar is read: 401…」, `answer-gate.test.ts`. `tokenHeld` (an actor's
 `held`) is `holderAgain` too.
 Tests: `ai-runs.test.ts` 「…a query, an action, an undo and a file link answer 401…」, `answer-after-await-inventory.test.ts`
 (round 3: the guards, every `aiActor(c, …)`, the services that ask it). Another request

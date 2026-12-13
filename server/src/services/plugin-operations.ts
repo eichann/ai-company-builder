@@ -136,7 +136,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const { plugin, op, link, place } = c
 
       if (op.kind === 'read') {
-        const r = await importer.refreshRecord(member, pluginId, recordId, undefined, actor)
+        // The operation's own `who` asked too, before the read leaves and after it (its precheck), not only reading the record.
+        const r = await importer.refreshRecord(member, pluginId, recordId, precheckFor(member, actor, plugin, op.who, recordId, place, () => true), actor)
         return r.ok ? ok({ operation: null, record: { id: recordId, version: r.value.version } }) : r
       }
       const b = isObj(body) ? body : null
@@ -170,7 +171,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
         const properties = Object.keys(translated.properties)
         const outside = await readOutside(member.companyId, plugin, link.object, link.externalId, properties, precheck)
-        if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+        // The outside read was awaited: its answer is written locally only while the precheck still holds (as an approval's).
+        if (!outside || precheck.now?.()) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         // Someone changed it in the outside system: bring that in first, and refuse the stale request.
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
         if (seen?.changed) {

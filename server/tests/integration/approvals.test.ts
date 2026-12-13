@@ -782,6 +782,45 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect(b.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apxcorpheld000001')
   })
 
+  /** While the approval service awaits its plugin (composition's `plugin`), `meanwhile` happens once. */
+  async function duringApprovalPluginRead<T>(meanwhile: () => void, act: () => Promise<T>): Promise<T> {
+    const real = services.plugins.active.bind(services.plugins)
+    let fired = false
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Parameters<typeof real>) => {
+      if (!fired && args[2]?.collectingFacts && (new Error().stack ?? '').includes('composition.ts')) { fired = true; meanwhile() }
+      return real(...args)
+    })
+    try { return await act() } finally { spy.mockRestore(); expect(fired).toBe(true) }
+  }
+  const approvalCount = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'").get(CO) as Json).n
+
+  it('the AI\'s token revoked while the request\'s plugin is read: no request is made (the requester asked again)', async () => {
+    const before = approvalCount()
+    const token = await tokenFor('ap-member')
+    const r = await duringApprovalPluginRead(
+      () => db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND user_id = ? AND revoked_at IS NULL').run(new Date().toISOString(), CO, 'ap-member'),
+      () => call({
+        token, method: 'POST', path: '/api/records-ai/plugins/sample-sales/create/create_deal',
+        body: { title: '取り消し後の新規', fields: { next_step: '提案書を送る' }, note: '議事録で相談があったため' },
+      }))
+    expect(r.status).toBe(401)
+    expect(approvalCount()).toBe(before)
+  })
+
+  it('「同じ」 by a member removed while the plugin is read: nothing changes', async () => {
+    const approval = await aiAsksNewDeal(meetingWith(customerOf('2000000001')), '新規開拓プランR')
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-member') as Json
+    try {
+      const r = await duringApprovalPluginRead(
+        () => db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-member'),
+        () => person('ap-member', 'POST', `/${approval.id}/same-as`, { recordId: recordOf('1000000001') }))
+      expect(r.status).toBe(404)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'pending', version: 1 })
+    } finally {
+      db.prepare('INSERT OR REPLACE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.user_id, row.company_id, row.role, row.created_at, row.updated_at)
+    }
+  })
+
   it('「同じ」: the requester ends the request without creating anything; the meeting now belongs to that deal', async () => {
     const meeting = meetingWith(customerOf('2000000001'))
     const approval = await aiAsksNewDeal(meeting, '新規開拓プランX')

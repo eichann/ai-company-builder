@@ -555,6 +555,36 @@ describe('second review of continuing and keeping (google-drive.md)', () => {
     expect(done.body.data.notLinked).toMatchObject({ recordId: hidden.body.data.record.id })
   })
 
+  it('a press whose member is removed while Drive writes: the file is not linked to the やること (the member read again)', async () => {
+    const { services } = await import('../../src/composition')
+    const token = await tokenFor('m-sato')
+    const task = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '外された後', fields: { assignee: 'm-sato' } })
+    expect(task.status, task.text).toBe(201)
+    const recordId = task.body.data.record.id as string
+    const doc = await putDoc(token, '# 一版\n', '外された後.md')
+    google.editDriveFile(doc.fileId, '# 田中さんの直し\n', GOOGLE_SEED.colleague)
+    expect((await ai(token, 'POST', '/read', { fileId: doc.fileId })).status).toBe(200)
+    const asked = await update(token, '外された後.md', doc.fileId, '# 二版\n', { recordId })
+    expect(asked.body.code, asked.text).toBe('DRIVE_OVERWRITE_NEEDS_CONFIRMATION')
+    const links = () => db.prepare("SELECT COUNT(*) AS n FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'files'").get(CO, recordId).n
+    const before = links()
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'm-sato')
+    const real = services.googleClient.request.bind(services.googleClient)
+    const spy = vi.spyOn(services.googleClient, 'request').mockImplementation(async (companyId, userId, req) => {
+      const r = await real(companyId, userId, req)
+      if (req.operation === 'drive.files.update') db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'm-sato')
+      return r
+    })
+    try {
+      const done = await press('m-sato', asked.body.confirmation.id, 'confirm')
+      expect(done.status).toBe(404)
+      expect(links()).toBe(before)
+    } finally {
+      spy.mockRestore()
+      db.prepare('INSERT OR REPLACE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.user_id, row.company_id, row.role, row.created_at, row.updated_at)
+    }
+  })
+
   it('retention: an expired confirmation loses its content, a week later its row; reads older than a week go; a leaving member\'s rows go', async () => {
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const repo = sqliteCompanyData(db).forCompany(CO).googleDrive
