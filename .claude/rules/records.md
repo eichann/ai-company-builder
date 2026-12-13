@@ -2438,7 +2438,8 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
 (`keyedWrite` → `recordTokenNow`: the body was awaited since the guard), and the write runs with that holder (test
 `ai-runs.test.ts` 「the same key twice…」, the grant taken away after the guard). A consultation's token (no run) is
 read again the same way, and an AI create reads it once more after the place check's await (`records-ai.ts`; test
-「a consultation's token read again before it writes」). Another request
+「a consultation's token read again before it writes」). Both use `holderAgain` (record-ai-auth.ts): a run stopped
+meanwhile answers as the write fence does, 403 `AI_STOPPED` (a 4xx: the key stays free), never the door's 503. Another request
   with that key → 409 `OPERATION_KEY_REUSED`; one still in flight → 409 `OPERATION_IN_PROGRESS`; a refused
   request (4xx, a plugin write `failed`) frees the key — **except a write that happened and whose answer was refused**
   because the caller lost the record meanwhile: the refusal carries `effect` (`Refusal.effect`, never in the body;

@@ -58,7 +58,7 @@ import { services } from '../composition'
 import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
-import { aiActor, keyedWrite, noteEffect } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite, noteEffect } from './record-ai-auth'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
@@ -147,9 +147,8 @@ recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
     const place = await recordEngine.checkPlace(now.member, body, true)
     if (!place.ok) return answer(c, place)
     // The place check awaited the repository: the holder is read again before the create (Codex follow-up round 1).
-    const after = recordTokenNow(c, 'act')
+    const after = holderAgain(c, now)
     if (after instanceof Response) return after
-    if (after.tokenId !== now.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
     const result = recordEngine.createByAi(after.member, aiActor(after), body)
     return answer(c, result, result.ok && result.value.reused ? 200 : 201)
   })

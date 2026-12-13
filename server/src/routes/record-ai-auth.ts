@@ -8,6 +8,7 @@
 import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { services } from '../composition'
+import { AI_RUN_STOPPED } from '../services/ai-runs'
 import { NOT_IN_STEP } from '../services/not-in-step'
 import type { Refusal } from '../services/outcome'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
@@ -75,14 +76,27 @@ export function noteEffect(c: Context, outcome: { ok: boolean; effect?: Refusal[
   if (!outcome.ok && outcome.effect) effects.set(c, outcome.effect)
 }
 
+/**
+ * The holder read again after an await inside a write route (the body, a place check): the same token, or the refusal.
+ * A run stopped meanwhile answers as the write fence does (403 `AI_STOPPED`, records.md "Fenced at the write": a 4xx,
+ * so a keyed write's key stays free), not the guard's 503 at the door.
+ */
+export function holderAgain(c: Context, h: RecordTokenHolder): RecordTokenHolder | Response {
+  const auth = recordAiTokens.authenticate(c.req.header('Authorization'))
+  if (!auth.ok && auth.body.code === AI_RUN_STOPPED.code) return c.json(auth.body, 403)
+  const now = recordTokenNow(c, 'act')
+  if (now instanceof Response) return now
+  if (now.tokenId !== h.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+  return now
+}
+
 export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: (now: RecordTokenHolder) => Promise<Response>): Promise<Response> {
   // The holder read again now — the token, its member and role, the run's fence and its route grant (`routeRefusal`, the
   // job's hard deadline included) — since the body was awaited after the guard (authorization review follow-up): a replay
   // answers in `keyed`'s first synchronous stretch for the holder as it is now, and the write gets that holder.
   // A consultation's token (no run) is read again the same way, then writes with no key (Codex follow-up round 1).
-  const now = recordTokenNow(c, 'act')
+  const now = holderAgain(c, h)
   if (now instanceof Response) return now
-  if (now.tokenId !== h.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
   if (!h.run) return now.run ? c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401) : write(now)
   if (!now.run || now.run.id !== h.run.id || now.run.generation !== h.run.generation) {
     return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
