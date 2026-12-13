@@ -66,7 +66,7 @@ export function involves(userId: string, r: RecordSummary, def: TypeDefinition |
   return attendeeIds(r.fields.attendees).includes(userId)
 }
 
-const isHubType = (def: TypeDefinition | undefined) => !!def && (implementsInterface(def, 'bundle') || implementsInterface(def, 'counterpart'))
+const isHubType = (def: TypeDefinition | undefined) => !!def && (implementsInterface(def, 'bundle') || implementsInterface(def, 'actor'))
 const meetingAt = (r: RecordSummary): string | null => {
   const v = r.fields.meeting_at ?? r.fields.occurred_at
   return typeof v === 'string' && v ? v : null
@@ -100,7 +100,7 @@ export function createRecordFind(deps: RecordFindDeps) {
     const def = defs.get(hub.type)?.definition
     const hop1 = neighbours(records, reader, [hub])
     const bundles = hop1.filter(r => implementsInterface(defs.get(r.type)?.definition, 'bundle'))
-    const linked = implementsInterface(def, 'counterpart') && bundles.length > 0
+    const linked = implementsInterface(def, 'actor') && bundles.length > 0
       ? [...new Map([...hop1, ...neighbours(records, reader, bundles)].filter(r => r.id !== hub.id).map(r => [r.id, r])).values()]
       : hop1
     // 「送ったことだけ」 neighbours are counted and shown reduced (outbound-mail.md "Who reads a sent mail").
@@ -118,7 +118,7 @@ export function createRecordFind(deps: RecordFindDeps) {
     return {
       id: hub.id,
       counts: {
-        bundles: implementsInterface(def, 'counterpart') ? bundles.length : 0,
+        bundles: implementsInterface(def, 'actor') ? bundles.length : 0,
         openTasks: list.filter(s => s.type === 'task' && !finalOf(s)).length,
         meetings: meetings.length,
         decisions: list.filter(s => s.type === 'decision').length,

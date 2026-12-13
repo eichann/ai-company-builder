@@ -66,12 +66,12 @@ export function creating(ctx: EngineContext) {
     // A business plugin's type that follows a parent, made without one (step 2b, the owner's open question; the
     // safe side): never owner-only (not for its type), so the department on screen, else nothing added and
     // `create` refuses. A request type gets the same from the request defaults below (with its assignee filled).
-    const isRequest = !!def && implementsInterface(def, 'request') && def.fields.assignee?.source === 'server'
+    const isRequest = !!def && implementsInterface(def, 'work') && def.fields.assignee?.source === 'server'
     if (opened && def && followLink !== null && !forParent && !placeSaid && rest.personal === undefined && !isRequest
       && opened.records.typeVersions().some(t => t.name === def.name && t.source === 'plugin')) {
       return onScreen !== null ? { ...rest, folder: onScreen } : rest
     }
-    if (!opened || !def || !implementsInterface(def, 'request') || def.fields.assignee?.source !== 'server') return rest
+    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.assignee?.source !== 'server') return rest
     if (typeof links === 'object' && links !== null && (links as Record<string, unknown>).meeting !== undefined) return rest
     if (rest.fields !== undefined && (typeof rest.fields !== 'object' || rest.fields === null || Array.isArray(rest.fields))) return rest
     const fields = { ...(rest.fields as Record<string, unknown> | undefined) }
@@ -168,7 +168,7 @@ export function creating(ctx: EngineContext) {
     const b = body as Record<string, unknown>
     const opened = open(member)
     const def = opened && typeof b.type === 'string' ? currentTypes(opened.records).get(b.type)?.definition : undefined
-    if (!opened || !def || !implementsInterface(def, 'request') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date') return body
+    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date') return body
     if (b.fields !== undefined && (typeof b.fields !== 'object' || b.fields === null || Array.isArray(b.fields))) return body
     const fields = (b.fields ?? {}) as Record<string, unknown>
     if (fields.due !== undefined && fields.due !== null) return body
@@ -350,7 +350,7 @@ export function creating(ctx: EngineContext) {
       if (implementsInterface(def, 'bundle') && def.fields.owner?.kind === 'person' && def.fields.owner.source === 'server') {
         fields.owner ??= member.userId
       }
-      if (implementsInterface(def, 'request')) {
+      if (implementsInterface(def, 'work')) {
         fields.requested_by ??= member.userId
         fields.next_actor ??= fields.assignee ?? null
       }

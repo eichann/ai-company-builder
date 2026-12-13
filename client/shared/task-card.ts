@@ -6,7 +6,7 @@
  */
 import { linkedDriveFileOf, type LinkedDriveFile } from './drive-links'
 import { WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
-import { actionWho, parseTagsValue, type TypeDefinition } from '../../shared/core/record-types'
+import { actionWho, fieldLabel, parseTagsValue, type TypeDefinition } from '../../shared/core/record-types'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { ViewersLabel } from '../../shared/types/viewers'
@@ -260,7 +260,7 @@ export function taskCardOf(src: TaskCardSources): TaskCardData {
       if (!direct && !viaOk) return []
       return [{
         action: c.action, title: c.title, noteRequired: c.noteRequired, needsOk: viaOk, startFirst,
-        args: c.args.map(name => ({ name, label: def!.fields[name]?.label ?? name, kind: a.args[name] })),
+        args: c.args.map(name => ({ name, label: fieldLabel(def, name), kind: a.args[name] })),
       }]
     })
   const actions = offer(r.state, false)

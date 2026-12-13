@@ -112,7 +112,49 @@ describe('the code scan', () => {
       'INTERFACES[link.target]?.label',
       "INTERFACE_ALIASES['request']",
     ]
-    for (const form of forms) expect(sitesOf(`function f(def, d, r, types, t, link) { ${form} }`).bypasses, form).toHaveLength(1)
+    for (const form of forms) expect(sitesOf(`function f(def, d, r, types, t, link) { ${form} }`).bypasses.length, form).toBeGreaterThanOrEqual(1)
+  })
+
+  it('flags a literal interface name compared with where one is held — old and new names alike', () => {
+    const forms = [
+      "l.target === 'counterpart'",
+      "'work' !== link.target",
+      "def.links.x.interface == 'prepared'",
+      "switch (l.target) { case 'request': return 1 }",
+      "link['target'] === 'actor'",
+      "(l.target as string) === 'bundle'",
+      "l.target.startsWith('artifact')",
+    ]
+    for (const form of forms) expect(sitesOf(`function f(def, l, link) { ${form} }`).bypasses, form).toHaveLength(1)
+    // Link names, kinds and other words are not interface names held as a value.
+    for (const form of ["l.name === 'counterpart'", "kind === 'counterpart'", "l.target === 'file'", "x.target === 'task'", 'implementsInterface(def, l.target)']) {
+      expect(sitesOf(`function f(def, l, kind, x) { ${form} }`).bypasses, form).toEqual([])
+    }
+  })
+
+  it('also through a copy of the claims, a fallback, a callback, a variable and the array side (agy review 12-14)', () => {
+    // `typeImplements` (the app's copy of a type's claims) is read without the `implements` word, so it is
+    // compared here; the other forms read a held name one step removed.
+    const forms = [
+      "item.typeImplements.includes('work')",
+      "(item.typeImplements ?? []).includes('counterpart')",
+      "(l.target || '') === 'request'",
+      "def.links.x.interface.some(i => i === 'actor')",
+      "item.typeImplements.some(i => i === 'prepared')",
+      "item.typeImplements.find(function (i) { return i == 'artifact' })",
+      "const t = l.target; if (t === 'counterpart') return 1",
+      "const { target } = l; if (target === 'work') return 1",
+      "['request', 'work'].includes(l.target)",
+      "['actor'].indexOf(item.typeImplements[0]) >= 0",
+      "(override ?? item.typeImplements).includes('request')",
+    ]
+    for (const form of forms) expect(sitesOf(`function f(def, l, item) { ${form} }`).bypasses, form).toHaveLength(1)
+    for (const form of [
+      "item.typeImplements.some(i => i === 'task')", "['file', 'task'].includes(l.target)", "const t = l.name; if (t === 'counterpart') return 1",
+      "const t = l.target; if (other === 'work') return 1", "item.typeImplements.some(i => implementsInterface(def, i))",
+    ]) {
+      expect(sitesOf(`function f(def, l, item, other) { ${form} }`).bypasses, form).toEqual([])
+    }
   })
 
   it('lets only the accessors read the table, and writing implements is no read', () => {

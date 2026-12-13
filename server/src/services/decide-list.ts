@@ -117,7 +117,7 @@ export function createDecideListService(deps: DecideListDeps) {
       // The read check, before anything else is looked at.
       const reads = (r: RecordAccessRow) => !old.has(r.id) && usable(r.type) && reader.record(r)
 
-      const requestTypes = [...types].filter(([name, t]) => implementsInterface(t.definition, 'request') && usable(name))
+      const requestTypes = [...types].filter(([name, t]) => implementsInterface(t.definition, 'work') && usable(name))
       const people = [member.userId, ...deps.actsFor(member.companyId, member.userId).filter(u => u !== member.userId)]
       const candidates = new Map<string, Candidate>()
       const add = (row: RecordAccessRow, department = false) => {
@@ -157,7 +157,7 @@ export function createDecideListService(deps: DecideListDeps) {
         const rows = records.byIds(stoppedIds.slice(i, i + DECIDE_PAGE))
         reader.prime(rows)
         for (const r of rows) {
-          if (implementsInterface(defOf(r.type), 'request') && reads(r)) add(r)
+          if (implementsInterface(defOf(r.type), 'work') && reads(r)) add(r)
         }
       }
 

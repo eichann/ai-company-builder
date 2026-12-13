@@ -132,3 +132,43 @@ export function compareClientBuilds(a: ClientBuild, b: ClientBuild): number {
   if (!pa || !pb) return pa ? 1 : pb ? -1 : 0
   return compareClientVersions(pa, pb)
 }
+
+/** A commit date as builds carry it (YYYYMMDDHHmmss, UTC): what a plugin's `min_app_build` and the gates below name. */
+export const COMMIT_DATE_RE = /^\d{14}$/
+
+/**
+ * Was build `version` made from a commit at or after `cutoff` (a commit date)? Decided by the commit date alone, as
+ * the server's gates are (`server/src/lib/client-version.ts`): the semver has said 0.0.1 for every build. Unknown — no
+ * version, one that does not parse, one without a commit date — or no cutoff yet is no.
+ */
+export function builtSince(version: string | null | undefined, cutoff: string | null): boolean {
+  if (cutoff === null) return false
+  const parsed = parseClientVersion(version)
+  return !!parsed && !!parsed.commitDate && parsed.commitDate >= cutoff
+}
+
+/**
+ * What a desktop app says it reads, beside its build (`X-ACB-Client-Reads: <word>, <word>`): sent by the app's every
+ * request to the server (`client/electron/client-identity.ts`). A build's commit date cannot tell whether it carries
+ * some code — a branch made before a change and committed after it, a dev build, `nogit` — so the server gives an
+ * answer the app must understand only to an app that says so here. An app before this header says nothing.
+ */
+export const CLIENT_READS_HEADER = 'X-ACB-Client-Reads'
+/** The app reads the interfaces' new names (`work`, `actor`, `artifact`) as their old ones (records.md "Interface names"). */
+export const READS_INTERFACE_ALIASES = 'interface-aliases'
+/** The words this app sends in `X-ACB-Client-Reads`. */
+export const CLIENT_READS: readonly string[] = [READS_INTERFACE_ALIASES]
+
+/** Does the `X-ACB-Client-Reads` value say `word` (comma-separated, exact words, spaces around ignored)? */
+export function clientReads(header: string | null | undefined, word: string): boolean {
+  return typeof header === 'string' && header.split(',').some(w => w.trim() === word)
+}
+
+/**
+ * Committer date (UTC, YYYYMMDDHHmmss) of the first main commit whose desktop app reads the interfaces' new names
+ * (`work`, `actor`, `artifact`: design 2026-12-13, `INTERFACE_ALIASES` in record-types.ts) as their old ones. **Null
+ * until that commit is on main**: until then every app is sent the old names (`withLegacyInterfaceNames`) and no
+ * plugin may write a new one (`plugin-package.ts`). Set it (one line, computed like the server's other gates from the
+ * merge commit: `TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S <merge>`) once the change is merged.
+ */
+export const INTERFACE_ALIASES_APP_COMMIT_DATE: string | null = null

@@ -11,7 +11,7 @@
  */
 import type { RecordSwitch } from '../../shared/core/record-switches'
 import { findPrivateScope, type ScopeWithRules } from '../../shared/core/permissions'
-import { aiTurnStates, implementsInterface, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, type FieldKind } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, withLegacyInterfaceNames, type FieldKind, type TypeDefinition } from '../../shared/core/record-types'
 import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPath, RECORD_ID_RE } from '../../shared/core/records'
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
@@ -28,6 +28,7 @@ import type { RecordAccessRow, RecordCandidateFilter, RecordLinkRow, RecordRepos
 import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
+import { knowsInterfaceAliases } from '../lib/client-version'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS, MAIL_STUB_NOTICE, mailStubFields, mailStubTitle } from '../../shared/core/mail-visibility'
@@ -410,7 +411,7 @@ function parseFields(raw: string | undefined): Record<string, Scalar> {
  */
 export function waitingFor(records: RecordRepository, userIds: string[], old: ReadonlySet<string>, keep: KeepRow):
   { items: Array<{ row: RecordAccessRow; userId: string }>; capped: boolean } {
-  const types = [...currentTypes(records)].filter(([, t]) => implementsInterface(t.definition, 'request'))
+  const types = [...currentTypes(records)].filter(([, t]) => implementsInterface(t.definition, 'work'))
   if (types.length === 0 || userIds.length === 0) return { items: [], capped: false }
   const names = types.map(([n]) => n)
   // Not final, not the AI's turn (a task being prepared reaches the person when the AI hands it over), not a proposal (案).
@@ -657,13 +658,20 @@ export function createRecordService(deps: RecordServiceDeps) {
       return indexer.schedule(member.companyId)
     },
 
-    types(member: Member): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
+    /**
+     * `reads`: the caller's X-ACB-Client-Reads. An app that does not say it reads the interfaces' new names
+     * (`knowsInterfaceAliases`: an older build, an unknown one, none) gets every definition with the old ones
+     * (design 2026-12-13 §9-3): it compares the names as written, and a `work` it does not know would silently lose
+     * a finished mark, a peek's rows or a link it may take. Stored definitions are never rewritten.
+     */
+    types(member: Member, reads?: string | null): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
       for (const row of records.typeVersions()) versions.set(row.name, [...(versions.get(row.name) ?? []), row.version])
+      const asRead = knowsInterfaceAliases(reads) ? (d: TypeDefinition) => d : withLegacyInterfaceNames
       const types = [...currentTypes(records)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, t]): RecordTypeView => ({
-        definition: t.definition, source: t.source, versions: versions.get(name) ?? [t.version],
+        definition: asRead(t.definition), source: t.source, versions: versions.get(name) ?? [t.version],
       }))
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
       // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.
@@ -896,7 +904,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const def = currentTypes(records).get(row.type)?.definition
-      if (!def || !implementsInterface(def, 'request')) return ok({})
+      if (!def || !implementsInterface(def, 'work')) return ok({})
       const turn = turnsOf(def, records.ledger(row.id)).at(-1)
       const holder = turn?.holder
       if (!turn || !holder || (holder !== member.userId && !actsFor(member).includes(holder))) return ok({})

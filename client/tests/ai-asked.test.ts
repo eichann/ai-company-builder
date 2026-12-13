@@ -74,7 +74,7 @@ test('the asked-only description and instructions only for a marked token; other
     assert.ok(spec(marked.tools, name).askedCard, name)
   }
   // Task version 16: the requester's AI too, said by the type's own field names.
-  assert.match(spec(marked.tools, 'task__retitle').description, /メンバー本人が依頼した人か担当の記録で/)
+  assert.match(spec(marked.tools, 'task__retitle').description, /メンバー本人が始めた人か担当の記録で/)
   assert.match(spec(marked.tools, 'task__complete').description, /メンバー本人が担当の記録で/)
   assert.match(marked.tools.instructions, /task__retitle/)
   // The title argument is the one title rule: one line, up to 200 characters.

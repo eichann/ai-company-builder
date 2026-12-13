@@ -10,6 +10,7 @@ import { createAgentEventRecorder } from '../../services/agent-events'
 import type { AppLifecycle } from '../ports'
 import { createPluginFetcher } from '../plugins/fetch'
 import { createPluginPackageStore } from '../plugins/store'
+import { BUILD_INFO } from '../../client-identity'
 import type { PluginTrust } from '../plugins/trust'
 
 export interface AgentControlDeps {
@@ -78,6 +79,8 @@ export function wireAgentControl({ serverUrl, session, userDataDir, home, turns,
     dir: () => path.join(userDataDir(), 'plugins'),
     userId: session.userId,
     fetchPackage: createPluginFetcher({ baseUrl: serverUrl, cookies: session.cookies }),
+    // A package whose min_app_build this build is before is never kept (plugins.md "A package that needs a newer app").
+    appVersion: BUILD_INFO.version,
     onChanged: onPluginsChanged,
   })
   const trustOnMarker = pluginTrust ? refreshTrustOnMarker(pluginTrust) : null

@@ -15,8 +15,9 @@ import {
 } from './plugin-declaration'
 import { COMPANY_ID_RE, isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
+import { COMMIT_DATE_RE } from './client-version'
 
-const COMMON_KEYS: readonly string[] = ['id', 'label', 'version', 'kind', 'contract', 'description', 'available_to']
+const COMMON_KEYS: readonly string[] = ['id', 'label', 'version', 'kind', 'contract', 'description', 'available_to', 'min_app_build']
 
 /** Parse and validate `plugin.yaml`. Type-dependent checks are in `validatePluginPackage`, a business plugin's use of its connector in `combineUse`. */
 export function parsePluginManifest(text: string): PluginParsed<PluginManifest> {
@@ -68,10 +69,14 @@ export function parsePluginManifest(text: string): PluginParsed<PluginManifest> 
     else availableTo = list
   }
   if (kind === 'company' && availableTo === null) err('kind: company の包みには available_to（使える会社）が要ります')
+  // The oldest app build it works with, by commit date (written quoted or not: YAML reads 14 digits as a number).
+  const minAppBuild = typeof raw.min_app_build === 'number' && Number.isSafeInteger(raw.min_app_build) ? String(raw.min_app_build) : raw.min_app_build
+  if (minAppBuild !== undefined && (typeof minAppBuild !== 'string' || !COMMIT_DATE_RE.test(minAppBuild))) err('min_app_build は、動くアプリのいちばん古い版のコミット日時（"20261214093000" の形、14桁）で書いてください')
 
   const common = {
     id: id as string, label: raw.label as string, version: raw.version as string, kind: kind as PluginKind, contract: contract ?? PLUGIN_CONTRACT,
     description: typeof raw.description === 'string' ? raw.description : null, availableTo,
+    ...(typeof minAppBuild === 'string' && COMMIT_DATE_RE.test(minAppBuild) ? { minAppBuild } : {}),
   }
   const parsed = browser ? parseBrowserConnector(raw, err, common) : role === 'connector' ? parseConnector(raw, err, common) : parseBusiness(raw, err, common)
   const value = flowAllowed.length > 0 ? { ...parsed, ...parseFlow(raw, err) } : parsed

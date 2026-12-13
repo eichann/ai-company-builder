@@ -4,7 +4,7 @@
 // member may not read); the renderer only draws them. Pure: types and wording.
 import type { LinkedDriveFile } from './drive-links'
 import type { TypeDefinition } from '../../shared/core/record-types'
-import { implementsInterface, parseTagsValue } from '../../shared/core/record-types'
+import { fieldLabel, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
 import { BUNDLE_PART_ENDED_ACTION, OUTSIDE_TIME_ACTION, WAIT_OVER_ACTION } from '../../shared/core/core-types'
 import { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
 import { fileLinkPath } from '../../shared/core/records'
@@ -259,7 +259,7 @@ export function summaryView(r: RecordSummary, def: TypeDefinition | undefined): 
     ...(r.membersOnly ? { membersOnly: true as const } : {}),
     ...(r.exceptionNotice ? { exception: true as const } : {}),
     thing: thingKindOf({ type: r.type, implements: def?.implements, state: r.state }),
-    ...(def && implementsInterface(def, 'request') && r.state !== null && def.final.includes(r.state) ? { finished: true as const } : {}),
+    ...(def && implementsInterface(def, 'work') && r.state !== null && def.final.includes(r.state) ? { finished: true as const } : {}),
     ...(r.fields.task_kind === 'minutes_review' ? { minutesReview: true as const } : {}),
   }
 }
@@ -286,7 +286,7 @@ export function cardFields(r: RecordSummary, def: TypeDefinition | undefined, pe
   for (const name of names) {
     if (HIDDEN_FIELDS.has(name) || !(name in r.fields)) continue
     const text = fieldText(def?.fields[name], r.fields[name], people)
-    if (text !== null) out.push({ label: def?.fields[name]?.label ?? name, value: text })
+    if (text !== null) out.push({ label: fieldLabel(def, name), value: text })
   }
   return out
 }

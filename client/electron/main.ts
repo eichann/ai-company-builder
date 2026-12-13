@@ -764,6 +764,8 @@ const aiTurnClaims = createAiTurnClaims({
   // Another PC (or a person) moved the record on: read the notices again rather than in 10 minutes.
   recordMovedOn: companyId => minutes.recheck(companyId),
   readProcedure: readPluginProcedure,
+  // A plugin the company lists in a version this build is too old for runs nothing here (plugins.md "A package that needs a newer app").
+  needsNewerApp: (companyId, pluginId) => agentControl.pluginPackages.needsNewerApp(companyId, pluginId),
   // 定期の仕事 on this PC (jobs.md "The app's runner"): a shelf Skill's pinned version, checked; new files of a
   // place (a working folder by time, the shared folder by git's history); its AI stopped before the time runs out.
   jobs: {
@@ -852,6 +854,8 @@ registerPluginScreensIpc(ipc, {
   settled: () => agentControl.pluginPackages.idle(),
   declaration: (companyId, ref) => pluginFiles.declaration(companyId, ref),
   isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  appVersion: BUILD_INFO.version,
+  needingNewerApp: (companyId, ref) => agentControl.pluginPackages.needingNewerApp(companyId, ref),
 })
 // 「返事の下書きを、わたしの書き方に合わせる」: summaries of the member's own sent messages, kept on this PC per account and company.
 const writingStyles = createWritingStyles({
@@ -1084,7 +1088,9 @@ const tomariNarrowing = tomariTurnNarrowing({
 })
 // lane B ▲
 // lane C ▼
-registerPluginStepsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, readProcedure: readPluginProcedure, paths: allowedRoots, isWorkingFolder: root => workingFolders.has(root) })
+registerPluginStepsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, readProcedure: readPluginProcedure, paths: allowedRoots, isWorkingFolder: root => workingFolders.has(root),
+  needsNewerApp: (companyId, pluginId) => agentControl.pluginPackages.needsNewerApp(companyId, pluginId),
+})
 // Where a step's run or consultation may write: its deliverable folder (plugin-steps.md).
 const stepWriteAreas = createStepWriteAreas({ baseUrl: getServerApiUrl, cookies: session.cookies, automatic: conversationId => aiTurnClaims.pluginStepWriteArea(conversationId) })
 const bindPersonStep = createPersonStepBinder({ baseUrl: getServerApiUrl, cookies: session.cookies })

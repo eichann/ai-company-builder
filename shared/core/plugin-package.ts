@@ -11,7 +11,8 @@ import {
 } from './plugin-declaration'
 import { parsePluginManifest } from './plugin-manifest'
 import { workContextProblems } from './plugin-work-context'
-import { isMoneyField, parseTypeFile, type TypeDefinition } from './record-types'
+import { INTERFACE_ALIASES_APP_COMMIT_DATE } from './client-version'
+import { isMoneyField, isNewInterfaceName, newInterfaceNamesRefusal, newInterfaceNameWords, parseTypeFile, writesNewInterfaceName, type TypeDefinition } from './record-types'
 
 /**
  * A whole package as found on the shelf: the declaration and the type files
@@ -28,6 +29,11 @@ export function validatePluginPackage(input: {
   steps?: Record<string, string>
   /** Contract 2: the paths of the files under `ui/` (`ui/index.html`, `ui/app.js`…). */
   ui?: readonly string[]
+  /**
+   * The commit date from which apps read the interfaces' new names (`INTERFACE_ALIASES_APP_COMMIT_DATE`, the server's
+   * cutoff in effect; null = no app yet): a package writing one must say an app at least that new (`newNamesProblems`).
+   */
+  appsReadNewInterfaceNamesFrom?: string | null
 }): PluginParsed<PluginPackage> {
   const m = parsePluginManifest(input.manifest)
   if (!m.ok) return m
@@ -80,8 +86,30 @@ export function validatePluginPackage(input: {
       }
     }
     errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned))
+    errors.push(...newNamesProblems(manifest, owned, input.appsReadNewInterfaceNamesFrom === undefined ? INTERFACE_ALIASES_APP_COMMIT_DATE : input.appsReadNewInterfaceNamesFrom))
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned } }
+}
+
+/**
+ * A package that writes an interface's new name (`work`, `actor`, `artifact`: design 2026-12-13) — in a type's
+ * `implements`, a link's `interface` or `ui.peek.implements` — and the oldest app it works with. The server sends
+ * an older app the old names in definitions, but every app reads `plugin.yaml` from disk: such a package must say
+ * `min_app_build` at or after the first app that reads the new names (`from`), and while no app does (`from` null)
+ * it cannot be used at all. The old names always work and need nothing.
+ */
+function newNamesProblems(manifest: PluginManifest, owned: Record<string, TypeDefinition>, from: string | null): string[] {
+  const where = [
+    ...Object.entries(owned).filter(([, t]) => writesNewInterfaceName(t)).map(([n]) => `型「${n}」`),
+    ...(manifest.ui?.peek && isNewInterfaceName(manifest.ui.peek.implements) ? ['ui の peek'] : []),
+  ]
+  if (where.length === 0) return []
+  const notYet = newInterfaceNamesRefusal(where.join('・'), from)
+  if (notYet !== null) return [notYet]
+  if (manifest.minAppBuild === undefined || manifest.minAppBuild < (from as string)) {
+    return [`${where.join('・')}: 共通の型の新しい名前（${newInterfaceNameWords().newNames}）を書く包みは、min_app_build に ${from} 以降を書いてください（それより古いアプリはこの名前を読めません）`]
+  }
+  return []
 }
 
 /** `role:<name>` naming a role the business plugin declares (contract 2). */

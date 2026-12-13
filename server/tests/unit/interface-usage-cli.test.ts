@@ -86,11 +86,11 @@ describe('the interface usage report', () => {
     const a = lines.slice(lines.indexOf('company co-a'), lines.indexOf('company co-b'))
     const b = lines.slice(lines.indexOf('company co-b'))
     expect(a).toContain('  bundle claimed-by deal records 3')
-    expect(a).toContain('  counterpart claimed-by customer records 1')
-    expect(a).toContain('  request claimed-by task records 1')
-    expect(a).toContain('  request peek sample-flow@0.2.0')
+    expect(a).toContain('  actor claimed-by customer records 1')
+    expect(a).toContain('  work claimed-by task records 1')
+    expect(a).toContain('  work peek sample-flow@0.2.0')
     expect(a).toContain('  bundle who owner decision.confirm')
-    expect(b).toContain('  request claimed-by task records 2')
+    expect(b).toContain('  work claimed-by task records 2')
     expect(b.some(l => l.includes('deal') || l.includes('peek'))).toBe(false)
     expect(out).not.toContain('秘密')
     expect(out).not.toMatch(/[ぁ-んァ-ヶ一-龠]/)
@@ -102,7 +102,7 @@ describe('the interface usage report', () => {
   it('with a proposal: what would break, and the installed peek of an interface that goes', async () => {
     const proposal = JSON.parse(JSON.stringify(INTERFACES))
     proposal.bundle.fields.due = 'date'
-    delete proposal.request
+    delete proposal.work
     const p = join(makeTempDir('acb-iface-proposal-'), 'proposal.json')
     writeFileSync(p, JSON.stringify(proposal))
     const before = digest()
@@ -111,8 +111,8 @@ describe('the interface usage report', () => {
     const lines = out.trimEnd().split('\n')
     expect(lines[0]).toBe('company co-a')
     expect(lines).toContain('  impact broken bundle deal records 3')
-    expect(lines).toContain('  impact broken request task records 1')
-    expect(lines).toContain('  impact peek request sample-flow@0.2.0')
+    expect(lines).toContain('  impact broken work task records 1')
+    expect(lines).toContain('  impact peek work sample-flow@0.2.0')
     expect(lines.some(l => l.includes('impact broken bundle project'))).toBe(false)
     expect(lines.some(l => l.startsWith('company co-b'))).toBe(false)
     expect(digest()).toBe(before)
@@ -133,5 +133,12 @@ describe('the interface usage report', () => {
     expect(readProposal('{"bundle":{"label":"x","fields":{"kind":"text"},"options":{"kind":["a"]}}}')).toBeNull()
     expect(readProposal('{"bundle":{"label":"x","fields":{},"finishes":false}}')).toBeNull()
     expect(readProposal('[]')).toBeNull()
+  })
+
+  it('reads a proposal written with the old names as today\'s interfaces; one written twice is refused', () => {
+    const old = Object.fromEntries(Object.entries(INTERFACES).map(([n, d]) => [({ work: 'request', actor: 'counterpart', artifact: 'prepared' } as Record<string, string>)[n] ?? n, d]))
+    expect(Object.keys(old)).toContain('counterpart')
+    expect(readProposal(JSON.stringify(old))).toEqual(INTERFACES)
+    expect(readProposal(JSON.stringify({ ...INTERFACES, counterpart: INTERFACES.actor }))).toBeNull()
   })
 })

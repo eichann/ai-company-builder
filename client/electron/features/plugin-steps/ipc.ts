@@ -19,6 +19,8 @@ import {
   stepDeliverableFolder, type PluginStepButton, type PluginStepContinuation, type PluginStepContinueResult, type PluginStepProcedurePin, type PluginStepStartResult,
 } from '../../../shared/ai-turn-steps/plugin'
 
+import { PLUGIN_STEP_NEEDS_NEWER_APP_TEXT } from '../../../shared/plugin-app-build'
+
 export interface PluginStepsIpcDeps {
   baseUrl: () => string
   cookies: () => string[]
@@ -27,6 +29,8 @@ export interface PluginStepsIpcDeps {
   fetch?: typeof fetch
   /** The working folder of a company without the shared folder (services/working-folders.ts). */
   isWorkingFolder?: (root: string) => boolean
+  /** The plugin entry points' one gate (`plugins/store.ts`): a step of a plugin this app is too old for is not started. */
+  needsNewerApp?: (companyId: string, pluginId: string) => boolean
 }
 
 /**
@@ -113,6 +117,8 @@ export function registerPluginStepsIpc(ipc: IpcRegistrar, deps: PluginStepsIpcDe
       || !COMPANY.test(companyId) || !ID.test(recordId) || !ID.test(pluginId) || !ID.test(step)) {
       return { ok: false, error: NOT_STARTED }
     }
+    // Before the server pins anything: the update notice, in plain words.
+    if (deps.needsNewerApp?.(companyId, pluginId)) return { ok: false, error: PLUGIN_STEP_NEEDS_NEWER_APP_TEXT }
     const r = await session(companyId, 'POST', `/me/plugin-steps/records/${encodeURIComponent(recordId)}/${encodeURIComponent(pluginId)}/${encodeURIComponent(step)}/start`)
     if (r && r.status >= 300 && r.code === 'STEP_SKILL_MISSING' && root && deps.isWorkingFolder?.(root)) return { ok: false, error: STEP_SKILL_NOT_HERE }
     if (!r || r.status >= 300) return { ok: false, error: r?.error ?? NOT_STARTED }

@@ -11,6 +11,7 @@
  * each member last synced.
  */
 import type { BuildInfo } from '../shared/build-info'
+import { CLIENT_READS, CLIENT_READS_HEADER } from '../../shared/core/client-version'
 
 declare const __ACB_BUILD_INFO__: BuildInfo | undefined
 
@@ -37,6 +38,9 @@ export function clientIdentityHeaders(): Record<string, string> {
   return {
     [CLIENT_VERSION_HEADER]: BUILD_INFO.version,
     [CLIENT_PLATFORM_HEADER]: clientPlatform(),
+    // What this build reads (shared/core/client-version.ts): the server sends an answer only an app that reads it
+    // can take — the interfaces' new names — to an app that says so, never by its version.
+    [CLIENT_READS_HEADER]: CLIENT_READS.join(', '),
   }
 }
 
@@ -45,7 +49,8 @@ export function clientIdentityHeaders(): Record<string, string> {
  * make git send the identity headers on its HTTP requests to the server.
  */
 export function gitIdentityConfig(): string[] {
-  return Object.entries(clientIdentityHeaders()).map(([name, value]) => `http.extraHeader=${name}: ${value}`)
+  // The build only: what the app reads is for API answers, which git never asks for.
+  return [CLIENT_VERSION_HEADER, CLIENT_PLATFORM_HEADER].map(name => `http.extraHeader=${name}: ${clientIdentityHeaders()[name]}`)
 }
 
 function originOf(url: string): string | null {

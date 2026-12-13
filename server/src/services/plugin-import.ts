@@ -188,8 +188,11 @@ export function createPluginImportService(deps: PluginImportDeps) {
     const type = plugin.types[plugin.manifest.objects[object].recordType as string]
     const out: Record<string, string[]> = {}
     for (const [linkName, rule] of Object.entries(plugin.mapping.objects[object]?.links ?? {})) {
-      const target = type?.links[linkName]?.target
-      const targetObject = Object.entries(plugin.manifest.objects).find(([, o]) => o.recordType === target)?.[0]
+      const link = type?.links[linkName]
+      // A link to an interface names no type: it is never one object's record type. (Before 2026-12-13 it matched a type
+      // that happened to share the interface's written name, so renaming the interface would have changed the import.)
+      const target = link && !link.targetIsInterface ? link.target : undefined
+      const targetObject = target === undefined ? undefined : Object.entries(plugin.manifest.objects).find(([, o]) => o.recordType === target)?.[0]
       if (!targetObject || !plugin.mapping.objects[targetObject] || !plugin.manifest.objects[targetObject].endpoints.get) continue
       const ids: string[] = []
       for (const externalId of (associations[rule.fromAssociation] ?? []).slice(0, 20)) {
@@ -219,6 +222,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (rule.import.updatedWithinDays !== null) {
       filters.push({ property: MODIFIED, is: 'at-least', value: String(clock.nowMs() - rule.import.updatedWithinDays * 86_400_000) })
     }
+    // Links to an interface are never in `rule.links` (`interfaceLinks`, plugin-mapping.ts): none asks for a get per record.
     const hasLinks = Object.keys(rule.links).length > 0
     let after: string | null = null
     for (;;) {

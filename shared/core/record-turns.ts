@@ -26,7 +26,7 @@ export interface TurnStretch {
 
 /** Whose turn a record with these values is: next_actor, else assignee, unless the state waits for nobody. */
 export function turnHolder(def: TypeDefinition, state: string | null, fields: Record<string, LedgerValue | undefined>): string | null {
-  if (!implementsInterface(def, 'request')) return null
+  if (!implementsInterface(def, 'work')) return null
   // Final, the AI's turn or a proposal (案): nobody's.
   if (state === null || noTurnStates(def).has(state)) return null
   const who = typeof fields.next_actor === 'string' ? fields.next_actor : fields.assignee

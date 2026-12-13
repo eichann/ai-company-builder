@@ -25,7 +25,7 @@
 import { z, type ZodTypeAny } from 'zod'
 import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import { DEFAULT_FEATURES, featuresFrom, toolAllowed, typeIsViewOnly, type CompanyFeatures } from '../../../shared/core/features'
-import { DATE_VALUE_RE, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
+import { DATE_VALUE_RE, fieldLabel, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import { isAiMadeRecordSwitch, isRecordSwitch, RECORD_SWITCH_NAMES } from '../../../shared/core/record-switches'
 import type { PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
@@ -249,7 +249,7 @@ const LOOKUPS: RecordToolSpec[] = [
   {
     name: 'records_get', readOnly: true, schema: z.object({ id }).strict(),
     display: recordToolDisplay('records_get'),
-    description: '記録を1件、つながりと一緒に読む。version は操作のときの expectedVersion に使う。fromOldConnection: true の記録は前のつなぎ先から取り込んだもの（いまは使われていない）：操作も最新化もできない。links のうち path を持つものはつながったファイル（会社のフォルダの中のパス。名前だけで中身は入っていない）：中身が要るときは、ふだんの道具でそのファイルを読む（メンバーが見られるものだけ）。broken: true は、会社のフォルダ（サーバー）にいまそのパスが無いこと：消えた、まだ同期されていない、.personal/ や非公開フォルダへ動いた、のどれかです（会社のフォルダの中で動かしたものは、同期のあと自動で新しい場所に付け替わります）。.personal/ の中へのつながりはサーバーから見えないので、いつも broken: true（または broken なし）になります。そのときは、メンバーの Mac にそのファイルがあるかを、ふだんのファイルの道具で確かめてください。local を持つものはメンバー本人の作業フォルダのファイル（そのフォルダの中のパス）：ふだんの道具で読む。drive を持つものは Google Drive のファイル：中身は drive_read（fileId）でだけ読む（メンバーが選んだファイルと、メンバーの drive_put で置いたファイルだけ読める。読めないときはメンバーに Drive で選び直してもらう）。people は答えに出てくる人（担当・依頼した人など）の id → 名前：メンバーには名前で、道具には id で。\nRead one record with its links; pass its `version` as `expectedVersion` when acting on it. A record with fromOldConnection: true came through an earlier connection and is no longer used: nothing can be run on it. Links with a `path` are linked files (company paths — names only, never contents): when you need what is in one, read it with your normal file tools (only what the member can read). A file link with broken: true means the path is not in the company folder on the server now: deleted, not synced yet, or moved into .personal/ or a private folder (a move inside the company folder follows on its own after the member syncs). A link into .personal/ is never visible to the server, so it always reads broken: true (or no broken at all) — check with your normal file tools whether the file is on the member\'s Mac. A link with `local` is a file in the working folder of the member themself (`path` inside it): read it with your normal file tools. A link with `drive` is a Google Drive file: read it only with drive_read(fileId) — it works only for files the member picked or the member\'s own drive_put made; otherwise ask the member to pick it again. `people` maps the person ids in the answer (assignee, requester…) to names: use the name when talking to the member, the id in tool calls.',
+    description: '記録を1件、つながりと一緒に読む。version は操作のときの expectedVersion に使う。fromOldConnection: true の記録は前のつなぎ先から取り込んだもの（いまは使われていない）：操作も最新化もできない。links のうち path を持つものはつながったファイル（会社のフォルダの中のパス。名前だけで中身は入っていない）：中身が要るときは、ふだんの道具でそのファイルを読む（メンバーが見られるものだけ）。broken: true は、会社のフォルダ（サーバー）にいまそのパスが無いこと：消えた、まだ同期されていない、.personal/ や非公開フォルダへ動いた、のどれかです（会社のフォルダの中で動かしたものは、同期のあと自動で新しい場所に付け替わります）。.personal/ の中へのつながりはサーバーから見えないので、いつも broken: true（または broken なし）になります。そのときは、メンバーの Mac にそのファイルがあるかを、ふだんのファイルの道具で確かめてください。local を持つものはメンバー本人の作業フォルダのファイル（そのフォルダの中のパス）：ふだんの道具で読む。drive を持つものは Google Drive のファイル：中身は drive_read（fileId）でだけ読む（メンバーが選んだファイルと、メンバーの drive_put で置いたファイルだけ読める。読めないときはメンバーに Drive で選び直してもらう）。people は答えに出てくる人（担当・始めた人など）の id → 名前：メンバーには名前で、道具には id で。\nRead one record with its links; pass its `version` as `expectedVersion` when acting on it. A record with fromOldConnection: true came through an earlier connection and is no longer used: nothing can be run on it. Links with a `path` are linked files (company paths — names only, never contents): when you need what is in one, read it with your normal file tools (only what the member can read). A file link with broken: true means the path is not in the company folder on the server now: deleted, not synced yet, or moved into .personal/ or a private folder (a move inside the company folder follows on its own after the member syncs). A link into .personal/ is never visible to the server, so it always reads broken: true (or no broken at all) — check with your normal file tools whether the file is on the member\'s Mac. A link with `local` is a file in the working folder of the member themself (`path` inside it): read it with your normal file tools. A link with `drive` is a Google Drive file: read it only with drive_read(fileId) — it works only for files the member picked or the member\'s own drive_put made; otherwise ask the member to pick it again. `people` maps the person ids in the answer (assignee, requester…) to names: use the name when talking to the member, the id in tool calls.',
     request: input => ({ method: 'GET', path: `/item/${enc(String(input.id))}` }),
   },
   {
@@ -674,7 +674,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         quote: z.string().min(MINUTES_QUOTE_MIN).max(MINUTES_QUOTE_MAX).optional().describe('会議から作るとき（links.meeting と一緒に）：根拠になった議事録の文をそのまま写す（作り話や要約はだめ）。同じ会議で同じ根拠の案がもうあれば新しくは作られず、それが返る（reused・「同じ根拠の案がもうあります」）。件名が似た案があれば両方残り similar が付く。通し番号の目印（task:1 など）は付けない / for an output of a meeting (with links.meeting): the minutes text it rests on, copied exactly. The same basis in the same meeting returns the existing candidate (reused); a close title is kept and marked `similar`. Never invent serial keys such as task:1'),
         state: z.string().max(40).optional().describe('始める状態（型の create_states のどれか。例 task の preparing＝AI が下ごしらえしてから担当に渡す）。ふつうは省く / the state to start in (one of the type\'s create_states, e.g. task preparing: the AI prepares first, then hands it over); normally leave out'),
       }).strict(),
-      description: `サーバーだけに置く記録（${creatable.join(', ')}）を作る。依頼した人は自分になる。人や顧客の名前ではなく id を使う。` +
+      description: `サーバーだけに置く記録（${creatable.join(', ')}）を作る。始めた人（requested_by）は自分になる。人や顧客の名前ではなく id を使う。` +
         `links に使えるつながりは型ごとに決まっている（${linkNames}）。ほかの名前は断られる。` +
         (othersInRecords ? PLACEMENT_WORDS : '') +
         `Create a server-only record (${creatable.join(', ')}). Name people and customers by id. \`links\` takes only the type's own link names (${linkNames}); any other is refused. ` +
@@ -728,7 +728,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         // A core default (task version 12: 返事待ち's 見込み): the AI should say it; left out, the server fills it.
         const byDefault = argDefaultOf(t.name, name, arg)
         shape[arg] = byDefault
-          ? kindSchema(kind, t.fields[arg]?.options).optional().describe(`${t.fields[arg]?.label ?? arg}：いつごろ来そうか。相手の言葉（「金曜までに」「来週」）や中身から考えて必ず入れる。省くと ${byDefault.businessDays} 営業日後になる。日付（YYYY-MM-DD）か日時（YYYY-MM-DDTHH:MM） / when it is expected: always give it (from what they said or the matter); left out = ${byDefault.businessDays} business days later`)
+          ? kindSchema(kind, t.fields[arg]?.options).optional().describe(`${fieldLabel(t, arg)}：いつごろ来そうか。相手の言葉（「金曜までに」「来週」）や中身から考えて必ず入れる。省くと ${byDefault.businessDays} 営業日後になる。日付（YYYY-MM-DD）か日時（YYYY-MM-DDTHH:MM） / when it is expected: always give it (from what they said or the matter); left out = ${byDefault.businessDays} business days later`)
           // The record's own title (task version 16 「件名を直す」): the one title rule, one line.
           : arg === RECORD_TITLE_ARG && setsRecordTitle(t, a)
             ? z.string().min(1).max(RECORD_TITLE_MAX).describe(`新しい件名（1行・${RECORD_TITLE_MAX}文字まで。改行は入れない） / the new title: one line, up to ${RECORD_TITLE_MAX} characters`)
@@ -745,7 +745,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
       const from = a.from ? a.from.map(shownState).join(' / ') : 'どの状態からでも'
       // `ai_on_request` in a turn the member started (records.md "The AI at the member's request"): only when they asked.
       const asked = place.askedTurn === true && (a.aiOnRequest?.length ?? 0) > 0 && !a.who.includes('ai')
-      const askedWhose = (a.aiOnRequest ?? []).map(f => t.fields[f]?.label ?? f).join('か')
+      const askedWhose = (a.aiOnRequest ?? []).map(f => fieldLabel(t, f)).join('か')
       // What the app calls it (task: 中止 is 「アーカイブ」 on every screen, tasks-ui.md "The 「…」"); 案件 taken off with null.
       const appWords = t.name === 'task' && name === 'cancel'
         ? '画面では「アーカイブ」と呼ぶ（一覧から外すだけで、消さない。［戻す］で元に戻せる）。メンバーにも「アーカイブ」と言う。'
@@ -758,12 +758,12 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         : ' この操作は AI からはできない（本人が画面で行う）。This action is not open to the AI: ask the member to do it.' +
         // ok_from (task complete): the person may do it on someone's OK; the AI only suggests it.
         (a.okFrom && !a.who.includes('ai')
-          ? ` ${a.okFrom.map(f => t.fields[f]?.label ?? f).join('・')}も、誰の OK か（OK した人か、ACB の外でもらった OK のいきさつ）を書けば画面で行える。済んだようなら本人に提案してよい。` +
+          ? ` ${a.okFrom.map(f => fieldLabel(t, f)).join('・')}も、誰の OK か（OK した人か、ACB の外でもらった OK のいきさつ）を書けば画面で行える。済んだようなら本人に提案してよい。` +
             ` The ${a.okFrom.join(' / ')} may also do it on screen, stating whose OK it was; you may suggest it, never do it.`
           : '')
       const defaulted = Object.keys(a.args).filter(arg => argDefaultOf(t.name, name, arg))
       const defaultNote = defaulted.length > 0
-        ? `${defaulted.map(arg => t.fields[arg]?.label ?? arg).join('・')}（${defaulted.join(', ')}）も一緒に入れる（見込みを過ぎると担当の番に戻り、追いかけになる）。`
+        ? `${defaulted.map(arg => fieldLabel(t, arg)).join('・')}（${defaulted.join(', ')}）も一緒に入れる（見込みを過ぎると担当の番に戻り、追いかけになる）。`
         : ''
       specs.push({
         name: tool, readOnly: false, schema: z.object(shape).strict(),
@@ -772,7 +772,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         ...(asked ? { askedCard: { label: t.name === 'task' && name === 'cancel' ? 'アーカイブする' : a.label } } : {}),
         ...(ownOnly ? { ownRecordOnly: ownOnly, askedTurnOnly: true as const } : {}),
         display: actionToolDisplay(a.label),
-        description: `${ownOnly ? `メンバーがこの会話で頼んだときだけ。${ownOnly.map(f => t.fields[f]?.label ?? f).join('も')}もメンバー本人の記録にだけ使える（ほかの人が関わる記録は断られる）。 / Only when the member asked in this conversation, and only on a record of theirs alone.\n` : ''}「${t.label}」の「${a.label}」（${from} → ${a.to ? shownState(a.to) : '状態はそのまま'}${t.stateLabels ? '。メンバーには状態を表示名で言う / say a state by its label to the member' : ''}）。${a.note === 'required' ? 'note（ひとことの理由）が必須。' : ''}${defaultNote}${appWords}${aiNote}\n` +
+        description: `${ownOnly ? `メンバーがこの会話で頼んだときだけ。${ownOnly.map(f => fieldLabel(t, f)).join('も')}もメンバー本人の記録にだけ使える（ほかの人が関わる記録は断られる）。 / Only when the member asked in this conversation, and only on a record of theirs alone.\n` : ''}「${t.label}」の「${a.label}」（${from} → ${a.to ? shownState(a.to) : '状態はそのまま'}${t.stateLabels ? '。メンバーには状態を表示名で言う / say a state by its label to the member' : ''}）。${a.note === 'required' ? 'note（ひとことの理由）が必須。' : ''}${defaultNote}${appWords}${aiNote}\n` +
           `${t.name}.${name}: from ${a.from ? a.from.join('/') : 'any state'} to ${a.to ?? 'the same state'}.${a.note === 'required' ? ' `note` is required.' : ''}${defaulted.length > 0 ? ` Give ${defaulted.join(', ')} too (when it passes, the task returns to its assignee for a follow-up).` : ''}`,
         request: input => {
           const args = Object.fromEntries(Object.keys(a.args).filter(k => input[k] !== undefined && !isActorArg(t.name, name, k)).map(k => [k, input[k]]))

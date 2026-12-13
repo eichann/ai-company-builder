@@ -23,6 +23,7 @@ import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative } from 'path'
 import ts from 'typescript'
 import { VARIABLE_INTERFACE, type InterfaceCodeSite } from '../../shared/core/interface-usage'
+import { isInterfaceName } from '../../shared/core/record-types'
 
 export const REPO_ROOT = join(__dirname, '../../..')
 
@@ -35,12 +36,77 @@ const IN_STRING = /\b(?:implements|interface)\s*:\s*\[?\s*["']?([a-z][a-z_]*)/g
 /** Accessors and where the interface's name is among their arguments (`null`: they name none — every interface). */
 const ACCESSORS: Record<string, number | null> = {
   implementsInterface: 1, interfaceDef: 0, isInterfaceName: 0, interfaceProblems: 0, canonicalInterface: 0, interfaceNames: null,
+  legacyInterfaceName: 0, isNewInterfaceName: 0, writesNewInterfaceName: null, withLegacyInterfaceNames: null,
 }
+
+/**
+ * Where an interface's name is held as a value: a link's `target` / `interface`, a list of claims. Comparing one of
+ * these with a literal interface name (`l.target === 'counterpart'`, `case 'request':`, `.includes('bundle')`) asks
+ * about an interface as written — an old name and a new one would differ — so it must go through the accessor
+ * (`implementsInterface`, `canonicalInterface`). Link names (`l.name === 'counterpart'`) and kinds are other words.
+ */
+const HOLDS_INTERFACE = new Set(['target', 'interface', 'implements', 'typeImplements'])
+/** Methods whose callback is handed each element of the list they are called on. */
+const ELEMENT_CALLBACKS = new Set(['some', 'every', 'find', 'findIndex', 'filter', 'map', 'forEach', 'flatMap'])
+const isScope = (n: ts.Node) => ts.isSourceFile(n) || ts.isFunctionLike(n)
+/**
+ * Names that hold an interface's name, per scope: `const t = l.target`, `const { target } = l`, a callback's first
+ * parameter over such a list (`list.some(i => …)`). Looked up through the enclosing scopes of a use.
+ */
+type HeldNames = Map<ts.Node, Set<string>>
+const scopeOf = (n: ts.Node): ts.Node => { let p = n.parent; while (p && !isScope(p)) p = p.parent; return p ?? n }
+const isHeldName = (id: ts.Identifier, held: HeldNames): boolean => {
+  for (let p: ts.Node | undefined = id.parent; p; p = p.parent) if (held.get(p)?.has(id.text)) return true
+  return false
+}
+const holdsInterface = (e: ts.Expression, held: HeldNames = new Map()): boolean => {
+  for (;;) {
+    if (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) e = e.expression
+    // `(x.implements ?? [])`, `(override ?? item.typeImplements)`: either side may hold it.
+    else if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind)) {
+      return holdsInterface(e.left, held) || holdsInterface(e.right, held)
+    }
+    // One element of a held list: `item.typeImplements[0]`.
+    else if (ts.isElementAccessExpression(e) && ts.isNumericLiteral(e.argumentExpression)) e = e.expression
+    else break
+  }
+  if (ts.isIdentifier(e)) return isHeldName(e, held)
+  if (ts.isPropertyAccessExpression(e)) return HOLDS_INTERFACE.has(e.name.text)
+  if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression)) return HOLDS_INTERFACE.has(e.argumentExpression.text)
+  return false
+}
+/** The names of a file that hold an interface's name (`HeldNames`), found before the file is checked. */
+function heldNamesOf(sf: ts.SourceFile): HeldNames {
+  const held: HeldNames = new Map()
+  const count = () => [...held.values()].reduce((a, s) => a + s.size, 0)
+  const add = (scope: ts.Node, name: string) => { const set = held.get(scope) ?? new Set<string>(); set.add(name); held.set(scope, set) }
+  const visit = (n: ts.Node) => {
+    if (ts.isVariableDeclaration(n) && n.initializer) {
+      if (ts.isIdentifier(n.name) && holdsInterface(n.initializer, held)) add(scopeOf(n), n.name.text)
+      if (ts.isObjectBindingPattern(n.name)) {
+        for (const el of n.name.elements) {
+          const key = el.propertyName ?? el.name
+          if ((ts.isIdentifier(key) || ts.isStringLiteral(key)) && HOLDS_INTERFACE.has(key.text) && ts.isIdentifier(el.name)) add(scopeOf(n), el.name.text)
+        }
+      }
+    }
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ELEMENT_CALLBACKS.has(n.expression.name.text)
+      && holdsInterface(n.expression.expression, held)) {
+      const cb = n.arguments[0]
+      if (cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && cb.parameters[0] && ts.isIdentifier(cb.parameters[0].name)) add(cb, cb.parameters[0].name.text)
+    }
+    ts.forEachChild(n, visit)
+  }
+  // Again until nothing is added: a name may come from another held name.
+  for (let before = -1; before !== count();) { before = count(); visit(sf) }
+  return held
+}
+const EQUALITY = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken])
 
 /** Where the table and the alias list may be read: inside these accessors of `record-types.ts` only. */
 const TABLE_READERS: Record<string, readonly string[]> = {
   INTERFACES: ['isInterfaceName', 'interfaceDef', 'interfaceNames'],
-  INTERFACE_ALIASES: ['canonicalInterface'],
+  INTERFACE_ALIASES: ['canonicalInterface', 'legacyInterfaceName'],
 }
 const TABLE_FILE = 'shared/core/record-types.ts'
 
@@ -52,10 +118,13 @@ const TABLE_FILE = 'shared/core/record-types.ts'
 export const IMPLEMENTS_READS: Record<string, string> = {
   'shared/core/record-types.ts\timplementsInterface': 'the accessor itself',
   'shared/core/record-types.ts\tvalidateTypeDefinition': 'the parser reads the YAML key and checks each name with isInterfaceName',
+  'shared/core/record-types.ts\twritesNewInterfaceName': 'whether a definition spells a claim with a new name (isNewInterfaceName), for old apps and plugins\' minimum app',
+  'shared/core/record-types.ts\twithLegacyInterfaceNames': 'rewrites each claim to its old name for an app from before the rename (legacyInterfaceName)',
   'shared/core/record-types.ts\tcompareTypeDefinitions': 'every claim of the earlier version must still be claimed (asked through implementsInterface)',
   'shared/core/interface-usage.ts\tinterfaceUsage': 'enumerates the claims, each name made canonical',
   'shared/core/interface-usage.ts\tinterfaceImpact': 'enumerates the claims, each checked with interfaceProblems',
   'shared/core/plugin-flow-declaration.ts\tparseUi': 'reads ui.peek.implements out of plugin.yaml and checks it with isInterfaceName',
+  'shared/core/plugin-package.ts\tnewNamesProblems': 'reads ui.peek.implements to ask isNewInterfaceName: a package writing a new name needs min_app_build',
   'server/src/cli/interface-usage.ts\tinstalledPeeks': 'hands an installed plugin\'s peek interface to interfaceImpact',
   'server/src/services/records.ts\tparseQuery': 'reads a query\'s implements and keeps it (the query asks implementsInterface)',
   'server/src/services/records.ts\tquery': 'hands the query\'s implements to implementsInterface',
@@ -112,6 +181,10 @@ function whereOf(n: ts.Node): string {
 
 const literalOf = (e: ts.Expression | undefined): string | null =>
   e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null
+const interfaceLiteral = (e: ts.Expression | undefined): string | null => {
+  const v = literalOf(e)
+  return v !== null && isInterfaceName(v) ? v : null
+}
 
 export interface InterfaceCodeScan {
   sites: InterfaceCodeSite[]
@@ -130,6 +203,8 @@ export function scanInterfaceCode(file: string, text: string): InterfaceCodeScan
   const readsAllowed = new Set<string>()
   const at = (n: ts.Node) => `${file}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
   const strings = file !== 'shared/core/core-types.ts'
+  const held = heldNamesOf(sf)
+  const holds = (e: ts.Expression) => holdsInterface(e, held)
   const visit = (n: ts.Node) => {
     if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && Object.prototype.hasOwnProperty.call(ACCESSORS, n.expression.text)) {
       const arg = ACCESSORS[n.expression.text]
@@ -150,6 +225,24 @@ export function scanInterfaceCode(file: string, text: string): InterfaceCodeScan
     }
     if (strings && (ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n))) {
       for (const m of n.text.matchAll(IN_STRING)) site(m[1], n)
+    }
+    // A literal interface name compared with where an interface's name is held, around the accessor.
+    const literalCompare = (lit: string) => bypasses.push(`${at(n)} compares an interface name with '${lit}' (${whereOf(n)}): ask implementsInterface / canonicalInterface`)
+    if (ts.isBinaryExpression(n) && EQUALITY.has(n.operatorToken.kind)) {
+      const lit = interfaceLiteral(n.left) ?? interfaceLiteral(n.right)
+      if (lit !== null && holds(interfaceLiteral(n.left) !== null ? n.right : n.left)) literalCompare(lit)
+    }
+    if (ts.isCaseClause(n) && ts.isSwitchStatement(n.parent.parent) && holds(n.parent.parent.expression)) {
+      const lit = interfaceLiteral(n.expression)
+      if (lit !== null) literalCompare(lit)
+    }
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ['includes', 'indexOf', 'startsWith'].includes(n.expression.name.text)) {
+      const receiver = n.expression.expression
+      const lit = interfaceLiteral(n.arguments[0])
+      if (lit !== null && holds(receiver)) literalCompare(lit)
+      // The array side: `['request', 'work'].includes(l.target)`.
+      const listed = ts.isArrayLiteralExpression(receiver) ? receiver.elements.map(e => interfaceLiteral(e)).find(v => v !== null) : undefined
+      if (lit === null && listed && n.arguments[0] && holds(n.arguments[0])) literalCompare(listed)
     }
     const allowKey = `${file}\t${whereOf(n)}`
     if (readsImplements(n) && !isWritten(n) && Object.prototype.hasOwnProperty.call(IMPLEMENTS_READS, allowKey)) readsAllowed.add(allowKey)
