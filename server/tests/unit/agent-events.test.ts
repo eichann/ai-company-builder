@@ -191,24 +191,23 @@ describe('who reads what', () => {
     expect(service.summary(MEMBER, {})).toMatchObject({ ok: false, kind: 'forbidden' })
   })
 
-  it('a manager sees their departments’ part, with the private folder they cannot read hidden', () => {
+  it('a manager sees their departments’ part, and nothing of what happened inside a private folder they cannot read', () => {
     seed()
     service.updateSettings(OWNER, { viewers: 'admins-and-managers' })
     const page = service.list(MANAGER, {})
     if (!page.ok) throw new Error('list')
-    const byId = new Map(page.value.events.map(e => [e.id, e]))
-    expect([...byId.keys()].sort()).toEqual(['case', 'mixed', 'sales'])
-    expect(byId.get('sales')?.target).toEqual({ kind: 'file', path: '営業部/a.md' })
-    expect(byId.get('mixed')?.target).toEqual({ kind: 'files', files: [{ kind: 'hidden' }, { kind: 'file', path: '人事/c.md' }] })
-    expect(byId.get('case')?.target).toEqual({ kind: 'hidden' })
+    // 'case' (at 営業部/秘密) and 'mixed' (one file inside it) are not theirs at all (owner decision
+    // 2026-12-13, Codex review): not listed, not counted, not merely masked.
+    expect(page.value.events.map(e => e.id)).toEqual(['sales'])
+    expect(page.value.events[0].target).toEqual({ kind: 'file', path: '営業部/a.md' })
     expect(JSON.stringify(page.value)).not.toContain('秘密')
-    // The search does not see what the manager cannot: no hit through the hidden path.
     expect(ids(service.list(MANAGER, { q: '秘密' }))).toEqual([])
-    expect(ids(service.list(MANAGER, { q: '人事/C' }))).toEqual(['mixed'])
+    expect(ids(service.list(MANAGER, { q: '人事/C' }))).toEqual([])
     expect(ids(service.list(OWNER, { q: '秘密' }))).toEqual(['case', 'mixed'])
     // Summary: the same scope.
     const summary = service.summary(MANAGER, {})
-    expect(summary.ok && summary.value.days.reduce((n, d) => n + d.total, 0)).toBe(3)
+    expect(summary.ok && summary.value.days.reduce((n, d) => n + d.total, 0)).toBe(1)
+    expect(summary.ok && summary.value.members.map(m => m.userId)).toEqual(['member'])
   })
 
   it('the viewer of the private folder sees it unmasked as a manager too', () => {

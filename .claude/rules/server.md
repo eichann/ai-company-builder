@@ -784,7 +784,9 @@ restriction there stays private folders; groups cannot be named in their rules).
   `restricted-places.test.ts` 「an open department's manager…」). Left as they were: a rule or scope id
   the manager already knows answers 404 once deleted, 403 while it exists; move's 409
   `TARGET_HAS_RULES` says that rules lie below a place (no name); placing a record there
-  answers the same `FOLDER_NOT_PLACEABLE` as a place that does not exist; a meeting inside a gate is
+  answers the same `FOLDER_NOT_PLACEABLE` as a place that does not exist (a member places below a department only
+  at or below a place made inside it, so a missing path is refused too; `POST /viewers` judges paths over
+  `scopesKnownTo`, so one inside such a place is answered like a missing one — 2026-12-13); a meeting inside a gate is
   not named in its まとまり's step note (`plugin-steps.ts`). Department names stay visible to
   every member (they are the organisation, already in invitations and 所属): a restricted
   department hides its records and the places inside it, not its own name.

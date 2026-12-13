@@ -208,6 +208,17 @@ export function creating(ctx: EngineContext) {
       // A private folder the member reads is not in the company repository: the engine alone decides
       // there (`placeFolder` allows only a まとまり's own one). An unreadable one still gets the answer below.
       const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
+      // Without the shared folder a place is a department or a place made inside one (a scope row). For anyone but an
+      // owner/admin (who read every place) a path below a department names a place only when it is at or below such a
+      // place: a read-restricted place they cannot read then answers exactly like a path that names none (both
+      // `FOLDER_NOT_PLACEABLE`), where "any path below a department" took the missing one and refused the hidden one.
+      if (deps.hasCompanyFolder && !deps.hasCompanyFolder(member.companyId) && !FULL_ACCESS_ROLES.has(member.role)) {
+        const key = pathKey(f)
+        const departments = companyData.forCompany(member.companyId).departments.listUnordered().map(d => pathKey(d.folder))
+        const named = departments.includes(key)
+          || scopes.some(s => s.path !== '' && !departments.includes(pathKey(s.path)) && isSameOrAncestorPath(s.path, f))
+        if (!named) return bad(FOLDER_NOT_PLACEABLE.error, FOLDER_NOT_PLACEABLE.code)
+      }
       const priv = findPrivateScope(scopes, f)
       if (priv && canReadPrivateScope(priv, member.userId, member.role)) return ok(null)
       let exists: boolean | null
