@@ -51,6 +51,31 @@ it must not hide the やること list without it.
 - Over `DECIDE_MAX`, 頼まれごと are cut first (the other decisions are never pushed out); `total`, `items_cap` and
   `handed.total` say there are more.
 
+## Another type's work that first came to the member (design 型の型の入れ替え §9-4, 「狭く足す」, 2026-12-14)
+
+The kinds and their order above stay. An 8th, last rule (`workArrivalOf`, called only by `decisionKindOf`): a record of a
+type that is **not** a core type, implementing `work`, in the member's turn, is `asked` / `detail: handed` (「頼まれています」,
+its time the arrival's) when:
+
+- **it came to them** — the newest entry that made the turn theirs (the same ledger walk as ⑦, within the newest
+  `TURN_ENTRIES_MAX` rows; older is not shown) came from **nobody's** turn (a create, a proposal taken up, an empty
+  assignee filled, a final state reopened). From another person it is ⑦ `from_person`; the AI's hand-over ⑦ `draft_ready`;
+- **a person asked** — the entry is a person's, or an AI's at a person's request (`askedBy`). An outside system's
+  import / sync (`external`) and an AI on its own (a job, a run) asked nobody: not shown (owner decision to confirm);
+- **not self-assigned** and **not dealt with** — not written by the member, their AI at their request, someone on their
+  behalf (or, covering someone, by that member), and no write of theirs since (as ⑦: a tag counts; no 「見た」 yet);
+- **not waiting** — the Work promise's `waiting_on` empty; final, the AI's turn and a proposal are nobody's turn.
+
+Visibility, gone records, the delegate (`actingFor`), a stop's owner and the cap are the list's own (above): the rule
+sees only what the read check let through. Its rows are 頼まれごと: cut first at `DECIDE_MAX`.
+
+**Only to an app that reads 「頼まれています」** (`DecideFacts.workArrivals`): an app before 2026-12-11 dropped `detail: handed`
+and said 「引き受けるか決めてください」. The route asks it for `?include=handed` or `X-ACB-Client-Reads: decide-handed`
+(`READS_DECIDE_HANDED`, `shared/core/client-version.ts`, sent by every request of this app); any other app gets byte for
+byte what it got. `ACCEPTANCE` and `WAIT_OVER` stay core-only. Tests: `decide-list-core.test.ts`, `decide-list.test.ts`,
+`record-switches.test.ts` (who gets it), `decide-list-one-way.test.ts` (the server writes no kind of its own and imports no
+part of the rule past `decisionKindOf`), `client/tests/interface-names.test.ts` — mutation-checked.
+
 ## ⑦ came back (`comeBackOf`), the same record only
 
 - `draft_ready`: the newest entry that made the turn theirs came from nobody's turn, out of an AI-turn state, written

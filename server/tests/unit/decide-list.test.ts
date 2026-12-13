@@ -25,6 +25,7 @@ import type { Member } from '../../src/services/access'
 import { AI_DONE_MAX, DECIDE_MAX } from '../../../shared/core/decide-list'
 import type { DecideListAnswer } from '../../../shared/types/decide-list'
 import { concernedOver } from '../helpers/concerned'
+import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 
 const TS = '2026-12-01T00:00:00.000Z'
 const ROLES: Record<string, Record<string, string>> = {
@@ -399,6 +400,117 @@ describe('頼まれごと (`handed`): only for an app that asks', () => {
     put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-bob' }, { entries: [made('u-bob')] })
     const before = snapshot()
     ask('u-alice')
+    expect(snapshot()).toBe(before)
+  })
+})
+
+describe('another type\'s work that first comes to her (`workArrivals`, design 型の型の入れ替え §9-4)', () => {
+  /** A business plugin's work type (not a core type). */
+  const DEAL_TASK = `---
+label: 商談のやること
+version: 1
+storage: server
+implements: [request]
+fields:
+  requested_by: { label: 始めた人, kind: person, source: server }
+  assignee:     { label: 担当, kind: person, source: server }
+  next_actor:   { label: 次に動く人, kind: person, source: server }
+  waiting_on:   { label: 待っているもの, kind: text, source: server }
+  due:          { label: 期限, kind: date, source: server }
+states: [open, waiting, done]
+initial: open
+final: [done]
+actions:
+  close: { label: 終える, from: [open, waiting], to: done, who: [assignee] }
+---
+`
+  const install = (co = 'a') => {
+    const t = parseTypeFile('deal_task', DEAL_TASK)
+    if (!t.ok) throw new Error(t.errors.join())
+    source.forCompany(co).records.insertTypeVersion({ name: 'deal_task', version: 1, definition: canonicalTypeJson(t.definition), source: 'plugin', commitSha: null, createdAt: TS })
+  }
+  const made = (actor: string, kind: 'human' | 'ai' | 'external' = 'human', assignee = 'u-alice'): Entry =>
+    ({ v: 1, action: 'create', to: 'open', actor, kind, changes: [['state', null, 'open'], ['assignee', null, assignee]] })
+  const deal = (fields: Record<string, string>, entries: Entry[], opts: { place?: Place; hidden?: boolean } = {}) =>
+    put('deal_task', 'open', fields, { entries, ...opts })
+  const arrivals = (userId: string) => service.list(m(userId), { workArrivals: true })
+  const rows = (a: DecideListAnswer) => Object.fromEntries(a.items.map(i => [i.recordId, [i.kind, i.detail ?? null]]))
+
+  beforeEach(() => install())
+
+  it('an app that does not read the wording gets the very same answer, whatever was asked of her', () => {
+    everyKind()
+    const before = JSON.stringify(list('u-alice'))
+    deal({ assignee: 'u-alice', due: '2026-01-01' }, [made('u-bob')])
+    expect(JSON.stringify(list('u-alice'))).toBe(before)
+    expect(JSON.stringify(service.list(m('u-alice'), { handed: true }))).not.toContain('deal_task')
+  })
+
+  it('made for her by Bob (or Bob\'s AI): 頼まれています with its due; not her own, an import, or one waiting on something', () => {
+    const bobs = deal({ assignee: 'u-alice', due: '2026-12-09' }, [made('u-bob')])
+    const bobsAi = deal({ assignee: 'u-alice' }, [{ ...made('u-alice', 'ai') }])
+    conn.prepare("UPDATE record_ledger SET asked_by = 'u-bob' WHERE record_id = ?").run(bobsAi)
+    deal({ assignee: 'u-alice' }, [made('u-alice')])
+    deal({ assignee: 'u-alice' }, [made('acb:plugin', 'external')])
+    deal({ assignee: 'u-alice', waiting_on: '先方の返事' }, [made('u-bob')])
+    // Dealt with: she wrote after it came.
+    deal({ assignee: 'u-alice' }, [made('u-bob'), { v: 2, action: 'set_tags', actor: 'u-alice' }])
+    // Bob's turn, and done.
+    deal({ assignee: 'u-bob' }, [made('u-carol', 'human', 'u-bob')])
+    put('deal_task', 'done', { assignee: 'u-alice' }, { entries: [made('u-bob')] })
+    const a = arrivals('u-alice')
+    expect(rows(a)).toEqual({ [bobs]: ['asked', 'handed'], [bobsAi]: ['asked', 'handed'] })
+    expect(a.items[0]).toMatchObject({ recordId: bobs, recordType: 'deal_task', due: '2026-12-09', title: `件名 ${bobs}` })
+    expect(a.handed).toBeUndefined()
+  })
+
+  it('unreadable ones change nothing: not items, not the counts, not the order; a removed one is gone', () => {
+    const id = deal({ assignee: 'u-alice' }, [made('u-bob')])
+    const before = strip(arrivals('u-alice'))
+    expect(before.total).toBe(1)
+    for (const place of [{ owner: 'u-bob' }, { members: ['u-bob'] }, { scope: 'hr' as const }]) {
+      deal({ assignee: 'u-alice', due: '2026-01-01' }, [made('u-bob')], { place, hidden: true })
+    }
+    const gone = deal({ assignee: 'u-alice', due: '2026-01-01' }, [made('u-bob')])
+    conn.prepare('UPDATE records SET removed_at = ? WHERE id = ?').run(TS, gone)
+    expect(strip(arrivals('u-alice'))).toEqual(before)
+    expect(before.items.map(i => i.recordId)).toEqual([id])
+  })
+
+  it('the type\'s feature off: no decision', () => {
+    deal({ assignee: 'u-alice' }, [made('u-bob')])
+    offTypes.add('deal_task')
+    expect(arrivals('u-alice').items).toEqual([])
+  })
+
+  it('the delegate sees what was asked of the absent member, marked actingFor', () => {
+    const id = deal({ assignee: 'u-bob' }, [made('u-carol', 'human', 'u-bob')])
+    deal({ assignee: 'u-bob' }, [made('u-bob', 'human', 'u-bob')])
+    expect(arrivals('u-alice').items).toEqual([])
+    covers['u-alice'] = ['u-bob']
+    expect(arrivals('u-alice').items).toMatchObject([{ recordId: id, kind: 'asked', detail: 'handed', actingFor: 'u-bob' }])
+  })
+
+  it('more than the cap: cut first, never at the cost of another decision', () => {
+    for (let i = 0; i < DECIDE_MAX + 5; i++) deal({ assignee: 'u-alice', due: '2026-01-01' }, [made('u-bob')])
+    const decision = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice' })
+    const a = arrivals('u-alice')
+    expect(a.items.length).toBe(DECIDE_MAX)
+    expect(a).toMatchObject({ total: DECIDE_MAX + 6, coverage: ['items_cap'] })
+    expect(a.items.some(i => i.recordId === decision)).toBe(true)
+  })
+
+  it('an arrival older than the newest 50 ledger rows is not shown', () => {
+    const tags = (n: number): Entry[] => Array.from({ length: n }, (_, i) => ({ v: 2 + i, action: 'set_tags', actor: 'u-bob' }))
+    const within = deal({ assignee: 'u-alice' }, [made('u-bob'), ...tags(49)])
+    deal({ assignee: 'u-alice' }, [made('u-bob'), ...tags(50)])
+    expect(arrivals('u-alice').items.map(i => i.recordId)).toEqual([within])
+  })
+
+  it('writes nothing', () => {
+    deal({ assignee: 'u-alice' }, [made('u-bob')])
+    const before = snapshot()
+    arrivals('u-alice')
     expect(snapshot()).toBe(before)
   })
 })
