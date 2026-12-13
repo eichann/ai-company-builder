@@ -23,6 +23,7 @@ import {
   canWriteInPrivateFolder,
   findPrivateScope,
   FULL_ACCESS_ROLES,
+  isHiddenFrom,
   isSameOrAncestorPath,
   type ScopeWithRules,
 } from '../../shared/core/permissions'
@@ -82,11 +83,28 @@ export function createPrivateFolderService(deps: PrivateFolderServiceDeps) {
     return best
   }
 
-  /** Owner/admin anywhere; a manager inside (not at) the folder of a department they manage. */
+  /**
+   * Owner/admin anywhere; a manager inside (not at) the folder of a department they manage — the
+   * department's reach, for a NEW private folder (its parent is checked by checkParent). An existing
+   * one is managed only through canManagePrivateFolder.
+   */
   function canManagePath(actor: Member, path: string): boolean {
     if (FULL_ACCESS_ROLES.has(actor.role)) return true
     const managed = new Set(scopesOf(actor.companyId).managedDepartmentIds(actor.userId))
     return departmentFolders(actor.companyId).some(d => managed.has(d.id) && isSameOrAncestorPath(d.folder, path) && d.folder !== path)
+  }
+
+  /**
+   * May the actor manage this existing private folder (its detail, who reads it, its holding)?
+   * Owner/admin always; a department manager only one of their department they READ: one they are
+   * not a reader of is not theirs to know of at all (owner decision 2026-12-13, shared/core
+   * isHiddenFrom). Fails closed: a folder that is no longer there is nobody's but owners' / admins'.
+   */
+  function canManagePrivateFolder(actor: Member, folder: PrivateFolderRecord, all?: ScopeWithRules[]): boolean {
+    if (FULL_ACCESS_ROLES.has(actor.role)) return true
+    if (isHiddenFrom(all ?? scopesOf(actor.companyId).listWithRules(), folder.scope.path, actor.userId, actor.role)) return false
+    if (!canReadPrivateScope(folder.scope, actor.userId, actor.role)) return false
+    return canManagePath(actor, folder.scope.path)
   }
 
   function summarize(companyId: string, p: PrivateFolderRecord, all: ScopeWithRules[], users: Map<string, { name: string | null; email: string }>): PrivateFolderSummary {
@@ -149,6 +167,7 @@ export function createPrivateFolderService(deps: PrivateFolderServiceDeps) {
 
   return {
     canManagePath,
+    canManagePrivateFolder,
 
     managesAnyDepartment(actor: Member): boolean {
       return scopesOf(actor.companyId).managedDepartmentIds(actor.userId).length > 0
@@ -244,7 +263,7 @@ export function createPrivateFolderService(deps: PrivateFolderServiceDeps) {
     /** The private folder if the actor may manage it; otherwise a 404 that reveals nothing. */
     managed(actor: Member, scopeId: string): Outcome<PrivateFolderRecord> {
       const folder = privateFoldersOf(actor.companyId).get(scopeId)
-      return folder && canManagePath(actor, folder.scope.path) ? ok(folder) : notFound()
+      return folder && canManagePrivateFolder(actor, folder) ? ok(folder) : notFound()
     },
 
     /** Any private folder of the company (owner/admin endpoints). */
@@ -258,7 +277,7 @@ export function createPrivateFolderService(deps: PrivateFolderServiceDeps) {
     /** The ones the actor may manage, with viewer counts. */
     list(actor: Member): PrivateFolderSummary[] {
       const all = scopesOf(actor.companyId).listWithRules()
-      const folders = privateFoldersOf(actor.companyId).list(all).filter(p => canManagePath(actor, p.scope.path))
+      const folders = privateFoldersOf(actor.companyId).list(all).filter(p => canManagePrivateFolder(actor, p, all))
       const users = accounts.byIds([...new Set(folders.map(f => f.createdBy).filter((v): v is string => !!v))])
       return folders.map(f => summarize(actor.companyId, f, all, users))
     },

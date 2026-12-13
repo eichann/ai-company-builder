@@ -8,12 +8,12 @@ import { registerBrokerIpc } from './ipc'
 
 export interface KeyBrokerWiring {
   serverUrl: () => string
-  session: Pick<Session, 'cookies'>
+  session: Pick<Session, 'cookies' | 'userId' | 'generation'>
   paths: PathGuard
 }
 
 export function wireKeyBroker(ipc: IpcRegistrar, { serverUrl, session, paths }: KeyBrokerWiring) {
-  const tokens = createBrokerTokenStore({ baseUrl: serverUrl, cookies: session.cookies })
+  const tokens = createBrokerTokenStore({ baseUrl: serverUrl, cookies: session.cookies, userId: session.userId, generation: session.generation })
   registerBrokerIpc(ipc, { baseUrl: serverUrl, cookies: session.cookies, paths })
   return { tokens }
 }

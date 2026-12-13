@@ -255,7 +255,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // The folder's managers take what was handed over into the folder, or discard it (private-folders.md "Holding: review").
   const holdingReview = createHoldingReviewService({
     ...shared, blobs: holdingBlobs, companyLock: processCompanyLock,
-    canManagePath: privateFolders.canManagePath,
+    canManagePrivateFolder: privateFolders.canManagePrivateFolder,
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     // The reviewer exactly as git-http's push snapshot names them for their own push (called after construction).
     pushSnapshot: m => {

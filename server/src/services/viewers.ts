@@ -11,7 +11,8 @@
  * - `cannotOpen` (who reads a record but not a file linked to it) is a count
  *   only, for a record and paths the caller reads;
  * - files are judged over the folders the caller can see: a private folder
- *   they cannot read is treated as not there (as company-files does), so a
+ *   or a read-restricted place they cannot read is treated as not there
+ *   (scopesKnownTo, as company-files does), so a
  *   path inside one is answered exactly like a path that does not exist —
  *   asking cannot tell that a folder is private, nor name it.
  *
@@ -22,7 +23,7 @@
  * an item are computed once per set of folders above it (items in the same
  * place share one answer), so a list of 200 rows costs a few evaluations.
  */
-import { canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, type ScopeWithRules } from '../../shared/core/permissions'
+import { findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, scopesKnownTo, type ScopeWithRules } from '../../shared/core/permissions'
 import { pathKey } from '../../shared/core/paths'
 import { VIEWERS_LIMITS, viewersLabel, type ViewersLabel } from '../../shared/core/viewers'
 import type { CanOpenAnswer, ViewersAnswer } from '../../shared/types/viewers'
@@ -54,8 +55,9 @@ const NOBODY: CanOpenAnswer = Object.freeze({ canOpen: [], linkable: false }) as
  * inside one is judged exactly like a path that does not exist — asking cannot tell it is private, nor name it.
  */
 function visibleScopes(member: Member, all: ScopeWithRules[]): ScopeWithRules[] {
-  const hidden = all.filter(s => s.repoId !== null && !canReadPrivateScope(s, member.userId, member.role))
-  return all.filter(s => !hidden.some(h => isSameOrAncestorPath(h.path, s.path)))
+  // Every gate the member cannot read — a private folder, or a read-restricted place of a company without the shared
+  // folder — with everything inside it (shared/core isHiddenFrom: one rule for every path that must not tell a place exists).
+  return scopesKnownTo(all, member.userId, member.role)
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)

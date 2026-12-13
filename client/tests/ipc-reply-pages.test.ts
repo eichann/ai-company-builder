@@ -22,6 +22,8 @@ before(async () => {
   root = h.companyDir('reply-pages')
   outside = h.companyDir('reply-pages-outside')
   writeFiles(root, { '営業部/提案.md': 'p', '人事/x.md': 'x' })
+  // The consultation is the signed-in account's (its history is per account: chat-ui-and-history.md).
+  await h.signInAs('u-pages', ['acme'])
   h.fake.openDialogResults.push({ canceled: false, filePaths: [root] })
   assert.equal(await h.invoke('dialog:selectDirectory'), root)
   const now = new Date().toISOString()

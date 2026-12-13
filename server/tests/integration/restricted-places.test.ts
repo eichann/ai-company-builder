@@ -359,6 +359,26 @@ describe('names of places never leak', () => {
     }
   })
 
+  it('a member who reads the department: a restricted place inside it answers like a place that does not exist (records, 見られる人)', async () => {
+    // rp-bob reads 総務 (open) but not 総務/機密 (alice alone; made above).
+    const body = (folder: string) => ({ type: 'task', title: 'どこかへ', folder, fields: { assignee: 'rp-bob' } })
+    const norm = (t: string) => t.split('総務/機密').join('<p>').split('総務/存在しない').join('<p>')
+    for (const [hidden, missing] of [['総務/機密', '総務/存在しない'], ['総務/機密/下', '総務/存在しない/下']]) {
+      const gone = await call('POST', co('/records/item'), body(missing), 'rp-bob')
+      const there = await call('POST', co('/records/item'), body(hidden), 'rp-bob')
+      expect({ status: there.status, body: norm(there.text) }, hidden).toEqual({ status: gone.status, body: norm(gone.text) })
+      // 見られる人 of a path there: answered (or left out) exactly as for the missing one.
+      const asked = await call('POST', co('/viewers'), { files: [`${hidden}/a.md`, `${missing}/a.md`] }, 'rp-bob')
+      expect(asked.status).toBe(200)
+      expect(asked.body.data.files[`${hidden}/a.md`], hidden).toEqual(asked.body.data.files[`${missing}/a.md`])
+      const linked = await call('POST', co('/viewers'), { linked: { record: 'none', paths: [`${hidden}/a.md`, `${missing}/a.md`] } }, 'rp-bob')
+      expect(linked.status).toBe(200)
+    }
+    // The department itself and an open place inside it still take records.
+    expect((await call('POST', co('/records/item'), body('総務'), 'rp-bob')).status).toBe(201)
+    expect((await call('POST', co('/records/item'), body('総務/共有'), 'rp-bob')).status).toBe(201)
+  })
+
   it('placing a record in a place one cannot read answers like a place that does not exist', async () => {
     const body = (folder: string) => ({ type: 'task', title: 'どこかへ', folder, fields: { assignee: 'rp-bob' } })
     const nowhere = await call('POST', co('/records/item'), body('どこにもない'), 'rp-bob')

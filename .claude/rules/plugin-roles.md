@@ -16,7 +16,10 @@ Not the connector roles (`connector-roles.md`): these are the people roles a bus
 declares (who approves, who closes a 案件). Owner decision (統合版 「役割（段階4a）」): ① the business
 plugin declares the roles it needs ② the company (FDE) assigns who holds each ③ the core keeps,
 per まとまり, who holds which role. The core roles 本人 (`self`), 部署の管理役 (`dept_manager`), 管理者
-(`admin`) stay built in (`CORE_ROLE_LABELS`) and are not assigned here.
+(`admin`) stay built in (`CORE_ROLE_LABELS`) and are not assigned here. `dept_manager` is a
+manager of the department who READS the place: never a way into a private folder they are not a
+reader of (approvals resolve it only among managers who read the record; the folder's own
+management: `private-folders.md` "Names never leak", owner decision 2026-12-13).
 
 ## Declaring and naming
 

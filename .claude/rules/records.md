@@ -1406,7 +1406,10 @@ unchanged (storage keeps that meaning; what a create may leave unsaid is "全社
   403 「You cannot read that folder」. Test: `record-ai-placement.test.ts` "a private folder's name
   is never confirmed by the answer" (mutation-checked). In a company without the shared folder the
   places are its departments: a department's folder or a path below it is placeable, anything else
-  `FOLDER_NOT_PLACEABLE` (composition's `folderExists` from the rows; who sees the record is still
+  `FOLDER_NOT_PLACEABLE` — for anyone but an owner/admin a path below a department only at or below a
+  place made inside it (a scope row; `checkPlace`), so a read-restricted place they cannot read answers
+  exactly like a path that names none (2026-12-13; before, the missing one was taken and the hidden one
+  refused: test `restricted-places.test.ts` 「a member who reads the department…」) (composition's `folderExists` from the rows; who sees the record is still
   the scopes' rules, owner-only and members-only lists — nothing depends on a repository:
   `company-without-folder.test.ts`). Clears
   `personal_owner`, sets `folder` (`RecordRepository.setPlace`); ledger action `share`, state

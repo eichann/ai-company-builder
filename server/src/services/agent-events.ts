@@ -9,9 +9,10 @@
  * - read (`list`, `summary`): owner/admin always; a department manager only
  *   while the company's `viewers` setting is 'admins-and-managers', and then
  *   only events whose department, or a file of whose target, lies in a
- *   department they manage — with every path they cannot read (a private
- *   folder they are not a viewer of, a folder closed to them) shown as
- *   `{ kind: 'hidden' }` and never matched by the target search;
+ *   department they manage — with every path they cannot read (a folder
+ *   closed to them) shown as `{ kind: 'hidden' }` and never matched by the
+ *   target search, and nothing at all — no row, no count — of what happened
+ *   inside a private folder they are not a reader of (isHiddenFrom);
  * - settings, the retention preview, the viewer list: owner/admin.
  *
  * Nothing here logs event contents.
@@ -29,7 +30,7 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
 import { foldAsciiCase, pathKey } from '../../shared/core/paths'
-import { resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
+import { canReadGate, isGate, isHiddenFrom, resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
 import {
   AGENT_EVENT_VIEWER_MODES,
   AGENT_EVENTS_DEFAULT_RETENTION_DAYS,
@@ -195,7 +196,27 @@ export function parseListQuery(raw: RawQuery): Outcome<ListQuery> {
 /** Who reads, and what they may see. */
 type Reader =
   | { all: true }
-  | { all: false; rootKeys: string[]; canRead: (path: string) => boolean }
+  | {
+    all: false; rootKeys: string[]; canRead: (path: string) => boolean
+    /**
+     * Is the event inside a place hidden from this reader — a private folder they are not a reader of
+     * (or a read-restricted place they cannot read)? Then it is not theirs at all: left out of the list
+     * and of every count, not merely masked (owner decision 2026-12-13, shared/core isHiddenFrom).
+     */
+    hides: (row: AgentEventRow) => boolean
+    /** Root keys of the departments holding such a place (empty: nothing to leave out). */
+    hiddenRootKeys: string[]
+  }
+
+/** Every company path an event names: its target's files and its department. */
+function placesOf(row: AgentEventRow): string[] {
+  const t = parseToolTarget(row.target)
+  const files = t?.kind === 'file' ? [t.path] : t?.kind === 'files' ? t.files.flatMap(f => (f.kind === 'file' ? [f.path] : [])) : []
+  return row.department ? [...files, row.department] : files
+}
+
+/** Rows read at a time when taking hidden events off a manager's counts. */
+const HIDDEN_SCAN_CHUNK = 1000
 
 export function createAgentEventService(deps: AgentEventDeps) {
   const { agentEvents: events, agentEventSettings, memberships, companyData, accounts, clock, ids } = deps
@@ -263,6 +284,8 @@ export function createAgentEventService(deps: AgentEventDeps) {
         }
         return readable
       },
+      hides: row => placesOf(row).some(p => isHiddenFrom(list, p, member.userId, member.role)),
+      hiddenRootKeys: [...new Set(list.filter(s => isGate(s) && !canReadGate(s, member.userId, member.role)).map(s => pathKey(s.path).split('/')[0]))],
     })
   }
 
@@ -446,9 +469,10 @@ export function createAgentEventService(deps: AgentEventDeps) {
         for (const row of rows) {
           if (picked.length === limit) return page(cursor)
           scanned++
+          cursor = { at: row.at, seq: row.seq }
+          if (!r.all && r.hides(row)) continue
           const record = toRecord(row, r, names)
           if (matches(record.target)) picked.push(record)
-          cursor = { at: row.at, seq: row.seq }
         }
         if (rows.length < chunk) return page(null)
         if (scanned >= MAX_SCAN) return page(cursor)
@@ -536,6 +560,27 @@ export function createAgentEventService(deps: AgentEventDeps) {
       const r = reader.value
       const filter: AgentEventFilter = { from, to, ...(r.all ? {} : { rootKeys: r.rootKeys }) }
       const counts = events.dailyCounts(member.companyId, filter, [...DENIED_DECISIONS], `${offset >= 0 ? '+' : ''}${offset} minutes`)
+      // What happened inside a place hidden from a manager counts for nothing here (as it is not listed):
+      // the events of the departments holding one are read and those inside it taken off.
+      if (!r.all) {
+        const roots = r.hiddenRootKeys.filter(k => r.rootKeys.includes(k))
+        const off = new Map<string, number>()
+        const keyOf = (day: string, userId: string, category: string, denied: boolean) => `${day}\u0000${userId}\u0000${category}\u0000${denied ? 1 : 0}`
+        let after: AgentEventCursor | null = null
+        while (roots.length > 0) {
+          const rows = events.page(member.companyId, { from, to, rootKeys: roots }, after, HIDDEN_SCAN_CHUNK)
+          for (const row of rows) {
+            after = { at: row.at, seq: row.seq }
+            if (!r.hides(row)) continue
+            const day = new Date(Date.parse(row.at) + offset * 60_000).toISOString().slice(0, 10)
+            const key = keyOf(day, row.userId, row.category, (DENIED_DECISIONS as readonly string[]).includes(row.decision))
+            off.set(key, (off.get(key) ?? 0) + 1)
+          }
+          if (rows.length < HIDDEN_SCAN_CHUNK) break
+        }
+        for (const c of counts) c.count -= off.get(keyOf(c.day, c.userId, c.category, c.denied)) ?? 0
+        counts.splice(0, counts.length, ...counts.filter(c => c.count > 0))
+      }
 
       const byKey = new Map<string, AgentEventDailyCount>()
       for (const c of counts) {

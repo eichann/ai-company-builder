@@ -76,6 +76,8 @@ interface World {
   sales: string // 営業部, managed by the manager; holds the private folder
   accounting: string // 経理部, no manager
   privateScope: string // 営業部/評価 (owner, admin, manager can read; the member cannot)
+  /** 営業部/人事面談: owners / admins only — the 営業部 manager does not read it, so may not know of it (owner decision 2026-12-13). */
+  hiddenScope: string
   /** A received (waiting) holding item of that private folder: its reviewers are owner, admin and the manager. */
   holdingItem: string
   salesScope: string
@@ -356,6 +358,9 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/private-folders', w => ({ path: `${C(w)}/private-folders` }), [200, 200, 403, 200, 404, 401]),
   r('GET /api/companies/:companyId/private-folders/:scopeId', w => ({ path: `${C(w)}/private-folders/${w.privateScope}` }), [200, 200, 404, 200, 404, 401]),
   r('PUT /api/companies/:companyId/private-folders/:scopeId/members', w => ({ path: `${C(w)}/private-folders/${w.privateScope}/members`, body: {} }), [400, 400, 404, 400, 404, 401]),
+  r('GET /api/companies/:companyId/private-folders/:scopeId', w => ({ path: `${C(w)}/private-folders/${w.hiddenScope}` }), [200, 200, 404, 404, 404, 401], 'one the manager does not read'),
+  r('PUT /api/companies/:companyId/private-folders/:scopeId/members', w => ({ path: `${C(w)}/private-folders/${w.hiddenScope}/members`, body: { viewers: 'x' } }), [400, 400, 404, 404, 404, 401], 'one the manager does not read (owners: a bad body, nothing changes)'),
+  r('POST /api/companies/:companyId/permissions/rules', w => ({ path: `${C(w)}/permissions/rules`, body: { path: '営業部/人事面談', subjectType: 'user', subjectId: USER.manager, canRead: false, canWrite: true, force: true } }), [400, 400, 403, 403, 404, 401], 'a rule on one the manager does not read: as for a folder that is not there (managers: force is owners\' and admins\'; owners: a write-only reader is refused)'),
   r('POST /api/companies/:companyId/private-folders/:scopeId/make-public', w => ({ path: `${C(w)}/private-folders/no-such-scope/make-public` }), [404, 404, 403, 403, 404, 401]),
   r('DELETE /api/companies/:companyId/private-folders/:scopeId', w => ({ path: `${C(w)}/private-folders/${w.privateScope}` }), [400, 400, 403, 403, 404, 401], 'no typed confirmation'),
   r('GET /api/companies/:companyId/me/private-folders', w => ({ path: `${C(w)}/me/private-folders` }), MEMBERS),
@@ -1266,6 +1271,17 @@ function headersFor(role: Role): Record<string, string> {
   }
 }
 
+/** The body as text (an event stream: none — it is hung up on, as the app would). */
+async function bodyAs(role: Role, method: string, req: Req): Promise<string> {
+  const hangUp = new AbortController()
+  const res: Response = await app.request(`http://acb.test${req.path}${req.query ? `?${req.query}` : ''}`, { method, headers: headersFor(role), signal: hangUp.signal })
+  if (res.headers.get('content-type')?.startsWith('text/event-stream')) {
+    hangUp.abort()
+    return ''
+  }
+  return Buffer.from(await res.arrayBuffer()).toString('utf8')
+}
+
 async function send(role: Role, method: string, req: Req): Promise<number> {
   const headers: Record<string, string> = headersFor(role)
   const init: RequestInit = { method, headers }
@@ -1318,6 +1334,9 @@ async function seed(): Promise<World> {
   setPrivateFoldersClientCutoffForTests('20260101000000')
   const pf = await call('owner', 'POST', `/api/companies/${co}/private-folders`, {
     parentPath: '営業部', name: '評価', viewers: [USER.manager], editors: [], force: true,
+  })
+  const hiddenPf = await call('owner', 'POST', `/api/companies/${co}/private-folders`, {
+    parentPath: '営業部', name: '人事面談', viewers: [], editors: [], force: true,
   })
 
   const ruleOn = async (folder: string) => {
@@ -1530,7 +1549,7 @@ async function seed(): Promise<World> {
 
   return {
     co, sales, accounting,
-    privateScope: pf.scopeId, companyScope, holdingItem: 'holding-item-here-1',
+    privateScope: pf.scopeId, hiddenScope: hiddenPf.scopeId, companyScope, holdingItem: 'holding-item-here-1',
     salesScope: salesRules.scope, salesRule: salesRules.rule, salesEveryoneRule: salesRules.everyone,
     accountingScope: accountingRules.scope, accountingRule: accountingRules.rule, accountingEveryoneRule: accountingRules.everyone,
     key: (db.prepare('SELECT id FROM broker_keys WHERE company_id = ?').get(co) as { id: string }).id,
@@ -1672,6 +1691,25 @@ describe('permission matrix', () => {
     }
     expect(wrong, `Cross-company answers differ from not-found:\n${wrong.join('\n')}`).toEqual([])
     expect(await otherCompanyState(world), 'the other company changed').toEqual(before)
+  })
+
+  it('a department manager who does not read a private folder of their department never gets its name or id from any GET route', async () => {
+    // Inventory: every GET route of the application is in MATRIX (the first test), so a new list, count,
+    // search or history route is swept here the day it is added (owner decision 2026-12-13).
+    const leaks: string[] = []
+    let swept = 0
+    for (const row of MATRIX) {
+      if (!row.route.startsWith('GET ')) continue
+      const req = row.req(world)
+      if (req.path.includes(world.hiddenScope)) continue // the rows that name it: 404 above
+      const body = await bodyAs('manager', 'GET', req)
+      swept++
+      if (body.includes('人事面談') || body.includes(world.hiddenScope)) leaks.push(`${row.route}${row.why ? ` (${row.why})` : ''}: ${body.slice(0, 300)}`)
+    }
+    expect(swept).toBeGreaterThan(50)
+    expect(leaks, `A manager learned of a private folder they do not read:\n${leaks.join('\n')}`).toEqual([])
+    // The owner does see it (the sweep would pass vacuously otherwise).
+    expect(await bodyAs('owner', 'GET', { path: `${C(world)}/private-folders` })).toContain('人事面談')
   })
 
   it('each caller gets the expected status on every route', async () => {
