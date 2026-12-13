@@ -1831,7 +1831,8 @@ and the candidate into any such type, Codex round 1); the same name filled by pe
   `linkAllowed`): the record's `meeting` link **when it was made** — the earliest ledger change of `links.meeting`
   gives its `before`, else the link now (a create writes no link change; every later change of a record link is an
   entry) — never a meeting linked later (authorization review follow-up: a type whose `meeting` link may be changed
-  would otherwise show one meeting's quote to another meeting's readers); none or several ids then → not shown.
+  would otherwise show one meeting's quote to another meeting's readers); none or several ids then → not shown. A
+  file record (`path`) never shows it: its links are its text, replaced by the indexer with no entry.
   `similar_to` only to a reader of the record it names; a removed source counts as unreadable; an
   empty value is shown (it tells nothing). `source_key` is **internal**: never answered, to anyone.
 - **Every answer applies it**: a summary (`recordSummaries` / the engine's `summaryOf` with the caller's reader —
@@ -2435,7 +2436,9 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
   `run-refs.test.ts`, mutation-checked; the same reader decides a retried job's `madeBefore`, `jobs.md`). The token and
   the role, and the run's route grant (`routeRefusal`, a job's hard deadline included), are read again right before the replay
 (`keyedWrite` → `recordTokenNow`: the body was awaited since the guard), and the write runs with that holder (test
-`ai-runs.test.ts` 「the same key twice…」, the grant taken away after the guard). Another request
+`ai-runs.test.ts` 「the same key twice…」, the grant taken away after the guard). A consultation's token (no run) is
+read again the same way, and an AI create reads it once more after the place check's await (`records-ai.ts`; test
+「a consultation's token read again before it writes」). Another request
   with that key → 409 `OPERATION_KEY_REUSED`; one still in flight → 409 `OPERATION_IN_PROGRESS`; a refused
   request (4xx, a plugin write `failed`) frees the key — **except a write that happened and whose answer was refused**
   because the caller lost the record meanwhile: the refusal carries `effect` (`Refusal.effect`, never in the body;

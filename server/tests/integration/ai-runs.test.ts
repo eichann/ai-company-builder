@@ -366,6 +366,43 @@ describe('idempotency keys on outside operations within a run', () => {
   })
 })
 
+describe('a consultation\'s token read again before it writes (Codex follow-up round 1)', () => {
+  async function consultationToken(user: string) {
+    const r = await session(user, 'POST', '/me/record-tokens', { conversationId: 'conv-consult', agent: 'claude-code', scope: 'act' })
+    if (r.status !== 201) throw new Error(JSON.stringify(r.body))
+    return r.body.data.token as string
+  }
+  const count = (title: string) => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND title = ?').get(CO, title) as { n: number }).n
+  const revokeAll = () => db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = 'conv-consult'").run(ts(), CO)
+
+  it('revoked after the guard read it (while the body was read): nothing is made', async () => {
+    const token = await consultationToken('u-bob')
+    const auth = services.recordAiTokens.authenticate.bind(services.recordAiTokens)
+    let seen = 0
+    const spy = vi.spyOn(services.recordAiTokens, 'authenticate').mockImplementation((header) => {
+      const r = auth(header)
+      if (++seen === 1) revokeAll()
+      return r
+    })
+    try {
+      const r = await ai(token, 'POST', '/item', { type: 'task', title: '取り消された後の相談', fields: { assignee: 'u-bob' } })
+      expect(r.status).toBe(401)
+      expect(count('取り消された後の相談')).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
+  it('revoked while the place was checked: nothing is made', async () => {
+    const token = await consultationToken('u-bob')
+    const real = services.recordEngine.checkPlace.bind(services.recordEngine)
+    const spy = vi.spyOn(services.recordEngine, 'checkPlace').mockImplementation(async (member, body, byAi) => { const r = await real(member, body, byAi); revokeAll(); return r })
+    try {
+      const r = await ai(token, 'POST', '/item', { type: 'task', title: '置き場所の確認中に取り消し', fields: { assignee: 'u-bob' } })
+      expect(r.status).toBe(401)
+      expect(count('置き場所の確認中に取り消し')).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+})
+
 describe('a write the caller may no longer see the answer of still holds its key (second authorization review #3)', () => {
   it('a refused answer that says something was sent keeps the key: the same key never sends again', async () => {
     const id = await preparingTask('外に書いたあと見えなくなった')

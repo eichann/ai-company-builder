@@ -126,6 +126,20 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     expect(Object.keys(EFFECTS).filter(f => !using.includes(f))).toEqual([])
   })
 
+  it('every typed connector call gets a precheck with a synchronous part, or is listed with why', () => {
+    const CALLERS: Record<string, string> = {
+      'services/plugin-import.ts': 'precheckFor (withNow) and checks built on it',
+      'services/plugin-mapping-check.ts': 'withNow: the role asked again after the host lookup',
+      'services/plugin-operation-sending.ts': 'the caller\'s precheckFor; the read-back after a write (`async () => null`) reads what was just written for the server itself',
+      'services/plugin-operation-similar.ts': 'the caller\'s precheckFor',
+      'services/plugin-operation-undo.ts': 'the caller\'s precheckFor',
+    }
+    const using = files().filter(f => f !== 'services/plugin-connector.ts' && /connector\.call\(/.test(text(f)))
+    expect(using.filter(f => !(f in CALLERS)), 'pass a Precheck built with withNow, then list it').toEqual([])
+    expect(Object.keys(CALLERS).filter(f => !using.includes(f))).toEqual([])
+    expect(text('services/plugin-mapping-check.ts')).toMatch(/withNow\(/)
+  })
+
   it('every precheck builder has a synchronous part asked right before sending', () => {
     const builders = files().filter(f => /function precheckFor\(/.test(text(f)))
     expect(builders.length).toBeGreaterThan(0)

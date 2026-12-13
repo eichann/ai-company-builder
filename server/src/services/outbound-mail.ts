@@ -1214,6 +1214,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const now = { ...member, role }
       const still = ownDraft(now, messageId)
       if (!still || still.mail.meetingId !== d.mail.meetingId || still.mail.bundleId !== d.mail.bundleId) return notFound()
+      // The draft itself is placed by what it is about (a task-only draft names nothing else): it must be read now too.
+      const handle = companyData.forCompany(member.companyId)
+      const draftRow = handle.records.byIds([d.mail.messageId])[0]
+      if (!draftRow || draftRow.removedAt !== null || !recordReader(now, handle.scopes.listWithRules(), deps.concerned).record(draftRow)) return notFound()
       const about = { meetingId: d.mail.meetingId, bundleId: d.mail.bundleId, interactionId: interactionOf(member.companyId, d.mail.messageId) }
       if ((about.meetingId || about.bundleId || about.interactionId) && 'ok' in contextOf(now, about)) return notFound()
       const sent = sentDomainsFor(now)

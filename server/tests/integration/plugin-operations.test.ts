@@ -189,7 +189,7 @@ describe('the AI updates a deal, a person writes the previous value back', () =>
     const token = await tokenFor('op-member')
     const id = recordOf('1000000001')
     const r = await ai(token, 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a', next_step: '11/7 デモ' }))
-    expect(r.status).toBe(200)
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
     expect(r.body.data.operation).toMatchObject({ state: 'applied', undoable: true, undoLabel: '変更前の値を書き戻す' })
     expect(r.body.data.operation.undoNotice).toContain('元に戻りません')
     // What the chat's card shows (P7): each field before → after from the ledger, made by the AI.
@@ -914,6 +914,31 @@ describe('access taken away while the outside system answers (second authorizati
       giveBack()
     }
   })
+  it('the mapping changed right after the plugin was read for the last check: the write is not sent (Codex follow-up round 1)', async () => {
+    const id = recordOf('1000000001')
+    const mv = () => (db.prepare("SELECT mapping_version AS v FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-sales'").get(CO) as Json).v as number
+    const kept = mv()
+    let armed = false
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...a: Json[]) => {
+      const r = await (real as (...x: Json[]) => Promise<Json>)(...a)
+      if (armed) { armed = false; db.prepare("UPDATE plugin_installs SET mapping_version = mapping_version + 1 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO) }
+      return r
+    })
+    const n = patches()
+    try {
+      // The outside read before the write: from then, the next plugin read is followed at once by a new mapping.
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; armed = true } }
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '読み替え表が変わった後' }))
+      expect(patches()).toBe(n)
+      expect(r.status).toBeGreaterThanOrEqual(400)
+    } finally {
+      arrival.on = null
+      spy.mockRestore()
+      db.prepare("UPDATE plugin_installs SET mapping_version = ? WHERE company_id = ? AND plugin_id = 'sample-sales'").run(kept, CO)
+    }
+  })
+
   it('similar deals and a deal\'s contacts: taken away while the outside system is searched or read, none of it is handed out (Codex round 1)', async () => {
     const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
     try {

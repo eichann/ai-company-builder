@@ -11,11 +11,12 @@ import { sourceFieldsView } from '../../src/services/source-fields'
 
 const field = (source: 'server' | 'person') => ({ label: 'x', kind: 'text', source })
 type Change = { field: string; before: unknown; after: unknown }
-function repo(types: Record<string, Record<string, ReturnType<typeof field>>>, ledger: Change[][] = [], linked = 'meeting-1'): RecordRepository {
+function repo(types: Record<string, Record<string, ReturnType<typeof field>>>, ledger: Change[][] = [], linked = 'meeting-1', visitPath: string | null = null): RecordRepository {
   const rows: Record<string, { id: string; type: string; scopeId: string | null; removedAt: string | null; personalOwner: null }> = {
     'meeting-1': { id: 'meeting-1', type: 'meeting', scopeId: null, removedAt: null, personalOwner: null },
     'cand-1': { id: 'cand-1', type: 'visit', scopeId: null, removedAt: null, personalOwner: null },
     'meeting-2': { id: 'meeting-2', type: 'meeting', scopeId: null, removedAt: null, personalOwner: null },
+    'visit-1': { id: 'visit-1', type: 'visit', scopeId: null, removedAt: null, personalOwner: null, path: visitPath } as never,
   }
   return {
     typeVersions: () => Object.entries(types).map(([name, fields]) => ({ name, version: 1, source: 'company', definition: JSON.stringify({ name, fields, actions: {}, final: [] }) })),
@@ -63,5 +64,10 @@ describe('the quote is bound to the meeting it came from (authorization review f
     expect(sourceFieldsView(none, reads(['meeting-1', 'meeting-2'])).shows(visit, 'basis', '文')).toBe(false)
     const two = repo(types, [[{ field: 'links.meeting', before: 'meeting-1,meeting-2', after: 'meeting-2' }]], 'meeting-2')
     expect(sourceFieldsView(two, reads(['meeting-1', 'meeting-2'])).shows(visit, 'basis', '文')).toBe(false)
+  })
+
+  it('a file record (its links are its text, replaced with no entry): never shown', () => {
+    const file = repo(types, [], 'meeting-1', 'docs/visit.md')
+    expect(sourceFieldsView(file, reads(['meeting-1'])).shows(visit, 'basis', '文')).toBe(false)
   })
 })

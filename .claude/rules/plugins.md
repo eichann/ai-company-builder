@@ -1666,8 +1666,10 @@ that can provide contacts"); a member reads the service's **display name**.
   host lookup (`beforeRequest`): a precheck is a `Precheck` built with `withNow(awaited, now)` (`plugin-connector.ts`;
   `precheckFor` in `plugin-operation-checks.ts` and `plugin-import.ts`: the plugin read by the awaited part, the role,
   records on, who may and the record by `now`), and the connector asks `lastCheck`, else `now`. An approval's answer
-  carries the operation only while the **approver** reads its record after the send (`approvals.ts` `approve`; the
-  approval is settled either way). Tests: `tests/unit/plugin-connector.test.ts` 「a typed write: access taken away while
+  carries the operation only while the **approver** reads its record after the send, and the card after it is
+  built for the approver's role read again (`approvals.ts` `approve`; the approval is settled either way). `now`
+  also reads the installs again (the business plugin and its connector on, same versions, same mapping version), so
+  a policy changed during the host lookup stops the write; the mapping check's typed calls use `withNow` too. Tests: `tests/unit/plugin-connector.test.ts` 「a typed write: access taken away while
   the host is looked up…」, `tests/integration/approvals.test.ts` 「the approver loses the record while it is sent」,
   `tests/unit/answer-after-await-inventory.test.ts` (every `precheckFor` uses `withNow`).
   Tests: `tests/integration/plugin-operations.test.ts` 「access taken away while the outside system answers…」, 「…never a

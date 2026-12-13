@@ -244,6 +244,14 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       if (!mayRunAt({ ...member, role }, actor, who, values, place, { pluginId: plugin.pluginId, recordId })) return 'not-allowed'
       const asNow = { ...member, role }
       if (recordId !== null ? !readable(asNow, recordId) : makesRecord && !newRecordReadable(asNow, plugin.pluginId, place)) return 'not-allowed'
+      // The installs read again (no await): the business plugin or its connector turned off or moved to another version,
+      // or another mapping (field policies live in the packages and the mapping) since `seen` → not sent (Codex
+      // follow-up round 1).
+      const installs = companyData.forCompany(member.companyId).plugins
+      const own = installs.install(seen.pluginId)
+      const connector = installs.install(seen.connectorId)
+      if (!own || !own.enabled || own.version !== seen.version || own.mappingVersion !== seen.mappingVersion) return 'policy-changed'
+      if (!connector || !connector.enabled || connector.version !== seen.connectorVersion) return 'policy-changed'
       if (!policyOk(seen)) return 'policy-changed'
       return null
     }

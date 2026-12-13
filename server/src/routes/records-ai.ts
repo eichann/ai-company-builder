@@ -146,7 +146,11 @@ recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
     // The AI's defaults (personal for the member alone, else the consultation's department): records.md.
     const place = await recordEngine.checkPlace(now.member, body, true)
     if (!place.ok) return answer(c, place)
-    const result = recordEngine.createByAi(now.member, aiActor(now), body)
+    // The place check awaited the repository: the holder is read again before the create (Codex follow-up round 1).
+    const after = recordTokenNow(c, 'act')
+    if (after instanceof Response) return after
+    if (after.tokenId !== now.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+    const result = recordEngine.createByAi(after.member, aiActor(after), body)
     return answer(c, result, result.ok && result.value.reused ? 200 : 201)
   })
 })

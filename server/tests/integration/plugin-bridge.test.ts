@@ -295,6 +295,23 @@ describe('after a write is awaited, and the operator\'s stop (authorization revi
     }
   })
 
+  it('the engine\'s answer projected before the grant was read again: the record is the one read now, a field it no longer shows leaves the entry (Codex follow-up round 1)', async () => {
+    const real = services.recordEngine.act.bind(services.recordEngine)
+    // As if a source value (a quote) was shown when the engine answered and its source was taken away just after.
+    const spy = vi.spyOn(services.recordEngine, 'act').mockImplementationOnce(async (...a: Json[]) => {
+      const r = await (real as (...x: Json[]) => Promise<Json>)(...a)
+      if (!r.ok) return r
+      return { ok: true, value: { ...r.value, record: { ...r.value.record, fields: { ...r.value.record.fields, basis: '前に見えていた引用' } }, entry: { ...r.value.entry, changes: [...r.value.entry.changes, { field: 'basis', before: null, after: '前に見えていた引用' }] } } }
+    })
+    try {
+      const v = versionOf(deal)
+      const got = await bridge(member, 'records.act', { recordId: deal, action: 'set_next', expectedVersion: v, args: { next_step: '読み直した後の一歩' } })
+      expect(got.ok, JSON.stringify(got)).toBe(true)
+      expect(JSON.stringify(got)).not.toContain('前に見えていた引用')
+      expect(got.value.value.entry.changes.map((c: Json) => c.field)).toContain('next_step')
+    } finally { spy.mockRestore() }
+  })
+
   it('the person removed while an approval request is made: nothing of it is answered', async () => {
     const spy = vi.spyOn(services.approvals, 'request').mockImplementationOnce(async () => {
       db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, member.userId)

@@ -86,6 +86,11 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
   const linkedAtCreate = (row: Row, link: string): string | null => {
     const key = `${row.id}\u0000${link}`
     if (!madeWith.has(key)) {
+      // A file record's links are its text, replaced by the indexer with no entry: no evidence of the first meeting.
+      if (records.byIds([row.id]).some(r => r.path !== null)) {
+        madeWith.set(key, null)
+        return null
+      }
       const first = records.ledger(row.id).flatMap(e => e.changes).find(c => c.field === `links.${link}`)
       const ids = first
         ? (typeof first.before === 'string' ? first.before.split(',').filter(Boolean) : [])

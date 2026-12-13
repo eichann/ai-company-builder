@@ -260,7 +260,7 @@ member's session; `pluginId` / `version` are the package it opened the frame fro
 |---|---|---|
 | `records.query` | `{ type, state?, fields?, linkedTo?, link?, sort?, text?, limit?, offset?, countOnly? }` | 200 `RecordQueryResult` |
 | `records.get` | `{ recordId }` | 200 `RecordDetail`, links only to records of the plugin's types (no file links); read by `records.detailNow` — one synchronous read, no file facts — after the grant's list is checked once more with no await (`listedNow`: the install on, this version current or pinned, not stopped by the operator as last read — `shelf.stoppedNow`, refreshed by every read of the stop file; Codex round 1, follow-up) and the membership is read again (`memberNow`, second authorization review #3) |
-| `records.act` | `{ recordId, action, expectedVersion, note?, args?, links?, decision? }` | 200 `{ record, entry }`; after the engine's await the grant, the membership and the record are asked again (`stillNow`) — any gone → the one refusal, nothing of the record (the write stays done) |
+| `records.act` | `{ recordId, action, expectedVersion, note?, args?, links?, decision? }` | 200 `{ record, entry }`; after the engine's await the grant, the membership and the record are asked again (`stillNow`) — any gone → the one refusal, nothing of the record (the write stays done); the record answered is the one read then, and an entry line of a field it no longer shows is left out |
 | `approvals.request` | `{ recordId: string \| null, operation, input }` (`input` = the operation's body) | 202 `{ outcome: 'approval-requested', approval, existing }`; asked again after the request like `records.act` |
 
 A call passes only in the overlap of three things:

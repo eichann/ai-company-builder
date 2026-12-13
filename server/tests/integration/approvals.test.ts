@@ -493,6 +493,24 @@ describe('the approver loses the record while it is sent (authorization review f
     }
   })
 
+  it('the approver removed from the company while it is sent: no card and no operation (Codex follow-up round 1)', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1700000)
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-boss') as Json
+    arrival.on = method => {
+      if (method !== 'PATCH') return
+      arrival.on = null
+      db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-boss')
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(JSON.stringify(r.body)).not.toMatch(/1,?700,?000/)
+      expect(r.body.data?.approval).toBeUndefined()
+    } finally {
+      arrival.on = null
+      db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    }
+  })
+
   it('refused by the outside system after it was sent: the refusal carries no operation for an approver who lost the record', async () => {
     const { approval, deal } = await aiAsksAmount('1000000002', 2400000)
     const before = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json).folder

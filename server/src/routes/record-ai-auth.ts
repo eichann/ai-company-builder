@@ -76,13 +76,15 @@ export function noteEffect(c: Context, outcome: { ok: boolean; effect?: Refusal[
 }
 
 export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: (now: RecordTokenHolder) => Promise<Response>): Promise<Response> {
-  if (!h.run) return write(h)
   // The holder read again now — the token, its member and role, the run's fence and its route grant (`routeRefusal`, the
   // job's hard deadline included) — since the body was awaited after the guard (authorization review follow-up): a replay
   // answers in `keyed`'s first synchronous stretch for the holder as it is now, and the write gets that holder.
+  // A consultation's token (no run) is read again the same way, then writes with no key (Codex follow-up round 1).
   const now = recordTokenNow(c, 'act')
   if (now instanceof Response) return now
-  if (now.tokenId !== h.tokenId || !now.run || now.run.id !== h.run.id || now.run.generation !== h.run.generation) {
+  if (now.tokenId !== h.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+  if (!h.run) return now.run ? c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401) : write(now)
+  if (!now.run || now.run.id !== h.run.id || now.run.generation !== h.run.generation) {
     return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
   }
   const run = now.run

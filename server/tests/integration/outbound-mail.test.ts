@@ -1374,6 +1374,25 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     }
   })
 
+  it('a draft\'s candidates: the draft itself no longer read once the sources answered → the missing answer (Codex follow-up round 1)', async () => {
+    const d = await draft('下書きそのものを読めなくなる')
+    const at = held('contacts')
+    const pending = service.draftRecipients(sato, d.id)
+    await at.arrived
+    const row = db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, d.id) as Json
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('om-s-gone', ?, '営業部/去', 'folder', ?)`).run(CO, new Date().toISOString())
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'om-r-gone', 'om-s-gone', 'user', 'm-sato', 0, 0, ?)`).run(CO, new Date().toISOString())
+    db.prepare('UPDATE records SET folder = ?, personal_owner = NULL WHERE company_id = ? AND id = ?').run('営業部/去', CO, d.id)
+    try {
+      at.release()
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(r.kind).toBe('not-found')
+    } finally {
+      db.prepare('UPDATE records SET folder = ?, personal_owner = ? WHERE company_id = ? AND id = ?').run(row.folder, row.personal_owner, CO, d.id)
+    }
+  })
+
   it('a recipient taken off while the sender\'s account is checked: CONTENT_CHANGED with the current draft, nothing sent, no send row', async () => {
     const d = await draft('宛先を直す競争')
     const before = sent.length

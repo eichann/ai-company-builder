@@ -960,9 +960,13 @@ export function createApprovalService(deps: ApprovalDeps) {
           recordId: a.row.id, action: to === 'approved' ? 'approve' : to === 'stale' ? 'mark_stale' : 'mark_failed', expectedVersion: a.version, to,
           fields: { next_actor: null, ...fields }, actor, note, ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
         })
+        // The card after the send: built for the approver as they are now (the role read again), never the role of before.
         const after = async () => {
-          const again = load(member, a.row.id)
-          return again ? await view(member, again) : null
+          const role = deps.roleOf(member.companyId, member.userId)
+          if (role === null) return null
+          const approverNow = { ...member, role }
+          const again = load(approverNow, a.row.id)
+          return again ? await view(approverNow, again) : null
         }
 
         if (!result.ok) {
@@ -978,8 +982,9 @@ export function createApprovalService(deps: ApprovalDeps) {
             // Sent and refused, or not known to have arrived: the approval is used (never retried automatically).
             const t = settle('failed', { result_operation_id: op.id }, reason, false)
             if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: member.companyId, reason: t.reason })
+            const card = await after()
             const body = shownTo(op) ? result.body : Object.fromEntries(Object.entries(result.body).filter(([k]) => k !== 'operation'))
-            return refuse(result.kind, result.body.error as string, { ...body, ...(await after().then(v => (v ? { approval: v } : {}))) })
+            return refuse(result.kind, result.body.error as string, { ...body, ...(card ? { approval: card } : {}) })
           }
           // A stop, the plugin off, the requester's right gone…: nothing sent, the request stays pending.
           return result
