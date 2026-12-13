@@ -322,8 +322,8 @@ test('minutes_read hands long minutes over in parts (owner report 2026-11-05): e
   assert.match(urls[0], /\/text\?paged=1$/)
   const outs = [first]
   for (let part = 2; part <= expected.length; part++) outs.push(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part }))
-  // Google is read once for the whole reading; the card is offered once.
-  assert.equal(urls.length, 1)
+  // Every part asks the server again (access taken away between parts is refused there); the card is offered once.
+  assert.equal(urls.length, expected.length)
   assert.equal(cards.length, 1)
   const inside: string[] = []
   outs.forEach((out, i) => {
@@ -350,6 +350,39 @@ test('minutes_read hands long minutes over in parts (owner report 2026-11-05): e
   const past = JSON.parse(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: expected.length + 1 }))
   assert.equal(past.parts, expected.length)
   assert.match(past.error, /part は 1〜/)
+  await tools!.close()
+})
+
+test('minutes_read: a later part is refused when the server refuses it now — never served from the earlier part\'s read (second authorization review #1)', async () => {
+  const text = Array.from({ length: 1700 }, (_, i) => `${i + 1} 佐藤：研修の進め方について、営業部と相談して来週までに決めます。`).join('\n')
+  const minutesText = {
+    recordId: 'meeting-abcdef123456', version: 4, header: MINUTES_TEXT_HEADER, text, footer: MINUTES_TEXT_FOOTER,
+    truncated: false, docVersion: 'notes:7', meeting: { title: '1on1', at: '2026-11-05T05:00:00.000Z' },
+    attendees: [], externalAttendees: 0, bundle: null, candidates: [], noBundle: true, instructionLike: [],
+  }
+  let revoked = false
+  const fetch = (async (url: string) => {
+    const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
+    if (url.endsWith('/me/record-tokens')) return json(201, { token: 'acb_rec_co.' + 'a'.repeat(64), tokenId: 'tok-1', scope: 'act', expiresAt: 'x' })
+    if (url.includes('/me/record-tokens/')) return json(200, { revoked: true })
+    if (url.endsWith('/api/records-ai/types')) return json(200, { types: TYPES.map(definition => ({ definition, source: 'core', versions: [1] })) })
+    if (url.includes('/api/records-ai/minutes/meeting-abcdef123456/text')) {
+      return revoked
+        ? new Response(JSON.stringify({ error: '見つかりません', code: 'RECORD_NOT_FOUND' }), { status: 404 })
+        : json(200, minutesText)
+    }
+    return json(200, { plugins: [] })
+  }) as unknown as typeof globalThis.fetch
+  const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch })
+  const access = await api.openTurn('co', { conversationId: 'c1', agent: 'claude-code', scope: 'act' })
+  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'c1', largeContext: true })
+  const first = await tools!.execute('minutes_read', { id: 'meeting-abcdef123456' })
+  assert.ok(first.includes('1 佐藤'))
+  // Taken off the meeting (or the token revoked) before the second part is asked.
+  revoked = true
+  const second = await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 })
+  assert.ok(!second.includes('佐藤：研修'), second.slice(0, 200))
+  assert.ok(!second.includes(MINUTES_TEXT_HEADER))
   await tools!.close()
 })
 

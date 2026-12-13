@@ -115,7 +115,7 @@ export function fileLinking(ctx: EngineContext) {
       // Only a person reaches here without `put` (the AI is refused above, TYPED_LINK_PERSON_ONLY).
       const recheck: boolean = already !== undefined && !put && fileLinkKind(path) === 'drive'
         && already.createdBy === member.userId && !already.drive?.sha256
-      if (already && !follows && !recheck) return ok({ record: summaryOf(records, row.id), entry: null, changed: false })
+      if (already && !follows && !recheck) return ok({ record: summaryOf(records, row.id, reader), entry: null, changed: false })
       followed = follows || recheck
       const added: RecordLinkRow = { sourceId: row.id, name, position: 0, targetId: null, targetPath: path, createdBy: member.userId }
       const kept = def.links[name].cardinality === 'one' ? allLinks.filter(l => l.name !== name) : allLinks
@@ -126,7 +126,7 @@ export function fileLinking(ctx: EngineContext) {
         if (!drive || driveLinkTarget(drive.fileId) !== path) return refuse('forbidden', DRIVE_NOT_CHECKED.error, { code: DRIVE_NOT_CHECKED.code })
         added.drive = { revisionId: drive.revisionId, name: drive.name, sha256: drive.sha256, mimeType: drive.mimeType, linkedAt: clock.now() }
         // Still not readable (a type ACB cannot read, or the read failed again): nothing better is known, nothing changes.
-        if (recheck && !drive.sha256) return ok({ record: summaryOf(records, row.id), entry: null, changed: false })
+        if (recheck && !drive.sha256) return ok({ record: summaryOf(records, row.id, reader), entry: null, changed: false })
       }
       // Following a new revision keeps the link where it is (same row, its kept facts replaced).
       nextLinks = followed && already ? allLinks.map(l => (l === already ? { ...l, drive: added.drive } : l)) : [...kept, added]
@@ -157,7 +157,7 @@ export function fileLinking(ctx: EngineContext) {
     changed(member.companyId, row.id)
     // The answer's entry as this member may see it: others' own-only targets, and files they do not read now, left out.
     const visible = linksShown(member.userId, row, [entry], [...allLinks, ...nextLinks], reader, records)
-    return ok({ record: summaryOf(records, row.id), entry: scrubLedger([entry], visible)[0] ?? null, changed: true })
+    return ok({ record: summaryOf(records, row.id, reader), entry: scrubLedger([entry], visible)[0] ?? null, changed: true })
 }
 
   return {

@@ -227,7 +227,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
           slot: { sourceId: links.meeting as string, linkName: 'meeting', kind: 'decision' }, title, quote, serialKey: givenKey ?? null, scope: slotScope(actor),
         })
         if (slot.kind === 'existing') {
-          return ok({ record: recordSummaries(records, [slot.row]).get(slot.row.id) as RecordSummary, created: false, reused: true, note: slot.note })
+          return ok({ record: recordSummaries(records, [slot.row], undefined, undefined, reader).get(slot.row.id) as RecordSummary, created: false, reused: true, note: slot.note })
         }
         if (slot.id !== null) id = slot.id
         key = slot.key !== null ? `${links.meeting}:${slot.key}` : undefined
@@ -242,7 +242,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
           ...(records.find(id) ? [id] : []),
         ]
         const row = records.byIds([...new Set(earlier)]).find(r => reader.record(r))
-        if (row) return ok({ record: recordSummaries(records, [row]).get(row.id) as RecordSummary, created: false, reused: true, note: MEETING_OUTPUT_REUSED_NOTE })
+        if (row) return ok({ record: recordSummaries(records, [row], undefined, undefined, reader).get(row.id) as RecordSummary, created: false, reused: true, note: MEETING_OUTPUT_REUSED_NOTE })
         if (earlier.length > 0) id = newRecordId('decision', deps.ids.newToken().slice(0, 16))
       }
 
@@ -266,7 +266,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
       if (made.reason === 'bad-place') return bad(DECISION_PLACE_REFUSED.error, DECISION_PLACE_REFUSED.code)
       // The same key at the same moment: the other call made it.
       const row = records.byIds([id]).find(r => reader.record(r))
-      if (made.reason === 'exists' && row) return ok({ record: recordSummaries(records, [row]).get(row.id) as RecordSummary, created: false })
+      if (made.reason === 'exists' && row) return ok({ record: recordSummaries(records, [row], undefined, undefined, reader).get(row.id) as RecordSummary, created: false })
       return bad('決めたことを記録できませんでした', 'DECISION_REFUSED')
     },
   }

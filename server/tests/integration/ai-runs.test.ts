@@ -318,6 +318,14 @@ describe('idempotency keys on outside operations within a run', () => {
     expect(again).toMatchObject({ status: 200, body: { data: { replayed: true, operationKey: 'create-followup-1', ref: { kind: 'record', id: first.body.data.record.id } } } })
     expect(count()).toBe(n0 + 1)
     expect(await ai(token, 'POST', '/item', { ...body, title: '別の用件' }, 'create-followup-1')).toMatchObject({ status: 409, body: { code: 'OPERATION_KEY_REUSED' } })
+    // Second authorization review #4: a replay is answered for the reader as they are now. Once what it made is no longer
+    // theirs to read, the replay is the ordinary missing-record answer — never the stored id — and changes nothing.
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('u-owner', CO, first.body.data.record.id)
+    const hidden = await ai(token, 'POST', '/item', body, 'create-followup-1')
+    expect(hidden).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+    expect(JSON.stringify(hidden.body)).not.toContain(first.body.data.record.id)
+    expect(count()).toBe(n0 + 1)
+    db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, first.body.data.record.id)
     // A refused request had no effect: its key may be used again.
     expect((await ai(token, 'POST', '/item', { type: 'nope', title: 'x' }, 'create-2')).status).toBe(400)
     expect((await ai(token, 'POST', '/item', body, 'create-2')).status).toBe(201)
@@ -329,7 +337,7 @@ describe('「結果が分からない」 blocks resuming until reconciled', () =
   it('an operation in flight when another PC takes over: no resume, no second send, until a person says what happened', async () => {
     const id = await preparingTask('HubSpot に記録する')
     const a = (await claim('u-bob', id, 'device-aaaa')).body.data.run
-    const callerA = { companyId: CO, userId: 'u-bob', runId: a.id, generation: 1 }
+    const callerA = { companyId: CO, userId: 'u-bob', role: 'member', runId: a.id, generation: 1 }
     const request = { method: 'POST', path: '/x', body: { meeting: 1 } }
     let sends = 0
     let answerLate!: (v: { status: number; body: unknown }) => void
@@ -358,7 +366,7 @@ describe('「結果が分からない」 blocks resuming until reconciled', () =
   it('a lost answer makes the run wait for reconciliation even when the app says it is done', async () => {
     const id = await preparingTask('お礼メールの下書き')
     const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
-    const caller = { companyId: CO, userId: 'u-bob', runId: run.id, generation: 1 }
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: 1 }
     let sends = 0
     await services.aiRuns.keyed(caller, 'k1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sends++; return { status: 500, body: null } })
     const again = await services.aiRuns.keyed(caller, 'k1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sends++; return { status: 200, body: {} } })
@@ -472,7 +480,7 @@ describe('an operation of unknown result holds every new outside operation of it
   it('another key is refused (nothing sent) until a person reconciles; a done key still answers its replay', async () => {
     const id = await preparingTask('結果が分からない間は次を送らない')
     const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
-    const caller = { companyId: CO, userId: 'u-bob', runId: run.id, generation: 1 }
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: 1 }
     let sends = 0
     const send = (key: string, status = 200) => services.aiRuns.keyed(caller, key, { method: 'POST', path: `/x/${key}`, body: {} }, 'plugin-operation', async () => { sends++; return { status, body: {} } })
     expect((await send('done-1')).status).toBe(200)
@@ -492,7 +500,7 @@ describe('an operation of unknown result holds every new outside operation of it
   it('a key confirmed not done is not run again while another operation of the run is unknown', async () => {
     const id = await preparingTask('確かめた後でも、ほかが分からない間は送らない')
     const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
-    const caller = { companyId: CO, userId: 'u-bob', runId: run.id, generation: 1 }
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: 1 }
     let sends = 0
     const send = (key: string, status = 200) => services.aiRuns.keyed(caller, key, { method: 'POST', path: `/x/${key}`, body: {} }, 'plugin-operation', async () => { sends++; return { status, body: {} } })
     expect((await send('first', 502)).status).toBe(502)

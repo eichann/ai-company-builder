@@ -195,7 +195,7 @@ export function sharing(ctx: EngineContext) {
       changed(member.companyId, row.id)
       const meetingId = def.links.meeting?.target === 'meeting' ? records.linksFrom([row.id]).find(l => l.name === 'meeting' && l.targetId)?.targetId ?? null : null
       const similar = meetingId ? similarInSlot(records, r => reader.record(r), { slot: { sourceId: meetingId, linkName: 'meeting', kind: row.type }, title: row.title, self: row.id }) : null
-      return ok({ record: summaryOf(records, row.id), entry, ...(similar ? { similar } : {}) })
+      return ok({ record: summaryOf(records, row.id, reader), entry, ...(similar ? { similar } : {}) })
     },
 
     /**
@@ -266,7 +266,7 @@ export function sharing(ctx: EngineContext) {
         throw err
       }
       changed(member.companyId, row.id)
-      return ok({ record: summaryOf(records, row.id), entry, added, addedSets })
+      return ok({ record: summaryOf(records, row.id, recordReader(member, handle.scopes.listWithRules(), deps.concerned)), entry, added, addedSets })
     },
 
     /**
@@ -331,7 +331,7 @@ export function sharing(ctx: EngineContext) {
       if (!written) return conflict(STALE, 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
       const still = records.byIds([row.id]).find(r => recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(r))
-      return ok({ record: still ? summaryOf(records, row.id) : null, entry, removed: removed.users, removedSets: removed.sets })
+      return ok({ record: still ? summaryOf(records, row.id, recordReader(member, handle.scopes.listWithRules(), deps.concerned)) : null, entry, removed: removed.users, removedSets: removed.sets })
     },
 
     /**

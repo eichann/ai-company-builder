@@ -67,6 +67,7 @@ let app: any, services: any, db: any
 let fake: FakeHubSpot
 let server: ServerType
 let kekDir: string, shelfDir: string
+const arrival: { on: ((method: string, path: string) => void) | null } = { on: null }
 const owner = { companyId: CO, userId: 'op-owner', role: 'owner' }
 
 async function call(opts: { user?: string; token?: string; method: string; path: string; body?: unknown }) {
@@ -94,7 +95,8 @@ const update = (recordId: string, fields: Record<string, unknown>, note = '商�
 beforeAll(async () => {
   fake = createFakeHubSpot()
   fake.addKey(KEY)
-  server = serve({ fetch: fake.app.fetch, port: 0, hostname: '127.0.0.1' })
+  // Each request as it arrives, before the fake answers it (a race test acts there: arrival.on).
+  server = serve({ fetch: (req: Request, ...rest: unknown[]) => { arrival.on?.(req.method, new URL(req.url).pathname); return (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest) }, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
   const port = (server.address() as AddressInfo).port
   kekDir = makeTempDir('acb-op-kek-')
@@ -809,6 +811,57 @@ describe('creates and approvals keep keys and other companies out', () => {
     const rows = JSON.stringify(db.prepare('SELECT * FROM plugin_operations').all()) + JSON.stringify(db.prepare('SELECT * FROM record_ledger').all())
     expect(rows).not.toContain(KEY)
     expect(rows).not.toContain('pat-fake')
+  })
+})
+
+describe('access taken away while the outside system answers (second authorization review #3)', () => {
+  const takeAway = () => db.prepare("DELETE FROM scope_rules WHERE company_id = ? AND id = 'op-r2'").run(CO)
+  const giveBack = () => db.prepare(`INSERT OR IGNORE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'op-r2', 'op-s-sales', 'user', 'op-member', 1, 1, ?)`).run(CO, ts())
+  const dealGets = (externalId: string) => fake.requests.filter(r => r.method === 'GET' && r.path.endsWith(`/deals/${externalId}`)).length
+
+  it('refresh: taken away during the account check or before a retry, nothing more is asked; any time, the ordinary missing-record answer', async () => {
+    const id = recordOf('1000000001')
+    try {
+      // During the account check: nothing more goes out, and the answer is a missing record's.
+      const before = dealGets('1000000001')
+      arrival.on = (method, path) => { if (!path.includes('/deals/')) { arrival.on = null; takeAway() } }
+      const r = await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+      expect(r).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+      expect(dealGets('1000000001')).toBe(before)
+      giveBack()
+      // During the deal's own read: the answer read for them is not handed out.
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; takeAway() } }
+      const r2 = await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+      expect(r2).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+      expect(JSON.stringify(r2.body)).not.toContain('1000000001')
+      giveBack()
+      // Between a failed read and its retry: the check before each request stops the retry.
+      const gets = dealGets('1000000001')
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; fake.faults.failNext(1, 503); takeAway() } }
+      const r3 = await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+      expect(r3).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+      expect(dealGets('1000000001')).toBe(gets + 1)
+    } finally {
+      arrival.on = null
+      giveBack()
+    }
+  })
+
+  it('an update: taken away while HubSpot writes, the answer is the ordinary missing record (no operation, no title, no changes)', async () => {
+    const id = recordOf('1000000001')
+    try {
+      const n = patches()
+      arrival.on = (method) => { if (method === 'PATCH') { arrival.on = null; takeAway() } }
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '取り上げられた後の答え' }))
+      // The write itself went out before (it was allowed then); what comes back is not shown.
+      expect(patches()).toBe(n + 1)
+      expect(r).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+      expect(r.body.operation).toBeUndefined()
+      expect(JSON.stringify(r.body)).not.toContain('取り上げられた後の答え')
+    } finally {
+      arrival.on = null
+      giveBack()
+    }
   })
 })
 

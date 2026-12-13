@@ -60,7 +60,7 @@ import type { Member } from '../services/access'
 import { aiActor, keyedWrite } from './record-ai-auth'
 import { refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
-import { aiActs, aiReads, serviceBody } from './guards'
+import { aiActs, aiReads, recordTokenNow, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const recordsAiRoute = new Hono()
@@ -105,7 +105,11 @@ recordsAiRoute.get('/minutes/:recordId/text', aiReads, async (c) => {
   const h = c.var.holder
   c.header('Cache-Control', 'no-store')
   // `paged=1`: an app that reads the minutes in parts (minutes.md "Long minutes"); an older app asks without it.
-  return answer(c, await minutes.text(h.member, c.req.param('recordId'), { paged: c.req.query('paged') === '1' }))
+  return answer(c, await minutes.text(h.member, c.req.param('recordId'), {
+    paged: c.req.query('paged') === '1',
+    // The token read again after Google answered: revoked, fenced, stopped or out of its run's grant → nothing leaves.
+    current: () => { const now = recordTokenNow(c, 'read'); return now instanceof Response || now.tokenId !== h.tokenId ? null : now.member },
+  }))
 })
 
 recordsAiRoute.post('/minutes/:recordId/bundle', aiActs, serviceBody, async (c) => {

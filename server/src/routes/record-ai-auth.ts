@@ -54,7 +54,11 @@ export const aiActor = (h: RecordTokenHolder) => ({
 export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: () => Promise<Response>): Promise<Response> {
   if (!h.run) return write()
   const answer = await aiRuns.keyed(
-    { companyId: h.member.companyId, userId: h.member.userId, runId: h.run.id, generation: h.run.generation },
+    {
+      companyId: h.member.companyId, userId: h.member.userId, role: h.member.role, runId: h.run.id, generation: h.run.generation,
+      // The record the URL acts on (an action's, a plugin operation's, a draft's): a replay checks it is still readable.
+      target: c.req.param('recordId') ?? c.req.param('messageId') ?? null,
+    },
     c.req.header('Idempotency-Key'), { method: c.req.method, path: c.req.path, body }, kind,
     async () => {
       const res = await write()

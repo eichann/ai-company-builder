@@ -46,7 +46,9 @@ import type { TokenDigest } from '../ports/key-broker'
 import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { recordReader, type ConcernedReading } from './record-access'
+import { type ConcernedReading } from './record-access'
+import { RECORD_NOT_FOUND } from './records'
+import { runRefReader } from './run-refs'
 
 export interface AiRunDeps {
   companyData: CompanyDataSource
@@ -70,15 +72,16 @@ export interface AiRunDeps {
 export interface RunBoundCaller {
   companyId: string
   userId: string
+  /** The member's role now (the token's member): a replay is shown by what they read now. */
+  role: string
   runId: string
   generation: number
+  /** The record the request acts on (its URL's record), when it names one: a replay is answered only while it is readable. */
+  target?: string | null
 }
 
 /** An HTTP answer as the route built it (status + JSON body). */
 export interface KeyedAnswer { status: number; body: unknown }
-
-/** Operation targets that are records (an approval request, a draft, a record): shown only to who reads them now. */
-const RECORD_REF_KINDS: ReadonlySet<string> = new Set(['approval', 'outbound', 'record'])
 
 const RUN_NOT_FOUND = { error: '実行の記録が見つかりません', code: 'RUN_NOT_FOUND' }
 export const RUN_SUPERSEDED = {
@@ -149,7 +152,7 @@ export function createAiRunService(deps: AiRunDeps) {
   function view(r: AiRunRepository, run: AiRunRow, viewer?: Member): AiRunView {
     const operations = r.operations(run.id)
     // Shown to its member (every route of theirs): each operation's target only while they read it now (review #11).
-    const reads = viewer ? readsNow(viewer) : null
+    const refs = viewer ? runRefReader(viewer, companyData.forCompany(viewer.companyId), deps.concerned) : null
     return {
       // `recordId` is the contract's (released apps match on it): a record run's id, nothing for another kind.
       id: run.id, recordId: run.subject.kind === 'record' ? run.subject.id : '', subject: { kind: run.subject.kind, id: run.subject.id }, step: run.step, state: run.state, label: AI_RUN_STATE_LABELS[run.state], generation: run.generation,
@@ -159,7 +162,7 @@ export function createAiRunService(deps: AiRunDeps) {
       procedure: parseAiRunProcedure(run.procedure),
       needsPerson: AI_RUN_PERSON_STATES.includes(run.state),
       operations: operations.map(o => ({
-        key: o.key, kind: o.kind, state: o.state, ref: o.refKind && o.refId && (!reads || !RECORD_REF_KINDS.has(o.refKind) || reads(o.refId)) ? { kind: o.refKind, id: o.refId } : null, updatedAt: o.updatedAt,
+        key: o.key, kind: o.kind, state: o.state, ref: o.refKind && o.refId && (!refs || refs.shows({ kind: o.refKind, id: o.refId })) ? { kind: o.refKind, id: o.refId } : null, updatedAt: o.updatedAt,
       })),
       createdAt: run.createdAt, updatedAt: run.updatedAt,
     }
@@ -187,12 +190,7 @@ export function createAiRunService(deps: AiRunDeps) {
 
   /** Whether the member reads this record now (a missing one: no) — every type by its own rule, approvals and drafts too. */
   function readsNow(member: Member): (recordId: string) => boolean {
-    const handle = companyData.forCompany(member.companyId)
-    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
-    return id => {
-      const row = handle.records.byIds([id])[0]
-      return !!row && row.removedAt === null && reader.record(row)
-    }
+    return runRefReader(member, companyData.forCompany(member.companyId), deps.concerned).readsRecord
   }
 
   /**
@@ -718,6 +716,12 @@ export function createAiRunService(deps: AiRunDeps) {
           if (existing.fingerprint !== fingerprint) return refusal(409, 'この Idempotency-Key は別の操作に使われています', 'OPERATION_KEY_REUSED')
           if (existing.state === 'done') {
             const ref = existing.refKind && existing.refId ? { kind: existing.refKind, id: existing.refId } : null
+            // A replay runs no route, so it is authorized here, for the reader as they are now (second authorization
+            // review #4): the record the request acts on and what it made, else the ordinary missing-record answer.
+            const refs = runRefReader({ companyId: caller.companyId, userId: caller.userId, role: caller.role }, companyData.forCompany(caller.companyId), deps.concerned)
+            if ((caller.target && !refs.readsRecord(caller.target)) || (ref && !refs.shows(ref))) {
+              return refusal(404, RECORD_NOT_FOUND.error, RECORD_NOT_FOUND.code)
+            }
             return { status: 200, body: { success: true, data: { replayed: true, operationKey: key, ref } } }
           }
           if (existing.state === 'in_progress') return refusal(409, 'この操作はまだ答えを待っています', 'OPERATION_IN_PROGRESS')

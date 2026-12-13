@@ -236,7 +236,7 @@ export function undoing(ctx: EngineContext) {
           tell(member, [nextFields.next_actor], { type: row.type, entry, fields: nextFields })
           // The services' follow-up of an undo (the inbox puts a mail back in the mailbox inbox).
           try { ctx.deps.afterAct?.(member.companyId, { type: row.type, entry, fields: nextFields }) } catch { /* the undo stands */ }
-          return { record: summaryOf(records, row.id), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
+          return { record: summaryOf(records, row.id, reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
         },
       })
   }

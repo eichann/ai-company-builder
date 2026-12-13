@@ -1644,7 +1644,13 @@ that can provide contacts"); a member reads the service's **display name**.
 - `refreshRecord(member, pluginId, recordId)` (for P6's reads and writes): only a record the
   member may read (else the same 404 as a missing one, and **nothing is asked outside**; review
   §5.1 — there is no read by outside id); only one imported through the current connection and
-  account.
+  account. **Read again around every await** (second authorization review #3, 2026-12-13): before each request
+  leaves (its precheck, also before a retry) and after each answer, the member's role and the record are read again
+  (`readsRecordNow`, `services/record-access.ts`: `recordReader` decides); taken away → nothing more is asked and the
+  answer is the ordinary 404 `RECORD_NOT_FOUND`. Every typed operation's answer is built the same way
+  (`plugin-operation-records.ts` `answerFor`): a write already sent stays recorded, but someone who lost the record
+  meanwhile gets the missing-record answer, not the operation. Test: `tests/integration/plugin-operations.test.ts`
+  「access taken away while the outside system answers…」 (mutation-checked).
 
 ## Who sees its records (「見られる人」, owner decision 2026-12-11; `services/plugin-audience.ts`)
 

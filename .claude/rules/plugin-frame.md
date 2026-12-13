@@ -259,7 +259,7 @@ member's session; `pluginId` / `version` are the package it opened the frame fro
 | op | args | answer |
 |---|---|---|
 | `records.query` | `{ type, state?, fields?, linkedTo?, link?, sort?, text?, limit?, offset?, countOnly? }` | 200 `RecordQueryResult` |
-| `records.get` | `{ recordId }` | 200 `RecordDetail`, links only to records of the plugin's types (no file links) |
+| `records.get` | `{ recordId }` | 200 `RecordDetail`, links only to records of the plugin's types (no file links); read by `records.detailNow` — one synchronous read, no file facts — after the membership is read again (`memberNow`, second authorization review #3) |
 | `records.act` | `{ recordId, action, expectedVersion, note?, args?, links?, decision? }` | 200 `{ record, entry }` |
 | `approvals.request` | `{ recordId: string \| null, operation, input }` (`input` = the operation's body) | 202 `{ outcome: 'approval-requested', approval, existing }` |
 

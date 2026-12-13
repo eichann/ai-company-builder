@@ -11,10 +11,11 @@ import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import type { OperationChecks } from './plugin-operation-checks'
 import {
-  CREATE_UNDO_LABEL, UNDO_LABEL,
+  CREATE_UNDO_LABEL, notFound, UNDO_LABEL,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import type { ActivePlugin } from './plugins'
+import { readsRecordNow } from './record-access'
 import { currentTypes } from './record-index'
 
 /** Update rows always store the raw previous values of the properties written; creates and archives store none. */
@@ -33,7 +34,7 @@ export const actorOf = (op: PluginOperationRow, proposedBy: 'ai' | null = null) 
 
 type NewRowParts = Pick<PluginOperationRow, 'operation' | 'accountId' | 'object' | 'externalId' | 'recordId' | 'fields' | 'written' | 'previous'> & { approvedBy?: string | null; undoOf?: string | null }
 
-export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'ids' | 'plugins'> & Pick<OperationChecks, 'valuesOf'>) {
+export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'ids' | 'plugins' | 'roleOf'> & Pick<OperationChecks, 'valuesOf'>) {
   const { companyData, clock, plugins } = deps
 
   function newRow(member: Member, actor: OperationActor, plugin: ActivePlugin, parts: NewRowParts): PluginOperationRow {
@@ -79,6 +80,12 @@ export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyD
   }
 
   function answerFor(member: Member, op: PluginOperationRow): Outcome<RunAnswer> {
+    // The answer is handed out after awaiting the outside system: access taken away meanwhile (a role, a
+    // place, the list, the audience, the record removed) gets the ordinary missing-record answer, nothing of
+    // the operation or its record (second authorization review #3). The one read rule decides (`readsRecordNow`).
+    if (op.recordId !== null && !readsRecordNow(companyData.forCompany(member.companyId), member, op.recordId, deps.roleOf)) {
+      return notFound()
+    }
     const record = op.recordId ? { id: op.recordId, version: deps.valuesOf(member.companyId, op.recordId).version } : null
     if (op.state === 'failed') {
       return refuse(op.reason === 'rate-limited' ? 'rate-limited' : 'conflict', plugins.outsideWordsFor(member.companyId, op.pluginId).writeFailed, { code: 'WRITE_FAILED', reason: op.reason, operation: view(member.companyId, op), record })

@@ -525,6 +525,14 @@ state, fields, version } | null, candidates: [{ id, title, typeLabel }], instruc
   again (idempotent, for an older server). `quoteAppearsIn` treats `【】` and `〔〕` alike. Tests:
   `server/tests/integration/minutes.test.ts` (the seeded follow-up notes spell the footer),
   `client/tests/outside-text-entry-points.test.ts`.
+- **Checked again after Google** (second authorization review #1, 2026-12-13): `minutes.text` reads the
+  documents with an await, so everything is decided again after it — the member as they are now
+  (`current`: the session route asks the membership, the AI route the token's holder and run now, a
+  different token or none → the missing-record answer), the meeting readable, attendee or assignee, the
+  feature and the records switch (`textAccess`, the same function as before the read); a meeting whose
+  documents changed meanwhile → `MINUTES_SOURCE_UNKNOWN`. Nothing read for someone who lost it is
+  answered. Test: `server/tests/integration/minutes.test.ts` 「access taken away while Google is read…」
+  (mutation-checked).
 - `Cache-Control: no-store`.
 
 ### Long minutes (owner report 2026-11-05)
@@ -538,9 +546,13 @@ character) is moved to a file, and the unattended run has no tool to open it.
   into parts of at most `MINUTES_PART_CHARS` (12,000; a line longer than that alone is cut inside).
   Each part is its own block (the server's header and footer, `wrapOutsideText`); the first carries
   the meeting's details (`version`, attendees, candidates…) and the warning over the whole text, a
-  later one the warning over its own text; every answer ends with `{ part, parts, more }`. The parts
-  come from one read of the turn (kept with the turn's tools, at most `MINUTES_KEPT` meetings; a later
-  part asked first reads it again); the まとまり card comes with the first part only. A part past the
+  later one the warning over its own text; every answer ends with `{ part, parts, more }`. **Every part
+  asks the server** (second authorization review #1, 2026-12-13): a part is never handed on from an
+  earlier read of the turn, so access taken away between two parts (the record, the meeting, the
+  attendance, the token) answers the server's refusal for the next part; what is kept with the turn's
+  tools (at most `MINUTES_KEPT` meetings) is only the card's state, never text. Test:
+  `client/tests/records-tools.test.ts` 「minutes_read: a later part is refused when the server refuses it
+  now…」 (mutation-checked); the まとまり card comes with the first part only. A part past the
   last → an error naming how many. No `part` = the first (and for short minutes the only) part.
 - **Longer for such an app**: it asks `GET …/text?paged=1`, and the server answers up to
   `MINUTES_TEXT_PAGED_MAX` (200,000); a document longer than its room keeps its **beginning and its

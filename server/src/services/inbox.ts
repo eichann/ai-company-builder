@@ -1292,7 +1292,7 @@ export function createInboxService(deps: InboxDeps) {
       if (!handle.records.settings().enabled) return disabled()
       const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const rows = handle.records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).filter(r => reader.record(r))
-      const sums = recordSummaries(handle.records, handle.records.byIds(rows.map(r => r.id)))
+      const sums = recordSummaries(handle.records, handle.records.byIds(rows.map(r => r.id)), undefined, undefined, reader)
       return ok({ records: rows.map(r => sums.get(r.id)).filter((s): s is RecordSummary => !!s).slice(0, 200) })
     },
 

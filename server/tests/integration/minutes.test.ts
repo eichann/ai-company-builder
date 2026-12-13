@@ -434,6 +434,46 @@ describe('the text', () => {
     expect(other.body).toEqual(missing.body)
   })
 
+  it('access taken away while Google is read: no text leaves — the meeting\'s list and the AI\'s token are asked again after (second authorization review #1)', async () => {
+    /** Starts a read with every Google call slowed, and runs `revoke` once Google has answered at least once. */
+    async function revokedMidRead(read: () => Promise<{ status: number; body: Json; text: string }>, revoke: () => void) {
+      const seen = google.requests.length
+      google.faults.delayMs = 150
+      try {
+        const pending = read()
+        for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
+        expect(google.requests.length).toBeGreaterThan(seen)
+        revoke()
+        return await pending
+      } finally { google.faults.delayMs = 0 }
+    }
+    const listed = () => db.prepare('SELECT user_id FROM record_viewers WHERE company_id = ? AND record_id = ?').all(CO, salesId) as Json[]
+    expect(listed().map(r => r.user_id)).toContain('mn-tanaka')
+
+    // Tanaka taken off the meeting's list while his read is out: the same 404 as a meeting he never saw.
+    const before = db.prepare('SELECT * FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ?').get(CO, salesId, 'mn-tanaka') as Json
+    const fields = (db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, salesId) as Json).fields
+    const off = await revokedMidRead(() => textOf('mn-tanaka', salesId), () => {
+      db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ?').run(CO, salesId, 'mn-tanaka')
+      db.prepare("UPDATE record_state SET fields = json_set(fields, '$.attendees', '[]', '$.assignee', NULL) WHERE company_id = ? AND record_id = ?").run(CO, salesId)
+    })
+    // Put back first, so a failure here leaves the next tests as they expect.
+    db.prepare('INSERT INTO record_viewers (company_id, record_id, user_id, added_at, added_by) VALUES (?, ?, ?, ?, ?)').run(CO, salesId, 'mn-tanaka', before.added_at, before.added_by)
+    db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(fields, CO, salesId)
+    expect([off.status, off.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
+    expect(off.text).not.toContain('会議メモ')
+
+    // The AI's token revoked while its read is out (the member pressed 止める, signed out…): nothing leaves.
+    const token = await tokenFor('mn-sato', 'conv-revoked-mid-read')
+    const gone = await revokedMidRead(() => call(null, 'GET', `/api/records-ai/minutes/${salesId}/text?paged=1`, undefined, token), () => {
+      db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = 'conv-revoked-mid-read'").run(ts(), CO)
+    })
+    expect([gone.status, gone.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
+    expect(gone.text).not.toContain('会議メモ')
+    // Nothing taken away: the same reads answer.
+    expect((await textOf('mn-tanaka', salesId)).status).toBe(200)
+  })
+
   it('the minutes\' text is in no table, log line or other answer', () => {
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Json[]).map(t => t.name as string)
     const everything = JSON.stringify(tables.map(t => db.prepare(`SELECT * FROM "${t}"`).all()))

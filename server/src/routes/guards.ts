@@ -137,17 +137,28 @@ export type RecordTokenEnv = { Variables: { holder: RecordTokenHolder } }
  */
 function recordToken(needs: 'read' | 'act') {
   return tagged('record-token', createMiddleware<RecordTokenEnv>(async (c, next) => {
-    const holder = holderOf(c, needs)
+    const holder = recordTokenNow(c, needs)
     if (holder instanceof Response) return holder
-    // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
-    if (holder.run) {
-      const route = `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
-      const refused = services.aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param())
-      if (refused) return c.json(refused.body, 403)
-    }
     c.set('holder', holder)
     await next()
   }))
+}
+
+/**
+ * The record token's holder as it is now — the token, its run's fence and stop, its member, the run's route grant —
+ * or the refusal. The guard asks it at the start; a handler that awaited something outside asks it again before
+ * handing anything out (second authorization review #1), so access taken away meanwhile is seen.
+ */
+export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHolder | Response {
+  const holder = holderOf(c, needs)
+  if (holder instanceof Response) return holder
+  // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
+  if (holder.run) {
+    const route = `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
+    const refused = services.aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param())
+    if (refused) return c.json(refused.body, 403)
+  }
+  return holder
 }
 
 /** A record token of either scope (a read token or an act token). */

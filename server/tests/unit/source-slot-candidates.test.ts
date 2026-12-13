@@ -28,6 +28,7 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { currentTypes, ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type RecordEngine } from '../../src/services/record-engine'
 import { createDecisionService, type DecisionService } from '../../src/services/decisions'
+import { createRecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { TASK_VERSION } from '../../shared/core/core-types'
 import { slotMergedNote, slotTitlesClose } from '../../shared/core/source-slot-candidates'
@@ -329,5 +330,56 @@ describe('startup moves every task to the core task version (13 and later)', () 
     expect(source.forCompany('a').records.ledger(t.id)).toHaveLength(1)
     migrateTaskVersion(conn)
     expect(stored()).toBe(1)
+  })
+})
+
+describe('a source\'s values follow the source\'s readers now (records.md "Values from a source", second authorization review #2)', () => {
+  // services/source-fields.ts: `basis` by the task's meeting, `similar_to` by the record it names, `source_key` never.
+  const service = () => createRecordService({
+    companyData: source, clock: { now: () => TS, nowMs: () => 0 }, indexer: { schedule: async () => {} },
+  } as unknown as Parameters<typeof createRecordService>[0])
+
+  it('a reader of the task who does not read the meeting never gets its quote — summary, detail, 経緯, a version, a predicate', async () => {
+    // Homework for Carol, who was not there: she reads the task (it names her) but not the members-only meeting.
+    const t = ok(homework('u-alice', 'conv-a', '見積を送る', { quote: Q1, fields: { assignee: 'u-carol' } })).record
+    const records = service()
+    const forCarol = ok(records.query(m('u-carol'), { type: 'task' })).records.find(r => r.id === t.id)
+    expect(forCarol).toBeDefined()
+    expect(forCarol!.fields.basis).toBeUndefined()
+    expect(JSON.stringify(ok(await records.get(m('u-carol'), t.id)))).not.toContain(Q1)
+    expect(JSON.stringify(ok(engine.history(m('u-carol'), t.id)))).not.toContain(Q1)
+    expect(JSON.stringify(ok(engine.atVersion(m('u-carol'), t.id, '1')))).not.toContain(Q1)
+    // Who reads the meeting still has it.
+    expect(ok(records.query(m('u-bob'), { type: 'task' })).records.find(r => r.id === t.id)!.fields.basis).toBe(Q1)
+    expect(JSON.stringify(ok(engine.history(m('u-bob'), t.id)))).toContain(Q1)
+    // Never a predicate, for anyone (a count would tell it).
+    for (const who of ['u-carol', 'u-bob']) {
+      expect(records.query(m(who), { type: 'task', fields: { basis: Q1 } })).toMatchObject({ ok: false })
+      expect(records.query(m(who), { fields: { similar_to: t.id } })).toMatchObject({ ok: false })
+    }
+  })
+
+  it('a similar candidate the reader cannot read is never named; a decision\'s slot key is never answered', async () => {
+    const a = ok(homework('u-alice', 'conv-a', '見積を送る', { quote: Q1, members: ['u-alice'] })).record
+    // Alice's AI's second candidate is marked similar to her narrowed one, which Bob cannot read.
+    const b = ok(homework('u-alice', 'conv-a2', '見積を送る（修正版）', { quote: '修正した見積は金曜までにお送りします' }))
+    expect(b.record.fields.similar_to).toBe(a.id)
+    const records = service()
+    const forBob = ok(records.query(m('u-bob'), { type: 'task' })).records.find(r => r.id === b.record.id)
+    expect(forBob).toBeDefined()
+    expect(JSON.stringify(forBob)).not.toContain(a.id)
+    expect(JSON.stringify(ok(await records.get(m('u-bob'), b.record.id)))).not.toContain(a.id)
+    expect(JSON.stringify(ok(engine.history(m('u-bob'), b.record.id)))).not.toContain(a.id)
+    expect(ok(records.query(m('u-alice'), { type: 'task' })).records.find(r => r.id === b.record.id)!.fields.similar_to).toBe(a.id)
+
+    const d = ok(await decisions.record(m('u-alice'), ai('conv-a'), {
+      title: '見積は150万円にする', why: '先方と合意した', source: '議事録', links: { meeting: meetingId }, quote: Q1,
+    })).record
+    const stored = JSON.parse(source.forCompany('a').records.states([d.id])[0].fields) as Record<string, unknown>
+    expect(typeof stored.source_key).toBe('string')
+    expect(d.fields.source_key).toBeUndefined()
+    const shown = ok(records.query(m('u-alice'), { type: 'decision' })).records.find(r => r.id === d.id)
+    expect(shown!.fields.source_key).toBeUndefined()
+    expect(JSON.stringify(ok(engine.history(m('u-alice'), d.id)))).not.toContain(String(stored.source_key))
   })
 })

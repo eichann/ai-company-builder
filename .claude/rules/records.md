@@ -1817,6 +1817,28 @@ decides: **what the member's AI creates is never read by the whole company unles
 - Tests (mutation-checked): `server/tests/unit/record-ai-placement.test.ts`, `record-bundle-place.test.ts` (`aiMayPlace`),
   `record-place-follows.test.ts`, `server/tests/integration/company-place-gate.test.ts` (through the routes).
 
+### Values from a source (second authorization review #2, 2026-12-13; `services/source-fields.ts`)
+
+A few server fields hold something **of another record**: a task's `basis` (the minutes quote of its meeting, "Task
+version 13"), `similar_to` (an earlier candidate's id) and a decision's `source_key` (its dedup key, minutes.md
+"Outputs made once"). Who reads the task does not always read where the value came from (an assignee who was not at a
+members-only meeting). One table, `SOURCE_FIELDS`, says each field's source, and `sourceFieldsView(records, reader)` is
+the one projection:
+
+- `basis` is shown only to a reader of the task's `meeting` link target **now** (a link that may be followed,
+  `linkAllowed`); `similar_to` only to a reader of the record it names; a removed source counts as unreadable; an
+  empty value is shown (it tells nothing). `source_key` is **internal**: never answered, to anyone.
+- **Every answer applies it**: a summary (`recordSummaries` / the engine's `summaryOf` with the caller's reader —
+  query, detail, 探す, the inbox, decisions, every engine answer: create, act, links, share, invite, undo), 経緯 (a
+  change of such a field leaves the entry's line out unless both values are shown) and a replay
+  (`versions/:version`). A summary built **without** a reader (a service's own answer) hides every source value
+  (fails closed).
+- **Never a predicate**: `POST /records/query` naming one of them in `fields` → 400 「Field … cannot be searched」 (a
+  count would tell the value). The engine's own lookups (made-once slots) still use them inside the server.
+- New paths: `tests/unit/answer-after-await-inventory.test.ts` lists every summary call without a reader and every
+  file naming a source field, with why it holds. Test: `tests/unit/source-slot-candidates.test.ts` 「a source's values
+  follow the source's readers now…」 (mutation-checked).
+
 ### Who can see it (見られる人, plan「新しい画面のデモ」K サーバー乙 ②, owner decision 2026-11-02)
 
 - `POST /api/companies/:id/viewers { records?: string[], files?: string[] }` (any member, ≤ 200
@@ -2396,7 +2418,12 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
   /outbound`, `PUT /outbound/:id`; a plugin read needs none) require an `Idempotency-Key` header
   (400 `OPERATION_KEY_REQUIRED`). `ai_run_operations` keeps, per run and key, the request's
   fingerprint, state and what it made (`ref`, never a body). The same key again answers `200 {
-  replayed: true, operationKey, ref }` without running anything; another request with that key →
+  replayed: true, operationKey, ref }` without running anything — **authorized for the caller as they are now**
+  (second authorization review #4, 2026-12-13: a replay runs no route): the record the request acts on and the
+  `ref` must be read now through `runRefReader` (`services/run-refs.ts`: a record / approval / draft by
+  `recordReader`, a plugin operation by its record, a Drive put by its own member; an unknown kind fails closed), else
+  the ordinary missing-record answer (404 `RECORD_NOT_FOUND`), nothing of the ref (test `ai-runs.test.ts`,
+  mutation-checked; the same reader decides a retried job's `madeBefore`, `jobs.md`); another request with that key →
   409 `OPERATION_KEY_REUSED`; one still in flight → 409 `OPERATION_IN_PROGRESS`; a refused
   request (4xx, a plugin write `failed`) frees the key. A consultation's token (no run) is
   unchanged. HubSpot's `acb_operation_id` and outbound mail's states stay underneath. A Google

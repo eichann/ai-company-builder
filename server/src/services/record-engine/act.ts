@@ -642,7 +642,7 @@ export function acting(ctx: EngineContext) {
       if (expected !== current.version) return conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT', { version: current.version })
       // A correction that changes nothing (the same 件名, the same 目的): no entry, no new version, not one of the turn's.
       if (isCorrection(action) && changes.length === 0) {
-        const unchanged = { record: summaryOf(records, row.id), entry: null }
+        const unchanged = { record: summaryOf(records, row.id, reader), entry: null }
         return ok({ unchanged, write: () => true, finish: async () => unchanged })
       }
       return ok({
@@ -673,9 +673,9 @@ export function acting(ctx: EngineContext) {
           await ctx.afterAction(member, actor, { recordId: row.id, type: row.type, action: actionName, toState: nextState })
           // The answer's entry as this member may see it: a changed link's other targets they do not read now left
           // out (records.md "Links in 経緯 and versions"; what was written is unchanged).
-          if (!nextLinks) return { record: summaryOf(records, row.id), entry }
+          if (!nextLinks) return { record: summaryOf(records, row.id, reader), entry }
           const shown = linksShown(member.userId, row, [entry], nextLinks, reader, records)
-          return { record: summaryOf(records, row.id), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
+          return { record: summaryOf(records, row.id, reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
         },
       })
   }

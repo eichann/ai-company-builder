@@ -1283,9 +1283,10 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       try {
         const minutesId = spec.name === MINUTES_READ_NAME ? String(parsed.data.id) : null
         const laterPart = minutesId !== null && typeof parsed.data.part === 'number' && parsed.data.part > 1
-        const kept = laterPart ? minutesKept.get(minutesId) : undefined
-        const answer = kept ?? await access.call(req.method, req.path, req.body, signal)
-        if (minutesId !== null && kept === undefined) {
+        // Every part asks the server (second authorization review #1): access taken away between parts — the meeting's
+        // list, the token, the run — is refused there, never answered from what an earlier part read.
+        const answer = await access.call(req.method, req.path, req.body, signal)
+        if (minutesId !== null) {
           minutesKept.delete(minutesId)
           minutesKept.set(minutesId, answer)
           const text = (answer as { text?: unknown } | undefined)?.text

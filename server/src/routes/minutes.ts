@@ -88,7 +88,8 @@ minutesRoute.put('/me/minutes/item/:recordId/auto-series', companyMember, servic
 
 minutesRoute.get('/me/minutes/item/:recordId/text', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await minutes.text(member, c.req.param('recordId')))
+  // The membership read again after Google answered (a member removed or their role changed meanwhile).
+  return answer(c, await minutes.text(member, c.req.param('recordId'), { current: () => services.access.memberOf(member.companyId, member.userId) }))
 })
 
 minutesRoute.post('/me/minutes/item/:recordId/bundle', companyMember, serviceBody, async (c) => {
