@@ -273,6 +273,9 @@ export function comeBackOf(f: DecideFacts): ComeBackVerdict | null {
   return { back: 'from_person', returnKey, at: e.at }
 }
 
+/** The state the app's やること reads as 返事待ち for any type (`classifyTasks`): never a 「頼まれた」. */
+const WAITING_STATE = 'waiting'
+
 /** The person who asked by this entry: a person in person, or the person whose AI it was at their request; else nobody. */
 function askerOf(e: TurnEntry): string | null {
   if (e.actorKind === 'human') return e.actorId
@@ -295,13 +298,14 @@ function askerOf(e: TurnEntry): string | null {
  * - **Self-assignment** is no request: written by the member, their AI at their request, or someone on their behalf —
  *   or, for a covered member, by that member (`dealtWith`).
  * - **Dealt with**: any write by them after it (the same rule as ⑦: a tag counts); there is no 「見た」 mark yet.
- * - **Waiting**: the Work promise's `waiting_on` set is 「待っている」, never a decision; final, the AI's turn and a
- *   proposal are nobody's turn (`turnHolder`). Gone / deleted and unreadable records never reach here (the caller).
+ * - **Waiting**: the Work promise's `waiting_on` set, or the state `waiting` (which the app's やること puts under
+ *   返事待ち for any type: `client/shared/tasks.ts` `classifyTasks`), is 「待っている」, never a decision; final, the AI's
+ *   turn and a proposal are nobody's turn (`turnHolder`). Gone / deleted and unreadable records never reach here (the caller).
  */
 export function workArrivalOf(f: DecideFacts): { at: string } | null {
   if (Object.prototype.hasOwnProperty.call(CORE_TYPE_FILES, f.type) || !implementsInterface(f.def, 'work')) return null
   const waitingOn = f.fields.waiting_on
-  if (typeof waitingOn === 'string' && waitingOn.trim() !== '') return null
+  if (f.state === WAITING_STATE || (typeof waitingOn === 'string' && waitingOn.trim() !== '')) return null
   const arrival = turnArrival(f)
   if (!arrival || arrival.touchedSince || arrival.before !== null) return null
   const e = arrival.entry

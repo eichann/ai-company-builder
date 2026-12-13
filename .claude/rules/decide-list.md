@@ -64,7 +64,8 @@ its time the arrival's) when:
   import / sync (`external`) and an AI on its own (a job, a run) asked nobody: not shown (owner decision to confirm);
 - **not self-assigned** and **not dealt with** — not written by the member, their AI at their request, someone on their
   behalf (or, covering someone, by that member), and no write of theirs since (as ⑦: a tag counts; no 「見た」 yet);
-- **not waiting** — the Work promise's `waiting_on` empty; final, the AI's turn and a proposal are nobody's turn.
+- **not waiting** — `waiting_on` empty and the state not `waiting` (やること's 返事待ち for any type); final, the AI's
+  turn and a proposal are nobody's turn.
 
 Visibility, gone records, the delegate (`actingFor`), a stop's owner and the cap are the list's own (above): the rule
 sees only what the read check let through. Its rows are 頼まれごと: cut first at `DECIDE_MAX`.

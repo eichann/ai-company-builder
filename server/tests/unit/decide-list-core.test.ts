@@ -358,6 +358,8 @@ describe('another type\'s work that first comes to the member (`workArrivals`, d
   it('waiting (the Work promise\'s `waiting_on` set, or a state of nobody\'s turn) is never a decision', () => {
     expect(decisionKindOf(deal([made()], { assignee: ME, waiting_on: '先方の見積もり' }))).toBeNull()
     expect(decisionKindOf(deal([made()], { assignee: ME, waiting_on: '' }))).toMatchObject({ kind: 'asked' })
+    // Made straight into `waiting` with nothing named: the app's やること shows it under 返事待ち (Codex review 1).
+    expect(decisionKindOf({ ...deal([made()]), state: 'waiting' })).toBeNull()
     expect(decisionKindOf({ ...deal([made()]), state: 'done' })).toBeNull()
     expect(decisionKindOf({ ...deal([made()]), state: 'idea' })).toBeNull()
     // The AI's turn without a stopped run is nothing; with the member's stopped run it is ⑦ (as for any work).
@@ -447,8 +449,9 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
       // …and another type's work, whose first arrival is 頼まれた (`workArrivals`).
       for (const [type, open] of [['task', 'todo'], ['reply_request', 'open'], ['deal_task', 'open']] as const) {
       const life = lifeOf(seed, 5 + (seed % 40), open)
-      for (const actingFor of [null, BOB]) {
-        const all = facts(type, life.state, life.fields, { recentEntries: life.entries, actingFor, workArrivals: true })
+      // Both an app that reads 頼まれています and one that does not (Codex review 1: the old answer keeps its coverage).
+      for (const [actingFor, workArrivals] of [[null, false], [BOB, false], [null, true], [BOB, true]] as const) {
+        const all = facts(type, life.state, life.fields, { recentEntries: life.entries, actingFor, workArrivals })
         const first = { ...all, recentEntries: [...life.entries].sort((a, b) => b.version - a.version).slice(0, 5) }
         const same = JSON.stringify(decisionKindOf(first)) === JSON.stringify(decisionKindOf(all))
         if (!same) differ++
@@ -462,6 +465,6 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
     // The lives do hold answers the first rows alone get wrong (so the check above means something)…
     expect(differ).toBeGreaterThan(100)
     // …and most are decided by their first rows (the point of reading a few first).
-    expect(decided).toBeGreaterThan(2000)
+    expect(decided).toBeGreaterThan(4000)
   })
 })
