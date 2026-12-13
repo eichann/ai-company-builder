@@ -16,13 +16,14 @@ import { skillShareShowProblem, skillShareShowText } from '../../../../shared/co
 import type { MySkillAsk } from '../../../../shared/types/approvals'
 import { shelfPlaceOfSkillFolder, shelfVersionOf, SHELF_NOT_HERE_MESSAGE } from '../../../shared/skill-shelf'
 import {
-  SKILL_ASK_NOT_A_PLACE, SKILL_ASK_OFFLINE, SKILL_ASK_TOO_MUCH, SKILL_ASK_UNREADABLE, SKILL_PLACE_FAILED, SKILL_PLACE_MISMATCH, SKILL_PLACE_NO_FOLDER,
+  SKILL_ASK_LINKED, SKILL_ASK_NOT_A_PLACE, SKILL_ASK_OFFLINE, SKILL_ASK_TOO_MUCH, SKILL_ASK_UNREADABLE, SKILL_PLACE_FAILED, SKILL_PLACE_MISMATCH, SKILL_PLACE_NO_FOLDER,
   SKILL_PLACE_LINKED, SKILL_PLACE_NOT_DOWNLOADED, SKILL_PLACE_OFFLINE, skillAskOutputsText, verifySkillShareFiles, type SkillAskResult, type SkillAskState, type SkillPlaceResult,
 } from '../../../shared/skill-asks'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard } from '../ports'
 import { sha256Hex } from './client'
-import { moveToBackup, readSkillFolder } from './store'
+import { moveToBackup, readSkillFolder, readSkillFolderBound } from './store'
+import { HARD_LINK_MESSAGE, MOVED_MESSAGE } from '../../verified-files'
 
 export interface SkillAskIpcDeps {
   paths: PathGuard
@@ -75,7 +76,26 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
     const rel = path.relative(root, skill).split(path.sep).join('/')
     const place = shelfPlaceOfSkillFolder(rel)
     if (!place) return { error: SKILL_ASK_NOT_A_PLACE }
+    if (!noLinkOnTheWay(root, rel)) return { error: SKILL_ASK_LINKED }
     return { root, skill, rel, companyId, place: place.departmentFolder, name: place.name }
+  }
+
+  /**
+   * The Skill's files, read where its place and name were decided: every step from the company folder a real folder
+   * right before and after the read (a link would hand another place's Skill — Codex audit #12); null = a link or unread.
+   */
+  async function readAtPlace(at: { root: string; skill: string; rel: string }): Promise<Array<{ path: string; bytes: Buffer }> | null | { refused: string }> {
+    if (!noLinkOnTheWay(at.root, at.rel)) return null
+    let files: Array<{ path: string; bytes: Buffer }> | null
+    try {
+      files = await readSkillFolderBound(at.skill)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (message === HARD_LINK_MESSAGE) return { refused: HARD_LINK_MESSAGE }
+      if (message === MOVED_MESSAGE) return { refused: SKILL_ASK_LINKED }
+      return null
+    }
+    return noLinkOnTheWay(at.root, at.rel) ? files : null
   }
 
   ipc.handle('skillAsk:state', async (_, rootPath: string, skillPath: string): Promise<SkillAskState> => {
@@ -87,7 +107,10 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       const asks = r && r.status === 200 && Array.isArray((r.json?.data as { asks?: unknown } | undefined)?.asks) ? (r.json!.data as { asks: MySkillAsk[] }).asks : []
       const ask = asks.find(a => a.name === at.name && (a.place ?? null) === at.place) ?? null
       let changedSince = false
-      const files = mayShare ? null : await readSkillFolder(at.skill)
+      const read = mayShare ? null : await readAtPlace(at)
+      if (read && 'refused' in read) return { success: false, error: read.refused }
+      const files = read
+      if (!noLinkOnTheWay(at.root, at.rel)) return { success: false, error: SKILL_ASK_LINKED }
       if (ask && ask.state === 'pending') {
         changedSince = !files || shelfVersionOf(files.map(f => ({ path: f.path, sha256: sha256Hex(f.bytes) })), sha256Hex) !== ask.version
       }
@@ -104,8 +127,9 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
     try {
       const at = located(rootPath, skillPath)
       if ('error' in at) return { success: false, error: at.error }
-      const read = await readSkillFolder(at.skill)
-      if (!read) return { success: false, error: SKILL_ASK_UNREADABLE }
+      const read = await readAtPlace(at)
+      if (!read) return { success: false, error: noLinkOnTheWay(at.root, at.rel) ? SKILL_ASK_UNREADABLE : SKILL_ASK_LINKED }
+      if ('refused' in read) return { success: false, error: read.refused }
       const outputs = outputLikePaths(read.map(f => f.path))
       if (outputs.length > 0) return { success: false, error: skillAskOutputsText(outputs) }
       if (read.length > SHELF_LIMITS.files || read.reduce((n, f) => n + f.bytes.length, 0) > SHELF_LIMITS.skillBytes) return { success: false, error: SKILL_ASK_TOO_MUCH }
@@ -234,6 +258,14 @@ function kindAt(abs: string): 'none' | 'link' | 'folder' | 'other' {
  */
 function placeIsSafe(root: string, rel: string): boolean {
   if (!['none', 'folder'].includes(kindAt(path.join(root, '.backups')))) return false
+  return noLinkOnTheWay(root, rel)
+}
+
+/**
+ * Every step from the company folder down `rel` a real folder or not there yet (placing makes it; reading finds
+ * nothing), never a link nor a file.
+ */
+function noLinkOnTheWay(root: string, rel: string): boolean {
   let at = root
   for (const part of rel.split('/')) {
     at = path.join(at, part)

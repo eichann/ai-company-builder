@@ -118,6 +118,50 @@ test('enforce runs as record-only when the agent cannot take the sandbox', () =>
   assert.equal(decideTurnSandbox({ ...settings, mode: 'off' }, host, true).mode, 'off')
 })
 
+// Codex round 1 on the audit #6 fix: the API key's tools name paths relative to their working folder, and
+// readSkillFile was not a read — record-only marked `/…/社外秘/x` but not the same file named `x` from inside.
+test('observe marks a relative read from the tool\'s working folder, and the Skill tool\'s reads, like an absolute one', () => {
+  const denied = `${HOME}/社外秘`
+  assert.equal(sandboxConcern(resolved, 'readFile', { path: `${denied}/x.md` }, HOME), 'read')
+  assert.equal(sandboxConcern(resolved, 'readFile', { path: 'x.md' }, HOME, denied), 'read')
+  assert.equal(sandboxConcern(resolved, 'listDirectory', { path: '.' }, HOME, denied), 'read')
+  assert.equal(sandboxConcern(resolved, 'readFile', { path: '../../../社外秘/x.md' }, HOME, COMPANY), 'read')
+  assert.equal(sandboxConcern(resolved, 'readSkillFile', { path: 'SKILL.md' }, HOME, `${denied}/skills/a`), 'read')
+  assert.equal(sandboxConcern(resolved, 'readFile', { path: 'x.md' }, HOME, COMPANY), undefined)
+})
+
+// Codex audit #6 (2026-12-13): the API key's commands run as the member's OS user with no sandbox of their own, and
+// its turns never asked the company's 「AI の囲い」 at all — 「囲う」 with 「AI を使えなくする」 did not stop them.
+test('an API-key turn follows the company sandbox: enforce + stop refuses it, record-only runs it marked as observe', async () => {
+  const { startChatServer } = await import('../electron/chat-server')
+  const { SANDBOX_MESSAGES } = await import('../shared/agents/sandbox-policy')
+  const turnOf = async (onUnavailable: 'stop' | 'record-only') => {
+    const seen: Array<{ sandbox?: { mode: string } }> = []
+    const server = await startChatServer({
+      getAuthMode: () => 'api-key', getApiKey: () => 'sk-ant-test', buildSystemPrompt: () => '', getShellEnv: () => ({}),
+      getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => false, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
+      getAgentSandbox: async (_c, root) => ({ settings: { mode: 'enforce', allowedDomains: [], deniedReadPaths: [], onUnavailable }, host: { home: HOME, companyRoot: root } }),
+      beforeAiTurn: async turn => { seen.push(turn); return false },
+    })
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/chat`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'hi' }] }], companyId: 'co', appSessionId: 'conv', companyRootPath: COMPANY, workingDirectory: COMPANY }),
+      })
+      return { status: res.status, body: await res.json().catch(() => null) as { error?: string } | null, seen }
+    } finally {
+      server.server.close()
+    }
+  }
+  const stopped = await turnOf('stop')
+  assert.equal(stopped.status, 403)
+  assert.equal(stopped.body?.error, SANDBOX_MESSAGES.unavailableStop)
+  assert.equal(stopped.seen.length, 0)
+  const recorded = await turnOf('record-only')
+  assert.equal(recorded.seen[0]?.sandbox?.mode, 'observe')
+})
+
 test('the policy: fetched per company with its version; a failed refresh keeps the last one, none = unknown', async () => {
   const policy = { version: 'v1', sandbox: { mode: 'observe', allowedDomains: ['api.github.com'], deniedReadPaths: [], onUnavailable: 'record-only', source: 'member' } }
   const replies: Array<() => Response> = [
