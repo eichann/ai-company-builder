@@ -22,6 +22,7 @@ import {
   applicableRules,
   findGoverningScope,
   findPrivateScope,
+  isHiddenFrom,
   isSameOrAncestorPath,
   resolveAccess,
   type PermissionRepository,
@@ -183,6 +184,9 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
     if (hasFullAccess(actor.role)) return true
     if (path === '') return false
     if (restrictedAtOrAbove(actor.companyId, path).length > 0) return false
+    // Never at or inside a private folder the manager does not read: not theirs to know of, nor to make
+    // themselves a reader of (owner decision 2026-12-13, shared/core isHiddenFrom).
+    if (isHiddenFrom(scopesOf(actor.companyId).listWithRules(), path, actor.userId, actor.role)) return false
     if (!placeKnown(actor, path)) return false
     return managedFolders(actor.companyId, actor.userId).some(folder => isSameOrAncestorPath(folder, path))
   }

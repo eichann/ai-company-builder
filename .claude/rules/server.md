@@ -606,6 +606,14 @@ The admin console's calls are pinned by `server/tests/integration/admin-contract
   and read-restricted places"), `user`. Managers (`departments/:id/managers`) may manage their
 
   departments' private folders and instruction files, and the skill files in their departments.
+  **A private folder only when they read it** (owner decision 2026-12-13): one of their department
+  they are not a reader of is not theirs to know of — no name, members, count or existence on any
+  path — and its management (who reads it, make-public, delete) is the owners' / admins'.
+  Why: managing a department is not reading it (`shared/core/permissions.ts`: a manager gets no file
+  access by being one), and an HR or evaluation folder may be kept from the department's manager on
+  purpose; letting the manager list it, or add themselves as a reader, would undo that.
+  One check, `isHiddenFrom` (`shared/core/permissions.ts`), asked by every management path
+  (`private-folders.md` "Names never leak").
 - `PUT …/departments/:id/managers` replaces the whole list, so it acts on what the admin saw
   (2026-11-23, review R5-2): `expectedUserIds` (optional) is that list; when today's managers
   differ from it as a set, nothing is written and 409 `MANAGERS_CHANGED` (Japanese `error`)

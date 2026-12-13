@@ -428,7 +428,7 @@ describe('scope repositories over git-http', () => {
   })
 
   it('a read restriction is accepted on a private folder only', async () => {
-    const onPrivate = await as('hrmgr', 'PUT', `${base}/permissions/scopes/by-path`, {
+    const readers = {
       path: '人事/評価',
       rules: [
         { subjectType: 'everyone', canRead: false, canWrite: false },
@@ -436,7 +436,11 @@ describe('scope repositories over git-http', () => {
         { subjectType: 'user', subjectId: 'u-editor', canRead: true, canWrite: true },
         { subjectType: 'user', subjectId: 'u-hrmgr', canRead: true, canWrite: false },
       ],
-    })
+    }
+    // The department's manager, not a reader of it, cannot add themselves (owner decision 2026-12-13).
+    expect((await as('hrmgr', 'PUT', `${base}/permissions/scopes/by-path`, readers)).status).toBe(403)
+    expect((await as('hrmgr', 'GET', `${base}/me/scopes`)).body.data.scopes.map((s: Loose) => s.path)).not.toContain('人事/評価')
+    const onPrivate = await as('owner', 'PUT', `${base}/permissions/scopes/by-path`, readers)
     expect(onPrivate.status).toBe(200)
     const inside = await as('owner', 'PUT', `${base}/permissions/scopes/by-path`, {
       path: '人事/評価/2026', rules: [{ subjectType: 'everyone', canRead: false, canWrite: false }],
@@ -567,6 +571,92 @@ describe('no API reveals a private folder\'s name to a member who cannot read it
     expect(o.body.data.attention.orphanedScopes).toEqual([])
     const p = await as('owner', 'GET', `${base}/permissions`)
     expect(p.body.data.orphanedScopes).toEqual([])
+  })
+})
+
+describe('a department manager who is not a reader of a private folder in their department (owner decision 2026-12-13)', () => {
+  // hrmgr manages 人事; 人事/査定 is the owner's, read by the viewer only. 人事/面談 (hrmgr's own) stays theirs.
+  let hiddenId: string
+  let ownId: string
+  const hidden = (text: string) => text.includes('査定') || text.includes(hiddenId)
+
+  it('setup', async () => {
+    const r = await create('owner', { parentPath: '人事', name: '査定', viewers: ['u-viewer'] })
+    expect(r.status).toBe(201)
+    hiddenId = r.body.data.scopeId
+    ownId = (db.prepare(`SELECT id FROM scopes WHERE company_id = ? AND path = '人事/面談'`).get(CO) as { id: string }).id
+  })
+
+  it('never learns its name, id, members or count: lists, permission screens, write access', async () => {
+    for (const url of [
+      `${base}/private-folders`,
+      `${base}/permissions`,
+      `${base}/permissions/folders?path=人事`,
+      `${base}/permissions/effective?path=人事`,
+      `${base}/me/write-access`,
+      `${base}/me/scopes`,
+      `${base}/me/private-folders`,
+      `${base}/me/capabilities`,
+      `${base}/departments/d-hr`,
+    ]) {
+      const r = await as('hrmgr', 'GET', url)
+      expect(hidden(r.text), `${url}: ${r.text}`).toBe(false)
+    }
+    // Their own one stays listed and manageable.
+    expect((await as('hrmgr', 'GET', `${base}/private-folders`)).body.data.map((p: Loose) => p.path)).toContain('人事/面談')
+    expect((await as('hrmgr', 'GET', `${base}/private-folders/${ownId}`)).status).toBe(200)
+    const folders = await as('hrmgr', 'GET', `${base}/permissions/folders?path=人事`)
+    expect(folders.body.data.folders.filter((f: Loose) => f.private).map((f: Loose) => f.name)).toContain('面談')
+  })
+
+  it('its detail and members answer exactly like a folder that does not exist; nothing changes', async () => {
+    const missing = '00000000-0000-4000-8000-000000000000'
+    for (const [method, path, body] of [
+      ['GET', '', undefined],
+      ['PUT', '/members', { viewers: ['u-viewer', 'u-hrmgr'] }],
+    ] as const) {
+      const theirs = await as('hrmgr', method, `${base}/private-folders/${hiddenId}${path}`, body)
+      const none = await as('hrmgr', method, `${base}/private-folders/${missing}${path}`, body)
+      expect(theirs.status).toBe(404)
+      expect(theirs.text.split(hiddenId).join('<id>')).toBe(none.text.split(missing).join('<id>'))
+    }
+    expect((await as('hrmgr', 'DELETE', `${base}/private-folders/${hiddenId}?confirm=査定`)).status).toBe(403)
+    expect((await as('hrmgr', 'POST', `${base}/private-folders/${hiddenId}/make-public`)).status).toBe(403)
+  })
+
+  it('cannot reach it through the permission editor either (no adding themselves as a reader)', async () => {
+    const self = { subjectType: 'user', subjectId: 'u-hrmgr', canRead: true, canWrite: true }
+    expect((await as('hrmgr', 'POST', `${base}/permissions/rules`, { path: '人事/査定', ...self })).status).toBe(403)
+    expect((await as('hrmgr', 'PUT', `${base}/permissions/scopes/by-path`, {
+      path: '人事/査定', rules: [{ subjectType: 'everyone', canRead: false, canWrite: false }, self],
+    })).status).toBe(403)
+    expect((await as('hrmgr', 'POST', `${base}/permissions/rules`, { path: '人事/査定/中', ...self, canRead: true })).status).toBe(403)
+    expect((await as('hrmgr', 'GET', `${base}/permissions/effective?path=人事/査定`)).status).toBe(403)
+    expect((await as('hrmgr', 'GET', `${base}/permissions/folders?path=人事/査定`)).status).toBe(403)
+    const rule = db.prepare(`SELECT id FROM scope_rules WHERE scope_id = ? AND subject_type = 'everyone'`).get(hiddenId) as { id: string }
+    expect((await as('hrmgr', 'PATCH', `${base}/permissions/rules/${rule.id}`, { canRead: false, canWrite: false })).status).toBe(403)
+    expect((await as('hrmgr', 'DELETE', `${base}/permissions/rules/${rule.id}`)).status).toBe(403)
+    expect((await as('hrmgr', 'DELETE', `${base}/permissions/scopes/${hiddenId}/rules`)).status).toBe(403)
+    // still not a reader
+    expect((await as('hrmgr', 'GET', `${base}/me/scopes`)).body.data.scopes.map((s: Loose) => s.path)).not.toContain('人事/査定')
+  })
+
+  it('owners and admins still see and manage it', async () => {
+    expect((await as('owner', 'GET', `${base}/private-folders`)).body.data.map((p: Loose) => p.path)).toContain('人事/査定')
+    expect((await as('admin', 'GET', `${base}/private-folders/${hiddenId}`)).status).toBe(200)
+    const folders = await as('owner', 'GET', `${base}/permissions/folders?path=人事`)
+    expect(folders.body.data.folders.filter((f: Loose) => f.private).map((f: Loose) => f.name)).toContain('査定')
+  })
+
+  it('once made a reader (by an owner), the manager manages it like their own', async () => {
+    const put = await as('owner', 'PUT', `${base}/private-folders/${hiddenId}/members`, { viewers: ['u-viewer', 'u-hrmgr'] })
+    expect(put.status).toBe(200)
+    expect((await as('hrmgr', 'GET', `${base}/private-folders/${hiddenId}`)).status).toBe(200)
+    expect((await as('hrmgr', 'GET', `${base}/private-folders`)).body.data.map((p: Loose) => p.path)).toContain('人事/査定')
+    expect((await as('hrmgr', 'GET', `${base}/permissions/effective?path=人事/査定`)).status).toBe(200)
+    // ...and loses it again when they take themselves off (their own change goes through: they read it now)
+    expect((await as('hrmgr', 'PUT', `${base}/private-folders/${hiddenId}/members`, { viewers: ['u-viewer'] })).status).toBe(200)
+    expect((await as('hrmgr', 'GET', `${base}/private-folders/${hiddenId}`)).status).toBe(404)
   })
 })
 
