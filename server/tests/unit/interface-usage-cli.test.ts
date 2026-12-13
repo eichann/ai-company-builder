@@ -134,4 +134,11 @@ describe('the interface usage report', () => {
     expect(readProposal('{"bundle":{"label":"x","fields":{},"finishes":false}}')).toBeNull()
     expect(readProposal('[]')).toBeNull()
   })
+
+  it('reads a proposal written with the old names as today\'s interfaces; one written twice is refused', () => {
+    const old = Object.fromEntries(Object.entries(INTERFACES).map(([n, d]) => [({ work: 'request', actor: 'counterpart', artifact: 'prepared' } as Record<string, string>)[n] ?? n, d]))
+    expect(Object.keys(old)).toContain('counterpart')
+    expect(readProposal(JSON.stringify(old))).toEqual(INTERFACES)
+    expect(readProposal(JSON.stringify({ ...INTERFACES, counterpart: INTERFACES.actor }))).toBeNull()
+  })
 })

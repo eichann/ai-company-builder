@@ -37,7 +37,10 @@ import { currentTypes } from '../services/record-index'
 
 const NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
 
-/** A proposal's JSON read strictly into interfaces, or null (the reason is never echoed: it may hold anything). */
+/**
+ * A proposal's JSON read strictly into interfaces, keyed by their current names (`request` read as `work`…), or null
+ * (the reason is never echoed: it may hold anything).
+ */
 export function readProposal(text: string): Record<string, InterfaceDef> | null {
   let raw: unknown
   try { raw = JSON.parse(text) } catch { return null }
@@ -63,7 +66,10 @@ export function readProposal(text: string): Record<string, InterfaceDef> | null 
       }
     }
     if (d.finishes !== undefined && d.finishes !== true) return null
-    out[name] = { label: d.label, fields, ...(options ? { options } : {}), ...(d.finishes ? { finishes: true as const } : {}) }
+    // Keyed by the name every check asks (an old name read as its new one); one interface written twice is refused.
+    const key = canonicalInterface(name)
+    if (Object.prototype.hasOwnProperty.call(out, key)) return null
+    out[key] = { label: d.label, fields, ...(options ? { options } : {}), ...(d.finishes ? { finishes: true as const } : {}) }
   }
   return out
 }

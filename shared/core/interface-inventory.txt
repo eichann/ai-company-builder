@@ -1,6 +1,7 @@
 *	code	client/shared/link-drop.ts	linkTakes	# a record dropped on a link fits an interface link when its type claims the link's interface
 *	code	client/src/features/plugins/model.ts	peekItems	# a plugin tab's peek lists the member's items whose type claims the interface its ui.peek names
 *	code	server/src/cli/interface-usage.ts	interfaceUsageReport	# lists installed peeks under the interface they name, written old or new (canonicalInterface)
+*	code	server/src/cli/interface-usage.ts	readProposal	# a proposal keyed by the canonical name (an old name read as its new one); one interface written twice refused
 *	code	server/src/services/minutes.ts	typesImplementing	# the types in force claiming bundle / counterpart: the まとまり kinds a meeting may be filed under
 *	code	server/src/services/record-engine/act.ts	prepare	# an action's record links: a target fits an interface link when its type claims the interface
 *	code	server/src/services/record-engine/bundle-place.ts	followLinkRefusal	# a parent link's refusal names the interface by its label (interfaceDef)

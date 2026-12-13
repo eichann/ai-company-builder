@@ -176,6 +176,16 @@ describe('a plugin package writing a new name says the oldest app it works with 
     }
   })
 
+  it('a link to an interface under its new name alone needs it too', () => {
+    const linkOld = { ...FLOW.types, deal: FLOW.types.deal.replace('links:\n', 'links:\n  maker: { label: 作った人, interface: counterpart, cardinality: one }\n') }
+    const linkNew = { ...FLOW.types, deal: linkOld.deal.replace('interface: counterpart', 'interface: actor') }
+    expect(linkNew.deal).toContain('interface: actor')
+    expect(check({ types: linkOld }, CUTOFF).ok).toBe(true)
+    expect(problems(check({ types: linkNew }, null)).join()).toContain('型「deal」')
+    expect(problems(check({ types: linkNew }, CUTOFF)).join()).toContain('min_app_build')
+    expect(check({ manifest: withMin(FLOW.manifest, '"20261214000000"'), types: linkNew }, CUTOFF).ok).toBe(true)
+  })
+
   it('min_app_build is a 14-digit commit date or the package is not used', () => {
     for (const v of ['"2026-12-14"', 'yes', '"202612140000"', '[1]']) {
       expect(problems(check({ manifest: withMin(FLOW.manifest, v) }, CUTOFF)).join(), v).toContain('min_app_build')
