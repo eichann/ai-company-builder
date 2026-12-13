@@ -31,6 +31,15 @@ export function isOwner(role: string): boolean {
   return role === 'owner'
 }
 
+/**
+ * Whether `now` is a lower role than `before` (owner > admin > any other): a role taken down while a request was
+ * answered (routes/guards.ts, the answer gate). A raised or equal role is not lowered.
+ */
+export function roleLowered(before: string, now: string): boolean {
+  const rank = (role: string) => (isOwner(role) ? 2 : hasFullAccess(role) ? 1 : 0)
+  return rank(now) < rank(before)
+}
+
 export function requireFullAccess(member: Member, error: string): Outcome<Member> {
   return hasFullAccess(member.role) ? ok(member) : refuse('forbidden', error)
 }

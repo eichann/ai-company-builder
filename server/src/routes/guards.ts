@@ -38,7 +38,7 @@ import type { Context } from 'hono'
 import type { z } from 'zod'
 import { getUserFromRequest, type AuthUser } from '../lib/auth'
 import { services } from '../composition'
-import { hasFullAccess, NOT_MEMBER_ERROR, type Member } from '../services/access'
+import { hasFullAccess, NOT_MEMBER_ERROR, roleLowered, type Member } from '../services/access'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { tagged } from './guard-tags'
 import { holderAgain, recordTokenNow } from './record-ai-auth'
@@ -56,17 +56,68 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
     if (!user) return c.json(unauthorized, 401)
     const companyId = c.req.param('companyId')
     if (!companyId) return c.json({ error: 'Company ID is required' }, 400)
+    // Whether a membership lets the caller in; `was`: the role at the door, which must not have been taken down since.
+    const stands = (now: Member | null, was?: string): now is Member => !!now && (!role || hasFullAccess(now.role)) && !(was && roleLowered(was, now.role))
+    // Endpoints that never told a non-member from a member without the role: one 403 for both. A member whose role was
+    // taken down meanwhile: 403 with the same text (not the non-member's 404: they are still a member).
+    const refusal = (now: Member | null) => (role ? c.json({ error: role.error }, 403) : now ? c.json({ error: NOT_MEMBER_ERROR }, 403) : notMember(c))
     const member = services.access.memberOf(companyId, user.id)
-    if (role) {
-      // Endpoints that never told a non-member from a member without the role: one 403 for both.
-      if (!member || !hasFullAccess(member.role)) return c.json({ error: role.error }, 403)
-    } else if (!member) {
-      return notMember(c)
-    }
+    if (!stands(member)) return refusal(member)
     c.set('user', user)
     c.set('member', member)
     await next()
+    // The answer gate: the same session, still a member, the role not taken down — asked again now.
+    await answerGate(c, async () => {
+      if ((await getUserFromRequest(c.req.raw, { fresh: true }))?.id !== user.id) return c.json(unauthorized, 401)
+      if (ownStandingChanged.has(c)) return null
+      const now = services.access.memberOf(companyId, user.id)
+      return stands(now, member.role) ? null : refusal(now)
+    }, () => stands(services.access.memberOf(companyId, user.id), member.role))
   }))
+}
+
+/**
+ * The answer gate (the one copy; every guard here but `publicRoute` and `ownCredential` runs it after its handler,
+ * tests/security/auth-guards.test.ts): an answer — a success, or a refusal that may name something (a Drive 409
+ * naming a file) — leaves only while the caller's standing still holds, read again after every await of the handler
+ * (`refusalNow`: its last await comes before the synchronous reads it decides on). Lost → the guard's own refusal
+ * (401 / 403 / 404), nothing of the answer: neither its body nor any header the handler set (an ETag, a range's size).
+ * A write the handler already did stays done (a run's key was settled inside it). An event stream is also cut at the
+ * first chunk after the standing is lost (`heldNow`, synchronous: no session re-read per chunk).
+ */
+async function answerGate(c: Context, refusalNow: () => Promise<Response | null> | Response | null, heldNow?: () => boolean): Promise<void> {
+  // Taken off first, an empty answer in its place: Hono copies the installed answer's headers onto any new one, and a
+  // refusal built with `c` would otherwise start from the handler's prepared headers (Codex follow-up round 2).
+  const answer = c.res
+  c.res = undefined
+  c.res = new Response(null)
+  const refused = await refusalNow()
+  c.res = undefined
+  if (!refused) { c.res = heldNow && answer.body && isEventStream(answer) ? cutWhenLost(answer, heldNow) : answer; return }
+  void answer.body?.cancel().catch(() => {})
+  c.res = refused
+}
+
+const isEventStream = (r: Response) => (r.headers.get('Content-Type') ?? '').startsWith('text/event-stream')
+
+/** The stream passed chunk by chunk while `heldNow()`; ended (its source cancelled) at the first chunk after. */
+function cutWhenLost(answer: Response, heldNow: () => boolean): Response {
+  const body = answer.body!.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, out) {
+      if (heldNow()) out.enqueue(chunk)
+      else out.terminate()
+    },
+  }))
+  return new Response(body, { status: answer.status, headers: answer.headers })
+}
+
+/**
+ * The request changed its caller's own membership or role (an admin leaving the company, an owner stepping down):
+ * that change is its answer, so the answer gate asks only the session. Called by the route on success, target = caller.
+ */
+const ownStandingChanged = new WeakSet<Context>()
+export function changedOwnStanding(c: Context): void {
+  ownStandingChanged.add(c)
 }
 
 const notMemberAnswer = (c: Context) => c.json({ error: NOT_MEMBER_ERROR }, 404)
@@ -112,6 +163,7 @@ export function signedInElse(refuse: (c: Context) => Response) {
     if (!user) return refuse(c)
     c.set('user', user)
     await next()
+    await answerGate(c, async () => ((await getUserFromRequest(c.req.raw, { fresh: true }))?.id === user.id ? null : refuse(c)))
   }))
 }
 
@@ -129,6 +181,10 @@ export function fullAccessSomewhereElse(signedOut: (c: Context) => Response, ref
     if (!services.access.hasFullAccessSomewhere(user.id)) return refuse(c)
     c.set('user', user)
     await next()
+    await answerGate(c, async () => {
+      if ((await getUserFromRequest(c.req.raw, { fresh: true }))?.id !== user.id) return signedOut(c)
+      return services.access.hasFullAccessSomewhere(user.id) ? null : refuse(c)
+    })
   }))
 }
 
@@ -153,7 +209,9 @@ function recordToken(needs: 'read' | 'act') {
     c.set('holder', holder)
     tokenNeeds.set(c, needs)
     await next()
-    answeredWhileHeld(c, needs, holder)
+    // The answer gate for the token: the same token, read again with no await (`holderAgain`, the one re-read); lost →
+    // the token's own refusal (401, a stopped run's 403). A refusal is gated too (it may name what it refused).
+    await answerGate(c, () => { const now = holderAgain(c, holder, needs); return now instanceof Response ? now : null })
   }))
 }
 
@@ -177,23 +235,6 @@ function holderAfterAwait(c: Context): Response | null {
   if (now instanceof Response) return now
   c.set('holder', now)
   return null
-}
-
-/**
- * The answer gate (authorization review follow-up round 3, Codex round 1): a success answered after the handler's
- * awaits (the outside read, the recipients' sources, an approval's card) leaves only while the same token still holds
- * — read again here with no await; else the token's own refusal (401, a stopped run's 503) replaces it, nothing of the
- * answer. A refusal passes as it is. A write already done stays done (a run's key was settled inside the handler).
- */
-function answeredWhileHeld(c: Context, needs: 'read' | 'act', guarded: RecordTokenHolder): void {
-  if (c.res.status < 200 || c.res.status >= 300) return
-  // Taken off first: Hono copies the installed answer's headers onto any new one (a file's name in Content-Disposition),
-  // and the re-read may build its refusal (Codex follow-up round 2).
-  const answer = c.res
-  c.res = undefined
-  const now = holderAgain(c, guarded, needs)
-  if (!(now instanceof Response)) { c.res = answer; return }
-  c.res = now
 }
 
 /** The record token's holder as it is now, or the refusal (record-ai-auth.ts `recordTokenNow`: one copy). */
