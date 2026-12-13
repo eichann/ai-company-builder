@@ -129,10 +129,16 @@ export interface OutboundMailDeps {
   digestBytes?: (bytes: Uint8Array) => string
   /** The company's members with their ACB email and display name. */
   members: (companyId: string) => Array<{ userId: string; email: string; name: string | null }>
-  /** The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7). */
-  meetingAttendees: (companyId: string, userId: string, meetingId: string) => Promise<Array<{ email: string; name: string | null; organizer: boolean }> | null>
-  /** The まとまり's contacts in its outside system, read now through the plugin connector (plugin-import.ts `recordContacts`). */
-  bundleContacts: (member: Member, bundleId: string) => Promise<{ ok: true; contacts: Array<{ email: string | null; name: string | null }> } | { ok: false; reason: string }>
+  /**
+   * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7). `still`: the
+   * right they were read with, asked again synchronously after every later await (minutes.ts `attendsNow`).
+   */
+  meetingAttendees: (companyId: string, userId: string, meetingId: string) => Promise<{ attendees: Array<{ email: string; name: string | null; organizer: boolean }>; still: () => boolean } | null>
+  /**
+   * The まとまり's contacts in its outside system, read now through the plugin connector (plugin-import.ts `recordContacts`);
+   * `still` as for the attendees.
+   */
+  bundleContacts: (member: Member, bundleId: string) => Promise<{ ok: true; contacts: Array<{ email: string | null; name: string | null }>; still: () => boolean } | { ok: false; reason: string }>
   /** The display names of the company's connectors that can provide contacts (`plugins.contactProviders`); absent → none. */
   contactSources?: (companyId: string) => string[]
   /** The core role メールを送る (connector-roles.md): the member's own permission at the company's mail connector; never retried. */
@@ -340,20 +346,28 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       out.push({ ref: refOf(refScope, source, email), email, name: name ? name.normalize('NFC').slice(0, 100) : null, source })
     }
     const wants = (s: RecipientSource) => need === null || need.has(s)
+    // Each outside source hands back the right it was read with (`still`); every one is asked again after the last
+    // await below, so a source whose right was taken away while another was read offers nothing (authorization review
+    // follow-up: re-checked after every await).
+    const rights: Array<{ source: RecipientSource; still: () => boolean }> = []
     if (ctx.meetingId && wants('calendar')) {
-      let attendees: Awaited<ReturnType<OutboundMailDeps['meetingAttendees']>> = null
-      try { attendees = await deps.meetingAttendees(member.companyId, member.userId, ctx.meetingId) } catch (err) { logError('outbound-mail', 'calendar attendees could not be read', err) }
-      if (attendees === null) unreadable.push('calendar')
+      let got: Awaited<ReturnType<OutboundMailDeps['meetingAttendees']>> = null
+      try { got = await deps.meetingAttendees(member.companyId, member.userId, ctx.meetingId) } catch (err) { logError('outbound-mail', 'calendar attendees could not be read', err) }
+      if (got === null) unreadable.push('calendar')
       else {
+        rights.push({ source: 'calendar', still: got.still })
         const internal = internalDomains(member.companyId, ctx.from)
-        for (const a of attendees) if (normalizeEmail(a.email) && isExternalAddress(normalizeEmail(a.email)!, internal)) add('calendar', a.email, a.name)
+        for (const a of got.attendees) if (normalizeEmail(a.email) && isExternalAddress(normalizeEmail(a.email)!, internal)) add('calendar', a.email, a.name)
       }
     }
     if (ctx.bundleId && wants(CONTACTS_SOURCE)) {
       let r: Awaited<ReturnType<OutboundMailDeps['bundleContacts']>>
       try { r = await deps.bundleContacts(member, ctx.bundleId) } catch (err) { logError('outbound-mail', 'contacts could not be read', err); r = { ok: false, reason: 'error' } }
       if (!r.ok) unreadable.push(CONTACTS_SOURCE)
-      else for (const c of r.contacts) add(CONTACTS_SOURCE, c.email, c.name)
+      else {
+        rights.push({ source: CONTACTS_SOURCE, still: r.still })
+        for (const c of r.contacts) add(CONTACTS_SOURCE, c.email, c.name)
+      }
     }
     if (wants('member')) {
       for (const m of deps.members(member.companyId)) if (m.userId !== member.userId) add('member', m.email, m.name)
@@ -372,7 +386,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         }
       }
     }
-    return { recipients: out, unreadable, thread }
+    const lost = new Set(rights.filter(r => !r.still()).map(r => r.source))
+    if (lost.size === 0) return { recipients: out, unreadable, thread }
+    return { recipients: out.filter(r => !lost.has(r.source)), unreadable: [...unreadable, ...lost], thread }
   }
 
   interface Ctx { meetingId: string | null; bundleId: string | null; interactionId: string | null; messageId: string | null; from: string }
@@ -1191,7 +1207,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const d = ownDraft(member, messageId)
       if (!d) return notFound()
       const got = await collect(member, draftCtx(member.companyId, d.mail))
-      const sent = sentDomainsFor(member)
+      // The sources were awaited: the member, the draft and what it is about are read again as they are now (authorization
+      // review follow-up, as `recipients` does); anything no longer theirs gets the ordinary missing answer.
+      const role = deps.roleOf(member.companyId, member.userId)
+      if (role === null) return notFound()
+      const now = { ...member, role }
+      const still = ownDraft(now, messageId)
+      if (!still || still.mail.meetingId !== d.mail.meetingId || still.mail.bundleId !== d.mail.bundleId) return notFound()
+      const about = { meetingId: d.mail.meetingId, bundleId: d.mail.bundleId, interactionId: interactionOf(member.companyId, d.mail.messageId) }
+      if ((about.meetingId || about.bundleId || about.interactionId) && 'ok' in contextOf(now, about)) return notFound()
+      const sent = sentDomainsFor(now)
       const internal = internalDomains(member.companyId, d.mail.fromEmail)
       return ok({
         recipients: got.recipients.map(r => ({ ...r, firstTime: isExternalAddress(r.email, internal) && !sent.has(emailDomain(r.email)) })),

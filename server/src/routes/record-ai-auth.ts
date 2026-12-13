@@ -52,28 +52,49 @@ export const aiActor = (h: RecordTokenHolder) => ({
  * same key never repeats the effect (services/ai-runs.ts `keyed`). A
  * consultation's token (no run) is unchanged.
  */
+/**
+ * The record token's holder as it is now — the token, its run's fence and stop, its member, the run's route grant —
+ * or the refusal. The guard asks it at the start; a handler that awaited something outside asks it again before
+ * handing anything out (second authorization review #1), so access taken away meanwhile is seen.
+ */
+export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHolder | Response {
+  const holder = holderOf(c, needs)
+  if (holder instanceof Response) return holder
+  // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
+  if (holder.run) {
+    const route = `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
+    const refused = aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param())
+    if (refused) return c.json(refused.body, 403)
+  }
+  return holder
+}
+
 /** What a keyed write's refused answer did outside (`Refusal.effect`), noted by the route for `keyedWrite`; never answered. */
 const effects = new WeakMap<Context, NonNullable<Refusal['effect']>>()
 export function noteEffect(c: Context, outcome: { ok: boolean; effect?: Refusal['effect'] }): void {
   if (!outcome.ok && outcome.effect) effects.set(c, outcome.effect)
 }
 
-export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: () => Promise<Response>): Promise<Response> {
-  if (!h.run) return write()
-  // The token and the member read again now (the body was awaited since the guard): a replay answers in `keyed`'s first
-  // synchronous stretch, for the role as it is now; a revoked token or a member removed meanwhile reaches nothing.
-  const now = recordAiTokens.authenticate(c.req.header('Authorization'))
-  if (!now.ok) return refusal(c, now)
-  if (now.value.tokenId !== h.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: (now: RecordTokenHolder) => Promise<Response>): Promise<Response> {
+  if (!h.run) return write(h)
+  // The holder read again now — the token, its member and role, the run's fence and its route grant (`routeRefusal`, the
+  // job's hard deadline included) — since the body was awaited after the guard (authorization review follow-up): a replay
+  // answers in `keyed`'s first synchronous stretch for the holder as it is now, and the write gets that holder.
+  const now = recordTokenNow(c, 'act')
+  if (now instanceof Response) return now
+  if (now.tokenId !== h.tokenId || !now.run || now.run.id !== h.run.id || now.run.generation !== h.run.generation) {
+    return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+  }
+  const run = now.run
   const answer = await aiRuns.keyed(
     {
-      companyId: h.member.companyId, userId: h.member.userId, role: now.value.member.role, runId: h.run.id, generation: h.run.generation,
+      companyId: now.member.companyId, userId: now.member.userId, role: now.member.role, runId: run.id, generation: run.generation,
       // The record the URL acts on (an action's, a plugin operation's, a draft's): a replay checks it is still readable.
       target: c.req.param('recordId') ?? c.req.param('messageId') ?? null,
     },
     c.req.header('Idempotency-Key'), { method: c.req.method, path: c.req.path, body }, kind,
     async () => {
-      const res = await write()
+      const res = await write(now)
       const effect = effects.get(c)
       return { status: res.status, body: await res.json().catch(() => null), ...(effect ? { effect } : {}) }
     },

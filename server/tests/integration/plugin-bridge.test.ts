@@ -245,6 +245,71 @@ describe('a frame read after the grant is awaited (second authorization review #
   })
 })
 
+describe('after a write is awaited, and the operator\'s stop (authorization review follow-up)', () => {
+  it('the operator stops the version while the grant is read: once any read sees the stop, the bridge refuses', async () => {
+    const real = services.pluginDistribution.pluginsFor.bind(services.pluginDistribution)
+    let open!: () => void
+    const gate = new Promise<void>(resolve => { open = resolve })
+    let arrived!: () => void
+    const reached = new Promise<void>(resolve => { arrived = resolve })
+    const spy = vi.spyOn(services.pluginDistribution, 'pluginsFor').mockImplementationOnce(async (companyId: string) => {
+      const listed = await real(companyId)
+      arrived()
+      await gate
+      return listed
+    })
+    try {
+      const pending = bridge(member, 'records.get', { recordId: deal })
+      await reached
+      writeFileSync(join(shelfDir, 'stopped'), 'sample-flow@0.2.0\n')
+      // Another call reads the stop file meanwhile (every plugin call does).
+      expect(await services.pluginShelf.isStopped('sample-flow', '0.2.0')).toBe(true)
+      open()
+      const got = await pending
+      expect(got).toEqual(REFUSED)
+      expect(JSON.stringify(got)).not.toContain('見本の案件')
+    } finally {
+      spy.mockRestore()
+      rmSync(join(shelfDir, 'stopped'), { force: true })
+      await services.pluginShelf.isStopped('sample-flow', '0.2.0')
+    }
+    expect((await bridge(member, 'records.get', { recordId: deal })).ok).toBe(true)
+  })
+
+  it('the plugin turned off while an action is written: done, but nothing of the record is answered', async () => {
+    const real = services.recordEngine.act.bind(services.recordEngine)
+    const spy = vi.spyOn(services.recordEngine, 'act').mockImplementationOnce(async (...a: Json[]) => {
+      const r = await (real as (...x: Json[]) => Promise<Json>)(...a)
+      db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-flow'").run(CO)
+      return r
+    })
+    const v = versionOf(deal)
+    try {
+      const got = await bridge(member, 'records.act', { recordId: deal, action: 'set_next', expectedVersion: v, args: { next_step: '止められた後の一歩' } })
+      expect(got).toEqual(REFUSED)
+      expect(JSON.stringify(got)).not.toContain('止められた後の一歩')
+      expect(versionOf(deal)).toBe(v + 1)
+    } finally {
+      spy.mockRestore()
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-flow'").run(CO)
+    }
+  })
+
+  it('the person removed while an approval request is made: nothing of it is answered', async () => {
+    const spy = vi.spyOn(services.approvals, 'request').mockImplementationOnce(async () => {
+      db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, member.userId)
+      return { ok: true, value: { outcome: 'approval-requested', approval: { id: 'approval-made-meanwhile' } } }
+    })
+    try {
+      const got = await bridge(member, 'approvals.request', { recordId: deal, operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 5 } } })
+      expect(got).toEqual(REFUSED)
+    } finally {
+      spy.mockRestore()
+      db.prepare('INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${member.userId}`, member.userId, CO, member.role, ts(), ts())
+    }
+  })
+})
+
 describe("the person's own rights", () => {
   it('who still decides: a colleague who is not the assignee cannot do it through the screen', async () => {
     const v = versionOf(deal)

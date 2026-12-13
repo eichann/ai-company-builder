@@ -1661,8 +1661,15 @@ that can provide contacts"); a member reads the service's **display name**.
   scope as well as the record before each request and before answering. An update that changes nothing outside is
   answered by the same rule; reconciling a create on no record asks the actor-or-owner/admin rule again with the role
   now; 「もう一度作る」 records its replacement also when the answer was withheld (`effect`), so the original is never
-  recreated twice; the AI route of an operation reads its token again before answering. Not yet: the HTTPS adapter's
-  DNS lookup after the precheck is guarded only for declared calls (`beforeRequest`), not the typed `call`.
+  recreated twice; the AI route of an operation reads its token again before answering. **Every** request — the
+  typed `call` as well as a declared one — asks the caller's synchronous check once more inside the way out, after the
+  host lookup (`beforeRequest`): a precheck is a `Precheck` built with `withNow(awaited, now)` (`plugin-connector.ts`;
+  `precheckFor` in `plugin-operation-checks.ts` and `plugin-import.ts`: the plugin read by the awaited part, the role,
+  records on, who may and the record by `now`), and the connector asks `lastCheck`, else `now`. An approval's answer
+  carries the operation only while the **approver** reads its record after the send (`approvals.ts` `approve`; the
+  approval is settled either way). Tests: `tests/unit/plugin-connector.test.ts` 「a typed write: access taken away while
+  the host is looked up…」, `tests/integration/approvals.test.ts` 「the approver loses the record while it is sent」,
+  `tests/unit/answer-after-await-inventory.test.ts` (every `precheckFor` uses `withNow`).
   Tests: `tests/integration/plugin-operations.test.ts` 「access taken away while the outside system answers…」, 「…never a
   third create」, 「reconciling a create on no record…」,
   `tests/unit/plugin-connector.test.ts` 「the caller's check is the last await…」 (mutation-checked).

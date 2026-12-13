@@ -58,7 +58,7 @@ import type { Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
-import { BY_PLACE, recordReader } from './record-access'
+import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
 import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { audienceOfSources, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
@@ -948,6 +948,13 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         const actor = { id: member.userId, kind: 'human' as const, source: null, onBehalfOf: stand.onBehalfOf }
         const result = await operations.executeApproved(member, requestedFor, payload, reason)
+        // The send awaited the outside system: the approver may have lost the target meanwhile (authorization review
+        // follow-up). The approval is settled as always, but the operation — its values, the record's title — is answered
+        // only while the approver reads its record now (the one read rule, the role read again).
+        const shownTo = (op: PluginOperationRecordView | null): boolean => {
+          const target = payload.record?.id ?? op?.recordId ?? null
+          return target === null || readsRecordNow(companyData.forCompany(member.companyId), member, target, deps.roleOf)
+        }
 
         const settle = (to: ApprovalState, fields: Record<string, LedgerValue>, note: string, decision: boolean) => writer.transition(member.companyId, {
           recordId: a.row.id, action: to === 'approved' ? 'approve' : to === 'stale' ? 'mark_stale' : 'mark_failed', expectedVersion: a.version, to,
@@ -971,7 +978,8 @@ export function createApprovalService(deps: ApprovalDeps) {
             // Sent and refused, or not known to have arrived: the approval is used (never retried automatically).
             const t = settle('failed', { result_operation_id: op.id }, reason, false)
             if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: member.companyId, reason: t.reason })
-            return refuse(result.kind, result.body.error as string, { ...result.body, ...(await after().then(v => (v ? { approval: v } : {}))) })
+            const body = shownTo(op) ? result.body : Object.fromEntries(Object.entries(result.body).filter(([k]) => k !== 'operation'))
+            return refuse(result.kind, result.body.error as string, { ...body, ...(await after().then(v => (v ? { approval: v } : {}))) })
           }
           // A stop, the plugin off, the requester's right gone…: nothing sent, the request stays pending.
           return result
@@ -987,7 +995,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         const v = await after()
         if (!v) return notFound()
-        return ok({ approval: v, operation })
+        return shownTo(operation) ? ok({ approval: v, operation }) : ok({ approval: v })
       })
     },
 

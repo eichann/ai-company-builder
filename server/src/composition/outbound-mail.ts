@@ -27,7 +27,7 @@ export interface OutboundMailWiringDeps {
   /** The engine's service writer (records.md "Service writer"). */
   serviceRecords: ServiceRecordWriter
   fixedPayloads: OutboundMailDeps['payloads']
-  minutes: Pick<MinutesService, 'meetingAttendees'>
+  minutes: Pick<MinutesService, 'meetingAttendees' | 'attendsNow'>
   pluginImport: Pick<PluginImportService, 'recordContacts' | 'contactProviders'>
   /** The core roles メールを送る / メールを読む / チャットに返す (connector-roles.md). */
   roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'mailSender' | 'mailReader' | 'chatSender'>
@@ -68,7 +68,9 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
       const role = access.memberOf(companyId, userId)?.role
       if (!role) return null
       const r = await minutes.meetingAttendees(companyId, userId, role, meetingId)
-      return r.ok ? r.value : null
+      // The same right, asked again later with the role as it is then (outbound-mail.ts `collect`).
+      const still = () => { const now = access.memberOf(companyId, userId)?.role; return !!now && minutes.attendsNow(companyId, userId, now, meetingId) }
+      return r.ok ? { attendees: r.value, still } : null
     },
     bundleContacts: (member, bundleId) => pluginImport.recordContacts(member, bundleId),
     contactSources: companyId => pluginImport.contactProviders(companyId),

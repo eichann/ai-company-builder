@@ -165,6 +165,23 @@ describe('plugin shelf', () => {
   })
 })
 
+describe('plugin shelf: the stop as last read (authorization review follow-up)', () => {
+  it('stoppedNow answers the newest read with no await; a slower earlier read never replaces a newer one', async () => {
+    const reads: Array<(list: string[]) => void> = []
+    const shelf = createPluginShelf({ scan: async () => ({ packages: [], problems: [] }), stopped: () => new Promise<string[]>(r => { reads.push(r) }), files: async () => null } as never)
+    expect(shelf.stoppedNow('p', '1.0.0')).toBe(false)
+    const older = shelf.isStopped('p', '1.0.0')
+    const newer = shelf.isStopped('p', '1.0.0')
+    reads[1](['p@1.0.0'])
+    expect(await newer).toBe(true)
+    expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
+    expect(shelf.stoppedNow('p', '2.0.0')).toBe(false)
+    reads[0]([])
+    expect(await older).toBe(false)
+    expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
+  })
+})
+
 describe('plugin shelf: contract 2 (plan C1)', () => {
   /** Fingerprint v1 as the shelf has always computed it (path \0 text \0 of plugin.yaml, mapping.yaml, types/ in sorted order). */
   function legacyFingerprint(dir: string): string {

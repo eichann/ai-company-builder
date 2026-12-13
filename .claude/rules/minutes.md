@@ -715,7 +715,10 @@ titles and times only, never text. Nothing while the records or 「会議と議�
 
 `services.minutes.meetingAttendees(companyId, userId, role, meetingId)` → `[{ email, name,
 organizer, external }]`, read now from the calendar with that member's grant, for the assignee
-or an attendee who may read the record: the "calendar attendee" source of verified recipients.
+or an attendee who may read the record: the "calendar attendee" source of verified recipients. The same right
+(`attendsNow`: records on, the meeting readable, one of its people) is asked again after the calendar answered, and a
+caller that awaits more asks it again with the role as it is then (outbound-mail.md "Verified recipients"). Test:
+`tests/integration/minutes.test.ts` 「no longer one of the meeting's people once the calendar answered…」.
 
 ## Which meetings (a company setting, owner decision 2026-11-01 night) — no longer gating (2026-11-04)
 

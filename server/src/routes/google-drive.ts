@@ -174,15 +174,15 @@ googleDriveAiRoute.post('/read', aiReads, serviceBody, async (c) => {
 googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
-  const actor = aiActor(h)
   const scope = jobScope(c, h)
   if (scope instanceof Response) return scope
-  return keyedWrite(c, h, 'drive-put', body, async () => {
-    const put = await googleDrive.put(h.member, { kind: 'ai', conversationId: actor.conversationId, runId: actor.runId, runGeneration: actor.runGeneration }, body, scope)
+  return keyedWrite(c, h, 'drive-put', body, async (now) => {
+    const actor = aiActor(now)
+    const put = await googleDrive.put(now.member, { kind: 'ai', conversationId: actor.conversationId, runId: actor.runId, runGeneration: actor.runGeneration }, body, scope)
     if (!put.ok) return answer(c, put)
     // A job's run links its puts to the やること its finish makes (jobs.md), never to a record its body names.
     const recordId = scope ? undefined : (body as { recordId?: unknown } | null)?.recordId
-    const linked = typeof recordId === 'string' ? linkPutToRecord(h.member, actor, recordId, put.value) : null
+    const linked = typeof recordId === 'string' ? linkPutToRecord(now.member, actor, recordId, put.value) : null
     // Linked, or done in Drive but not linked (said plainly: the member can link it from the card), or nothing to say.
     const value = linked === null ? put.value
       : linked === true ? { ...put.value, linkedTo: { recordId: recordId as string } }

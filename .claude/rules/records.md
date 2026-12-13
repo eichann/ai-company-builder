@@ -1827,8 +1827,12 @@ members-only meeting). One table, `SOURCE_RULES`, says each field's source **by 
 type whose current definition fills a field of that name on the server (`source: server`: the engine writes the quote
 and the candidate into any such type, Codex round 1); the same name filled by people is an ordinary field:
 
-- `basis` is shown only to a reader of the task's `meeting` link target **now** (a link that may be followed,
-  `linkAllowed`); `similar_to` only to a reader of the record it names; a removed source counts as unreadable; an
+- `basis` is shown only to a reader **now** of the meeting the quote came from (a link that may be followed,
+  `linkAllowed`): the record's `meeting` link **when it was made** — the earliest ledger change of `links.meeting`
+  gives its `before`, else the link now (a create writes no link change; every later change of a record link is an
+  entry) — never a meeting linked later (authorization review follow-up: a type whose `meeting` link may be changed
+  would otherwise show one meeting's quote to another meeting's readers); none or several ids then → not shown.
+  `similar_to` only to a reader of the record it names; a removed source counts as unreadable; an
   empty value is shown (it tells nothing). `source_key` is **internal**: never answered, to anyone.
 - **Every answer applies it**: a summary (`recordSummaries` / the engine's `summaryOf` with the caller's reader —
   query, detail, 探す, the inbox, decisions, every engine answer: create, act, links, share, invite, undo), 経緯 (a
@@ -1839,7 +1843,9 @@ and the candidate into any such type, Codex round 1); the same name filled by pe
   count would tell the value). The engine's own lookups (made-once slots) still use them inside the server.
 - New paths: `tests/unit/answer-after-await-inventory.test.ts` lists every summary call without a reader and every
   file naming a source field, with why it holds. Test: `tests/unit/source-slot-candidates.test.ts` 「a source's values
-  follow the source's readers now…」, `tests/unit/source-fields.test.ts` (a company type's fields; mutation-checked).
+  follow the source's readers now…」, `tests/unit/source-fields.test.ts` (a company type's fields; 「the quote is bound to
+  the meeting it came from」), `tests/unit/record-members.test.ts` 「a company type's minutes quote, end to end」 (a
+  reader of the record but not its meeting: detail, act, undo, 経緯; mutation-checked).
 
 ### Who can see it (見られる人, plan「新しい画面のデモ」K サーバー乙 ②, owner decision 2026-11-02)
 
@@ -2427,7 +2433,9 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
   Drive put only when it is the member's own receipt; an unknown kind fails closed), else
   the ordinary missing-record answer (404 `RECORD_NOT_FOUND`), nothing of the ref (test `ai-runs.test.ts`,
   `run-refs.test.ts`, mutation-checked; the same reader decides a retried job's `madeBefore`, `jobs.md`). The token and
-  the role are read again right before the replay (`keyedWrite`: the body was awaited since the guard). Another request
+  the role, and the run's route grant (`routeRefusal`, a job's hard deadline included), are read again right before the replay
+(`keyedWrite` → `recordTokenNow`: the body was awaited since the guard), and the write runs with that holder (test
+`ai-runs.test.ts` 「the same key twice…」, the grant taken away after the guard). Another request
   with that key → 409 `OPERATION_KEY_REUSED`; one still in flight → 409 `OPERATION_IN_PROGRESS`; a refused
   request (4xx, a plugin write `failed`) frees the key — **except a write that happened and whose answer was refused**
   because the caller lost the record meanwhile: the refusal carries `effect` (`Refusal.effect`, never in the body;

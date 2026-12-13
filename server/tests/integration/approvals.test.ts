@@ -75,6 +75,7 @@ const ACK = ['confidence', 'next_step']
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, services: any, db: any
 let fake: FakeHubSpot
+const arrival: { on: ((method: string, path: string) => void) | null } = { on: null }
 let server: ServerType
 let kekDir: string, shelfDir: string
 const owner = { companyId: CO, userId: 'ap-owner', role: 'owner' }
@@ -115,7 +116,8 @@ async function aiAsksAmount(externalId: string, amount: number, note = '先方�
 beforeAll(async () => {
   fake = createFakeHubSpot()
   fake.addKey(KEY)
-  server = serve({ fetch: fake.app.fetch, port: 0, hostname: '127.0.0.1' })
+  // Each request as it arrives, before the fake answers it (a race test acts there: arrival.on).
+  server = serve({ fetch: (req: Request, ...rest: unknown[]) => { arrival.on?.(req.method, new URL(req.url).pathname); return (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest) }, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
   const port = (server.address() as AddressInfo).port
   kekDir = makeTempDir('acb-ap-kek-')
@@ -462,6 +464,51 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       expect((await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '中身を確かめられません' })).status).toBe(200)
       expect(stateOf(approval.id)).toMatchObject({ state: 'sent_back' })
     } finally {
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
+    }
+  })
+})
+
+describe('the approver loses the record while it is sent (authorization review follow-up)', () => {
+  it('the approval is settled, but its answer carries no operation — no values of a record the approver no longer reads', async () => {
+    const { approval, deal } = await aiAsksAmount('1000000002', 2300000)
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('ap-s-gone', ?, '営業部/去', 'folder', ?)`).run(CO, ts())
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r9', 'ap-s-gone', 'user', 'ap-boss', 0, 0, ?)`).run(CO, ts())
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r10', 'ap-s-gone', 'user', 'ap-member', 1, 1, ?)`).run(CO, ts())
+    const before = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json).folder
+    arrival.on = method => {
+      if (method !== 'PATCH') return
+      arrival.on = null
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run('営業部/去', CO, deal)
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(fake.deal('1000000002')!.properties.amount).toBe('2300000')
+      expect(r.body.data?.operation ?? r.body.operation).toBeUndefined()
+      expect(JSON.stringify(r.body)).not.toMatch(/2,?300,?000/)
+      expect(stateOf(approval.id).state).not.toBe('pending')
+    } finally {
+      arrival.on = null
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
+    }
+  })
+
+  it('refused by the outside system after it was sent: the refusal carries no operation for an approver who lost the record', async () => {
+    const { approval, deal } = await aiAsksAmount('1000000002', 2400000)
+    const before = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json).folder
+    arrival.on = method => {
+      if (method !== 'PATCH') return
+      arrival.on = null
+      fake.faults.failNext(1, 400)
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run('営業部/去', CO, deal)
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      expect(r.body.operation).toBeUndefined()
+      expect(JSON.stringify(r.body)).not.toMatch(/2,?400,?000/)
+    } finally {
+      arrival.on = null
       db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
     }
   })
