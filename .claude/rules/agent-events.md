@@ -115,6 +115,12 @@ events through it), the read shapes and the limits. The admin re-exports the rea
   viewer of, a folder closed to them) becomes `{ kind: 'hidden' }` (no path, no name), the
   department too, and the target search (`q`, SQL `LIKE` over the full target) is re-checked
   on the masked target, so a hidden name never matches.
+- An event inside a place hidden from the manager — a file of its target, or its department, at or
+  inside a private folder they are not a reader of (or a read-restricted place they cannot read:
+  `isHiddenFrom`) — is not theirs at all (owner decision 2026-12-13, Codex review): left out of the
+  list (the cursor still moves past it) and taken off `summary`'s counts (the events of the
+  departments holding such a place are read and those inside it subtracted). Masking alone told
+  that someone worked in a hidden folder, and who. Test: `agent-events.test.ts` 「managers: …」.
 
 ## Retention
 

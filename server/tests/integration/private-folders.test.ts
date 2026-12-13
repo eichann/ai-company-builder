@@ -437,8 +437,9 @@ describe('scope repositories over git-http', () => {
         { subjectType: 'user', subjectId: 'u-hrmgr', canRead: true, canWrite: false },
       ],
     }
-    // The department's manager, not a reader of it, cannot add themselves (owner decision 2026-12-13).
-    expect((await as('hrmgr', 'PUT', `${base}/permissions/scopes/by-path`, readers)).status).toBe(403)
+    // The department's manager, not a reader of it, cannot add themselves (owner decision 2026-12-13):
+    // answered as for a folder that is not there.
+    expect((await as('hrmgr', 'PUT', `${base}/permissions/scopes/by-path`, readers)).status).toBe(400)
     expect((await as('hrmgr', 'GET', `${base}/me/scopes`)).body.data.scopes.map((s: Loose) => s.path)).not.toContain('人事/評価')
     const onPrivate = await as('owner', 'PUT', `${base}/permissions/scopes/by-path`, readers)
     expect(onPrivate.status).toBe(200)
@@ -466,12 +467,14 @@ describe('[RESERVED_PATH] in the company repository', () => {
     return pushAs(c.dir, companyUrl(), user)
   }
 
-  it('refuses a new file under a private folder\'s path, for members and the owner, naming only the folder they typed', async () => {
+  it('refuses a new file under a private folder\'s path, for members and the owner, naming no folder at all', async () => {
     for (const user of ['other', 'owner'] as const) {
       const r = await pushFiles(user, { '人事/評価/メモ.md': 'm\n', '人事/ok.md': 'ok\n' })
       expect(r.ok).toBe(false)
       expect(sectionPaths(r.output, 'RESERVED_PATH')).toEqual(['人事/評価/メモ.md'])
-      expect(r.output).toContain('『人事/評価』というフォルダ名は使えません。別の名前にしてください。')
+      // One generic reason for every refused path (Codex review 2026-12-13): not which level is taken.
+      expect(r.output).toContain('（この場所は使えません。別の名前のフォルダに保存してください。）')
+      expect(r.output).not.toContain('『人事/評価』')
       expect(r.output).not.toMatch(/非公開|private|見られる/i)
       expect(r.output).not.toContain('WRITE_DENIED')
     }
@@ -480,7 +483,8 @@ describe('[RESERVED_PATH] in the company repository', () => {
   it('case and NFC variants, deep nesting, a file at the path itself', async () => {
     const lower = await pushFiles('other', { 'sales/secret/a.md': 'a\n' })
     expect(sectionPaths(lower.output, 'RESERVED_PATH')).toEqual(['sales/secret/a.md'])
-    expect(lower.output).toContain('『sales/secret』')
+    expect(lower.output).toContain('（この場所は使えません。別の名前のフォルダに保存してください。）')
+    expect(lower.output).not.toContain('『')
     const nfd = '人事/評価'.normalize('NFD')
     const n = await pushFiles('other', { [`${nfd}/a/b/c.md`]: 'c\n' })
     expect(n.ok).toBe(false)
@@ -626,19 +630,64 @@ describe('a department manager who is not a reader of a private folder in their 
 
   it('cannot reach it through the permission editor either (no adding themselves as a reader)', async () => {
     const self = { subjectType: 'user', subjectId: 'u-hrmgr', canRead: true, canWrite: true }
-    expect((await as('hrmgr', 'POST', `${base}/permissions/rules`, { path: '人事/査定', ...self })).status).toBe(403)
-    expect((await as('hrmgr', 'PUT', `${base}/permissions/scopes/by-path`, {
-      path: '人事/査定', rules: [{ subjectType: 'everyone', canRead: false, canWrite: false }, self],
-    })).status).toBe(403)
-    expect((await as('hrmgr', 'POST', `${base}/permissions/rules`, { path: '人事/査定/中', ...self, canRead: true })).status).toBe(403)
-    expect((await as('hrmgr', 'GET', `${base}/permissions/effective?path=人事/査定`)).status).toBe(403)
-    expect((await as('hrmgr', 'GET', `${base}/permissions/folders?path=人事/査定`)).status).toBe(403)
+    for (const at of ['人事/査定', '人事/査定/中']) {
+      expect((await as('hrmgr', 'POST', `${base}/permissions/rules`, { path: at, ...self })).status).toBe(400)
+      expect((await as('hrmgr', 'PUT', `${base}/permissions/scopes/by-path`, {
+        path: at, rules: [{ subjectType: 'everyone', canRead: true, canWrite: false }, self],
+      })).status).toBe(400)
+    }
     const rule = db.prepare(`SELECT id FROM scope_rules WHERE scope_id = ? AND subject_type = 'everyone'`).get(hiddenId) as { id: string }
-    expect((await as('hrmgr', 'PATCH', `${base}/permissions/rules/${rule.id}`, { canRead: false, canWrite: false })).status).toBe(403)
-    expect((await as('hrmgr', 'DELETE', `${base}/permissions/rules/${rule.id}`)).status).toBe(403)
-    expect((await as('hrmgr', 'DELETE', `${base}/permissions/scopes/${hiddenId}/rules`)).status).toBe(403)
-    // still not a reader
+    expect((await as('hrmgr', 'PATCH', `${base}/permissions/rules/${rule.id}`, { canRead: false, canWrite: false })).status).toBe(404)
+    expect((await as('hrmgr', 'DELETE', `${base}/permissions/rules/${rule.id}`)).status).toBe(404)
+    expect((await as('hrmgr', 'DELETE', `${base}/permissions/scopes/${hiddenId}/rules`)).status).toBe(404)
+    // nothing changed: still not a reader, its rules as they were
     expect((await as('hrmgr', 'GET', `${base}/me/scopes`)).body.data.scopes.map((s: Loose) => s.path)).not.toContain('人事/査定')
+    expect(db.prepare(`SELECT can_read, can_write FROM scope_rules WHERE id = ?`).get(rule.id)).toEqual({ can_read: 0, can_write: 0 })
+  })
+
+  it('every permission-editor answer about it is the answer for a path that does not exist (Codex review 2026-12-13)', async () => {
+    const MISSING = '人事/存在しない'
+    const same = async (method: string, hiddenUrl: string, missingUrl: string, hiddenBody?: unknown, missingBody?: unknown) => {
+      const theirs = await as('hrmgr', method, hiddenUrl, hiddenBody)
+      const none = await as('hrmgr', method, missingUrl, missingBody)
+      const norm = (t: string) => t.split('人事/査定').join('<p>').split(MISSING).join('<p>').split(hiddenId).join('<id>').split(NO_ID).join('<id>')
+      expect({ status: theirs.status, body: norm(theirs.text) }, `${method} ${hiddenUrl}`).toEqual({ status: none.status, body: norm(none.text) })
+    }
+    const NO_ID = '00000000-0000-4000-8000-00000000abcd'
+    const self = { subjectType: 'user', subjectId: 'u-hrmgr', canRead: true, canWrite: true }
+    const q = (p: string) => encodeURIComponent(p)
+    for (const [hidden, missing] of [['人事/査定', MISSING], ['人事/査定/中', `${MISSING}/中`]]) {
+      await same('GET', `${base}/permissions/effective?path=${q(hidden)}`, `${base}/permissions/effective?path=${q(missing)}`)
+      await same('GET', `${base}/permissions/folders?path=${q(hidden)}`, `${base}/permissions/folders?path=${q(missing)}`)
+      await same('POST', `${base}/permissions/rules`, `${base}/permissions/rules`, { path: hidden, ...self }, { path: missing, ...self })
+      await same('POST', `${base}/permissions/rules`, `${base}/permissions/rules`,
+        { path: hidden, subjectType: 'everyone', canRead: false, canWrite: false }, { path: missing, subjectType: 'everyone', canRead: false, canWrite: false })
+      const rules = [{ subjectType: 'everyone', canRead: false, canWrite: false }, self]
+      await same('PUT', `${base}/permissions/scopes/by-path`, `${base}/permissions/scopes/by-path`, { path: hidden, rules }, { path: missing, rules })
+      await same('PUT', `${base}/permissions/scopes/by-path`, `${base}/permissions/scopes/by-path`, { path: hidden, rules: [] }, { path: missing, rules: [] })
+    }
+    const rule = (db.prepare(`SELECT id FROM scope_rules WHERE scope_id = ? AND subject_type = 'everyone'`).get(hiddenId) as { id: string }).id
+    const norm = (t: string) => t.split(rule).join('<id>').split(NO_ID).join('<id>')
+    for (const [method, path, body] of [
+      ['PATCH', 'rules/', { canRead: true, canWrite: true }],
+      ['DELETE', 'rules/', undefined],
+    ] as const) {
+      const theirs = await as('hrmgr', method, `${base}/permissions/${path}${rule}`, body)
+      const none = await as('hrmgr', method, `${base}/permissions/${path}${NO_ID}`, body)
+      expect({ status: theirs.status, body: norm(theirs.text) }).toEqual({ status: none.status, body: norm(none.text) })
+    }
+    await same('DELETE', `${base}/permissions/scopes/${hiddenId}/rules`, `${base}/permissions/scopes/${NO_ID}/rules`)
+    await same('POST', `${base}/permissions/scopes/${hiddenId}/move`, `${base}/permissions/scopes/${NO_ID}/move`, { toPath: '人事/評定' }, { toPath: '人事/評定' })
+    // Moving their own rules there, or below it, answers as for a folder that does not exist.
+    const made = await as('owner', 'POST', `${base}/permissions/rules`, { path: '人事/評定', subjectType: 'user', subjectId: 'u-other', canRead: true, canWrite: true, force: true })
+    expect(made.status).toBeLessThan(300)
+    const source = made.body.data.scope.id as string
+    for (const [hidden, missing] of [['人事/査定', MISSING], ['人事/査定/中', `${MISSING}/中`]]) {
+      await same('POST', `${base}/permissions/scopes/${source}/move`, `${base}/permissions/scopes/${source}/move`, { toPath: hidden, force: true }, { toPath: missing, force: true })
+    }
+    // nothing changed
+    expect((await as('hrmgr', 'GET', `${base}/me/scopes`)).body.data.scopes.map((s: Loose) => s.path)).not.toContain('人事/査定')
+    expect(db.prepare(`SELECT path FROM scopes WHERE id = ?`).get(source)).toEqual({ path: '人事/評定' })
   })
 
   it('owners and admins still see and manage it', async () => {
@@ -886,7 +935,7 @@ describe('push checks added by the 2026-10-22 review', () => {
       })
       expect(link.ok).toBe(false)
       expect(sectionPaths(link.output, 'RESERVED_PATH')).toEqual(['人事'])
-      expect(link.output).toContain('『人事』というフォルダ名は使えません。')
+      expect(link.output).toContain('（この場所は使えません。別の名前のフォルダに保存してください。）')
       expect(link.output).not.toContain('評価')
     }
     // … nor a file (any case), nor a gitlink

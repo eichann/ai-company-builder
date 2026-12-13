@@ -25,6 +25,7 @@ import {
   isHiddenFrom,
   isSameOrAncestorPath,
   resolveAccess,
+  scopesKnownTo,
   type PermissionRepository,
   type ScopeRule,
   type SubjectType,
@@ -181,14 +182,23 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
    * makes no new place of a company without the shared folder (owners / admins do).
    */
   function canEditPath(actor: Member, path: string): boolean {
-    if (hasFullAccess(actor.role)) return true
-    if (path === '') return false
-    if (restrictedAtOrAbove(actor.companyId, path).length > 0) return false
-    // Never at or inside a private folder the manager does not read: not theirs to know of, nor to make
-    // themselves a reader of (owner decision 2026-12-13, shared/core isHiddenFrom).
-    if (isHiddenFrom(scopesOf(actor.companyId).listWithRules(), path, actor.userId, actor.role)) return false
-    if (!placeKnown(actor, path)) return false
-    return managedFolders(actor.companyId, actor.userId).some(folder => isSameOrAncestorPath(folder, path))
+    return reach(actor, path) === 'edit'
+  }
+
+  /**
+   * canEditPath with the one difference a route must answer: `missing` — the path is at or inside a
+   * private folder the manager does not read (owner decision 2026-12-13, shared/core isHiddenFrom)
+   * where they could otherwise edit. Nothing there is theirs to change (canEditPath is false: fail
+   * closed), and every route answers it exactly as it answers a folder that does not exist there
+   * (Codex review 2026-12-13), so the answer never tells that one is there.
+   */
+  function reach(actor: Member, path: string): 'edit' | 'missing' | 'refuse' {
+    if (hasFullAccess(actor.role)) return 'edit'
+    if (path === '') return 'refuse'
+    if (restrictedAtOrAbove(actor.companyId, path).length > 0) return 'refuse'
+    if (!managedFolders(actor.companyId, actor.userId).some(folder => isSameOrAncestorPath(folder, path))) return 'refuse'
+    if (isHiddenFrom(scopesOf(actor.companyId).listWithRules(), path, actor.userId, actor.role)) return 'missing'
+    return placeKnown(actor, path) ? 'edit' : 'refuse'
   }
 
   /** Can a rule at `path` deny read? A private folder itself, or a place of a company without the shared folder. */
@@ -271,6 +281,7 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
 
   return {
     canEditPath,
+    reach,
     canMoveRulesOf,
     placeKnown,
     privatePlaceOf,
@@ -344,9 +355,20 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
       return !!folder && (await repoStore.listPrivateSubfolders(companyId, folder, path)) !== null
     },
 
-    /** A move must not involve a private folder (or anything inside / around one). */
-    touchesPrivate(companyId: string, path: string): boolean {
+    /**
+     * A move must not involve a private folder (or anything inside / around one) — of those the actor
+     * knows of: one hidden from a manager below a destination answers as the rules below it do
+     * (`TARGET_HAS_RULES`, as for any place with rules), one at or above as a missing folder (reach).
+     * The source side is canMoveRulesOf's.
+     */
+    /** The source of a move: ANY private folder at, around or inside it refuses it (PRIVATE_FOLDER) — a hidden one too, or its rules would move. */
+    sourceTouchesPrivate(companyId: string, path: string): boolean {
       return scopesOf(companyId).listWithRules().some(s => s.repoId !== null && (isSameOrAncestorPath(path, s.path) || isSameOrAncestorPath(s.path, path)))
+    },
+
+    touchesPrivate(actor: Member, path: string): boolean {
+      return scopesKnownTo(scopesOf(actor.companyId).listWithRules(), actor.userId, actor.role)
+        .some(s => s.repoId !== null && (isSameOrAncestorPath(path, s.path) || isSameOrAncestorPath(s.path, path)))
     },
 
     /** Does the folder (or one inside it) already have rules? */
@@ -430,12 +452,19 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
     },
 
     /** Every member's access at a path, and which rule decided. */
-    effective(companyId: string, path: string) {
-      const all = scopesOf(companyId).listWithRules()
+    /**
+     * Who may read and write at `path`, as `viewer` may know of it: the scopes at or inside a gate the
+     * viewer cannot read are left out (scopesKnownTo), so a path inside a hidden private folder answers
+     * exactly like a folder that does not exist there; for any other path nothing changes (a gate only
+     * decides paths inside it).
+     */
+    effective(viewer: Member, path: string) {
+      const companyId = viewer.companyId
+      const all = scopesKnownTo(scopesOf(companyId).listWithRules(), viewer.userId, viewer.role)
       const governing = findGoverningScope(all, path)
       const repo: PermissionRepository = {
         getMemberRole: (cid, uid) => memberships.roleOf(cid, uid),
-        listScopes: cid => scopesOf(cid).listWithRules(),
+        listScopes: () => all,
       }
       const rows = memberships.listByCompany(companyId)
       const users = accounts.byIds([
@@ -468,7 +497,7 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
         governingScope: governing ? { id: governing.id, path: governing.path, inherited: governing.path !== path } : null,
         // Read restriction is real for private folders (their own repository) and, without the
         // shared folder, for read-restricted places (they decide who sees the records there).
-        readRestrictionEnforced: privatePlaceOf(companyId, path) !== null || restrictedAtOrAbove(companyId, path).length > 0,
+        readRestrictionEnforced: findPrivateScope(all, path) !== null || restrictedAtOrAbove(companyId, path).length > 0,
         members,
       }
     },

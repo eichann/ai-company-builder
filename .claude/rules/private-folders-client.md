@@ -100,7 +100,8 @@ server's `[RESERVED_PATH]` and sync's recovery are the safety net.
   (`holdBackReservedPaths`: new folder prefixes of new paths, ≤ 50 per sync) or after a rejection
   (`untrackReservedPaths`: squash with the ancestor check, back up from the commit, `rm --cached`
   + delete, an exact move put back, commit, push once) → `.backups/<ts>_reserved_path/` with
-  `_metadata.json`; the server's reason lines are shown verbatim. A second rejection →
+  `_metadata.json`; the server's reason lines are shown verbatim (since 2026-12-13 one generic line
+  naming no folder, `RESERVED_PATH_GENERIC_REASON`; older servers' 『folder』 lines are still read). A second rejection →
   `errorType: 'reserved_path'`, no loop, no PENDING_PUSH. Left in place, the file would be
   rejected on every sync; ignored, it would silently never reach anyone.
 - Placing, deleting or cloning a private folder first checks that every existing segment of its

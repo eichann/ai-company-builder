@@ -75,9 +75,12 @@ or who can see it. So:
   permission matrix's sweep (every GET route as the 営業部 manager never names 営業部/人事面談), and
   `tests/unit/manager-reach-inventory.test.ts` (every server file that asks who manages what is
   listed with why it keeps this; a new one fails until checked).
-  Left: a guessed path still answers 403 in the permission editor where a missing one answers
-  400 / 404 or 200 (`/permissions/effective`), and moving rules around one answers
-  `PRIVATE_FOLDER` — existence by guessing, like `/paths/check`.
+  In the permission editor every route answers a path at or inside one (and a rule or scope id of
+  one) exactly as a folder / id that does not exist there (`permission-editor.ts` `reach`: `missing`;
+  `effective` reads only the scopes the viewer may know of; a move's destination likewise, one below
+  it answers `TARGET_HAS_RULES` as any place with rules) — test 「every permission-editor answer about
+  it is the answer for a path that does not exist」. The AI action log leaves out everything that
+  happened inside one, rows and counts (`agent-events.md`). What stays is the accepted disclosure below.
 - Admin console: 「フォルダ」 (`/companies/:id/folders`, 管理画面の見直し 2-3) holds what were the
   pages 「権限」 (tab 「だれが変えられるか」, `components/folders/permissions-view.tsx`) and
   「非公開フォルダ」 (`?tab=private`, 「見られる人を決めたフォルダ」, `private-folders-view.tsx`);
@@ -86,8 +89,19 @@ or who can see it. So:
   content. `/me/write-access` omits unreadable private folders. `/permissions*`, `/overview`,
   `/push-rejections`, `/private-folders*` are owner/admin/manager-only, and managers see only
   their departments'. Orphan warnings never consider private folders or rules inside them.
-- `[RESERVED_PATH]` and 409 messages name only what the caller typed:
-  「『<path>』というフォルダ名は使えません。別の名前にしてください。」
+- 409 messages name only what the caller typed:
+  「『<path>』というフォルダ名は使えません。別の名前にしてください。」 A `[RESERVED_PATH]` rejection names
+  no folder at all (2026-12-13, Codex review): each refused path is followed by the same one line
+  「（この場所は使えません。別の名前のフォルダに保存してください。）」, whatever the cause (inside one, or a
+  file where a folder above one must stay); released apps parse the path lines only (the reason
+  line is shown; `client/electron/sync/reserved-path.ts` reads both the old and the new one).
+- **Accepted, known disclosure** (owner decision 2026-12-13): that a path is taken cannot be hidden —
+  two folders cannot share one path, so `POST /paths/check` (`usable`, never a reason), a
+  `[RESERVED_PATH]` rejection, a 409 on create and moving rules from a place that holds one
+  (`PRIVATE_FOLDER`) all tell someone who guesses the exact path that something is there. They tell
+  nothing else (not that it is private, nor who reads it, nor what is inside), and `/paths/check`
+  is rate-limited (60 paths a minute). The app's own refusal names the first unusable prefix of
+  what the member typed (found with `/paths/check`): the same fact. Findings 5 and 17 accept this.
 - `/me/scopes` sends nothing about unreadable folders (salted hashes were dropped on
   2026-10-22: short Japanese names were brute-forceable). `company_path_salts` stays in the
   schema, unused.
