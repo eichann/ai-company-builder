@@ -1669,7 +1669,9 @@ that can provide contacts"); a member reads the service's **display name**.
   carries the operation only while the **approver** reads its record after the send, and the card after it is
   built for the approver's role read again (`approvals.ts` `approve`; the approval is settled either way). `now`
   also reads the installs again (the business plugin and its connector on, same versions, same mapping version), so
-  a policy changed during the host lookup stops the write; the mapping check's typed calls use `withNow` too. Tests: `tests/unit/plugin-connector.test.ts` 「a typed write: access taken away while
+  a policy changed during the host lookup stops the write (compared with the plugin the request was prepared from:
+  versions, mapping version, key); the mapping check's typed calls use `withNow` too and its report is answered only
+  to a still owner/admin; contract-3 calls (`plugin-calls.ts`) build their precheck with `withNow` (inventory test). Tests: `tests/unit/plugin-connector.test.ts` 「a typed write: access taken away while
   the host is looked up…」, `tests/integration/approvals.test.ts` 「the approver loses the record while it is sent」,
   `tests/unit/answer-after-await-inventory.test.ts` (every `precheckFor` uses `withNow`).
   Tests: `tests/integration/plugin-operations.test.ts` 「access taken away while the outside system answers…」, 「…never a

@@ -82,6 +82,8 @@ export function createPluginMappingCheckService(deps: PluginMappingCheckDeps) {
         }
         report.objects[object] = checkMappingAgainstProperties(plugin.manifest, plugin.mapping, object, properties)
       }
+      // The last request awaited: the report goes only to someone who is still an owner/admin (Codex follow-up round 2).
+      if (roleNow() !== null) return refuse('forbidden', PLUGINS_FORBIDDEN)
       return ok(report)
     },
   }

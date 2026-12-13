@@ -248,10 +248,13 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       // or another mapping (field policies live in the packages and the mapping) since `seen` → not sent (Codex
       // follow-up round 1).
       const installs = companyData.forCompany(member.companyId).plugins
-      const own = installs.install(seen.pluginId)
-      const connector = installs.install(seen.connectorId)
-      if (!own || !own.enabled || own.version !== seen.version || own.mappingVersion !== seen.mappingVersion) return 'policy-changed'
-      if (!connector || !connector.enabled || connector.version !== seen.connectorVersion) return 'policy-changed'
+      // Compared with the plugin the request was prepared from (`plugin`), not only the last read: an upgrade or a new
+      // key in between is a change too (Codex follow-up round 2).
+      const own = installs.install(plugin.pluginId)
+      const connector = installs.install(plugin.connectorId)
+      if (!own || !own.enabled || own.version !== plugin.version || own.mappingVersion !== plugin.mappingVersion) return 'policy-changed'
+      if (!connector || !connector.enabled || connector.version !== plugin.connectorVersion || connector.keyId !== plugin.keyId) return 'policy-changed'
+      if (seen.fingerprint !== plugin.fingerprint || seen.keyId !== plugin.keyId) return 'policy-changed'
       if (!policyOk(seen)) return 'policy-changed'
       return null
     }

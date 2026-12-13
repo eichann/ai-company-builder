@@ -23,7 +23,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { EXTERNAL_ID_RE, type ConnectorResult, type PluginConnector } from './plugin-connector'
+import { EXTERNAL_ID_RE, withNow, type ConnectorResult, type PluginConnector } from './plugin-connector'
 import { notActive, type OperationActor } from './plugin-operation-common'
 import type { PluginOperationService } from './plugin-operations'
 import type { ActivePlugin, PluginService } from './plugins'
@@ -300,8 +300,10 @@ export function createPluginCalls(deps: PluginCallDeps) {
       // awaits (and once more after the key, `lastCheck`).
       const repeated = gate.precheckFor(member, whoActor, plugin, call.who, null, '', () => true)
       let stopped: string | null = null
-      const precheck = async () => { stopped = aiStop(member, actor) ?? await repeated() ?? permit?.check() ?? null; return stopped }
-      const lastCheck = permit ? () => { stopped = aiStop(member, actor) ?? permit.check(); return stopped } : undefined
+      // The synchronous part (`now`) is asked again inside the way out, after the host lookup (Codex follow-up round 2).
+      const nowCheck = () => { stopped = aiStop(member, actor) ?? repeated.now?.() ?? permit?.check() ?? null; return stopped }
+      const precheck = withNow(async () => { stopped = aiStop(member, actor) ?? await repeated() ?? permit?.check() ?? null; return stopped }, nowCheck)
+      const lastCheck = permit ? nowCheck : undefined
       const stoppedRefusal = (reason: string | null) => refuse('conflict', 'いまは読めません', { code: 'CALL_STOPPED', reason })
       const account = await accountRefusal(member, plugin, precheck)
       if (account) return stopped ? stoppedRefusal(stopped) : account
@@ -396,7 +398,9 @@ export function createPluginCalls(deps: PluginCallDeps) {
       }
       const repeated = gate.precheckFor(member, actor, plugin, call.who, null, '', () => true)
       let stopped: string | null = null
-      const precheck = async () => { stopped = aiStop(member, actor) ?? await repeated(); return stopped }
+      // The synchronous part (`now`) is asked again inside the way out, after the host lookup (Codex follow-up round 2).
+      const precheck = withNow(async () => { stopped = aiStop(member, actor) ?? await repeated(); return stopped },
+        () => { stopped = aiStop(member, actor) ?? repeated.now?.() ?? null; return stopped })
       const account = await accountRefusal(member, plugin, precheck)
       if (account) return stopped ? refuse('conflict', 'いまは書けません', { code: 'CALL_STOPPED', reason: stopped }) : account
 

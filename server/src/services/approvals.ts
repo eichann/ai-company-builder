@@ -966,7 +966,9 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (role === null) return null
           const approverNow = { ...member, role }
           const again = load(approverNow, a.row.id)
-          return again ? await view(approverNow, again) : null
+          const card = again ? await view(approverNow, again) : null
+          // `view` awaited the plugin: the role read once more, the card dropped if it changed (Codex follow-up round 2).
+          return card && deps.roleOf(member.companyId, member.userId) === role ? card : null
         }
 
         if (!result.ok) {

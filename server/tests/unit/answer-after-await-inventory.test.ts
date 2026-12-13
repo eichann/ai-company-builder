@@ -140,6 +140,13 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     expect(text('services/plugin-mapping-check.ts')).toMatch(/withNow\(/)
   })
 
+  it('every declared (contract-3) call that acts for a person passes a Precheck built with withNow (Codex follow-up round 2)', () => {
+    const src = text('services/plugin-calls.ts')
+    const prechecks = src.match(/const precheck = [^\n]*/g) ?? []
+    expect(prechecks.length).toBeGreaterThan(0)
+    expect(prechecks.filter(l => !l.includes('withNow(')), 'build it with withNow(awaited, now)').toEqual([])
+  })
+
   it('every precheck builder has a synchronous part asked right before sending', () => {
     const builders = files().filter(f => /function precheckFor\(/.test(text(f)))
     expect(builders.length).toBeGreaterThan(0)
