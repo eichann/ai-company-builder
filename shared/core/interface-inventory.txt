@@ -2,11 +2,25 @@
 *	code	client/src/features/plugins/model.ts	peekItems	# a plugin tab's peek lists the member's items whose type claims the interface its ui.peek names
 *	code	server/src/services/minutes.ts	typesImplementing	# the types in force claiming bundle / counterpart: the まとまり kinds a meeting may be filed under
 *	code	server/src/services/record-engine/act.ts	prepare	# an action's record links: a target fits an interface link when its type claims the interface
+*	code	server/src/services/record-engine/bundle-place.ts	followLinkRefusal	# a parent link's refusal names the interface by its label (interfaceDef)
 *	code	server/src/services/record-engine/bundle-place.ts	parentFits	# a place_follows parent fits its link when its type claims the link's interface
 *	code	server/src/services/record-engine/links.ts	interfaceLinkMisses	# a create's interface link takes only live, readable records whose type claims the interface (else BAD_LINK)
+*	code	server/src/services/record-engine/links.ts	interfaceLinkRefusal	# an interface link's BAD_LINK refusal names the interface by its label (interfaceDef)
 *	code	server/src/services/record-engine/record-links.ts	recordLink	# linking a record later: the target fits an interface link when its type claims the interface
 *	code	server/src/services/records.ts	query	# POST /records/query { implements }: the types claiming the asked interface
+*	code	shared/core/interface-usage.ts	has	# a proposal keeps an interface when it has the canonical name
+*	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names made canonical
+*	code	shared/core/interface-usage.ts	interfaceInventoryLines	# code places listed under the interface's canonical name
+*	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under the canonical name
+*	code	shared/core/interface-usage.ts	interfaceWho	# a who-entry's interface named canonically
+*	code	shared/core/plugin-flow-declaration.ts	parseUi	# a plugin's ui.peek.implements must be an interface (isInterfaceName; the message lists interfaceNames)
 *	code	shared/core/record-types.ts	compareTypeDefinitions	# a new version that stops claiming an interface is a breaking change
+*	code	shared/core/record-types.ts	implementsInterface	# the accessor: a claim matches under its canonical name (old names read as new)
+*	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise under its canonical name
+*	code	shared/core/record-types.ts	interfaceProblems	# a definition keeps an interface's promise (fields, options, final states); against a proposal for interfaceImpact
+*	code	shared/core/record-types.ts	isInterfaceName	# the accessor: a name (or an old name) is an interface
+*	code	shared/core/record-types.ts	linkPersonOk	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
+*	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a request
 bundle	claimed-by	project
 bundle	code	client/electron/features/after-meeting/ipc.ts	readDeals	# the after-meeting card reads deals from the bundle type that has a 確度 field
 bundle	code	client/electron/features/record-views/ipc.ts	card	# the record card treats a bundle as a 案件・プロジェクト (its work list, members, private choice)
@@ -18,11 +32,13 @@ bundle	code	client/shared/record-views.ts	recordKindOf	# a record whose type cla
 bundle	code	client/shared/records-table.ts	rank	# the records table orders bundle types right after tasks
 bundle	code	client/shared/thing-words.ts	thingKindOf	# a bundle record is called a 案件・プロジェクト in the app's words
 bundle	code	client/src/app/AppShell.tsx	recordCard	# a bundle card opened is remembered as a bundle (recent looks)
+bundle	code	client/src/features/search/model.ts	paletteItems	# a palette hit of a bundle is remembered as a bundle (recent looks)
 bundle	code	server/src/services/approvals.ts	recordDecision	# the approval's decision links the bundle when the approved record is one
 bundle	code	server/src/services/approvals.ts	request	# an approval request is linked to its record under bundle when that record is one
 bundle	code	server/src/services/approvals.ts	sameAs	# 「同じものがある」 links the existing record under bundle when it is one
 bundle	code	server/src/services/bundle-kinds.ts	businessBundles	# a department's 束ねる種類: an enabled business plugin's type claiming bundle
 bundle	code	server/src/services/decisions.ts	fits	# a decision's bundle link takes any record whose type claims bundle
+bundle	code	server/src/services/decisions.ts	record	# a decision's bad bundle link is refused naming the bundle interface's label
 bundle	code	server/src/services/outbound-mail.ts	readable	# a mail draft's source of kind bundle must be a record whose type claims bundle
 bundle	code	server/src/services/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
 bundle	code	server/src/services/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle

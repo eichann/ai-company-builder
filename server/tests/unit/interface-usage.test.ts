@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { interfaceImpact, interfaceUsage } from '../../shared/core/interface-usage'
-import { INTERFACES, interfaceProblems, parseTypeFile, type InterfaceDef, type TypeDefinition } from '../../shared/core/record-types'
+import { compareTypeDefinitions, implementsInterface, INTERFACE_ALIASES, interfaceDef, INTERFACES, interfaceProblems, isInterfaceName, parseTypeFile, type InterfaceDef, type TypeDefinition } from '../../shared/core/record-types'
 
 const core = coreTypeDefinitions()
 const parse = (name: string, text: string): TypeDefinition => {
@@ -112,5 +112,41 @@ describe('interfaceImpact', () => {
   it('interfaceProblems checks against the set given, INTERFACES by default', () => {
     expect(interfaceProblems('bundle', deal)).toEqual([])
     expect(interfaceProblems('bundle', deal, proposed(i => { i.bundle.fields.due = 'date' }))).toHaveLength(1)
+  })
+})
+
+describe('an alias (an old interface name read as a new one, design 2026-12-13)', () => {
+  it('legacy claims, interface links and link:<link>.<field> who-entries validate and answer under the new name', () => {
+    const before = { ...INTERFACES }
+    try {
+      // request → work, bundle → group: the table keyed by the new names, the old ones only as aliases.
+      INTERFACES.work = INTERFACES.request; delete INTERFACES.request
+      INTERFACES.group = INTERFACES.bundle; delete INTERFACES.bundle
+      INTERFACE_ALIASES.request = 'work'
+      INTERFACE_ALIASES.bundle = 'group'
+      // The core types still say implements: [request], interface: bundle, who: link:bundle.owner, hand_to.
+      const parsed = coreTypeDefinitions()
+      const task = parsed.find(t => t.name === 'task')!
+      const decision = parsed.find(t => t.name === 'decision')!
+      expect(implementsInterface(task, 'work')).toBe(true)
+      expect(implementsInterface(task, 'request')).toBe(true)
+      expect(isInterfaceName('bundle') && isInterfaceName('group')).toBe(true)
+      expect(interfaceDef('bundle')).toBe(INTERFACES.group)
+      expect(interfaceProblems('request', task)).toEqual([])
+      // A stored link to `bundle` compared with a new version saying `group` is not breaking.
+      const next = { ...task, version: task.version + 1, implements: task.implements.map(i => (i === 'request' ? 'work' : i)), links: { ...task.links, bundle: { ...task.links.bundle, target: 'group' } } }
+      expect(compareTypeDefinitions(task, next).breaking).toEqual([])
+      const u = interfaceUsage(parsed)
+      expect(u.work.claimedBy).toContain('task')
+      expect(u.group.links).toContainEqual({ type: 'task', link: 'bundle' })
+      expect(u.group.who).toContainEqual({ type: 'decision', action: 'confirm', link: 'bundle', field: 'owner' })
+      expect(Object.keys(u)).not.toContain('request')
+      expect(decision.implements).toEqual([])
+    } finally {
+      for (const k of Object.keys(INTERFACES)) delete INTERFACES[k]
+      Object.assign(INTERFACES, before)
+      for (const k of Object.keys(INTERFACE_ALIASES)) delete INTERFACE_ALIASES[k]
+    }
+    expect(isInterfaceName('work')).toBe(false)
   })
 })

@@ -15,8 +15,8 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { interfaceInventoryLines, VARIABLE_INTERFACE } from '../../shared/core/interface-usage'
-import { INTERFACES } from '../../shared/core/record-types'
-import { REPO_ROOT, scanInterfaceCode, scanRepositoryInterfaceCode } from '../helpers/interface-code-sites'
+import { INTERFACES, isInterfaceName } from '../../shared/core/record-types'
+import { IMPLEMENTS_READS, REPO_ROOT, scanInterfaceCode, scanRepositoryInterfaceCode } from '../helpers/interface-code-sites'
 
 const GOLDEN = join(REPO_ROOT, 'shared/core/interface-inventory.txt')
 /** A code line's note: what that code does with the interface (hand-written, kept by the regeneration). */
@@ -35,8 +35,13 @@ describe('interface inventory', () => {
     expect(scan.bypasses).toEqual([])
   })
 
+  it('every reviewed copy of an implements list is still there', () => {
+    const used = new Set(scan.readsAllowed)
+    expect(Object.keys(IMPLEMENTS_READS).filter(k => !used.has(k))).toEqual([])
+  })
+
   it('every interface name written in code is an interface', () => {
-    const unknown = scan.sites.filter(s => s.interface !== VARIABLE_INTERFACE && !Object.prototype.hasOwnProperty.call(INTERFACES, s.interface))
+    const unknown = scan.sites.filter(s => s.interface !== VARIABLE_INTERFACE && !isInterfaceName(s.interface))
     expect(unknown).toEqual([])
   })
 
@@ -68,34 +73,52 @@ describe('interface inventory', () => {
 
 describe('the code scan', () => {
   const sitesOf = (text: string, file = 'server/src/services/x.ts') => scanInterfaceCode(file, text)
+  const names = (text: string) => sitesOf(text).sites.map(s => s.interface).sort()
 
-  it('finds each way of naming an interface, once per name and file', () => {
+  it('finds each way of naming an interface, once per name and place', () => {
     const r = sitesOf([
-      "if (implementsInterface(def, 'request')) a()",
-      "if (implementsInterface(other, 'request')) b()",
-      'const ok = implementsInterface(def, link.target)',
-      "query({ implements: 'bundle' })",
-      "note({ implements: ['counterpart'] })",
-      'const words = \'records_query（implements: "prepared"）で探す\'',
+      "function a(def) { if (implementsInterface(def, 'request')) x(); if (implementsInterface(other, 'request')) y() }",
+      'function b(def, link) { return implementsInterface(def, link.target) }',
+      "function c() { return interfaceDef('counterpart')?.label }",
+      'function d(v) { return isInterfaceName(v) }',
     ].join('\n'))
     expect(r.bypasses).toEqual([])
-    expect(r.sites.map(s => s.interface).sort()).toEqual(['*', 'bundle', 'counterpart', 'prepared', 'request'])
+    expect(r.sites.map(s => `${s.interface} ${s.where}`).sort()).toEqual(['* b', '* d', 'counterpart c', 'request a'])
   })
 
-  it('flags reading an implements list or INTERFACES directly', () => {
-    const r = sitesOf([
+  it('finds names declared in code: properties, conditions, links, strings quoted either way or not', () => {
+    expect(names("query({ implements: 'bundle' })")).toEqual(['bundle'])
+    expect(names("note({ implements: ['counterpart'] })")).toEqual(['counterpart'])
+    expect(names("look({ implements: r.thing === 'x' ? ['bundle'] : undefined })")).toEqual(['bundle'])
+    expect(names("const links = { owner: { interface: 'bundle', cardinality: 'one' } }")).toEqual(['bundle'])
+    expect(names('const t = \'records_query（implements: "prepared"）で探す\'')).toEqual(['prepared'])
+    expect(names('const t = "records_query（implements: \'prepared\'）で探す"')).toEqual(['prepared'])
+    expect(names("const yaml = 'ui:\\n  peek: { implements: request, state_group: mine }'")).toEqual(['request'])
+    expect(names("const yaml = 'links:\\n  x: { interface: outside_event }'")).toEqual(['outside_event'])
+    // what a function inside the value compares is not a name
+    expect(names("look({ implements: l.implements.filter((x): x is string => typeof x === 'string') })")).toEqual([])
+  })
+
+  it('flags every read of an implements list or the table outside the accessor and its reviewed copies', () => {
+    const forms = [
       "def.implements.includes('request')",
-      "types.get(t)?.definition.implements.some(i => i === 'bundle');",
+      "types.get(t)?.definition.implements.some(i => i === 'bundle')",
       "(d.implements ?? []).includes('bundle')",
       "r.implements?.includes('counterpart')",
+      "def['implements'].includes('request')",
+      'const list = def.implements',
+      "def.implements.filter(i => i === 'bundle').length > 0",
+      'const { implements: claimed } = def',
       'INTERFACES[link.target]?.label',
-    ].join('\n'))
-    expect(r.bypasses.map(b => b.split(' ')[0])).toEqual([
-      'server/src/services/x.ts:1', 'server/src/services/x.ts:2', 'server/src/services/x.ts:3', 'server/src/services/x.ts:4', 'server/src/services/x.ts:5',
-    ])
+      "INTERFACE_ALIASES['request']",
+    ]
+    for (const form of forms) expect(sitesOf(`function f(def, d, r, types, t, link) { ${form} }`).bypasses, form).toHaveLength(1)
   })
 
-  it('lets the two owners of the table read INTERFACES', () => {
-    expect(sitesOf('const n = Object.keys(INTERFACES)', 'shared/core/interface-usage.ts').bypasses).toEqual([])
+  it('lets only the accessors read the table, and writing implements is no read', () => {
+    expect(sitesOf('function interfaceNames() { return Object.keys(INTERFACES) }', 'shared/core/record-types.ts').bypasses).toEqual([])
+    expect(sitesOf('function other() { return Object.keys(INTERFACES) }', 'shared/core/record-types.ts').bypasses).toHaveLength(1)
+    expect(sitesOf('function interfaceNames() { return Object.keys(INTERFACES) }', 'shared/core/interface-usage.ts').bypasses).toHaveLength(1)
+    expect(sitesOf("function f(q) { q.implements = 'bundle' }").bypasses).toEqual([])
   })
 })

@@ -548,26 +548,42 @@ export const INTERFACES: Record<string, InterfaceDef> = {
 }
 
 /**
+ * Old interface names read as another (design 2026-12-13, Work / Actor / Artifact: `request` → `work` …):
+ * empty today. Stored definitions, plugin files and the wire keep the name they were written with; every
+ * question about an interface goes through `canonicalInterface`, so filling this table (and renaming the key
+ * of `INTERFACES`) is the whole rename — no caller changes. The test that fills it for a moment:
+ * `server/tests/unit/interface-usage.test.ts` "an alias".
+ */
+export const INTERFACE_ALIASES: Record<string, string> = {}
+
+/** The name interface `name` is kept under in `INTERFACES` (itself unless it is an old name). */
+export function canonicalInterface(name: string): string {
+  return Object.prototype.hasOwnProperty.call(INTERFACE_ALIASES, name) ? INTERFACE_ALIASES[name] : name
+}
+
+/**
  * Whether a type claims interface `name` — **the one place code asks it** (records.md "Interface
- * inventory"). Every branch on an interface goes through here (and `interfaceDef` /
- * `isInterfaceName`), never through `implements` itself, so a later renamed interface read under its
- * old name too (design 2026-12-13, `canonicalInterface`) changes this function, not the callers. The
- * places that call it are listed in `shared/core/interface-inventory.txt`
- * (`server/tests/unit/interface-inventory.test.ts` fails on an unlisted one).
+ * inventory"). Every question about an interface goes through here, `interfaceDef`, `isInterfaceName`
+ * and `interfaceNames` — never through an `implements` list or `INTERFACES` itself — so an old name read
+ * as a new one (`INTERFACE_ALIASES`) works everywhere at once. The places that call them are listed in
+ * `shared/core/interface-inventory.txt` (`server/tests/unit/interface-inventory.test.ts` fails on an
+ * unlisted one and on any other read).
  */
 export function implementsInterface(def: { readonly implements?: readonly string[] } | null | undefined, name: string): boolean {
   const claimed = def?.implements
-  return claimed !== undefined && claimed.includes(name)
+  if (claimed === undefined) return false
+  const wanted = canonicalInterface(name)
+  return claimed.some(i => canonicalInterface(i) === wanted)
 }
 
-/** Whether `name` is an interface of `INTERFACES` (the parser's and the plugin declarations' check). */
+/** Whether `name` is an interface of `INTERFACES`, under its name or an old one (the parser's and the plugin declarations' check). */
 export function isInterfaceName(name: unknown): name is string {
-  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, name)
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, canonicalInterface(name))
 }
 
 /** Interface `name`'s promise (its label, fields…), or undefined for a name that is none. */
 export function interfaceDef(name: string): InterfaceDef | undefined {
-  return isInterfaceName(name) ? INTERFACES[name] : undefined
+  return isInterfaceName(name) ? INTERFACES[canonicalInterface(name)] : undefined
 }
 
 /** Every interface's name (the parser's messages). */
@@ -578,11 +594,12 @@ export function interfaceNames(): string[] {
 /**
  * Why a definition does not keep the promise of interface `name` (empty =
  * it does): the parser's check of `implements`. `interfaces`: the set to check
- * against — `INTERFACES` unless a proposed change is being weighed
- * (`interfaceImpact`, `shared/core/interface-usage.ts`).
+ * against — `INTERFACES` (through `interfaceDef`, old names included) unless a
+ * proposed change is being weighed (`interfaceImpact`, `shared/core/interface-usage.ts`).
  */
-export function interfaceProblems(name: string, def: Pick<TypeDefinition, 'fields' | 'final'>, interfaces: Readonly<Record<string, InterfaceDef>> = INTERFACES): string[] {
-  const i = Object.prototype.hasOwnProperty.call(interfaces, name) ? interfaces[name] : undefined
+export function interfaceProblems(name: string, def: Pick<TypeDefinition, 'fields' | 'final'>, interfaces?: Readonly<Record<string, InterfaceDef>>): string[] {
+  const key = canonicalInterface(name)
+  const i = interfaces === undefined ? interfaceDef(name) : Object.prototype.hasOwnProperty.call(interfaces, key) ? interfaces[key] : undefined
   if (!i) return [`共通の型「${name}」はありません`]
   const out: string[] = []
   for (const [fname, kind] of Object.entries(i.fields)) {
@@ -709,7 +726,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       if (l.interface !== undefined) {
         // An interface target: any type implementing it. Named explicitly, so an unknown one is an error (a type target is only a label).
         if (l.target !== undefined) { err(`つながり「${lname}」には target か interface のどちらか一方を書いてください`); continue }
-        if (typeof l.interface !== 'string' || !Object.prototype.hasOwnProperty.call(INTERFACES, l.interface)) { err(`つながり「${lname}」の interface「${String(l.interface)}」という共通の型はありません（${Object.keys(INTERFACES).join(' / ')}）`); continue }
+        if (!isInterfaceName(l.interface)) { err(`つながり「${lname}」の interface「${String(l.interface)}」という共通の型はありません（${interfaceNames().join(' / ')}）`); continue }
         target = l.interface
         toInterface = true
       } else {
@@ -799,7 +816,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
   if (!implementsRaw) err('implements は共通の型の名前の並びで書いてください')
   else {
     for (const i of implementsRaw) {
-      if (typeof i !== 'string' || !Object.prototype.hasOwnProperty.call(INTERFACES, i)) { err(`共通の型「${String(i)}」はありません`); continue }
+      if (!isInterfaceName(i)) { err(`共通の型「${String(i)}」はありません`); continue }
       implementsList.push(i)
       for (const problem of interfaceProblems(i, { fields, final })) err(problem)
     }
@@ -857,7 +874,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       const linkPersonOk = (w: string) => {
         const lp = linkPersonWho(w)
         const l = lp ? links[lp.link] : undefined
-        return !!lp && !!l && l.targetIsInterface === true && INTERFACES[l.target]?.fields[lp.field] === 'person'
+        return !!lp && !!l && l.targetIsInterface === true && interfaceDef(l.target)?.fields[lp.field] === 'person'
       }
       const entryOk = (w: unknown) => typeof w === 'string' && (personFields.has(w) || (ACTION_ACTORS as readonly string[]).includes(w) || ROLE_REF_RE.test(w) || linkWhoOk(w) || linkPersonOk(w))
       const whoOk = !!who && who.length > 0 && who.every(entryOk)
@@ -1022,7 +1039,7 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
   for (const [n, l] of Object.entries(prev.links)) {
     const m = next.links[n]
     if (!m) breaking.push(`つながり「${n}」を消す（名前を変える）`)
-    else if (m.target !== l.target || !!m.targetIsInterface !== !!l.targetIsInterface || m.cardinality !== l.cardinality) breaking.push(`つながり「${n}」の相手・数を変える`)
+    else if ((m.targetIsInterface ? canonicalInterface(m.target) !== canonicalInterface(l.target) : m.target !== l.target) || !!m.targetIsInterface !== !!l.targetIsInterface || m.cardinality !== l.cardinality) breaking.push(`つながり「${n}」の相手・数を変える`)
   }
   for (const s of prev.states) if (!next.states.includes(s)) breaking.push(`状態「${s}」を消す（名前を変える）`)
   for (const a of Object.keys(prev.actions)) if (!(a in next.actions)) breaking.push(`操作「${a}」を消す（名前を変える）`)

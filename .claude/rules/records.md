@@ -983,10 +983,20 @@ that code does there**, after `\t# `, written by hand. Built by `interfaceInvent
 `server/tests/helpers/interface-code-sites.ts`).
 
 - **One accessor**: code asks `implementsInterface(def, name)`, `interfaceDef(name)`, `isInterfaceName`,
-  `interfaceNames` (`record-types.ts`) — never `x.implements.includes/some/indexOf/…` nor `INTERFACES`
-  outside `record-types.ts` and `interface-usage.ts`. So reading an old interface name as a new one (design
-  2026-12-13, Work / Actor / Artifact: `canonicalInterface`) changes the accessor and the inventory's data,
-  not its callers.
+  `interfaceNames` (`record-types.ts`) — the parser, `interfaceProblems` and `compareTypeDefinitions` too.
+  Each goes through `canonicalInterface`, which reads an old name as the new one from `INTERFACE_ALIASES`
+  (empty today). So the Work / Actor / Artifact rename (design 2026-12-13) is: rename the key of
+  `INTERFACES`, add the old name to `INTERFACE_ALIASES` — stored definitions, plugin files, links and the
+  wire keep the name they were written with, and claims, links, `link:<link>.<field>` who-entries and
+  breaking-change checks all answer under the new one (test: `interface-usage.test.ts` "an alias").
+- **The guard is structural** (the TypeScript syntax tree, not a pattern): every read of an `implements`
+  property (`x.implements`, `x?.implements`, `x['implements']`, `{ implements } = x` — so a variable in
+  between or `.filter` does not get round it) outside the accessor and the reviewed copies in
+  `IMPLEMENTS_READS` (`server/tests/helpers/interface-code-sites.ts`, each with why; an entry no read uses
+  fails as stale), and every read of `INTERFACES` / `INTERFACE_ALIASES` outside their accessors, fails.
+  Inventory lines come from every accessor call and every interface name declared in code (`implements:` /
+  `interface:` properties, also under a condition; `implements:` / `interface:` in a string, quoted or not).
+  A fully computed key (`x[k]`) is not seen.
 - `server/tests/unit/interface-inventory.test.ts` fails when code goes around the accessor, names something
   that is no interface, claims / links / branches on an interface without the inventory listing it, when a
   listed fact is gone (stale), or when a code place says nothing (or `TODO`) about what it does. After an
@@ -994,8 +1004,8 @@ that code does there**, after `\t# `, written by hand. Built by `interfaceInvent
   (kept descriptions stay; a new place gets `TODO` and still fails until described), then review the diff.
   So adding or changing a behaviour of an interface is a change of the inventory, never a silent edit.
 - **A known list, not a proof**: code reading only a promised field's name (`identity.ts` reading `domain`,
-  `email`) is not found; a second branch inside an already listed function adds no line (say it in the
-  existing description).
+  `email`) is not found; **a new branch inside an already listed function adds no line** (say it in the
+  existing description — review, not the test, catches it).
 - **Before a PR that changes a promise** (a field, an option, final states, an interface added or dropped):
   run `node --import tsx src/cli/interface-usage.ts --proposal <interfaces after.json> [<companyId>]` on the
   server (read only: DB opened `readonly`, nothing written, the plugin shelf only read; prints internal names
