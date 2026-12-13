@@ -404,6 +404,34 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   (lexically outside keeps `Access denied: path is outside allowed directories`). Why: a link a
   teammate committed (`営業/メモ.md -> ~/.zshrc`, `資料 -> /`) let the app read and overwrite
   anything the member's account can (IPC security review, 2026-10). Test: `ipc-path-guard.test.ts`.
+- **Which folders are roots** (security review 2026-12-13 #13): a folder the member picked in the dialog
+  (`dialog:selectDirectory`), a working folder `companySetup:openWorkingFolder` checked, or a remembered company folder
+  `fs:openCompanyFolder(companyId, folder)` opened — only for a company of the signed-in account and only that company's
+  folder (a clone whose origin is its repository, or, without the shared folder, one with no `.git` that this account
+  chose as the company's working folder before — `services/account-folders.ts`, per account; at the update, the first
+  account signed in after it keeps the folders it opens, unless another account chose one since (`upgrade.json`,
+  `claimUpdate`/`usedBeforeUpdate`) —; `features/fs/company-roots.ts`). The default parent
+  (`companySetup:defaultParentFolder`, `~/AI Company Builder`) is never a root: the setup handlers take only a company
+  folder directly in it (no link, never deeper: `placeOf`), and the folder becomes a root once it is set up as this
+  account's (Codex review 2026-12-13 round 2 #1; `ipc-app.test.ts` 「the default company folder…」). `fs:registerAllowedRoot` adds no new root (only a folder already inside one). Every
+  root goes at a sign-out and when another account signs in (`AllowedRoots.clear`, `main.ts`). The folder dialog,
+  `fs:openCompanyFolder`, `companySetup:openWorkingFolder` and `git:setupCompanyRemote` are pinned to the sign-in they
+  were asked in (`generation`): one answered after a sign-out or another sign-in adds and remembers nothing. Offline,
+  `git:setupCompanyRemote` on this company's clone still settles and opens it (the screen goes on with it). Before a folder is added, what another account or an older app left in it is put away
+  (`beforeOpening`, `private-folders-client.md`). The harness makes roots through the dialog (`h.allowRoot`). Tests:
+  `ipc-fs.test.ts` 「roots: …」.
+- **A history request is answered under the sign-in it arrived in** (`features/chat-history/ipc.ts`
+  `withinOneSignIn` and `own`): another sign-in while it waited refuses it, whatever it read or wrote (Codex review
+  2026-12-13 #4; `chat-history-owners.test.ts`). The record tools' tokens likewise: one answered after another
+  sign-in (first issue or renewal) is ended and never used, and a turn's call after it ends with `TURN_ENDED`
+  (`records/api.ts`; `record-tools-missing.test.ts`).
+- **Whose a copy in main is** (`electron/account-scope.ts`, security review 2026-12-13 #4 / #13–#15; the renderer's
+  copy of the rule is `src/stores/accountCompanyReads.ts`): a read is pinned when it starts (`pinAccount`: server,
+  account, the sign-in's `Session.generation()`, its cookies) and its answer used only while `stillCurrent`; a copy kept
+  in memory is keyed by `accountKey`, one on disk lives in the account's folder (`ownerFolderName`); something written
+  before it had an owner goes to the signed-in account only when the company folder's git identity is its email
+  (`legacyOwnerIsMe`), and is set aside otherwise — never handed to the next person. Users: the chat history, the private folders'
+  list, the broker tokens, the AI policy, the record tokens' renewal, 所属.
 - Operations on the entry itself (`fs:delete`, rename/move source, `git:revertFile` of a new file)
   judge the link, not its target (delete uses `lstat`), so a link inside can still be removed. The
   file tree lists links without descending into them.

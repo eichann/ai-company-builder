@@ -251,7 +251,7 @@ test('brokerKeys:save sends one\'s own API key to the server once and never hand
 test('brokerKeys:moveFromEnv takes the key out of the .env only after the server kept it, and never hands it to the renderer', async () => {
   const OWN = 'fake-env-key-NOT-REAL-4Rt8Wq1Xv'
   const company = h.companyDir('move-env-co')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   const envFile = path.join(company, '.env')
   const original = `# keys\nOPENAI_API_KEY=${OWN}\nOTHER=keep-me\n`
   fs.writeFileSync(envFile, original)
@@ -288,7 +288,10 @@ test('brokerKeys:moveFromEnv takes the key out of the .env only after the server
   assert.ok(!h.logs.join('\n').includes(OWN.slice(8)), 'the key was logged')
 })
 
+const signInAs = (id: string, companies: string[] = ['co-1']) => h.signInAs(id, companies)
+
 test('chat history: saves answer with a receipt and broadcast to the window; the unload flush is synchronous', async () => {
+  await signInAs('u-hist')
   const window = h.renderer()
   window.clearSent()
   const session: ChatSession = {
@@ -322,9 +325,93 @@ test('chat history: saves answer with a receipt and broadcast to the window; the
   assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-1'), [])
 })
 
+// Security review 2026-12-13 item 4: the history was kept per company only, so after A signed out and B signed in on
+// the same computer, B's list — and B's AI, through the consultation references — had A's consultations.
+test('chat history is the account\'s own: B, signing in after A on this computer, finds none of A\'s', async () => {
+  await signInAs('u-a')
+  const session: ChatSession = {
+    id: 'chat-a', companyId: 'co-1', title: 'Aの人事相談', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    messages: [{ id: 'm1', role: 'user', content: '評価の相談', timestamp: '2026-01-01T00:00:00Z' }],
+  }
+  assert.equal((await h.invoke<{ status: string }>('chatHistory:saveSession', 'co-1', session)).status, 'saved')
+  await signInAs('u-b')
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-1'), [])
+  assert.deepEqual(await h.invoke('chatHistory:search', 'co-1', '評価'), [])
+  assert.equal(await h.invoke('chatHistory:getSession', 'co-1', 'chat-a'), null)
+  // A company that is not B's: refused, whatever id the screen sends.
+  await assert.rejects(h.invoke('chatHistory:getSummaries', 'co-other'), /この会社の相談は開けません/)
+  await signInAs('u-a')
+  assert.equal((await h.invoke<ChatSession>('chatHistory:getSession', 'co-1', 'chat-a'))?.title, 'Aの人事相談', 'A finds its own again')
+})
+
+/** What an older app wrote: history by company only, and the company folder whose identity is `email`'s. */
+function olderAppsHistory(companyId: string, email: string, title: string): string {
+  const session: ChatSession = {
+    id: `old-${companyId}`, companyId, title, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    messages: [{ id: 'm1', role: 'user', content: '前からの相談', timestamp: '2026-01-01T00:00:00Z' }],
+  }
+  writeFiles(path.join(h.userData, 'chat-history'), { [`${companyId}.json`]: JSON.stringify({ sessions: [session], deletedSessionIds: [] }) })
+  writeFiles(path.join(h.userData, 'chat-handoffs', companyId), { [`${session.id}.json`]: '{}' })
+  const folder = h.companyDir(`older-${companyId}`)
+  git(h.base, folder, ['init', '-q'])
+  git(h.base, folder, ['remote', 'add', 'origin', `${SERVER_URL}/api/git-http/${companyId}.git`])
+  git(h.base, folder, ['config', 'user.email', email])
+  h.server.on('GET', `/api/companies/${companyId}`, { json: { success: true, data: { id: companyId, folderKind: 'git' } } })
+  return folder
+}
+
+// Owner's call (2026-12-13): almost every computer has one person, so an update must not empty their list. History an
+// older app kept without an owner goes to the account signed in when the app can tell it is the one that used it.
+test('history from before the update: the same account (the folder\'s identity is its own) keeps it; another account never gets it', async () => {
+  const folder = olderAppsHistory('co-kept', 'u-same@example.com', 'いつもの相談')
+  await signInAs('u-same', ['co-kept'])
+  assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-kept', folder), { success: true })
+  assert.deepEqual((await h.invoke<Array<{ title: string }>>('chatHistory:getSummaries', 'co-kept')).map(s => s.title), ['いつもの相談'])
+  assert.equal(fs.existsSync(path.join(h.userData, 'chat-history', 'co-kept.json')), false, 'moved into the account\'s own folder')
+  await signInAs('u-someone', ['co-kept'])
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-kept'), [])
+
+  const theirs = olderAppsHistory('co-theirs', 'u-before@example.com', '前の人の相談')
+  await signInAs('u-after', ['co-theirs'])
+  assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-theirs', theirs), { success: true })
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-theirs'), [])
+  const aside = fs.readdirSync(path.join(h.userData, 'chat-history-unowned'))
+    .map(stamp => path.join(h.userData, 'chat-history-unowned', stamp))
+    .find(dir => fs.existsSync(path.join(dir, 'chat-history', 'co-theirs.json')))
+  assert.ok(aside, 'set aside, not deleted')
+  assert.ok(fs.existsSync(path.join(aside, 'chat-handoffs', 'co-theirs', 'old-co-theirs.json')))
+  // The one who used it signs in later: it was set aside, it stays aside.
+  await signInAs('u-before', ['co-theirs'])
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-theirs'), [])
+})
+
+// Security review 2026-12-13 item 4 (follow-up): a turn of A's still running when B signed in saved its last answer
+// into B's history; and the unload save asked no account at all.
+test('a write for A\'s consultation after B signed in is dropped; the unload save asks the account like the rest', async () => {
+  await signInAs('u-turn-a', ['co-1'])
+  const session: ChatSession = {
+    id: 'chat-turn', companyId: 'co-1', title: 'Aの相談', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    messages: [{ id: 'm1', role: 'user', content: '評価の相談', timestamp: '2026-01-01T00:00:00Z' }],
+  }
+  assert.equal((await h.invoke<{ status: string }>('chatHistory:saveSession', 'co-1', session)).status, 'saved')
+  await signInAs('u-turn-b', ['co-1'])
+  const late = { ...session, messages: [...session.messages, { id: 'm2', role: 'assistant' as const, content: 'Aへの答え', timestamp: '2026-01-01T00:01:00Z' }] }
+  await assert.rejects(h.invoke('chatHistory:saveSession', 'co-1', late), /前にログインしていた人/)
+  assert.match(h.sendSync<{ error?: string }>('chatHistory:flushSession', 'co-1', late).error ?? '', /前にログインしていた人/)
+  await assert.rejects(h.invoke('chatHistory:patchSession', 'co-1', 'chat-turn', { pinned: true }), /前にログインしていた人/)
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-1'), [])
+  // B's own new consultation is saved as always; a company not B's is refused by the unload save too.
+  assert.equal((await h.invoke<{ status: string }>('chatHistory:saveSession', 'co-1', { ...session, id: 'chat-b', title: 'Bの相談' })).status, 'saved')
+  assert.match(h.sendSync<{ error?: string }>('chatHistory:flushSession', 'co-other', { ...session, id: 'chat-x', companyId: 'co-other' }).error ?? '', /この会社の相談は開けません/)
+  await signInAs('u-turn-a', ['co-1'])
+  const own = await h.invoke<ChatSession>('chatHistory:getSession', 'co-1', 'chat-turn')
+  assert.equal(own.messages.length, 1, 'A\'s own is as A left it')
+  assert.equal((await h.invoke<{ status: string }>('chatHistory:saveSession', 'co-1', { ...own, title: 'Aの相談2' })).status, 'saved')
+})
+
 test('skills: the scan (company-wide vs department, nested groups, private, nurturing; a tools/ folder not listed) and its edits', async () => {
   const root = h.companyDir('skills-co')
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
   const skill = (name: string, extra = '') => `---\nname: ${name}\ndescription: ${name} の説明\n${extra}---\n\n# ${name}\n`
   writeFiles(root, {
     '.gitignore': 'node_modules/\n\n# Private skills\n営業/.claude/skills/beta/\n',
@@ -404,7 +491,7 @@ test('skills: the scan (company-wide vs department, nested groups, private, nurt
   writeFiles(outside, { '.claude/skills/leak/SKILL.md': skill('漏れ') })
   const sibling = h.companyDir('skills-sibling')
   writeFiles(sibling, { 'd/.claude/skills/other/SKILL.md': skill('他社') })
-  await h.invoke('fs:registerAllowedRoot', sibling)
+  await h.allowRoot(sibling)
   const invalidFolder = { success: false, error: 'Invalid department folder', skills: [] }
   for (const folder of [outside, '../skills-outside', '..', '営業/../../skills-outside', '..\\skills-outside', '../skills-sibling/d', '営業\0']) {
     assert.deepEqual(await h.invoke('skills:list', root, folder, 'd'), invalidFolder, JSON.stringify(folder))
@@ -439,7 +526,7 @@ test('skills: the scan (company-wide vs department, nested groups, private, nurt
 // The files stay where they are; no handler may run them.
 test('a skill\'s tool cannot be started or stopped: tools:start / tools:stop are not registered', async () => {
   const root = h.companyDir('tools-co')
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
   const pkg = JSON.stringify({ name: 't', scripts: { dev: 'x' } })
   writeFiles(root, { '営業/.claude/skills/s/tools/app/package.json': pkg })
   const tool = path.join(root, '営業', '.claude', 'skills', 's', 'tools', 'app')
@@ -531,7 +618,7 @@ test('skills:makePrivate never marks a skill the company already has: shared her
   // A .gitignore line does not keep tracked files out of a sync: the app
   // would show 「非公開」 while every teammate gets the skill.
   const root = h.companyDir('skills-shared-co')
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
   commitRepo(h.base, root, { '.gitignore': 'node_modules/\n', '営業/.claude/skills/shared/SKILL.md': '---\nname: s\n---\n' })
   // A teammate's skill on origin/main that this computer has not checked out.
   git(h.base, root, ['update-ref', 'refs/remotes/origin/main', git(h.base, root, ['rev-parse', 'HEAD']).trim()])
@@ -596,4 +683,17 @@ test('the default company folder goes under the home folder\'s 「AI Company Bui
   // reachable like a folder picked in the dialog: a company folder inside it can be inspected
   const inspected = await h.invoke<{ success: boolean; error?: string }>('git:inspectCompanyFolder', path.join(parent, 'サンプル商事'), 'co-x')
   assert.doesNotMatch(inspected.error ?? '', /outside allowed directories/)
+  // Codex review 2026-12-13 round 2 #1: the parent itself is never reachable — another account's company folder beside
+  // this one stays out of reach.
+  fs.mkdirSync(path.join(parent, 'ほかの人の会社'), { recursive: true })
+  fs.writeFileSync(path.join(parent, 'ほかの人の会社', 'secret.md'), 'theirs')
+  assert.deepEqual(await h.invoke('fs:readDirectory', parent), [])
+  assert.equal(await h.invoke('fs:readFile', path.join(parent, 'ほかの人の会社', 'secret.md')), null)
+  assert.equal(await h.invoke('fs:readFile', path.join(parent, 'ほかの人の会社', '..', 'ほかの人の会社', 'secret.md')), null)
+  // Not deeper than a company folder directly in it, and never through a link there.
+  const deeper = await h.invoke<{ success: boolean; error?: string }>('git:inspectCompanyFolder', path.join(parent, 'ほかの人の会社', '中'), 'co-x')
+  assert.match(deeper.error ?? '', /outside allowed directories/)
+  fs.symlinkSync(path.join(parent, 'ほかの人の会社'), path.join(parent, 'リンク'))
+  const linked = await h.invoke<{ success: boolean; error?: string }>('git:inspectCompanyFolder', path.join(parent, 'リンク'), 'co-x')
+  assert.match(linked.error ?? '', /outside allowed directories/)
 })

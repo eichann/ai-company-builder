@@ -40,8 +40,9 @@ test('a company opened here before reopens through the normal checks; another go
   await switcher(page).click()
   await otherInMenu(page).click()
   await expect.poll(() => company(page)).toBe('other')
-  // As after sign-in (restore-company.ts): access asked of the server, the folder registered before it is looked at.
-  expect(await calls(page, 'registerAllowedRoot')).toContainEqual([OTHER_ROOT])
+  // As after sign-in (restore-company.ts): access asked of the server, the folder opened (main checks it is this
+  // account's company's own, fs:openCompanyFolder) before it is looked at.
+  expect(await calls(page, 'openCompanyFolder')).toContainEqual(['other', OTHER_ROOT])
   await expect(page.getByTitle('会社を切り替える')).toHaveText('別会社')
 
   // Nothing remembered for it: the selector opens with it chosen (its folder choice).
@@ -64,7 +65,7 @@ test('switching while a sync runs waits for it: the other company opens only aft
   await expect(page.getByRole('status').filter({ hasText: '同期が終わったら会社を切り替えます' })).toBeVisible()
   await page.waitForTimeout(600)
   expect(await company(page)).toBe('demo')
-  expect(await calls(page, 'registerAllowedRoot')).toEqual([])
+  expect(await calls(page, 'openCompanyFolder')).toEqual([])
 
   await (await layout(page)).evaluate(l => l.finishSync())
   await expect.poll(() => company(page)).toBe('other')

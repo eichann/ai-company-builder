@@ -14,10 +14,11 @@ import { test, after, before, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { git, loadMain, writeFiles, type MainHarness } from './ipc-harness/main-harness.ts'
+import { git, loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { writePrivateScopesCache } from '../electron/sync/private-folders'
 import { notDownloadedUserMessage } from '../shared/sparse-paths'
 import { localVideoUrl } from '../shared/video-files'
+import type { ChatSession } from '../shared/chat-history'
 
 let h: MainHarness
 let root: string
@@ -91,14 +92,149 @@ test('every path-taking fs handler refuses paths outside the allowed roots, with
   assert.equal(fs.readFileSync(inside, 'utf-8'), 'inside')
 })
 
-test('registering a root: fs:registerAllowedRoot accepts only a non-empty string', async () => {
+// Security review 2026-12-13 #13: any path a screen named became a root, so the file IPC (and a consultation through
+// it) could reach any folder — another account's company folder included — and every root outlived a sign-out.
+test('roots: a screen naming a path adds no new root; a remembered company folder opens only for the signed-in account\'s own company', async () => {
   const later = h.companyDir('later')
   writeFiles(later, { 'a.txt': 'a' })
+  for (const bad of [undefined, '', 42, later]) assert.deepEqual(await h.invoke('fs:registerAllowedRoot', bad), { success: false })
   assert.equal(await h.invoke('fs:readFile', path.join(later, 'a.txt')), null)
-  for (const bad of [undefined, '', 42]) assert.deepEqual(await h.invoke('fs:registerAllowedRoot', bad), { success: true })
-  assert.equal(await h.invoke('fs:readFile', path.join(later, 'a.txt')), null)
-  assert.deepEqual(await h.invoke('fs:registerAllowedRoot', later), { success: true })
-  assert.equal(await h.invoke('fs:readFile', path.join(later, 'a.txt')), 'a')
+  // Inside a folder picked in the dialog (a company folder made there just now): fine.
+  await h.allowRoot(later)
+  fs.mkdirSync(path.join(later, 'made'))
+  assert.deepEqual(await h.invoke('fs:registerAllowedRoot', path.join(later, 'made')), { success: true })
+
+  const mine = h.companyDir('remembered-mine')
+  git(h.base, mine, ['init', '-q'])
+  git(h.base, mine, ['remote', 'add', 'origin', `${SERVER_URL}/api/git-http/co-f.git`])
+  writeFiles(mine, { 'a.txt': 'mine' })
+  const otherCompany = h.companyDir('remembered-other')
+  git(h.base, otherCompany, ['init', '-q'])
+  git(h.base, otherCompany, ['remote', 'add', 'origin', `${SERVER_URL}/api/git-http/co-x.git`])
+  const plain = h.companyDir('remembered-plain')
+  // Not signed in: nothing opens.
+  assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-f', mine)).success, false)
+
+  const user = { id: 'u-f', email: 'f@example.com', name: 'F' }
+  h.server.on('POST', '/api/auth/sign-in/email', { json: { user }, headers: { 'Set-Cookie': 'better-auth.session_token=f.sig; Path=/; HttpOnly' } })
+  h.server.on('GET', '/api/me', { json: { success: true, data: user } })
+  h.server.on('GET', '/api/companies', { json: { success: true, data: [{ id: 'co-f' }] } })
+  h.server.on('GET', '/api/companies/co-f', { json: { success: true, data: { id: 'co-f', folderKind: 'git' } } })
+  h.server.on('POST', '/api/auth/sign-out', { json: { success: true } })
+  await h.invoke('auth:signIn', user.email, 'pw', SERVER_URL)
+  await h.invoke('auth:getSession')
+  assert.equal(await h.invoke('fs:readFile', path.join(later, 'a.txt')), null, 'the folders picked before this account signed in are gone')
+  for (const [companyId, folder] of [['co-x', otherCompany], ['co-f', otherCompany], ['co-f', plain], ['co-f', 'relative/path'], ['../x', mine]]) {
+    assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', companyId, folder)).success, false, `${companyId} ${folder}`)
+  }
+  assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-f', mine), { success: true })
+  assert.equal(await h.invoke('fs:readFile', path.join(mine, 'a.txt')), 'mine')
+  await h.invoke('auth:signOut')
+  assert.equal(await h.invoke('fs:readFile', path.join(mine, 'a.txt')), null, 'a sign-out leaves no folder reachable')
+  await h.allowRoot(root)
+})
+
+// Codex review 2026-12-13 #2 #5: a company without the shared folder took any folder as its own, and an open still on
+// its way when the account signed out brought the folder back for whoever came next.
+test('roots: a working folder opens again only for the account that chose it, and never after a sign-out on the way', async () => {
+  h.server.on('GET', '/api/companies/co-n', { json: { success: true, data: { id: 'co-n', folderKind: 'none' } } })
+  h.server.on('GET', '/api/companies/co-n/departments', { json: { success: true, data: [] } })
+  const parent = h.companyDir('working-parent')
+  const folder = path.join(parent, '作業')
+  await h.signInAs('u-chooser', ['co-n'])
+  fs.mkdirSync(folder, { recursive: true })
+  writeFiles(folder, { 'a.txt': 'work' })
+  assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-n', folder)).success, false, 'never chosen: not this account\'s')
+  await h.allowRoot(parent)
+  assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', folder, 'co-n'), { success: true })
+  await h.signInAs('u-someone-else', ['co-n'])
+  assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-n', folder)).success, false, 'another account never chose it')
+  await h.signInAs('u-chooser', ['co-n'])
+  assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-n', folder), { success: true })
+  assert.equal(await h.invoke('fs:readFile', path.join(folder, 'a.txt')), 'work')
+
+  // An open waiting on the server when the account signs out.
+  await h.signInAs('u-chooser', ['co-n'])
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  h.server.on('GET', '/api/companies/co-n', async () => { await held; return { json: { success: true, data: { id: 'co-n', folderKind: 'none' } } } })
+  const before = h.server.to('/api/companies/co-n').length
+  const opening = h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-n', folder)
+  // The account and the folder were checked; the company's kind is still being asked.
+  while (h.server.to('/api/companies/co-n').length === before) await new Promise(resolve => setImmediate(resolve))
+  await h.invoke('auth:signOut')
+  release()
+  assert.equal((await opening).success, false)
+  assert.equal(await h.invoke('fs:readFile', path.join(folder, 'a.txt')), null, 'nothing reachable after the sign-out')
+  h.server.on('GET', '/api/companies/co-n', { json: { success: true, data: { id: 'co-n', folderKind: 'none' } } })
+  await h.allowRoot(root)
+})
+
+test('roots: a working folder chosen under one sign-in is never opened, nor remembered, under the next', async () => {
+  h.server.on('GET', '/api/companies/co-p/departments', { json: { success: true, data: [] } })
+  const parent = h.companyDir('pinned-parent')
+  const folder = path.join(parent, '作業')
+  writeFiles(folder, { 'a.txt': 'work' })
+  await h.signInAs('u-pin-a', ['co-p'])
+  await h.allowRoot(parent)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  h.server.on('GET', '/api/companies/co-p', async () => { await held; return { json: { success: true, data: { id: 'co-p', folderKind: 'none' } } } })
+  const before = h.server.to('/api/companies/co-p').length
+  const opening = h.invoke<{ success: boolean }>('companySetup:openWorkingFolder', folder, 'co-p')
+  while (h.server.to('/api/companies/co-p').length === before) await new Promise(resolve => setImmediate(resolve))
+  await h.signInAs('u-pin-b', ['co-p'])
+  release()
+  assert.equal((await opening).success, false)
+  assert.equal(await h.invoke('fs:readFile', path.join(folder, 'a.txt')), null, 'not reachable for the next account')
+  h.server.on('GET', '/api/companies/co-p', { json: { success: true, data: { id: 'co-p', folderKind: 'none' } } })
+  assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-p', folder)).success, false, 'nor remembered as its own')
+  await h.invoke('auth:signOut')
+  await h.allowRoot(root)
+})
+
+// Codex review 2026-12-13 round 2 #4 #6: before the update no account's folders were remembered and the history of a
+// company without the shared folder had no owner. The first account signed in after the update keeps both; any other
+// account gets the new rules.
+test('the update: the account that used this computer before keeps its working folder and history; another gets neither', async () => {
+  const history = (companyId: string, title: string) => {
+    const session: ChatSession = {
+      id: `old-${companyId}`, companyId, title, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+      messages: [{ id: 'm1', role: 'user', content: '前から', timestamp: '2026-01-01T00:00:00Z' }],
+    }
+    writeFiles(path.join(h.userData, 'chat-history'), { [`${companyId}.json`]: JSON.stringify({ sessions: [session], deletedSessionIds: [] }) })
+  }
+  for (const c of ['co-u1', 'co-u2']) {
+    h.server.on('GET', `/api/companies/${c}`, { json: { success: true, data: { id: c, folderKind: 'none' } } })
+    h.server.on('GET', `/api/companies/${c}/departments`, { json: { success: true, data: [] } })
+  }
+  const before = h.companyDir('before-update')
+  writeFiles(before, { 'a.txt': 'before' })
+  history('co-u1', '更新前の相談')
+  history('co-u2', 'ほかの人の更新前の相談')
+  fs.rmSync(path.join(h.userData, 'account-folders', 'upgrade.json'))
+  try {
+    await h.signInAs('u-sole', ['co-u1', 'co-u2'])
+    assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-u1', before), { success: true }, 'opens again with no extra step')
+    assert.equal(await h.invoke('fs:readFile', path.join(before, 'a.txt')), 'before')
+    assert.deepEqual((await h.invoke<Array<{ title: string }>>('chatHistory:getSummaries', 'co-u1')).map(x => x.title), ['更新前の相談'])
+
+    await h.signInAs('u-next', ['co-u1', 'co-u2'])
+    assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-u1', before)).success, false, 'not the next account\'s')
+    const another = h.companyDir('next-account')
+    assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-u2', another)).success, false, 'nothing inherited')
+    await h.allowRoot(another)
+    assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', another, 'co-u2'), { success: true })
+    assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-u2'), [], 'the history from before the update is not the next account\'s')
+
+    await h.signInAs('u-sole', ['co-u1', 'co-u2'])
+    assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-u1', before), { success: true }, 'still its own after another account')
+    assert.equal((await h.invoke<{ success: boolean }>('fs:openCompanyFolder', 'co-u2', another)).success, false, 'never a folder another account chose')
+  } finally {
+    fs.writeFileSync(path.join(h.userData, 'account-folders', 'upgrade.json'), JSON.stringify({ owner: null }))
+    await h.invoke('auth:signOut')
+    await h.allowRoot(root)
+  }
 })
 
 test('symbolic links: judged by their real location — a link leading out of the company folder is refused, one inside works', async () => {
@@ -106,8 +242,8 @@ test('symbolic links: judged by their real location — a link leading out of th
   // ~/.zshrc (or another company's folder) through it.
   const company = h.companyDir('links-co')
   const sibling = h.companyDir('links-sibling') // another registered company
-  await h.invoke('fs:registerAllowedRoot', company)
-  await h.invoke('fs:registerAllowedRoot', sibling)
+  await h.allowRoot(company)
+  await h.allowRoot(sibling)
   writeFiles(company, { 'docs/a.md': 'inside' })
   writeFiles(sibling, { 'b.md': 'sibling' })
   const at = (...p: string[]) => path.join(company, ...p)
@@ -176,7 +312,7 @@ test('symbolic links: judged by their real location — a link leading out of th
   // The registered root may itself be reached through a link (e.g. /tmp → /private/tmp).
   const viaLink = path.join(h.base, 'company-alias')
   fs.symlinkSync(company, viaLink)
-  await h.invoke('fs:registerAllowedRoot', viaLink)
+  await h.allowRoot(viaLink)
   assert.equal(await h.invoke('fs:readFile', path.join(viaLink, 'docs', 'a.md')), 'inside')
   assert.equal(await h.invoke('fs:readFile', path.join(viaLink, 'docs', 'relative-out.md')), null)
 })
@@ -364,7 +500,7 @@ test('deleting a folder removes everything in it; deleting what is not there rep
 
 test('writes into a not-downloaded folder or at a reserved folder name are refused; reads and existing paths are not', async () => {
   const company = h.companyDir('sparse-co')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   // A checkout with 営業部 left out (what sync writes; read by sync/not-downloaded.ts) ...
   writeFiles(company, {
     '.git/acb-sparse-config.json': JSON.stringify({ excluded: ['営業部'] }),
@@ -407,7 +543,7 @@ test('writes into a not-downloaded folder or at a reserved folder name are refus
 
 test('editor:backupBeforeOverwrite: the disk version, byte for byte, in .backups or (private folder / nested repo) in .git', async () => {
   const company = h.companyDir('backup-co')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   writeFiles(company, {
     '.git/acb-private-scopes.json': JSON.stringify({
       companyId: 'co-2', version: '1', fetchedAt: '',
@@ -438,7 +574,7 @@ test('editor:backupBeforeOverwrite: the disk version, byte for byte, in .backups
 
 test('editor:backupEdits: the tab\'s edits (never on disk) kept as a version of the file, in .backups or (private folder) in .git; the file itself untouched', async () => {
   const company = h.companyDir('edits-co')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   writeFiles(company, {
     '.git/acb-private-scopes.json': JSON.stringify({
       companyId: 'co-3', version: '1', fetchedAt: '',
@@ -471,7 +607,7 @@ test('editor:backupEdits: the tab\'s edits (never on disk) kept as a version of 
 
 test('a root _metadata.json of the member\'s is kept beside the backup\'s own metadata, never under it: listed, restored and kept again as the member\'s file', async () => {
   const company = h.companyDir('metadata-co')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   writeFiles(company, { '_metadata.json': '{"arrived":true}' })
   type Backup = { success: boolean; backupPath?: string }
   type Listed = { backups: Array<{ id: string; files: string[]; path: string }> }
@@ -515,7 +651,7 @@ const FAKE_ENV = {
 
 test('env:status never hands a .env value to the renderer: set and last four characters only', async () => {
   const company = h.companyDir('env-secret-co')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   fs.writeFileSync(path.join(company, '.env'), `# keys\nOPENAI_API_KEY=${FAKE_ENV.OPENAI_API_KEY}\nCUSTOM_TOKEN="${FAKE_ENV.CUSTOM_TOKEN}"\nSHORT_PIN=${FAKE_ENV.SHORT_PIN}\nEMPTY=\n`)
   const status = await h.invoke('env:status', company)
   assert.deepEqual(status, {
@@ -534,7 +670,7 @@ test('env:status never hands a .env value to the renderer: set and last four cha
 
 test('env:update: sets, replaces and removes names in place; refuses bad input; .gitignore keeps .env local', async () => {
   const company = h.companyDir('env-co')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   const envFile = path.join(company, '.env')
   assert.deepEqual(await h.invoke('env:status', company), { success: true, vars: {} })
 
@@ -571,7 +707,7 @@ test('local-file:// serves files inside the allowed roots only, never cached', a
   const later = h.companyDir('served-later')
   writeFiles(later, { 'a.txt': 'later' })
   assert.equal((await serve(new Request(`local-file://${later}/a.txt`))).status, 403)
-  await h.invoke('fs:registerAllowedRoot', later)
+  await h.allowRoot(later)
   assert.equal((await serve(new Request(`local-file://${later}/a.txt`))).status, 200)
   for (const url of [`local-file://${outside}/secret.txt`, `local-file://${root}/../outside/secret.txt`, `local-file://${root}-other/x.txt`]) {
     const res = await serve(new Request(url))
@@ -644,7 +780,7 @@ test('fs:openVideo hands only a video file inside the company folder to another 
 test('fs:watch sends the watcher batches to the window as fs:changes; fs:unwatch stops them', async () => {
   await h.startApp()
   const company = h.companyDir('watched')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   assert.deepEqual(await h.invoke('fs:watch', company), { success: true })
   assert.deepEqual(await h.invoke('fs:watch', path.join(company, 'inner')), { success: true }) // covered by the parent
   const window = h.renderer()
@@ -668,7 +804,7 @@ test('fs:watch sends the watcher batches to the window as fs:changes; fs:unwatch
 test('fs and skills handlers: a skill file the member may not change is refused in a sentence and stays as it is; a private one is theirs', async () => {
   const company = h.companyDir('skills')
   fs.mkdirSync(company, { recursive: true })
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   const skill = path.join(company, '.claude/skills/report')
   fs.mkdirSync(skill, { recursive: true })
   git(h.base, company, ['init', '-q', '-b', 'main'])
@@ -713,7 +849,7 @@ const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><s
 
 test('editor:saveImage keeps a pasted image in images/ beside the document, named by the date and time, never replacing a file', async () => {
   const company = h.companyDir('images-co')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   writeFiles(company, { '営業部/提案.md': '# 提案\n', '営業部/images/20261129-143005-2.png': 'already here', '営業部/メモ.txt': 'not markdown' })
   const doc = path.join(company, '営業部', '提案.md')
   mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 29, 14, 30, 5) })
@@ -744,7 +880,7 @@ test('editor:saveImage keeps a pasted image in images/ beside the document, name
 test('editor:saveImage writes nowhere a file operation may not: an images link (out or in), a file named images, a not-downloaded or reserved folder, a skill file', async () => {
   const company = h.companyDir('images-guards')
   const other = h.companyDir('images-guards-out')
-  await h.invoke('fs:registerAllowedRoot', company)
+  await h.allowRoot(company)
   writeFiles(other, { 'x.txt': 'x' })
   writeFiles(company, {
     'a/doc.md': 'a', 'b/doc.md': 'b', 'c/doc.md': 'c', 'c/images': 'a file', '資料/doc.md': 'd', '評価メモ/doc.md': 'e', 'inside/keep.txt': 'k',
@@ -797,7 +933,7 @@ test('editor:saveImage writes nowhere a file operation may not: an images link (
 
   // A skill's document: the images would be skill files, which this member may not change.
   const skills = h.companyDir('images-skills')
-  await h.invoke('fs:registerAllowedRoot', skills)
+  await h.allowRoot(skills)
   writeFiles(skills, { '.claude/skills/report/SKILL.md': '---\nname: report\n---\n' })
   git(h.base, skills, ['init', '-q', '-b', 'main'])
   writePrivateScopesCache(skills, { companyId: 'img-skills', version: 'v', fetchedAt: new Date().toISOString(), scopes: [] })

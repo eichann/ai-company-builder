@@ -17,6 +17,7 @@ import type { DesktopShell, PathGuard, WindowPort } from '../ports'
 import { NAME_TAKEN_MESSAGE } from '../../../shared/file-names'
 import { isAtomicSaveRename, nameTaken, notDownloadedRefusal, personalLinkRefusal } from '../../file-guards'
 import { createCompanyWatchers } from './watchers'
+import { companyRootRefusal, NOT_YOUR_COMPANY_FOLDER, type CompanyRootCheckDeps } from './company-roots'
 import { isVideoFileName } from '../../../shared/video-files'
 import { DROP_WORDS, dropRefusal } from '../../../shared/file-drop'
 import { LINK_ESCAPE_MESSAGE, OUTSIDE_ROOTS_MESSAGE } from '../../allowed-roots'
@@ -38,6 +39,15 @@ export interface FsDeps {
   onFileChanges?: (changes: FileChange[]) => void
   /** The clock a pasted image's name comes from (tests fix it). */
   now?: () => Date
+  /** Whether a folder is the signed-in account's company folder (`fs:openCompanyFolder`, company-roots.ts). */
+  companyRoots: CompanyRootCheckDeps
+  /**
+   * Before a folder the account picked or opened becomes reachable: what another account (or an older app) left in it
+   * is put away first (main.ts `beforeOpening`). False: the sign-in changed meanwhile — the folder is not added.
+   */
+  beforeExposing?: (companyId: string | null, folder: string) => Promise<boolean>
+  /** The sign-in's generation: a folder asked for under one sign-in is never added under another. */
+  generation?: () => number
 }
 
 export interface FsFeature {
@@ -58,19 +68,42 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
   })
 
   // IPC Handlers for file system operations
+  const generationNow = () => deps.generation?.() ?? 0
   ipc.handle('dialog:selectDirectory', async () => {
+    const at = generationNow()
     const selected = await shell.selectDirectory()
-    if (selected) {
-      paths.add(selected)
-    }
+    if (!selected) return selected
+    // The dialog stayed open across a sign-out or another sign-in: the choice is the earlier sign-in's.
+    if (generationNow() !== at) return null
+    if (deps.beforeExposing && !(await deps.beforeExposing(null, selected))) return null
+    if (generationNow() !== at) return null
+    paths.add(selected)
     return selected
   })
 
-  // Register a directory as allowed for file system access (called when company folder is set)
+  // A company folder made or picked in this sign-in (already inside a root: the folder dialog's choice). Adds nothing
+  // new: a screen never widens the roots by naming a path (company-roots.ts; security review 2026-12-13 #13).
   ipc.handle('fs:registerAllowedRoot', async (_, dirPath: string) => {
-    if (dirPath && typeof dirPath === 'string') {
-      paths.add(dirPath)
+    try {
+      paths.add(paths.validate(dirPath))
+      return { success: true }
+    } catch {
+      return { success: false }
     }
+  })
+
+  // A remembered company folder opened again: only the signed-in account's company, and only that company's folder.
+  // Pinned to the sign-in it was asked in (Codex review 2026-12-13 #5): an open still on its way when the account
+  // signed out (or another signed in) never brings the earlier account's folder back.
+  ipc.handle('fs:openCompanyFolder', async (_, companyId: string, folder: string) => {
+    const at = generationNow()
+    const refusal = await companyRootRefusal(deps.companyRoots, companyId, folder)
+    if (refusal) return { success: false, error: refusal }
+    if (generationNow() !== at) return { success: false, error: NOT_YOUR_COMPANY_FOLDER }
+    // What another account or an older app left is put away before anything of the folder is reachable.
+    if (deps.beforeExposing && !(await deps.beforeExposing(companyId, folder))) return { success: false, error: NOT_YOUR_COMPANY_FOLDER }
+    if (generationNow() !== at) return { success: false, error: NOT_YOUR_COMPANY_FOLDER }
+    paths.add(folder)
     return { success: true }
   })
 

@@ -7,9 +7,10 @@
 import { affiliationFromAnswer } from '../../../shared/core/affiliation'
 import type { AffiliatedDepartment, MyAffiliationAnswer } from '../../../shared/types/task-settings'
 import type { Session } from './session'
+import { accountKey, pinAccount, stillCurrent, type AccountSource } from '../account-scope'
 
 export interface MyAffiliationDeps {
-  session: Pick<Session, 'userId' | 'cookies'>
+  session: Pick<Session, 'userId' | 'cookies'> & Partial<Pick<Session, 'generation'>>
   serverUrl: () => string
   fetch?: typeof fetch
 }
@@ -43,27 +44,33 @@ export async function readMyAffiliation(deps: MyAffiliationDeps, companyId: unkn
 
 /**
  * The one reader main hands out: the answer read now; when the server could not be reached (or answered something
- * unreadable), the last one this app run read for the same member and company (a 所属 known a moment ago is still theirs).
+ * unreadable), the last one this app run read for the same member and company (a 所属 known a moment ago is still theirs)
+ * — for the screen only: the chat asks `{ kept: false }`, so a new consultation's department texts come only from a
+ * 所属 the server confirmed now (security review 2026-12-13 item 15).
  * A refusal (401 / 403 / 404: signed out, no longer a member) drops what was kept, and so do a sign-out and another
- * account (`forget`), so a 所属 never outlives the member's place in the company. Never more than that.
+ * account (`forget`), so a 所属 never outlives the member's place in the company. A read pinned to a sign-in that is no
+ * longer the current one (electron/account-scope.ts) answers `unreadable`, kept or not. Never more than that.
  */
 export function createMyAffiliationReader(deps: MyAffiliationDeps) {
+  const source: AccountSource = { serverUrl: deps.serverUrl, cookies: deps.session.cookies, userId: deps.session.userId, generation: deps.session.generation }
   let kept = new Map<string, MyAffiliationAnswer>()
   /** Bumped by `forget`: a read begun before it keeps nothing. */
   let era = 0
   /** Per key, the read begun last: an older one answering after it (a 200 after a newer 403) changes nothing kept. */
   const latest = new Map<string, number>()
   return {
-    async read(companyId: string): Promise<MyAffiliationAnswer> {
-      const key = `${deps.session.userId() ?? ''}\u0000${companyId}`
+    async read(companyId: string, options: { kept?: boolean } = {}): Promise<MyAffiliationAnswer> {
+      const pin = pinAccount(source)
+      const key = `${accountKey(pin)}\u0000${companyId}`
       const asked = era
       const mine = (latest.get(key) ?? 0) + 1
       latest.set(key, mine)
       const { answer, refused } = await readMyAffiliation(deps, companyId)
-      if (asked !== era || latest.get(key) !== mine) return answer
+      if (asked !== era || !stillCurrent(source, pin)) return UNREADABLE
+      if (latest.get(key) !== mine) return answer
       if (answer.state === 'known') { kept.set(key, answer); return answer }
       if (refused) { kept.delete(key); return answer }
-      return kept.get(key) ?? answer
+      return options.kept === false ? answer : kept.get(key) ?? answer
     },
     /** Signed out, or another account signed in: nothing read stays. */
     forget() {
