@@ -156,12 +156,14 @@ export type OriginVerdict = 'on-server' | 'other-server' | 'no-origin'
  * Where origin points, from the addresses git itself would use (`git remote get-url --all origin`
  * and `--push`: every config file and include, `insteadOf` / `pushInsteadOf` applied; run without
  * the token, services/app-git.ts): `on-server` when every one is on `server` (an old ssh address of
- * the server's host too: sync moves it to https before anything else); `other-server` otherwise;
+ * the server's host too: sync moves it to https before anything else; a local path or file URL, which
+ * no credentials reach); `other-server` otherwise;
  * `no-origin` when git reported no repository or no origin (first setup, a clone, `ls-remote` by
  * an address that came from this server).
  */
 export function originVerdict(urls: readonly string[] | 'no-origin', server: string): OriginVerdict {
   if (urls === 'no-origin') return 'no-origin'
   if (urls.length === 0) return 'other-server'
-  return urls.every(url => onServer(url, server) || sshOnServer(url, server)) ? 'on-server' : 'other-server'
+  // A local path or file URL is no server at all (the sync harness, a server on this machine): no credentials go there.
+  return urls.every(url => explicitRemoteAllowed(url, server) || sshOnServer(url, server)) ? 'on-server' : 'other-server'
 }

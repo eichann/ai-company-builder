@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { sameCompanyRemote } from '../../sync/company-folder'
+import { OTHER_SERVER_MESSAGE } from '../../sync/remote'
 
 export const NOT_YOUR_COMPANY_FOLDER = 'この会社のフォルダとして開けませんでした。会社を選び直してください。'
 
@@ -23,6 +24,12 @@ export interface CompanyRootCheckDeps {
   /** remote.origin.url of the clone at `folder` (null when none). */
   originOf: (folder: string) => Promise<string | null>
   serverUrl: () => string
+  /**
+   * The clone's origin is on another server than this computer's (services/app-git.ts originVerdict, the one rule:
+   * sync-guards.md "The token goes only to this computer's server"). The company path alone would accept a clone of
+   * the same company id on the server the app was pointed at before.
+   */
+  onOtherServer: (folder: string) => boolean
   /**
    * The signed-in account chose this folder as the company's working folder before (companySetup:openWorkingFolder,
    * remembered per account: services/account-folders.ts). A company without the shared folder has no repository that
@@ -38,6 +45,7 @@ export async function companyRootRefusal(deps: CompanyRootCheckDeps, companyId: 
   if (typeof companyId !== 'string' || !COMPANY.test(companyId) || typeof folder !== 'string' || !path.isAbsolute(folder)) return NOT_YOUR_COMPANY_FOLDER
   if ((await deps.isMine(companyId)) !== true) return NOT_YOUR_COMPANY_FOLDER
   if (fs.existsSync(path.join(folder, '.git'))) {
+    if (deps.onOtherServer(folder)) return OTHER_SERVER_MESSAGE
     const origin = await deps.originOf(folder).catch(() => null)
     return origin && sameCompanyRemote(origin, `${deps.serverUrl()}/api/git-http/${companyId}.git`) ? null : NOT_YOUR_COMPANY_FOLDER
   }

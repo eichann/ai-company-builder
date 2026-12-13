@@ -6,6 +6,7 @@
 // The rules themselves: server-address.test.ts.
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import { commitRepo, git, loadMain, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { OTHER_SERVER_MESSAGE } from '../electron/sync/remote.ts'
 import { SERVER_ADDRESS_NOT_HTTPS, SERVER_ADDRESS_PRIVATE } from '../electron/services/server-address.ts'
@@ -58,13 +59,30 @@ test('a company folder of another server is not synced: nothing is fetched or pu
   const folder = h.companyDir('old-server-company')
   commitRepo(h.base, folder, { 'a.md': 'a' })
   git(h.base, folder, ['remote', 'add', 'origin', 'https://old.example.com/api/git-http/co-old.git'])
-  await h.invoke('fs:registerAllowedRoot', folder)
+  await h.allowRoot(folder)
   const head = git(h.base, folder, ['rev-parse', 'HEAD'])
   assert.deepEqual(await h.invoke('git:sync', folder, 'co-old', 'msg'), { success: false, errorType: 'other_server', error: OTHER_SERVER_MESSAGE })
   // Not even tried (a try would have gone offline: old.example.com is not reachable here).
   assert.deepEqual(await h.invoke('git:autoSync', folder, 'co-old', 'receive', { unsavedEdits: false, needsMember: false, offline: false }),
     { status: 'received', result: { success: false, received: 0, heldBack: 0 } })
   assert.equal(git(h.base, folder, ['rev-parse', 'HEAD']), head)
+})
+
+test('a clone of the same company on the server the app used before is neither opened nor set up again here', async () => {
+  await h.signInAs('u-open', ['co-moved'])
+  h.server.on('GET', '/api/companies/co-moved', { json: { success: true, data: { id: 'co-moved', folderKind: 'git' } } })
+  h.server.on('GET', '/api/git/repos/co-moved', { json: { success: true, data: { companyId: 'co-moved', httpsUrl: `${SERVER_URL}/api/git-http/co-moved.git` } } })
+  const folder = h.companyDir('old-server-same-company')
+  commitRepo(h.base, folder, { 'a.md': 'a' })
+  // The same company path (/api/git-http/co-moved.git), on the server the app was pointed at before.
+  git(h.base, folder, ['remote', 'add', 'origin', 'https://old.example.com/api/git-http/co-moved.git'])
+  assert.deepEqual(await h.invoke('fs:openCompanyFolder', 'co-moved', folder), { success: false, error: OTHER_SERVER_MESSAGE })
+  await h.allowRoot(path.dirname(folder))
+  const inspected = await h.invoke<{ decision?: { action: string; message: string } }>('git:inspectCompanyFolder', folder, 'co-moved')
+  assert.deepEqual([inspected.decision?.action, inspected.decision?.message], ['refuse', OTHER_SERVER_MESSAGE])
+  const setup = await h.invoke<{ success: boolean; error?: string }>('git:setupCompanyRemote', folder, 'co-moved')
+  assert.deepEqual([setup.success, setup.error], [false, OTHER_SERVER_MESSAGE])
+  assert.equal(git(h.base, folder, ['remote', 'get-url', 'origin']).trim(), 'https://old.example.com/api/git-http/co-moved.git', 'never re-pointed')
 })
 
 test('a confirmed change signs out of the old server, forgets its session and shows the page afresh, then saves the new one', async () => {

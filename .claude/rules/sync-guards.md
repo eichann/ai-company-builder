@@ -88,7 +88,13 @@ what git actually sees through the app's `createGit`.
   without its own `.git` is `no-origin` (git is not asked about a repository around it). Sync (`git:sync`, `git:autoSync`
   receive, `applyPrivateFolderChoices`) refuses a folder of another server before anything else,
   `errorType: 'other_server'`, 「このフォルダは別のサーバーの会社のものです。今のサーバーでは同期できません。」
-  (`SyncDeps.ofOtherServer`; the sync harness passes none). Tests: `client/tests/git-token-server.test.ts`
+  (`SyncDeps.ofOtherServer`; the sync harness passes none). Opening and setting up a company folder ask
+  the same rule first (`appGit.originVerdict`): `fs:openCompanyFolder` (`features/fs/company-roots.ts`
+  `onOtherServer`) and `git:inspectCompanyFolder` / `git:setupCompanyRemote` (company-setup's
+  `companyFolderDecision`, `isCloneOf`) refuse a clone on another server with the same sentence — the
+  company path alone (`sameCompanyRemote`) would accept the same company id on the server the app used
+  before and re-point it here (owner decision with #1209: a server that moved address means its members
+  set the folder up again). Tests: `client/tests/git-token-server.test.ts`
   (real HTTP servers: another origin, a rewrite and a redirect never get the token; git's odd config
   spellings), `ipc-server-address.test.ts` (sync refused, nothing fetched) — mutation-checked.
 - The member's own hooks and templates never run: `core.hooksPath` and `GIT_TEMPLATE_DIR` point

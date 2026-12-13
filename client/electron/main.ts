@@ -1452,6 +1452,7 @@ const files = registerFsIpc(ipc, {
     },
     originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
     serverUrl: getServerApiUrl,
+    onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
     chosenBefore: (companyId, folder) => {
       const owner = currentOwner()
       if (owner === null) return false

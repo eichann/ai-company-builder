@@ -499,8 +499,8 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   the old server is told, the session cookies (and so git's token) are dropped and every `onSignedOut`
   forgetting runs (broker tokens, write access, site logins, watchers, consultation windows, …), then
   the main window's page is reloaded; the member signs in again. A sign-in / sign-up answer that arrives
-  after that sign-out (or for another server than the one asked) keeps no cookie (`auth/ipc.ts`
-  `generation`; test `server-address.test.ts`). A typed address the member confirmed after leaving its
+  after that sign-out (or for another server than the one asked) keeps no cookie (`auth/ipc.ts`, the
+  sign-in pinned with `account-scope.ts` `pinAccount` / `stillCurrent`; test `server-address.test.ts`). A typed address the member confirmed after leaving its
   screen still completes the setup (`ServerSetupScreen`). `config:validateServerUrl` is the same
   check (no fetch of its own), so the renderer cannot make main fetch an arbitrary or private URL.
   A company folder cloned from the old server keeps its remote but is not synced and never gets the

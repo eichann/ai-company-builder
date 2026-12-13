@@ -18,7 +18,7 @@ import type { AppGit } from '../../services/app-git'
 import type { Session } from '../../services/session'
 import { decideCompanyFolder, inspectLocalFolder, sameCompanyRemote, watchPackBytes, type CompanyFolderDecision } from '../../sync/company-folder'
 import { checkoutSelectedDepartments } from '../../sync/first-setup'
-import { configureOrigin, explicitRemoteAllowed } from '../../sync/remote'
+import { configureOrigin, explicitRemoteAllowed, OTHER_SERVER_MESSAGE } from '../../sync/remote'
 import { isDownloadFailure } from '../../sync/sparse'
 import type { PathGuard } from '../ports'
 import type { WorkingFolders } from '../../services/working-folders'
@@ -191,6 +191,9 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
   // answer — is `unreadable`, never 全社 and never "belongs nowhere".
   ipc.handle('companySetup:myAffiliation', (_, companyId: string): Promise<MyAffiliationAnswer> => myAffiliation(companyId))
 
+  // The server-address rule (sync-guards.md "The token goes only to this computer's server"), asked of the app's git.
+  const ofOtherServer = (folder: string): boolean => appGit.originVerdict(folder) === 'other-server'
+
   // The company's repository URL on the server (null when the server cannot say).
   async function companyRemoteUrl(companyId: string): Promise<string | null> {
     const repoInfoResponse = await fetch(`${serverUrl()}/api/git/repos/${encodeURIComponent(companyId)}`, {
@@ -211,6 +214,8 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
   // only: nothing in the folder is created or changed. Throws when the server
   // cannot be reached (the remote's state is part of the decision).
   async function companyFolderDecision(folder: string, remoteUrl: string): Promise<{ decision: CompanyFolderDecision; remoteHasCommits: boolean }> {
+    // A clone of another server (the same company id there included) is never re-pointed at this one.
+    if (ofOtherServer(folder)) return { decision: { action: 'refuse', reason: 'otherRemote', message: OTHER_SERVER_MESSAGE }, remoteHasCommits: false }
     const local = await inspectLocalFolder(folder, args => appGit.create(folder).raw(args))
     // ls-remote by URL needs no repository; run it from the app's own folder.
     const heads = await appGit.create(userDataDir()).raw(['ls-remote', '--heads', remoteUrl])
@@ -244,6 +249,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
   /** Offline: whether the folder is a clone of this company (its origin's path, /api/git-http/<companyId>), with commits. */
   async function isCloneOf(folder: string, companyId: unknown): Promise<boolean> {
     if (typeof companyId !== 'string' || !companyId) return false
+    if (ofOtherServer(folder)) return false
     try {
       const local = await inspectLocalFolder(folder, args => appGit.create(folder).raw(args))
       const expected = `${serverUrl()}/api/git-http/${companyId.replace(/[^a-zA-Z0-9_-]/g, '')}.git` // as server/src/routes/git.ts builds it
