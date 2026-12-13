@@ -31,7 +31,7 @@ import type { RecordRow } from '../ports/records'
 import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader, type RecordReader } from './record-access'
+import { recordReader, type ConcernedReading, type RecordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
@@ -58,6 +58,8 @@ export interface IdentityDeps {
   transactions: Transactions
   clock: Clock
   ids: IdGenerator
+  /** The one rule of who reads a record (records.md "Records read by the people they concern"): a sent mail's 「やりとり」 too. */
+  concerned: ConcernedReading
 }
 
 export type IdentityActor = { kind: 'human' } | { kind: 'ai' }
@@ -115,7 +117,7 @@ export function createIdentityService(deps: IdentityDeps) {
     if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
     const counterparts = counterpartTypes(handle)
     catchUp(handle, counterparts)
-    return ok({ handle, reader: recordReader(member, handle.scopes.listWithRules()), counterparts })
+    return ok({ handle, reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned), counterparts })
   }
 
   const notFound = () => refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })

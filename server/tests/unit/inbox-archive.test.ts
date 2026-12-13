@@ -36,6 +36,7 @@ import { defaultTaskSettings } from '../../../shared/core/task-settings'
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import type { IncomingMessage } from '../../../shared/types/inbox'
 import type { ConnectorRole } from '../../../shared/core/connector-roles'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const ROLES: Record<string, string> = { 'u-owner': 'owner', 'u-admin': 'admin' }
@@ -125,11 +126,12 @@ beforeEach(() => {
     isMember: (co, u) => roleOf(co, u) !== null, roleOf,
     notify: (_companyId, userIds, change) => { told.push({ userIds, change }) },
   })
-  const identities = createIdentityService({ companyData: source, transactions: sqliteTransactions(conn), clock, ids })
+  const identities = createIdentityService({ companyData: source, transactions: sqliteTransactions(conn), clock, ids, concerned: concernedOver(source) })
   const roles = createConnectorRoles({ choices: { choice: () => null, setChoice: () => {} }, clock })
   roles.register({ id: 'fakemail', servings: [{ role: 'mail', operations: ['read', 'send'], capabilities: [] }], usable: async () => true })
+  const concerned = concernedOver(source)
   inbox = createInboxService({
-    companyData: source, clock, ids, transactions: sqliteTransactions(conn),
+    companyData: source, concerned, clock, ids, transactions: sqliteTransactions(conn),
     // The entry 「Gmail でもアーカイブしました」 can be refused (a lost race) when a test asks.
     writer: { ...writer, transition: (co, input) => (refuseArchivedEntry && input.action === 'archived_there' ? { ok: false as const, reason: 'stale' as const } : writer.transition(co, input)) },
     resolveAddress: (member, address) => identities.resolveAddress(member, address),
@@ -139,7 +141,7 @@ beforeEach(() => {
     roles: { resolve: (co, role: ConnectorRole, op) => roles.resolve(co, role, op ?? null) },
   })
   engine = createRecordEngine({
-    companyData: source, transactions: sqliteTransactions(conn), clock, ids,
+    companyData: source, concerned, transactions: sqliteTransactions(conn), clock, ids,
     files: { appendHistoryLine: async () => true, fileAtCommit: async () => true },
     managedFolders: () => [], isMember: (co, u) => roleOf(co, u) !== null, roleOf,
     notify: (_companyId, userIds, change) => { told.push({ userIds, change }) },

@@ -29,7 +29,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { holdPoints } from '../helpers/hold'
-import { awaitReplyDefault } from '../../../shared/core/mail'
+import { ALREADY_SENT_OLD_APP_TEXT, awaitReplyDefault } from '../../../shared/core/mail'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
@@ -1267,8 +1267,9 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     const writer = createServiceRecordWriter({
       companyData, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {},
     })
+    const { concernedOver } = await import('../helpers/concerned')
     service = createOutboundMailService({
-      companyData, transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
+      companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
       payloads: createFixedPayloads({ companyData, clock: systemClock }),
       digest: text => createHash('sha256').update(text).digest('hex'),
       members: () => [{ userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] }],
@@ -1593,6 +1594,44 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
     expect((await person('m-kato', 'POST', '/records/query', { type: 'outbound_message', fields: { requested_by: 'm-sato' } })).text).toContain(mail.id)
   })
 
+  it('the mail\'s own API follows the setting: a party opens the sent mail in full (read-only); others and drafts stay closed', async () => {
+    const open = async (user: string) => (await person(user, 'GET', `/outbound/${mail.id}`)).status
+    const expected: Record<string, Record<string, number>> = {
+      place: { sender: 200, cc: 200, other: 200, nonReader: 404 },
+      parties_notice: { sender: 200, cc: 200, other: 404, nonReader: 404 },
+      parties: { sender: 200, cc: 200, other: 404, nonReader: 404 },
+    }
+    for (const level of ['parties_notice', 'parties', 'place'] as const) {
+      setLevel(level)
+      const got = Object.fromEntries(await Promise.all(Object.entries(viewers).map(async ([who, user]) => [who, await open(user)] as const)))
+      expect(got, level).toEqual(expected[level])
+    }
+    setLevel('parties')
+    const cc = await person('m-tanaka', 'GET', `/outbound/${mail.id}`)
+    expect(cc.body.data.draft).toMatchObject({ id: mail.id, subject: `${subjectWord}のご案内`, body: '本文です。', state: 'sent' })
+    // Read-only: no write of a mail that is not theirs.
+    expect((await person('m-tanaka', 'PUT', `/outbound/${mail.id}`, { expectedVersion: 1, subject: 'x' })).status).toBe(404)
+    expect((await person('m-tanaka', 'POST', `/outbound/${mail.id}/discard`)).status).toBe(404)
+    // The AI of a stub reader opens nothing either.
+    setLevel('parties_notice')
+    expect((await call({ token: katoToken, method: 'GET', path: `/api/records-ai/outbound/${mail.id}` })).status).toBe(404)
+    // A draft stays its author's alone, whoever is on its To / CC.
+    const other = writer.create(CO, {
+      type: 'meeting', title: '別の打ち合わせ', members: ['m-sato', 'm-tanaka', 'm-kato'], state: 'received', fields: { assignee: 'm-sato', external_count: 1 },
+      links: {}, actor: { id: 'm-sato', kind: 'human', source: null },
+    })
+    expect(other.ok, JSON.stringify(other)).toBe(true)
+    const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: other.record.id })).body.data.recipients as Json[]
+    const created = await ai(satoToken, 'POST', '/outbound', { meetingId: other.record.id, toRefs: [pick(refs, 'member', EMAILS['m-tanaka']).ref], subject: '下書き', body: '本文' })
+    expect(created.status, created.text).toBe(201)
+    const draftId = created.body.data.draft.id as string
+    for (const level of ['place', 'parties_notice', 'parties']) {
+      setLevel(level)
+      expect((await person('m-tanaka', 'GET', `/outbound/${draftId}`)).status, level).toBe(404)
+      expect((await person('m-sato', 'GET', `/outbound/${draftId}`)).status, level).toBe(200)
+    }
+  })
+
   it('one send per source without a leak: B names who sent it; C stops the second sender with the anonymous sentence only', async () => {
     const send = (user: string, d: Json, extra: Record<string, unknown> = {}) => person(user, 'POST', `/outbound/${d.id}/send`, { hash: d.hash, ...extra })
     const draftOf = async () => {
@@ -1616,6 +1655,9 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
     expect([rc.status, rc.body.code]).toEqual([409, 'ALREADY_SENT_FOR_SOURCE'])
     expect(rc.body.alreadySent).toEqual(hidden)
     for (const leak of [mail.id, 'm-sato', '佐藤', subjectWord]) expect(rc.text).not.toContain(leak)
+    // A released app (its parser wants a record id) reads no earlier send and shows `error` as is: a refusal in plain
+    // words that says nothing went and to update the app — never a crash, never a send.
+    expect(rc.body.error).toBe(`${hidden.message}。${ALREADY_SENT_OLD_APP_TEXT}`)
     expect(sentCount()).toBe(sentBefore)
     // A reason still lets it go (not a hard block).
     expect((await send('m-kato', d.draft, { resendReason: '先方に頼まれたため' })).body.data?.outcome).toBe('sent')

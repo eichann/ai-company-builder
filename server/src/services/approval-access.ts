@@ -19,7 +19,7 @@ import type { RecordAccessRow, RecordLinkRow, RecordStateRow } from '../ports/re
 import type { Member } from './access'
 import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
-import { MAIL_RECEIPT_TYPE, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
+import { BY_PLACE, MAIL_RECEIPT_TYPE, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
 import { mailReading, type MailReading, type MailVisibility } from '../../shared/core/mail-visibility'
 import { normalizeEmail } from '../../shared/core/mail'
 
@@ -137,10 +137,13 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     return { ok: false, onBehalfOf: null }
   }
 
-  /** Whether the member reads the source's own record (a meeting: never a concerned type, so the plain reader). */
+  /**
+   * Whether the member reads the source's own record — a place question (a meeting, or a 連絡 that may be a sent mail's
+   * 「やりとり」, whose content the rule decides only where it is shown): BY_PLACE.
+   */
   function readsSource(member: Member, handle: CompanyData, source: Source): boolean {
     const row = handle.records.byIds([sourceRecordId(source)])[0]
-    return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
+    return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules(), BY_PLACE).record(row)
   }
 
   /** Requester, the person asked, an owner / admin, or someone who qualifies — what the request's own fields say. */
@@ -191,7 +194,7 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
           if (source) sources.set(f.ownerId, sourceRecordId(source))
         }
         const sourceRows = new Map(handle.records.byIds([...new Set(sources.values())]).map(r => [r.id, r]))
-        const reader = sourceRows.size > 0 ? recordReader(member, handle.scopes.listWithRules()) : null
+        const reader = sourceRows.size > 0 ? recordReader(member, handle.scopes.listWithRules(), BY_PLACE) : null
         for (const id of open) {
           const src = sources.has(id) ? sourceRows.get(sources.get(id)!) : undefined
           seen.set(id, !!src && src.removedAt === null && !!reader && reader.record(src))

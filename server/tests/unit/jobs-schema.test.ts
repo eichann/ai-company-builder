@@ -129,6 +129,8 @@ const LATER_TABLES = [
   'member_record_switches',
   // plugins.md "Who uses it".
   'plugin_users',
+  // outbound-mail.md "Who reads a sent mail".
+  'mail_visibility_settings',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
@@ -143,6 +145,8 @@ const LATER_INDEXES = [
   'record_audience_subjects_group_gone',
   'record_audience_subjects_department_gone',
   'record_audience_subjects_member_gone',
+  // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
+  'idx_outbound_mails_receipt',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
@@ -161,6 +165,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   plugin_step_requests: ['done_by_job TEXT'],
   // identity.md "Approving": the two groups as proposed.
   identity_proposals: ['members_seen TEXT'],
+  // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
+  outbound_mails: ['receipt_id TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)

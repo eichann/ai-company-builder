@@ -23,7 +23,7 @@ import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginService } from './plugins'
-import { audienceUserIds, recordReader, recordReaders } from './record-access'
+import { asksRule, audienceUserIds, recordReader, recordReaders, type ConcernedReading } from './record-access'
 import { recordsMadeFrom } from './record-engine'
 
 const SUBJECTS_MAX = 200
@@ -46,6 +46,8 @@ export interface PluginAudienceDeps {
   plugins: Pick<PluginService, 'businessPlugin' | 'typeOwner'>
   /** The company's apps read their records again. */
   changed: (companyId: string) => void
+  /** The one rule of who reads a record (records.md "Records read by the people they concern"), for the count it shows. */
+  concerned?: ConcernedReading
 }
 
 const CONFLICT = { error: 'ほかの人が見られる人を変えました。画面を読み直してから、もう一度ためしてください', code: 'PLUGIN_AUDIENCE_CHANGED' } as const
@@ -143,7 +145,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
 
   /** The records it decides that the asker may read: an owner-only or members-only one is not counted for anyone else. */
   function recordsFor(member: Member, handle: CompanyData, pluginId: string, types: string[]) {
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     return handle.records.byIds(recordIdsOf(handle, pluginId, types)).filter(r => reader.record(r))
   }
 
@@ -199,7 +201,8 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       // Records read by the same rules are asked about once: hundreds share one folder.
       const places = new Map<string, { row: RecordAccessRow; count: number }>()
       for (const row of rows) {
-        const key = JSON.stringify([row.scopeId, row.path, row.folder, row.personalOwner, row.members, row.memberSets ?? null, row.audience?.id ?? null])
+        // A record the rule decides (an approval, a mail, a 「やりとり」) is read by its people, not its place alone: its own key.
+        const key = JSON.stringify([row.scopeId, row.path, row.folder, row.personalOwner, row.members, row.memberSets ?? null, row.audience?.id ?? null, asksRule(row.type) ? row.id : null])
         const seen = places.get(key)
         if (seen) seen.count++
         else places.set(key, { row, count: 1 })
@@ -209,8 +212,8 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       const people = new Set<string>()
       let records = 0
       for (const { row, count } of places.values()) {
-        const before = new Set(recordReaders(member.companyId, row, members, scopes))
-        const gained = recordReaders(member.companyId, { ...row, audience }, members, scopes).filter(u => !before.has(u))
+        const before = new Set(recordReaders(member.companyId, row, members, scopes, deps.concerned))
+        const gained = recordReaders(member.companyId, { ...row, audience }, members, scopes, deps.concerned).filter(u => !before.has(u))
         for (const u of gained) people.add(u)
         if (gained.length > 0) records += count
       }

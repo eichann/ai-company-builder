@@ -268,7 +268,7 @@ export function createDecideListService(deps: DecideListDeps) {
       if (!records.settings().enabled) return none
       const types = currentTypes(records)
       if (!types.has(MESSAGE_TYPE) || deps.typeOff(member.companyId, MESSAGE_TYPE)) return none
-      const reads = memberReads(member, handle, deps.typeOff)
+      const reads = memberReads(member, handle, deps.typeOff, deps.concerned)
       const since = new Date(deps.clock.nowMs() - AI_DONE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
       // The member's own closed messages changed within the window (a close inside it changed the record then, so its

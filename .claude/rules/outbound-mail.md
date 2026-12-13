@@ -245,11 +245,15 @@ received mail is not affected. Words and levels: `shared/core/mail-visibility.ts
 - **The 「やりとり」 of a sent mail** (the interaction made at send, with the subject as its title) is read by its
   mail's rule: `outbound_mails.receipt_id` ties them (set at send, `setReceipt`; mails sent before the column are
   found once by `migrateMailVisibility` — Gmail's message id as `source_ref`, else the send's time — in one
-  transaction with the `ALTER`). `MAIL_RECEIPT_TYPE` is asked of the rule only when a rule function is given.
-  Roads that call `recordReader` without the rule (message-work, identities) still read a receipt by its place:
-  known gap.
-- **The mail's own API** (`GET /outbound/:id`, body, addresses, attachments) stays the author's alone: it was not
-  widened to CC members.
+  transaction with the `ALTER`). Every `interaction` (`MAIL_RECEIPT_TYPE`) is asked of the
+  rule (`asksRule`), so **a road that hands in no rule reads no 「やりとり」 at all** (default deny, like approvals and
+  mails): message-work and identities hand in the rule; a new road that forgets it shows too little, never a sent
+  mail's subject (`tests/unit/record-access-default-deny.test.ts`). `BY_PLACE` still asks the place alone.
+- **The mail's own API follows the setting** (`openable` in `services/outbound-mail.ts`): `GET /outbound/:id` (also
+  the AI's `/records-ai/outbound/:id`) and `GET /outbound/:id/attachments/:sha256` answer a mail whose send started
+  to whoever reads it **in full** by the same rule — the To / CC members under 当事者だけ, the place's readers under
+  案件のメンバー全員 —, read-only (every write keeps `ownDraft`: the author's). A stub reader, a non-reader and anyone
+  but the author of a draft get the same 404.
 - **The setting**: `GET|PUT /api/companies/:companyId/mail-visibility` (`routes/mail-visibility.ts`,
   `services/mail-visibility.ts`; table `mail_visibility_settings`, handle `mailVisibility`; no row = the default,
   for companies made before too). Owners / admins only (403 `MAIL_VISIBILITY_FORBIDDEN`); a bad body 400. A wider
@@ -259,7 +263,7 @@ received mail is not affected. Words and levels: `shared/core/mail-visibility.ts
   the save's transaction. Admin console: 詳しい設定 › 「送ったメールを見られる人」
   (`admin/src/app/companies/[id]/advanced/mail/page.tsx`; widening opens the confirm, cancelling sends nothing).
 - Tests: `server/tests/integration/outbound-mail.test.ts` 「who reads a sent mail」 (each level × sender / CC member /
-  other reader of the place / non-reader on the item, its 「やりとり」, text search, a type listing, the count, history,
+  other reader of the place / non-reader on the item, the mail's own API, its 「やりとり」, text search, a type listing, the count, history,
   notices, the contact card, the AI's item and query; the stub's fields; the duplicate-send answer under B and C;
   owner / admin only, widen needs the confirmation, history; the backfill — mutation-checked: everyone full fails
   three), `admin/tests/mail-visibility.test.tsx`, the permission matrix and admin contract rows.
@@ -327,8 +331,10 @@ Two attendees could each send the client a thank-you mail. Sending reaches outsi
   at: null, kind, hidden: true, message }` with 「この会議のお礼メールは、すでにほかのメンバーが送っています（だれが・いつ・何を
   送ったかは表示できません）」 (`alreadySentHiddenText`; the same for an `unknown` send) — the least that still stops a
   double send: it says only that the source already has one. A reason still lets it go. The card shows no ［開く］
-  and asks 「二重に送らないよう、本当に送るかを考えてください…」 (`MAIL_WORDS.alreadySentAskHidden`). A released app reads
-  such an answer as none (no record id) and shows `error`: it cannot send until updated.
+  and asks 「二重に送らないよう、本当に送るかを考えてください…」 (`MAIL_WORDS.alreadySentAskHidden`). A released app's
+  `readAlreadySent` needs a record id, so it reads no earlier send and the card shows the 409's `error` as a notice:
+  the hidden sentence + `ALREADY_SENT_OLD_APP_TEXT` (「それでも送るときは、アプリを新しくして…何も送っていません。」) —
+  no crash, nothing sent; it cannot send on that source until updated.
 - Not yet: sends made before the column are not matched (no backfill).
 
 Tests: `server/tests/integration/outbound-mail.test.ts` 「one send per source」 (the second sender

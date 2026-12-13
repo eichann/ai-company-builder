@@ -114,10 +114,14 @@ export const BY_PLACE = 'by-place' as const
 
 /**
  * A sent mail's 「やりとり」 (its receipt) says what was sent, so it is read by the mail's rule — asked of the rule for
- * every `interaction` when a road hands one in (a received message is not a receipt and the rule reads it as before).
- * Unlike `CONCERNED_TYPES`, a road that hands in no rule reads interactions by their place (the inbox's own checks).
+ * every `interaction` (a received message is not a receipt and the rule reads it by its place alone). Like
+ * `CONCERNED_TYPES`, a road that hands in no rule reads no interaction at all: a new road that forgets the rule shows
+ * too little, never a sent mail's subject (tests/unit/record-access-default-deny.test.ts).
  */
 export const MAIL_RECEIPT_TYPE = 'interaction'
+
+/** Whether a record of this type is asked of the rule (`ConcernedReading`) after its place: unreadable without it. */
+export const asksRule = (type: string): boolean => CONCERNED_TYPES.has(type) || type === MAIL_RECEIPT_TYPE
 
 export interface RecordReader {
   record(row: RecordAccessRow): boolean
@@ -162,8 +166,9 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   }
   // Without the rule, a record of a concerned type is unreadable: a road that forgets it shows nothing too much.
   const concerns: ConcernedCheck | null = concerned === BY_PLACE ? null : concerned ? concerned(member) : { reads: () => false, prime: () => {} }
-  // A receipt is asked of the rule only when a road hands one in (`MAIL_RECEIPT_TYPE`).
-  const asks = (r: RecordAccessRow): boolean => CONCERNED_TYPES.has(r.type) || (typeof concerned === 'function' && r.type === MAIL_RECEIPT_TYPE)
+  // A 「やりとり」 may be a sent mail's (`MAIL_RECEIPT_TYPE`, outbound-mail.md "Who reads a sent mail"): asked of the
+  // rule like the concerned types, so a road without it reads no interaction at all (default deny, not by place).
+  const asks = (r: RecordAccessRow): boolean => asksRule(r.type)
   return {
     record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
     stub: r => concerns !== null && !!concerns.stub && asks(r) && inAudience(r.audience, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
@@ -193,7 +198,7 @@ export function recordReaders(
   concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
   // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
-  if (row.audience || CONCERNED_TYPES.has(row.type) || (typeof concerned === 'function' && row.type === MAIL_RECEIPT_TYPE)) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
+  if (row.audience || (concerned !== BY_PLACE && asksRule(row.type))) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
   if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
   if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)

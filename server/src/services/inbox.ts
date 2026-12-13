@@ -1501,7 +1501,7 @@ export function createInboxService(deps: InboxDeps) {
         if (cur.version !== expected) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
         // Work made from it as the member sees it — the list's own judgement (message-work.ts), any state, never capped:
         // her 返事のお願い is always hers to read, so one press never makes a second; work only others read changes nothing.
-        const made = seenWorkFrom(handle, [found.row], memberReads(member, handle, deps.typeOff ?? (() => false))).get(recordId) ?? []
+        const made = seenWorkFrom(handle, [found.row], memberReads(member, handle, deps.typeOff ?? (() => false), deps.concerned)).get(recordId) ?? []
         if (made.length > 0) {
           const own = made.find(r => r.type === 'reply_request')
           return refuse('conflict', ALREADY_MADE.error, { code: ALREADY_MADE.code, ...(own ? { replyRequestId: own.id } : {}) })

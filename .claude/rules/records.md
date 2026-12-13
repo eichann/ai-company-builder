@@ -1241,15 +1241,17 @@ requests (a Skill's name, who asked whom, the state) and draft subjects through 
   (`services/approval-access.ts` `createApprovalAccess` + `concernedReadingOf`, the approval service uses the same
   object) and hands it to every reading service: records (search, counts, a record, the hub, history, back links),
   the engine, record-find, 決めること, notices and the push signal, 見られる人, 気づき, the contact card, the inbox,
-  decisions' links, ai-runs. **Without it a record of such a type is unreadable** (a road that forgets it shows too
-  little, never too much).
+  decisions' links, ai-runs, message-work, identities. **Without it a record of such a type — and any `interaction`,
+  which may be a sent mail's receipt — is unreadable** (a road that forgets it shows too little, never too much;
+  `tests/unit/record-access-default-deny.test.ts`).
 - **A page at a time**: a road that checks many candidates calls `reader.prime(rows)` first (`primed(reader, rows)`;
   records' query and 「あなたの番」, record-find, 決めること's `readAll`), so the rule reads states, links, fixed
   contents and source records for 500 rows in a few queries; a row not primed is read alone. Measured: the AI's
   count of approval requests over 5,000 of them, 238 ms → 29 ms for a member not among their people (place only: 11 ms).
 - `BY_PLACE` (the third argument) is for questions about a place only — whether a person named on a record can read
   where it is (the service writer, `canRead`, `bundle-place`), whether an approver reads a request's folder, the
-  claims `source-slots.ts` `heldBy` reads (an approval with a source is read by its folder's and source's readers
+  claims `source-slots.ts` `heldBy` reads and the source record itself (a 連絡 may be a sent mail's 「やりとり」;
+  `heldBy`, `approval-access.ts` `readsSource` and a create's source) (an approval with a source is read by its folder's and source's readers
   anyway; a send is a draft whose send started; whether its sender is told who sent it asks the full rule again) —
   never for an answer that shows a record.
 - **A stub** (`ConcernedReading.stub`, `RecordReader.stub`): a reduced view of the same record from the same rule

@@ -311,7 +311,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         ? row.type === kind
         : currentTypes(handle.records).get(row.type)?.definition.implements.includes('bundle') === true
     if (!fits) return null
-    return recordReader(member, handle.scopes.listWithRules()).record(row) ? row : null
+    return recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(row) ? row : null
   }
 
   /** The company's own domains: the Google Workspace domain, else the author's. */
@@ -449,6 +449,27 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!mail || mail.authorId !== member.userId) return null
     const s = handle.records.states([messageId])[0]
     if (!s || s.state === null) return null
+    let fields: Record<string, LedgerValue> = {}
+    try { fields = JSON.parse(s.fields) as Record<string, LedgerValue> } catch { fields = {} }
+    return { mail, state: s.state, recordVersion: s.version, fields }
+  }
+
+  /**
+   * A mail the member may open read-only (GET /outbound/:id, its attachments): their own draft, or a mail whose send
+   * started that they read **in full** by the company's 「送ったメールを見られる人」 (outbound-mail.md "Who reads a sent
+   * mail": the sender and the To / CC members under 当事者だけ, the place's readers under 案件のメンバー全員). The same
+   * rule as every other road (`deps.concerned`); a draft stays its author's alone (the rule says so), a stub reader
+   * opens nothing. Every write keeps `ownDraft`.
+   */
+  function openable(member: Member, messageId: unknown): ReturnType<typeof ownDraft> {
+    const own = ownDraft(member, messageId)
+    if (own || !deps.concerned || typeof messageId !== 'string' || !RECORD_ID_RE.test(messageId) || !messageId.startsWith('outbound_message-')) return own
+    const handle = companyData.forCompany(member.companyId)
+    const mail = handle.outbound.mail(messageId)
+    const row = mail ? handle.records.byIds([messageId])[0] : undefined
+    if (!mail || !row || row.removedAt !== null || !recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(row)) return null
+    const s = handle.records.states([messageId])[0]
+    if (!s || s.state === null || s.state === 'draft') return null
     let fields: Record<string, LedgerValue> = {}
     try { fields = JSON.parse(s.fields) as Record<string, LedgerValue> } catch { fields = {} }
     return { mail, state: s.state, recordVersion: s.version, fields }
@@ -909,7 +930,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const handle = companyData.forCompany(member.companyId)
     const records = handle.records
     const types = currentTypes(records)
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const targets = records.linksFrom([bundleId]).map(l => l.targetId).filter((t): t is string => !!t)
     const found = records.byIds(targets).find(r => r.removedAt === null && types.get(r.type)?.definition.implements.includes('counterpart') && reader.record(r))
     return found ? { counterpart: [found.id] } : {}
@@ -1218,12 +1239,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return answer.ok && earlier ? ok({ ...answer.value, alreadySent: earlier }) : answer
     },
 
-    /** GET /outbound/:id — the author's draft. */
-
+    /** GET /outbound/:id — the author's draft, or a sent mail the member reads in full (`openable`). */
     get(member: Member, messageId: unknown): Outcome<{ draft: OutboundMailView }> {
       const off = enabled(member.companyId)
       if (off) return off
-      const d = ownDraft(member, messageId)
+      const d = openable(member, messageId)
       return d ? draftAnswer(member, d.mail) : notFound()
     },
 
@@ -1321,7 +1341,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     attachmentFile(member: Member, messageId: unknown, sha256: unknown): Outcome<{ name: string; bytes: Uint8Array }> {
       const off = enabled(member.companyId)
       if (off) return off
-      const d = ownDraft(member, messageId)
+      const d = openable(member, messageId)
       if (!d) return notFound()
       if (typeof sha256 !== 'string' || !SHA256_HEX_RE.test(sha256)) return ATTACHMENT_NOT_FOUND()
       const handle = companyData.forCompany(member.companyId)

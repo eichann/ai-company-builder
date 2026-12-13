@@ -328,7 +328,8 @@ describe('before saving', () => {
     const before = JSON.stringify([linked(), get()])
     // pa-reader cannot read 営業部, so gains nothing and is named as such; an admin always reads.
     expect(preview(people('pa-member', 'pa-boss2', 'pa-reader', 'pa-admin'))).toEqual({
-      records: get().records, gained: { userIds: ['pa-boss2'], records: get().records },
+      // The two approval requests of the earlier test are read by their people (the rule), not by the audience: never gained.
+      records: get().records, gained: { userIds: ['pa-boss2'], records: get().records - 2 },
       cannotReadFolder: [{ userId: 'pa-reader', folders: ['営業部'] }],
     })
     expect(preview(EVERYONE)).toMatchObject({ gained: { userIds: ['pa-boss', 'pa-boss2'] }, cannotReadFolder: [] })
