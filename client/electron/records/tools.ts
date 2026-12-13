@@ -1211,6 +1211,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // minutes_read's answers of this turn: a later part comes from the text the first part was cut from
   // (the same parts, no second read from Google). Gone with the turn's tools.
   const minutesKept = new Map<string, unknown>()
+  // Minutes that changed between parts: their later parts wait until part 1 is read again (not forgotten after one refusal).
+  const minutesRestart = new Set<string>()
   const fieldKindOf = (type: string, field: string) => types.find(t => t.name === type)?.fields[field]?.kind
   // A provider's tool never replaces a record tool or an earlier provider's (first one wins).
   const provided = await Promise.all((options.toolProviders ?? []).map(p => p(access, signal, { features }).catch(() => null)))
@@ -1291,6 +1293,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         const laterPart = minutesId !== null && typeof parsed.data.part === 'number' && parsed.data.part > 1
         // Every part asks the server (second authorization review #1): access taken away between parts — the meeting's
         // list, the token, the run — is refused there, never answered from what an earlier part read.
+        if (minutesId !== null && laterPart && minutesRestart.has(minutesId)) return JSON.stringify(MINUTES_CHANGED_BETWEEN_PARTS)
+        if (minutesId !== null && !laterPart) minutesRestart.delete(minutesId)
         // Asked again: until the server answers, nothing read before stands for these minutes (the quote check included).
         const before = minutesId !== null ? minutesKept.get(minutesId) as { docVersion?: unknown } | undefined : undefined
         if (minutesId !== null) minutesKept.delete(minutesId)
@@ -1299,7 +1303,10 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         if (minutesId !== null) {
           // A later part cut from minutes that changed since part 1 would not join the earlier parts: read again from part 1.
           const nowVersion = (answer as { docVersion?: unknown } | undefined)?.docVersion
-          if (keptVersion !== null && typeof nowVersion === 'string' && nowVersion !== keptVersion) return JSON.stringify(MINUTES_CHANGED_BETWEEN_PARTS)
+          if (keptVersion !== null && typeof nowVersion === 'string' && nowVersion !== keptVersion) {
+            minutesRestart.add(minutesId)
+            return JSON.stringify(MINUTES_CHANGED_BETWEEN_PARTS)
+          }
           minutesKept.set(minutesId, answer)
           const text = (answer as { text?: unknown } | undefined)?.text
           const docVersion = (answer as { docVersion?: unknown } | undefined)?.docVersion

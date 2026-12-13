@@ -11,6 +11,7 @@ import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow } from '../../ports/records'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { sourceFieldsView } from '../source-fields'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
@@ -236,7 +237,8 @@ export function undoing(ctx: EngineContext) {
           tell(member, [nextFields.next_actor], { type: row.type, entry, fields: nextFields })
           // The services' follow-up of an undo (the inbox puts a mail back in the mailbox inbox).
           try { ctx.deps.afterAct?.(member.companyId, { type: row.type, entry, fields: nextFields }) } catch { /* the undo stands */ }
-          return { record: summaryOf(records, row.id, reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
+          // A source's value in the entry by the source's readers, as 経緯 shows it (source-fields.ts; Codex round 2).
+          return { record: summaryOf(records, row.id, reader), entry: sourceFieldsView(records, reader).entry(row, scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] }) }
         },
       })
   }

@@ -194,7 +194,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         companyData.forCompany(member.companyId).plugins.insertOperation(row0)
         const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${pluginId}.${operation}`, note, decision: op.decision })
         return answerFor(member, settled)
-      }))
+      }), true)
     },
 
     /**
@@ -258,7 +258,12 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const settled = kind === 'create' ? await reconcileCreate(member.companyId, active.plugin, op)
         : kind === 'undo' && op.previous === '{}' ? await reconcileArchive(member.companyId, active.plugin, op)
           : await reconcileUpdate(member.companyId, active.plugin, op)
-      // Answered after the outside system: the operation's record is read as it is now (the facts are kept either way).
+      // Answered after the outside system: the operation's record is read as it is now (the facts are kept either way);
+      // one on no record, by the same rule as before the awaits with the role now — its actor, or an owner / admin.
+      if (settled.recordId === null) {
+        const role = deps.roleOf(member.companyId, member.userId)
+        if (role === null || (op.actorId !== member.userId && !FULL_ACCESS_ROLES.has(role))) return opNotFound()
+      }
       const answer = records.refusalNow(member, settled.recordId, ok({ operation: view(member.companyId, settled) }), true)
       return answer.ok ? answer : opNotFound()
     },
@@ -295,7 +300,10 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       } else {
         result = await service.run(member, human, pluginId, op.recordId, op.operation, asked)
       }
-      if (result.ok && result.value.operation) companyData.forCompany(member.companyId).plugins.updateOperation(op.id, { replacedBy: result.value.operation.id }, clock.now())
+      // The replacement is recorded whenever one was sent — also when its answer is withheld from someone who lost the
+      // record meanwhile (`effect`): the original is then no longer recreatable, so it is never sent a third time.
+      const replacement = result.ok ? result.value.operation?.id ?? null : result.effect?.ref.kind === 'plugin-operation' ? result.effect.ref.id : null
+      if (replacement) companyData.forCompany(member.companyId).plugins.updateOperation(op.id, { replacedBy: replacement }, clock.now())
       return result
     },
 

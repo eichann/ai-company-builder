@@ -11,6 +11,7 @@ import type { RecordFileRepo } from '../../ports/record-files'
 import type { RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { sourceFieldsView } from '../source-fields'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
@@ -691,9 +692,11 @@ export function acting(ctx: EngineContext) {
           if (!now || !rowNow || rowNow.removedAt !== null || !now.reader.record(rowNow)) return null
           // The answer's entry as this member may see it: a changed link's other targets they do not read now left
           // out (records.md "Links in 経緯 and versions"; what was written is unchanged).
-          if (!nextLinks) return { record: summaryOf(now.records, row.id, now.reader), entry }
+          // A source's value in the entry by the source's readers now, as 経緯 shows it (source-fields.ts; Codex round 2).
+          const sources = sourceFieldsView(now.records, now.reader)
+          if (!nextLinks) return { record: summaryOf(now.records, row.id, now.reader), entry: sources.entry(row, entry) }
           const shown = linksShown(member.userId, row, [entry], nextLinks, now.reader, now.records)
-          return { record: summaryOf(now.records, row.id, now.reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
+          return { record: summaryOf(now.records, row.id, now.reader), entry: sources.entry(row, scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] }) }
         },
       })
   }

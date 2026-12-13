@@ -34,6 +34,12 @@ describe('a company type\'s server-filled source fields', () => {
     expect(all.project(visit, { basis: '議事録の文', similar_to: 'cand-1', source_key: 'k' })).toEqual({ basis: '議事録の文', similar_to: 'cand-1' })
   })
 
+  it('an entry an action or undo answers: the source field\'s line left out for one who does not read the source (Codex round 2)', () => {
+    const e = { changes: [{ field: 'basis', before: '前の引用', after: '新しい引用' }, { field: 'title', before: 'a', after: 'b' }] }
+    expect(sourceFieldsView(records, reads([])).entry(visit, e).changes).toEqual([{ field: 'title', before: 'a', after: 'b' }])
+    expect(sourceFieldsView(records, reads(['meeting-1'])).entry(visit, e)).toBe(e)
+  })
+
   it('a field of that name people fill is an ordinary field', () => {
     expect(sourceFieldsView(records, reads([])).shows({ id: 'memo-1', type: 'memo', scopeId: null }, 'basis', '自分で書いた')).toBe(true)
   })

@@ -354,7 +354,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (link.connectionId !== plugin.connectionId) return { ok: false, reason: 'not-linked' }
       if (!plugins.readAllowed(member.companyId, member.userId, plugin.connectorId)) return { ok: false, reason: 'read-not-allowed' }
       if (!plugin.manifest.objects[CONTACT_OBJECT]?.endpoints.get) return { ok: false, reason: 'contacts-not-declared' }
-      const check = precheckFor(member.companyId, link.pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      const base = precheckFor(member.companyId, link.pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      // Both rights are asked before every request and before answering (Codex round 2): the connector's read and the record.
+      const mayStill = () => plugins.readAllowed(member.companyId, member.userId, plugin.connectorId) && readsRecordNow(handle, member, recordId, deps.roleOf)
+      const check = async () => (await base()) ?? (mayStill() ? null : 'not-allowed')
       const account = await verifyAccount(member.companyId, plugin, check)
       if (!account.ok) return { ok: false, reason: account.reason }
       if (account.accountId !== link.accountId) return { ok: false, reason: 'account-changed' }
@@ -369,7 +372,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
         contacts.push({ externalId, ...wire.contactOf(c.properties) })
       }
       // Read from the outside system for a reader of before: handed out only while the record is still theirs to read.
-      if (!readsRecordNow(handle, member, recordId, deps.roleOf)) return { ok: false, reason: 'not-found' }
+      if (!mayStill()) return { ok: false, reason: 'not-found' }
       return { ok: true, contacts }
     },
 

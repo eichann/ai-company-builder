@@ -6,8 +6,9 @@
 import { describe, expect, it } from 'vitest'
 import type { CompanyData } from '../../src/ports/company-data'
 import { runRefReader } from '../../src/services/run-refs'
+import { readsRecordNow } from '../../src/services/record-access'
 
-function handle(): CompanyData {
+function handle(enabled = true): CompanyData {
   const ops: Record<string, { recordId: string | null; actorId: string }> = {
     'op-mine': { recordId: null, actorId: 'u-bob' },
     'op-other': { recordId: null, actorId: 'u-carol' },
@@ -15,7 +16,10 @@ function handle(): CompanyData {
   const puts: Record<string, string> = { 'put-bob': 'u-bob', 'put-carol': 'u-carol' }
   return {
     scopes: { listWithRules: () => [] },
-    records: { byIds: () => [] },
+    records: {
+      byIds: (ids: string[]) => ids.filter(id => id === 'task-1').map(id => ({ id, type: 'task', scopeId: null, path: null, removedAt: null, personalOwner: null, audienceId: null })),
+      settings: () => ({ enabled }),
+    },
     plugins: { operation: (id: string) => ops[id] ?? null },
     googleDrive: { put: (userId: string, id: string) => (puts[id] === userId ? { id } : null) },
   } as unknown as CompanyData
@@ -39,7 +43,21 @@ describe('runRefReader', () => {
     expect(runRefReader(admin, handle()).shows({ kind: 'plugin-operation', id: 'op-missing' })).toBe(false)
   })
 
+  it('a record: none while the company\'s records are switched off (Codex round 2)', () => {
+    expect(runRefReader(admin, handle()).shows({ kind: 'record', id: 'task-1' })).toBe(true)
+    expect(runRefReader(admin, handle(false)).shows({ kind: 'record', id: 'task-1' })).toBe(false)
+  })
+
   it('an unknown kind is never shown', () => {
     expect(runRefReader(admin, handle()).shows({ kind: 'something-new', id: 'x' })).toBe(false)
+  })
+})
+
+describe('readsRecordNow', () => {
+  it('no record while the company\'s records are switched off (Codex round 2)', () => {
+    const roleOf = () => 'owner'
+    const owner = { companyId: 'co', userId: 'u-owner', role: 'owner' as const }
+    expect(readsRecordNow(handle(), owner, 'task-1', roleOf)).toBe(true)
+    expect(readsRecordNow(handle(false), owner, 'task-1', roleOf)).toBe(false)
   })
 })

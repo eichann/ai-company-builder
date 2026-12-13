@@ -947,16 +947,15 @@ export function createRecordService(deps: RecordServiceDeps) {
         const detail = await readDetail(member, view, id, false)
         topics[id] = detail ? recordTopicOf(detail) : null
       }
-      // Answered after the yields: the member and what they read are read once more now (Codex round 1, second
-      // authorization review). A topic whose record or 案件 they no longer see is read again from that view (its
-      // `get` answer now: null, or without the 案件); nothing is awaited from here on.
+      // Answered after the yields: every topic found is built again, in one synchronous stretch, by the member and
+      // what they read now (Codex rounds 1–2, second authorization review) — not only whether it is still shown: a
+      // source value or a full summary narrowed to a stub meanwhile is answered as it reads now.
       const role = deps.roleOf ? deps.roleOf(member.companyId, member.userId) : member.role
-      if (role === null) return ok({ topics: Object.fromEntries(Object.keys(topics).map(id => [id, null])) })
+      if (role === null || !enabled(member)) return ok({ topics: Object.fromEntries(Object.keys(topics).map(id => [id, null])) })
       const fresh = { ...member, role }
       const now = readView(fresh)
-      const shown = (id: string) => { const r = now.records.byIds([id])[0]; return !!r && (now.reader.record(r) || now.reader.stub(r)) }
       for (const [id, t] of Object.entries(topics)) {
-        if (!t || (shown(t.record.id) && (!t.bundle || shown(t.bundle.id)))) continue
+        if (!t) continue
         const again = detailOf(fresh, now, id, false, null)?.detail
         topics[id] = again ? recordTopicOf(again) : null
       }

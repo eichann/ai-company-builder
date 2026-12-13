@@ -95,9 +95,15 @@ export function getUsersByIds(userIds: string[]): Map<string, { email: string; n
 }
 
 // Helper to get user from session
-export async function getUserFromRequest(request: Request): Promise<AuthUser | null> {
+/**
+ * The signed-in account of a request. `fresh`: read from the session table, not from the five-minute cookie cache —
+ * for a check made again before answering what was read meanwhile (routes/guards.ts `sessionMemberNow`: a session
+ * revoked during the read counts at once; Codex round 2).
+ */
+export async function getUserFromRequest(request: Request, options: { fresh?: boolean } = {}): Promise<AuthUser | null> {
   const session = await auth.api.getSession({
     headers: request.headers,
+    ...(options.fresh ? { query: { disableCookieCache: true } } : {}),
   })
   if (!session?.user) return null
   noteRequestUser(request, session.user.id) // the request log prints the id (lib/request-log.ts)

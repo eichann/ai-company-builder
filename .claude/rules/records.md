@@ -2975,9 +2975,11 @@ Main only reshapes the server's answers — nothing is filtered or added on the 
   400. Parity test: `server/tests/unit/record-topics.test.ts`; cross-company row in the permission matrix.
   **After an await** (second authorization review #3, Codex round 1): the single read awaits git for its linked
   files, then reads again — the caller's credential (the session, or the AI's token: `current`, from the route), the
-  records switch, the role, the record and its links — and answers only that; the batch, which yields between records,
-  checks every topic's record and 案件 once more by the reader of the end before it answers (test
-  `server/tests/unit/record-detail-await.test.ts`, mutation-checked).
+  records switch, the role, the record and its links — and answers only that (the session is read from the session
+  table, not the five-minute cookie cache: `getUserFromRequest(…, { fresh: true })`); the batch, which yields between
+  records, builds every topic found again by the reader of the end before it answers, so a source value or a summary
+  narrowed meanwhile is answered as it reads now (tests `server/tests/unit/record-detail-await.test.ts`,
+  `source-slot-candidates.test.ts` 「the topics batch…」, `auth-session-fresh.test.ts`, mutation-checked).
   The app (`recordViews:topics`) asks it once and falls back to one read per record when the answer is
   any other 4xx but 401 (an older server's unknown-route 404); unreachable, 401 or 5xx → a failure as before
   (`client/tests/consultation-topics.test.ts`).

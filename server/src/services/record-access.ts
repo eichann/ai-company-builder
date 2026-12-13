@@ -228,10 +228,15 @@ export function recordReaders(
  * removed meanwhile is not read.
  */
 export function readsRecordNow(
-  handle: { records: { byIds(ids: string[]): Array<RecordAccessRow & { removedAt: string | null }> }; scopes: { listWithRules(): ScopeWithRules[] } },
+  handle: {
+    records: { byIds(ids: string[]): Array<RecordAccessRow & { removedAt: string | null }>; settings(): { enabled: boolean } }
+    scopes: { listWithRules(): ScopeWithRules[] }
+  },
   member: Member, recordId: string, roleOf: (companyId: string, userId: string) => string | null,
   concerned?: ConcernedReading,
 ): boolean {
+  // The company's records switched off: nothing of a record is answered, as the record routes refuse (Codex round 2).
+  if (!handle.records.settings().enabled) return false
   const role = roleOf(member.companyId, member.userId)
   if (role === null) return false
   const row = handle.records.byIds([recordId])[0]

@@ -663,6 +663,10 @@ test('minutes read again and refused: what an earlier read kept stands for nothi
   await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 1 })
   docVersion = 'notes:2'
   assert.equal(JSON.parse(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 })).code, 'MINUTES_CHANGED')
+  // Asked again for the same later part: still refused until part 1 is read again (Codex round 2).
+  assert.equal(JSON.parse(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 })).code, 'MINUTES_CHANGED')
+  await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 1 })
+  assert.match(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 }), /2 つめ/)
   await tools!.close()
 })
 

@@ -538,6 +538,30 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
     expect(await person('op-member', 'POST', `/operations/${op.id}/recreate`, { confirm: true })).toMatchObject({ status: 409, body: { code: 'NOT_RECREATABLE' } })
     expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING })).ok).toBe(true)
   })
+
+  it('「もう一度作る」 whose answer is withheld (access taken away while it was sent) still marks the original replaced: never a third create (Codex round 2)', async () => {
+    await useAutoMeetings()
+    const id = recordOf('1000000001')
+    fake.faults.failNextWrite(1, 503)
+    const op = (await person('op-member', 'POST', `/records/${id}/operations/log_meeting`, meeting('もう一度作る途中で見えなくなった'))).body.data.operation
+    age(op.id)
+    expect((await person('op-member', 'POST', `/operations/${op.id}/reconcile`)).body.data.operation).toMatchObject({ reason: 'not-found', recreatable: true })
+    const posts = meetingPosts()
+    arrival.on = (method, path) => {
+      if (method === 'POST' && /\/meetings$/.test(path)) { arrival.on = null; db.prepare("UPDATE scope_rules SET can_read = 0 WHERE company_id = ? AND id = 'op-r2'").run(CO) }
+    }
+    try {
+      const r = await person('op-member', 'POST', `/operations/${op.id}/recreate`, { confirm: true })
+      expect(r).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+      expect(meetingPosts()).toBe(posts + 1)
+    } finally {
+      arrival.on = null
+      db.prepare("UPDATE scope_rules SET can_read = 1 WHERE company_id = ? AND id = 'op-r2'").run(CO)
+    }
+    expect(await person('op-member', 'POST', `/operations/${op.id}/recreate`, { confirm: true })).toMatchObject({ status: 409, body: { code: 'NOT_RECREATABLE' } })
+    expect(meetingPosts()).toBe(posts + 1)
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING })).ok).toBe(true)
+  })
 })
 
 describe('creates (milestone 4): create_deal only through an approval', () => {
@@ -608,6 +632,27 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
     expect(undo.body.data.operation).toMatchObject({ kind: 'undo', state: 'applied' })
     expect(fake.deal(made[0].id)!.archived).toBe(true)
     expect(fake.deal('1000000009')!.archived).toBe(false)
+  })
+
+  it('reconciling a create on no record: an owner demoted while the outside is searched gets the missing answer (Codex round 2)', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title: '答えの来なかった案件' })
+    expect(prepared.ok).toBe(true)
+    fake.faults.failNextWrite(1, 503)
+    const sent = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確認した')
+    const opId = sent.ok ? sent.value.id : sent.body.operation?.id
+    expect(typeof opId).toBe('string')
+    db.prepare('UPDATE plugin_operations SET created_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 2 * 60_000).toISOString(), CO, opId)
+    // Demoted while the outside system is asked (its first request), still a member.
+    arrival.on = () => { arrival.on = null; db.prepare("UPDATE memberships SET role = 'member' WHERE company_id = ? AND user_id = 'op-owner'").run(CO) }
+    try {
+      const r = await services.pluginOperations.reconcile(owner, 'sample-sales', opId)
+      expect(r).toMatchObject({ ok: false, body: { code: 'OPERATION_RECORD_NOT_FOUND' } })
+    } finally {
+      arrival.on = null
+      db.prepare("UPDATE memberships SET role = 'owner' WHERE company_id = ? AND user_id = 'op-owner'").run(CO)
+    }
+    expect(await services.pluginOperations.reconcile(owner, 'sample-sales', opId)).toMatchObject({ ok: true })
   })
 
   it('executeApproved refuses without a reason, and when the requester is no longer a member', async () => {
@@ -877,7 +922,49 @@ describe('access taken away while the outside system answers (second authorizati
       expect(r.ok && r.value.items.map(s => s.recordId)).not.toContain(recordOf('1000000009'))
       giveBack()
       arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; takeAway() } }
-      expect(await services.pluginImport.recordContacts(opMember, recordOf('1000000001'))).toMatchObject({ ok: false, reason: 'not-found' })
+      expect(await services.pluginImport.recordContacts(opMember, recordOf('1000000001'))).toMatchObject({ ok: false })
+    } finally {
+      arrival.on = null
+      giveBack()
+    }
+  })
+
+  it('a deal\'s contacts: the connector\'s read taken away while the deal is read, no contact is asked or answered (Codex round 2)', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    let connectorRead = true
+    const spy = vi.spyOn(services.plugins, 'readAllowed').mockImplementation(() => connectorRead)
+    try {
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; connectorRead = false } }
+      const asked = fake.requests.length
+      expect(await services.pluginImport.recordContacts(opMember, recordOf('1000000001'))).toMatchObject({ ok: false })
+      expect(fake.requests.slice(asked).filter(r => r.path.includes('/contacts/'))).toHaveLength(0)
+    } finally {
+      arrival.on = null
+      spy.mockRestore()
+    }
+  })
+
+  it('the AI\'s token revoked while HubSpot writes: the missing-record answer, nothing of the operation (Codex round 2)', async () => {
+    const id = recordOf('1000000001')
+    const token = await tokenFor('op-member')
+    try {
+      arrival.on = (method) => { if (method === 'PATCH') { arrival.on = null; db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND user_id = ?').run(ts(), CO, 'op-member') } }
+      const r = await ai(token, 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '取り消されたトークンの答え' }))
+      expect(r).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+      expect(JSON.stringify(r.body)).not.toContain('取り消されたトークンの答え')
+    } finally {
+      arrival.on = null
+    }
+  })
+
+  it('an update that changes nothing outside: taken away while HubSpot is read, the missing answer, not the record\'s version (Codex round 2)', async () => {
+    const id = recordOf('1000000001')
+    const same = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '同じ値にする' }))
+    expect(same.status, JSON.stringify(same.body)).toBe(200)
+    try {
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; takeAway() } }
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '同じ値にする' }))
+      expect(r).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
     } finally {
       arrival.on = null
       giveBack()

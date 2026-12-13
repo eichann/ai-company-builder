@@ -77,7 +77,7 @@ const notMemberAnswer = (c: Context) => c.json({ error: NOT_MEMBER_ERROR }, 404)
  * answers (second authorization review #1). The last await of the check is the session's: the membership is read after it.
  */
 export async function sessionMemberNow(c: Context, asked: { companyId: string; userId: string }): Promise<Member | null> {
-  const user = await getUserFromRequest(c.req.raw)
+  const user = await getUserFromRequest(c.req.raw, { fresh: true })
   if (!user || user.id !== asked.userId) return null
   return services.access.memberOf(asked.companyId, user.id)
 }

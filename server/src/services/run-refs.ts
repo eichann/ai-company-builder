@@ -25,6 +25,8 @@ export interface RunRefReader {
 export function runRefReader(member: Member, handle: CompanyData, concerned?: ConcernedReading): RunRefReader {
   const reader = recordReader(member, handle.scopes.listWithRules(), concerned)
   const readsRecord = (id: string) => {
+    // Records switched off: no record is handed back (the record routes refuse too; Codex round 2).
+    if (!handle.records.settings().enabled) return false
     const row = handle.records.byIds([id])[0]
     return !!row && row.removedAt === null && reader.record(row)
   }

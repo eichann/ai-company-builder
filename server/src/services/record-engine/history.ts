@@ -34,7 +34,7 @@ export function ledgerReading(ctx: EngineContext) {
       // A source's values (the minutes quote, a similar candidate, a slot key) by the source's read rule now (source-fields.ts).
       const sources = sourceFieldsView(opened.records, opened.reader)
       return ok({ entries: scrubEvidence(scrubLedger(ledger, shown), member.userId, check).map(e => ({
-        ...e, changes: e.changes.filter(c => sources.shows(row, c.field, c.before) && sources.shows(row, c.field, c.after)),
+        ...sources.entry(row, e),
         runId: e.runId ?? null, cause: ledgerCause(e),
       })) })
     },

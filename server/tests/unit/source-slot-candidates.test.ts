@@ -359,6 +359,18 @@ describe('a source\'s values follow the source\'s readers now (records.md "Value
     }
   })
 
+  it('the topics batch: a quote whose meeting is taken away between two records is not answered (Codex round 2)', async () => {
+    const t = ok(homework('u-alice', 'conv-a', '見積を送る', { quote: Q1, fields: { assignee: 'u-bob' } })).record
+    const other = ok(homework('u-alice', 'conv-a3', '日程を決める', { quote: Q2, fields: { assignee: 'u-bob' } })).record
+    const pending = service().topics(m('u-bob'), { ids: [t.id, other.id] })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    conn.prepare("DELETE FROM record_viewers WHERE company_id = 'a' AND record_id = ? AND user_id = 'u-bob'").run(meetingId)
+    const r = ok(await pending)
+    expect(r.topics[t.id]).not.toBeNull()
+    expect(JSON.stringify(r)).not.toContain(Q1)
+    expect(JSON.stringify(r)).not.toContain(Q2)
+  })
+
   it('a similar candidate the reader cannot read is never named; a decision\'s slot key is never answered', async () => {
     const a = ok(homework('u-alice', 'conv-a', '見積を送る', { quote: Q1, members: ['u-alice'] })).record
     // Alice's AI's second candidate is marked similar to her narrowed one, which Bob cannot read.

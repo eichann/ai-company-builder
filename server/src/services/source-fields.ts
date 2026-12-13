@@ -54,6 +54,8 @@ export interface SourceFieldsView {
   shows(row: Row, field: string, value: unknown): boolean
   /** `fields` without the source values this reader may not see now. */
   project<T>(row: Row, fields: Record<string, T>): Record<string, T>
+  /** A ledger entry without the changes of a source field this reader may not see (both values shown, or the line out). */
+  entry<E extends { changes: Array<{ field: string; before: unknown; after: unknown }> }>(row: Row, entry: E): E
 }
 
 /**
@@ -90,6 +92,10 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
   }
   return {
     shows,
+    entry(row, e) {
+      const changes = e.changes.filter(c => shows(row, c.field, c.before) && shows(row, c.field, c.after))
+      return changes.length === e.changes.length ? e : { ...e, changes }
+    },
     project(row, fields) {
       const names = rulesOf(row.type)
       if (names.length === 0) return fields
