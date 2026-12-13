@@ -49,6 +49,9 @@ export class FakeWebContents extends EventEmitter {
   }
   send(channel: string, ...args: unknown[]): void { this.sent.push({ channel, args }) }
   isDestroyed(): boolean { return this.destroyed }
+  /** How many times the page was reloaded (a change of this computer's server reloads it). */
+  reloads = 0
+  reload(): void { this.reloads++ }
   startDrag(item: unknown): void { this.drags.push(item) }
   loadURL(url: string): Promise<void> { this.loaded = url; return Promise.resolve() }
   loadFile(file: string, options?: unknown): Promise<void> { this.loaded = file; this.loadOptions = options; return Promise.resolve() }

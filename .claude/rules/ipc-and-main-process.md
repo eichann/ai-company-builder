@@ -477,12 +477,39 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   check, the company's name shows only on the join screen after sign-in (`download-choices.md`).
   With no server and no link, the first screen waits for the link (「招待のメールから始めます」);
   typing the address (`config:validateServerUrl`, then `setServerUrl`) is its side path
-  「招待のメールが見当たらないとき」. Tests: `tests/app-link.test.ts` (mutation-checked: the shown
+  「招待のメールが見当たらないとき」. Accepting a link also asks in main's own dialog (below). Tests: `tests/app-link.test.ts` (mutation-checked: the shown
   address), `ipc-app.test.ts` 「an invitation link (open-url) never points…」 and 「auth:signIn with
   the address the screen showed…」 (mutation-checked: main's comparison),
   `tests/ui/sign-in.spec.ts` (accept before sign-in, the address on screen, a newer link refused,
   a newer link while typing clears the form, a typed address's late check saves nothing and every
   sign-in names the address on screen — mutation-checked).
+- **This computer's server address is main's decision** (12/5 audit High #3: a renderer XSS could
+  point the app at another server and send it the login, sync's token, files and records).
+  `config:setServerUrl` (`features/settings/server-address-ipc.ts`) and `appLink:acceptServer` only
+  *propose*; main checks (`services/server-address.ts` `checkServerAddress`: the origin alone, no user
+  name / password / path / query / fragment, https — http only for `localhost`, `127.0.0.1`, `[::1]` —,
+  a host that is no private, loopback, link-local, CGNAT or multicast address by IP or by any address
+  its name resolves to (this computer's own names aside), and `/api/config` answering as ACB with
+  `redirect: 'error'`, all within 5 s), then asks the member in a native message box naming the address
+  (`createServerChangeConfirm`, from `main.ts` through `createMessageBoxHost`): 「接続先のサーバーを ○○ に変えます。今のログインは終わります。」
+  (［キャンセル］ is the default), or 「接続先のサーバーを ○○ にします。」 on first setup. No answer, or
+  ［キャンセル］, changes nothing (`つなぎ先は変えていません。`). One change at a time; a server saved
+  meanwhile by another step is not overwritten. Before another server is saved, main leaves the old
+  one exactly as `auth:signOut` does (`registerAuthIpc` returns `signOut`; `main.ts` `leaveServerHere`):
+  the old server is told, the session cookies (and so git's token) are dropped and every `onSignedOut`
+  forgetting runs (broker tokens, write access, site logins, watchers, consultation windows, …), then
+  the main window's page is reloaded; the member signs in again. A sign-in / sign-up answer that arrives
+  after that sign-out (or for another server than the one asked) keeps no cookie (`auth/ipc.ts`, the
+  sign-in pinned with `account-scope.ts` `pinAccount` / `stillCurrent`; test `server-address.test.ts`). A typed address the member confirmed after leaving its
+  screen still completes the setup (`ServerSetupScreen`). `config:validateServerUrl` is the same
+  check (no fetch of its own), so the renderer cannot make main fetch an arbitrary or private URL.
+  A company folder cloned from the old server keeps its remote but is not synced and never gets the
+  token (`sync-guards.md` "The token goes only to this computer's server"; Windows' askpass helper is a
+  known gap there). Not covered: a name could
+  resolve differently between the check and the request (DNS rebinding). A company server inside a
+  private network cannot be used: allowing one needs an explicitly managed allow-list on the
+  computer (later, e.g. pushed by MDM), never an exception the renderer supplies. Tests: `tests/server-address.test.ts`,
+  `tests/ipc-server-address.test.ts`, `tests/app-link.test.ts` (each guard mutation-checked).
 - `backup:openFolder` opens only a folder directly under `.backups/` or `acb-private-backups/`;
   `editor:saveImage` takes only the bytes and the document (main makes the path: `images/` beside it, a real folder —
   never a link —, the kind from the bytes, `wx`); `skills:publish` / `makePrivate` refuse a multi-line entry (`makePrivate` also a skill already

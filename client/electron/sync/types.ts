@@ -94,4 +94,10 @@ export interface SyncDeps {
   officeLockProbe?: OfficeLockProbe
   /** Bytes above which a file is auto-ignored (step 4). Default 100 MB; tests lower it. */
   largeFileThreshold?: number
+  /**
+   * A company folder whose origin is on another server than this computer's (services/app-git.ts
+   * originVerdict) is not synced at all (`OTHER_SERVER_MESSAGE`, ./remote.ts). Without it (the
+   * harness), no check.
+   */
+  ofOtherServer?(repoPath: string): boolean
 }

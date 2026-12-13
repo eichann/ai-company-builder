@@ -59,6 +59,7 @@ export function wireSync(ipc: IpcRegistrar, { paths, appGit, userDataDir, dialog
     log: console,
     otherGitRunning: options => gitMayBeRunningElsewhere(activity, aiRunning, options),
     officeLockProbe: systemLockProbe(process.platform),
+    ofOtherServer: repoPath => appGit.originVerdict(repoPath) === 'other-server',
   })
 
   registerSyncIpc(ipc, { paths, gitSync, writeAccess, activity, aiRunning, workingFolders })

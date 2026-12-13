@@ -53,6 +53,8 @@ import { requestFromOwner } from './features/agent-interactions/owner'
 import { wireAgentControl } from './features/agent-control/wire'
 import { wirePluginTrust } from './features/plugins/trust-wire'
 import { registerSettingsIpc } from './features/settings/ipc'
+import { registerServerAddressIpc } from './features/settings/server-address-ipc'
+import { createServerChangeConfirm } from './services/server-address'
 import { registerAppLinkIpc } from './features/app-link/ipc'
 import { APP_LINK_SCHEME, appLinkInArgs } from './features/app-link/link'
 import { registerEnvIpc } from './features/env/ipc'
@@ -290,13 +292,18 @@ if (!hasInstanceLock) app.quit()
 app.on('second-instance', () => { mainWindowHost.focus() })
 // The server address from an invitation's 「アプリを開く」 (features/app-link): offered only,
 // the member confirms it on the server screen. Focus the window on every link.
+// Every change of this computer's server is asked in main's own dialog naming the address
+// (services/server-address.ts; audit 2026-12-05 High #3): the renderer only proposes.
+const confirmServerChange = createServerChangeConfirm(createMessageBoxHost(mainWindowHost.window))
+const saveServerUrl = (origin: string): void => {
+  const current = config.load()
+  current.serverUrl = origin
+  config.save(current)
+}
 const appLinks = registerAppLinkIpc(ipc, {
   currentServer: () => config.serverUrl(),
-  saveServer: origin => {
-    const current = config.load()
-    current.serverUrl = origin
-    config.save(current)
-  },
+  saveServer: saveServerUrl,
+  confirm: confirmServerChange,
   log: message => console.warn(message),
 })
 receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.focus() }, appLinkInArgs)
@@ -426,6 +433,13 @@ const claudeSignIn = createClaudeSignIn({
 })
 lifecycle.beforeQuit(() => claudeSignIn.stop())
 registerSettingsIpc(ipc, { config, apiKey, claudeCli, claudeSignIn, paths: allowedRoots, codexStatus: () => getCodexStatus(shellEnv.env()) })
+// The typed address (first-run 「招待のメールが見当たらないとき」): checked, asked, the old server left, then saved.
+registerServerAddressIpc(ipc, {
+  currentServer: () => config.serverUrl(),
+  saveServer: saveServerUrl,
+  confirm: confirmServerChange,
+  leaveServer: () => leaveServerHere(),
+})
 
 // A question belongs to the window that showed its conversation when it was asked (its owner).
 const agentInteractions = new AgentInteractions((owner, event, request) => {
@@ -697,7 +711,7 @@ const aiRunRegistry = createRunRegistry()
 // registered by companySetup:openWorkingFolder; no git ever runs in one (services/working-folders.ts).
 const workingFolders = createWorkingFolders()
 // The app's git (binary, credentials, guarded configuration: services/app-git.ts), refusing working folders.
-const appGit = withoutWorkingFolders(createAppGit({ token: session.gitToken, appGitDir: () => path.join(userDataDir(), 'git') }), workingFolders)
+const appGit = withoutWorkingFolders(createAppGit({ token: session.gitToken, serverUrl: getServerApiUrl, appGitDir: () => path.join(userDataDir(), 'git') }), workingFolders)
 // The company's Skills, rules and AI instructions in a working folder (features/skill-shelf): fetched
 // when the folder opens and, at most every few minutes, when the AI policy answers.
 let skillShelfChanged: (root: string) => void = () => {}
@@ -1296,7 +1310,7 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
   return session.generation() === at
 }
 
-registerAuthIpc(ipc, {
+const auth = registerAuthIpc(ipc, {
   session,
   serverUrl: getServerApiUrl,
   onSignedOut: () => {
@@ -1351,6 +1365,19 @@ registerAuthIpc(ipc, {
     browserPlans.context.advance()
   },
 })
+
+// Before another server is saved (features/settings/server-address-ipc.ts): sign out of the old
+// one exactly as auth:signOut does — its cookies, git's token (read from the session), the broker's
+// and records' tokens, site logins, watchers and everything onSignedOut forgets — and then show the
+// app's page afresh, so nothing on screen belongs to the old server. Called only after the member
+// confirmed in main's dialog; the reload runs once the new address is saved (right after this).
+async function leaveServerHere(): Promise<void> {
+  await auth.signOut()
+  setImmediate(() => {
+    const win = mainWindowHost.window()
+    if (win && !win.isDestroyed()) win.webContents.reload()
+  })
+}
 
 // The sync button, automatic sync and the history views (features/sync, features/git-history).
 const { gitSync, activity: syncActivity } = wireSync(ipc, {
@@ -1425,6 +1452,7 @@ const files = registerFsIpc(ipc, {
     },
     originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
     serverUrl: getServerApiUrl,
+    onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
     chosenBefore: (companyId, folder) => {
       const owner = currentOwner()
       if (owner === null) return false

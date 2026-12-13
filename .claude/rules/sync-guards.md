@@ -59,7 +59,7 @@ what git actually sees through the app's `createGit`.
   variables must reach git, and it is the member's own environment, not the AI's. Test:
   「a line planted in the repository's own .git/config runs nothing…」 in
   `client/tests/git-factory-env.test.ts` (mutation-checked per key).
-- **The GIT_ASKPASS helper** (prints `$GIT_TOKEN`, the session's sync pass; git runs it outside
+- **The GIT_ASKPASS helper** (prints `$GIT_TOKEN`, the session's sync pass — on POSIX only for this computer's server, below; git runs it outside
   the agent's sandbox) is the app's alone (audit B-M8): `<userData>/git/askpass/git-askpass.sh`
   (`.bat` on Windows) — never the shared temp folder, where it used to be written once and reused
   as found —, folder and file 0700, and `ensureAskPass` (`services/app-git.ts`) checks it before
@@ -68,6 +68,35 @@ what git actually sees through the app's `createGit`.
   renamed over it). The agent's sandbox neither reads nor writes userData (`agent-sandbox.md`);
   the check covers the sandbox being off. Test: `client/tests/app-git-askpass.test.ts`
   (mutation-checked).
+- **The token goes only to this computer's server** (12/5 audit High #3, residual ①: a folder cloned
+  from a server the app was pointed at earlier). `services/app-git.ts` gives `GIT_TOKEN` only when the
+  repository's origin is on the configured server — asked of git itself without the token
+  (`git remote get-url --all origin` and `--push`, `LC_ALL=C`: every config file, include and
+  `insteadOf` / `pushInsteadOf` applied; answer reused 5 s per folder × server), classified by
+  `sync/remote.ts` `originVerdict` (same scheme, host and port; `localhost` / `127.0.0.1` / `[::1]` are
+  one; an old ssh address of the server's host counts, sync moves it to https first) — or when there
+  is no repository or no origin (a clone or `ls-remote` given an address: first setup takes one only on
+  this server or a local path, `explicitRemoteAllowed`; private folders' `cloneUrlAllowed` ties them to
+  the company's origin). **The helper itself answers only for this server** (POSIX
+  `git-askpass.sh`: git's prompt names the address it authenticates to, `Username for '<origin>': ` /
+  `Password for '<scheme>://<user>@<host>': `, matched against `GIT_TOKEN_SERVERS` = `tokenServers(server)`;
+  anything else exits 1), so an address given on the command line, a rewrite from any config file, a
+  per-URL `http.<url>.followRedirects` or a stale answer of the 5 s cache still sends nothing elsewhere.
+  Git also follows no redirect by default (`http.followRedirects=false`, `git-factory.ts`). Windows'
+  `git-askpass.bat` still prints the pass unconditionally (known gap: batch cannot match the prompt
+  safely; there only the origin check, the redirect setting and `explicitRemoteAllowed` hold). A folder
+  without its own `.git` is `no-origin` (git is not asked about a repository around it). Sync (`git:sync`, `git:autoSync`
+  receive, `applyPrivateFolderChoices`) refuses a folder of another server before anything else,
+  `errorType: 'other_server'`, 「このフォルダは別のサーバーの会社のものです。今のサーバーでは同期できません。」
+  (`SyncDeps.ofOtherServer`; the sync harness passes none). Opening and setting up a company folder ask
+  the same rule first (`appGit.originVerdict`): `fs:openCompanyFolder` (`features/fs/company-roots.ts`
+  `onOtherServer`) and `git:inspectCompanyFolder` / `git:setupCompanyRemote` (company-setup's
+  `companyFolderDecision`, `isCloneOf`) refuse a clone on another server with the same sentence — the
+  company path alone (`sameCompanyRemote`) would accept the same company id on the server the app used
+  before and re-point it here (owner decision with #1209: a server that moved address means its members
+  set the folder up again). Tests: `client/tests/git-token-server.test.ts`
+  (real HTTP servers: another origin, a rewrite and a redirect never get the token; git's odd config
+  spellings), `ipc-server-address.test.ts` (sync refused, nothing fetched) — mutation-checked.
 - The member's own hooks and templates never run: `core.hooksPath` and `GIT_TEMPLATE_DIR` point
   at app-owned empty directories (`<userData>/git/{hooks,templates}`, `appGitDirs`), for bundled
   and system git alike. A global git-secrets template once made a partial-clone commit hang

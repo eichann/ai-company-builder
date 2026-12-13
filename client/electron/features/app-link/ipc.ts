@@ -8,19 +8,25 @@
 //     one main holds, after that server answered as an ACB server. The renderer passes the
 //     address it showed only as a confirmation: a different (or missing) one is refused, so a
 //     newer link that arrived between the screen's last look and the press is never used
-//     (the press also signs in: the password goes to that address right after).
+//     (the press also signs in: the password goes to that address right after);
+//   - main also asks the member in its own dialog naming the address before it is saved
+//     (audit 2026-12-05 High #3: a renderer call alone never sets the server), and the check is
+//     services/server-address.ts's (public host, no redirect, short timeout).
 //   appLink:serverOffer, appLink:acceptServer, appLink:dismissServer
 
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { serverFromAppLink } from './link'
+import { checkServerAddress, type ConfirmServerChange } from '../../services/server-address'
 
 export interface AppLinkDeps {
   /** The configured server ('' when none). */
   currentServer: () => string
   /** Make `origin` the app's server (config.json). */
   saveServer: (origin: string) => void
-  /** Whether `origin` answers as an ACB server (default: GET /api/config). */
+  /** Whether `origin` answers as an ACB server (default: services/server-address.ts checkServerAddress). */
   checkServer?: (origin: string) => Promise<boolean>
+  /** The member's answer in main's own dialog naming the address (services/server-address.ts). */
+  confirm: ConfirmServerChange
   log?: (message: string) => void
 }
 
@@ -32,21 +38,15 @@ export interface AppLinks {
 export const APP_LINK_NO_OFFER = '招待のリンクの情報がありません。招待のページの［アプリを開く］をもう一度押してください。'
 export const APP_LINK_ALREADY_SET = 'このアプリには、すでにサーバーが設定されています。'
 export const APP_LINK_CHANGED = '招待のリンクが新しくなりました。画面のつなぎ先を確かめて、もう一度押してください。'
+export const APP_LINK_DECLINED = 'つなぎ先は変えていません。'
 export const APP_LINK_NOT_ACB = 'このアドレスにつながらないか、AI Company Builder のサーバーではありません。インターネットにつながっているか確かめて、もう一度押してください。'
 
 async function answersAsAcb(origin: string): Promise<boolean> {
-  try {
-    const response = await fetch(`${origin}/api/config`, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
-    if (!response.ok) return false
-    const data = await response.json() as { success?: unknown; data?: { name?: unknown } } | null
-    return data?.success === true && data.data?.name === 'AI Company Builder'
-  } catch {
-    return false
-  }
+  return (await checkServerAddress(origin)).valid
 }
 
 export function registerAppLinkIpc(ipc: IpcRegistrar, deps: AppLinkDeps): AppLinks {
-  const { currentServer, saveServer, checkServer = answersAsAcb, log = () => {} } = deps
+  const { currentServer, saveServer, checkServer = answersAsAcb, confirm, log = () => {} } = deps
   let pending: string | null = null
 
   ipc.handle('appLink:serverOffer', () => {
@@ -65,6 +65,9 @@ export function registerAppLinkIpc(ipc: IpcRegistrar, deps: AppLinkDeps): AppLin
     }
     if (!(await checkServer(origin))) return { success: false, error: APP_LINK_NOT_ACB }
     // A newer link may have replaced the offer while the check ran: use only what was shown and checked.
+    if (pending !== origin || currentServer()) return { success: false, error: APP_LINK_NO_OFFER }
+    // Main's own question, naming the address: the renderer's press alone never saves it.
+    if (!(await confirm(origin, ''))) return { success: false, error: APP_LINK_DECLINED }
     if (pending !== origin || currentServer()) return { success: false, error: APP_LINK_NO_OFFER }
     saveServer(origin)
     pending = null
