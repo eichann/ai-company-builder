@@ -939,6 +939,65 @@ describe('access taken away while the outside system answers (second authorizati
     }
   })
 
+  it('the AI\'s token revoked while the outside system is read before the write: nothing is sent (follow-up round 3)', async () => {
+    const id = recordOf('1000000001')
+    const token = await tokenFor('op-member')
+    const n = patches()
+    try {
+      arrival.on = (method, path) => {
+        if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = 'conv-op'").run(ts(), CO) }
+      }
+      const r = await ai(token, 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '取り消された後の書き込み' }))
+      expect(patches()).toBe(n)
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      expect(JSON.stringify(r.body)).not.toContain('取り消された後の書き込み')
+    } finally {
+      arrival.on = null
+    }
+  })
+
+  it('the AI\'s token revoked while a refresh reads the outside system: nothing of it is written (Codex follow-up round 3)', async () => {
+    const id = recordOf('1000000003')
+    fake.changeDealOutside('1000000003', { hs_next_step: '取り消し後の取り込み' })
+    const token = await tokenFor('op-member')
+    const v = versionOf(id)
+    try {
+      arrival.on = (method, path) => {
+        if (method === 'GET' && path.endsWith('/deals/1000000003')) { arrival.on = null; db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = 'conv-op'").run(ts(), CO) }
+      }
+      const r = await ai(token, 'POST', `/records/${id}/operations/refresh_deal`, {})
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      expect(versionOf(id)).toBe(v)
+    } finally {
+      arrival.on = null
+    }
+  })
+
+  it('the connection renewed (or the key replaced) while the outside system is read before the write: nothing is sent on the old one (follow-up round 3)', async () => {
+    const id = recordOf('1000000001')
+    const connector = (db.prepare("SELECT plugin_id, connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-hub'").get(CO) as Json)
+    // Right after the last awaited check read the plugin (as if renewed during the host lookup): only the synchronous
+    // part asked after DNS can see it.
+    let armed = false
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...a: Json[]) => {
+      const r = await (real as (...x: Json[]) => Promise<Json>)(...a)
+      if (armed) { armed = false; db.prepare('UPDATE plugin_installs SET connection_id = ? WHERE company_id = ? AND plugin_id = ?').run('conn-renewed', CO, connector.plugin_id) }
+      return r
+    })
+    const n = patches()
+    try {
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; armed = true } }
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '繋ぎ直しの後の書き込み' }))
+      expect(patches()).toBe(n)
+      expect(r.status).toBeGreaterThanOrEqual(400)
+    } finally {
+      arrival.on = null
+      spy.mockRestore()
+      db.prepare('UPDATE plugin_installs SET connection_id = ? WHERE company_id = ? AND plugin_id = ?').run(connector.connection_id, CO, connector.plugin_id)
+    }
+  })
+
   it('similar deals and a deal\'s contacts: taken away while the outside system is searched or read, none of it is handed out (Codex round 1)', async () => {
     const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
     try {
@@ -966,6 +1025,19 @@ describe('access taken away while the outside system answers (second authorizati
     } finally {
       arrival.on = null
       spy.mockRestore()
+    }
+  })
+
+  it('a deal\'s contacts handed to a caller that awaits something else: once the plugin is turned off, they are no longer offered (follow-up round 3)', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const got = await services.pluginImport.recordContacts(opMember, recordOf('1000000001'))
+    expect(got.ok).toBe(true)
+    expect(got.still()).toBe(true)
+    try {
+      db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
+      expect(got.still()).toBe(false)
+    } finally {
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
     }
   })
 

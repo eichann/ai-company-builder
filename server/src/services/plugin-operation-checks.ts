@@ -19,11 +19,11 @@ import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { refuse } from './outcome'
 import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugin-operation-common'
-import { withNow } from './plugin-connector'
+import { installsAsPrepared, withNow } from './plugin-connector'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 import { recordReader } from './record-access'
-import { callVia, mayAct, NOT_VIA } from './record-engine'
+import { actorGone, callVia, mayAct, NOT_VIA } from './record-engine'
 import { notInStep } from './not-in-step'
 import { RECORDS_DISABLED } from './records'
 
@@ -229,7 +229,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
    * — or would see the one this makes (`makesRecord`).
    */
   function precheckFor(
-    member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, plugin: ActivePlugin, who: string[], recordId: string | null, place: string,
+    member: Member, actor: Pick<OperationActor, 'kind' | 'source' | 'held'>, plugin: ActivePlugin, who: string[], recordId: string | null, place: string,
     policyOk: (now: ActivePlugin) => boolean, makesRecord = false,
   ) {
     // The plugin as last read (the awaited part); everything else is read again synchronously by `now`, which the
@@ -237,6 +237,8 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     let seen: ActivePlugin = plugin
     const now = (): string | null => {
       if (!companyData.forCompany(member.companyId).records.settings().enabled) return 'records-off'
+      // The AI's token as it is now (revoked, fenced or stopped while the host was looked up → not sent).
+      if (actorGone(actor)) return 'not-allowed'
       const role = deps.roleOf(member.companyId, member.userId)
       if (role === null) return 'not-member'
       if (actor.kind === 'ai' && deps.aiStopped(member.companyId)) return 'ai-stopped'
@@ -247,13 +249,10 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       // The installs read again (no await): the business plugin or its connector turned off or moved to another version,
       // or another mapping (field policies live in the packages and the mapping) since `seen` → not sent (Codex
       // follow-up round 1).
-      const installs = companyData.forCompany(member.companyId).plugins
-      // Compared with the plugin the request was prepared from (`plugin`), not only the last read: an upgrade or a new
-      // key in between is a change too (Codex follow-up round 2).
-      const own = installs.install(plugin.pluginId)
-      const connector = installs.install(plugin.connectorId)
-      if (!own || !own.enabled || own.version !== plugin.version || own.mappingVersion !== plugin.mappingVersion) return 'policy-changed'
-      if (!connector || !connector.enabled || connector.version !== plugin.connectorVersion || connector.keyId !== plugin.keyId) return 'policy-changed'
+      // Compared with the plugin the request was prepared from (`plugin`), not only the last read: an upgrade, a new
+      // key or a renewed connection in between is a change too (Codex follow-up rounds 2–3; `installsAsPrepared`).
+      const installs = installsAsPrepared(companyData.forCompany(member.companyId).plugins, plugin)
+      if (installs) return installs
       if (seen.fingerprint !== plugin.fingerprint || seen.keyId !== plugin.keyId) return 'policy-changed'
       if (!policyOk(seen)) return 'policy-changed'
       return null

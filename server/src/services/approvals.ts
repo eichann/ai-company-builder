@@ -103,7 +103,7 @@ export interface ApprovalOperations {
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
   executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null },
-    payload: PluginApprovalPayload, reason: string): Promise<Outcome<PluginOperationRecordView>>
+    payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean): Promise<Outcome<PluginOperationRecordView>>
   similarRecords(member: Member, pluginId: string, operation: string, input: { title: string; meetingId: string | null }): Promise<Outcome<SimilarRecords>>
 }
 
@@ -947,13 +947,28 @@ export function createApprovalService(deps: ApprovalDeps) {
           conversationId: first?.conversationId ?? null, source: first?.actorSource ?? null,
         }
         const actor = { id: member.userId, kind: 'human' as const, source: null, onBehalfOf: stand.onBehalfOf }
-        const result = await operations.executeApproved(member, requestedFor, payload, reason)
+        // The approver as they are now, asked after every await of the send and right before it leaves (authorization
+        // review follow-up round 3): still a member, still the one who may approve it, still reading its record.
+        const approverNow = (): boolean => {
+          const role = deps.roleOf(member.companyId, member.userId)
+          if (role === null) return false
+          const asNow = { ...member, role }
+          const again = load(asNow, a.row.id)
+          if (!again || again.state !== 'pending' || !standing(asNow, again).ok) return false
+          return !payload.record || readsNow(asNow, companyData.forCompany(member.companyId), payload.record.id)
+        }
+        const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow)
         // The send awaited the outside system: the approver may have lost the target meanwhile (authorization review
         // follow-up). The approval is settled as always, but the operation — its values, the record's title — is answered
         // only while the approver reads its record now (the one read rule, the role read again).
         const shownTo = (op: PluginOperationRecordView | null): boolean => {
           const target = payload.record?.id ?? op?.recordId ?? null
-          return target === null || readsRecordNow(companyData.forCompany(member.companyId), member, target, deps.roleOf)
+          // No record (a create refused): only while the approver is still a member (Codex follow-up round 3).
+          if (target === null) {
+            const role = deps.roleOf(member.companyId, member.userId)
+            return role !== null && load({ ...member, role }, a.row.id) !== null
+          }
+          return readsRecordNow(companyData.forCompany(member.companyId), member, target, deps.roleOf)
         }
 
         const settle = (to: ApprovalState, fields: Record<string, LedgerValue>, note: string, decision: boolean) => writer.transition(member.companyId, {

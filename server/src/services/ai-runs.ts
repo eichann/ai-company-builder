@@ -86,6 +86,11 @@ export interface KeyedAnswer {
   body: unknown
   /** What happened outside when the caller is refused the answer (outcome.ts `Refusal.effect`); kept, never answered. */
   effect?: { state: 'done' | 'unknown'; ref: { kind: string; id: string } }
+  /**
+   * Refused before anything was written or sent (a credential read again inside the write, whatever its status — a
+   * stopped run's token answers 503): the key is free, never `unknown` (authorization review follow-up round 3).
+   */
+  nothingDone?: true
 }
 
 const RUN_NOT_FOUND = { error: '実行の記録が見つかりません', code: 'RUN_NOT_FOUND' }
@@ -127,6 +132,7 @@ function requestText(method: string, path: string, body: unknown): string {
 /** What an answer made (`ref`) and whether it is known to have had an effect. */
 function outcomeOf(answer: KeyedAnswer): { state: 'done' | 'unknown' | 'none'; ref: { kind: string; id: string } | null } {
   if (answer.effect) return { state: answer.effect.state, ref: answer.effect.ref }
+  if (answer.nothingDone) return { state: 'none', ref: null }
   if (answer.status >= 500) return { state: 'unknown', ref: null }
   if (answer.status < 200 || answer.status >= 300) return { state: 'none', ref: null }
   const data = isObj(answer.body) && isObj(answer.body.data) ? answer.body.data : {}

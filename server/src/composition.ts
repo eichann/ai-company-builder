@@ -153,7 +153,7 @@ import { concernedReadingOf, createApprovalAccess } from './services/approval-ac
 import { createSourceSlots } from './services/source-slots'
 
 import { builtinBrokerService, relayCredentialValue } from '../shared/core/key-broker'
-import { googleFeaturesOf } from '../shared/core/google'
+import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
 import { wireInboxLane } from './composition/inbox'
 import { wirePluginsLane } from './composition/plugins'
@@ -796,6 +796,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleProviders: coreConnectors.roleProviders,
     inboxOn: featureOn('inbox'),
     concerned,
+    calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
   })
 
   const records = createRecordService({
@@ -924,6 +925,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
+      approvalCard: (m, approvalId) => approvals.get(m, approvalId),
     },
   })
   // lane C ▼

@@ -25,7 +25,7 @@ import { evidenceToWrite, refId } from './evidence'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { callVia, type ActorInput } from './types'
+import { actorGone, callVia, credentialGone, type ActorInput } from './types'
 import { checkValue, NOTE_MAX, OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
 
 /**
@@ -664,6 +664,8 @@ export function acting(ctx: EngineContext) {
           // The run's fence again, after the awaits above (attached files): a stop or a re-claim meanwhile writes nothing.
           const fenced = runFenceRefusal(deps, member, actor)
           if (fenced) return fenced
+          // The AI's token too, a consultation's included (authorization review follow-up round 3, Codex round 1).
+          if (actorGone(actor)) return credentialGone()
           // The member's setting again, after those awaits: turned off meanwhile, nothing is written.
           if (askedNeedsSetting && deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, expected)) return false

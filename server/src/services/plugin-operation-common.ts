@@ -43,6 +43,8 @@ export interface OperationActor {
   runGeneration?: number | null
   /** For a person: the plugin screen the call came through (the bridge, plan 4b B6; never a body). */
   via?: LedgerVia | null
+  /** For the AI: its token still holds now (`ActorInput.held`); asked in every precheck's synchronous part. */
+  held?: () => boolean
 }
 
 /** An operation record as its record's readers see it (contract: shared/types/plugins.ts). */

@@ -511,6 +511,56 @@ describe('the approver loses the record while it is sent (authorization review f
     }
   })
 
+  it('the approver removed while the outside record is read before the write: nothing is sent (follow-up round 3)', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1800000)
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-boss') as Json
+    const writes = () => fake.requests.filter(r => r.method === 'PATCH').length
+    const n = writes()
+    let read = false
+    arrival.on = (method, path) => {
+      if (method !== 'GET' || !path.endsWith('/deals/1000000001')) return
+      arrival.on = null
+      read = true
+      db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-boss')
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(read).toBe(true)
+      expect(writes()).toBe(n)
+      expect(fake.deal('1000000001')!.properties.amount).not.toBe('1800000')
+      expect(JSON.stringify(r.body)).not.toMatch(/1,?800,?000/)
+    } finally {
+      arrival.on = null
+      db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    }
+  })
+
+  it('the approver removed right before the write leaves: nothing sent, the request stays pending (Codex follow-up round 3)', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1900000)
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-boss') as Json
+    const writes = () => fake.requests.filter(r => r.method === 'PATCH').length
+    const n = writes()
+    // After the outside read and its check: the next plugin read (the send's own check) is followed by the removal.
+    let armed = false
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...a: Json[]) => {
+      const r = await (real as (...x: Json[]) => Promise<Json>)(...a)
+      if (armed) { armed = false; db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-boss') }
+      return r
+    })
+    arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; armed = true } }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(writes()).toBe(n)
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      expect(stateOf(approval.id).state).toBe('pending')
+    } finally {
+      arrival.on = null
+      spy.mockRestore()
+      db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    }
+  })
+
   it('refused by the outside system after it was sent: the refusal carries no operation for an approver who lost the record', async () => {
     const { approval, deal } = await aiAsksAmount('1000000002', 2400000)
     const before = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json).folder

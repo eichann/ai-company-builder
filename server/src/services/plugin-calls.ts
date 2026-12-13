@@ -277,7 +277,7 @@ export function createPluginCalls(deps: PluginCallDeps) {
       }
       // D2: a work's read about its person, whose `who` lacks `ai`, is asked of the member as a person (never widened
       // for anything else: a consultation holds no permit). Before every send too (`precheckFor` below).
-      const whoActor: CallActor = permit?.personLinked && actor.kind === 'ai' && !call.who.includes('ai') ? { kind: 'human' } : actor
+      const whoActor: CallActor = permit?.personLinked && actor.kind === 'ai' && !call.who.includes('ai') ? { kind: 'human', held: actor.held } : actor
       if (!gate.mayRunAt(member, whoActor, call.who, {}, '', { pluginId, recordId: null })) {
         return refuse('forbidden', actor.kind === 'ai' && !call.who.includes('ai') ? 'この呼び出しは AI からはできません' : 'この呼び出しをする権限がありません', { code: 'NOT_ALLOWED' })
       }

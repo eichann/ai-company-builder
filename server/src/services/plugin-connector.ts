@@ -38,6 +38,7 @@
  */
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
 import { EXTERNAL_ID_RE, type PluginEndpoint, type PluginEndpointName } from '../../shared/core/plugins'
+import type { PluginInstallRow } from '../ports/plugins'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { ActivePlugin } from './plugins'
 
@@ -68,6 +69,25 @@ export type Precheck = (() => Promise<string | null>) & { now?: () => string | n
 /** `check` with its synchronous part `now` (asked last, right before sending). */
 export function withNow(check: () => Promise<string | null>, now: () => string | null): Precheck {
   return Object.assign(async () => (await check()) ?? now(), { now })
+}
+
+/**
+ * The installs read again with no await, compared with the plugin a request was prepared from: the business plugin and
+ * its connector still on, at the same versions, mapping and key, **on the same connection** (a connection renewed while
+ * the host was looked up is another outside account: authorization review follow-up round 3). The one copy every
+ * precheck's synchronous part asks (inventory-tested); non-null: not sent.
+ */
+export function installsAsPrepared(
+  installs: { install(pluginId: string): PluginInstallRow | null }, plugin: ActivePlugin, opts: { whileOff?: boolean } = {},
+): string | null {
+  const own = installs.install(plugin.pluginId)
+  const connector = installs.install(plugin.connectorId)
+  // `whileOff`: the mapping check, which asks before the plugin is turned on (its switch is not what it was prepared on).
+  const on = (row: PluginInstallRow) => opts.whileOff === true || row.enabled
+  if (!own || !on(own) || own.version !== plugin.version || own.mappingVersion !== plugin.mappingVersion) return 'policy-changed'
+  if (!connector || !on(connector) || connector.version !== plugin.connectorVersion || connector.keyId !== plugin.keyId) return 'policy-changed'
+  if (connector.connectionId !== plugin.connectionId) return 'connection-changed'
+  return null
 }
 
 export interface DeclaredCall {

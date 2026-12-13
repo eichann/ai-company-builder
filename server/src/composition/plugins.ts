@@ -79,7 +79,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   deps.pluginOperations.usePinnedSteps(runStepOf)
   // C2 「配る道」: the packages the members' apps keep, listed in their agent policy (pinned versions of open work too).
   const pluginDistribution = createPluginDistribution({
-    companyData: deps.companyData, shelf: deps.pluginShelf, pinnedVersions: (companyId, pluginId) => pluginSteps.pinnedVersions(companyId, pluginId),
+    companyData: deps.companyData, shelf: deps.pluginShelf, pinnedVersions: (companyId, pluginId) => pluginSteps.pinnedVersions(companyId, pluginId), isMember: deps.isMember,
   })
   deps.agentPolicy.usePlugins(pluginDistribution)
   // Plugin trust P2: each company's signed list and freshness document from <PLUGINS_DIR>/trust/,

@@ -76,6 +76,18 @@ again — anything gone → 404, nothing of the sources. Tests: `tests/integrati
 stops being theirs while the calendar is read…」, 「a source whose right is gone by the end of the reads…」, 「a draft's
 candidates: what it is about no longer read…」 (mutation-checked).
 
+**Round 3** (authorization review follow-up): the company's members and the typed addresses are read after `collect`'s
+last await (the thread included). `collect`'s `still(chosen)` (`recipientsStill`: the sender still a member, each
+chosen source's right, each chosen member still one) is asked by a draft's write after its awaits
+(`draftAfterAwait`: the AI's token, the role, the recipients — 401 / 404 / 409 `RECIPIENT_GONE`; a create also reads
+its context again) and by the send's `beforeSend` after the token refresh (409 `RECIPIENT_GONE`, nothing sent).
+`sentDomainsFor` reads the role now. A mail sent while its sender was removed is recorded as sent, but the answer is
+the ordinary missing one (nothing of the draft; test 「a sender removed while Gmail answers…」). The calendar's `still` also asks the member's own Google permission
+(`calendarGrantNow` → `googleClient.callableNow`: client on, member, grant active, calendar scope). Tests:
+`outbound-mail.test.ts` 「the member's calendar permission revoked…」, 「rights asked again after the last await」
+(mutation-checked; the members-after-the-thread order has no discriminating test — the harness has no mail reader —
+and is held by the inventory test).
+
 ## Drafts and versions
 
 - Record `outbound_message` (「送るもの」, version 5; server only, `records.md`), created / changed

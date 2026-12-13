@@ -53,6 +53,8 @@ export interface PluginBridgeDeps {
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>>
+  /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
+  approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
 }
 
 const refused = () => refuse('forbidden', PLUGIN_BRIDGE_REFUSED.error, { code: PLUGIN_BRIDGE_REFUSED.code })
@@ -69,7 +71,7 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
     if (!found) return null
     const m = found.pkg.manifest
     if (m.role !== 'business' || m.ui === null || m.ui.bridge !== PLUGIN_BRIDGE_VERSION) return null
-    return { manifest: m, types: new Set(m.types) }
+    return { manifest: m, types: new Set(m.types), fingerprint: listed.fingerprint }
   }
 
   return {
@@ -93,13 +95,29 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
        * before anything is answered (authorization review follow-up) — the plugin stopped, turned off or moved on, the
        * person removed, or the record taken from them meanwhile → the bridge's one answer, nothing of it handed out.
        */
-      const stillNow = async (recordId: string | null): Promise<{ record: RecordDetail['record'] | null } | null> => {
+      const stillNow = async (recordId: string | null): Promise<Held | null> => {
         if (!(await granted(asked, req.pluginId, req.version))) return null
+        return holdsNow(recordId)
+      }
+      type Held = { member: Member; record: RecordDetail['record'] | null }
+      /**
+       * The synchronous part of `stillNow` (no await): the grant as listed now, the membership (with `role`, unchanged
+       * since it was read) and the record. Asked last, after any await that builds what is answered (authorization review
+       * follow-up round 3: the card of a request, built after `stillNow`).
+       */
+      const holdsNow = (recordId: string | null, role?: string): Held | null => {
+        if (!deps.listedNow(asked.companyId, req.pluginId, req.version, plugin.fingerprint)) return null
         const now = deps.memberNow(asked.companyId, asked.userId)
-        if (now === null) return null
-        if (recordId === null) return { record: null }
+        if (now === null || (role !== undefined && now.role !== role)) return null
+        if (recordId === null) return { member: now, record: null }
         const fresh = recordOf(recordId, now)
-        return fresh ? { record: fresh.record } : null
+        return fresh ? { member: now, record: fresh.record } : null
+      }
+      /** A ledger line of record links (`links.*`, ids comma-joined) only when every record it names is one the screen may read now. */
+      const linksShown = (value: unknown, as: Member): boolean => {
+        if (value === null || value === undefined || value === '') return true
+        if (typeof value !== 'string') return false
+        return value.split(',').every(id => recordOf(id, as) !== null)
       }
 
       switch (req.op) {
@@ -126,14 +144,18 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
           if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
           const freshNow = await stillNow(detail.record.id)
           const freshRecord = freshNow?.record ?? null
-          if (!freshRecord) return refused()
+          if (!freshNow || !freshRecord) return refused()
           if (!r.ok) return r
           // The engine's answer was projected before that await: the record is the one read now, and an entry line of
-          // a field the fresh record no longer shows (a source value whose source was taken away) is left out.
-          const v = r.value as { record?: { fields?: Record<string, unknown> }; entry?: { changes?: Array<{ field: string }> } }
+          // a field the fresh record no longer shows (a source value whose source was taken away) is left out — and a
+          // line of record links naming a record the person no longer reads (or one outside the screen's types, or a
+          // file link: the bridge opens no files) likewise (authorization review follow-up round 3).
+          const v = r.value as { record?: { fields?: Record<string, unknown> }; entry?: { changes?: Array<{ field: string; before?: unknown; after?: unknown }> } }
           const before = Object.keys(v.record?.fields ?? {})
           const hidden = new Set(before.filter(k => !(k in (freshRecord.fields ?? {}))))
-          const entry = v.entry && Array.isArray(v.entry.changes) ? { ...v.entry, changes: v.entry.changes.filter(ch => !hidden.has(ch.field)) } : v.entry
+          const shownLine = (ch: { field: string; before?: unknown; after?: unknown }) => !hidden.has(ch.field)
+            && (!ch.field.startsWith('links.') || (linksShown(ch.before, freshNow.member) && linksShown(ch.after, freshNow.member)))
+          const entry = v.entry && Array.isArray(v.entry.changes) ? { ...v.entry, changes: v.entry.changes.filter(shownLine) } : v.entry
           return ok({ status: 200, value: { ...v, record: freshRecord, ...(entry !== undefined ? { entry } : {}) } })
         }
         case 'approvals.request': {
@@ -152,8 +174,16 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
           // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
           const r = await deps.requestApproval(member, actor, req.pluginId, target, operation, input ?? {})
           if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
-          if (!(await stillNow(target))) return refused()
-          return r.ok ? ok({ status: 202, value: r.value }) : r
+          const held = await stillNow(target)
+          if (!held) return refused()
+          if (!r.ok) return r
+          // The card in the answer was built before that await: built again for the person as they are now, then the
+          // grant, the membership (same role) and the record asked once more with no await (`holdsNow`).
+          const made = r.value as { approval?: { id?: unknown } }
+          if (!made.approval || typeof made.approval.id !== 'string') return refused()
+          const card = await deps.approvalCard(held.member, made.approval.id)
+          if (!card.ok || !holdsNow(target, held.member.role)) return refused()
+          return ok({ status: 202, value: { ...made, approval: card.value.approval } })
         }
       }
       return refused()

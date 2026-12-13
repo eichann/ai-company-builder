@@ -262,6 +262,42 @@ describe('outbound mail', () => {
     }
   })
 
+  it('the member\'s calendar permission revoked while the calendar is read: no calendar address is handed out (follow-up round 3)', async () => {
+    const seen = google.requests.length
+    google.faults.delayMs = 300
+    const grant = db.prepare("SELECT status, refresh_token_sealed AS sealed FROM connector_grants WHERE company_id = ? AND provider = 'google' AND user_id = 'm-sato'").get(CO) as Json
+    try {
+      const pending = ai(token, 'POST', '/outbound-recipients', { meetingId })
+      for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
+      db.prepare("UPDATE connector_grants SET status = 'revoked', refresh_token_sealed = NULL WHERE company_id = ? AND provider = 'google' AND user_id = 'm-sato'").run(CO)
+      const r = await pending
+      expect(r.status, r.text).toBe(200)
+      expect(r.body.data.recipients.filter((x: Json) => x.source === 'calendar')).toEqual([])
+      expect(r.body.data.unreadable).toContain('calendar')
+    } finally {
+      google.faults.delayMs = 0
+      db.prepare("UPDATE connector_grants SET status = ?, refresh_token_sealed = ? WHERE company_id = ? AND provider = 'google' AND user_id = 'm-sato'").run(grant.status, grant.sealed, CO)
+    }
+    expect((await ai(token, 'POST', '/outbound-recipients', { meetingId })).body.data.recipients.some((x: Json) => x.source === 'calendar')).toBe(true)
+  })
+
+  it('the AI\'s token revoked while the calendar is read: 401, no address handed out (the answer gate, Codex follow-up round 3)', async () => {
+    const own = await tokenFor('m-sato')
+    const seen = google.requests.length
+    google.faults.delayMs = 300
+    try {
+      const pending = ai(own, 'POST', '/outbound-recipients', { meetingId })
+      for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
+      db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND user_id = ? AND revoked_at IS NULL').run(ts(), CO, 'm-sato')
+      const r = await pending
+      expect(r.status).toBe(401)
+      expect(r.text).not.toContain(GOOGLE_SEED.customerSuzuki)
+    } finally {
+      google.faults.delayMs = 0
+      token = await tokenFor('m-sato')
+    }
+  })
+
   it('the recipients read while the member is removed from the company: nothing is handed out (second authorization review #3, Codex round 1)', async () => {
     const seen = google.requests.length
     google.faults.delayMs = 300
@@ -1294,6 +1330,8 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   const CONTACTS = [{ email: 'race-a@a-corp.example', name: 'A' }, { email: 'race-b@a-corp.example', name: 'B' }]
   /** What the contacts' `still` answers (the right they were read with, asked again after the last await). */
   const contactsRight = { now: true }
+  /** The sender's role and the company's other members as `roleOf` / `members` answer them now (follow-up round 3). */
+  const world = { role: 'member' as string | null, tanaka: true, afterSend: null as (() => void) | null }
 
   beforeAll(async () => {
     const { createOutboundMailService } = await import('../../src/services/outbound-mail')
@@ -1309,17 +1347,23 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     })
     const { concernedOver } = await import('../helpers/concerned')
     service = createOutboundMailService({
-      companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
+      companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => world.role,
       payloads: createFixedPayloads({ companyData, clock: systemClock }),
       digest: text => createHash('sha256').update(text).digest('hex'),
-      members: () => [{ userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] }],
+      members: () => [
+        { userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] },
+        ...(world.tanaka ? [{ userId: 'm-tanaka', email: EMAILS['m-tanaka'], name: NAMES['m-tanaka'] }] : []),
+      ],
       meetingAttendees: async () => null,
       bundleContacts: stopBefore('contacts', async () => ({ ok: true, contacts: CONTACTS, still: () => contactsRight.now })),
       mail: {
         senderAccount: stopBefore('sender', async () => ({ ok: true, account: EMAILS['m-sato'] })),
-        send: async (_co: string, _user: string, raw: string) => {
+        send: async (_co: string, _user: string, raw: string, options?: { beforeSend?: () => boolean }) => {
           await pass('send')
+          // As Gmail's adapter does: asked right before it leaves, after the token's refresh.
+          if (options?.beforeSend && !options.beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
           sent.push(Buffer.from(raw, 'base64url').toString('utf8'))
+          world.afterSend?.()
           return { ok: true, json: { id: `g${sent.length}`, threadId: 't' } }
         },
       },
@@ -1341,6 +1385,95 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   const refOf = (offered: Json, email: string) => offered.value.recipients.find((r: Json) => r.email === email).ref
   const sendsOf = (id: string) => db.prepare('SELECT outcome FROM outbound_sends WHERE company_id = ? AND message_id = ?').all(CO, id) as Json[]
   const mailsTo = (email: string) => sent.filter(m => m.includes(email)).length
+
+  describe('rights asked again after the last await (follow-up round 3)', () => {
+    const TANAKA = EMAILS['m-tanaka']
+    const aiActor = (held: { now: boolean }) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-held', runId: null, runGeneration: null, held: () => held.now })
+    const drafts = () => (db.prepare("SELECT COUNT(*) AS n FROM outbound_mails WHERE company_id = ?").get(CO) as Json).n as number
+
+    it('a member removed while the outside sources are read is not offered (members are read after the awaits)', async () => {
+      const at = held('contacts')
+      const pending = service.recipients(sato, { bundleId })
+      await at.arrived
+      world.tanaka = false
+      try {
+        at.release()
+        const r = await pending
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        expect(r.value.recipients.map((x: Json) => x.email)).not.toContain(TANAKA)
+      } finally { world.tanaka = true }
+    })
+
+    it('a mail to a member removed while the send awaits Gmail\'s token is not sent', async () => {
+      const offered = await service.recipients(sato, { bundleId })
+      const made = await service.create(sato, human, { bundleId, toRefs: [refOf(offered, TANAKA)], subject: '外れた人へ', body: '本文です' })
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      const d = made.value.draft
+      const before = mailsTo(TANAKA)
+      const at = held('send')
+      const pending = service.send(sato, d.id, { hash: d.hash })
+      await at.arrived
+      world.tanaka = false
+      try {
+        at.release()
+        const r = await pending
+        expect(r).toMatchObject({ ok: false, body: { code: 'RECIPIENT_GONE' } })
+        expect(mailsTo(TANAKA)).toBe(before)
+      } finally { world.tanaka = true }
+    })
+
+    it('a draft whose token was revoked while its recipients were read is not written (create and update)', async () => {
+      const token = { now: true }
+      const offered = await service.recipients(sato, { bundleId })
+      const n = drafts()
+      let at = held('contacts')
+      let pending = service.create(sato, aiActor(token), { bundleId, toRefs: [refOf(offered, CONTACTS[0].email)], subject: '取り消された相談', body: '本文です' })
+      await at.arrived
+      token.now = false
+      at.release()
+      expect(await pending).toMatchObject({ ok: false, kind: 'unauthorized' })
+      expect(drafts()).toBe(n)
+
+      token.now = true
+      const made = await service.create(sato, aiActor(token), { bundleId, toRefs: [refOf(offered, CONTACTS[0].email)], subject: '直す前', body: '本文です' })
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      const d = made.value.draft
+      at = held('contacts')
+      pending = service.update(sato, aiActor(token), d.id, { expectedVersion: d.version, toRefs: [refOf(offered, CONTACTS[1].email)], subject: '直した後', body: '本文です' })
+      await at.arrived
+      token.now = false
+      at.release()
+      expect(await pending).toMatchObject({ ok: false, kind: 'unauthorized' })
+      expect(JSON.stringify(service.get(sato, d.id))).not.toContain('直した後')
+    })
+
+    it('a sender removed while Gmail answers: sent and recorded, but the draft is not answered (Codex follow-up round 3)', async () => {
+      const d = await draft('送った後に外れた', [CONTACTS[0].email])
+      const before = sent.length
+      world.afterSend = () => { world.role = null }
+      try {
+        const r = await service.send(sato, d.id, { hash: d.hash })
+        expect(sent.length).toBe(before + 1)
+        expect(r.ok).toBe(false)
+        expect(JSON.stringify(r)).not.toContain('本文です')
+        expect(sendsOf(d.id)).toEqual([{ outcome: 'sent' }])
+      } finally { world.afterSend = null; world.role = 'member' }
+    })
+
+    it('a draft whose writer left the company while its recipients were read is not written', async () => {
+      const offered = await service.recipients(sato, { bundleId })
+      const n = drafts()
+      const at = held('contacts')
+      const pending = service.create(sato, human, { bundleId, toRefs: [refOf(offered, CONTACTS[0].email)], subject: '外れた人の下書き', body: '本文です' })
+      await at.arrived
+      world.role = null
+      try {
+        at.release()
+        expect((await pending).ok).toBe(false)
+        expect(drafts()).toBe(n)
+      } finally { world.role = 'member' }
+    })
+  })
 
   it('a source whose right is gone by the end of the reads offers nothing (authorization review follow-up)', async () => {
     contactsRight.now = false

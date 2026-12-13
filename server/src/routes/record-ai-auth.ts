@@ -41,10 +41,22 @@ export async function connectorRoleRefusal(c: Context, h: RecordTokenHolder, rol
 // The conversation and the execution run come from the token, never the body (a body's proposedBy / conversationId is ignored here).
 // The run's generation rides along so the engine and the Drive put fence the run again at the write (records.md "Execution runs").
 // `askedTurn`: only a member's turn's token, never one bound to a run (records.md "The AI at the member's request").
-export const aiActor = (h: RecordTokenHolder) => ({
+// `held`: the token as it is now (`tokenHeld`), asked by a service right before anything leaves for the outside and
+// after its last await before a write (record-engine/types.ts `ActorInput.held`; authorization review follow-up round 3).
+export const aiActor = (c: Context, h: RecordTokenHolder) => ({
   kind: 'ai' as const, source: h.agent, conversationId: h.conversationId, runId: h.run?.id ?? null, runGeneration: h.run?.generation ?? null,
   askedTurn: h.memberTurn && !h.run ? { tokenId: h.tokenId } : null,
+  held: () => tokenHeld(c, h),
 })
+
+/**
+ * Whether the token `h` still holds now — the same token, not revoked, its run not fenced or stopped, the route still
+ * in its run's grant, its member still a member (`recordTokenNow`). Synchronous: a service asks it after its awaits.
+ */
+export function tokenHeld(c: Context, h: RecordTokenHolder): boolean {
+  const now = recordTokenNow(c, 'read')
+  return !(now instanceof Response) && now.tokenId === h.tokenId
+}
 
 /**
  * An outside operation (or a create) made within an execution run (S10b,
@@ -67,6 +79,14 @@ export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHo
     if (refused) return c.json(refused.body, 403)
   }
   return holder
+}
+
+/** Answers a keyed write gave before writing or sending anything (a credential read again): the key stays free. */
+const nothingDone = new WeakSet<Response>()
+/** Marks `res` (a refusal made before any write) so `keyedWrite` frees the run's key whatever its status. */
+export function refusedBeforeWriting(res: Response): Response {
+  nothingDone.add(res)
+  return res
 }
 
 /** What a keyed write's refused answer did outside (`Refusal.effect`), noted by the route for `keyedWrite`; never answered. */
@@ -98,7 +118,7 @@ export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string,
     async () => {
       const res = await write(now)
       const effect = effects.get(c)
-      return { status: res.status, body: await res.json().catch(() => null), ...(effect ? { effect } : {}) }
+      return { status: res.status, body: await res.json().catch(() => null), ...(effect ? { effect } : {}), ...(nothingDone.has(res) ? { nothingDone: true as const } : {}) }
     },
   )
   return c.json(answer.body as object, answer.status as ContentfulStatusCode)

@@ -28,11 +28,12 @@ import type { ConnectorWire, WireFilter } from '../ports/connector-wire'
 import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { EXTERNAL_ID_RE, withNow, type ConnectorCall, type ConnectorResult, type Precheck, type PluginConnector } from './plugin-connector'
+import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type ConnectorCall, type ConnectorResult, type Precheck, type PluginConnector } from './plugin-connector'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin, PluginService } from './plugins'
 import { readsRecordNow, recordReader } from './record-access'
 import type { ExternalRecordWriter } from './record-engine'
+import { actorGone } from './record-engine/types'
 import { RECORD_NOT_FOUND } from './records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
 import { outsideName, outsideWords } from './outside-words'
@@ -70,20 +71,21 @@ export function createPluginImportService(deps: PluginImportDeps) {
    * switch), on the same connection, the records switch is on, and (for a
    * person's run) they still have the role it needs.
    */
-  function precheckFor(companyId: string, pluginId: string, connectionId: string, who: { userId: string; needsFullAccess: boolean } | null): Precheck {
+  function precheckFor(companyId: string, plugin: ActivePlugin, who: { userId: string; needsFullAccess: boolean } | null): Precheck {
     // The awaited part (the plugin still active on this connection), then the synchronous part the connector asks again
-    // right before the request leaves (plugin-connector.ts `Precheck`).
+    // right before the request leaves (plugin-connector.ts `Precheck`) — the installs as prepared included: the plugin
+    // turned off or its connection renewed while the host was looked up (authorization review follow-up round 3).
     return withNow(async () => {
-      const now = await plugins.active(companyId, pluginId)
+      const now = await plugins.active(companyId, plugin.pluginId)
       if (!now.ok) return now.problem
-      return now.plugin.connectionId !== connectionId ? 'connection-changed' : null
+      return now.plugin.connectionId !== plugin.connectionId ? 'connection-changed' : null
     }, () => {
       if (!companyData.forCompany(companyId).records.settings().enabled) return 'records-off'
       if (who) {
         const role = deps.roleOf(companyId, who.userId)
         if (role === null || (who.needsFullAccess && !hasFullAccess(role))) return 'not-allowed'
       }
-      return null
+      return installsAsPrepared(companyData.forCompany(companyId).plugins, plugin)
     })
   }
 
@@ -170,10 +172,18 @@ export function createPluginImportService(deps: PluginImportDeps) {
     return { recordId: result.recordId, created: result.created, changed: result.changed }
   }
 
+  /**
+   * An import's write after awaiting the outside: the precheck's synchronous part asked again (the one place the import
+   * asks it before `applyOne`; inventory-tested). Non-null: nothing is written.
+   */
+  function stillWrites(precheck: Precheck): string | null {
+    return precheck.now?.() ?? null
+  }
+
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
   async function linkedRecords(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string, associations: Record<string, string[]>,
-    precheck: () => Promise<string | null>, cache: Map<string, string | null>,
+    precheck: Precheck, cache: Map<string, string | null>,
   ): Promise<Record<string, string[]>> {
     const type = plugin.types[plugin.manifest.objects[object].recordType as string]
     const out: Record<string, string[]> = {}
@@ -187,7 +197,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!cache.has(key)) {
           const r = await connector.call(companyId, plugin, { endpoint: 'get', object: targetObject, id: externalId, query: wire.getQuery({ properties: propertiesOf(plugin, targetObject) }) }, precheck)
           const item = r.ok ? objectOf(r.body) : null
-          cache.set(key, item ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null)
+          // Written only while the run may still write, asked after the answer's await (`stillWrites`).
+          cache.set(key, item && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null)
         }
         const recordId = cache.get(key)
         if (recordId) ids.push(recordId)
@@ -198,7 +209,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
   }
 
   async function importObject(
-    companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: () => Promise<string | null>,
+    companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck,
     deadline: number, cache: Map<string, string | null>,
   ): Promise<{ report: ImportObjectReport; stop: { status: ImportReport['status']; reason: string } | null }> {
     const rule = plugin.mapping.objects[object]
@@ -236,6 +247,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
           if (!got.ok && got.kind === 'not-sent') return { report, stop: { status: 'stopped', reason: got.reason } }
           if (full) links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache)
         }
+        // The page was awaited (and each object's get): the run's right asked again before anything of it is written —
+        // the person demoted, the plugin turned off or its connection renewed meanwhile → the run stops, nothing applied.
+        const stop = stillWrites(precheck)
+        if (stop) return { report, stop: { status: 'stopped', reason: stop } }
         const done = applyOne(companyId, plugin, accountId, object, item, links, report)
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
         if (done.created) report.created++
@@ -268,7 +283,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const report: ImportReport = { status: 'complete', reason: null, objects: {}, startedAt, finishedAt: startedAt }
       try {
         const plugin = active.plugin
-        const precheck = precheckFor(companyId, pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: true })
+        const precheck = precheckFor(companyId, plugin, { userId: member.userId, needsFullAccess: true })
         const account = await verifyAccount(companyId, plugin, precheck)
         if (!account.ok) {
           report.status = account.reason === 'account-changed' ? 'failed' : 'stopped'
@@ -302,7 +317,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
      * when the AI reads it, P6). Only a record the member may read; nothing is
      * asked outside for any other (review §5.1: no read by outside id).
      */
-    async refreshRecord(member: Member, pluginId: string, recordId: string, precheck?: () => Promise<string | null>): Promise<Outcome<{ recordId: string; version: number; changed: boolean; accountId: string; external: { object: string; externalId: string; properties: ExternalProperties } }>> {
+    async refreshRecord(member: Member, pluginId: string, recordId: string, precheck?: () => Promise<string | null>, actor?: { held?: () => boolean }): Promise<Outcome<{ recordId: string; version: number; changed: boolean; accountId: string; external: { object: string; externalId: string; properties: ExternalProperties } }>> {
       const handle = companyData.forCompany(member.companyId)
       const row = RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId])[0] : undefined
       const readable = row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
@@ -317,8 +332,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
       }
       // Access may be taken away while the outside system answers (second authorization review #3): the record is read
       // again, by the one read rule, before each request leaves and before anything is answered.
-      const readsNow = () => readsRecordNow(handle, member, recordId, deps.roleOf)
-      const base = precheck ?? precheckFor(member.companyId, pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      // The AI's token too, when an AI asked (`actorGone`; Codex follow-up round 3).
+      const readsNow = () => !actorGone(actor) && readsRecordNow(handle, member, recordId, deps.roleOf)
+      const base = precheck ?? precheckFor(member.companyId, plugin, { userId: member.userId, needsFullAccess: false })
       const check = withNow(base, () => (base as Precheck).now?.() ?? (readsNow() ? null : 'not-allowed'))
       const account = await verifyAccount(member.companyId, plugin, check)
       if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
@@ -329,6 +345,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const item = r.ok ? objectOf(r.body) : null
       if (!item) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: r.ok ? 'unreadable-answer' : r.reason })
+      if (stillWrites(check)) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const applied = applyOne(member.companyId, plugin, account.accountId, link.object, item, {}, null)
       if (!applied) return refuse('conflict', '記録に反映できませんでした', { code: 'NOT_APPLIED' })
       const version = handle.records.states([recordId])[0]?.version ?? 0
@@ -357,9 +374,12 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (link.connectionId !== plugin.connectionId) return { ok: false, reason: 'not-linked' }
       if (!plugins.readAllowed(member.companyId, member.userId, plugin.connectorId)) return { ok: false, reason: 'read-not-allowed' }
       if (!plugin.manifest.objects[CONTACT_OBJECT]?.endpoints.get) return { ok: false, reason: 'contacts-not-declared' }
-      const base = precheckFor(member.companyId, link.pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      const base = precheckFor(member.companyId, plugin, { userId: member.userId, needsFullAccess: false })
       // Both rights are asked before every request and before answering (Codex round 2): the connector's read and the record.
-      const mayStill = () => plugins.readAllowed(member.companyId, member.userId, plugin.connectorId) && readsRecordNow(handle, member, recordId, deps.roleOf)
+      // The plugin and its connector still on, as prepared, on this connection (`installsAsPrepared`): a source turned off
+      // while another one was read offers nothing (authorization review follow-up round 3).
+      const mayStill = () => installsAsPrepared(handle.plugins, plugin) === null
+        && plugins.readAllowed(member.companyId, member.userId, plugin.connectorId) && readsRecordNow(handle, member, recordId, deps.roleOf)
       const check = withNow(base, () => base.now?.() ?? (mayStill() ? null : 'not-allowed'))
       const account = await verifyAccount(member.companyId, plugin, check)
       if (!account.ok) return { ok: false, reason: account.reason }

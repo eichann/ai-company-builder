@@ -1673,6 +1673,19 @@ that can provide contacts"); a member reads the service's **display name**.
   versions, mapping version, key); the mapping check's typed calls use `withNow` too and its report is answered only
   to a still owner/admin; contract-3 calls (`plugin-calls.ts`) build their precheck with `withNow` (inventory test). Tests: `tests/unit/plugin-connector.test.ts` 「a typed write: access taken away while
   the host is looked up…」, `tests/integration/approvals.test.ts` 「the approver loses the record while it is sent」,
+  **Round 3** (authorization review follow-up): the installs are compared by one helper, `installsAsPrepared`
+  (`plugin-connector.ts`: both installs on, same versions, mapping version, key **and connection**), asked by every
+  precheck's `now` (operation checks, import, the mapping check with `whileOff`) and by `recordContacts`' `still` — a
+  connection renewed or a key replaced during the host lookup, or the plugin turned off while contacts were read for a
+  mail, sends or offers nothing. `now` also asks the AI's token (`actorGone`). An import writes an object only after
+  `stillWrites(precheck)` (the page and each object's get were awaited). An approved operation asks the **approver**
+  again inside every precheck (`executeApproved` → `asApproved`: `approverNow` from `approvals.ts`, the role, the
+  approval still pending and theirs to approve, the record) and after each of its own awaits (403 `NOT_APPROVER`).
+  The package route asks `listedNow` and the membership again after the files are read (else the same 404). Tests:
+  `plugin-operations.test.ts` 「…token revoked while the outside system is read…」, 「the connection renewed…」,
+  「a deal's contacts handed to a caller that awaits…」, `plugin-import.test.ts` 「the plugin turned off while an object
+  of a page is read…」, `approvals.test.ts` 「the approver removed while the outside record is read…」,
+  `plugin-distribution.test.ts` 「turned off, or the member removed, while the files are read…」 (all mutation-checked).
   `tests/unit/answer-after-await-inventory.test.ts` (every `precheckFor` uses `withNow`).
   Tests: `tests/integration/plugin-operations.test.ts` 「access taken away while the outside system answers…」, 「…never a
   third create」, 「reconciling a create on no record…」,

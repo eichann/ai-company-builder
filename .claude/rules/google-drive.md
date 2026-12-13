@@ -517,7 +517,10 @@ same PR**.
   during the folder / sharing lookups sends nothing — the receipt is dropped and the answer is a
   4xx (`RUN_SUPERSEDED` / `AI_STOPPED`; records.md "Fenced at the write"). Test:
   `google-drive.test.ts` "inside an execution run" (a new file, and an overwrite fenced before its
-  revision is kept and before the new revision is sent; mutation-checked).
+  revision is kept and before the new revision is sent; mutation-checked). The same `runStillHolds` asks the AI's
+  token again after the run's fence (`actorGone`; a consultation's put too; the fence's own answers come first), and the
+  link to the record after the upload asks it once more: revoked during the Drive lookups → 401, nothing uploaded
+  (test 「a consultation's token revoked while Google is asked…」, round 3).
 - **What the tools say** (owner FB 2026-11-14, each with its test in `client/tests/google-drive-ux.test.ts`):
   - `drive_pick_files { fileIds? }` (≤ 10 Drive ids, `drivePreselectIds`): the Picker shows just those (`pick(…, { fileIds
     })`); ids that are already the member's live readable picks or own puts open nothing (`alreadyUsable: true`).
