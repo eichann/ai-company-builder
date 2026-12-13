@@ -35,7 +35,7 @@ import type { NotificationItem, NotificationKind, NotificationList, Notification
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
 import { jobOutcomeWords } from '../../shared/core/job-words'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
-import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import { addDays, isBusinessDay, nextBusinessDay } from '../../shared/core/business-days'
 import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, messageOriginLinks, WAIT_OVER_ACTION, waitCameBack } from '../../shared/core/core-types'
 import { restingTask, turnTiming } from '../../shared/core/turn-timing'
@@ -326,7 +326,7 @@ export function noticeKind(userId: string, change: RecordChange, final: Readonly
  * hand-over after a create that already told them tells nothing more.
  */
 export function askedOf(userId: string, change: RecordChange, def: TypeDefinition | undefined, ledger: () => LedgerEntry[]): { asker: string; since: number } | null {
-  if (!def || !def.implements.includes('request')) return null
+  if (!def || !implementsInterface(def, 'request')) return null
   const { entry, fields } = change
   if (str(fields.assignee) !== userId || entry.toState === null) return null
   const quiet = noTurnStates(def)
@@ -366,7 +366,7 @@ export function minutesArrivedOf(change: RecordChange): boolean {
  * what someone else asked of them stays `asked`. Once per record (dedupe key).
  */
 export function fromMessageOf(userId: string, change: RecordChange, def: TypeDefinition | undefined, ledger: () => LedgerEntry[], originIds: (names: string[]) => string[]): boolean {
-  if (!def || !def.implements.includes('request')) return false
+  if (!def || !implementsInterface(def, 'request')) return false
   const { entry, fields } = change
   if (entry.actorKind !== 'ai' || entry.actorId !== userId || str(fields.assignee) !== userId || entry.toState === null) return false
   const quiet = noTurnStates(def)
@@ -548,7 +548,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   }
 
   function requestTypes(handle: CompanyData): Map<string, TypeDefinition> {
-    return new Map([...currentTypes(handle.records)].filter(([, t]) => t.definition.implements.includes('request')).map(([n, t]) => [n, t.definition]))
+    return new Map([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'request')).map(([n, t]) => [n, t.definition]))
   }
 
   /** Write computed rows (a dedupe key already there is skipped); signal the members who got a new one with its kind on. */

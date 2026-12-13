@@ -34,6 +34,7 @@ import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { CONCERNED_TYPES, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
+import { implementsInterface } from '../../shared/core/record-types'
 
 export interface ViewersDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
@@ -145,7 +146,7 @@ export function createViewersService(deps: ViewersDeps) {
         return value
       }
 
-      const bundleTypes = new Set([...currentTypes(handle.records).values()].filter(t => t.definition.implements.includes('bundle')).map(t => t.definition.name))
+      const bundleTypes = new Set([...currentTypes(handle.records).values()].filter(t => implementsInterface(t.definition, 'bundle')).map(t => t.definition.name))
       const out: ViewersAnswer = { records: {}, files: {} }
       for (const row of handle.records.byIds(recordIds)) {
         if (!callerOverAll.record(row)) continue

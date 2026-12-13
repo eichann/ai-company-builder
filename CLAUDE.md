@@ -177,6 +177,8 @@ that is correct, easy to follow and easy to change. Before and while writing cod
 6. **Spend design effort on what cannot be undone**: data already stored (DB shape), contracts
    released apps read (IPC, wire formats, push markers), deleting or sending, permission
    boundaries. Internal function splits and names are cheap — write, then fix.
+   A change of an interface's promise (`INTERFACES`) says in the PR which companies' types it breaks
+   (`server/src/cli/interface-usage.ts`; records.md "Interface inventory").
 7. **Failure, time and concurrency.** What happens if it stops halfway, runs twice, runs at the same
    time as another, reads stale data, or the clock is off? Keep mutable state small, one owner per
    state, "done" records against doing it twice, and stop visibly rather than continue silently.

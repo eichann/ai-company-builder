@@ -66,6 +66,7 @@ import { RECORDS_DISABLED } from './records'
 import { titleWords } from './plugin-operation-similar'
 import { createSourceSlots, type SourceSlots } from './source-slots'
 import type { OutsideWords } from './outside-words'
+import { implementsInterface } from '../../shared/core/record-types'
 
 const TYPE = 'approval'
 export const APPROVAL_NOT_FOUND = { error: '承認のお願いが見つかりません', code: 'APPROVAL_NOT_FOUND' }
@@ -616,7 +617,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const audienceNow = () => (payload.record ? handle.records.byIds([payload.record.id])[0]?.audience ?? null : operations.newRecordAudience(member.companyId, pluginId))
       const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: folder ?? null, personalOwner: null, members: null, audience: audienceNow() }
       if (meetingId !== null && linkMeeting && place.audience && audienceOfSources(handle.records.byIds([meetingId]), recordRow ?? place) === 'refused') linkMeeting = false
-      const isBundle = !!recordRow && currentTypes(handle.records).get(recordRow.type)?.definition.implements.includes('bundle') === true
+      const isBundle = !!recordRow && implementsInterface(currentTypes(handle.records).get(recordRow.type)?.definition, 'bundle')
       const canonical = approvalPayloadCanonical(payload)
       const proposed = isObj(body) && typeof body.note === 'string' && body.note.trim() !== '' ? body.note.trim().slice(0, 2000) : null
 
@@ -1042,7 +1043,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         if (!target || target.removedAt !== null || recordType === null || target.type !== recordType || !recordReader(member, handle.scopes.listWithRules()).record(target)) {
           return refuse('bad-request', 'recordId: an existing record of the same kind you can read', { code: 'BAD_LINK' })
         }
-        const isBundle = currentTypes(handle.records).get(target.type)?.definition.implements.includes('bundle') === true
+        const isBundle = implementsInterface(currentTypes(handle.records).get(target.type)?.definition, 'bundle')
         const input = {
           recordId: a.row.id, action: 'same_as_existing', expectedVersion: a.version, to: 'withdrawn', fields: { next_actor: null },
           links: isBundle ? { bundle: [target.id] } : undefined,
@@ -1095,7 +1096,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     const dept = departmentOf(handle, a.row.folder)
     if (!dept) return
     const aboutRow = a.about ? handle.records.byIds([a.about])[0] : undefined
-    const isBundle = !!aboutRow && currentTypes(handle.records).get(aboutRow.type)?.definition.implements.includes('bundle') === true
+    const isBundle = !!aboutRow && implementsInterface(currentTypes(handle.records).get(aboutRow.type)?.definition, 'bundle')
     const body = (why: string) => ({
       folder: dept.folder, title: `${a.row.title}を承認`.slice(0, 120), why, source: `承認のお願い（${a.row.id}）`.slice(0, 300),
       links: { approval: a.row.id, ...(isBundle && aboutRow ? { bundle: aboutRow.id } : {}), ...(a.meeting ? { meeting: a.meeting } : {}) },

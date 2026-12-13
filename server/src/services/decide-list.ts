@@ -30,7 +30,7 @@ import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
 import { SKILL_SHARE_OPERATION } from '../../shared/core/approvals'
 import { turnHolder } from '../../shared/core/record-turns'
-import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -117,7 +117,7 @@ export function createDecideListService(deps: DecideListDeps) {
       // The read check, before anything else is looked at.
       const reads = (r: RecordAccessRow) => !old.has(r.id) && usable(r.type) && reader.record(r)
 
-      const requestTypes = [...types].filter(([name, t]) => t.definition.implements.includes('request') && usable(name))
+      const requestTypes = [...types].filter(([name, t]) => implementsInterface(t.definition, 'request') && usable(name))
       const people = [member.userId, ...deps.actsFor(member.companyId, member.userId).filter(u => u !== member.userId)]
       const candidates = new Map<string, Candidate>()
       const add = (row: RecordAccessRow, department = false) => {
@@ -157,7 +157,7 @@ export function createDecideListService(deps: DecideListDeps) {
         const rows = records.byIds(stoppedIds.slice(i, i + DECIDE_PAGE))
         reader.prime(rows)
         for (const r of rows) {
-          if (defOf(r.type)?.implements.includes('request') && reads(r)) add(r)
+          if (implementsInterface(defOf(r.type), 'request') && reads(r)) add(r)
         }
       }
 

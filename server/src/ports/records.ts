@@ -285,6 +285,8 @@ export interface RecordRepository {
 
   /** Every stored version of every type, oldest first per name. */
   typeVersions(): RecordTypeRow[]
+  /** How many live (not removed) records of each type this company has — counts only, for the operator's read-only tools (`cli/interface-usage.ts`). */
+  typeCounts(): Array<{ type: string; count: number }>
   insertTypeVersion(row: RecordTypeRow): void
 
   find(id: string): RecordRow | null

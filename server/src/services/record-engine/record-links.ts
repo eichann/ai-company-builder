@@ -3,7 +3,6 @@
  * records later", owner decision 2026-11-02 「つなぐ・外す・新しく作るの動線」): the same shape as
  * linking files (./file-links.ts) for record links.
  */
-import { INTERFACES } from '../../../shared/core/record-types'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
@@ -22,6 +21,7 @@ import { followLinkName, followWords, NAMED_PERSON_CANNOT_READ, PLACE_NOT_FOR_TY
 import { linksNeedAudience } from './audience'
 import { placeOfRow } from './service-writer'
 import { listLedgerValue } from './members'
+import { implementsInterface, interfaceDef } from '../../../shared/core/record-types'
 import { linksShown, scrubLedger } from './personal-links'
 
 /** A link that says where the record came from (`origin: true`): history, never changed by hand. */
@@ -87,10 +87,10 @@ export function recordLinking(ctx: EngineContext) {
       let targetRow: RecordAccessRow | null = null
       if (op === 'link') {
         const t = records.byIds([target]).find(r => r.removedAt === null)
-        const fits = !!t && (l.targetIsInterface ? types.get(t.type)?.definition.implements.includes(l.target) === true : t.type === l.target)
+        const fits = !!t && (l.targetIsInterface ? implementsInterface(types.get(t.type)?.definition, l.target) : t.type === l.target)
         if (!t || !fits || !reader.record(t) || !linkAllowed(row, t)) {
           // One answer for another type, an unreadable record, another company's and a missing id.
-          const label = l.targetIsInterface ? (INTERFACES[l.target]?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
+          const label = l.targetIsInterface ? (interfaceDef(l.target)?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
           return refuse('bad-request', `つながり「${l.label}」には、あなたが見られる「${label}」の記録だけをつなげます`, { code: 'BAD_LINK', link: name })
         }
         if (before.includes(target)) return ok({ record: summaryOf(records, row.id), entry: null, changed: false })
