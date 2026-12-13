@@ -242,6 +242,26 @@ describe('outbound mail', () => {
     expect(again.body.data.recipients.map((x: Json) => x.ref)).toEqual(recipients.map((x: Json) => x.ref))
   })
 
+  it('the meeting stops being theirs while the calendar is read: no calendar address is handed out (authorization review follow-up)', async () => {
+    const seen = google.requests.length
+    google.faults.delayMs = 300
+    const fieldsNow = () => (db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, meetingId) as Json).fields as string
+    const kept = fieldsNow()
+    try {
+      const pending = ai(token, 'POST', '/outbound-recipients', { meetingId })
+      for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
+      // Still readable (営業部), no longer its assignee or an attendee: the calendar's right is gone.
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(JSON.stringify({ ...JSON.parse(kept), assignee: 'm-tanaka' }), CO, meetingId)
+      const r = await pending
+      expect(r.status, r.text).toBe(200)
+      expect(r.body.data.recipients.filter((x: Json) => x.source === 'calendar')).toEqual([])
+      expect(r.body.data.unreadable).toContain('calendar')
+    } finally {
+      google.faults.delayMs = 0
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(kept, CO, meetingId)
+    }
+  })
+
   it('the recipients read while the member is removed from the company: nothing is handed out (second authorization review #3, Codex round 1)', async () => {
     const seen = google.requests.length
     google.faults.delayMs = 300
@@ -1272,6 +1292,8 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
   const human = { kind: 'human' as const }
   const CONTACTS = [{ email: 'race-a@a-corp.example', name: 'A' }, { email: 'race-b@a-corp.example', name: 'B' }]
+  /** What the contacts' `still` answers (the right they were read with, asked again after the last await). */
+  const contactsRight = { now: true }
 
   beforeAll(async () => {
     const { createOutboundMailService } = await import('../../src/services/outbound-mail')
@@ -1292,7 +1314,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       digest: text => createHash('sha256').update(text).digest('hex'),
       members: () => [{ userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] }],
       meetingAttendees: async () => null,
-      bundleContacts: stopBefore('contacts', async () => ({ ok: true, contacts: CONTACTS })),
+      bundleContacts: stopBefore('contacts', async () => ({ ok: true, contacts: CONTACTS, still: () => contactsRight.now })),
       mail: {
         senderAccount: stopBefore('sender', async () => ({ ok: true, account: EMAILS['m-sato'] })),
         send: async (_co: string, _user: string, raw: string) => {
@@ -1319,6 +1341,57 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   const refOf = (offered: Json, email: string) => offered.value.recipients.find((r: Json) => r.email === email).ref
   const sendsOf = (id: string) => db.prepare('SELECT outcome FROM outbound_sends WHERE company_id = ? AND message_id = ?').all(CO, id) as Json[]
   const mailsTo = (email: string) => sent.filter(m => m.includes(email)).length
+
+  it('a source whose right is gone by the end of the reads offers nothing (authorization review follow-up)', async () => {
+    contactsRight.now = false
+    try {
+      const r = await service.recipients(sato, { bundleId })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      expect(r.value.recipients.filter((x: Json) => x.source === 'hubspot')).toEqual([])
+      expect(r.value.unreadable).toContain('hubspot')
+    } finally {
+      contactsRight.now = true
+    }
+  })
+
+  it('a draft\'s candidates: what it is about no longer read once the sources answered → the missing answer (authorization review follow-up)', async () => {
+    const d = await draft('候補を読む競争')
+    const at = held('contacts')
+    const pending = service.draftRecipients(sato, d.id)
+    await at.arrived
+    const folder = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, bundleId) as Json).folder
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('om-s-gone', ?, '営業部/去', 'folder', ?)`).run(CO, new Date().toISOString())
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'om-r-gone', 'om-s-gone', 'user', 'm-sato', 0, 0, ?)`).run(CO, new Date().toISOString())
+    db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run('営業部/去', CO, bundleId)
+    try {
+      at.release()
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(r.kind).toBe('not-found')
+      expect(JSON.stringify(r)).not.toContain(CONTACTS[0].email)
+    } finally {
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(folder, CO, bundleId)
+    }
+  })
+
+  it('a draft\'s candidates: the draft itself no longer read once the sources answered → the missing answer (Codex follow-up round 1)', async () => {
+    const d = await draft('下書きそのものを読めなくなる')
+    const at = held('contacts')
+    const pending = service.draftRecipients(sato, d.id)
+    await at.arrived
+    const row = db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, d.id) as Json
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('om-s-gone', ?, '営業部/去', 'folder', ?)`).run(CO, new Date().toISOString())
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'om-r-gone', 'om-s-gone', 'user', 'm-sato', 0, 0, ?)`).run(CO, new Date().toISOString())
+    db.prepare('UPDATE records SET folder = ?, personal_owner = NULL WHERE company_id = ? AND id = ?').run('営業部/去', CO, d.id)
+    try {
+      at.release()
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(r.kind).toBe('not-found')
+    } finally {
+      db.prepare('UPDATE records SET folder = ?, personal_owner = ? WHERE company_id = ? AND id = ?').run(row.folder, row.personal_owner, CO, d.id)
+    }
+  })
 
   it('a recipient taken off while the sender\'s account is checked: CONTENT_CHANGED with the current draft, nothing sent, no send row', async () => {
     const d = await draft('宛先を直す競争')

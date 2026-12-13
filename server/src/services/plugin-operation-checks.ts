@@ -19,6 +19,7 @@ import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { refuse } from './outcome'
 import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugin-operation-common'
+import { withNow } from './plugin-connector'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 import { recordReader } from './record-access'
@@ -231,10 +232,10 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, plugin: ActivePlugin, who: string[], recordId: string | null, place: string,
     policyOk: (now: ActivePlugin) => boolean, makesRecord = false,
   ) {
-    return async (): Promise<string | null> => {
-      const now = await plugins.active(member.companyId, plugin.pluginId)
-      if (!now.ok) return now.problem
-      if (now.plugin.connectionId !== plugin.connectionId) return 'connection-changed'
+    // The plugin as last read (the awaited part); everything else is read again synchronously by `now`, which the
+    // connector asks once more right before the request leaves (plugin-connector.ts `Precheck`).
+    let seen: ActivePlugin = plugin
+    const now = (): string | null => {
       if (!companyData.forCompany(member.companyId).records.settings().enabled) return 'records-off'
       const role = deps.roleOf(member.companyId, member.userId)
       if (role === null) return 'not-member'
@@ -243,9 +244,27 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       if (!mayRunAt({ ...member, role }, actor, who, values, place, { pluginId: plugin.pluginId, recordId })) return 'not-allowed'
       const asNow = { ...member, role }
       if (recordId !== null ? !readable(asNow, recordId) : makesRecord && !newRecordReadable(asNow, plugin.pluginId, place)) return 'not-allowed'
-      if (!policyOk(now.plugin)) return 'policy-changed'
+      // The installs read again (no await): the business plugin or its connector turned off or moved to another version,
+      // or another mapping (field policies live in the packages and the mapping) since `seen` → not sent (Codex
+      // follow-up round 1).
+      const installs = companyData.forCompany(member.companyId).plugins
+      // Compared with the plugin the request was prepared from (`plugin`), not only the last read: an upgrade or a new
+      // key in between is a change too (Codex follow-up round 2).
+      const own = installs.install(plugin.pluginId)
+      const connector = installs.install(plugin.connectorId)
+      if (!own || !own.enabled || own.version !== plugin.version || own.mappingVersion !== plugin.mappingVersion) return 'policy-changed'
+      if (!connector || !connector.enabled || connector.version !== plugin.connectorVersion || connector.keyId !== plugin.keyId) return 'policy-changed'
+      if (seen.fingerprint !== plugin.fingerprint || seen.keyId !== plugin.keyId) return 'policy-changed'
+      if (!policyOk(seen)) return 'policy-changed'
       return null
     }
+    return withNow(async (): Promise<string | null> => {
+      const active = await plugins.active(member.companyId, plugin.pluginId)
+      if (!active.ok) return active.problem
+      if (active.plugin.connectionId !== plugin.connectionId) return 'connection-changed'
+      seen = active.plugin
+      return null
+    }, now)
   }
 
   /**

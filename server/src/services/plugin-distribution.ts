@@ -73,16 +73,17 @@ export function createPluginDistribution(deps: PluginDistributionDeps) {
   }
 
   /**
-   * `pluginsFor`'s answer for one version, read in one synchronous stretch (no shelf stop, which is awaited): the
-   * install is on and this version is its current or a pinned one, with that fingerprint. For a caller that awaited
-   * `pluginsFor` and must not act on what it listed before (the bridge; Codex round 1).
+   * `pluginsFor`'s answer for one version, read in one synchronous stretch: the install is on, this version is its
+   * current or a pinned one, with that fingerprint, and the operator's stop as last read (`shelf.stoppedNow`: the stop
+   * file is awaited by `pluginsFor`, so a stop read there or by any later read counts). For a caller that awaited
+   * `pluginsFor` and must not act on what it listed before (the bridge; Codex round 1, follow-up).
    */
   function listedNow(companyId: string, pluginId: string, version: string, fingerprint: string): boolean {
     const install = companyData.forCompany(companyId).plugins.installs().find(i => i.pluginId === pluginId)
     if (!install || !install.enabled) return false
     const wanted = install.version === version ? install.fingerprint
       : deps.pinnedVersions?.(companyId, pluginId).find(p => p.version === version)?.fingerprint
-    return wanted === fingerprint && shelf.find(companyId, pluginId, version)?.fingerprint === fingerprint
+    return wanted === fingerprint && shelf.find(companyId, pluginId, version)?.fingerprint === fingerprint && !shelf.stoppedNow(pluginId, version)
   }
 
   return {

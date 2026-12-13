@@ -674,6 +674,28 @@ describe('for the thank-you mail (G8)', () => {
     expect(r.value.find((a: Json) => a.email === GOOGLE_SEED.member)).toMatchObject({ organizer: true, external: false })
     expect((await services.minutes.meetingAttendees(CO, 'mn-yamada', 'member', salesId)).ok).toBe(false)
   })
+
+  it('no longer one of the meeting\'s people once the calendar answered: nothing is handed out (authorization review follow-up)', async () => {
+    const state = db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, salesId) as Json
+    const viewers = db.prepare('SELECT * FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ?').all(CO, salesId, 'mn-sato') as Json[]
+    google.faults.delayMs = 400
+    try {
+      // The fake records a request only once answered: the change is made while the calendar's answer is held.
+      const pending = services.minutes.meetingAttendees(CO, 'mn-sato', 'member', salesId)
+      await new Promise(r => setTimeout(r, 100))
+      const fields = JSON.parse(state.fields)
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(JSON.stringify({ ...fields, assignee: 'mn-yamada', attendees: null }), CO, salesId)
+      db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ?').run(CO, salesId, 'mn-sato')
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(JSON.stringify(r)).not.toContain(GOOGLE_SEED.customerSuzuki)
+    } finally {
+      google.faults.delayMs = 0
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(state.fields, CO, salesId)
+      for (const v of viewers) db.prepare(`INSERT OR IGNORE INTO record_viewers (${Object.keys(v).join(', ')}) VALUES (${Object.keys(v).map(() => '?').join(', ')})`).run(...Object.values(v))
+    }
+    expect((await services.minutes.meetingAttendees(CO, 'mn-sato', 'member', salesId)).ok).toBe(true)
+  })
 })
 
 describe('which meetings are read (a company setting, no longer gating)', () => {

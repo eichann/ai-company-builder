@@ -12,6 +12,12 @@
  *    (services/run-refs.ts), which reads each ref by the one read rule now.
  * 4. **An answer after awaiting the outside** for a record: the record is read again by the one read
  *    rule after the await (`readsRecordNow`, or the record service's second read).
+ * 6. **A precheck before an outside request** (`precheckFor`): built with `withNow`, so its synchronous part is
+ *    asked again after the host lookup, right before the request leaves (plugin-connector.ts `Precheck`).
+ * 7. **Several outside reads in a row** (a mail's recipient sources): each read hands back the right it was made
+ *    with (`still`), asked again after the last await, so a right lost while another source was read offers nothing.
+ * 8. **A write awaited, then answered** through the plugin bridge: the grant, the membership and the record are asked
+ *    again after the write (plugin-bridge.ts `stillNow`).
  * 5. **A write done, its answer refused** (Codex round 1): the refusal carries `effect` apart from the
  *    body, so a run's idempotency key is settled and the write never goes out twice.
  */
@@ -61,6 +67,13 @@ const READ_AFTER_AWAIT: Record<string, string> = {
   'services/plugin-import.ts': 'refreshRecord: before each request (precheck) and after each await',
   'services/plugin-operation-records.ts': 'answerFor: every operation answer after its sends; refusalNow: a refusal built from the outside system',
   'services/plugin-operation-similar.ts': 'similar records found around an outside search: each read again before it is listed',
+  'services/approvals.ts': 'approve: the operation answered only while the approver reads its record after the send',
+}
+
+/** Outside reads that hand back the right they were made with (`still`), and who asks it after the last await. */
+const RIGHTS_ASKED_LATER: Record<string, string> = {
+  'services/plugin-import.ts': 'recordContacts hands back mayStill (the connector\'s read scope and the record)',
+  'services/outbound-mail.ts': 'collect asks every source\'s still after the last await; the calendar\'s is minutes.ts attendsNow',
 }
 
 /**
@@ -111,6 +124,46 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     const using = files().filter(f => USES.test(text(f)))
     expect(using.filter(f => !(f in EFFECTS)), 'a write answered as missing must keep its key: list it with how').toEqual([])
     expect(Object.keys(EFFECTS).filter(f => !using.includes(f))).toEqual([])
+  })
+
+  it('every typed connector call gets a precheck with a synchronous part, or is listed with why', () => {
+    const CALLERS: Record<string, string> = {
+      'services/plugin-import.ts': 'precheckFor (withNow) and checks built on it',
+      'services/plugin-mapping-check.ts': 'withNow: the role asked again after the host lookup',
+      'services/plugin-operation-sending.ts': 'the caller\'s precheckFor; the read-back after a write (`async () => null`) reads what was just written for the server itself',
+      'services/plugin-operation-similar.ts': 'the caller\'s precheckFor',
+      'services/plugin-operation-undo.ts': 'the caller\'s precheckFor',
+    }
+    const using = files().filter(f => f !== 'services/plugin-connector.ts' && /connector\.call\(/.test(text(f)))
+    expect(using.filter(f => !(f in CALLERS)), 'pass a Precheck built with withNow, then list it').toEqual([])
+    expect(Object.keys(CALLERS).filter(f => !using.includes(f))).toEqual([])
+    expect(text('services/plugin-mapping-check.ts')).toMatch(/withNow\(/)
+  })
+
+  it('every declared (contract-3) call that acts for a person passes a Precheck built with withNow (Codex follow-up round 2)', () => {
+    const src = text('services/plugin-calls.ts')
+    const prechecks = src.match(/const precheck = [^\n]*/g) ?? []
+    expect(prechecks.length).toBeGreaterThan(0)
+    expect(prechecks.filter(l => !l.includes('withNow(')), 'build it with withNow(awaited, now)').toEqual([])
+  })
+
+  it('every precheck builder has a synchronous part asked right before sending', () => {
+    const builders = files().filter(f => /function precheckFor\(/.test(text(f)))
+    expect(builders.length).toBeGreaterThan(0)
+    expect(builders.filter(f => !/withNow\(/.test(text(f))), 'build it with withNow (plugin-connector.ts)').toEqual([])
+  })
+
+  it('every outside read handing back its right is asked again after the last await', () => {
+    const using = files().filter(f => /\.still\(\)|still: \(\) => boolean|still: mayStill/.test(text(f)))
+    expect(using.filter(f => !(f in RIGHTS_ASKED_LATER))).toEqual([])
+    expect(Object.keys(RIGHTS_ASKED_LATER).filter(f => !using.includes(f))).toEqual([])
+  })
+
+  it('the plugin bridge asks its grant again after every write it awaits', () => {
+    const bridge = text('services/plugin-bridge.ts')
+    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval)\(/g)].length
+    expect(awaited).toBeGreaterThan(0)
+    expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write is followed by stillNow').toBe(awaited)
   })
 
   it('every record answer after an outside await reads the record again', () => {

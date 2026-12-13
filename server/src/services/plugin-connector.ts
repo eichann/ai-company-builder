@@ -57,6 +57,19 @@ export interface ConnectorCall {
 }
 
 /** One contract-3 call: a declared path with `{id}` not yet filled, the query or the body, and who acted. */
+/**
+ * The caller's check before each attempt: awaited before the key is read, and — when it has one — its synchronous part
+ * `now` asked again after the key and once more inside the way out, after the host lookup, with no await before the
+ * request is made (second authorization review follow-up: a typed write never leaves after access was taken away while
+ * DNS answered). Build one with `withNow`.
+ */
+export type Precheck = (() => Promise<string | null>) & { now?: () => string | null }
+
+/** `check` with its synchronous part `now` (asked last, right before sending). */
+export function withNow(check: () => Promise<string | null>, now: () => string | null): Precheck {
+  return Object.assign(async () => (await check()) ?? now(), { now })
+}
+
 export interface DeclaredCall {
   method: 'GET' | 'POST'
   path: string
@@ -226,8 +239,10 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       if (!key) return { ok: false, kind: 'not-sent', reason: 'no-key' }
       const stop = await precheck()
       if (stop) return { ok: false, kind: 'not-sent', reason: stop }
-      // From here to the send, no await: what the caller checks last holds when the request leaves.
-      const late = r.lastCheck?.() ?? null
+      // From here to the send, no await: what the caller checks last holds when the request leaves. The caller's
+      // synchronous check (`lastCheck`, else the precheck's `now`) is asked here and again after the host lookup.
+      const last = () => r.lastCheck?.() ?? (precheck as Precheck).now?.() ?? null
+      const late = last()
       if (late) return { ok: false, kind: 'not-sent', reason: late }
       const headers: Record<string, string> = { accept: 'application/json', ...r.headers, [credential.header]: credential.value(key), 'accept-encoding': 'identity' }
       if (body) { headers['content-type'] = 'application/json'; headers['content-length'] = String(body.byteLength) }
@@ -238,7 +253,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
         body: body ? (async function* () { yield body })() : null,
         allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         // Once more in the way out, after its host lookup (an await this module cannot see).
-        ...(r.lastCheck ? { beforeRequest: r.lastCheck } : {}),
+        beforeRequest: last,
       })
       let retryAfterMs: number | null = null
       let failure: ConnectorResult

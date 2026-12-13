@@ -7,12 +7,18 @@
  * record's alone. One list, one decision: summaries, 経緯, a replayed version and query predicates all ask it.
  * Dedup keys stay internal: `source_key` is never answered (the slot reads it from storage).
  */
-import type { RecordLinkRow, RecordRepository } from '../ports/records'
+import type { RecordRepository } from '../ports/records'
 import { linkAllowed, type RecordReader } from './record-access'
 import { currentTypes } from './record-index'
 
 type SourceRule =
-  /** Shown while the record's origin link `link` points at a live record the reader reads (and may follow). */
+  /**
+   * Shown while the reader reads (and may follow) the record `link` pointed at **when the record was made** — the
+   * meeting the quote came from — not whatever it points at now (second authorization review follow-up: a type whose
+   * `meeting` link may be changed would otherwise show one meeting's quote to the readers of another). That record is
+   * the earliest ledger change of `links.<link>`'s `before`, or, with none, the link now (create writes no link change;
+   * every later change of a record link is an entry). Anything but exactly one id: not shown.
+   */
   | { from: 'link'; link: string }
   /** The value is a record id: shown while the reader reads that record (and may follow it). */
   | { from: 'record' }
@@ -63,7 +69,6 @@ export interface SourceFieldsView {
  * failing closed, never shown by default.
  */
 export function sourceFieldsView(records: RecordRepository, reader: RecordReader | null): SourceFieldsView {
-  const linksOf = new Map<string, RecordLinkRow[]>()
   const fieldsOfType = new Map<string, readonly string[]>()
   const rulesOf = (type: string): readonly string[] => {
     if (!fieldsOfType.has(type)) fieldsOfType.set(type, sourceFieldsOf(records, type))
@@ -77,6 +82,23 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     }
     return readable.get(id) ?? null
   }
+  const madeWith = new Map<string, string | null>()
+  const linkedAtCreate = (row: Row, link: string): string | null => {
+    const key = `${row.id}\u0000${link}`
+    if (!madeWith.has(key)) {
+      // A file record's links are its text, replaced by the indexer with no entry: no evidence of the first meeting.
+      if (records.byIds([row.id]).some(r => r.path !== null)) {
+        madeWith.set(key, null)
+        return null
+      }
+      const first = records.ledger(row.id).flatMap(e => e.changes).find(c => c.field === `links.${link}`)
+      const ids = first
+        ? (typeof first.before === 'string' ? first.before.split(',').filter(Boolean) : [])
+        : records.linksFrom([row.id]).filter(l => l.sourceId === row.id && l.name === link && l.targetId !== null).map(l => l.targetId as string)
+      madeWith.set(key, ids.length === 1 ? ids[0] : null)
+    }
+    return madeWith.get(key) ?? null
+  }
   const reaches = (row: Row, id: string): boolean => {
     const t = target(id)
     return t !== null && linkAllowed(row, t)
@@ -87,8 +109,8 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     if (value === null || value === undefined || value === '') return true
     if (reader === null || rule.from === 'internal') return false
     if (rule.from === 'record') return typeof value === 'string' && reaches(row, value)
-    if (!linksOf.has(row.id)) linksOf.set(row.id, records.linksFrom([row.id]))
-    return (linksOf.get(row.id) ?? []).some(l => l.name === rule.link && l.targetId !== null && reaches(row, l.targetId))
+    const source = linkedAtCreate(row, rule.link)
+    return source !== null && reaches(row, source)
   }
   return {
     shows,

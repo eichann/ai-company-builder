@@ -67,6 +67,15 @@ refuses an address field), so **an address the AI wrote is never offered** (400
 nothing. 「この宛先に送るのは初めてです」 = an external address whose domain no earlier *sent* mail
 of the company went to (`outbound.sentDomains()`).
 
+**Checked again after every await** (authorization review follow-up, 2026-12-13): the calendar and the contacts each
+hand back the right they were read with (`still`: `minutes.attendsNow` with the role read again; `recordContacts`'s
+read scope and record), and `collect` asks every one after its **last** await — a source whose right was lost while
+another was read offers nothing and is reported `unreadable`. `recipients` then reads the context again for the member
+as they are now; `draftRecipients` reads the role, the draft itself (still readable), the draft (still theirs, same meeting / まとまり) and what it is about
+again — anything gone → 404, nothing of the sources. Tests: `tests/integration/outbound-mail.test.ts` 「the meeting
+stops being theirs while the calendar is read…」, 「a source whose right is gone by the end of the reads…」, 「a draft's
+candidates: what it is about no longer read…」 (mutation-checked).
+
 ## Drafts and versions
 
 - Record `outbound_message` (「送るもの」, version 5; server only, `records.md`), created / changed

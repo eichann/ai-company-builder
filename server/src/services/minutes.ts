@@ -1010,6 +1010,18 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     return b.expectedVersion
   }
 
+  /**
+   * The right `meetingAttendees` reads the calendar with, asked synchronously (authorization review follow-up): records
+   * on, the meeting readable by this member (as `role` says — a caller that awaited reads the role again) and they
+   * attended it or it is theirs. Asked before and after every await of that read.
+   */
+  function attendsNow(companyId: string, userId: string, role: string, meetingId: string): boolean {
+    const handle = companyData.forCompany(companyId)
+    if (!handle.records.settings().enabled) return false
+    const row = readableMeeting(handle, recordReader({ companyId, userId, role }, handle.scopes.listWithRules()), meetingId)
+    return !!row && isAttendee(row, fieldsOf(handle.records, row.id).fields, userId)
+  }
+
   return {
     /**
      * The meetings the member attended that ACB recorded in [since, until) — a PC job's `new_meetings` check
@@ -1570,6 +1582,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       return ok({ days: MEETING_ARRIVED_DAYS, items })
     },
 
+    attendsNow,
+
     /**
      * For the thank-you mail (G8): the meeting's attendees from the calendar,
      * read now with the member's own permission — the verified recipients'
@@ -1584,6 +1598,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       if (!row) return notFound()
       const now = fieldsOf(handle.records, row.id)
       if (!isAttendee(row, now.fields, userId)) return refuse('forbidden', MINUTES_NOT_YOURS.error, { code: MINUTES_NOT_YOURS.code })
+      // The calendar is awaited below: the same right is asked again before anything is answered (`attendsNow`).
       const ref = parseRef(now.fields.source_ref)
       if (!ref) return refuse('conflict', 'この議事録の元の会議が分かりません。', { code: 'MINUTES_SOURCE_UNKNOWN' })
       let event: MeetEvent | null
@@ -1594,6 +1609,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         throw err
       }
       if (!event) return refuse('gone', 'カレンダーにこの会議が見つかりません。', { code: 'MEETING_GONE' })
+      if (!attendsNow(companyId, userId, role, meetingId)) return notFound()
       const domain = handle.connectors.client()?.domain
       if (!domain) return refuse('forbidden', 'この会社では、いま Google につなげません（止められているか、まだ設定されていません）。', { code: 'GOOGLE_STOPPED' })
       return ok(event.attendees.map(a => ({ ...a, external: isExternalAddress(a.email, [domain]) })))

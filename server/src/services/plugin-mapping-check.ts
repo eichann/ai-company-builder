@@ -22,7 +22,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire } from '../ports/connector-wire'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import type { PluginConnector } from './plugin-connector'
+import { withNow, type PluginConnector } from './plugin-connector'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, type PluginService } from './plugins'
 
 export interface PluginMappingCheckDeps {
@@ -59,13 +59,16 @@ export function createPluginMappingCheckService(deps: PluginMappingCheckDeps) {
         return refuse('conflict', 'いまは確かめられません', { code: 'PLUGIN_NOT_READY', problem: ready.problem })
       }
       const plugin = ready.plugin
-      const precheck = async (): Promise<string | null> => {
+      // The role is asked again synchronously right before each request leaves, after the host lookup (`withNow`).
+      const roleNow = (): string | null => {
         const role = deps.roleOf(companyId, member.userId)
-        if (role === null || !hasFullAccess(role)) return 'not-allowed'
+        return role === null || !hasFullAccess(role) ? 'not-allowed' : null
+      }
+      const precheck = withNow(async (): Promise<string | null> => {
         const again = await plugins.forChecking(companyId, pluginId, text)
         if (!again.ok) return again.problem
         return again.plugin.connectionId === plugin.connectionId ? null : 'connection-changed'
-      }
+      }, roleNow)
       const report: PluginMappingCheck = { reachable: true, reason: null, objects: {}, checkedAt: clock.now() }
       for (const object of Object.keys(plugin.mapping.objects)) {
         if (!plugin.manifest.objects[object]?.endpoints.properties_list) continue
@@ -79,6 +82,8 @@ export function createPluginMappingCheckService(deps: PluginMappingCheckDeps) {
         }
         report.objects[object] = checkMappingAgainstProperties(plugin.manifest, plugin.mapping, object, properties)
       }
+      // The last request awaited: the report goes only to someone who is still an owner/admin (Codex follow-up round 2).
+      if (roleNow() !== null) return refuse('forbidden', PLUGINS_FORBIDDEN)
       return ok(report)
     },
   }

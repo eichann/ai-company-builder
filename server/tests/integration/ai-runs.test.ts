@@ -342,10 +342,64 @@ describe('idempotency keys on outside operations within a run', () => {
       spy.mockRestore()
       db.prepare('UPDATE record_ai_tokens SET revoked_at = NULL WHERE company_id = ? AND run_id = ?').run(CO, run.id)
     }
+    // The run's route grant taken away after the guard asked it (a job's hard deadline, its step moved on): asked again
+    // before the key is used (authorization review follow-up) — the replay is not answered, nothing new is made.
+    const granted = services.aiRuns.routeRefusal.bind(services.aiRuns)
+    let asked = 0
+    const grant = vi.spyOn(services.aiRuns, 'routeRefusal').mockImplementation((...a: Parameters<typeof granted>) => {
+      const r = granted(...a)
+      return ++asked === 1 ? r : { ok: false, kind: 'forbidden', body: { error: 'x', code: 'NOT_IN_STEP' } }
+    })
+    try {
+      const outOfGrant = await ai(token, 'POST', '/item', body, 'create-followup-1')
+      expect(outOfGrant).toMatchObject({ status: 403, body: { code: 'NOT_IN_STEP' } })
+      expect(JSON.stringify(outOfGrant.body)).not.toContain(first.body.data.record.id)
+      expect(asked).toBe(2)
+    } finally {
+      grant.mockRestore()
+    }
+    expect(count()).toBe(n0 + 1)
     // A refused request had no effect: its key may be used again.
     expect((await ai(token, 'POST', '/item', { type: 'nope', title: 'x' }, 'create-2')).status).toBe(400)
     expect((await ai(token, 'POST', '/item', body, 'create-2')).status).toBe(201)
     expect(count()).toBe(n0 + 2)
+  })
+})
+
+describe('a consultation\'s token read again before it writes (Codex follow-up round 1)', () => {
+  async function consultationToken(user: string) {
+    const r = await session(user, 'POST', '/me/record-tokens', { conversationId: 'conv-consult', agent: 'claude-code', scope: 'act' })
+    if (r.status !== 201) throw new Error(JSON.stringify(r.body))
+    return r.body.data.token as string
+  }
+  const count = (title: string) => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND title = ?').get(CO, title) as { n: number }).n
+  const revokeAll = () => db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = 'conv-consult'").run(ts(), CO)
+
+  it('revoked after the guard read it (while the body was read): nothing is made', async () => {
+    const token = await consultationToken('u-bob')
+    const auth = services.recordAiTokens.authenticate.bind(services.recordAiTokens)
+    let seen = 0
+    const spy = vi.spyOn(services.recordAiTokens, 'authenticate').mockImplementation((header) => {
+      const r = auth(header)
+      if (++seen === 1) revokeAll()
+      return r
+    })
+    try {
+      const r = await ai(token, 'POST', '/item', { type: 'task', title: '取り消された後の相談', fields: { assignee: 'u-bob' } })
+      expect(r.status).toBe(401)
+      expect(count('取り消された後の相談')).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
+  it('revoked while the place was checked: nothing is made', async () => {
+    const token = await consultationToken('u-bob')
+    const real = services.recordEngine.checkPlace.bind(services.recordEngine)
+    const spy = vi.spyOn(services.recordEngine, 'checkPlace').mockImplementation(async (member, body, byAi) => { const r = await real(member, body, byAi); revokeAll(); return r })
+    try {
+      const r = await ai(token, 'POST', '/item', { type: 'task', title: '置き場所の確認中に取り消し', fields: { assignee: 'u-bob' } })
+      expect(r.status).toBe(401)
+      expect(count('置き場所の確認中に取り消し')).toBe(0)
+    } finally { spy.mockRestore() }
   })
 })
 

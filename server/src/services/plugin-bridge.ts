@@ -83,10 +83,23 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
       const actor: ActorInput = { kind: 'human', via: { plugin: req.pluginId, version: req.version } }
       const a = req.args
       /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
-      const recordOf = (recordId: unknown) => {
+      const recordOf = (recordId: unknown, as: Member = member) => {
         if (typeof recordId !== 'string') return null
-        const got = deps.records.get(member, recordId)
+        const got = deps.records.get(as, recordId)
         return got.ok && plugin.types.has(got.value.record.type) ? got.value : null
+      }
+      /**
+       * After a write's await (the engine, an approval request): the grant, the membership and the record asked again
+       * before anything is answered (authorization review follow-up) — the plugin stopped, turned off or moved on, the
+       * person removed, or the record taken from them meanwhile → the bridge's one answer, nothing of it handed out.
+       */
+      const stillNow = async (recordId: string | null): Promise<{ record: RecordDetail['record'] | null } | null> => {
+        if (!(await granted(asked, req.pluginId, req.version))) return null
+        const now = deps.memberNow(asked.companyId, asked.userId)
+        if (now === null) return null
+        if (recordId === null) return { record: null }
+        const fresh = recordOf(recordId, now)
+        return fresh ? { record: fresh.record } : null
       }
 
       switch (req.op) {
@@ -111,7 +124,17 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
           // The action's `via` is the engine's to check (one rule for every caller); its refusal is the bridge's one answer here.
           const r = await deps.act(member, actor, detail.record.id, action, body)
           if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
-          return r.ok ? ok({ status: 200, value: r.value }) : r
+          const freshNow = await stillNow(detail.record.id)
+          const freshRecord = freshNow?.record ?? null
+          if (!freshRecord) return refused()
+          if (!r.ok) return r
+          // The engine's answer was projected before that await: the record is the one read now, and an entry line of
+          // a field the fresh record no longer shows (a source value whose source was taken away) is left out.
+          const v = r.value as { record?: { fields?: Record<string, unknown> }; entry?: { changes?: Array<{ field: string }> } }
+          const before = Object.keys(v.record?.fields ?? {})
+          const hidden = new Set(before.filter(k => !(k in (freshRecord.fields ?? {}))))
+          const entry = v.entry && Array.isArray(v.entry.changes) ? { ...v.entry, changes: v.entry.changes.filter(ch => !hidden.has(ch.field)) } : v.entry
+          return ok({ status: 200, value: { ...v, record: freshRecord, ...(entry !== undefined ? { entry } : {}) } })
         }
         case 'approvals.request': {
           const { recordId, operation, input } = a
@@ -129,6 +152,7 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
           // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
           const r = await deps.requestApproval(member, actor, req.pluginId, target, operation, input ?? {})
           if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
+          if (!(await stillNow(target))) return refused()
           return r.ok ? ok({ status: 202, value: r.value }) : r
         }
       }
