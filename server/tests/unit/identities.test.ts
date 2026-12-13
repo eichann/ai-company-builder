@@ -13,7 +13,11 @@
  * - no leaks: a record the caller cannot read (private folder, someone's own
  *   record — owners and admins included) is missing from members, proposals,
  *   history and address lookups, and naming it gets the missing answer;
- * - another company's records and proposals are missing and stay unchanged.
+ * - another company's records and proposals are missing and stay unchanged;
+ * - the mark 「自動でまとめる」 (design 2026-12-13 §9-5) is asked on both sides: a record of an unmarked
+ *   type (`actor` without `auto_match`, or `auto_match: false`) is never joined to another nor joined by
+ *   one, whichever comes first, stays a candidate for a proposal, and is never who an address is; changing
+ *   the mark splits nothing and re-matches nothing already there.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -28,7 +32,12 @@ import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-ty
 import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-02T00:00:00.000Z'
-const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
+const actorType = (label: string, head: string) => `---\nlabel: ${label}\n${head}\nstorage: server\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n`
+const CUSTOMER_TYPE = actorType('顧客', 'version: 1\nimplements: [counterpart]')
+/** Its new name and no mark: never matched automatically (a family may share an address). */
+const STUDENT_TYPE = actorType('受講生', 'version: 1\nimplements: [actor]')
+/** The old name with the mark taken off on purpose. */
+const GUEST_TYPE = actorType('ゲスト', 'version: 1\nimplements: [counterpart]\nauto_match: false')
 
 let conn: Database.Database
 let source: CompanyDataSource
@@ -54,17 +63,22 @@ function company(id: string) {
   const records = source.forCompany(id).records
   records.setEnabled(true, 'u-owner', TS)
   ensureCoreTypes(records, TS)
-  const t = parseTypeFile('customer', CUSTOMER_TYPE)
+  for (const [name, text] of [['customer', CUSTOMER_TYPE], ['student', STUDENT_TYPE], ['guest', GUEST_TYPE]]) defineType(id, name, text)
+}
+
+function defineType(co: string, name: string, text: string) {
+  const t = parseTypeFile(name, text)
   if (!t.ok) throw new Error(t.errors.join())
-  records.insertTypeVersion({ name: 'customer', version: 1, definition: canonicalTypeJson(t.definition), source: 'file', commitSha: null, createdAt: TS })
+  source.forCompany(co).records.insertTypeVersion({ name, version: t.definition.version, definition: canonicalTypeJson(t.definition), source: 'file', commitSha: null, createdAt: TS })
 }
 
 /** A 相手 record (server only), optionally in a folder or someone's own. */
-function customer(title: string, fields: Record<string, string>, opts: { co?: string; folder?: string; owner?: string } = {}): string {
-  const id = `customer-${String(++n).padStart(8, '0')}`
+function customer(title: string, fields: Record<string, string>, opts: { co?: string; folder?: string; owner?: string; type?: string } = {}): string {
+  const type = opts.type ?? 'customer'
+  const id = `${type}-${String(++n).padStart(8, '0')}`
   const records = source.forCompany(opts.co ?? 'a').records
   records.upsert({
-    id, type: 'customer', typeVersion: 1, scopeId: null, path: null, folder: opts.folder ?? null, personalOwner: opts.owner ?? null,
+    id, type, typeVersion: 1, scopeId: null, path: null, folder: opts.folder ?? null, personalOwner: opts.owner ?? null,
     title, summary: '', createdAt: TS, updatedAt: TS, removedAt: null,
   })
   records.writeState({ recordId: id, state: 'active', fields: JSON.stringify(fields), version: 1, updatedAt: TS }, 0)
@@ -441,5 +455,74 @@ describe('what a reader is told comes from what they read (identity.md "What a r
     expect(ok(svc.resolveAddress(m('u-mallory'), 'yamaguchi@private.example'))).toEqual({ person: [], company: [] })
     // Its own address still finds it.
     expect(ok(svc.resolveAddress(m('u-mallory'), 'yamaguchi@a-corp.example')).person).toEqual([shown])
+  })
+})
+
+describe('the mark 「自動でまとめる」 is asked on both sides (design 2026-12-13 §9-5)', () => {
+  const student = (title: string, fields: Record<string, string>) => customer(title, fields, { type: 'student' })
+  const look = () => ok(svc.proposals(m('u-alice')))
+
+  it('an unmarked record is never joined, nor joins, whichever comes first — and stays a candidate', () => {
+    // A marked 顧客 first, then an unmarked 受講生 with the same address (a family's).
+    const c1 = customer('保護者（顧客）', person('family@example.jp'))
+    look()
+    const s1 = student('受講生 太郎', person('family@example.jp'))
+    // …and the other way round: the 受講生 first.
+    const s2 = student('受講生 花子', person('home@example.jp'))
+    look()
+    const c2 = customer('保護者 2（顧客）', person('home@example.jp'))
+    for (const id of [c1, s1, s2, c2]) expect(memberIds(id)).toEqual([id])
+    // Two unmarked ones with one address stay apart too; two marked ones are still one.
+    const s3 = student('受講生 次郎', person('family@example.jp'))
+    expect(memberIds(s3)).toEqual([s3])
+    const c3 = customer('保護者（顧客・請求）', person('Family@example.jp'))
+    expect(memberIds(c1)).toEqual([c1, c3].sort())
+    // Each is its own group, so a person can still propose and approve.
+    const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c1, b: s1, reason: '同じ人' }))
+    expect(p.created).toBe(true)
+    ok(svc.decide(m('u-alice'), p.proposal.id, 'approve'))
+    expect(memberIds(s1)).toEqual([c1, c3, s1].sort())
+  })
+
+  it('a type of the old name with auto_match: false is unmarked; a company is not joined by its domain either', () => {
+    const g = customer('ゲスト', company_('b-corp.example'), { type: 'guest' })
+    const c = customer('株式会社ビー', company_('b-corp.example'))
+    const g2 = customer('ゲスト 2', company_('b-corp.example'), { type: 'guest' })
+    for (const id of [g, c, g2]) expect(memberIds(id)).toEqual([id])
+  })
+
+  it('an address is only who a marked record is: an unmarked one with it is a candidate, not an answer', () => {
+    const s = student('受講生', person('shared@example.jp'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'shared@example.jp'))).toEqual({ person: [], company: [] })
+    const c = customer('保護者', person('shared@example.jp'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'shared@example.jp'))).toEqual({ person: [c], company: [] })
+    const g = customer('ゲスト社', company_('c-corp.example'), { type: 'guest' })
+    expect(ok(svc.resolveAddress(m('u-alice'), 'x@c-corp.example')).company).toEqual([])
+    expect(g).toBeTruthy()
+    // What a person put together is reached through the marked one.
+    const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c, b: s, reason: '同じ人' }))
+    ok(svc.decide(m('u-alice'), p.proposal.id, 'approve'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'shared@example.jp')).person.sort()).toEqual([c, s].sort())
+  })
+
+  it('taking the mark off splits nothing; new records no longer join', () => {
+    const c1 = customer('鈴木さん', person('suzuki@a-corp.example'))
+    const c2 = customer('鈴木さん（請求）', person('suzuki@a-corp.example'))
+    expect(memberIds(c1)).toEqual([c1, c2].sort())
+    defineType('a', 'customer', actorType('顧客', 'version: 2\nimplements: [counterpart]\nauto_match: false'))
+    const c3 = customer('鈴木さん（3）', person('suzuki@a-corp.example'))
+    expect(memberIds(c1)).toEqual([c1, c2].sort())
+    expect(memberIds(c3)).toEqual([c3])
+  })
+
+  it('putting the mark on re-matches nothing already there; only what comes next is matched', () => {
+    const s1 = student('受講生 A', person('kid@example.jp'))
+    const s2 = student('受講生 A（2）', person('kid@example.jp'))
+    expect(memberIds(s1)).toEqual([s1])
+    defineType('a', 'student', actorType('受講生', 'version: 2\nimplements: [actor]\nauto_match: true'))
+    expect(memberIds(s1)).toEqual([s1])
+    expect(memberIds(s2)).toEqual([s2])
+    const s3 = student('受講生 A（3）', person('kid@example.jp'))
+    expect(memberIds(s1)).toEqual([s1, s3].sort())
   })
 })

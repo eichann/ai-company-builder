@@ -88,18 +88,32 @@ export interface MatchCandidate {
   domain: string | null
   /** Split off by a person: never a target of automatic matching. */
   held: boolean
+  /** Its type carries the mark 「自動でまとめる」 (`record-types.ts` `autoMatchesIdentity`), as read now. */
+  marked: boolean
 }
 
 export type AutoMatch = { identityId: string; how: 'email' | 'domain' } | null
 
 /**
+ * **The one rule of who may be put together, or found, by keys alone** (design 2026-12-13 §9-5: 「両側」で見る): both
+ * sides' types carry the mark. One side is not enough — a marked 顧客 would otherwise join an unmarked 受講生 through
+ * the address a family shares. Every automatic merge (`autoMatch`) and every expansion of an address into the groups
+ * it names (the server's `resolveAddress`) asks it; anything else is a candidate a person approves
+ * (`server/tests/unit/identity-match-paths.test.ts` lists the paths).
+ */
+export function autoMatchAllowed(source: { marked: boolean }, target: { marked: boolean }): boolean {
+  return source.marked && target.marked
+}
+
+/**
  * The identity a new 相手 joins automatically, or null (a new identity of its
  * own): the same address first, then the same company domain; same kind only;
- * a member a person split off is never a target. Candidates come oldest first;
- * the first match wins.
+ * a member a person split off is never a target, nor one `autoMatchAllowed` refuses
+ * (an unmarked record on either side: it stays alone, a candidate). Candidates come
+ * oldest first; the first match wins.
  */
-export function autoMatch(keys: IdentityKeys, candidates: readonly MatchCandidate[]): AutoMatch {
-  const live = candidates.filter(c => !c.held && c.kind === keys.kind)
+export function autoMatch(keys: IdentityKeys & { marked: boolean }, candidates: readonly MatchCandidate[]): AutoMatch {
+  const live = candidates.filter(c => !c.held && c.kind === keys.kind && autoMatchAllowed(keys, c))
   if (keys.email !== null) {
     const byEmail = live.find(c => c.email === keys.email)
     if (byEmail) return { identityId: byEmail.identityId, how: 'email' }

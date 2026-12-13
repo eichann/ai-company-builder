@@ -5,7 +5,10 @@
  *
  * - Automatic (shared/core/identity.ts `autoMatch`): the same address → the
  *   same 相手; the same company domain → the same company, never a free-mail
- *   domain. New 相手 are caught up on every call (`catchUp`).
+ *   domain. New 相手 are caught up on every call (`catchUp`). Only between
+ *   records whose types both carry the mark 「自動でまとめる」 (`autoMatchAllowed`,
+ *   design 2026-12-13 §9-5); a record of an unmarked type gets a group of its own
+ *   and is a candidate for a proposal.
  * - Anything else: the AI (or a person) proposes, a person approves; approving
  *   merges the two identities.
  * - Split: a person takes a record out into an identity of its own; it is
@@ -19,7 +22,7 @@
  * a folder.
  */
 import {
-  autoMatch, companyDomainOfAddress, identityKeysOf, readIdentityProposal,
+  autoMatch, autoMatchAllowed, companyDomainOfAddress, identityKeysOf, readIdentityProposal,
   type IdentityHistoryView, type IdentityHow, type IdentityKeys, type IdentityMemberView, type IdentityProposalView, type IdentityView,
 } from '../../shared/core/identity'
 import { normalizeEmail } from '../../shared/core/mail'
@@ -34,7 +37,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { recordReader, type ConcernedReading, type RecordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
-import { implementsInterface } from '../../shared/core/record-types'
+import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
 
 export const IDENTITY_PROPOSAL_NOT_FOUND = { error: '提案が見つかりません', code: 'IDENTITY_PROPOSAL_NOT_FOUND' }
 /**
@@ -69,6 +72,14 @@ interface Ctx {
   handle: CompanyData
   reader: RecordReader
   counterparts: Set<string>
+  /** The 相手 types carrying the mark 「自動でまとめる」 now (`autoMatchesIdentity`). */
+  marked: Set<string>
+}
+
+/** The 相手 types, and those of them whose records are matched automatically (design 2026-12-13 §9-5). */
+interface ActorTypes {
+  counterparts: Set<string>
+  marked: Set<string>
 }
 
 export function createIdentityService(deps: IdentityDeps) {
@@ -77,15 +88,36 @@ export function createIdentityService(deps: IdentityDeps) {
     try { return s ? JSON.parse(s.fields) as Record<string, unknown> : {} } catch { return {} }
   }
 
-  function counterpartTypes(handle: CompanyData): Set<string> {
-    const out = new Set<string>()
-    for (const [name, t] of currentTypes(handle.records)) if (implementsInterface(t.definition, 'actor')) out.add(name)
-    return out
+  function actorTypes(handle: CompanyData): ActorTypes {
+    const counterparts = new Set<string>()
+    const marked = new Set<string>()
+    for (const [name, t] of currentTypes(handle.records)) {
+      if (!implementsInterface(t.definition, 'actor')) continue
+      counterparts.add(name)
+      if (autoMatchesIdentity(t.definition)) marked.add(name)
+    }
+    return { counterparts, marked }
   }
 
-  /** Join `recordId` (keys `keys`) to the identity automatic matching finds, or a new one. */
-  function join(handle: CompanyData, recordId: string, keys: IdentityKeys, at: string): void {
-    const found = autoMatch(keys, handle.identities.withKeys(keys.email, keys.domain))
+  /**
+   * Whether each of these records' types carries the mark now (a record whose row is gone: not marked). Read when
+   * matching, never stored with the member: a mark taken off stops new matches at once and splits nothing already
+   * together; a mark put on matches only what comes from then on (`catchUp` never takes a member again).
+   */
+  function markedOf(handle: CompanyData, marked: ReadonlySet<string>, ids: string[]): Map<string, boolean> {
+    const rows = handle.records.byIds([...new Set(ids)])
+    return new Map(rows.map(r => [r.id, marked.has(r.type)]))
+  }
+
+  /**
+   * Join `recordId` (keys `keys`) to the identity automatic matching finds, or a new one of its own. A record of an
+   * unmarked type always starts its own (it is a candidate for a person's proposal), and no record ever joins one of
+   * an unmarked type — both sides are asked (`autoMatchAllowed`, through `autoMatch`).
+   */
+  function join(handle: CompanyData, recordId: string, keys: IdentityKeys, marked: boolean, types: ActorTypes, at: string): void {
+    const rows = handle.identities.withKeys(keys.email, keys.domain)
+    const markOf = markedOf(handle, types.marked, rows.map(r => r.recordId))
+    const found = autoMatch({ ...keys, marked }, rows.map(r => ({ ...r, marked: markOf.get(r.recordId) ?? false })))
     const identityId = found?.identityId ?? deps.ids.newId()
     if (!found) handle.identities.createIdentity(identityId, keys.kind, at)
     const how = found?.how ?? 'new'
@@ -98,17 +130,18 @@ export function createIdentityService(deps: IdentityDeps) {
    * so the result does not depend on the order they changed in). A record's
    * keys are those it had when it joined (identity.md "Not yet").
    */
-  function catchUp(handle: CompanyData, counterparts: Set<string>): void {
-    if (counterparts.size === 0) return
+  function catchUp(handle: CompanyData, types: ActorTypes): void {
+    if (types.counterparts.size === 0) return
     const known = new Set(handle.identities.memberRecordIds())
-    const fresh = handle.records.candidates({ types: [...counterparts] }, CATCH_UP_LIMIT)
-      .map(r => r.id).filter(id => !known.has(id)).sort()
+    const candidates = handle.records.candidates({ types: [...types.counterparts] }, CATCH_UP_LIMIT)
+    const typeOf = new Map(candidates.map(r => [r.id, r.type]))
+    const fresh = candidates.map(r => r.id).filter(id => !known.has(id)).sort()
     if (fresh.length === 0) return
     const at = deps.clock.now()
     deps.transactions.run(() => {
       for (const id of fresh) {
         if (handle.identities.member(id)) continue
-        join(handle, id, identityKeysOf(fieldsOf(handle, id)), at)
+        join(handle, id, identityKeysOf(fieldsOf(handle, id)), types.marked.has(typeOf.get(id) ?? ''), types, at)
       }
     })
   }
@@ -116,9 +149,9 @@ export function createIdentityService(deps: IdentityDeps) {
   function context(member: Member): Outcome<Ctx> {
     const handle = deps.companyData.forCompany(member.companyId)
     if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-    const counterparts = counterpartTypes(handle)
-    catchUp(handle, counterparts)
-    return ok({ handle, reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned), counterparts })
+    const types = actorTypes(handle)
+    catchUp(handle, types)
+    return ok({ handle, reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned), ...types })
   }
 
   const notFound = () => refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
@@ -382,9 +415,16 @@ export function createIdentityService(deps: IdentityDeps) {
       // the identity of a record that is not held (an approved proposal that brought it back clears held).
       // …and only a 相手 the caller reads is where it starts: one they cannot read must not lead them to
       // its group (identity.md "What a reader is told").
+      // …and only a 相手 whose type carries the mark: the address stands for it as automatic matching would join it
+      // (`autoMatchAllowed`, the address being the other side). An unmarked one sharing the address is a candidate, not
+      // who the address is — its group is never reached through it (design 2026-12-13 §9-5).
+      const theAddress = { marked: true }
       const seeds = (rows: IdentityMemberRow[]) => {
         const live = readable(ctx, rows.map(m => m.recordId))
-        return rows.filter(m => !m.held && live.has(m.recordId) && ctx.counterparts.has(live.get(m.recordId)!.type))
+        return rows.filter(m => {
+          const row = live.get(m.recordId)
+          return !m.held && row !== undefined && ctx.counterparts.has(row.type) && autoMatchAllowed(theAddress, { marked: ctx.marked.has(row.type) })
+        })
       }
       const byEmail = seeds(ids.withKeys(email, null).filter(m => m.email === email))
       const byDomain = domain ? seeds(ids.withKeys(null, domain).filter(m => m.kind === 'company' && m.domain === domain)) : []

@@ -28,6 +28,20 @@ connectors only propose here. No screen until stage 5.
   **Free-mail and carrier domains** (`FREE_MAIL_DOMAINS`, subdomains included: gmail.com,
   yahoo.co.jp, docomo.ne.jp, …) are never a company domain. Persons are never matched by domain.
   Only the same kind (company / person / unstated) is matched. The oldest member wins a tie.
+- **The mark 「自動でまとめる」, asked on both sides** (design 2026-12-13 §9-5): a type says
+  `auto_match: true | false` (`record-types.ts`, only on an `actor`); absent, a type claiming the old
+  name `counterpart` is marked and one claiming `actor` is not (`autoMatchesIdentity`). Records are
+  matched automatically **only when both types carry it** (`identity.ts` `autoMatchAllowed`, the one
+  rule; `autoMatch` asks it per candidate): an unmarked record — 受講生・保護者 who share a family
+  address — is never joined to another nor joined by one, whichever is made first; it still gets an
+  identity of its own (so it can be viewed, proposed and approved: candidates stay candidates). The
+  mark is read when matching, never stored with a member: **taking it off splits nothing** already
+  together (new records just stop joining), **putting it on re-matches nothing** already there
+  (catch-up never takes a member again; only records that come later join). A new version may change
+  whether a type is marked only by writing `auto_match` (`compareTypeDefinitions`: renaming
+  `counterpart` → `actor` alone would turn matching off — breaking until `auto_match: true` or
+  `false` is written). Every key lookup and membership write is listed in
+  `server/tests/unit/identity-match-paths.test.ts`; the automatic ones must ask the rule.
 - **Catch-up**: every call first lets live 相手 that are in no identity join one (record id order,
   one transaction). A record keeps the keys it joined with.
 - **Anything else is a proposal a person approves.** The AI proposes through its record token
@@ -112,12 +126,24 @@ a held record ("Split"). **Kinds**: `person` holds only records of kind `person`
 kind `company`; a 相手 of unstated kind (no `counterpart_kind`) is in neither — the inbox links
 `person[0]` as "the one person" and minutes the company, and an unstated record may be either
 (before 2026-12-12 `person` took every kind but company).
+It starts only from a readable, not held 相手 **of a marked type** (`autoMatchAllowed`, the address
+the other side): an unmarked one sharing the address is a candidate, not who the address is, and its
+group is never reached through it; a marked one's whole group is (an unmarked member a person
+approved into it included).
+
+探す's 相手 summary (`record-find.ts` `hubOf`, records.md "探す") spans the identity: it goes on from
+every other live 相手 record of the hub's identity **that the caller reads** — never from one they
+cannot read, so a record they can read is never reached (or counted) through a group member hidden
+from them.
 
 ## Tests
 
 `server/tests/unit/identities.test.ts` (matching, free mail, kinds, proposals, rejection, split
 and held — also in address lookups, unstated kinds there —, who may approve before and after
-2026-12-12 and the answer naming nothing, groups changed since the proposal, history, no leaks through private folders and owner-only records, cross-company);
+2026-12-12 and the answer naming nothing, groups changed since the proposal, history, no leaks through private folders and owner-only records, cross-company; the mark on both sides in both
+orders, addresses, the mark taken off and put on);
+`server/tests/unit/identity-match-paths.test.ts` (every merge and key lookup path listed; the automatic
+ones ask `autoMatchAllowed`); `record-find.test.ts` 「a 相手 across its identity」;
 `server/tests/unit/identity-core.test.ts` (free-mail domains however written, proposal bodies);
 the permission matrix rows (lane B).
 
