@@ -53,7 +53,7 @@ is missing, the rule files are the complete working instructions.
 
 - **Company repository** — one bare repo per company on the server (`data/repos/<id>.git`); each
   member's company folder is a clone of it. **Department** — a root folder of it (DB rows add
-  display settings only). **Skill** — `.claude/skills/<name>/SKILL.md` (+ tools), shared by sync.
+  display settings only). **Skill** — `.claude/skills/<name>/SKILL.md` (+ rules, references, scripts), shared by sync.
 - **Sync** — the app's one button (`git:sync`): commit, `pull --rebase`, push, with automatic
   conflict handling; the server's version wins and the member's is saved to `.backups/`.
 - **Private folder** — a folder only some members can read; its own "scope repository", cloned

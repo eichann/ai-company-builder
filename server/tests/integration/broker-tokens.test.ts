@@ -163,6 +163,27 @@ describe('broker tokens', () => {
     expect(r.json.data).toMatchObject({ enabled: true, token: null, services: [], unavailable: [{ service: 'gemini', reason: 'no-key' }] })
   })
 
+  it('another member\'s own key is not named to anyone: not in the default list, not told apart from no service at all', async () => {
+    // bt-dev's own key of a service the company has no setting or key for.
+    const sealed = await services.brokerVault.seal(CO, 'own-2', FAKE_OWN)
+    db.prepare(`INSERT INTO broker_keys (id, company_id, scope, owner_user_id, service, display_name, last4, cipher_scheme, ciphertext, nonce, tag,
+      wrapped_key, kek_id, destinations, audience, caps, allow_private_content, status, created_at, created_by, updated_at, updated_by, secret_updated_at)
+      VALUES (?, ?, 'user', ?, 'acme-tool', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, 'active', ?, ?, ?, ?, ?)`)
+      .run('own-2', CO, 'bt-dev', '自分の道具', FAKE_OWN.slice(-4), sealed.scheme, sealed.ciphertext, sealed.nonce, sealed.tag, sealed.wrappedKey, sealed.kekId,
+        JSON.stringify({ hosts: ['api.acme.example'], pathPrefixes: [], models: [] }), JSON.stringify({ everyone: false, departmentIds: [], addUserIds: [], removeUserIds: [] }),
+        ts(), 'bt-dev', ts(), 'bt-dev', ts())
+    try {
+      const d = (await issue('bt-sales')).json.data
+      expect(d.services).toEqual([{ service: 'gemini', source: 'company' }])
+      expect(d.unavailable.map((u: { service: string }) => u.service)).not.toContain('openai')
+      expect(d.unavailable.map((u: { service: string }) => u.service)).not.toContain('acme-tool')
+      expect((await issue('bt-sales', { services: ['acme-tool', 'nothing-here'] })).json.data.unavailable)
+        .toEqual([{ service: 'acme-tool', reason: 'unknown-service' }, { service: 'nothing-here', reason: 'unknown-service' }])
+    } finally {
+      db.prepare("DELETE FROM broker_keys WHERE company_id = ? AND id = 'own-2'").run(CO)
+    }
+  })
+
   it('who may use the key decides (owner decision 2026-12-12); the department the app sends is only a clue', async () => {
     // The member's only usable key: the department the app sends neither lets it in nor keeps it out.
     for (const department of ['営業部', 'Dev', null, 'どこでもない', '営業部'.normalize('NFD')]) {

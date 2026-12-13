@@ -9,7 +9,8 @@
  *   contact's 「済んだ」: both written or neither, whether refused while checking or while writing;
  * - pressed twice (one after the other, or at the same time), the change is written once; a part already written by
  *   this member's same change is `already`; anything changed by someone else is VERSION_CONFLICT with nothing written;
- * - undo takes back both or neither with the generic undo's rules, a second undo is `already`, only a finish's entries.
+ * - undo takes back both or neither with the generic undo's rules, a second undo is `already`, only a finish's entries;
+ * - `truncated` and the cut count only what the member reads (records nobody else reads never set it or push hers out).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -193,6 +194,20 @@ describe('a contact with very many linked records', () => {
     const v = ok(contacts.view(m('u-alice'), c.id))
     expect(v.truncated).toBe(true)
     expect(v.tasks).toHaveLength(CONTACT_READ_LIMIT)
+  })
+
+  it('counts only what the member reads: others\' records neither set `truncated` nor push hers out', () => {
+    const c = contactWithReply()
+    const task = (owner: string, title: string) => {
+      const t = writer.create('a', { type: 'task', title, personalOwner: owner, fields: { assignee: owner, requested_by: owner }, links: { interaction: [c.id] }, actor: { id: owner, kind: 'human', source: null }, quiet: true })
+      if (!t.ok) throw new Error(t.reason)
+      return t.record.id
+    }
+    const hers = task('u-alice', '見積を出す')
+    for (let i = 0; i < CONTACT_READ_LIMIT + 1; i++) task('u-bob', `ボブの仕事 ${i}`)
+    const v = ok(contacts.view(m('u-alice'), c.id))
+    expect(v.truncated).toBeUndefined()
+    expect(v.tasks.map(t => t.id)).toEqual([hers])
   })
 })
 

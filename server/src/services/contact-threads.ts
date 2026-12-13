@@ -24,7 +24,7 @@ import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { recordReader, type RecordReader } from './record-access'
 import type { ActorInput, RecordEngine } from './record-engine'
-import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
 export interface ContactThreadDeps {
   companyData: CompanyDataSource
@@ -103,14 +103,14 @@ export function createContactThreads(deps: ContactThreadDeps) {
     handle.records.linksFrom([replyRequestId]).find(l => l.name === 'interaction' && l.targetId)?.targetId ?? null
 
   /**
-   * The records of `type` linking the contact by `link`, live and read by the member. `cut` is set when more were linked
-   * than `CONTACT_READ_LIMIT` (counted before the reader: the flag tells nothing of who reads them), so the view never
-   * looks complete when it is not (review of this PR).
+   * The records of `type` linking the contact by `link`, live and read by the member. `cut` is set when the member reads
+   * more than `CONTACT_READ_LIMIT` of them — counted after the read check, so the flag tells nothing of records they
+   * cannot read — and the view never looks complete when it is not.
    */
   function linkedTo(handle: CompanyData, reader: RecordReader, interactionId: string, type: string, link: string, cut: { truncated: boolean }): RecordRow[] {
-    const found = handle.records.candidates({ types: [type], link: { name: link, id: interactionId } }, CONTACT_READ_LIMIT + 1)
-    if (found.length > CONTACT_READ_LIMIT) cut.truncated = true
-    return handle.records.byIds(found.slice(0, CONTACT_READ_LIMIT).map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
+    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, r => reader.record(r), CONTACT_READ_LIMIT)
+    if (found.more) cut.truncated = true
+    return handle.records.byIds(found.rows.map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
   }
 
   function partResult(handle: CompanyData, recordId: string, outcome: ContactPartResult['outcome'], version: number | null): ContactPartResult {

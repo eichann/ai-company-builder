@@ -389,3 +389,55 @@ describe('no leaks', () => {
     expect(ok(svc.proposals(m('u-carol', 'b'))).proposals.map(x => x.status)).toEqual(['pending'])
   })
 })
+
+describe('what a reader is told comes from what they read (identity.md "What a reader is told")', () => {
+  it('a match by address with a 相手 the reader cannot read reads as the start of the group', () => {
+    const hidden = customer('鈴木さん（秘書室）', person('suzuki@a-corp.example'), { folder: '秘書室' })
+    const shown = customer('鈴木さん', person('suzuki@a-corp.example'))
+    const mallory = identityOf(shown, 'u-mallory')
+    expect(mallory.members).toEqual([expect.objectContaining({ recordId: shown, how: 'new' })])
+    expect(mallory.history.map(h => h.how)).toEqual(['new'])
+    // The reader of both is told how it joined.
+    expect(identityOf(shown).members.find(x => x.recordId === shown)?.how).toBe('email')
+    expect(memberIds(shown)).toEqual([hidden, shown].sort())
+  })
+
+  it('a match two readable 相手 share stays', () => {
+    customer('鈴木さん（秘書室）', person('suzuki@a-corp.example'), { folder: '秘書室' })
+    const one = customer('鈴木さん', person('suzuki@a-corp.example'))
+    const two = customer('鈴木 一郎', person('suzuki@a-corp.example'))
+    expect(identityOf(two, 'u-mallory').members.find(x => x.recordId === two)?.how).toBe('email')
+    expect(identityOf(one, 'u-mallory').members.map(x => x.recordId).sort()).toEqual([one, two].sort())
+  })
+
+  it('a proposal with a 相手 the reader cannot read is not in their history', () => {
+    const hidden = customer('エー社（秘書室）', company_('a-secret.example'), { folder: '秘書室' })
+    const shown = customer('株式会社エー', company_('a-corp.example'))
+    ok(svc.propose(m('u-alice'), { kind: 'ai' }, { a: shown, b: hidden, reason: '同じ住所' }))
+    expect(identityOf(shown, 'u-mallory').history.map(h => h.action)).toEqual(['joined'])
+    expect(identityOf(shown).history.map(h => h.action)).toEqual(['joined', 'proposed'])
+  })
+
+  it('an approval of a proposal with a 相手 the reader cannot read: not `approved`, not dated by it', () => {
+    const hidden = customer('ビー社（秘書室）', company_('b-secret.example'), { folder: '秘書室' })
+    const shown = customer('株式会社ビー', company_('b-corp.example'))
+    const before = identityOf(shown, 'u-mallory').members.find(x => x.recordId === shown)!
+    const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: shown, b: hidden, reason: '同じ会社' })).proposal
+    ok(svc.decide(m('u-alice'), p.id, 'approve'))
+    expect(identityOf(shown).members.find(x => x.recordId === shown)?.how).toBe('approved')
+    const after = identityOf(shown, 'u-mallory')
+    expect(after.members).toEqual([{ ...before }])
+    expect(after.history.map(h => h.action)).toEqual(['joined'])
+  })
+
+  it('an address of a 相手 the reader cannot read does not lead to its group', () => {
+    const hidden = customer('山口さん（秘書室）', person('yamaguchi@private.example'), { folder: '秘書室' })
+    const shown = customer('山口さん', person('yamaguchi@a-corp.example'))
+    const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: shown, b: hidden, reason: '同じ人' })).proposal
+    ok(svc.decide(m('u-alice'), p.id, 'approve'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'yamaguchi@private.example')).person.sort()).toEqual([hidden, shown].sort())
+    expect(ok(svc.resolveAddress(m('u-mallory'), 'yamaguchi@private.example'))).toEqual({ person: [], company: [] })
+    // Its own address still finds it.
+    expect(ok(svc.resolveAddress(m('u-mallory'), 'yamaguchi@a-corp.example')).person).toEqual([shown])
+  })
+})

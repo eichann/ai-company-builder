@@ -14,10 +14,6 @@ A desktop app + self-hosted server that lets teams share AI agent skills, files,
 
 **Convention over Configuration** — folder structure *is* the configuration.
 
-### Launch custom tools from within a skill
-
-![Skill Tools](docs/images/skill-tools.png)
-
 ### Edit SKILL.md and manage files in a built-in editor
 
 ![Skill Editor](docs/images/skill-editor.png)

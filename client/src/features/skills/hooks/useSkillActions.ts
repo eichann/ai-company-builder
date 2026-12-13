@@ -38,7 +38,7 @@ export function useSkillActions({ rootPath, departments, refreshSkills }: Option
       const marked = await makeSkillPrivate(rootPath, `${departmentFolder}/.claude/skills/${skillDirName}/`)
       if (!marked.success) return { error: marked.code === 'already_shared' ? SKILL_ALREADY_SHARED_MESSAGE : SKILL_CREATE_FAILED }
 
-      for (const dir of [skillsBasePath, skillPath, ...['rules', 'references', 'scripts', 'tools'].map(d => `${skillPath}/${d}`)]) {
+      for (const dir of [skillsBasePath, skillPath, ...['rules', 'references', 'scripts'].map(d => `${skillPath}/${d}`)]) {
         if (!await createSkillDirectory(dir)) return { error: SKILL_CREATE_FAILED }
       }
       const written = await createSkillFile(`${skillPath}/SKILL.md`, newSkillMarkdown(data))

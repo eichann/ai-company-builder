@@ -26,7 +26,7 @@ export function turnToolEvents(
   const sandbox = request.sandbox
   const tracker = createToolEventTracker({
     agent,
-    ...(sandbox ? { sandbox: { mode: sandbox.mode, concern: call => sandboxConcern(sandbox.resolved, call.tool, call.input, sandbox.home) } } : {}),
+    ...(sandbox ? { sandbox: { mode: sandbox.mode, concern: call => sandboxConcern(sandbox.resolved, call.tool, call.input, sandbox.home, call.cwd ?? request.workingDirectory) } } : {}),
     conversationId: request.appSessionId,
     turnId: context?.turnId,
     companyId: context?.companyId,

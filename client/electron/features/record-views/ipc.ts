@@ -130,7 +130,8 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     if (a && disabled(a)) return { success: true, available: false, total: 0, records: [] }
     if (a?.status !== 200) return failure(a)
     const result = a.json?.data as RecordQueryResult
-    return { success: true, available: true, total: result.total, records: result.records.map(r => summaryView(r, defs.get(r.type))) }
+    // 「続きあり」 from the server's scan budget is carried to the screen (PARTIAL_RESULTS_NOTE).
+    return { success: true, available: true, total: result.total, records: result.records.map(r => summaryView(r, defs.get(r.type))), ...(result.more === true ? { more: true as const } : {}) }
   }
 
   /**
@@ -177,7 +178,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       if (a && disabled(a)) return { success: true, available: false, total: 0, hits: [], hubs: [] }
       if (a?.status !== 200) return failure(a)
       const r = a.json?.data as RecordFindResult
-      return { success: true, available: true, total: r.total, hits: r.hits.map(h => findHitView(h, defs.get(h.record.type))), hubs: r.hubs }
+      return { success: true, available: true, total: r.total, hits: r.hits.map(h => findHitView(h, defs.get(h.record.type))), hubs: r.hubs, ...(r.more === true ? { more: true as const } : {}) }
     },
 
     async findHome(companyId: string, today: string, from: string, to: string): Promise<FindHomeResult> {

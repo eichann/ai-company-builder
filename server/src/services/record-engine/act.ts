@@ -22,6 +22,7 @@ import { linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
+import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { callVia, type ActorInput } from './types'
 import { checkValue, NOTE_MAX, OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
@@ -670,7 +671,11 @@ export function acting(ctx: EngineContext) {
           if (action.historyLine) historyLine(member, row, action.label, actor, note, at)
           // A lane's reaction to the action (plan C5), after it was written.
           await ctx.afterAction(member, actor, { recordId: row.id, type: row.type, action: actionName, toState: nextState })
-          return { record: summaryOf(records, row.id), entry }
+          // The answer's entry as this member may see it: a changed link's other targets they do not read now left
+          // out (records.md "Links in 経緯 and versions"; what was written is unchanged).
+          if (!nextLinks) return { record: summaryOf(records, row.id), entry }
+          const shown = linksShown(member.userId, row, [entry], nextLinks, reader, records)
+          return { record: summaryOf(records, row.id), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
         },
       })
   }
