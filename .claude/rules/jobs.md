@@ -929,7 +929,9 @@ GET  /me/job-occurrences                                                   any m
   **Each ref read now** (second authorization review #4, 2026-12-13): a made thing's id goes into the turn only while
   the responsible person reads it now — a record through `recordReader` (removed, made private, a list they left →
   the id is null and the kind and count stay), every kind through `runRefReader` (`services/run-refs.ts`, the one
-  reader `ai-runs.ts`'s keyed replay uses too). Test: `server/tests/integration/job-retry.test.ts` (mutation-checked).
+  reader `ai-runs.ts`'s keyed replay uses too; a Drive receipt only when it is the responsible person's own). A
+  receipt of theirs that is not a file of this occurrence's place (below) keeps its id without `file` (it is their own
+  receipt; only `file` would let the run update it). Test: `server/tests/integration/job-retry.test.ts` (mutation-checked).
 - **A file it made in the place, resolvable** (follow-up of #679, staging 2026-11-12: the turn named only ACB's put id
   `drive-put-…`, which `drive_picked` does not show, so a Skill that said "update the report" could not find it):
   in the responsible person's turn only (`job-runs.ts` `madeBeforeOf`), a made thing that is a file in the job's

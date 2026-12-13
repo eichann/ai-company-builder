@@ -498,13 +498,21 @@ export function createRecordService(deps: RecordServiceDeps) {
    * deleted and missing ids are one answer: null. `extras: false` leaves out what only the card shows
    * (whether linked files still exist, who may confirm a decision); the record and its links are the same.
    */
-  async function readDetail(member: Member, view: ReadView, recordId: string, extras: boolean): Promise<RecordDetail | null> {
+  async function readDetail(
+    member: Member, view: ReadView, recordId: string, extras: boolean, current?: () => Member | null | Promise<Member | null>,
+  ): Promise<RecordDetail | null> {
     const first = detailOf(member, view, recordId, extras, null)
     if (!first || !extras || !deps.recordFiles || first.filePaths.length === 0) return first?.detail ?? null
     const files = await missingPaths(deps.recordFiles, member.companyId, first.filePaths, view.scopes)
-    // Access may be taken away while git answers (second authorization review #3): the member, the record and its
-    // links are read again after the await, and only what they read now is answered (the file facts kept for the
-    // paths still shown). No longer a member → the same answer as a missing record.
+    // Access may be taken away while git answers (second authorization review #3): the caller's credential (`current`:
+    // the session or the AI's token, read again by the route; its last await comes first), the member, the records
+    // switch, the record and its links are read again after the await, and only what they read now is answered (the
+    // file facts kept for the paths still shown). Any of them gone → the same answer as a missing record.
+    if (current) {
+      const holder = await current()
+      if (!holder || holder.companyId !== member.companyId || holder.userId !== member.userId) return null
+    }
+    if (!enabled(member)) return null
     const now = deps.roleOf ? deps.roleOf(member.companyId, member.userId) : member.role
     if (now === null) return null
     const fresh = { ...member, role: now }
@@ -908,9 +916,10 @@ export function createRecordService(deps: RecordServiceDeps) {
       return ok(read.detail)
     },
 
-    async get(member: Member, recordId: string): Promise<Outcome<RecordDetail>> {
+    /** `current`: the caller's credential read again after git answered (routes: the session, the AI's token). */
+    async get(member: Member, recordId: string, current?: () => Member | null | Promise<Member | null>): Promise<Outcome<RecordDetail>> {
       if (!enabled(member)) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const detail = await readDetail(member, readView(member), recordId, true)
+      const detail = await readDetail(member, readView(member), recordId, true, current)
       if (!detail) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       return ok(detail)
     },
@@ -937,6 +946,19 @@ export function createRecordService(deps: RecordServiceDeps) {
         read++
         const detail = await readDetail(member, view, id, false)
         topics[id] = detail ? recordTopicOf(detail) : null
+      }
+      // Answered after the yields: the member and what they read are read once more now (Codex round 1, second
+      // authorization review). A topic whose record or 案件 they no longer see is read again from that view (its
+      // `get` answer now: null, or without the 案件); nothing is awaited from here on.
+      const role = deps.roleOf ? deps.roleOf(member.companyId, member.userId) : member.role
+      if (role === null) return ok({ topics: Object.fromEntries(Object.keys(topics).map(id => [id, null])) })
+      const fresh = { ...member, role }
+      const now = readView(fresh)
+      const shown = (id: string) => { const r = now.records.byIds([id])[0]; return !!r && (now.reader.record(r) || now.reader.stub(r)) }
+      for (const [id, t] of Object.entries(topics)) {
+        if (!t || (shown(t.record.id) && (!t.bundle || shown(t.bundle.id)))) continue
+        const again = detailOf(fresh, now, id, false, null)?.detail
+        topics[id] = again ? recordTopicOf(again) : null
       }
       return ok({ topics })
     },

@@ -71,6 +71,17 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
 
 const notMemberAnswer = (c: Context) => c.json({ error: NOT_MEMBER_ERROR }, 404)
 
+/**
+ * The `companyMember` check run again, now: the same session still signed in (a revoked session → null) and the same
+ * account still a member of the company, with its role now. For a handler that awaited something outside before it
+ * answers (second authorization review #1). The last await of the check is the session's: the membership is read after it.
+ */
+export async function sessionMemberNow(c: Context, asked: { companyId: string; userId: string }): Promise<Member | null> {
+  const user = await getUserFromRequest(c.req.raw)
+  if (!user || user.id !== asked.userId) return null
+  return services.access.memberOf(asked.companyId, user.id)
+}
+
 export const companyMember = memberGuard(notMemberAnswer)
 
 /**

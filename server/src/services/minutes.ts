@@ -77,7 +77,7 @@ export interface MinutesTextOptions {
    * The caller's credential as it is now (its token, run and membership read again; null = gone), asked after
    * Google answered and before anything leaves. Absent: the member given (a test, or a caller with nothing to re-read).
    */
-  current?: () => Member | null
+  current?: () => Member | null | Promise<Member | null>
 }
 
 export interface MinutesMember {
@@ -1191,7 +1191,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       // Access may have been taken away while Google answered (second authorization review #1): asked again, as it is
       // now — the caller's credential (token, run, session's membership) and the meeting's rules — before any text or
       // meeting detail leaves. A credential gone answers as a missing record.
-      const current = options.current ? options.current() : member
+      // Its last await (a session read again) comes before every check below: nothing is awaited after them.
+      const current = options.current ? await options.current() : member
       if (!current || current.companyId !== member.companyId || current.userId !== member.userId) return notFound()
       const after = textAccess(current, recordId)
       if (!after.ok) return after

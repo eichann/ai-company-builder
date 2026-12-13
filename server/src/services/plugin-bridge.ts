@@ -37,6 +37,8 @@ const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'
 export interface PluginBridgeDeps {
   /** What the company's apps may keep now (services/plugin-distribution.ts `pluginsFor`). */
   listed: (companyId: string) => Promise<DistributedPlugin[]>
+  /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
+  listedNow: (companyId: string, pluginId: string, version: string, fingerprint: string) => boolean
   shelf: Pick<PluginShelf, 'find'>
   records: {
     query(member: Member, body: unknown): Outcome<RecordQueryResult>
@@ -61,7 +63,8 @@ export function createPluginBridge(deps: PluginBridgeDeps) {
   /** The package the frame runs, when the company grants it a bridge now; else null. */
   async function granted(member: Member, pluginId: string, version: string) {
     const listed = (await deps.listed(member.companyId)).find(p => p.id === pluginId && p.version === version)
-    if (!listed) return null
+    // The list was awaited: turned off, moved on or unpinned meanwhile → not granted.
+    if (!listed || !deps.listedNow(member.companyId, pluginId, version, listed.fingerprint)) return null
     const found = deps.shelf.find(member.companyId, pluginId, version)
     if (!found) return null
     const m = found.pkg.manifest

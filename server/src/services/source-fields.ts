@@ -9,6 +9,7 @@
  */
 import type { RecordLinkRow, RecordRepository } from '../ports/records'
 import { linkAllowed, type RecordReader } from './record-access'
+import { currentTypes } from './record-index'
 
 type SourceRule =
   /** Shown while the record's origin link `link` points at a live record the reader reads (and may follow). */
@@ -18,17 +19,32 @@ type SourceRule =
   /** Never answered: a key kept for the server's own look-ups. */
   | { from: 'internal' }
 
-/** Per core type (a plugin or company type cannot take these names: `task` and `decision` are the core's). */
-export const SOURCE_FIELDS: Readonly<Record<string, Readonly<Record<string, SourceRule>>>> = {
-  task: { basis: { from: 'link', link: 'meeting' }, similar_to: { from: 'record' } },
-  decision: { source_key: { from: 'internal' } },
+/**
+ * By field name. The server writes these values (a meeting's quote into `basis`, the earlier candidate into
+ * `similar_to`: record-engine/create.ts; a decision's key into `source_key`: decisions.ts) into **any** type that
+ * declares the field `source: server` — a company's or a plugin's type too (Codex round 1) — so the rule follows the
+ * field, not a type's name.
+ */
+export const SOURCE_RULES: Readonly<Record<string, SourceRule>> = {
+  basis: { from: 'link', link: 'meeting' },
+  similar_to: { from: 'record' },
+  source_key: { from: 'internal' },
 }
 
-/** Every field name that is a source's value in some core type (a query naming one is refused). */
-export const SOURCE_FIELD_NAMES: ReadonlySet<string> = new Set(Object.values(SOURCE_FIELDS).flatMap(f => Object.keys(f)))
+/** The core types' source fields (always, whatever their stored definition says). */
+const CORE_SOURCE_FIELDS: Readonly<Record<string, readonly string[]>> = { task: ['basis', 'similar_to'], decision: ['source_key'] }
 
-export function isSourceField(type: string, field: string): boolean {
-  return SOURCE_FIELDS[type]?.[field] !== undefined
+/** Every field name that may hold a source's value (a query naming one on a type that has it is refused). */
+export const SOURCE_FIELD_NAMES: ReadonlySet<string> = new Set(Object.keys(SOURCE_RULES))
+
+/**
+ * The type's fields that hold a source's value: a core type's listed ones, and any field named in `SOURCE_RULES` the
+ * type's current definition fills on the server (`source: server`).
+ */
+export function sourceFieldsOf(records: RecordRepository, type: string): readonly string[] {
+  const def = currentTypes(records).get(type)?.definition
+  const declared = Object.keys(SOURCE_RULES).filter(name => def?.fields[name]?.source === 'server')
+  return [...new Set([...(CORE_SOURCE_FIELDS[type] ?? []), ...declared])]
 }
 
 type Row = { id: string; type: string; scopeId: string | null }
@@ -46,6 +62,11 @@ export interface SourceFieldsView {
  */
 export function sourceFieldsView(records: RecordRepository, reader: RecordReader | null): SourceFieldsView {
   const linksOf = new Map<string, RecordLinkRow[]>()
+  const fieldsOfType = new Map<string, readonly string[]>()
+  const rulesOf = (type: string): readonly string[] => {
+    if (!fieldsOfType.has(type)) fieldsOfType.set(type, sourceFieldsOf(records, type))
+    return fieldsOfType.get(type)!
+  }
   const readable = new Map<string, Row | null>()
   const target = (id: string): Row | null => {
     if (!readable.has(id)) {
@@ -59,7 +80,7 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     return t !== null && linkAllowed(row, t)
   }
   const shows = (row: Row, field: string, value: unknown): boolean => {
-    const rule = SOURCE_FIELDS[row.type]?.[field]
+    const rule = rulesOf(row.type).includes(field) ? SOURCE_RULES[field] : undefined
     if (!rule) return true
     if (value === null || value === undefined || value === '') return true
     if (reader === null || rule.from === 'internal') return false
@@ -70,10 +91,10 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
   return {
     shows,
     project(row, fields) {
-      const rules = SOURCE_FIELDS[row.type]
-      if (!rules) return fields
+      const names = rulesOf(row.type)
+      if (names.length === 0) return fields
       let out: Record<string, (typeof fields)[string]> | null = null
-      for (const name of Object.keys(rules)) {
+      for (const name of names) {
         if (!(name in fields) || shows(row, name, fields[name])) continue
         out ??= { ...fields }
         delete out[name]

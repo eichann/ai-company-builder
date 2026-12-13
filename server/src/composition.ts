@@ -918,6 +918,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     bridge: {
       // Lane C's list (built below; called only after construction): what the company's apps may keep now.
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
+      listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
       shelf: pluginShelf,
       records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id) },
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),

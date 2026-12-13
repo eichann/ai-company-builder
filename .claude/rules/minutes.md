@@ -527,7 +527,8 @@ state, fields, version } | null, candidates: [{ id, title, typeLabel }], instruc
   `client/tests/outside-text-entry-points.test.ts`.
 - **Checked again after Google** (second authorization review #1, 2026-12-13): `minutes.text` reads the
   documents with an await, so everything is decided again after it — the member as they are now
-  (`current`: the session route asks the membership, the AI route the token's holder and run now, a
+  (`current`: the session route asks the session again and then the membership (`sessionMemberNow`,
+  `routes/guards.ts`: signed out meanwhile counts), the AI route the token's holder and run now, a
   different token or none → the missing-record answer), the meeting readable, attendee or assignee, the
   feature and the records switch (`textAccess`, the same function as before the read); a meeting whose
   documents changed meanwhile → `MINUTES_SOURCE_UNKNOWN`. Nothing read for someone who lost it is
@@ -549,10 +550,12 @@ character) is moved to a file, and the unattended run has no tool to open it.
   later one the warning over its own text; every answer ends with `{ part, parts, more }`. **Every part
   asks the server** (second authorization review #1, 2026-12-13): a part is never handed on from an
   earlier read of the turn, so access taken away between two parts (the record, the meeting, the
-  attendance, the token) answers the server's refusal for the next part; what is kept with the turn's
-  tools (at most `MINUTES_KEPT` meetings) is only the card's state, never text. Test:
-  `client/tests/records-tools.test.ts` 「minutes_read: a later part is refused when the server refuses it
-  now…」 (mutation-checked); the まとまり card comes with the first part only. A part past the
+  attendance, the token) answers the server's refusal for the next part. What the turn's tools keep (at
+  most `MINUTES_KEPT` meetings: the last answer, used only to check a meeting output's quote) is dropped
+  the moment the minutes are asked again, so a refusal leaves nothing to check against; a later part
+  whose minutes changed since the kept answer (`docVersion`) → `MINUTES_CHANGED`, read again from part 1
+  (Codex round 1). Tests: `client/tests/records-tools.test.ts` 「minutes_read: a later part is refused when
+  the server refuses it now…」, 「minutes read again and refused…」 (mutation-checked); the まとまり card comes with the first part only. A part past the
   last → an error naming how many. No `part` = the first (and for short minutes the only) part.
 - **Longer for such an app**: it asks `GET …/text?paged=1`, and the server answers up to
   `MINUTES_TEXT_PAGED_MAX` (200,000); a document longer than its room keeps its **beginning and its

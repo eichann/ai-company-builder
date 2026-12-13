@@ -9,6 +9,7 @@ import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { services } from '../composition'
 import { NOT_IN_STEP } from '../services/not-in-step'
+import type { Refusal } from '../services/outcome'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { noteRequestUser } from '../lib/request-log'
 import { refusal } from './respond'
@@ -51,18 +52,30 @@ export const aiActor = (h: RecordTokenHolder) => ({
  * same key never repeats the effect (services/ai-runs.ts `keyed`). A
  * consultation's token (no run) is unchanged.
  */
+/** What a keyed write's refused answer did outside (`Refusal.effect`), noted by the route for `keyedWrite`; never answered. */
+const effects = new WeakMap<Context, NonNullable<Refusal['effect']>>()
+export function noteEffect(c: Context, outcome: { ok: boolean; effect?: Refusal['effect'] }): void {
+  if (!outcome.ok && outcome.effect) effects.set(c, outcome.effect)
+}
+
 export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: () => Promise<Response>): Promise<Response> {
   if (!h.run) return write()
+  // The token and the member read again now (the body was awaited since the guard): a replay answers in `keyed`'s first
+  // synchronous stretch, for the role as it is now; a revoked token or a member removed meanwhile reaches nothing.
+  const now = recordAiTokens.authenticate(c.req.header('Authorization'))
+  if (!now.ok) return refusal(c, now)
+  if (now.value.tokenId !== h.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
   const answer = await aiRuns.keyed(
     {
-      companyId: h.member.companyId, userId: h.member.userId, role: h.member.role, runId: h.run.id, generation: h.run.generation,
+      companyId: h.member.companyId, userId: h.member.userId, role: now.value.member.role, runId: h.run.id, generation: h.run.generation,
       // The record the URL acts on (an action's, a plugin operation's, a draft's): a replay checks it is still readable.
       target: c.req.param('recordId') ?? c.req.param('messageId') ?? null,
     },
     c.req.header('Idempotency-Key'), { method: c.req.method, path: c.req.path, body }, kind,
     async () => {
       const res = await write()
-      return { status: res.status, body: await res.json().catch(() => null) }
+      const effect = effects.get(c)
+      return { status: res.status, body: await res.json().catch(() => null), ...(effect ? { effect } : {}) }
     },
   )
   return c.json(answer.body as object, answer.status as ContentfulStatusCode)

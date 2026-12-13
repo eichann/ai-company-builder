@@ -858,6 +858,40 @@ describe('access taken away while the outside system answers (second authorizati
       expect(r).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
       expect(r.body.operation).toBeUndefined()
       expect(JSON.stringify(r.body)).not.toContain('取り上げられた後の答え')
+      // What was sent is not lost: the refusal carries it apart from the body (a run's key keeps it, so it is never sent twice).
+      giveBack()
+      arrival.on = (method) => { if (method === 'PATCH') { arrival.on = null; takeAway() } }
+      const direct = await services.pluginOperations.run({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', id, 'update_deal', update(id, { next_step: 'もう一度だけ' }))
+      expect(direct).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' }, effect: { state: 'done', ref: { kind: 'plugin-operation', id: expect.any(String) } } })
+      expect(Object.keys(direct.body).sort()).toEqual(['code', 'error'])
+    } finally {
+      arrival.on = null
+      giveBack()
+    }
+  })
+  it('similar deals and a deal\'s contacts: taken away while the outside system is searched or read, none of it is handed out (Codex round 1)', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    try {
+      arrival.on = (method, path) => { if (method === 'POST' && path.includes('/search')) { arrival.on = null; takeAway() } }
+      const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'リーダー研修（例示製作所）', meetingId: null })
+      expect(r.ok && r.value.items.map(s => s.recordId)).not.toContain(recordOf('1000000009'))
+      giveBack()
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; takeAway() } }
+      expect(await services.pluginImport.recordContacts(opMember, recordOf('1000000001'))).toMatchObject({ ok: false, reason: 'not-found' })
+    } finally {
+      arrival.on = null
+      giveBack()
+    }
+  })
+
+  it('a conflict read from the outside system: taken away meanwhile, the outside values are not named (Codex round 1)', async () => {
+    const id = recordOf('1000000001')
+    try {
+      fake.changeDealOutside('1000000001', { hs_next_step: '外で書き換えた秘密の値' })
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; takeAway() } }
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '書きたい値' }))
+      expect(r).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+      expect(JSON.stringify(r.body)).not.toContain('外で書き換えた秘密の値')
     } finally {
       arrival.on = null
       giveBack()

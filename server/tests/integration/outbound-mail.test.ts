@@ -242,6 +242,24 @@ describe('outbound mail', () => {
     expect(again.body.data.recipients.map((x: Json) => x.ref)).toEqual(recipients.map((x: Json) => x.ref))
   })
 
+  it('the recipients read while the member is removed from the company: nothing is handed out (second authorization review #3, Codex round 1)', async () => {
+    const seen = google.requests.length
+    google.faults.delayMs = 300
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'm-sato') as Json
+    try {
+      const pending = ai(token, 'POST', '/outbound-recipients', { meetingId })
+      for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
+      db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'm-sato')
+      const r = await pending
+      expect(r.status).toBe(404)
+      expect(r.text).not.toContain(GOOGLE_SEED.customerSuzuki)
+    } finally {
+      google.faults.delayMs = 0
+      db.prepare('INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.user_id, row.company_id, row.role, row.created_at, row.updated_at)
+    }
+    expect((await ai(token, 'POST', '/outbound-recipients', { meetingId })).status).toBe(200)
+  })
+
   it('the AI drafts with refs; an address no source offers cannot be added by the AI (no route, no field)', async () => {
     const to = [pick(recipients, 'calendar', GOOGLE_SEED.customerSuzuki).ref, pick(recipients, 'hubspot', GOOGLE_SEED.customerYamaguchi).ref]
     const cc = [pick(recipients, 'member', EMAILS['m-tanaka']).ref]

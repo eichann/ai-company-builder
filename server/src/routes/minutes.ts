@@ -30,7 +30,7 @@ import type { Context } from 'hono'
 import { services } from '../composition'
 import type { Outcome } from '../services/outcome'
 import { refusal } from './respond'
-import { companyMember, serviceBody } from './guards'
+import { companyMember, serviceBody, sessionMemberNow } from './guards'
 
 export const minutesRoute = new Hono()
 const { minutes } = services
@@ -88,8 +88,8 @@ minutesRoute.put('/me/minutes/item/:recordId/auto-series', companyMember, servic
 
 minutesRoute.get('/me/minutes/item/:recordId/text', companyMember, async (c) => {
   const member = c.var.member
-  // The membership read again after Google answered (a member removed or their role changed meanwhile).
-  return answer(c, await minutes.text(member, c.req.param('recordId'), { current: () => services.access.memberOf(member.companyId, member.userId) }))
+  // The session and the membership read again after Google answered (signed out, removed or their role changed meanwhile).
+  return answer(c, await minutes.text(member, c.req.param('recordId'), { current: () => sessionMemberNow(c, member) }))
 })
 
 minutesRoute.post('/me/minutes/item/:recordId/bundle', companyMember, serviceBody, async (c) => {

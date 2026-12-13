@@ -57,7 +57,7 @@ import type { Context } from 'hono'
 import { services } from '../composition'
 import type { Outcome } from '../services/outcome'
 import type { Member } from '../services/access'
-import { aiActor, keyedWrite } from './record-ai-auth'
+import { aiActor, keyedWrite, noteEffect } from './record-ai-auth'
 import { refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
 import { aiActs, aiReads, recordTokenNow, serviceBody } from './guards'
@@ -125,7 +125,11 @@ recordsAiRoute.post('/query', aiReads, serviceBody, async (c) => {
 
 recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {
   const h = c.var.holder
-  return named(c, h.member, await records.get(h.member, c.req.param('recordId')))
+  // The token read again after git answered: revoked, fenced or stopped meanwhile → the missing-record answer.
+  return named(c, h.member, await records.get(h.member, c.req.param('recordId'), () => {
+    const now = recordTokenNow(c, 'read')
+    return now instanceof Response || now.tokenId !== h.tokenId ? null : now.member
+  }))
 })
 
 recordsAiRoute.get('/item/:recordId/history', aiReads, (c) => {
@@ -184,6 +188,7 @@ recordsAiRoute.post('/plugins/:pluginId/records/:recordId/operations/:operation'
     // Needing approval: the request is made (202) — the AI asks, a person approves (routes/approvals.ts, session only).
     const r = await approvals.runOrRequest(h.member, aiActor(h), c.req.param('pluginId'), c.req.param('recordId'), c.req.param('operation'), body)
     const requested = r.ok && typeof r.value === 'object' && r.value !== null && (r.value as { outcome?: unknown }).outcome === 'approval-requested'
+    noteEffect(c, r)
     return answer(c, r, requested ? 202 : 200)
   }
   // A read changes nothing outside: no key needed.

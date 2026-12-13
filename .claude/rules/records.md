@@ -1822,8 +1822,10 @@ decides: **what the member's AI creates is never read by the whole company unles
 A few server fields hold something **of another record**: a task's `basis` (the minutes quote of its meeting, "Task
 version 13"), `similar_to` (an earlier candidate's id) and a decision's `source_key` (its dedup key, minutes.md
 "Outputs made once"). Who reads the task does not always read where the value came from (an assignee who was not at a
-members-only meeting). One table, `SOURCE_FIELDS`, says each field's source, and `sourceFieldsView(records, reader)` is
-the one projection:
+members-only meeting). One table, `SOURCE_RULES`, says each field's source **by field name**, and
+`sourceFieldsView(records, reader)` is the one projection. It applies to the core `task` / `decision` and to **any**
+type whose current definition fills a field of that name on the server (`source: server`: the engine writes the quote
+and the candidate into any such type, Codex round 1); the same name filled by people is an ordinary field:
 
 - `basis` is shown only to a reader of the task's `meeting` link target **now** (a link that may be followed,
   `linkAllowed`); `similar_to` only to a reader of the record it names; a removed source counts as unreadable; an
@@ -1837,7 +1839,7 @@ the one projection:
   count would tell the value). The engine's own lookups (made-once slots) still use them inside the server.
 - New paths: `tests/unit/answer-after-await-inventory.test.ts` lists every summary call without a reader and every
   file naming a source field, with why it holds. Test: `tests/unit/source-slot-candidates.test.ts` 「a source's values
-  follow the source's readers now…」 (mutation-checked).
+  follow the source's readers now…」, `tests/unit/source-fields.test.ts` (a company type's fields; mutation-checked).
 
 ### Who can see it (見られる人, plan「新しい画面のデモ」K サーバー乙 ②, owner decision 2026-11-02)
 
@@ -2421,11 +2423,17 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
   replayed: true, operationKey, ref }` without running anything — **authorized for the caller as they are now**
   (second authorization review #4, 2026-12-13: a replay runs no route): the record the request acts on and the
   `ref` must be read now through `runRefReader` (`services/run-refs.ts`: a record / approval / draft by
-  `recordReader`, a plugin operation by its record, a Drive put by its own member; an unknown kind fails closed), else
+  `recordReader`, a plugin operation by its record — one on no record only to its maker or an owner / admin —, a
+  Drive put only when it is the member's own receipt; an unknown kind fails closed), else
   the ordinary missing-record answer (404 `RECORD_NOT_FOUND`), nothing of the ref (test `ai-runs.test.ts`,
-  mutation-checked; the same reader decides a retried job's `madeBefore`, `jobs.md`); another request with that key →
-  409 `OPERATION_KEY_REUSED`; one still in flight → 409 `OPERATION_IN_PROGRESS`; a refused
-  request (4xx, a plugin write `failed`) frees the key. A consultation's token (no run) is
+  `run-refs.test.ts`, mutation-checked; the same reader decides a retried job's `madeBefore`, `jobs.md`). The token and
+  the role are read again right before the replay (`keyedWrite`: the body was awaited since the guard). Another request
+  with that key → 409 `OPERATION_KEY_REUSED`; one still in flight → 409 `OPERATION_IN_PROGRESS`; a refused
+  request (4xx, a plugin write `failed`) frees the key — **except a write that happened and whose answer was refused**
+  because the caller lost the record meanwhile: the refusal carries `effect` (`Refusal.effect`, never in the body;
+  `noteEffect` in the route), which settles the key `done` / `unknown` with its ref, so the same key never sends it
+  again (Codex round 1; `ai-runs.test.ts` 「a write the caller may no longer see…」, inventory 5 in
+  `answer-after-await-inventory.test.ts`). A consultation's token (no run) is
   unchanged. HubSpot's `acb_operation_id` and outbound mail's states stay underneath. A Google
   Drive put (`POST /google/drive/put`, `google-drive.md`) is keyed too: its `drivePut.state`
   `unknown` counts as unknown, ref kind `drive-put`.
@@ -2965,6 +2973,11 @@ Main only reshapes the server's answers — nothing is filtered or added on the 
   single read answers not found: deleted, missing and unreadable (owner-only, members-only, private
   folder) are one null. Records off → the single read's 404 `RECORDS_DISABLED`; more ids or a bad body →
   400. Parity test: `server/tests/unit/record-topics.test.ts`; cross-company row in the permission matrix.
+  **After an await** (second authorization review #3, Codex round 1): the single read awaits git for its linked
+  files, then reads again — the caller's credential (the session, or the AI's token: `current`, from the route), the
+  records switch, the role, the record and its links — and answers only that; the batch, which yields between records,
+  checks every topic's record and 案件 once more by the reader of the end before it answers (test
+  `server/tests/unit/record-detail-await.test.ts`, mutation-checked).
   The app (`recordViews:topics`) asks it once and falls back to one read per record when the answer is
   any other 4xx but 401 (an older server's unknown-route 404); unreachable, 401 or 5xx → a failure as before
   (`client/tests/consultation-topics.test.ts`).

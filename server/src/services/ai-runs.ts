@@ -81,7 +81,12 @@ export interface RunBoundCaller {
 }
 
 /** An HTTP answer as the route built it (status + JSON body). */
-export interface KeyedAnswer { status: number; body: unknown }
+export interface KeyedAnswer {
+  status: number
+  body: unknown
+  /** What happened outside when the caller is refused the answer (outcome.ts `Refusal.effect`); kept, never answered. */
+  effect?: { state: 'done' | 'unknown'; ref: { kind: string; id: string } }
+}
 
 const RUN_NOT_FOUND = { error: '実行の記録が見つかりません', code: 'RUN_NOT_FOUND' }
 export const RUN_SUPERSEDED = {
@@ -121,6 +126,7 @@ function requestText(method: string, path: string, body: unknown): string {
 
 /** What an answer made (`ref`) and whether it is known to have had an effect. */
 function outcomeOf(answer: KeyedAnswer): { state: 'done' | 'unknown' | 'none'; ref: { kind: string; id: string } | null } {
+  if (answer.effect) return { state: answer.effect.state, ref: answer.effect.ref }
   if (answer.status >= 500) return { state: 'unknown', ref: null }
   if (answer.status < 200 || answer.status >= 300) return { state: 'none', ref: null }
   const data = isObj(answer.body) && isObj(answer.body.data) ? answer.body.data : {}

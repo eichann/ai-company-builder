@@ -72,8 +72,22 @@ export function createPluginDistribution(deps: PluginDistributionDeps) {
     return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : comparePluginVersions(a.version, b.version)))
   }
 
+  /**
+   * `pluginsFor`'s answer for one version, read in one synchronous stretch (no shelf stop, which is awaited): the
+   * install is on and this version is its current or a pinned one, with that fingerprint. For a caller that awaited
+   * `pluginsFor` and must not act on what it listed before (the bridge; Codex round 1).
+   */
+  function listedNow(companyId: string, pluginId: string, version: string, fingerprint: string): boolean {
+    const install = companyData.forCompany(companyId).plugins.installs().find(i => i.pluginId === pluginId)
+    if (!install || !install.enabled) return false
+    const wanted = install.version === version ? install.fingerprint
+      : deps.pinnedVersions?.(companyId, pluginId).find(p => p.version === version)?.fingerprint
+    return wanted === fingerprint && shelf.find(companyId, pluginId, version)?.fingerprint === fingerprint
+  }
+
   return {
     pluginsFor,
+    listedNow,
 
     /** GET …/plugins/:pluginId/package/:version — any member; only a version the policy lists now. */
     async packageFor(member: Member, pluginId: string, version: string): Promise<Outcome<PluginPackageDownload>> {

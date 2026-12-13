@@ -164,7 +164,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       }
       const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, fieldsAuto(operation, names, writeValues))
 
-      return serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
+      // What is answered after the outside system was read is for whoever reads the record now (refusalNow).
+      return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
         const properties = Object.keys(translated.properties)
@@ -193,7 +194,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         companyData.forCompany(member.companyId).plugins.insertOperation(row0)
         const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${pluginId}.${operation}`, note, decision: op.decision })
         return answerFor(member, settled)
-      })
+      }))
     },
 
     /**
@@ -254,9 +255,12 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const account = await importer.verifyAccount(member.companyId, active.plugin, async () => null)
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccount, 'ACCOUNT_CHANGED')
       const kind = kindOf(op)
-      if (kind === 'create') return ok({ operation: view(member.companyId, await reconcileCreate(member.companyId, active.plugin, op)) })
-      if (kind === 'undo' && op.previous === '{}') return ok({ operation: view(member.companyId, await reconcileArchive(member.companyId, active.plugin, op)) })
-      return ok({ operation: view(member.companyId, await reconcileUpdate(member.companyId, active.plugin, op)) })
+      const settled = kind === 'create' ? await reconcileCreate(member.companyId, active.plugin, op)
+        : kind === 'undo' && op.previous === '{}' ? await reconcileArchive(member.companyId, active.plugin, op)
+          : await reconcileUpdate(member.companyId, active.plugin, op)
+      // Answered after the outside system: the operation's record is read as it is now (the facts are kept either way).
+      const answer = records.refusalNow(member, settled.recordId, ok({ operation: view(member.companyId, settled) }), true)
+      return answer.ok ? answer : opNotFound()
     },
 
     /**

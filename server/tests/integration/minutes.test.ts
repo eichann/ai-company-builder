@@ -470,6 +470,10 @@ describe('the text', () => {
     })
     expect([gone.status, gone.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
     expect(gone.text).not.toContain('会議メモ')
+    // Signed out while the read is out (still a member): the session is asked again, nothing leaves.
+    const signedOut = await revokedMidRead(() => textOf('mn-tanaka', salesId), () => { currentUser.id = null })
+    expect([signedOut.status, signedOut.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
+    expect(signedOut.text).not.toContain('会議メモ')
     // Nothing taken away: the same reads answer.
     expect((await textOf('mn-tanaka', salesId)).status).toBe(200)
   })

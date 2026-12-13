@@ -627,6 +627,45 @@ test('a meeting output whose basis quote is not in the minutes this turn read ne
   assert.equal(tools!.specs.find(s => s.name === 'records_create')!.schema.safeParse({ type: 'task', title: 'x', key: 'task:1' }).success, false)
 })
 
+test('minutes read again and refused: what an earlier read kept stands for nothing; a later part of changed minutes is refused (second authorization review #1)', async () => {
+  const text = '■ 会議メモ\n佐藤さんが来週までに修正見積を鈴木様へ送る。'
+  let refuse = false
+  let docVersion = 'notes:1'
+  let long = false
+  const posted: unknown[] = []
+  const fetch = (async (url: string, init?: RequestInit) => {
+    const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
+    if (url.endsWith('/me/record-tokens')) return json(201, { token: 'acb_rec_co.' + 'a'.repeat(64), tokenId: 'tok-1', scope: 'act', expiresAt: 'x' })
+    if (url.includes('/me/record-tokens/')) return json(200, { revoked: true })
+    if (url.endsWith('/api/records-ai/types')) return json(200, { types: TYPES.map(definition => ({ definition, source: 'core', versions: [1] })) })
+    if (url.includes('/api/records-ai/minutes/meeting-abcdef123456/text')) {
+      if (refuse) return new Response(JSON.stringify({ success: false, error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }), { status: 404 })
+      return json(200, { recordId: 'meeting-abcdef123456', version: 2, header: MINUTES_TEXT_HEADER, text: long ? `${'あ'.repeat(100)}\n`.repeat(300) : text, footer: MINUTES_TEXT_FOOTER, truncated: false, docVersion,
+        meeting: { title: '商談', at: null }, attendees: [], externalAttendees: 0, bundle: null, candidates: [], noBundle: true, instructionLike: [] })
+    }
+    if (url.endsWith('/api/records-ai/item')) { posted.push(JSON.parse(String(init?.body))); return json(201, { record: { id: 'task-0000aa', type: 'task', fields: {} }, entry: null }) }
+    return json(200, { plugins: [] })
+  }) as unknown as typeof globalThis.fetch
+  const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch })
+  const tools = await createRecordTools((await api.openTurn('co', { conversationId: 'c1', agent: 'claude-code', scope: 'act' }))!, undefined, { companyId: 'co', conversationId: 'c1' })
+  const create = (quote: string) => tools!.execute('records_create', { type: 'task', title: '見積を送る', links: { meeting: 'meeting-abcdef123456' }, quote })
+  await tools!.execute('minutes_read', { id: 'meeting-abcdef123456' })
+  assert.equal(JSON.parse(await create('どこにもない作り話の文です')).code, 'QUOTE_NOT_IN_MINUTES')
+  // Access taken away: the read is refused, and the text read before is no longer used to judge a quote.
+  refuse = true
+  assert.match(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456' }), /RECORD_NOT_FOUND|見つかりません/)
+  const after = await create('来週までに修正見積を鈴木様へ送る。')
+  assert.notEqual(JSON.parse(after).code, 'QUOTE_NOT_IN_MINUTES')
+  assert.equal(posted.length, 1)
+  // Long minutes changed between part 1 and part 2: part 2 is not cut from the new text.
+  refuse = false
+  long = true
+  await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 1 })
+  docVersion = 'notes:2'
+  assert.equal(JSON.parse(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 })).code, 'MINUTES_CHANGED')
+  await tools!.close()
+})
+
 test('moving a linked file (gap report 2026-11-27 Bug B): the AI is told a move inside the company folder follows, .personal/ links are allowed and the linker\'s own, and only private folders cannot be linked', async () => {
   const { api } = fakeServer('act')
   const tools = await createRecordTools((await api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!)

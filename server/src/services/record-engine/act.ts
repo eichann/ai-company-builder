@@ -148,9 +148,17 @@ export interface PreparedWrite<T> {
 }
 
 interface PreparedAct extends PreparedWrite<ActAnswer> {
-  /** After the commit: duties 4 and 5, the follow-ups, the answer. */
-  finish(): Promise<ActAnswer>
+  /**
+   * After the commit: duties 4 and 5, the follow-ups, the answer — null when, after those awaits, the member no longer
+   * reads the record (the write stands; the caller gets the ordinary missing answer, `goneAfterWrite`).
+   */
+  finish(): Promise<ActAnswer | null>
 }
+
+/** Written, then no longer readable by whoever wrote it: the missing-record answer; the write is the run key's (`effect`). */
+const goneAfterWrite = (recordId: string): Refusal => ({
+  ...refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }), effect: { state: 'done', ref: { kind: 'record', id: recordId } },
+})
 
 /** At most this many changes written together (`actTogether`, `undoTogether`). */
 export const ACT_TOGETHER_MAX = 5
@@ -279,7 +287,8 @@ export function acting(ctx: EngineContext) {
       }
       if (written !== true && written !== false) return written
       if (!written) return conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT')
-      return ok(await p.finish())
+      const answer = await p.finish()
+      return answer ? ok(answer) : goneAfterWrite(recordId)
     },
 
     /**
@@ -308,7 +317,7 @@ export function acting(ctx: EngineContext) {
       if (lost) return withStep(lost.result === false ? conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT') : lost.result, lost.step)
       // Every one's follow-ups run even when an earlier one's throws (all are written by now); the first error is then
       // thrown on, as a single action's would be.
-      const answers: ActAnswer[] = []
+      const answers: Array<ActAnswer | null> = []
       let failure: { error: unknown } | null = null
       for (const p of prepared) {
         try {
@@ -318,7 +327,10 @@ export function acting(ctx: EngineContext) {
         }
       }
       if (failure) throw failure.error
-      return ok(answers)
+      // One of them no longer the member's to read after the follow-ups: the missing answer for that step (all are written).
+      const gone = answers.findIndex(a => a === null)
+      if (gone >= 0) return withStep(goneAfterWrite(steps[gone].recordId), gone)
+      return ok(answers as ActAnswer[])
     },
   }
 
@@ -671,11 +683,17 @@ export function acting(ctx: EngineContext) {
           if (action.historyLine) historyLine(member, row, action.label, actor, note, at)
           // A lane's reaction to the action (plan C5), after it was written.
           await ctx.afterAction(member, actor, { recordId: row.id, type: row.type, action: actionName, toState: nextState })
+          // The answer is read for the member as they are now, after those awaits (second authorization review, Codex
+          // round 1): their role and the reader again; the record no longer theirs to read → null (`goneAfterWrite`).
+          const role = deps.roleOf(member.companyId, member.userId)
+          const now = role === null ? null : open({ ...member, role })
+          const rowNow = now?.records.byIds([row.id])[0]
+          if (!now || !rowNow || rowNow.removedAt !== null || !now.reader.record(rowNow)) return null
           // The answer's entry as this member may see it: a changed link's other targets they do not read now left
           // out (records.md "Links in 経緯 and versions"; what was written is unchanged).
-          if (!nextLinks) return { record: summaryOf(records, row.id, reader), entry }
-          const shown = linksShown(member.userId, row, [entry], nextLinks, reader, records)
-          return { record: summaryOf(records, row.id, reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
+          if (!nextLinks) return { record: summaryOf(now.records, row.id, now.reader), entry }
+          const shown = linksShown(member.userId, row, [entry], nextLinks, now.reader, now.records)
+          return { record: summaryOf(now.records, row.id, now.reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] } }
         },
       })
   }

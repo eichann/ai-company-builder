@@ -219,6 +219,30 @@ describe('a frame read after the grant is awaited (second authorization review #
     // Back in the company, the same read works again.
     expect((await bridge(member, 'records.get', { recordId: deal })).ok).toBe(true)
   })
+  it('the plugin turned off while the grant is read: the one answer (Codex round 1)', async () => {
+    const real = services.pluginDistribution.pluginsFor.bind(services.pluginDistribution)
+    let open!: () => void
+    const gate = new Promise<void>(resolve => { open = resolve })
+    let arrived!: () => void
+    const reached = new Promise<void>(resolve => { arrived = resolve })
+    const spy = vi.spyOn(services.pluginDistribution, 'pluginsFor').mockImplementationOnce(async (companyId: string) => {
+      const listed = await real(companyId)
+      arrived()
+      await gate
+      return listed
+    })
+    try {
+      const pending = bridge(member, 'records.get', { recordId: deal })
+      await reached
+      db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-flow'").run(CO)
+      open()
+      expect(await pending).toEqual(REFUSED)
+    } finally {
+      spy.mockRestore()
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-flow'").run(CO)
+    }
+    expect((await bridge(member, 'records.get', { recordId: deal })).ok).toBe(true)
+  })
 })
 
 describe("the person's own rights", () => {

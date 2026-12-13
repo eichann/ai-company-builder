@@ -221,10 +221,11 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       const paced = await pace(`${companyId}|${plugin.connectorId}|${plugin.connectionId}`, r.isSearch, r.perMinute)
       if (paced === null) return { ok: false, kind: 'rate-limited', reason: 'rate-limited' }
       waitedInAll += paced
-      const stop = await precheck()
-      if (stop) return { ok: false, kind: 'not-sent', reason: stop }
+      // The key first, the caller's check last (Codex round 1): nothing outside is awaited between the check and the send.
       const key = await deps.reveal(companyId, plugin.keyId)
       if (!key) return { ok: false, kind: 'not-sent', reason: 'no-key' }
+      const stop = await precheck()
+      if (stop) return { ok: false, kind: 'not-sent', reason: stop }
       // From here to the send, no await: what the caller checks last holds when the request leaves.
       const late = r.lastCheck?.() ?? null
       if (late) return { ok: false, kind: 'not-sent', reason: late }

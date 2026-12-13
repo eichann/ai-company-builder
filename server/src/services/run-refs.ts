@@ -7,7 +7,7 @@
  * reader's (`recordReader`): this module only says which record a ref stands for.
  */
 import type { CompanyData } from '../ports/company-data'
-import type { Member } from './access'
+import { hasFullAccess, type Member } from './access'
 import { recordReader, type ConcernedReading } from './record-access'
 
 /** Operation targets that are records (an approval request, a draft, a record). */
@@ -34,11 +34,13 @@ export function runRefReader(member: Member, handle: CompanyData, concerned?: Co
       if (RECORD_REF_KINDS.has(ref.kind)) return readsRecord(ref.id)
       if (ref.kind === 'plugin-operation') {
         const op = handle.plugins.operation(ref.id)
-        // An operation names the record it wrote or is attached to; one with none yet (a create still pending) names nothing.
-        return !!op && (op.recordId === null || readsRecord(op.recordId))
+        if (!op) return false
+        // An operation names the record it wrote or is attached to. One with none (a create not yet linked) is shown
+        // only to whoever it was made for, or to an owner or admin — as the operations list shows it.
+        return op.recordId === null ? op.actorId === member.userId || hasFullAccess(member.role) : readsRecord(op.recordId)
       }
-      // The member's own Drive receipt (google-drive.md: never anyone else's), named by its own id only.
-      if (ref.kind === 'drive-put') return true
+      // The member's own Drive receipt only (google-drive.md: never anyone else's).
+      if (ref.kind === 'drive-put') return handle.googleDrive.put(member.userId, ref.id) !== null
       return false
     },
   }

@@ -12,6 +12,8 @@
  *    (services/run-refs.ts), which reads each ref by the one read rule now.
  * 4. **An answer after awaiting the outside** for a record: the record is read again by the one read
  *    rule after the await (`readsRecordNow`, or the record service's second read).
+ * 5. **A write done, its answer refused** (Codex round 1): the refusal carries `effect` apart from the
+ *    body, so a run's idempotency key is settled and the write never goes out twice.
  */
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
@@ -31,7 +33,6 @@ const text = (f: string) => readFileSync(join(SRC, f), 'utf8')
 
 /** Summary calls without a reader (every source value hidden), per file: how many and why. */
 const SUMMARIES_WITHOUT_READER: Record<string, { count: number; why: string }> = {
-  'services/meeting-outputs.ts': { count: 1, why: 'an owner / admin\'s duplicates list: titles and states; source values hidden' },
   'services/record-engine/service-writer.ts': { count: 2, why: 'answers a service, not a member; source values hidden' },
 }
 
@@ -58,7 +59,21 @@ const RUN_REFS: Record<string, string> = {
 const READ_AFTER_AWAIT: Record<string, string> = {
   'services/record-access.ts': 'readsRecordNow: the role and the record read again, recordReader decides',
   'services/plugin-import.ts': 'refreshRecord: before each request (precheck) and after each await',
-  'services/plugin-operation-records.ts': 'answerFor: every operation answer after its sends',
+  'services/plugin-operation-records.ts': 'answerFor: every operation answer after its sends; refusalNow: a refusal built from the outside system',
+  'services/plugin-operation-similar.ts': 'similar records found around an outside search: each read again before it is listed',
+}
+
+/**
+ * Where a write already done is kept apart from a refused answer (`Refusal.effect`, Codex round 1): made, read by the
+ * run's key, and passed on by the route. A new kind of write answered as missing after the fact must be listed here, so
+ * its run key never frees a write that happened (a second send).
+ */
+const EFFECTS: Record<string, string> = {
+  'services/plugin-operation-records.ts': 'answerFor: a sent operation whose record the caller no longer reads; refusalNow keeps it',
+  'services/record-engine/act.ts': 'an action written, then no longer readable by its writer',
+  'services/ai-runs.ts': 'keyed: the effect settles the key (done / unknown), never freed',
+  'routes/record-ai-auth.ts': 'noteEffect → keyedWrite hands it to keyed',
+  'routes/records-ai.ts': 'the plugin operation route notes its outcome\'s effect',
 }
 
 describe('the second authorization review\'s path kinds (2026-12-13)', () => {
@@ -89,6 +104,13 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     const using = files().filter(f => f.startsWith('services/') && USES.test(text(f)))
     expect(using.filter(f => !(f in RUN_REFS))).toEqual([])
     expect(Object.keys(RUN_REFS).filter(f => !using.includes(f))).toEqual([])
+  })
+
+  it('every place that keeps a done write apart from a refused answer is listed', () => {
+    const USES = /effect: \{ state|outcome\.effect|answer\.effect|noteEffect/
+    const using = files().filter(f => USES.test(text(f)))
+    expect(using.filter(f => !(f in EFFECTS)), 'a write answered as missing must keep its key: list it with how').toEqual([])
+    expect(Object.keys(EFFECTS).filter(f => !using.includes(f))).toEqual([])
   })
 
   it('every record answer after an outside await reads the record again', () => {

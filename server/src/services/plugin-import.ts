@@ -368,6 +368,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!c) return { ok: false, reason: r.ok ? 'unreadable-answer' : r.reason }
         contacts.push({ externalId, ...wire.contactOf(c.properties) })
       }
+      // Read from the outside system for a reader of before: handed out only while the record is still theirs to read.
+      if (!readsRecordNow(handle, member, recordId, deps.roleOf)) return { ok: false, reason: 'not-found' }
       return { ok: true, contacts }
     },
 

@@ -93,6 +93,20 @@ describe('access taken away while git answers is never answered (second authoriz
     expect(r).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
   })
 
+  it('the records switch turned off, or the caller\'s credential gone meanwhile (Codex round 1): the same answer', async () => {
+    const t = task()
+    const off = await bobReads(t.id, () => { source.forCompany('a').records.setEnabled(false, 'u-owner', TS) })
+    expect(off).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+    source.forCompany('a').records.setEnabled(true, 'u-owner', TS)
+    let signedIn = true
+    const held = hold.held('existing')
+    const pending = service.get(m('u-bob'), t.id, () => (signedIn ? m('u-bob') : null))
+    await held.arrived
+    signedIn = false
+    held.release()
+    expect(await pending).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' } })
+  })
+
   it('still reading it: the answer carries the file facts looked up', async () => {
     const t = task()
     const r = ok(await bobReads(t.id, () => {}))
@@ -103,5 +117,28 @@ describe('access taken away while git answers is never answered (second authoriz
     const t = task()
     const r = ok(service.detailNow(m('u-bob'), t.id))
     expect(r.links.find(l => l.path === FILE)).toEqual({ name: 'files', direction: 'out', path: FILE })
+  })
+})
+
+describe('an action\'s answer after its follow-ups (Codex round 1)', () => {
+  it('the member removed while the follow-ups ran: the write stands, the answer is the missing record (its effect kept apart)', async () => {
+    const t = task()
+    engine.useAfterAction(async () => { members.delete('u-bob') })
+    const r = await engine.act(m('u-bob'), HUMAN, t.id, 'start', { expectedVersion: t.version })
+    expect(r).toMatchObject({ ok: false, body: { code: 'RECORD_NOT_FOUND' }, effect: { state: 'done', ref: { kind: 'record', id: t.id } } })
+    expect(JSON.stringify(r.ok ? r.value : r.body)).not.toContain('見積を出す')
+    expect(source.forCompany('a').records.states([t.id])[0].version).toBe(t.version + 1)
+  })
+})
+
+describe('the topics batch after its yields (Codex round 1)', () => {
+  it('removed from the company between two records: no topic is answered', async () => {
+    const a = task()
+    const b = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '請求書を送る', folder: '営業部', fields: { assignee: 'u-bob' } })).record
+    const pending = service.topics(m('u-bob'), { ids: [a.id, b.id] })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    members.delete('u-bob')
+    const r = ok(await pending)
+    expect(r.topics).toEqual({ [a.id]: null, [b.id]: null })
   })
 })

@@ -326,10 +326,47 @@ describe('idempotency keys on outside operations within a run', () => {
     expect(JSON.stringify(hidden.body)).not.toContain(first.body.data.record.id)
     expect(count()).toBe(n0 + 1)
     db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, first.body.data.record.id)
+    // The token revoked after the guard read it (while the body was read): the replay is not answered from the guard's read.
+    const auth = services.recordAiTokens.authenticate.bind(services.recordAiTokens)
+    let seen = 0
+    const spy = vi.spyOn(services.recordAiTokens, 'authenticate').mockImplementation((header) => {
+      const r = auth(header)
+      if (++seen === 1) db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND run_id = ?').run(ts(), CO, run.id)
+      return r
+    })
+    try {
+      const revoked = await ai(token, 'POST', '/item', body, 'create-followup-1')
+      expect(revoked.status).toBe(401)
+      expect(JSON.stringify(revoked.body)).not.toContain(first.body.data.record.id)
+    } finally {
+      spy.mockRestore()
+      db.prepare('UPDATE record_ai_tokens SET revoked_at = NULL WHERE company_id = ? AND run_id = ?').run(CO, run.id)
+    }
     // A refused request had no effect: its key may be used again.
     expect((await ai(token, 'POST', '/item', { type: 'nope', title: 'x' }, 'create-2')).status).toBe(400)
     expect((await ai(token, 'POST', '/item', body, 'create-2')).status).toBe(201)
     expect(count()).toBe(n0 + 2)
+  })
+})
+
+describe('a write the caller may no longer see the answer of still holds its key (second authorization review #3)', () => {
+  it('a refused answer that says something was sent keeps the key: the same key never sends again', async () => {
+    const id = await preparingTask('外に書いたあと見えなくなった')
+    const run = (await claim('u-bob', id, 'device-effect')).body.data.run
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: run.generation, target: null }
+    let sent = 0
+    // What answerFor gives someone who lost the record while the write went out: the missing-record answer, and the effect apart.
+    const exec = async () => {
+      sent++
+      return { status: 404, body: { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }, effect: { state: 'done' as const, ref: { kind: 'plugin-operation', id: 'op-sent-1' } } }
+    }
+    const request = { method: 'POST', path: '/x', body: { a: 1 } }
+    expect(await services.aiRuns.keyed(caller, 'write-1', request, 'plugin-operation', exec)).toMatchObject({ status: 404 })
+    expect((db.prepare('SELECT state, ref_kind, ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ?').get(CO, run.id, 'write-1') as Json))
+      .toMatchObject({ state: 'done', ref_kind: 'plugin-operation', ref_id: 'op-sent-1' })
+    // Asked again with the same key: a replay (here unreadable → the missing-record answer), never a second send.
+    expect(await services.aiRuns.keyed(caller, 'write-1', request, 'plugin-operation', exec)).toMatchObject({ status: 404 })
+    expect(sent).toBe(1)
   })
 })
 

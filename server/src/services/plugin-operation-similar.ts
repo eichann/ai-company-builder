@@ -33,7 +33,7 @@ import { EXTERNAL_ID_RE } from './plugin-connector'
 import type { OperationChecks } from './plugin-operation-checks'
 import { isObj, type PluginOperationDeps } from './plugin-operation-common'
 import { TITLE_MAX } from './plugin-operation-inputs'
-import { linkAllowed, recordReader } from './record-access'
+import { linkAllowed, readsRecordNow, recordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { implementsInterface } from '../../shared/core/record-types'
 import { readableCandidates } from './records'
@@ -49,7 +49,7 @@ export function titleWords(title: string): string[] {
 }
 
 export function createOperationSimilar(
-  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'connector' | 'importer' | 'wire'> & { checks: Pick<OperationChecks, 'newRecordChecks' | 'precheckFor'> },
+  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'connector' | 'importer' | 'wire' | 'roleOf'> & { checks: Pick<OperationChecks, 'newRecordChecks' | 'precheckFor'> },
 ) {
   const { companyData, connector, importer, checks, wire } = deps
   if (COUNTERPART_GROUPS + NAME_WORDS > wire.maxSearchGroups) throw new Error('similar records: more search groups than the outside system takes')
@@ -162,7 +162,8 @@ export function createOperationSimilar(
       add(handle.records.byIds(named.rows.map(r => r.id)), 'name')
     }
 
-    const ids = [...found.keys()].slice(0, SIMILAR_MAX)
+    // Found with the reader of before the outside search: each is read again now (second authorization review #3).
+    const ids = [...found.keys()].filter(id => readsRecordNow(handle, member, id, deps.roleOf)).slice(0, SIMILAR_MAX)
     const rows = new Map(handle.records.byIds(ids).map(r => [r.id, r]))
     const states = new Map(handle.records.states(ids).map(s => [s.recordId, s]))
     const items: SimilarRecord[] = ids.flatMap(id => {

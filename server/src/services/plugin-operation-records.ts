@@ -79,12 +79,14 @@ export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyD
     }
   }
 
-  function answerFor(member: Member, op: PluginOperationRow): Outcome<RunAnswer> {
+  function answerFor(member: Member, op: PluginOperationRow, recheck = true): Outcome<RunAnswer> {
     // The answer is handed out after awaiting the outside system: access taken away meanwhile (a role, a
     // place, the list, the audience, the record removed) gets the ordinary missing-record answer, nothing of
     // the operation or its record (second authorization review #3). The one read rule decides (`readsRecordNow`).
-    if (op.recordId !== null && !readsRecordNow(companyData.forCompany(member.companyId), member, op.recordId, deps.roleOf)) {
-      return notFound()
+    // What was sent stays known to the run's key and the approval (`effect`), never to the caller.
+    if (recheck && op.recordId !== null && !readsRecordNow(companyData.forCompany(member.companyId), member, op.recordId, deps.roleOf)) {
+      const refused = notFound()
+      return op.state === 'failed' ? refused : { ...refused, effect: { state: op.state === 'sent-unknown' || op.state === 'pending' ? 'unknown' : 'done', ref: { kind: 'plugin-operation', id: op.id } } }
     }
     const record = op.recordId ? { id: op.recordId, version: deps.valuesOf(member.companyId, op.recordId).version } : null
     if (op.state === 'failed') {
@@ -93,7 +95,19 @@ export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyD
     return ok({ operation: view(member.companyId, op), record })
   }
 
-  return { newRow, view, answerFor }
+  /**
+   * A refusal built after awaiting the outside system (a conflict naming the outside values, an account change…):
+   * to someone who no longer reads the record, the ordinary missing-record answer instead (second authorization
+   * review #3, Codex round 1). An answer that is a value goes through `answerFor`; a refusal that carries an effect
+   * already did.
+   */
+  function refusalNow<T>(member: Member, recordId: string | null, outcome: Outcome<T>, values = false): Outcome<T> {
+    // `values`: a value too is checked (an approval request's payload names the outside values it read).
+    if ((outcome.ok && !values) || (!outcome.ok && (outcome.effect || outcome.kind === 'not-found')) || recordId === null) return outcome
+    return readsRecordNow(companyData.forCompany(member.companyId), member, recordId, deps.roleOf) ? outcome : notFound()
+  }
+
+  return { newRow, view, answerFor, refusalNow }
 }
 
 export type OperationRecords = ReturnType<typeof createOperationRecords>
