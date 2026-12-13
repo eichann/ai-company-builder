@@ -20,7 +20,7 @@
  */
 import {
   autoMatch, companyDomainOfAddress, identityKeysOf, readIdentityProposal,
-  type IdentityHistoryView, type IdentityKeys, type IdentityMemberView, type IdentityProposalView, type IdentityView,
+  type IdentityHistoryView, type IdentityHow, type IdentityKeys, type IdentityMemberView, type IdentityProposalView, type IdentityView,
 } from '../../shared/core/identity'
 import { normalizeEmail } from '../../shared/core/mail'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -168,18 +168,52 @@ export function createIdentityService(deps: IdentityDeps) {
     return pending.filter(p => rows.has(p.a) && rows.has(p.b)).map(proposalView)
   }
 
+  /**
+   * How a member joined, as the caller may be told (identity.md "What a reader is told"): an
+   * automatic match by address or domain only when another member the caller reads has that address
+   * or domain — else the match was with someone they cannot read, and it reads as the start of the
+   * group (`new`), so nothing tells them such a member exists.
+   */
+  function shownHow(visible: IdentityMemberRow[], m: Pick<IdentityMemberRow, 'recordId' | 'email' | 'domain'>, how: IdentityHow): IdentityHow {
+    if (how !== 'email' && how !== 'domain') return how
+    const key = how === 'email' ? m.email : m.domain
+    const shared = key !== null && visible.some(o => o.recordId !== m.recordId && (how === 'email' ? o.email : o.domain) === key)
+    return shared ? how : 'new'
+  }
+
   function view(ctx: Ctx, identityId: string): IdentityView {
     const all = ctx.handle.identities.members(identityId)
     const rows = readable(ctx, all.map(m => m.recordId))
-    const members: IdentityMemberView[] = all.filter(m => rows.has(m.recordId)).map(m => {
+    const visible = all.filter(m => rows.has(m.recordId))
+    const visibleIds = new Set(visible.map(m => m.recordId))
+    const byRecord = new Map(visible.map(m => [m.recordId, m]))
+    const entries = ctx.handle.identities.historyOf([...visibleIds])
+    // A proposal one of whose records the caller cannot read is a proposal that does not exist: its
+    // entries (proposed, rejected, approved) are left out too.
+    const proposalIds = [...new Set(entries.flatMap(h => (h.proposalId ? [h.proposalId] : [])))]
+    const proposals = proposalIds.map(id => ctx.handle.identities.proposal(id)).filter((p): p is IdentityProposalRow => p !== null)
+    const sides = readable(ctx, proposals.flatMap(p => [p.a, p.b]))
+    const seenProposals = new Set(proposals.filter(p => sides.has(p.a) && sides.has(p.b)).map(p => p.id))
+    const shownEntries = entries.filter(h => h.proposalId === null || seenProposals.has(h.proposalId))
+    // How and when a member joined come from the entries the caller is shown (identity.md "What a reader is told"): an
+    // approval of a proposal they cannot see never shows as `approved` nor dates the member by it — the last join they
+    // can see does (none: the start of the group, as first stored).
+    const lastJoin = new Map<string, { how: IdentityHow; at: string }>()
+    for (const h of shownEntries) if (h.how !== null) lastJoin.set(h.recordId, { how: h.how, at: h.at })
+    const members: IdentityMemberView[] = visible.map(m => {
       const r = rows.get(m.recordId)!
-      return { recordId: m.recordId, type: r.type, title: r.title, how: m.how, held: m.held, joinedAt: m.joinedAt }
+      const seen = lastJoin.get(m.recordId)
+      const how: IdentityHow = seen ? seen.how : (m.how === 'approved' ? 'new' : m.how)
+      const joinedAt = seen ? seen.at : (shownEntries.find(h => h.recordId === m.recordId)?.at ?? m.joinedAt)
+      return { recordId: m.recordId, type: r.type, title: r.title, how: shownHow(visible, m, how), held: m.held, joinedAt }
     })
-    const visibleIds = new Set(members.map(m => m.recordId))
-    const history: IdentityHistoryView[] = ctx.handle.identities.historyOf([...visibleIds]).map(h => ({
-      at: h.at, action: h.action, recordId: h.recordId, how: h.how, proposalId: h.proposalId,
-      actor: { kind: h.actorKind, userId: h.actorId },
-    }))
+    const history: IdentityHistoryView[] = shownEntries.map(h => {
+      const m = byRecord.get(h.recordId)
+      return {
+        at: h.at, action: h.action, recordId: h.recordId, how: h.how !== null && m ? shownHow(visible, m, h.how) : h.how, proposalId: h.proposalId,
+        actor: { kind: h.actorKind, userId: h.actorId },
+      }
+    })
     return { identityId, kind: ctx.handle.identities.identityKind(identityId), members, proposals: visibleProposals(ctx, visibleIds), history }
   }
 
@@ -343,7 +377,12 @@ export function createIdentityService(deps: IdentityDeps) {
       // A record a person split off (held) is not what this address or domain stands for: the split said
       // so (identity.md "Split"), and automatic matching never takes it either. It is found only through
       // the identity of a record that is not held (an approved proposal that brought it back clears held).
-      const seeds = (rows: IdentityMemberRow[]) => rows.filter(m => !m.held)
+      // …and only a 相手 the caller reads is where it starts: one they cannot read must not lead them to
+      // its group (identity.md "What a reader is told").
+      const seeds = (rows: IdentityMemberRow[]) => {
+        const live = readable(ctx, rows.map(m => m.recordId))
+        return rows.filter(m => !m.held && live.has(m.recordId) && ctx.counterparts.has(live.get(m.recordId)!.type))
+      }
       const byEmail = seeds(ids.withKeys(email, null).filter(m => m.email === email))
       const byDomain = domain ? seeds(ids.withKeys(null, domain).filter(m => m.kind === 'company' && m.domain === domain)) : []
       // Only the stated kinds: a 相手 of unstated kind (no counterpart_kind) is neither the person nor the

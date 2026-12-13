@@ -49,9 +49,15 @@ export interface RecordViewSummary {
   minutesReview?: true
 }
 
-/** `available: false`: records are off for this company (nothing to show, no error). */
+/**
+ * The server read only as far as its scan budget (`more` on a query or 探す, records.md "No leaks"): what is shown may
+ * not be everything. Said wherever such results show.
+ */
+export const PARTIAL_RESULTS_NOTE = 'ほかにもある可能性があります（探す範囲の上限に達しました）'
+
+/** `available: false`: records are off for this company (nothing to show, no error). `more`: `PARTIAL_RESULTS_NOTE`. */
 export type RecordListResult =
-  | { success: true; available: boolean; total: number; records: RecordViewSummary[] }
+  | { success: true; available: boolean; total: number; records: RecordViewSummary[]; more?: true }
   | { success: false; offline: boolean; error: string }
 
 /** One record 探す found (`recordViews:find`): its row and what the tab narrows and labels by. */
@@ -67,7 +73,7 @@ export interface FindHitView {
 }
 
 export type FindResult =
-  | { success: true; available: boolean; total: number; hits: FindHitView[]; hubs: RecordFindHub[] }
+  | { success: true; available: boolean; total: number; hits: FindHitView[]; hubs: RecordFindHub[]; more?: true }
   | { success: false; offline: boolean; error: string }
 
 export type FindHomeResult =

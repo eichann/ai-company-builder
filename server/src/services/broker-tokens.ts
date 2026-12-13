@@ -190,11 +190,17 @@ export function createBrokerTokenService(deps: BrokerTokenDeps) {
 
       const folder = typeof department === 'string' ? department.normalize('NFC') : null
       const rows = brokerKeys.list(member.companyId)
-      const known = new Set([...rows.map(r => r.service), ...keyBroker.knownServices(member.companyId)])
+      // What the member may know of (key-broker.md "Short-lived tokens"): the company's services and the services of
+      // company keys (both in 「自分の鍵」) and of their own keys — never another member's own key, so neither the
+      // default list nor an answer about a named service tells that someone else registered one.
+      const known = new Set([
+        ...keyBroker.knownServices(member.companyId),
+        ...rows.filter(r => r.scope === 'company' || r.ownerUserId === member.userId).map(r => r.service),
+      ])
       const personRelays = deps.personRelaysOffered?.(member.companyId) ?? []
       const requested = body.services !== undefined
         ? [...new Set(body.services as string[])]
-        : [...new Set([...rows.map(r => r.service), ...personRelays])]
+        : [...new Set([...known, ...personRelays])]
       const granted: BrokerTokenIssued['services'] = []
       const unavailable: Array<{ service: string; reason: BrokerUnavailableReason }> = []
       for (const service of requested) {
