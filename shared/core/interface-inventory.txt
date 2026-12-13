@@ -52,7 +52,7 @@ bundle	code	server/src/services/record-engine/share.ts	share	# sharing a bundle:
 bundle	code	server/src/services/record-find.ts	home	# 探す with nothing typed lists the member's bundles
 bundle	code	server/src/services/record-find.ts	hubOf	# a 探す hub's summary counts the bundles one hop away and lists tasks / bundles as members
 bundle	code	server/src/services/record-find.ts	isHubType	# a bundle is a hub in 探す (its linked records summed up)
-bundle	code	server/src/services/records.ts	readDetail	# a 非公開 bundle's card names the private folder that is its 見える範囲
+bundle	code	server/src/services/records.ts	detailOf	# a 非公開 bundle's card names the private folder that is its 見える範囲
 bundle	code	server/src/services/viewers.ts	labels	# 見られる人 says 「『<案件>』の参加者」 for a private bundle
 bundle	field	owner	person
 bundle	field	purpose	text
