@@ -132,3 +132,26 @@ export function compareClientBuilds(a: ClientBuild, b: ClientBuild): number {
   if (!pa || !pb) return pa ? 1 : pb ? -1 : 0
   return compareClientVersions(pa, pb)
 }
+
+/** A commit date as builds carry it (YYYYMMDDHHmmss, UTC): what a plugin's `min_app_build` and the gates below name. */
+export const COMMIT_DATE_RE = /^\d{14}$/
+
+/**
+ * Was build `version` made from a commit at or after `cutoff` (a commit date)? Decided by the commit date alone, as
+ * the server's gates are (`server/src/lib/client-version.ts`): the semver has said 0.0.1 for every build. Unknown — no
+ * version, one that does not parse, one without a commit date — or no cutoff yet is no.
+ */
+export function builtSince(version: string | null | undefined, cutoff: string | null): boolean {
+  if (cutoff === null) return false
+  const parsed = parseClientVersion(version)
+  return !!parsed && !!parsed.commitDate && parsed.commitDate >= cutoff
+}
+
+/**
+ * Committer date (UTC, YYYYMMDDHHmmss) of the first main commit whose desktop app reads the interfaces' new names
+ * (`work`, `actor`, `artifact`: design 2026-12-13, `INTERFACE_ALIASES` in record-types.ts) as their old ones. **Null
+ * until that commit is on main**: until then every app is sent the old names (`withLegacyInterfaceNames`) and no
+ * plugin may write a new one (`plugin-package.ts`). Set it (one line, computed like the server's other gates from the
+ * merge commit: `TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S <merge>`) once the change is merged.
+ */
+export const INTERFACE_ALIASES_APP_COMMIT_DATE: string | null = null

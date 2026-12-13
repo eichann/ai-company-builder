@@ -54,6 +54,7 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
+import { CLIENT_VERSION_HEADER } from '../lib/client-activity'
 import type { Outcome } from '../services/outcome'
 import { selfReportedProvenance } from '../services/record-engine'
 import { refusal } from './respond'
@@ -93,7 +94,7 @@ recordsRoute.post('/records/reindex', companyMember, serviceBody, async (c) => {
 
 recordsRoute.get('/records/types', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, records.types(member))
+  return answer(c, records.types(member, c.req.header(CLIENT_VERSION_HEADER)))
 })
 
 recordsRoute.get('/records/bundle-kinds', companyMember, async (c) => {

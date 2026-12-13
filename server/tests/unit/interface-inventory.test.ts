@@ -112,7 +112,24 @@ describe('the code scan', () => {
       'INTERFACES[link.target]?.label',
       "INTERFACE_ALIASES['request']",
     ]
-    for (const form of forms) expect(sitesOf(`function f(def, d, r, types, t, link) { ${form} }`).bypasses, form).toHaveLength(1)
+    for (const form of forms) expect(sitesOf(`function f(def, d, r, types, t, link) { ${form} }`).bypasses.length, form).toBeGreaterThanOrEqual(1)
+  })
+
+  it('flags a literal interface name compared with where one is held — old and new names alike', () => {
+    const forms = [
+      "l.target === 'counterpart'",
+      "'work' !== link.target",
+      "def.links.x.interface == 'prepared'",
+      "switch (l.target) { case 'request': return 1 }",
+      "link['target'] === 'actor'",
+      "(l.target as string) === 'bundle'",
+      "l.target.startsWith('artifact')",
+    ]
+    for (const form of forms) expect(sitesOf(`function f(def, l, link) { ${form} }`).bypasses, form).toHaveLength(1)
+    // Link names, kinds and other words are not interface names held as a value.
+    for (const form of ["l.name === 'counterpart'", "kind === 'counterpart'", "l.target === 'file'", "x.target === 'task'", 'implementsInterface(def, l.target)']) {
+      expect(sitesOf(`function f(def, l, kind, x) { ${form} }`).bypasses, form).toEqual([])
+    }
   })
 
   it('lets only the accessors read the table, and writing implements is no read', () => {

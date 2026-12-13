@@ -852,6 +852,7 @@ registerPluginScreensIpc(ipc, {
   settled: () => agentControl.pluginPackages.idle(),
   declaration: (companyId, ref) => pluginFiles.declaration(companyId, ref),
   isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  appVersion: BUILD_INFO.version,
 })
 // 「返事の下書きを、わたしの書き方に合わせる」: summaries of the member's own sent messages, kept on this PC per account and company.
 const writingStyles = createWritingStyles({

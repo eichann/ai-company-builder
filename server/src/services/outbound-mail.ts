@@ -1017,7 +1017,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const types = currentTypes(records)
     const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const targets = records.linksFrom([bundleId]).map(l => l.targetId).filter((t): t is string => !!t)
-    const found = records.byIds(targets).find(r => r.removedAt === null && implementsInterface(types.get(r.type)?.definition, 'counterpart') && reader.record(r))
+    const found = records.byIds(targets).find(r => r.removedAt === null && implementsInterface(types.get(r.type)?.definition, 'actor') && reader.record(r))
     return found ? { counterpart: [found.id] } : {}
   }
 

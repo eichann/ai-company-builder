@@ -326,7 +326,7 @@ export function noticeKind(userId: string, change: RecordChange, final: Readonly
  * hand-over after a create that already told them tells nothing more.
  */
 export function askedOf(userId: string, change: RecordChange, def: TypeDefinition | undefined, ledger: () => LedgerEntry[]): { asker: string; since: number } | null {
-  if (!def || !implementsInterface(def, 'request')) return null
+  if (!def || !implementsInterface(def, 'work')) return null
   const { entry, fields } = change
   if (str(fields.assignee) !== userId || entry.toState === null) return null
   const quiet = noTurnStates(def)
@@ -366,7 +366,7 @@ export function minutesArrivedOf(change: RecordChange): boolean {
  * what someone else asked of them stays `asked`. Once per record (dedupe key).
  */
 export function fromMessageOf(userId: string, change: RecordChange, def: TypeDefinition | undefined, ledger: () => LedgerEntry[], originIds: (names: string[]) => string[]): boolean {
-  if (!def || !implementsInterface(def, 'request')) return false
+  if (!def || !implementsInterface(def, 'work')) return false
   const { entry, fields } = change
   if (entry.actorKind !== 'ai' || entry.actorId !== userId || str(fields.assignee) !== userId || entry.toState === null) return false
   const quiet = noTurnStates(def)
@@ -548,7 +548,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   }
 
   function requestTypes(handle: CompanyData): Map<string, TypeDefinition> {
-    return new Map([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'request')).map(([n, t]) => [n, t.definition]))
+    return new Map([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'work')).map(([n, t]) => [n, t.definition]))
   }
 
   /** Write computed rows (a dedupe key already there is skipped); signal the members who got a new one with its kind on. */

@@ -23,6 +23,7 @@ import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative } from 'path'
 import ts from 'typescript'
 import { VARIABLE_INTERFACE, type InterfaceCodeSite } from '../../shared/core/interface-usage'
+import { isInterfaceName } from '../../shared/core/record-types'
 
 export const REPO_ROOT = join(__dirname, '../../..')
 
@@ -35,12 +36,28 @@ const IN_STRING = /\b(?:implements|interface)\s*:\s*\[?\s*["']?([a-z][a-z_]*)/g
 /** Accessors and where the interface's name is among their arguments (`null`: they name none — every interface). */
 const ACCESSORS: Record<string, number | null> = {
   implementsInterface: 1, interfaceDef: 0, isInterfaceName: 0, interfaceProblems: 0, canonicalInterface: 0, interfaceNames: null,
+  legacyInterfaceName: 0, isNewInterfaceName: 0, writesNewInterfaceName: null, withLegacyInterfaceNames: null,
 }
+
+/**
+ * Where an interface's name is held as a value: a link's `target` / `interface`, a list of claims. Comparing one of
+ * these with a literal interface name (`l.target === 'counterpart'`, `case 'request':`, `.includes('bundle')`) asks
+ * about an interface as written — an old name and a new one would differ — so it must go through the accessor
+ * (`implementsInterface`, `canonicalInterface`). Link names (`l.name === 'counterpart'`) and kinds are other words.
+ */
+const HOLDS_INTERFACE = new Set(['target', 'interface', 'implements'])
+const holdsInterface = (e: ts.Expression): boolean => {
+  while (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) e = e.expression
+  if (ts.isPropertyAccessExpression(e)) return HOLDS_INTERFACE.has(e.name.text)
+  if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression)) return HOLDS_INTERFACE.has(e.argumentExpression.text)
+  return false
+}
+const EQUALITY = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken])
 
 /** Where the table and the alias list may be read: inside these accessors of `record-types.ts` only. */
 const TABLE_READERS: Record<string, readonly string[]> = {
   INTERFACES: ['isInterfaceName', 'interfaceDef', 'interfaceNames'],
-  INTERFACE_ALIASES: ['canonicalInterface'],
+  INTERFACE_ALIASES: ['canonicalInterface', 'legacyInterfaceName'],
 }
 const TABLE_FILE = 'shared/core/record-types.ts'
 
@@ -52,10 +69,13 @@ const TABLE_FILE = 'shared/core/record-types.ts'
 export const IMPLEMENTS_READS: Record<string, string> = {
   'shared/core/record-types.ts\timplementsInterface': 'the accessor itself',
   'shared/core/record-types.ts\tvalidateTypeDefinition': 'the parser reads the YAML key and checks each name with isInterfaceName',
+  'shared/core/record-types.ts\twritesNewInterfaceName': 'whether a definition spells a claim with a new name (isNewInterfaceName), for old apps and plugins\' minimum app',
+  'shared/core/record-types.ts\twithLegacyInterfaceNames': 'rewrites each claim to its old name for an app from before the rename (legacyInterfaceName)',
   'shared/core/record-types.ts\tcompareTypeDefinitions': 'every claim of the earlier version must still be claimed (asked through implementsInterface)',
   'shared/core/interface-usage.ts\tinterfaceUsage': 'enumerates the claims, each name made canonical',
   'shared/core/interface-usage.ts\tinterfaceImpact': 'enumerates the claims, each checked with interfaceProblems',
   'shared/core/plugin-flow-declaration.ts\tparseUi': 'reads ui.peek.implements out of plugin.yaml and checks it with isInterfaceName',
+  'shared/core/plugin-package.ts\tnewNamesProblems': 'reads ui.peek.implements to ask isNewInterfaceName: a package writing a new name needs min_app_build',
   'server/src/cli/interface-usage.ts\tinstalledPeeks': 'hands an installed plugin\'s peek interface to interfaceImpact',
   'server/src/services/records.ts\tparseQuery': 'reads a query\'s implements and keeps it (the query asks implementsInterface)',
   'server/src/services/records.ts\tquery': 'hands the query\'s implements to implementsInterface',
@@ -112,6 +132,10 @@ function whereOf(n: ts.Node): string {
 
 const literalOf = (e: ts.Expression | undefined): string | null =>
   e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null
+const interfaceLiteral = (e: ts.Expression | undefined): string | null => {
+  const v = literalOf(e)
+  return v !== null && isInterfaceName(v) ? v : null
+}
 
 export interface InterfaceCodeScan {
   sites: InterfaceCodeSite[]
@@ -150,6 +174,21 @@ export function scanInterfaceCode(file: string, text: string): InterfaceCodeScan
     }
     if (strings && (ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n))) {
       for (const m of n.text.matchAll(IN_STRING)) site(m[1], n)
+    }
+    // A literal interface name compared with where an interface's name is held, around the accessor.
+    const literalCompare = (lit: string) => bypasses.push(`${at(n)} compares an interface name with '${lit}' (${whereOf(n)}): ask implementsInterface / canonicalInterface`)
+    if (ts.isBinaryExpression(n) && EQUALITY.has(n.operatorToken.kind)) {
+      const lit = interfaceLiteral(n.left) ?? interfaceLiteral(n.right)
+      if (lit !== null && holdsInterface(interfaceLiteral(n.left) !== null ? n.right : n.left)) literalCompare(lit)
+    }
+    if (ts.isCaseClause(n) && ts.isSwitchStatement(n.parent.parent) && holdsInterface(n.parent.parent.expression)) {
+      const lit = interfaceLiteral(n.expression)
+      if (lit !== null) literalCompare(lit)
+    }
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ['includes', 'indexOf', 'startsWith'].includes(n.expression.name.text)
+      && holdsInterface(n.expression.expression)) {
+      const lit = interfaceLiteral(n.arguments[0])
+      if (lit !== null) literalCompare(lit)
     }
     const allowKey = `${file}\t${whereOf(n)}`
     if (readsImplements(n) && !isWritten(n) && Object.prototype.hasOwnProperty.call(IMPLEMENTS_READS, allowKey)) readsAllowed.add(allowKey)

@@ -248,7 +248,7 @@ export function needsOlderRows(f: DecideFacts): boolean {
  * (version order of the same record; no clock), or once the turn leaves them.
  */
 export function comeBackOf(f: DecideFacts): ComeBackVerdict | null {
-  if (!implementsInterface(f.def, 'request')) return null
+  if (!implementsInterface(f.def, 'work')) return null
   if (f.state !== null && aiTurnStates(f.def).has(f.state)) {
     const run = stoppedRun(f.runs ?? [])
     return run ? { back: 'stopped', returnKey: `run:${run.id}:${run.generation}`, at: run.updatedAt } : null

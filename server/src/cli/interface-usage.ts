@@ -29,7 +29,7 @@ import Database from 'better-sqlite3'
 import { readFileSync } from 'fs'
 import { interfaceImpact, interfaceUsage, type InterfacePeekUse } from '../../shared/core/interface-usage'
 import { parsePluginManifest } from '../../shared/core/plugins'
-import { FIELD_KINDS, type FieldKind, type InterfaceDef } from '../../shared/core/record-types'
+import { canonicalInterface, FIELD_KINDS, type FieldKind, type InterfaceDef } from '../../shared/core/record-types'
 import { diskPluginShelf } from '../adapters/plugin-shelf'
 import { sqliteCompanyData } from '../adapters/sqlite/company-data'
 import type { PluginShelfScan } from '../ports/plugins'
@@ -104,7 +104,7 @@ export function interfaceUsageReport(dbPath: string, shelf: PluginShelfScan, opt
         for (const t of u.claimedBy) lines.push(`  ${name} claimed-by ${t} records ${n(t)}`)
         for (const l of u.links) lines.push(`  ${name} linked-by ${l.type}.${l.link}`)
         for (const w of u.who) lines.push(`  ${name} who ${w.field} ${w.type}.${w.action}`)
-        for (const p of peeks.filter(x => x.interface === name)) lines.push(`  ${name} peek ${p.plugin}@${p.version}`)
+        for (const p of peeks.filter(x => canonicalInterface(x.interface) === name)) lines.push(`  ${name} peek ${p.plugin}@${p.version}`)
       }
       for (const p of unread) lines.push(`  plugin ${p} not on the shelf: its peek is unknown`)
       if (options.proposal) {

@@ -685,6 +685,12 @@ export interface PluginManifest {
   /** Company ids that may use the package; null = every company (§8-4). */
   availableTo: string[] | null
   /**
+   * `min_app_build`: the commit date (YYYYMMDDHHmmss) of the oldest desktop-app build the package works with. Required
+   * when it writes an interface's new name (`work`, `actor`, `artifact`; plugin-package.ts): apps read `plugin.yaml` from
+   * disk, so the server cannot send them the old names. Absent = any app (every package before 2026-12-13).
+   */
+  minAppBuild?: string
+  /**
    * The one GET that names the outside account the key belongs to (HubSpot:
    * the portal id). Required when the connector writes (an update or create
    * operation): a connection is bound to one account, and nothing is ever
@@ -727,7 +733,7 @@ export function comparePluginVersions(a: string, b: string): number {
   return 0
 }
 
-export type CommonPart = Pick<PluginManifest, 'id' | 'label' | 'version' | 'kind' | 'contract' | 'description' | 'availableTo'>
+export type CommonPart = Pick<PluginManifest, 'id' | 'label' | 'version' | 'kind' | 'contract' | 'description' | 'availableTo' | 'minAppBuild'>
 
 /** The parts only a contract-2 business plugin has (empty for contract 1 and connectors). */
 export type FlowPart = Pick<PluginManifest, 'roles' | 'settings' | 'steps' | 'ui' | 'upgrade'>

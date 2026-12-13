@@ -1,5 +1,6 @@
 *	code	client/shared/link-drop.ts	linkTakes	# a record dropped on a link fits an interface link when its type claims the link's interface
 *	code	client/src/features/plugins/model.ts	peekItems	# a plugin tab's peek lists the member's items whose type claims the interface its ui.peek names
+*	code	server/src/cli/interface-usage.ts	interfaceUsageReport	# lists installed peeks under the interface they name, written old or new (canonicalInterface)
 *	code	server/src/services/minutes.ts	typesImplementing	# the types in force claiming bundle / counterpart: the まとまり kinds a meeting may be filed under
 *	code	server/src/services/record-engine/act.ts	prepare	# an action's record links: a target fits an interface link when its type claims the interface
 *	code	server/src/services/record-engine/bundle-place.ts	followLinkRefusal	# a parent link's refusal names the interface by its label (interfaceDef)
@@ -14,13 +15,41 @@
 *	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under the canonical name
 *	code	shared/core/interface-usage.ts	interfaceWho	# a who-entry's interface named canonically
 *	code	shared/core/plugin-flow-declaration.ts	parseUi	# a plugin's ui.peek.implements must be an interface (isInterfaceName; the message lists interfaceNames)
+*	code	shared/core/plugin-package.ts	newNamesProblems	# a package writing a new interface name must say min_app_build at or after the apps that read it
 *	code	shared/core/record-types.ts	compareTypeDefinitions	# a new version that stops claiming an interface is a breaking change
 *	code	shared/core/record-types.ts	implementsInterface	# the accessor: a claim matches under its canonical name (old names read as new)
 *	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise under its canonical name
 *	code	shared/core/record-types.ts	interfaceProblems	# a definition keeps an interface's promise (fields, options, final states); against a proposal for interfaceImpact
 *	code	shared/core/record-types.ts	isInterfaceName	# the accessor: a name (or an old name) is an interface
+*	code	shared/core/record-types.ts	isNewInterfaceName	# the accessor: a name only apps from after the rename know (work / actor / artifact)
 *	code	shared/core/record-types.ts	linkPersonOk	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
 *	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a request
+*	code	shared/core/record-types.ts	withLegacyInterfaceNames	# the accessor: a definition with each new name written as its old one, for an app from before the rename
+*	code	shared/core/record-types.ts	writesNewInterfaceName	# the accessor: a definition writes a new name in implements or a link's interface
+actor	code	client/shared/record-drop.ts	droppedRecordSummary	# a dropped record's summary lists its linked counterparts
+actor	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is called 相手 in the app's words
+actor	code	server/src/services/identities.ts	counterpartTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups)
+actor	code	server/src/services/outbound-mail.ts	counterpartLink	# a mail draft's 相手: the first live, readable linked record whose type claims counterpart
+actor	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
+actor	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
+actor	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
+actor	field	counterpart_kind	choice
+actor	field	domain	text
+actor	field	email	text
+actor	linked-by	interaction.counterpart
+actor	linked-by	meeting.counterpart
+actor	linked-by	project.counterpart
+actor	linked-by	reply_request.counterpart
+actor	linked-by	task.counterpart
+actor	option	counterpart_kind	company
+actor	option	counterpart_kind	person
+artifact	claimed-by	approval
+artifact	claimed-by	outbound_message
+artifact	claimed-by	reply_request
+artifact	field	assignee	person
+artifact	field	requested_by	person
+artifact	linked-by	reply_request.prepared
+artifact	linked-by	task.prepared
 bundle	claimed-by	project
 bundle	code	client/electron/features/after-meeting/ipc.ts	readDeals	# the after-meeting card reads deals from the bundle type that has a 確度 field
 bundle	code	client/electron/features/record-views/ipc.ts	card	# the record card treats a bundle as a 案件・プロジェクト (its work list, members, private choice)
@@ -68,56 +97,33 @@ bundle	who	owner	decision.confirm
 bundle	who	owner	decision.reject
 bundle	who	owner	decision.retract
 bundle	who	owner	decision.set_exception
-counterpart	code	client/shared/record-drop.ts	droppedRecordSummary	# a dropped record's summary lists its linked counterparts
-counterpart	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is called 相手 in the app's words
-counterpart	code	server/src/services/identities.ts	counterpartTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups)
-counterpart	code	server/src/services/outbound-mail.ts	counterpartLink	# a mail draft's 相手: the first live, readable linked record whose type claims counterpart
-counterpart	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
-counterpart	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
-counterpart	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
-counterpart	field	counterpart_kind	choice
-counterpart	field	domain	text
-counterpart	field	email	text
-counterpart	linked-by	interaction.counterpart
-counterpart	linked-by	meeting.counterpart
-counterpart	linked-by	project.counterpart
-counterpart	linked-by	reply_request.counterpart
-counterpart	linked-by	task.counterpart
-counterpart	option	counterpart_kind	company
-counterpart	option	counterpart_kind	person
 outside_event	claimed-by	interaction
 outside_event	claimed-by	meeting
 outside_event	claimed-by	reply_request
 outside_event	field	occurred_at	datetime
-prepared	claimed-by	approval
-prepared	claimed-by	outbound_message
-prepared	claimed-by	reply_request
-prepared	field	assignee	person
-prepared	field	requested_by	person
-prepared	linked-by	reply_request.prepared
-prepared	linked-by	task.prepared
-request	claimed-by	approval
-request	claimed-by	interaction
-request	claimed-by	reply_request
-request	claimed-by	task
-request	code	client/shared/record-views.ts	summaryView	# a request in a final state is marked finished on the card
-request	code	server/src/services/decide-list.ts	list	# 決めること: candidates are records whose type claims request (also stopped AI runs' records)
-request	code	server/src/services/notifications.ts	askedOf	# 「頼まれました」 notice: only for a request whose assignee became the member
-request	code	server/src/services/notifications.ts	fromMessageOf	# 「連絡から来たやること」 notice: only for a request
-request	code	server/src/services/notifications.ts	requestTypes	# the server clock's turn notices read the types claiming request
-request	code	server/src/services/record-engine/act.ts	prepare	# an action's hand_to copies the person into next_actor (whose turn)
-request	code	server/src/services/record-engine/create.ts	aiPlacement	# the AI's create of a request is placed for the member (owner-only or a department) and assigned
-request	code	server/src/services/record-engine/create.ts	create	# a new request gets requested_by = the creator and next_actor = its assignee
-request	code	server/src/services/record-engine/create.ts	messageDue	# a request made from a message always gets a due (the company's reply 目安)
-request	code	server/src/services/record-engine/service-writer.ts	prepare	# a service's new request gets requested_by = its actor and next_actor = its assignee
-request	code	server/src/services/records.ts	opened	# the turn-holder's first opening is kept only for a request
-request	code	server/src/services/records.ts	waitingFor	# 「あなたの番」: records of types claiming request whose next_actor is the member
-request	code	server/src/services/slack-notices.ts	turnNotices	# Slack's turn DMs only for a request
-request	code	shared/core/decide-list.ts	comeBackOf	# 決めること's 戻ってきた (came back) only for a request
-request	code	shared/core/record-turns.ts	turnHolder	# whose turn it is (turnHolder) only for a request
-request	code	shared/core/record-types.ts	validateTypeDefinition	# an action's hand_to is allowed only on a type claiming request
-request	field	assignee	person
-request	field	due	date
-request	field	next_actor	person
-request	field	requested_by	person
-request	field	waiting_on	text
+work	claimed-by	approval
+work	claimed-by	interaction
+work	claimed-by	reply_request
+work	claimed-by	task
+work	code	client/shared/record-views.ts	summaryView	# a request in a final state is marked finished on the card
+work	code	server/src/services/decide-list.ts	list	# 決めること: candidates are records whose type claims request (also stopped AI runs' records)
+work	code	server/src/services/notifications.ts	askedOf	# 「頼まれました」 notice: only for a request whose assignee became the member
+work	code	server/src/services/notifications.ts	fromMessageOf	# 「連絡から来たやること」 notice: only for a request
+work	code	server/src/services/notifications.ts	requestTypes	# the server clock's turn notices read the types claiming request
+work	code	server/src/services/record-engine/act.ts	prepare	# an action's hand_to copies the person into next_actor (whose turn)
+work	code	server/src/services/record-engine/create.ts	aiPlacement	# the AI's create of a request is placed for the member (owner-only or a department) and assigned
+work	code	server/src/services/record-engine/create.ts	create	# a new request gets requested_by = the creator and next_actor = its assignee
+work	code	server/src/services/record-engine/create.ts	messageDue	# a request made from a message always gets a due (the company's reply 目安)
+work	code	server/src/services/record-engine/service-writer.ts	prepare	# a service's new request gets requested_by = its actor and next_actor = its assignee
+work	code	server/src/services/records.ts	opened	# the turn-holder's first opening is kept only for a request
+work	code	server/src/services/records.ts	waitingFor	# 「あなたの番」: records of types claiming request whose next_actor is the member
+work	code	server/src/services/slack-notices.ts	turnNotices	# Slack's turn DMs only for a request
+work	code	shared/core/decide-list.ts	comeBackOf	# 決めること's 戻ってきた (came back) only for a request
+work	code	shared/core/record-turns.ts	turnHolder	# whose turn it is (turnHolder) only for a request
+work	code	shared/core/record-types.ts	fieldLabel	# a work's requested_by still labelled 「依頼した人」 is shown as 「始めた人」
+work	code	shared/core/record-types.ts	validateTypeDefinition	# an action's hand_to is allowed only on a type claiming work (request)
+work	field	assignee	person
+work	field	due	date
+work	field	next_actor	person
+work	field	requested_by	person
+work	field	waiting_on	text

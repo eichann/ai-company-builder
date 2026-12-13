@@ -59,7 +59,7 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       const rec = recs.get(row.recordId)
       const def = rec ? types.get(rec.type)?.definition : undefined
       const state = states.get(row.recordId)
-      if (!rec || rec.removedAt !== null || !def || !implementsInterface(def, 'request') || !state || state.state === null) continue
+      if (!rec || rec.removedAt !== null || !def || !implementsInterface(def, 'work') || !state || state.state === null) continue
       if (noTurnStates(def).has(state.state)) continue
       let fields: Record<string, unknown> = {}
       try { fields = JSON.parse(state.fields) as Record<string, unknown> } catch { continue }

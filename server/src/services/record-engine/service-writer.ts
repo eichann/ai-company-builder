@@ -319,7 +319,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     const checked = checkFields(companyId, def, input.fields)
     if (!('values' in checked)) return checked
     const values = checked.values
-    if (implementsInterface(def, 'request')) {
+    if (implementsInterface(def, 'work')) {
       if (input.actor.kind !== 'external') values.requested_by ??= input.actor.id
       values.next_actor ??= values.assignee ?? null
     }

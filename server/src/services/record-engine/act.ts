@@ -593,7 +593,7 @@ export function acting(ctx: EngineContext) {
 
       // The new values: the target state, the arguments copied into their fields, hand_to into next_actor.
       const nextFields: Record<string, LedgerValue> = { ...current.fields, ...args }
-      if (action.handTo && implementsInterface(def, 'request')) nextFields.next_actor = nextFields[action.handTo] ?? null
+      if (action.handTo && implementsInterface(def, 'work')) nextFields.next_actor = nextFields[action.handTo] ?? null
       let nextState = action.to ?? current.state
       // Acceptance (records.md "Acceptance"): a new assignee — or the AI handing work over — may
       // leave it 引き受け待ち; the assignee acting (「引き受ける」) accepts. A correction of words (件名・目的を直す,

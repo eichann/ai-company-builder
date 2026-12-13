@@ -181,6 +181,10 @@ The dependency points one way: **business → connector**. (#372's first cut had
   `tools`, `hooks`), a condition or expression (`when`, `if`, `expression`, `formula`), another
   destination (`url`, `host`, `hosts`, `redirect`), a key value (`key`, `api_key`, `token`,
   `secret`), approval rights (`approve`, `approver`).
+- `min_app_build` (optional, any contract): the commit date (`"YYYYMMDDHHmmss"`) of the oldest desktop-app build
+  the package works with; required when it writes an interface's new name (`work`, `actor`, `artifact`), at or
+  after the apps that read them (`records.md` "Interface names"). An app older than it shows none of its screens;
+  an app before the key refuses the package (unknown key).
 - `contract` must be one of `PLUGIN_CONTRACTS` (1, 2 or 3 — "Contract 2", "Contract 3" below); another value →
   not used (0.17's plugin contract). A contract-1 package is read exactly as before.
 - **One destination**: `base_url` through `parseRelayBaseUrl` (https, port 443, exact public host,

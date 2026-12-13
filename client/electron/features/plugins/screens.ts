@@ -11,6 +11,7 @@
 import { COMPANY_ID_RE } from '../../../../shared/core/plugin-declaration-rules'
 import { PLUGIN_CONTRACT_V2 } from '../../../../shared/core/plugin-declaration'
 import { parsePluginManifest } from '../../../../shared/core/plugin-manifest'
+import { builtSince } from '../../../../shared/core/client-version'
 import type { DistributedPlugin } from '../../../../shared/types/plugins'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { APP_BRIDGE_VERSION } from '../../../shared/plugin-bridge-ops'
@@ -21,14 +22,17 @@ import type { IpcRegistrar } from '../../ipc/registrar'
  * The screens of one kept package, from its verified declaration and file
  * list. Only a business plugin of contract 2 or later whose declaration names this package
  * (same id and version), declares `ui` with a bridge version this app speaks,
+ * whose `min_app_build` (if any) this app's build (`appVersion`, X-ACB-Client-Version's form) is at or after,
  * and whose every frame entry is a file of the verified package has any;
  * anything else answers null (no slot).
  */
-export function screensOfPackage(ref: PluginPackageRef, manifestText: string, files: ReadonlySet<string>): PluginScreens | null {
+export function screensOfPackage(ref: PluginPackageRef, manifestText: string, files: ReadonlySet<string>, appVersion?: string): PluginScreens | null {
   const parsed = parsePluginManifest(manifestText)
   if (!parsed.ok) return null
   const m = parsed.value
   if (m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || !m.ui || m.ui.bridge !== APP_BRIDGE_VERSION) return null
+  // A package that needs a newer app (it writes an interface's new name, records.md "Interface names") shows nothing here.
+  if (m.minAppBuild !== undefined && !builtSince(appVersion, m.minAppBuild)) return null
   if (m.id !== ref.id || m.version !== ref.version) return null
   const ui = m.ui
   const entries = [...(ui.tab ? [ui.tab.entry] : []), ...ui.recordSections.map(s => s.entry), ...ui.fileActions.map(a => a.entry)]
@@ -45,6 +49,8 @@ export interface PluginScreensDeps {
   /** A kept package's verified declaration and files for this company, or null (protocol.ts `declaration`). */
   declaration: (companyId: string, ref: PluginPackageRef) => Promise<{ manifest: string; files: Set<string> } | null>
   isMainWindow: (senderId: number) => boolean
+  /** This app's build (X-ACB-Client-Version's form): a package's `min_app_build` is checked against it. */
+  appVersion?: string
   settleTimeoutMs?: number
 }
 
@@ -61,7 +67,7 @@ export function createPluginScreens(deps: PluginScreensDeps) {
       for (const p of listed) {
         const ref = { id: p.id, version: p.version }
         const kept = await deps.declaration(companyId, ref)
-        const s = kept ? screensOfPackage(ref, kept.manifest, kept.files) : null
+        const s = kept ? screensOfPackage(ref, kept.manifest, kept.files, deps.appVersion) : null
         if (s) screens.push(s)
       }
       return { success: true, screens }

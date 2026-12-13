@@ -25,7 +25,7 @@ import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-i
 import { createRecordEngine, type ActorInput, type RecordEngine } from '../../src/services/record-engine'
 import type { Member } from '../../src/services/access'
 import { CORE_TYPE_FILES, coreTypeDefinitions } from '../../shared/core/core-types'
-import { INTERFACES } from '../../shared/core/record-types'
+import { INTERFACE_ALIASES, INTERFACES, isInterfaceName } from '../../shared/core/record-types'
 import { validatePluginPackage } from '../../shared/core/plugins'
 
 const TS = '2026-11-01T00:00:00.000Z'
@@ -100,7 +100,7 @@ describe('the core names no business type', () => {
     const core = new Set(Object.keys(CORE_TYPE_FILES))
     for (const def of coreTypeDefinitions()) {
       for (const [name, link] of Object.entries(def.links)) {
-        const fine = link.targetIsInterface ? Object.prototype.hasOwnProperty.call(INTERFACES, link.target) : link.target === 'file' || core.has(link.target)
+        const fine = link.targetIsInterface ? isInterfaceName(link.target) : link.target === 'file' || core.has(link.target)
         expect(fine, `${def.name}.links.${name} → ${link.target}`).toBe(true)
       }
       for (const [name, field] of Object.entries(def.fields)) if (field.target) expect(core.has(field.target), `${def.name}.fields.${name}`).toBe(true)
@@ -109,8 +109,10 @@ describe('the core names no business type', () => {
     for (const text of Object.values(CORE_TYPE_FILES)) expect(text).not.toMatch(/target:\s*(deal|customer)\b/)
   })
 
-  it('the core interfaces are fixed: bundle and counterpart for things, request and prepared for turns, outside_event for what happened outside', () => {
-    expect(Object.keys(INTERFACES).sort()).toEqual(['bundle', 'counterpart', 'outside_event', 'prepared', 'request'])
+  it('the core interfaces are fixed: bundle and actor for things, work and artifact for turns, outside_event for what happened outside', () => {
+    expect(Object.keys(INTERFACES).sort()).toEqual(['actor', 'artifact', 'bundle', 'outside_event', 'work'])
+    // The old names (design 2026-12-13) stay readable for good: stored definitions and plugin files keep them.
+    expect(INTERFACE_ALIASES).toEqual({ request: 'work', counterpart: 'actor', prepared: 'artifact' })
   })
 })
 

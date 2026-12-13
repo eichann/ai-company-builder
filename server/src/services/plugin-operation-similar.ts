@@ -60,7 +60,7 @@ export function createOperationSimilar(
     const reader = recordReader(member, handle.scopes.listWithRules())
     const meeting = handle.records.byIds([meetingId])[0]
     if (!meeting || meeting.type !== MEETING_TYPE || meeting.removedAt !== null || !reader.record(meeting)) return []
-    const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'counterpart')).map(([n]) => n))
+    const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'actor')).map(([n]) => n))
     // Only the 相手 the member can follow from the meeting are where it starts (a link they may follow to a
     // record they read): one they cannot read must not lead to its 名寄せ group or its domain, and a 相手 a
     // person split off (held) is not widened to its group (plugins.md "Similar records").

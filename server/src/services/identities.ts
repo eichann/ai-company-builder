@@ -79,7 +79,7 @@ export function createIdentityService(deps: IdentityDeps) {
 
   function counterpartTypes(handle: CompanyData): Set<string> {
     const out = new Set<string>()
-    for (const [name, t] of currentTypes(handle.records)) if (implementsInterface(t.definition, 'counterpart')) out.add(name)
+    for (const [name, t] of currentTypes(handle.records)) if (implementsInterface(t.definition, 'actor')) out.add(name)
     return out
   }
 

@@ -65,7 +65,7 @@ export function thingKindOf(r: ThingRecord): ThingKind {
     case 'reply_request': return 'reply_request'
   }
   if (implementsInterface(r, 'bundle')) return 'bundle'
-  if (implementsInterface(r, 'counterpart')) return 'counterpart'
+  if (implementsInterface(r, 'actor')) return 'counterpart'
   return 'other'
 }
 

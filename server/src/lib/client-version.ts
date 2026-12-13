@@ -3,7 +3,7 @@
  * shared/core/client-version.ts (the admin console ranks builds with the same
  * copy); the server's feature gates on it are below.
  */
-import { parseClientVersion } from '../../shared/core/client-version'
+import { builtSince, INTERFACE_ALIASES_APP_COMMIT_DATE, parseClientVersion } from '../../shared/core/client-version'
 
 export {
   clientBuildOf,
@@ -149,4 +149,26 @@ export function sendsExplicitPlace(version: string | null | undefined, cutoff: s
   const parsed = parseClientVersion(version)
   if (!parsed || !parsed.commitDate) return false
   return parsed.commitDate >= cutoff
+}
+
+let interfaceAliasesCutoffOverride: { value: string | null } | null = null
+
+/** The cutoff in effect: INTERFACE_ALIASES_APP_COMMIT_DATE (shared/core) unless a test overrode it. */
+export function interfaceAliasesClientCutoff(): string | null {
+  return interfaceAliasesCutoffOverride ? interfaceAliasesCutoffOverride.value : INTERFACE_ALIASES_APP_COMMIT_DATE
+}
+
+/** Tests only: pretend released apps read the interfaces' new names from this commit date (undefined = back to the constant). */
+export function setInterfaceAliasesClientCutoffForTests(value: string | null | undefined): void {
+  interfaceAliasesCutoffOverride = value === undefined ? null : { value }
+}
+
+/**
+ * Does this desktop-app build read `work` / `actor` / `artifact` as `request` / `counterpart` / `prepared` (design
+ * 2026-12-13 §9-3)? By the build's commit date alone; unknown (no version — the admin console, an older app without
+ * the header —, unparsable, no commit date) = no, and always no while the cutoff is null. An app that does not is
+ * sent every definition with the old names (`withLegacyInterfaceNames`): no date switch, an old PC may come back.
+ */
+export function knowsInterfaceAliases(version: string | null | undefined, cutoff: string | null = interfaceAliasesClientCutoff()): boolean {
+  return builtSince(version, cutoff)
 }
