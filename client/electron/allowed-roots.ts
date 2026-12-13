@@ -1,5 +1,5 @@
 // Which paths the renderer may hand to the main process (fs:*, local-file://,
-// git:*, backup:*, skills:*, tools:*): only paths inside a registered company
+// git:*, backup:*, skills:*): only paths inside a registered company
 // root — and, since a teammate can commit a symbolic link, only paths whose
 // REAL location (links resolved) stays inside that same root. A lexical check
 // alone let a link `営業/メモ.md -> ~/.zshrc` be read and overwritten through

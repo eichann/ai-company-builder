@@ -403,11 +403,7 @@ const api: ElectronAPI = {
   toggleSkillNurturing: (skillMdPath: string, makeNurturing: boolean) =>
     invoke('skills:toggleNurturing', skillMdPath, makeNurturing),
 
-  // Tools (Web apps in skills)
-  startTool: (toolPath: string, startCommand?: string, companyId?: string) =>
-    invoke('tools:start', toolPath, startCommand, companyId),
-  stopTool: (toolPath: string) =>
-    invoke('tools:stop', toolPath),
+  // Opening a link in the member's browser
   openExternal: (url: string) =>
     invoke('shell:openExternal', url),
 

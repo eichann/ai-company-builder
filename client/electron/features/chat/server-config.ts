@@ -316,6 +316,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     createBrowserRequest: turn => (toolsOf(turn.conversationId).browser ? browserRequestForTurn(deps.browserPlans, turn) : undefined),
     createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : browserInspectForTurn(deps.browserInspections, turn, deps.browserWrites, deps.browserBrowses, deps.browserWorks, deps.browserSkillDrafts)),
     requestToolApproval: (toolName, toolInput, toolUseId, appSessionId, reason) => deps.toolApprovals.request(toolName, toolInput, toolUseId, appSessionId, reason),
+    // The API key's file tools open only what the app lets this member open (chat-tools.ts `ToolPlaces`).
+    localPaths: deps.paths,
     cancelInteractions: appSessionId => {
       deps.toolApprovals.cancel(appSessionId)
       deps.cancelChoicePrompts(appSessionId)

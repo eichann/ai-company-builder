@@ -81,6 +81,17 @@ connectors only propose here. No screen until stage 5.
   `IDENTITY_PROPOSAL_NOT_FOUND`) — checked before "already decided" (409).
 - Answers hold record ids, types and titles of readable records and opaque identity ids; never a
   folder or a private folder's name. Counts are not answered.
+- **What a reader is told** (audit 9, 2026-12-13): how a member joined (`how`, in members and in
+  `joined` history) says `email` / `domain` only when another member the caller reads has that
+  address / domain — a match with someone they cannot read reads as `new`; history entries of a
+  proposal with a side they cannot read are left out — and so is what such an approval made of a member they read: its
+  `how` and `joinedAt` come from the last join entry the caller is shown (an approval they cannot see never reads as
+  `approved`, nor dates the member); an address lookup starts only from 相手 the
+  caller reads (`resolveAddress`'s seeds), so an unreadable record's address never leads to its
+  group. The plugin's similar records (`plugin-operation-similar.ts`) start only from the meeting's
+  相手 the member reads and may follow (`linkAllowed`), and widen neither a held record nor to held
+  members. Approving's `IDENTITY_NEEDS_WIDER_APPROVER` stays (above). Tests: `identities.test.ts`
+  「what a reader is told…」, `tests/integration/approvals.test.ts` 「名寄せ: a 相手 the member cannot read…」.
 - Company: behind the handle (`handle.identities`, four tables with `company_id`); another
   company's records and proposals are missing and unchanged. Records switched off → 404
   `RECORDS_DISABLED` as the records routes.

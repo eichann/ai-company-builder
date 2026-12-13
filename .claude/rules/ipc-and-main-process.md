@@ -42,8 +42,10 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   the member's own API keys, and `brokerKeys:moveFromEnv`, which reads a `.env` key in main, sends
   it and removes it locally only after the server kept it: `key-broker.md`), `download-choices`
   (git:sparse*, git:folderSizes), `skills` (skills:*, scan + cache), `skill-shelf` (skillShelf:publish / editLocally / restoreCompany / requestPublish / openBackup and the event
-  `skillShelf:changed`: a company without the shared folder, `plugins.md` "The Skill shelf in the app"; and `asks.ts` skillAsk:state / ask / place: 「管理する人に頼む」 in a company with the shared folder, `approvals.md` "Skills asked to be shared"), `tools` (tools:start/stop,
-  shell:openExternal; running tools stop on quit), `app-link` (appLink:serverOffer / acceptServer /
+  `skillShelf:changed`: a company without the shared folder, `plugins.md` "The Skill shelf in the app"; and `asks.ts` skillAsk:state / ask / place: 「管理する人に頼む」 in a company with the shared folder, `approvals.md` "Skills asked to be shared"), `shell` (shell:openExternal: http / https / mailto
+  and a connector's declared app link, `external-url.ts`; a skill's `tools/<tool>` web app is no longer started from
+  the app — tools:start / stop removed 2026-12-13, owner decision: it ran a skill's code unasked, 12/5 audit High #7;
+  plugins replace it; `ipc-app.test.ts` pins that neither channel is registered), `app-link` (appLink:serverOffer / acceptServer /
   dismissServer: the invitation link's server address, below), `chat` (`server-config.ts`: what the embedded
   chat server gets; `system-prompt.ts`; `own-words-ipc.ts` chat:markOwnWords: 「本人の頼み」's one-turn mark, from a
   window that shows the consultation, at a send press the shell saw on it, `chat-and-agents.md` "The person's own words"; `hidden-starts.ts` chat:hiddenClaim / hiddenStatus and the event
@@ -122,7 +124,7 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   IPC and its quit hooks (`AppLifecycle` in `features/ports.ts`), and returns what other features
   need. `agent-control` (AI policy, emergency stop + push channel, AI action log), `chat-history`
   (history store, hand-offs), `sync` (git:sync, commit messages, git-history), `private-folders`,
-  `broker` (tokens, own keys, tools). No Electron, and no window event is sent from a wire
+  `broker` (tokens, own keys). No Electron, and no window event is sent from a wire
   module: sends stay where `ipc-inventory.txt` records them (`main.ts` passes a callback).
 - `electron/services/` — shared state as explicit objects instead of module variables:
   `config-store.ts` (config.json, cached, written atomically), `api-key-store.ts` (the API key,
@@ -201,7 +203,7 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
 - **Features do not reach into each other.** `electron/features/<a>` imports a value from
   `electron/features/<b>` only through the files listed in `MAIN_FEATURE_IMPORT_EXCEPTIONS`
   (`architecture-boundaries.test.ts`, one entry per imported file with its reason, each must keep
-  occurring): today agent-control → plugins (fetch, store), broker → tools/ipc, fs and
+  occurring): today agent-control → plugins (fetch, store), fs and
   git-history → backups/keep-current, sync → git-history/ipc. Otherwise main.ts (or a wire
   module) injects what one feature needs from another, or the shared part leaves `features/`
   (`electron/file-guards.ts`, used by fs and backups, moved out on 2026-11-09 so the two no
@@ -393,7 +395,7 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
 ## Guards on what the renderer hands main (keep them)
 
 - Every renderer path (all `fs:*`, `local-file://`, `editor:backupBeforeOverwrite`, `editor:backupEdits`, `editor:saveImage`, `env:*`,
-  `git:*` incl. sync / log / commitFileDiff, `backup:*`, `skills:*`, `tools:start`)
+  `git:*` incl. sync / log / commitFileDiff, `backup:*`, `skills:*`)
   goes through `AllowedRoots.validate` (`client/electron/allowed-roots.ts`): inside a registered
   company root **by name and by real location** — every symlink resolved (`realpathSync.native`;
   for a missing path its deepest existing ancestor, dangling links followed), compared in NFC
@@ -482,8 +484,6 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   a newer link while typing clears the form, a typed address's late check saves nothing and every
   sign-in names the address on screen — mutation-checked).
 - `backup:openFolder` opens only a folder directly under `.backups/` or `acb-private-backups/`;
-  `tools:start` only `<…>/.claude/skills/<skill>/tools/<tool>` with `dev` / `start` (its optional
-  company id only selects the key broker's token, `key-broker.md` K6);
   `editor:saveImage` takes only the bytes and the document (main makes the path: `images/` beside it, a real folder —
   never a link —, the kind from the bytes, `wx`); `skills:publish` / `makePrivate` refuse a multi-line entry (`makePrivate` also a skill already
   shared); `fs:createFile` / `rename` / `move` / `copyFromExternal` / `copy` never replace an

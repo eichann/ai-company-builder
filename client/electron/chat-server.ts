@@ -203,6 +203,11 @@ export interface ChatServerConfig extends AgentHost {
    */
   getWriteGuard?: (companyId: string, companyRoot: string) => Promise<WriteGuard | undefined>
   /**
+   * The places the app lets the member open now (allowed-roots.ts AllowedRoots): the API key's file tools open nothing
+   * else, every link resolved (chat-tools.ts `ToolPlaces`). Absent = the turn's company folder alone bounds them.
+   */
+  localPaths?: { validate(inputPath: string): string }
+  /**
    * The member's AI sandbox setting for this company and this computer's facts
    * (「AI の囲い」, sandbox-policy.ts); undefined = unknown (off this turn).
    */
@@ -810,8 +815,9 @@ export async function startChatServer(config: ChatServerConfig) {
     const unnamedBelow = stepArea && typeof stepArea === 'object' && 'run' in stepArea && 'place' in stepArea && stepArea.place
       ? [`${stepArea.place}/.personal/${stepArea.folder}`] : undefined
     const toolEventContext = { companyId, companyRoot: companyRootPath, turnId: crypto.randomUUID(), department: activeDepartment?.folder, onFileCreated, ...(unnamedBelow ? { unnamedBelow } : {}) }
-    // 「AI の囲い」: the member's sandbox for this turn (agent-sandbox.md).
-    const sandboxInput = connection.ownsConversation && companyId && companyRootPath
+    // 「AI の囲い」: the member's sandbox for this turn (agent-sandbox.md). The API key too: its commands run as the
+    // member's OS user with no sandbox of their own, so enforce degrades — stopped by 「AI を使えなくする」, else marked.
+    const sandboxInput = companyId && companyRootPath
       ? await Promise.resolve(config.getAgentSandbox?.(companyId, companyRootPath)).catch(() => undefined) : undefined
     const sandboxDecision = sandboxInput ? decideTurnSandbox(sandboxInput.settings, sandboxInput.host, can.sandbox && sandboxPlatform(process.platform)) : undefined
     if (sandboxDecision && sandboxDecision.mode !== 'off' && sandboxDecision.degraded) {
@@ -886,8 +892,9 @@ export async function startChatServer(config: ChatServerConfig) {
     const tools = (() => {
       if (connection.ownsConversation) return undefined
       const toolEvents = turnToolEvents(host, authMode, modelRequest)
-      const fsTools = workingDirectory ? createFileSystemTools(workingDirectory, config.requestToolApproval, writeGuard, toolEvents, turnEnv, turnStop?.toolStopped) : undefined
-      const skillTools = skillInfo?.skillFolderPath ? createSkillTools(skillInfo.skillFolderPath, toolEvents, turnStop?.toolStopped) : undefined
+      const places = { companyRoot: companyRootPath, allowed: config.localPaths }
+      const fsTools = workingDirectory ? createFileSystemTools(workingDirectory, config.requestToolApproval, writeGuard, toolEvents, turnEnv, turnStop?.toolStopped, places) : undefined
+      const skillTools = skillInfo?.skillFolderPath ? createSkillTools(skillInfo.skillFolderPath, toolEvents, turnStop?.toolStopped, places) : undefined
       if (!fsTools && !skillTools) return undefined
       return { ...fsTools, ...skillTools }
     })()

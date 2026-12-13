@@ -1,7 +1,6 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { NewSkillWizard } from '../features/skills/components/NewSkillWizard'
 import { CopySkillModal } from '../features/skills/components/CopySkillModal'
-import { ToolViewer } from '../features/skills/components/ToolViewer'
 import { FindPalette } from '../features/search/components/FindPalette'
 import { RECORDS_TABLE_PALETTE_ACTION } from '../features/records-table/entry'
 import { MANUAL_PALETTE_ACTION } from '../features/editor/manual'
@@ -70,7 +69,7 @@ interface Props {
   setShowBackupHistory: Dispatch<SetStateAction<boolean>>
 }
 
-/** What opens over the main screen: skill dialogs, Cmd+P, settings, backups, a skill's tool, the sync preview and notice. */
+/** What opens over the main screen: skill dialogs, Cmd+P, settings, backups, the sync preview and notice. */
 export function AppDialogs(props: Props) {
   const { companyId, rootPath, departments, skillPlaces, unsyncedFolders, skillsTab, sync } = props
   const { showFileSearch, onCloseFileSearch, onFileSearchSelect, showSettings, settingsFocus, onCloseSettings, showBackupHistory, setShowBackupHistory } = props
@@ -144,20 +143,6 @@ export function AppDialogs(props: Props) {
           onClose={() => setShowBackupHistory(false)}
           rootPath={rootPath}
         />
-
-        {/* Tool Viewer */}
-        {skillsTab.activeTool && (
-          <div className="fixed inset-0 z-dialog bg-scrim flex items-center justify-center p-8">
-            <div className="w-full h-full max-w-6xl max-h-[90vh] rounded-card overflow-hidden shadow-dialog">
-              <ToolViewer
-                tool={skillsTab.activeTool.tool}
-                port={skillsTab.activeTool.port}
-                color="#6366f1"
-                onClose={() => skillsTab.setActiveTool(null)}
-              />
-            </div>
-          </div>
-        )}
 
         {/* Sync Preview Dialog */}
         {sync.previewData && (

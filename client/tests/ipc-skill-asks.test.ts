@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { shelfVersionOf } from '../shared/skill-shelf.ts'
-import { verifySkillShareFiles, SKILL_ASK_NOT_A_PLACE, SKILL_PLACE_LINKED, SKILL_PLACE_MISMATCH } from '../shared/skill-asks.ts'
+import { verifySkillShareFiles, SKILL_ASK_LINKED, SKILL_ASK_NOT_A_PLACE, SKILL_PLACE_LINKED, SKILL_PLACE_MISMATCH } from '../shared/skill-asks.ts'
 import { approvalPayloadCanonical, skillSharePayload } from '../../shared/core/approvals.ts'
 import { readLocalPrivateSkills, setLocalPrivateSkill } from '../electron/sync/local-ignores.ts'
 import { SHELF_NOT_HERE_MESSAGE } from '../shared/skill-shelf.ts'
@@ -283,6 +283,97 @@ test('skillAsk:ask refuses a Skill holding a file the approver could not read, a
   assert.match(state.askRefusal ?? '', /logo\.png/)
   fs.rmSync(path.join(root, '営業部/.claude/skills/visit/logo.png'))
   assert.equal((await h.invoke<{ askRefusal: string | null }>('skillAsk:state', root, skill)).askRefusal, null)
+})
+
+// Codex audit #12 (2026-12-13): the place and name were taken from the path as named while the files were read where a
+// link led — another department's Skill (or anything in the company folder) went up as this place's, to an approver who
+// may not read it there. Every step from the company folder to the Skill's folder must be a real folder.
+test('skillAsk never reads a Skill through a link: the Skill\'s folder, skills or .claude a link → refused, nothing sent', { skip: process.platform === 'win32' }, async () => {
+  const cases: Array<[string, (root: string) => void]> = [
+    ['the Skill\'s folder a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude/skills'), { recursive: true }); fs.symlinkSync(path.join(root, '経理部/.claude/skills/visit'), path.join(root, '営業部/.claude/skills/visit')) }],
+    ['skills a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude'), { recursive: true }); fs.symlinkSync(path.join(root, '経理部/.claude/skills'), path.join(root, '営業部/.claude/skills')) }],
+    ['the department\'s .claude a link', root => fs.symlinkSync(path.join(root, '経理部/.claude'), path.join(root, '営業部/.claude'))],
+  ]
+  let n = 0
+  for (const [what, link] of cases) {
+    const id = `ask-link-${n++}`
+    const root = await company(id)
+    writeFiles(root, { '経理部/.claude/skills/visit/SKILL.md': '経理部だけの手順' })
+    link(root)
+    let posts = 0
+    h.server.on('POST', `/api/companies/${id}/skill-asks`, () => { posts++; return { status: 201, json: { success: true, data: {} } } })
+    h.server.on('GET', `/api/companies/${id}/skill-asks`, { json: { success: true, data: { asks: [] } } })
+    const skill = path.join(root, '営業部/.claude/skills/visit')
+    assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: false, error: SKILL_ASK_LINKED }, what)
+    assert.equal(posts, 0, what)
+    assert.deepEqual(await h.invoke('skillAsk:state', root, skill), { success: false, error: SKILL_ASK_LINKED }, what)
+  }
+})
+
+// Codex round 1 on the fix above: the steps were checked around the read, but each file was opened by name — one
+// swapped for a link (or a folder above it swapped and put back) between listing and reading sent another file's
+// bytes; and a hard link has no link to see. Every file is opened bound to what was checked (verified-files.ts).
+test('skillAsk:ask refuses a file swapped for a link while it is read, and a hard-linked file, sending nothing', { skip: process.platform === 'win32' }, async () => {
+  const { verifiedFileHooks, HARD_LINK_MESSAGE } = await import('../electron/verified-files.ts')
+  const root = await company('ask-race')
+  writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'visit', '経理部/秘密.md': '経理部だけの本文' })
+  let posts = 0
+  h.server.on('POST', '/api/companies/ask-race/skill-asks', () => { posts++; return { status: 201, json: { success: true, data: {} } } })
+  const skill = path.join(root, '営業部/.claude/skills/visit')
+  const file = path.join(skill, 'SKILL.md')
+  verifiedFileHooks.beforeOpen = real => {
+    if (real !== file) return // the folder's listing first: the swap is at the file's own open
+    verifiedFileHooks.beforeOpen = undefined
+    fs.rmSync(file)
+    fs.symlinkSync(path.join(root, '経理部/秘密.md'), file)
+  }
+  try {
+    const raced = await h.invoke<{ success: boolean }>('skillAsk:ask', root, skill)
+    assert.equal(raced.success, false)
+    assert.equal(posts, 0)
+  } finally {
+    verifiedFileHooks.beforeOpen = undefined
+  }
+  fs.rmSync(file)
+  fs.writeFileSync(file, 'visit')
+  fs.linkSync(path.join(root, '経理部/秘密.md'), path.join(skill, 'notes.md'))
+  assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: false, error: HARD_LINK_MESSAGE })
+  assert.equal(posts, 0)
+  fs.rmSync(path.join(skill, 'notes.md'))
+  assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: true })
+})
+
+// Codex round 2: the files listed and the bytes sent come from the same bound reads — a file gone or turned into a
+// folder between the listing and its read fails the ask; what is sent is what was read through the opened file.
+test('skillAsk:ask fails when a listed file vanishes or becomes a folder before it is read, and sends the bytes it read', { skip: process.platform === 'win32' }, async () => {
+  const { verifiedFileHooks } = await import('../electron/verified-files.ts')
+  const root = await company('ask-vanish')
+  writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'visit', '営業部/.claude/skills/visit/notes.md': 'n' })
+  const posted: Array<{ files: Array<{ path: string; base64: string }> }> = []
+  h.server.on('POST', '/api/companies/ask-vanish/skill-asks', req => { posted.push(JSON.parse(req.body!)); return { status: 201, json: { success: true, data: {} } } })
+  const skill = path.join(root, '営業部/.claude/skills/visit')
+  const notes = path.join(skill, 'notes.md')
+  const at = (swap: () => void) => { verifiedFileHooks.beforeOpen = real => { if (real !== notes) return; verifiedFileHooks.beforeOpen = undefined; swap() } }
+  try {
+    at(() => fs.rmSync(notes))
+    assert.equal((await h.invoke<{ success: boolean }>('skillAsk:ask', root, skill)).success, false, 'vanished')
+    fs.mkdirSync(notes)
+    fs.writeFileSync(path.join(notes, 'x.md'), 'x')
+    fs.rmSync(notes, { recursive: true })
+    fs.writeFileSync(notes, 'n')
+    at(() => { fs.rmSync(notes); fs.mkdirSync(notes) })
+    assert.equal((await h.invoke<{ success: boolean }>('skillAsk:ask', root, skill)).success, false, 'became a folder')
+    assert.equal(posted.length, 0)
+    fs.rmSync(notes, { recursive: true })
+    fs.writeFileSync(notes, 'n')
+    // Changed in place before its read: the bytes sent are those read (the same file, its new bytes).
+    at(() => fs.writeFileSync(notes, 'changed'))
+    assert.deepEqual(await h.invoke('skillAsk:ask', root, skill), { success: true })
+    const sent = posted[0].files.find(f => f.path === 'notes.md')
+    assert.equal(Buffer.from(sent!.base64, 'base64').toString(), 'changed')
+  } finally {
+    verifiedFileHooks.beforeOpen = undefined
+  }
 })
 
 test('the approval card and its list are asked with the kinds this app shows (a Skill asked to be shared)', async () => {

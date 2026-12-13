@@ -81,6 +81,7 @@ import { registerDownloadChoicesIpc } from './features/download-choices/ipc'
 import { wirePrivateFolders } from './features/private-folders/wire'
 import type { PrivateFolderGuards } from './features/private-folders/guards'
 import { wireKeyBroker } from './features/broker/wire'
+import { registerShellIpc } from './features/shell/ipc'
 import { registerGoogleIpc } from './features/google/ipc'
 import { createDrivePicking, driveFileViewUrl } from './features/google/drive'
 import { driveFolderSharingText, drivePickRefusedText } from '../../shared/core/google-drive'
@@ -594,7 +595,9 @@ const writeAccessStore = createWriteAccessStore({
   onChange: (companyId, access) => appWindow.send('writeAccess:changed', { companyId, access }),
 })
 // The key broker's tokens, the member's own keys and skills' tools (features/broker).
-const { tokens: brokerTokens } = wireKeyBroker(ipc, { serverUrl: getServerApiUrl, session, paths: allowedRoots, shellEnv, shell: desktopShell, lifecycle })
+const { tokens: brokerTokens } = wireKeyBroker(ipc, { serverUrl: getServerApiUrl, session, paths: allowedRoots })
+// Links in the member's browser (http / https / mailto, a connector's declared app link: external-url.ts).
+registerShellIpc(ipc, { shell: desktopShell })
 // 「Google で許可」 (features/google): the session stays here; the sign-in page opens in the browser.
 const googleApi = registerGoogleIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 // Google Drive (google-drive.md): the person picks in Google Picker in their own browser (a one-time pick

@@ -8,11 +8,6 @@ import {
   PencilSimple,
   X,
   CaretRight,
-  Wrench,
-  Play,
-  Stop,
-  ArrowSquareOut,
-  CircleNotch,
   Eye,
   EyeSlash,
   CloudArrowUp,
@@ -22,15 +17,13 @@ import {
   ChatCircleText,
   FolderOpen
 } from '@phosphor-icons/react'
-import type { ShelfSendAnswer, Skill, SkillTool } from '../model'
-import { startSkillTool, stopSkillTool } from '../api'
-import { useAppStore } from '../../../stores/appStore'
+import type { ShelfSendAnswer, Skill } from '../model'
 import { SHELF_CLASH_NOTE, SHELF_COMPANY_NOTE, SHELF_EDITING_NOTE, SHELF_EDITING_TITLE, SHELF_OUTPUTS_GO_BACK, SHELF_OUTPUTS_LEAVE_OUT, SHELF_OUTPUTS_NOTE, SHELF_OUTPUTS_QUESTION, SHELF_PUBLISH_CONFIRM, SHELF_REPLACE_CONFIRM, SHELF_REQUEST_CONFIRM, SHELF_RESTORE_CONFIRM, type KeptAside, shelfEditTexts, shelfKeptAsideNote, shelfMarkTitle, shelfNewerText, shelfRequestStateText } from '../../../../shared/skill-shelf'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import type { SkillAskActions } from '../api'
 import { SkillShareSection } from './SkillShareSection'
 
-type TabId = 'overview' | 'rules' | 'references' | 'scripts' | 'tools'
+type TabId = 'overview' | 'rules' | 'references' | 'scripts'
 
 interface SkillDetailPanelProps {
   skill: Skill
@@ -38,7 +31,6 @@ interface SkillDetailPanelProps {
   onClose: () => void
   onExecute: () => void
   onEditFile: (filePath: string) => void
-  onOpenTool?: (tool: SkillTool, port: number) => void
   onPublish?: (skill: Skill) => Promise<string | null>
   onToggleNurturing?: (skill: Skill) => Promise<string | null>
   companyShelf?: CompanyShelfActions
@@ -72,7 +64,6 @@ export function SkillDetailPanel({
   onClose,
   onExecute,
   onEditFile,
-  onOpenTool,
   onPublish,
   onToggleNurturing,
   companyShelf,
@@ -82,14 +73,11 @@ export function SkillDetailPanel({
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<TabId>('overview')
 
-  const hasTools = skill.files.tools && skill.files.tools.length > 0
-
-  const tabs: { id: TabId; label: string; icon: React.ReactNode; hidden?: boolean }[] = [
+  const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
     { id: 'overview', label: t('skillDetail.overview'), icon: <FileText size={14} /> },
     { id: 'rules', label: t('skillDetail.rules'), icon: <BookOpen size={14} /> },
     { id: 'references', label: t('skillDetail.references'), icon: <FileText size={14} /> },
     { id: 'scripts', label: t('skillDetail.scripts'), icon: <Code size={14} /> },
-    { id: 'tools', label: t('skillDetail.tools', 'Tools'), icon: <Wrench size={14} />, hidden: !hasTools },
   ]
 
   return (
@@ -136,7 +124,7 @@ export function SkillDetailPanel({
 
       {/* Tabs */}
       <div className="flex gap-1 px-5 py-2 border-b border-gray-200 dark:border-zinc-800">
-        {tabs.filter(tab => !tab.hidden).map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
@@ -179,13 +167,6 @@ export function SkillDetailPanel({
             files={skill.files.scripts || []}
             emptyMessage={t('skillDetail.noScripts')}
             onEditFile={onEditFile}
-          />
-        )}
-        {activeTab === 'tools' && (
-          <ToolsTab
-            tools={skill.files.tools || []}
-            color={color}
-            onOpenTool={onOpenTool}
           />
         )}
       </div>
@@ -559,187 +540,6 @@ function FileListTab({
           </div>
         </button>
       ))}
-    </div>
-  )
-}
-
-function ToolsTab({
-  tools,
-  color,
-  onOpenTool,
-}: {
-  tools: SkillTool[]
-  color: string
-  onOpenTool?: (tool: SkillTool, port: number) => void
-}) {
-  const { t } = useTranslation()
-  const [runningTools, setRunningTools] = useState<Map<string, number>>(new Map())
-  const [loadingTools, setLoadingTools] = useState<Set<string>>(new Set())
-
-  const handleStartTool = async (tool: SkillTool) => {
-    if (!tool.hasPackageJson || !tool.startCommand) return
-
-    setLoadingTools(prev => new Set(prev).add(tool.path))
-
-    try {
-      const result = await startSkillTool(tool.path, tool.startCommand, useAppStore.getState().currentCompany?.id)
-      if (result.success && result.port) {
-        setRunningTools(prev => new Map(prev).set(tool.path, result.port!))
-      } else {
-        console.error('Failed to start tool:', result.error)
-      }
-    } catch (error) {
-      console.error('Error starting tool:', error)
-    } finally {
-      setLoadingTools(prev => {
-        const next = new Set(prev)
-        next.delete(tool.path)
-        return next
-      })
-    }
-  }
-
-  const handleStopTool = async (tool: SkillTool) => {
-    setLoadingTools(prev => new Set(prev).add(tool.path))
-
-    try {
-      const result = await stopSkillTool(tool.path)
-      if (result.success) {
-        setRunningTools(prev => {
-          const next = new Map(prev)
-          next.delete(tool.path)
-          return next
-        })
-      }
-    } catch (error) {
-      console.error('Error stopping tool:', error)
-    } finally {
-      setLoadingTools(prev => {
-        const next = new Set(prev)
-        next.delete(tool.path)
-        return next
-      })
-    }
-  }
-
-  const handleOpenTool = (tool: SkillTool) => {
-    const port = runningTools.get(tool.path)
-    if (port && onOpenTool) {
-      onOpenTool(tool, port)
-    }
-  }
-
-  if (tools.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center h-32 text-gray-400 dark:text-zinc-600">
-        <Wrench size={24} className="mb-2" />
-        <p className="text-sm">{t('skillDetail.noTools', 'No tools available')}</p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-3">
-      {tools.map((tool) => {
-        const isRunning = runningTools.has(tool.path)
-        const isLoading = loadingTools.has(tool.path)
-        const port = runningTools.get(tool.path)
-
-        return (
-          <div
-            key={tool.path}
-            className="p-4 rounded-card bg-gray-100 dark:bg-white/[0.03] border border-gray-200 dark:border-zinc-800"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-3">
-                <div
-                  className="w-8 h-8 rounded-control flex items-center justify-center"
-                  style={{ backgroundColor: `${color}20` }}
-                >
-                  <Wrench size={16} weight="fill" style={{ color }} />
-                </div>
-                <div>
-                  <h4 className="text-sm font-medium text-gray-800 dark:text-zinc-200">
-                    {tool.displayName}
-                  </h4>
-                  <p className="text-xs text-gray-500 dark:text-zinc-500">
-                    {tool.name}
-                  </p>
-                </div>
-              </div>
-
-              {isRunning && (
-                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-green-100 dark:bg-green-900/30">
-                  <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
-                  <span className="text-xs text-green-700 dark:text-green-400">
-                    localhost:{port}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex gap-2">
-              {!isRunning ? (
-                <button
-                  onClick={() => handleStartTool(tool)}
-                  disabled={isLoading || !tool.hasPackageJson}
-                  className="
-                    flex-1 flex items-center justify-center gap-2
-                    py-2 rounded-control
-                    text-sm font-medium
-                    bg-gray-200 dark:bg-white/[0.06] hover:bg-gray-300 dark:hover:bg-white/[0.1]
-                    text-gray-700 dark:text-zinc-300
-                    disabled:opacity-50 disabled:cursor-not-allowed
-                    transition-colors
-                  "
-                >
-                  {isLoading ? (
-                    <CircleNotch size={14} className="animate-spin" />
-                  ) : (
-                    <Play size={14} weight="fill" />
-                  )}
-                  {t('skillDetail.startTool', 'Start')}
-                </button>
-              ) : (
-                <>
-                  <button
-                    onClick={() => handleOpenTool(tool)}
-                    className="
-                      flex-1 flex items-center justify-center gap-2
-                      py-2 rounded-control
-                      text-sm font-medium text-white
-                      transition-colors hover:brightness-110
-                    "
-                    style={{ backgroundColor: color }}
-                  >
-                    <ArrowSquareOut size={14} />
-                    {t('skillDetail.openTool', 'Open')}
-                  </button>
-                  <button
-                    onClick={() => handleStopTool(tool)}
-                    disabled={isLoading}
-                    className="
-                      flex items-center justify-center gap-2
-                      px-4 py-2 rounded-control
-                      text-sm font-medium
-                      bg-red-100 dark:bg-red-900/30 hover:bg-red-200 dark:hover:bg-red-900/50
-                      text-red-700 dark:text-red-400
-                      disabled:opacity-50 disabled:cursor-not-allowed
-                      transition-colors
-                    "
-                  >
-                    {isLoading ? (
-                      <CircleNotch size={14} className="animate-spin" />
-                    ) : (
-                      <Stop size={14} weight="fill" />
-                    )}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )
-      })}
     </div>
   )
 }

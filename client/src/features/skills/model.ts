@@ -7,16 +7,6 @@ import type { KeptAside, SkillShelfMark, SkillShelfRequestInfo } from '../../../
 import { chosenSkillPathOf } from '../../../shared/chosen-skill'
 import { COMPANY_TAB_ID } from '../../shared/lib/departments'
 
-/** A web app inside a skill's folder (`tools/<name>/`). */
-export interface SkillTool {
-  name: string           // Folder name (e.g., "movie-studio")
-  displayName: string    // From package.json name or folder name
-  path: string           // Absolute path to tool directory
-  hasPackageJson: boolean
-  startCommand?: string  // "dev" or "start"
-  port?: number          // If running, the port number
-}
-
 export interface Skill {
   id: string
   name: string
@@ -37,7 +27,6 @@ export interface Skill {
     rules?: string[]      // Rule files
     references?: string[] // Reference files
     scripts?: string[]    // Script files
-    tools?: SkillTool[]   // Web app tools
   }
 }
 

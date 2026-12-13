@@ -10,7 +10,7 @@
  *
  * Two kinds:
  * - leftovers, never part of a skill: Python's bytecode, dependencies, caches,
- *   the desktop's files, a tool's log (tools:start). Kept out for everyone,
+ *   the desktop's files, the log older apps' tool runs wrote (`.tool-output.log`). Kept out for everyone,
  *   anywhere in the agents' folders.
  * - artifacts, part of a skill with a screen when someone who may share it says
  *   so: a lock file, a tool's `dist/` and `build/`. Kept out only for those who

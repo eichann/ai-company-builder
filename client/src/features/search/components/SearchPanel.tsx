@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Command, Globe, MagnifyingGlass, UserCircle, X } from '@phosphor-icons/react'
 import type { BundleKindsResult } from '../../../../../shared/types/records'
 import type { ConsultationTopic } from '../../../../shared/consultation-topics'
+import { PARTIAL_RESULTS_NOTE } from '../../../../shared/record-views'
 import { CALM } from '../../../../shared/thing-words'
 import { runCommand } from '../../../shared/commands/commands'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
@@ -222,6 +223,7 @@ export function SearchPanel(props: SearchPanelProps) {
         {searching && st && (
           <div className="px-3 pb-3 space-y-0.5 text-[10px] text-gray-400 dark:text-zinc-500" data-find-notes>
             {st.recordsFailed && <p>{st.recordsFailed}</p>}
+            {st.recordsMore && <p data-find-partial>{PARTIAL_RESULTS_NOTE}</p>}
             {st.filesFailed && <p>ファイルの中は探せませんでした</p>}
             {st.linesTruncated && (shownChip === null || shownChip === kindKey({ kind: 'file' })) && <p>ファイルの中に見つかったところが多いため、一部だけ出しています。言葉を増やすと絞れます</p>}
             {notOnDisk && <p>ダウンロードしていないフォルダのファイルは探していません</p>}
