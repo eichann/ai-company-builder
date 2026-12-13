@@ -200,6 +200,9 @@ describe('a check made before an await is asked again after it (authorization re
     const reads = callsOf(guards, /await jsonOrNull\(/g)
     expect(reads.length).toBeGreaterThan(0)
     expect(reads.filter(i => !/holderAfterAwait\(c\)/.test(after(guards, i, 3))), 'call holderAfterAwait(c) right after the await').toEqual([])
+    // One re-read of a token after an await (`holderAgain`): `recordTokenNow` is called only at the door and inside it.
+    const readers = files().flatMap(f => [...text(f).matchAll(/\brecordTokenNow\(/g)].filter(m => !/function\s+$/.test(text(f).slice(Math.max(0, (m.index ?? 0) - 30), m.index))).map(() => f))
+    expect(readers.sort(), 'read a token again with holderAgain(c, h, needs)').toEqual(['routes/guards.ts', 'routes/record-ai-auth.ts'])
     // The answer gate: every record-token request's success leaves only while the same token holds (Codex round 1).
     expect(guards).toMatch(/await next\(\)\n\s*answeredWhileHeld\(c, needs, holder\)/)
     const tokenRoutes = files().filter(f => f.startsWith('routes/') && f !== 'routes/guards.ts' && /\b(aiReads|aiActs|recordToken\()/.test(text(f)))

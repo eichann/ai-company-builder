@@ -58,11 +58,11 @@ import { services } from '../composition'
 import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
-import { aiActor, keyedWrite, noteEffect, refusedBeforeWriting } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite, noteEffect } from './record-ai-auth'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
-import { aiActs, aiReads, recordTokenNow, serviceBody } from './guards'
+import { aiActs, aiReads, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const recordsAiRoute = new Hono()
@@ -110,7 +110,7 @@ recordsAiRoute.get('/minutes/:recordId/text', aiReads, async (c) => {
   return answer(c, await minutes.text(h.member, c.req.param('recordId'), {
     paged: c.req.query('paged') === '1',
     // The token read again after Google answered: revoked, fenced, stopped or out of its run's grant → nothing leaves.
-    current: () => { const now = recordTokenNow(c, 'read'); return now instanceof Response || now.tokenId !== h.tokenId ? null : now.member },
+    current: () => { const now = holderAgain(c, h, 'read'); return now instanceof Response ? null : now.member },
   }))
 })
 
@@ -129,8 +129,8 @@ recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {
   const h = c.var.holder
   // The token read again after git answered: revoked, fenced or stopped meanwhile → the missing-record answer.
   return named(c, h.member, await records.get(h.member, c.req.param('recordId'), () => {
-    const now = recordTokenNow(c, 'read')
-    return now instanceof Response || now.tokenId !== h.tokenId ? null : now.member
+    const now = holderAgain(c, h, 'read')
+    return now instanceof Response ? null : now.member
   }))
 })
 
@@ -147,9 +147,8 @@ recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
     const place = await recordEngine.checkPlace(now.member, body, true)
     if (!place.ok) return answer(c, place)
     // The place check awaited the repository: the holder is read again before the create (Codex follow-up round 1).
-    const after = recordTokenNow(c, 'act')
-    if (after instanceof Response) return refusedBeforeWriting(after)
-    if (after.tokenId !== now.tokenId) return refusedBeforeWriting(c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401))
+    const after = holderAgain(c, now)
+    if (after instanceof Response) return after
     const result = recordEngine.createByAi(after.member, aiActor(c, after), body)
     return answer(c, result, result.ok && result.value.reused ? 200 : 201)
   })
@@ -208,8 +207,7 @@ recordsAiRoute.post('/plugins/:pluginId/records/:recordId/operations/:operation'
     const r0 = await approvals.runOrRequest(cur.member, aiActor(c, cur), c.req.param('pluginId'), c.req.param('recordId'), c.req.param('operation'), body)
     // The token read again after the outside system answered (Codex round 2): revoked, fenced or stopped meanwhile →
     // the missing-record answer; what was sent or asked stays known to the run's key (`effect`), never in the body.
-    const now = recordTokenNow(c, 'read')
-    const r: Outcome<unknown> = now instanceof Response || now.tokenId !== h.tokenId ? withheld(r0) : r0
+    const r: Outcome<unknown> = holderAgain(c, h, 'read') instanceof Response ? withheld(r0) : r0
     const requested = r.ok && typeof r.value === 'object' && r.value !== null && (r.value as { outcome?: unknown }).outcome === 'approval-requested'
     noteEffect(c, r)
     return answer(c, r, requested ? 202 : 200)

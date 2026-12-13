@@ -2438,18 +2438,20 @@ POST /ai-runs/:runId/operations/:key/reconcile   { done }
 (`keyedWrite` → `recordTokenNow`: the body was awaited since the guard), and the write runs with that holder (test
 `ai-runs.test.ts` 「the same key twice…」, the grant taken away after the guard). A consultation's token (no run) is
 read again the same way, and an AI create reads it once more after the place check's await (`records-ai.ts`; test
-「a consultation's token read again before it writes」). **After the body is read** every body guard (`body(schema)`,
-`serviceBody`) reads the token again (`guards.ts` `holderAfterAwait`: the same token, else 401; the holder replaced by
+「a consultation's token read again before it writes」). Both use `holderAgain` (record-ai-auth.ts), **the one re-read of
+a token after an await**: a run stopped meanwhile answers as the write fence does, 403 `AI_STOPPED` (a 4xx: the key
+stays free), never the door's 503. **After the body is read** every body guard (`body(schema)`,
+`serviceBody`) reads the token again (`guards.ts` `holderAfterAwait` → `holderAgain`: the same token, else its refusal; the holder replaced by
 the fresh one), so no record-token route answers from the guard's read once its body was awaited (`/query`,
 `/item/:id/actions/…`, `/undo`, `/file-links`, every plugin route; authorization review follow-up round 3). An AI actor
 carries the token read again (`aiActor(c, h).held` → `actorGone` / `credentialGone`, `record-engine/types.ts`): a service
 that awaits the outside asks it before it sends or writes (a plugin precheck's `now`, a Drive put's `beforeSend`, a
 mail draft's `draftAfterAwait`), the engine's action asks it at its write. **The answer gate** (`guards.ts`
 `answeredWhileHeld`, after the handler): a 2xx answer of any record-token route leaves only while the same token
-still holds, read again with no await — else the token's own refusal (401, a stopped run's 503) replaces it, headers
+still holds (`holderAgain`, no await) — else the token's own refusal replaces it, headers
 included; a refusal passes as it is, and a write already done stays done (its run key settled inside the handler).
-Test: `outbound-mail.test.ts` 「the AI's token revoked while the calendar is read: 401…」. A refusal made from that re-read before anything was written frees the run's key
-whatever its status (`refusedBeforeWriting` → `KeyedAnswer.nothingDone`; a stopped run's token answers its own 503).
+Test: `outbound-mail.test.ts` 「the AI's token revoked while the calendar is read: 401…」. `tokenHeld` (an actor's
+`held`) is `holderAgain` too.
 Tests: `ai-runs.test.ts` 「…a query, an action, an undo and a file link answer 401…」, `answer-after-await-inventory.test.ts`
 (round 3: the guards, every `aiActor(c, …)`, the services that ask it). Another request
   with that key → 409 `OPERATION_KEY_REUSED`; one still in flight → 409 `OPERATION_IN_PROGRESS`; a refused

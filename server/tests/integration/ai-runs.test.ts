@@ -521,8 +521,7 @@ describe('the fence again at the write (records.md "Execution runs": "Fenced at 
       release = () => { for (const x of s.ok ? s.value.active : []) services.agentStops.release(owner, x.id) }
     }, '止められた後に作る', 'create-after-stop')
     release()
-    // The token is read again after the place check (Codex follow-up round 1): a stopped run's token answers its own 503.
-    expect(stopped).toMatchObject({ status: 503, body: { code: 'AI_STOPPED' } })
+    expect(stopped).toMatchObject({ status: 403, body: { code: 'AI_STOPPED' } })
     expect(count('止められた後に作る')).toBe(0)
 
     const expired = await during(() => later(6 * MINUTE), '期限切れの後に作る', 'create-after-expiry')

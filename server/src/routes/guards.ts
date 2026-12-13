@@ -41,7 +41,7 @@ import { services } from '../composition'
 import { hasFullAccess, NOT_MEMBER_ERROR, type Member } from '../services/access'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { tagged } from './guard-tags'
-import { recordTokenNow } from './record-ai-auth'
+import { holderAgain, recordTokenNow } from './record-ai-auth'
 
 export { guardKind, ownCredential, publicRoute } from './guard-tags'
 
@@ -171,9 +171,10 @@ function holderAfterAwait(c: Context): Response | null {
   const needs = tokenNeeds.get(c)
   if (!needs) return null
   const before = c.get('holder') as RecordTokenHolder | undefined
-  const now = recordTokenNow(c, needs)
+  if (!before) return c.json(unauthorized, 401)
+  // The one re-read of a token after an await (record-ai-auth.ts `holderAgain`).
+  const now = holderAgain(c, before, needs)
   if (now instanceof Response) return now
-  if (!before || now.tokenId !== before.tokenId) return c.json(unauthorized, 401)
   c.set('holder', now)
   return null
 }
@@ -190,9 +191,9 @@ function answeredWhileHeld(c: Context, needs: 'read' | 'act', guarded: RecordTok
   // and the re-read may build its refusal (Codex follow-up round 2).
   const answer = c.res
   c.res = undefined
-  const now = recordTokenNow(c, needs)
-  if (!(now instanceof Response) && now.tokenId === guarded.tokenId) { c.res = answer; return }
-  c.res = now instanceof Response ? now : c.json(unauthorized, 401)
+  const now = holderAgain(c, guarded, needs)
+  if (!(now instanceof Response)) { c.res = answer; return }
+  c.res = now
 }
 
 /** The record token's holder as it is now, or the refusal (record-ai-auth.ts `recordTokenNow`: one copy). */
