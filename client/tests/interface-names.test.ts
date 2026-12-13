@@ -13,6 +13,7 @@ import { withLegacyInterfaceNames, type TypeDefinition } from '../../shared/core
 import { dropLinkPlan } from '../shared/link-drop'
 import { thingKindOf } from '../shared/thing-words'
 import { screensOfPackage } from '../electron/features/plugins/screens'
+import { actionToolSpecs } from '../electron/records/tools'
 
 const defs = new Map(coreTypeDefinitions().map(d => [d.name, d]))
 const customerOld: TypeDefinition = { ...defs.get('project')!, name: 'customer', label: '顧客', implements: ['counterpart'], links: {} }
@@ -66,4 +67,11 @@ test('a package saying min_app_build shows its screens only on that build or lat
   assert.equal(screensOfPackage(REF, needs, ALL, undefined), null)
   assert.equal(screensOfPackage(REF, needs, ALL, '0.8.0+nogit.00000000000000'), null)
   assert.ok(screensOfPackage(REF, needs, ALL, '0.8.0+abc1234.20261214000000'))
+})
+
+test('the AI is told 「始めた人」 where the card says it, never 「依頼した人」 of a work', () => {
+  const specs = actionToolSpecs(coreTypeDefinitions(), { askedTurn: true })
+  const cancel = specs.find(s => s.name === 'task__cancel')!
+  assert.match(cancel.description, /始めた人/)
+  for (const s of specs) assert.doesNotMatch(s.description, /依頼した人/, s.name)
 })

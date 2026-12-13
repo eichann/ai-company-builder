@@ -183,8 +183,10 @@ The dependency points one way: **business → connector**. (#372's first cut had
   `secret`), approval rights (`approve`, `approver`).
 - `min_app_build` (optional, any contract): the commit date (`"YYYYMMDDHHmmss"`) of the oldest desktop-app build
   the package works with; required when it writes an interface's new name (`work`, `actor`, `artifact`), at or
-  after the apps that read them (`records.md` "Interface names"). An app older than it shows none of its screens;
-  an app before the key refuses the package (unknown key).
+  after the apps that read them (`records.md` "Interface names"). **It gates the package's screens only** (`ui`, the one
+  part of `plugin.yaml` an app reads, `screensOfPackage`): an app older than it shows none of them; an app before the key
+  refuses the manifest (unknown key), so none either. Its steps still run on an older app — their procedure is text, and
+  the definitions an app reads come from `GET /records/types` (old names for an older app). Not a whole-package minimum.
 - `contract` must be one of `PLUGIN_CONTRACTS` (1, 2 or 3 — "Contract 2", "Contract 3" below); another value →
   not used (0.17's plugin contract). A contract-1 package is read exactly as before.
 - **One destination**: `base_url` through `parseRelayBaseUrl` (https, port 443, exact public host,

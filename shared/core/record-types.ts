@@ -872,6 +872,9 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
   else {
     for (const i of implementsRaw) {
       if (!isInterfaceName(i)) { err(`共通の型「${String(i)}」はありません`); continue }
+      // One interface under its old and its new name (records.md "Interface names") would be claimed twice.
+      const twice = implementsList.find(j => j !== i && canonicalInterface(j) === canonicalInterface(i))
+      if (twice !== undefined) { err(`共通の型「${twice}」と「${String(i)}」は同じものです。どちらか1つにしてください`); continue }
       implementsList.push(i)
       for (const problem of interfaceProblems(i, { fields, final })) err(problem)
     }

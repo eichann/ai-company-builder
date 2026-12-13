@@ -1009,8 +1009,11 @@ Three interfaces have new names: **`work`** (仕事, was `request`), **`actor`**
   cutoff (`validatePluginPackage` → `newNamesProblems`; the shelf passes the server's cutoff in effect): apps read
   `plugin.yaml` from disk, so the server cannot send them the old names. While the cutoff is null such a package
   is refused on the shelf. An app at or after the build shows its screens (`screensOfPackage`); an older one of
-  this generation shows none; an app before it refuses the unknown key (unusable, also none). Old names need
-  nothing. Tests: `server/tests/unit/interface-names.test.ts`, `client/tests/interface-names.test.ts`.
+  this generation shows none; an app before it refuses the unknown key (also none). Only the screens: steps still
+  run (`plugins.md` "min_app_build"). Old names need nothing. A type claiming one interface under both names
+  (`implements: [actor, counterpart]`) is a parser error.
+- A mapping's `links` entry on an interface link names no type, so the import never matches it to an object
+  (`plugin-import.ts` `linkedRecords`; before, a type sharing the interface's written name matched). Tests: `server/tests/unit/interface-names.test.ts`, `client/tests/interface-names.test.ts`.
 - **「始めた人」**: `requested_by` stays in the contract; its label 「依頼した人」 on a type claiming `work` is shown as
   「始めた人」 (`fieldLabel`, display only: the card's fields, the records table's columns, an action's arguments;
   a label a company or plugin chose is shown as written). The AI's tool words say 始めた人.

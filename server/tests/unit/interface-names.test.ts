@@ -29,7 +29,7 @@ function parse(name: string, text: string): TypeDefinition {
   if (!r.ok) throw new Error(r.errors.join('\n'))
   return r.definition
 }
-const guest = (implementsList: string, linkTarget: string, version = 1) => parse('guest', `---
+const GUEST_TEXT = (implementsList: string, linkTarget = 'work', version = 1) => `---
 label: ゲスト
 version: ${version}
 storage: server
@@ -48,7 +48,8 @@ initial: active
 final: []
 actions: {}
 ---
-`)
+`
+const guest = (implementsList: string, linkTarget: string, version = 1) => parse('guest', GUEST_TEXT(implementsList, linkTarget, version))
 
 describe('the alias table and its accessors', () => {
   it('old and new names answer alike; a new one back to its old', () => {
@@ -85,6 +86,14 @@ describe('the alias table and its accessors', () => {
     expect(builtSince('0.0.1+abc1234.20261214000000', cutoff)).toBe(true)
     expect(builtSince('0.0.1+abc1234.20261213235959', cutoff)).toBe(false)
     for (const v of [undefined, null, '', 'nonsense', '0.0.1', '0.0.1+nogit.00000000000000']) expect(builtSince(v, cutoff), String(v)).toBe(false)
+  })
+})
+
+describe('one interface under two names', () => {
+  it('a type claiming it both ways is refused; each way alone is fine', () => {
+    expect(parseTypeFile('guest', GUEST_TEXT('actor, counterpart')).ok).toBe(false)
+    expect(parseTypeFile('guest', GUEST_TEXT('counterpart, actor')).ok).toBe(false)
+    for (const one of ['actor', 'counterpart']) expect(parseTypeFile('guest', GUEST_TEXT(one)).ok, one).toBe(true)
   })
 })
 
