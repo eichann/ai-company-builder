@@ -168,7 +168,13 @@ function TypedAddress({ onBack, onComplete }: { onBack: () => void; onComplete: 
       const result = await validateServerUrl(normalizedUrl)
       if (!onScreen.current) return
       if (result.valid) {
-        await setServerUrl(normalizedUrl)
+        // Main checks the address again and asks the member in its own dialog; only its yes saves it.
+        const saved = await setServerUrl(normalizedUrl)
+        if (!onScreen.current) return
+        if (!saved.success) {
+          setError(saved.error || 'このアドレスにつながりませんでした')
+          return
+        }
         setValidated(true)
         setTimeout(() => onComplete(), 500)
       } else {

@@ -1145,7 +1145,7 @@ contract.type IpcInvokeChannels.'config:setApiKey' = 'config:setApiKey': { args:
 contract.type IpcInvokeChannels.'config:setAuthMode' = 'config:setAuthMode': { args: [mode: AuthMode]; result: boolean }
 contract.type IpcInvokeChannels.'config:setBrowserOperatorToolset' = 'config:setBrowserOperatorToolset': { args: [toolset: BrowserOperatorToolset]; result: boolean }
 contract.type IpcInvokeChannels.'config:setPermissionMode' = 'config:setPermissionMode': { args: [mode: PermissionMode]; result: boolean }
-contract.type IpcInvokeChannels.'config:setServerUrl' = 'config:setServerUrl': { args: [url: string]; result: boolean }
+contract.type IpcInvokeChannels.'config:setServerUrl' = 'config:setServerUrl': { args: [url: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'config:validateServerUrl' = 'config:validateServerUrl': { args: [url: string]; result: ServerUrlValidation }
 contract.type IpcInvokeChannels.'dialog:selectDirectory' = 'dialog:selectDirectory': { args: []; result: string | null }
 contract.type IpcInvokeChannels.'docView:close' = 'docView:close': { args: [viewId: number, keepPlace?: boolean]; result: void }
@@ -1587,8 +1587,8 @@ main.handle config:setApiKey @ features/settings/ipc.ts (apiKey: string)
 main.handle config:setAuthMode @ features/settings/ipc.ts (mode: 'claude-code' | 'codex' | 'api-key')
 main.handle config:setBrowserOperatorToolset @ features/settings/ipc.ts (toolset: BrowserOperatorToolset)
 main.handle config:setPermissionMode @ features/settings/ipc.ts (mode: PermissionMode)
-main.handle config:setServerUrl @ features/settings/ipc.ts (url: string)
-main.handle config:validateServerUrl @ features/settings/ipc.ts (url: string)
+main.handle config:setServerUrl @ features/settings/server-address-ipc.ts (url: string)
+main.handle config:validateServerUrl @ features/settings/server-address-ipc.ts (url: string)
 main.handle dialog:selectDirectory @ features/fs/ipc.ts ()
 main.handle docView:close @ features/doc-frames/ipc.ts (viewId, keepPlace)
 main.handle docView:findQuote @ features/doc-frames/ipc.ts (viewId, index)
@@ -2576,7 +2576,7 @@ preload setPrivateFolderMembers : (companyId: string, scopeId: string, input: Se
 preload setRecordSwitch -> invoke recordSwitches:set($0, $1, $2)
 preload setRecordSwitch : (companyId: string, which: "tasks" | "meetings" | "messages" | "replyRequests" | "decisions" | "projects", value: RecordSwitchValue) => Promise<RecordSwitchesResult>
 preload setServerUrl -> invoke config:setServerUrl($0)
-preload setServerUrl : (url: string) => Promise<boolean>
+preload setServerUrl : (url: string) => Promise<SimpleResult>
 preload setSlackFeature -> invoke slack:setFeature($0, $1, $2)
 preload setSlackFeature : (companyId: string, feature: "read" | "reply" | "notices" | "own_history", on: boolean) => Promise<SlackStatusResult>
 preload setTomariMemoLine -> invoke tomari:setMemoLine($0, $1, $2)

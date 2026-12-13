@@ -29,6 +29,8 @@ import { makeTempDir } from '../../../shared/testing/temp-dirs'
 export const SERVER_URL = 'http://acb-server.test'
 
 export interface ServerRequest {
+  /** The origin it went to (SERVER_URL, or one of `otherOrigins`). */
+  origin?: string
   method: string
   path: string
   headers: Headers
@@ -44,6 +46,8 @@ export class FakeServer {
   private routes: Route[] = []
   /** true: every request to the server fails like a lost connection. */
   offline = false
+  /** Other origins answered by the same routes (another ACB server the app may be pointed at). */
+  readonly otherOrigins = new Set<string>()
 
   on(method: string, routePath: string | RegExp, reply: Route['reply']): this {
     this.routes.unshift({ method, path: routePath, reply })
@@ -63,9 +67,9 @@ export class FakeServer {
 
   async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
-    if (url.origin !== SERVER_URL || this.offline) throw new TypeError('fetch failed')
+    if ((url.origin !== SERVER_URL && !this.otherOrigins.has(url.origin)) || this.offline) throw new TypeError('fetch failed')
     const body = init?.body == null ? null : String(init.body)
-    const req: ServerRequest = { method: (init?.method ?? 'GET').toUpperCase(), path: url.pathname + url.search, headers: new Headers(init?.headers), body }
+    const req: ServerRequest = { origin: url.origin, method: (init?.method ?? 'GET').toUpperCase(), path: url.pathname + url.search, headers: new Headers(init?.headers), body }
     this.requests.push(req)
     const route = this.routes.find(r => r.method === req.method && (typeof r.path === 'string' ? r.path === url.pathname : r.path.test(url.pathname)))
     const reply = route ? (typeof route.reply === 'function' ? route.reply(req) : route.reply) : { status: 404, json: { success: false, error: 'Not found' } }

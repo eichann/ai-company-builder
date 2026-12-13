@@ -46,7 +46,7 @@ installElectronAPI({
     if (params.get('validate') === 'hold') await held
     return url.includes('bad') ? { valid: false, error: 'このアドレスの会社のサーバーが見つかりません' } : { valid: true }
   },
-  setServerUrl: async url => { calls.push(['setServerUrl', url]); saved = url; return true },
+  setServerUrl: async url => { calls.push(['setServerUrl', url]); saved = url; return { success: true } },
   getAppLinkServerOffer: async () => (offered ? { server: offered } : null),
   acceptAppLinkServer: async shown => {
     calls.push(['acceptAppLinkServer', shown])

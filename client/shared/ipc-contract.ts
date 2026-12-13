@@ -910,7 +910,8 @@ export interface IpcInvokeChannels {
   'config:getBrowserOperatorToolset': { args: []; result: BrowserOperatorToolset }
   'config:setBrowserOperatorToolset': { args: [toolset: BrowserOperatorToolset]; result: boolean }
   'config:getServerUrl': { args: []; result: string | null }
-  'config:setServerUrl': { args: [url: string]; result: boolean }
+  // Main checks the address and asks the member in its own dialog before it changes (settings/server-address-ipc.ts)
+  'config:setServerUrl': { args: [url: string]; result: SimpleResult }
   'config:validateServerUrl': { args: [url: string]; result: ServerUrlValidation }
   // The server address from an invitation's 「アプリを開く」 link (features/app-link): offered, shown, accepted by the member
   'appLink:serverOffer': { args: []; result: { server: string } | null }

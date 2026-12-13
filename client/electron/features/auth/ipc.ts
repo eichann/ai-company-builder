@@ -39,7 +39,14 @@ function extractResponseMessageFromJson(data: unknown): string | undefined {
   return undefined
 }
 
-export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSignedOut, onSignedIn }: AuthDeps): void {
+export interface AuthControls {
+  /** The same as auth:signOut: tell the server (best effort), then forget the session here. */
+  signOut(): Promise<unknown>
+}
+
+const SIGN_OUT_TIMEOUT_MS = 5_000
+
+export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSignedOut, onSignedIn }: AuthDeps): AuthControls {
   async function parseJsonResponseSafe(response: Response): Promise<{
     json: unknown | null
     nonJsonError?: string
@@ -132,7 +139,9 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
     }
   })
 
-  ipc.handle('auth:signOut', async () => {
+  // Signed out on this computer even when the server cannot be told (offline): nothing here may
+  // keep using the old session. Also run before this computer's server changes (server-address-ipc.ts).
+  async function signOut(): Promise<{ success: boolean; error?: string }> {
     try {
       await fetch(`${serverUrl()}/api/auth/sign-out`, {
         method: 'POST',
@@ -141,18 +150,19 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
           'Origin': 'app://',
           'Cookie': session.cookies().join('; '),
         },
+        signal: AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS),
       })
       return { success: true }
     } catch (error) {
       console.error('Sign out error:', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     } finally {
-      // Signed out on this computer even when the server cannot be told
-      // (offline): nothing here may keep using the old session.
       session.clear()
       onSignedOut()
     }
-  })
+  }
+
+  ipc.handle('auth:signOut', () => signOut())
 
   ipc.handle('auth:getSession', async () => {
     try {
@@ -247,4 +257,6 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
+
+  return { signOut }
 }

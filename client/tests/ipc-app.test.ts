@@ -107,15 +107,7 @@ test('settings: extra environment names for AI processes — empty by default, s
   assert.deepEqual(await h.invoke('config:getAgentEnvPassthrough'), [])
 })
 
-test('config:validateServerUrl: only an ACB server is valid', async () => {
-  h.server.on('GET', '/api/config', { json: { success: true, data: { name: 'AI Company Builder', version: '1.2.3' } } })
-  assert.deepEqual(await h.invoke('config:validateServerUrl', `${SERVER_URL}//`), { valid: true, serverName: 'AI Company Builder', version: '1.2.3' })
-  h.server.on('GET', '/api/config', { json: { success: true, data: { name: 'Something else' } } })
-  assert.deepEqual(await h.invoke('config:validateServerUrl', SERVER_URL), { valid: false, error: 'Not an AI Company Builder server' })
-  h.server.on('GET', '/api/config', { status: 503, json: {} })
-  assert.deepEqual(await h.invoke('config:validateServerUrl', SERVER_URL), { valid: false, error: 'Server responded with status 503' })
-  assert.deepEqual(await h.invoke('config:validateServerUrl', 'http://elsewhere.test'), { valid: false, error: 'Could not connect: fetch failed' })
-})
+// config:validateServerUrl / setServerUrl: tests/ipc-server-address.test.ts (and server-address.test.ts).
 
 test('session: sign-in keeps the cookie for every proxied call; sign-out drops it', async () => {
   const user = { id: 'u1', email: 'me@example.com', name: 'Me' }
