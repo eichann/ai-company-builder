@@ -31,6 +31,7 @@ const REVIEWED: Record<string, string> = {
   'services/admin-home.ts': 'manager home: no paths (blocked syncs without paths), holding via the review',
   'services/agent-events.ts': 'AI activity: every path filtered by the manager\'s own read (resolveAccess)',
   'services/approvals.ts': 'dept_manager approver: only a manager who reads the record',
+  'services/approval-access.ts': 'dept_manager standing (who reads / approves a request): isHiddenFrom on the request\'s folder, and the place is read first (recordReader)',
   'services/absences.ts': 'department people, no place',
   'services/departments.ts': 'owner/admin routes; lists managers of a department',
   'services/plugins.ts': 'notifies department managers of a plugin, no place',

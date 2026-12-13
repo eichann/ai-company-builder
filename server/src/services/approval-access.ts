@@ -11,7 +11,7 @@
  */
 import { isSkillSharePayload, mayApprove, type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
-import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
+import { FULL_ACCESS_ROLES, isHiddenFrom } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { resolveSource, sourceRecordId, type Source } from '../../shared/core/source-slots'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
@@ -73,8 +73,20 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     const role = roleOfSpec(a.rule)
     return role !== null && roles !== null && roles.holders(companyId, a.pluginId, role, a.bundle).includes(userId)
   }
-  const managesFolder = (companyId: string, userId: string, folder: string | null) =>
-    folder !== null && folder !== '' && deps.managedFolders(companyId, userId).some(f => isSameOrAncestorPath(f, folder.normalize('NFC')))
+  /**
+   * Whether `userId` manages the department the request's folder is in — never through a gate (a private folder, a
+   * read-restricted place) at or above it they do not read (`isHiddenFrom`, owner decision 2026-12-13, private-folders.md
+   * "Names never leak"): managing a department does not reach into such a place. `role`: an absentee's is not known
+   * here, so a delegate is judged as a member (never wider).
+   */
+  const managesFolder = (companyId: string, userId: string, role: string, folder: string | null) => {
+    if (folder === null || folder === '') return false
+    const key = folder.normalize('NFC')
+    if (!deps.managedFolders(companyId, userId).some(f => isSameOrAncestorPath(f, key))) return false
+    return !isHiddenFrom(deps.companyData.forCompany(companyId).scopes.listWithRules(), key, userId, role)
+  }
+  /** Only the rules that ask it (`self`, `dept_manager`) look the department up. */
+  const asksManager = (a: ApprovalFacts) => a.rule === 'self' || a.rule === 'dept_manager'
 
   /** The request's current fixed content, when it is a plugin operation's (a Skill asked to be shared has no source). */
   function pluginPayloadOf(companyId: string, id: string): PluginApprovalPayload | null {
@@ -117,7 +129,7 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
   function standing(member: Member, a: ApprovalFacts): { ok: boolean; onBehalfOf: string | null } {
     const own = mayApprove(a.rule, {
       isRequester: a.requestedBy === member.userId,
-      isDeptManager: managesFolder(member.companyId, member.userId, a.folder),
+      isDeptManager: asksManager(a) && managesFolder(member.companyId, member.userId, member.role, a.folder),
       isAdmin: FULL_ACCESS_ROLES.has(member.role),
       holdsRole: holdsRole(member.companyId, a, member.userId),
     })
@@ -125,7 +137,7 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     for (const absentee of deps.actsFor?.(member.companyId, member.userId) ?? []) {
       const asThem = a.fields.assignee === absentee || mayApprove(a.rule, {
         isRequester: a.requestedBy === absentee,
-        isDeptManager: managesFolder(member.companyId, absentee, a.folder),
+        isDeptManager: asksManager(a) && managesFolder(member.companyId, absentee, 'member', a.folder),
         isAdmin: false,
         // A delegate stands in for an absent role holder too (plan C3).
         holdsRole: holdsRole(member.companyId, a, absentee),
