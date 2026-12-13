@@ -1,12 +1,11 @@
 /**
  * The key broker's short-lived tokens on this computer (K6,
- * .claude/rules/key-broker.md): one per consultation (or per tool started
- * from the app) and department, asked from POST …/me/broker-tokens with the
+ * .claude/rules/key-broker.md): one per consultation and department, asked from POST …/me/broker-tokens with the
  * member's session, kept in memory only, and replaced when less than
  * `REFRESH_MARGIN_MS` of its lifetime is left — so every chat turn starts
  * with a token that outlives a normal turn. Never written to disk, never
  * logged, never sent to the renderer: it goes only into the environment of
- * the chat's AI process and the tools the member starts (broker-env.ts).
+ * the chat's AI process (broker-env.ts).
  *
  * A failed request (offline, an older server, a timeout) gives no broker
  * variables for that turn: scripts then behave as before the broker.
@@ -24,7 +23,7 @@ export interface BrokerTokenStoreDeps {
 
 export interface BrokerEnvRequest {
   companyId: string
-  /** The consultation (appSessionId), or `tool:<path>` for a tool started from the app. */
+  /** The consultation (appSessionId). */
   conversationId: string
   /** The consultation's department folder (dial ① of who may use a company key). */
   department?: string | null
@@ -38,7 +37,7 @@ export const REFRESH_MARGIN_MS = 10 * 60_000
 const MAX_CACHED = 200
 
 export interface BrokerTokenStore {
-  /** The environment variables for one AI turn or tool start ({} when the broker is off or unreachable). */
+  /** The environment variables for one AI turn ({} when the broker is off or unreachable). */
   envFor(request: BrokerEnvRequest): Promise<Record<string, string>>
   /** Forget every token (sign-out, account change). */
   clear(): void

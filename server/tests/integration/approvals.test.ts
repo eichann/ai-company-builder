@@ -609,6 +609,64 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect(approval.similar.items.every((x: Json) => x.matchedBy === 'counterpart')).toBe(true)
   })
 
+  it('名寄せ: a 相手 the member cannot read leads to nothing — not its group, not its domain', async () => {
+    const typeVersion = (db.prepare("SELECT type_version FROM records WHERE company_id = ? AND type = 'customer' LIMIT 1").get(CO) as Json).type_version
+    const id = 'customer-aphiddendomain001'
+    db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL)')
+      .run(CO, id, 'customer', typeVersion, 'ap-boss', 'サンプル社（社長のメモ）', '', ts(), ts())
+    db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)')
+      .run(CO, id, 'active', JSON.stringify({ domain: 'a-corp.example', counterpart_kind: 'company' }), ts())
+    const approval = await aiAsksNewDeal(meetingWith(id), '新規開拓プランV')
+    expect(approval.similar.items.filter((x: Json) => x.matchedBy === 'counterpart')).toEqual([])
+  })
+
+  it('the same domain: the first 相手 found are those the member reads — unreadable ones never push a readable one out', async () => {
+    const tv = (type: string) => (db.prepare('SELECT type_version FROM records WHERE company_id = ? AND type = ? LIMIT 1').get(CO, type) as Json).type_version
+    const insert = (id: string, type: string, owner: string | null, title: string, at: string, fields: Json, state: string) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL)')
+        .run(CO, id, type, tv(type), owner ? null : '営業部', owner, title, '', at, at)
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, state, JSON.stringify(fields), at)
+    }
+    const domain = { domain: 'z-corp.example', counterpart_kind: 'company' }
+    insert('customer-apzcorpfirst001', 'customer', null, 'ゼット社', ts(), domain, 'active')
+    // An older 相手 of the same company the member reads, with its deal; then more unreadable ones than one search takes, newer.
+    insert('customer-apzcorpolder001', 'customer', null, 'ゼット社（名刺）', '2020-01-01T00:00:00.000Z', domain, 'active')
+    insert('deal-apzcorpdeal000001', 'deal', null, 'ゼット社の研修', '2020-01-01T00:00:00.000Z', { assignee: 'ap-member' }, 'proposal')
+    db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, 'deal-apzcorpdeal000001', 'customer', 'customer-apzcorpolder001')
+    for (let i = 0; i < 60; i++) insert(`customer-apzcorphidden${String(i).padStart(3, '0')}`, 'customer', 'ap-boss', `ゼット社（社長のメモ ${i}）`, ts(), domain, 'active')
+    const approval = await aiAsksNewDeal(meetingWith('customer-apzcorpfirst001'), '新規開拓プランW')
+    expect(approval.similar.items.map((x: Json) => [x.recordId, x.matchedBy])).toContainEqual(['deal-apzcorpdeal000001', 'counterpart'])
+  })
+
+  it('the same domain never starts from, nor reaches, a 相手 a person split off (held)', async () => {
+    const tv = (type: string) => (db.prepare('SELECT type_version FROM records WHERE company_id = ? AND type = ? LIMIT 1').get(CO, type) as Json).type_version
+    const insert = (id: string, type: string, fields: Json, state: string) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?, NULL)')
+        .run(CO, id, type, tv(type), '営業部', id, '', ts(), ts())
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, state, JSON.stringify(fields), ts())
+    }
+    const hold = (id: string, domain: string) => db.prepare(`INSERT INTO identity_members (company_id, record_id, identity_id, kind, email, domain, held, how, joined_at, joined_by)
+      VALUES (?, ?, ?, 'company', NULL, ?, 1, 'split', ?, 'ap-member')`).run(CO, id, `idn-${id}`, domain, ts())
+    const withDeal = (customer: string, deal: string) => {
+      insert(deal, 'deal', { assignee: 'ap-member' }, 'proposal')
+      db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, deal, 'customer', customer)
+    }
+    // A held 相手 is where the meeting starts: its domain leads nowhere.
+    insert('customer-apheldseed00001', 'customer', { domain: 'y-corp.example', counterpart_kind: 'company' }, 'active')
+    hold('customer-apheldseed00001', 'y-corp.example')
+    insert('customer-apysamedomain001', 'customer', { domain: 'y-corp.example', counterpart_kind: 'company' }, 'active')
+    withDeal('customer-apysamedomain001', 'deal-apysamedomain00001')
+    const a = await aiAsksNewDeal(meetingWith('customer-apheldseed00001'), '新規開拓プランU')
+    expect(a.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apysamedomain00001')
+    // A held 相手 of the same domain is not reached.
+    insert('customer-apxcorpseed00001', 'customer', { domain: 'x-corp.example', counterpart_kind: 'company' }, 'active')
+    insert('customer-apxcorpheld00001', 'customer', { domain: 'x-corp.example', counterpart_kind: 'company' }, 'active')
+    hold('customer-apxcorpheld00001', 'x-corp.example')
+    withDeal('customer-apxcorpheld00001', 'deal-apxcorpheld000001')
+    const b = await aiAsksNewDeal(meetingWith('customer-apxcorpseed00001'), '新規開拓プランT')
+    expect(b.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apxcorpheld000001')
+  })
+
   it('「同じ」: the requester ends the request without creating anything; the meeting now belongs to that deal', async () => {
     const meeting = meetingWith(customerOf('2000000001'))
     const approval = await aiAsksNewDeal(meeting, '新規開拓プランX')

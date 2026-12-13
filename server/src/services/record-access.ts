@@ -154,6 +154,15 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   }
 }
 
+/**
+ * A read check that can be primed: `readableCandidates` (records.ts) hands it each page of candidates before asking it
+ * row by row, so the concerned types' facts are read a page at a time (`RecordReader.prime`).
+ */
+export type KeepRow = ((r: RecordAccessRow) => boolean) & { prime?: (rows: readonly RecordAccessRow[]) => void }
+export function keepPrimed(reader: RecordReader, keep: (r: RecordAccessRow) => boolean): KeepRow {
+  return Object.assign((r: RecordAccessRow) => keep(r), { prime: reader.prime })
+}
+
 /** The rows, after `reader.prime` has read the concerned types' facts for all of them at once. */
 export function primed<T extends RecordAccessRow>(reader: RecordReader, rows: T[]): T[] {
   reader.prime(rows)

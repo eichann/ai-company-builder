@@ -344,7 +344,8 @@ what git actually sees through the app's `createGit`.
   `.tool-output.log`, the desktop's files) for everyone; artifacts (`package-lock.json`, `dist/` and
   `build/` under `tools/`) only for someone who may not share that skill, from
   `getSkillSharing` (`/me/capabilities`): a skill with a screen ships them, and a rebuilt `dist/`
-  must not leave a page pointing at an unshared asset. Ignored rather than untracked, so a shared
+  must not leave a page pointing at an unshared asset (kept after the app stopped running `tools/` on 2026-12-13: skills
+  still carry those folders and members may build them by hand). Ignored rather than untracked, so a shared
   copy can still arrive over the member's own. New files only: taking a tracked one out of the
   index would delete it for everyone. Unknown authority keeps the last block. A shared lock file
   that a member's `npm install` changes still meets the refusal and its recovery. Scenarios in

@@ -15,12 +15,12 @@ import { fileLinkKind, fileLinkShown } from '../../shared/core/records'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import type { RecordFindHit, RecordFindHome, RecordFindHub, RecordFindResult, RecordSummary } from '../../shared/types/records'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { RecordAccessRow, RecordRepository } from '../ports/records'
+import type { RecordAccessRow, RecordCandidateFilter, RecordRepository } from '../ports/records'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { linkAllowed, primed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { keepPrimed, linkAllowed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes, type CurrentType } from './record-index'
-import { MAX_CANDIDATES, neighbours, RECORDS_DISABLED, recordSummaries } from './records'
+import { neighbours, readableCandidates, RECORDS_DISABLED, recordSummaries } from './records'
 
 export interface RecordFindDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
@@ -148,14 +148,14 @@ export function createRecordFind(deps: RecordFindDeps) {
       if (typeof b.today !== 'string' || !DAY.test(b.today)) return refuse('bad-request', 'today must be a date (YYYY-MM-DD)')
       const c = context(member)
       if (!c) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const visible = primed(c.reader, c.records.candidates({ text }, MAX_CANDIDATES)).filter(r => c.reader.record(r) && !c.old.has(r.id))
+      const { rows: visible, capped } = readableCandidates(c.records, { text }, keepPrimed(c.reader, r => c.reader.record(r) && !c.old.has(r.id)), Infinity)
       const hits = hitsOf(c.records, c.reader, c.defs, member, visible.slice(0, FIND_MAX_HITS), c.old)
       const words = foldAsciiCase(text)
       const hubs = hits
         .filter(h => isHubType(c.defs.get(h.record.type)?.definition) && foldAsciiCase(h.record.title.normalize('NFC')).includes(words))
         .slice(0, FIND_MAX_HUBS)
         .map(h => hubOf(c.records, c.reader, c.defs, visible.find(r => r.id === h.record.id)!, b.today as string, member.userId))
-      return ok({ total: visible.length, hits, hubs })
+      return ok({ total: visible.length, ...(capped ? { more: true as const } : {}), hits, hubs })
     },
 
     home(member: Member, body: unknown): Outcome<RecordFindHome> {
@@ -164,10 +164,10 @@ export function createRecordFind(deps: RecordFindDeps) {
       const c = context(member)
       if (!c) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const bundleTypes = [...c.defs].filter(([, t]) => t.definition.implements.includes('bundle')).map(([n]) => n)
-      const readable = (rows: RecordAccessRow[]) => primed(c.reader, rows).filter(r => c.reader.record(r) && !c.old.has(r.id))
+      const readable = (filter: RecordCandidateFilter) => readableCandidates(c.records, filter, keepPrimed(c.reader, r => c.reader.record(r) && !c.old.has(r.id)), Infinity).rows
       // Newest first already; only the caller's own and unfinished, read until five are found.
       const bundles: RecordFindHome['bundles'] = []
-      const candidates = bundleTypes.length > 0 ? readable(c.records.candidates({ types: bundleTypes }, MAX_CANDIDATES)) : []
+      const candidates = bundleTypes.length > 0 ? readable({ types: bundleTypes }) : []
       for (let i = 0; i < candidates.length && bundles.length < HOME_MAX; i += 50) {
         for (const h of hitsOf(c.records, c.reader, c.defs, member, candidates.slice(i, i + 50), c.old)) {
           const def = c.defs.get(h.record.type)?.definition
@@ -175,7 +175,7 @@ export function createRecordFind(deps: RecordFindDeps) {
           bundles.push({ ...h, hub: hubOf(c.records, c.reader, c.defs, candidates.find(r => r.id === h.record.id)!, b.today as string, member.userId) })
         }
       }
-      const meetingRows = readable(c.records.candidates({ types: ['meeting'], ranges: [{ name: 'meeting_at', gte: b.from as string, lt: b.to as string }] }, MAX_CANDIDATES))
+      const meetingRows = readable({ types: ['meeting'], ranges: [{ name: 'meeting_at', gte: b.from as string, lt: b.to as string }] })
       const meetings = hitsOf(c.records, c.reader, c.defs, member, meetingRows.slice(0, 500), c.old)
         .filter(h => h.mine)
         .sort((x, y) => (meetingAt(x.record) ?? '').localeCompare(meetingAt(y.record) ?? ''))

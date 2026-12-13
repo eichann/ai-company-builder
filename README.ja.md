@@ -17,10 +17,6 @@ Gitの知識は不要。「同期」ボタンを押すだけです。
 
 **Convention over Configuration** — フォルダ構造がそのまま設定になります。
 
-### スキル内のカスタムツールをワンクリックで起動
-
-![Skill Tools](docs/images/skill-tools.png)
-
 ### 内蔵エディタで SKILL.md やファイルを編集
 
 ![Skill Editor](docs/images/skill-editor.png)

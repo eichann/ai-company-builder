@@ -767,7 +767,6 @@ test('the duplicate type name check sees definitions, not re-exports or imports 
 const MAIN_FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'agent-control -> plugins/fetch.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl fetches their packages with each policy answer (plan C2)',
   'agent-control -> plugins/store.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl keeps their verified packages in step with each policy answer (plan C2)',
-  'broker -> tools/ipc.ts': 'skills\' web-app tools get the key broker\'s short-lived token variables like the chat, so the broker\'s wiring registers tools:* with its token store (key-broker.md)',
   'fs -> backups/keep-current.ts': 'editor:backupBeforeOverwrite keeps the version on disk in .backups/ through the one keep-current helper, owned by backups',
   'git-history -> backups/keep-current.ts': 'git:revertFile keeps the current version in .backups/ first, through the same keep-current helper (before_revert)',
   'sync -> git-history/ipc.ts': 'wireSync registers the history views with the same app git and AI commit messages the sync button uses',

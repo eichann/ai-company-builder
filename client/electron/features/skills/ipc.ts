@@ -15,15 +15,6 @@ import type { SkillShelfMark, SkillShelfRequestInfo } from '../../../shared/skil
 import type { PathGuard } from '../ports'
 import { readLocalPrivateSkills, removeSharedLines, setLocalPrivateSkill } from '../../sync/local-ignores'
 
-// Tool (Web app) info
-interface ToolInfo {
-  name: string           // Folder name
-  displayName: string    // From package.json or folder name
-  path: string           // Absolute path
-  hasPackageJson: boolean
-  startCommand?: string  // "dev" or "start"
-}
-
 // Skills listing handler
 interface SkillInfo {
   id: string
@@ -43,7 +34,6 @@ interface SkillInfo {
     rules?: string[]
     references?: string[]
     scripts?: string[]
-    tools?: ToolInfo[]
   }
 }
 
@@ -228,50 +218,6 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
         if (fs.existsSync(referencesDir)) {
           const refsEntries = await fs.promises.readdir(referencesDir)
           files.references = refsEntries.filter(f => !f.startsWith('.')).map(f => path.join(referencesDir, f))
-        }
-
-        const toolsDir = path.join(skillPath, 'tools')
-        if (fs.existsSync(toolsDir)) {
-          const toolsEntries = await fs.promises.readdir(toolsDir, { withFileTypes: true })
-          const tools: ToolInfo[] = []
-
-          for (const toolEntry of toolsEntries) {
-            if (!toolEntry.isDirectory()) continue
-            if (toolEntry.name.startsWith('.')) continue
-            if (toolEntry.name === 'node_modules') continue
-
-            const toolEntryPath = path.join(toolsDir, toolEntry.name)
-            const packageJsonPath = path.join(toolEntryPath, 'package.json')
-            const hasPackageJson = fs.existsSync(packageJsonPath)
-
-            let displayName = toolEntry.name
-            let startCommand: string | undefined
-
-            if (hasPackageJson) {
-              try {
-                const pkgContent = await fs.promises.readFile(packageJsonPath, 'utf-8')
-                const pkg = JSON.parse(pkgContent)
-                displayName = pkg.name || toolEntry.name
-                if (pkg.scripts?.dev) {
-                  startCommand = 'dev'
-                } else if (pkg.scripts?.start) {
-                  startCommand = 'start'
-                }
-              } catch {
-                // Ignore package.json parse errors
-              }
-            }
-
-            tools.push({
-              name: toolEntry.name,
-              displayName,
-              path: toolEntryPath,
-              hasPackageJson,
-              startCommand,
-            })
-          }
-
-          if (tools.length > 0) files.tools = tools
         }
 
         const skillRelativePath = `${gitignoreRelativePrefix}.claude/skills/${entry.name}/`

@@ -16,7 +16,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
 import { linkLedgerValue, MAX_LINK_TARGETS } from './links'
 import { bad, conflict, FILE_NOT_LINKABLE, fileLinksUnavailable, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { personalPathsSeen, scrubLedger } from './personal-links'
+import { linksShown, scrubLedger } from './personal-links'
 import type { ActorInput, VerifiedDriveFile } from './types'
 import { NOTE_MAX, provenance } from './values'
 
@@ -155,9 +155,9 @@ export function fileLinking(ctx: EngineContext) {
     if (written !== true && written !== false) return written
     if (!written) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT')
     changed(member.companyId, row.id)
-    // The answer's entry as this member may see it: others' own-only targets left out of before / after.
-    const seen = personalPathsSeen(member.userId, row, [entry], [...allLinks, ...nextLinks])
-    return ok({ record: summaryOf(records, row.id), entry: scrubLedger([entry], seen)[0] ?? null, changed: true })
+    // The answer's entry as this member may see it: others' own-only targets, and files they do not read now, left out.
+    const visible = linksShown(member.userId, row, [entry], [...allLinks, ...nextLinks], reader, records)
+    return ok({ record: summaryOf(records, row.id), entry: scrubLedger([entry], visible)[0] ?? null, changed: true })
 }
 
   return {

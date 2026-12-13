@@ -277,6 +277,12 @@ department's top `.claude/skills/<name>` are places (`shelfPlaceOfSkillFolder`).
   { paths }`) and more than `SKILL_SHARE_SHOWN_BYTES` (1 MB) in all (400 `SKILL_ASK_TOO_LONG`); the app asks the same
   first and says why at the ask button (`skillAsk:state`'s `askRefusal`, the button disabled; `skillAsk:ask` sends
   nothing), with `skillShareShowText`'s sentence.
+- **Asked from where it stands**: `skillAsk:state` / `skillAsk:ask` refuse a Skill when a step from the company folder
+  to its folder (department, `.claude`, `skills`, the folder) is a link or a file (`SKILL_ASK_LINKED`), checked before
+  and after the read — the place and name come from the path, so a link would send another place's Skill (Codex
+  audit #12). Each folder and file is read bound to what was looked at (`readSkillFolderBound`, `verified-files.ts`:
+  one swapped for a link while read → `SKILL_ASK_LINKED`), and a hard-linked file is refused (`HARD_LINK_MESSAGE`;
+  Git never makes hard links). Test: `client/tests/ipc-skill-asks.test.ts`.
 - **Only an app that shows the card sees one** (released apps would approve it through the plain route and never
   place it): the app says `X-ACB-Approval-Kinds: skill-share` (`APPROVAL_KINDS_HEADER`, `approvalKindsOf`) on
   `approvals:*`, the AI's record API and 決めること; without it `GET /approvals` (both route sets) and `GET /me/decide`
