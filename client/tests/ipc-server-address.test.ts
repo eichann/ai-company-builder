@@ -6,7 +6,8 @@
 // The rules themselves: server-address.test.ts.
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadMain, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
+import { commitRepo, git, loadMain, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
+import { OTHER_SERVER_MESSAGE } from '../electron/sync/remote.ts'
 import { SERVER_ADDRESS_NOT_HTTPS, SERVER_ADDRESS_PRIVATE } from '../electron/services/server-address.ts'
 import { SERVER_CHANGE_CANCELLED } from '../electron/features/settings/server-address-ipc.ts'
 
@@ -51,6 +52,19 @@ test('a non-https address is refused before the member is asked', async () => {
   assert.deepEqual(await h.invoke('config:setServerUrl', 'http://acb.example.org'), { success: false, error: SERVER_ADDRESS_NOT_HTTPS })
   assert.deepEqual(h.fake.messageBoxes, [])
   assert.equal(await h.invoke('config:getServerUrl'), SERVER_URL)
+})
+
+test('a company folder of another server is not synced: nothing is fetched or pushed, nothing received', async () => {
+  const folder = h.companyDir('old-server-company')
+  commitRepo(h.base, folder, { 'a.md': 'a' })
+  git(h.base, folder, ['remote', 'add', 'origin', 'https://old.example.com/api/git-http/co-old.git'])
+  await h.invoke('fs:registerAllowedRoot', folder)
+  const head = git(h.base, folder, ['rev-parse', 'HEAD'])
+  assert.deepEqual(await h.invoke('git:sync', folder, 'co-old', 'msg'), { success: false, errorType: 'other_server', error: OTHER_SERVER_MESSAGE })
+  // Not even tried (a try would have gone offline: old.example.com is not reachable here).
+  assert.deepEqual(await h.invoke('git:autoSync', folder, 'co-old', 'receive', { unsavedEdits: false, needsMember: false, offline: false }),
+    { status: 'received', result: { success: false, received: 0, heldBack: 0 } })
+  assert.equal(git(h.base, folder, ['rev-parse', 'HEAD']), head)
 })
 
 test('a confirmed change signs out of the old server, forgets its session and shows the page afresh, then saves the new one', async () => {

@@ -14,6 +14,7 @@
 // ensurePromisorConfig repairs repositories that already lost the config.
 
 import fs from 'fs'
+import path from 'path'
 import type { SimpleGit } from 'simple-git'
 import type { SyncLogger } from './types'
 
@@ -99,4 +100,91 @@ export async function ensurePromisorConfig(git: SimpleGit, log: SyncLogger = con
   }
   log.warn(`Git: partial clone had lost its promisor config, restored ${restored.join(', ')}`)
   return true
+}
+
+// ── Which server a company folder belongs to (audit 2026-12-05 High #3, residual ①) ──
+// The login's token (GIT_TOKEN) is for this computer's server only. A folder cloned from another
+// server (the app was pointed elsewhere since) must neither sync nor hand that server the token.
+
+export const OTHER_SERVER_MESSAGE = 'このフォルダは別のサーバーの会社のものです。今のサーバーでは同期できません。'
+
+// This computer's own names are one server (a development server reached as localhost or 127.0.0.1).
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/** `url` (a remote's URL; a user name in it aside) is on the server at `server`: same scheme, host and port. */
+export function onServer(url: string, server: string): boolean {
+  let a: URL
+  let b: URL
+  try {
+    a = new URL(url)
+    b = new URL(server)
+  } catch {
+    return false // scp-like ssh addresses, local paths, '': not this server
+  }
+  if (!/^https?:$/.test(a.protocol) || a.protocol !== b.protocol || a.port !== b.port) return false
+  return a.hostname === b.hostname || (LOOPBACK.has(a.hostname) && LOOPBACK.has(b.hostname))
+}
+
+/** The repository's own config file (`.git/config`, a `.git` file's gitdir, a worktree's common dir), or null. */
+function repoConfigFile(repoPath: string): string | null {
+  const dotGit = path.join(repoPath, '.git')
+  let gitDir: string
+  try {
+    const stat = fs.statSync(dotGit)
+    if (stat.isDirectory()) gitDir = dotGit
+    else {
+      const pointer = fs.readFileSync(dotGit, 'utf8').match(/^gitdir:\s*(.+?)\s*$/m)
+      if (!pointer) return null
+      gitDir = path.resolve(repoPath, pointer[1])
+    }
+  } catch {
+    return null
+  }
+  try {
+    const common = fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()
+    if (common) gitDir = path.resolve(gitDir, common)
+  } catch { /* not a worktree */ }
+  return path.join(gitDir, 'config')
+}
+
+export type OriginVerdict = 'on-server' | 'other-server' | 'no-origin'
+
+/**
+ * Where the repository's `origin` points, read from its config file without running git (no
+ * process, nothing sent): `on-server` when every url / pushurl of origin is on `server`;
+ * `other-server` when one is not, or when the file rewrites addresses (`insteadOf`,
+ * `pushInsteadOf`) or includes another file, since then the address git would use is not the one
+ * written; `no-origin` for a folder that is no repository yet or has no origin (first setup and
+ * clones, whose address comes from this computer's server).
+ */
+export function originVerdict(repoPath: string, server: string): OriginVerdict {
+  const file = repoConfigFile(repoPath)
+  if (!file) return 'no-origin'
+  let text: string
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return 'no-origin'
+  }
+  let section = ''
+  const urls: string[] = []
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/^\s+/, '')
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue
+    const header = line.match(/^\[\s*([^\]\s"]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/)
+    if (header) {
+      section = `${header[1].toLowerCase()}${header[2] !== undefined ? ` ${header[2]}` : ''}`
+      if (/^include/.test(header[1].toLowerCase())) return 'other-server'
+      continue
+    }
+    const entry = line.match(/^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/)
+    if (!entry) continue
+    const key = entry[1].toLowerCase()
+    if (key === 'insteadof' || key === 'pushinsteadof') return 'other-server'
+    if (section === 'remote origin' && (key === 'url' || key === 'pushurl')) {
+      urls.push((entry[2] ?? '').replace(/\s+[#;].*$/, '').trim().replace(/^"(.*)"$/, '$1'))
+    }
+  }
+  if (urls.length === 0) return 'no-origin'
+  return urls.every(url => onServer(url, server)) ? 'on-server' : 'other-server'
 }

@@ -68,6 +68,18 @@ what git actually sees through the app's `createGit`.
   renamed over it). The agent's sandbox neither reads nor writes userData (`agent-sandbox.md`);
   the check covers the sandbox being off. Test: `client/tests/app-git-askpass.test.ts`
   (mutation-checked).
+- **The token goes only to this computer's server** (12/5 audit High #3, residual ①: a folder cloned
+  from a server the app was pointed at earlier). `services/app-git.ts` gives `GIT_TOKEN` only when the
+  repository's origin is on the configured server (`sync/remote.ts` `originVerdict`: every `url` /
+  `pushurl` of `[remote "origin"]` with the same scheme, host and port — `localhost` / `127.0.0.1` /
+  `[::1]` count as one —, read from the repository's own config without running git; an `insteadOf`,
+  `pushInsteadOf` or `include` there counts as another server) or when it has no origin yet (a clone or
+  `ls-remote` whose address came from this server's API). Sync (`git:sync`, `git:autoSync` receive,
+  `applyPrivateFolderChoices`) refuses such a folder before anything else, `errorType: 'other_server'`,
+  「このフォルダは別のサーバーの会社のものです。今のサーバーでは同期できません。」 (`SyncDeps.serverUrl`; the
+  sync harness passes none). Not covered: a rewrite in the member's global git config (~/.gitconfig).
+  Tests: `client/tests/git-token-server.test.ts` (two real HTTP servers: the other never gets the
+  token), `ipc-server-address.test.ts` (sync refused, nothing fetched) — mutation-checked.
 - The member's own hooks and templates never run: `core.hooksPath` and `GIT_TEMPLATE_DIR` point
   at app-owned empty directories (`<userData>/git/{hooks,templates}`, `appGitDirs`), for bundled
   and system git alike. A global git-secrets template once made a partial-clone commit hang

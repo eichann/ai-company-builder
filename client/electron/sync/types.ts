@@ -84,4 +84,9 @@ export interface SyncDeps {
   officeLockProbe?: OfficeLockProbe
   /** Bytes above which a file is auto-ignored (step 4). Default 100 MB; tests lower it. */
   largeFileThreshold?: number
+  /**
+   * This computer's server: a company folder whose origin is on another one is not synced at all
+   * (`OTHER_SERVER_MESSAGE`, ./remote.ts originVerdict). Without it (the harness), no check.
+   */
+  serverUrl?: () => string
 }

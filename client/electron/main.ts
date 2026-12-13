@@ -696,7 +696,7 @@ const aiRunRegistry = createRunRegistry()
 // registered by companySetup:openWorkingFolder; no git ever runs in one (services/working-folders.ts).
 const workingFolders = createWorkingFolders()
 // The app's git (binary, credentials, guarded configuration: services/app-git.ts), refusing working folders.
-const appGit = withoutWorkingFolders(createAppGit({ token: session.gitToken, appGitDir: () => path.join(userDataDir(), 'git') }), workingFolders)
+const appGit = withoutWorkingFolders(createAppGit({ token: session.gitToken, serverUrl: getServerApiUrl, appGitDir: () => path.join(userDataDir(), 'git') }), workingFolders)
 // The company's Skills, rules and AI instructions in a working folder (features/skill-shelf): fetched
 // when the folder opens and, at most every few minutes, when the AI policy answers.
 let skillShelfChanged: (root: string) => void = () => {}

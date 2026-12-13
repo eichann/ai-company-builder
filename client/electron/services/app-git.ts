@@ -9,10 +9,16 @@ import { resolveGitBinary, resolveGitDir } from 'dugite'
 import type { SimpleGit } from 'simple-git'
 import { gitIdentityConfig } from '../client-identity'
 import { configuredGitCommand, createConfiguredGit } from '../sync/git-factory'
+import { originVerdict } from '../sync/remote'
 
 export interface AppGitDeps {
   /** The session token git presents to the server ('' when signed out). */
   token: () => string
+  /**
+   * This computer's server: the token goes only to a repository whose origin is on it (or that has
+   * no origin yet: a clone or ls-remote whose address came from this server). Without it, always.
+   */
+  serverUrl?: () => string
   /** <userData>/git: the app-owned hooks/ and templates/ (empty). */
   appGitDir: () => string
 }
@@ -130,7 +136,8 @@ export function createAppGit(deps: AppGitDeps): AppGit {
     return createConfiguredGit(repoPath, {
       binary,
       askPassPath: getGitAskPassPath(),
-      token: deps.token(),
+      // A folder of another server never gets this login's token (sync/remote.ts originVerdict).
+      token: deps.serverUrl && originVerdict(repoPath, deps.serverUrl()) === 'other-server' ? '' : deps.token(),
       // App-owned hooks/ and templates/ (empty): the member's git hooks and
       // init.templateDir never run in the app (sync/git-factory.ts appGitDirs).
       appGitDir: deps.appGitDir(),
