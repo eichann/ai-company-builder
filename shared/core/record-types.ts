@@ -21,6 +21,7 @@
  * tool exists (`compareTypeDefinitions`).
  */
 import { isYamlMap, parseYamlLite, splitFrontmatter, type YamlValue } from './yaml-lite'
+import { INTERFACE_ALIASES_APP_COMMIT_DATE } from './client-version'
 
 /** Type, field, link, state, action and argument names: English, lower case. */
 export const ONTOLOGY_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
@@ -614,6 +615,33 @@ export function isNewInterfaceName(name: string): boolean {
   return legacyInterfaceName(name) !== name
 }
 
+/**
+ * The interface names to write now — the parser's hints and every refusal of a new name say these, so the two never
+ * disagree: the old names (`request`, `counterpart`, `prepared`, with `bundle`, `outside_event`) while no released app
+ * reads the new ones (`appsReadNewFrom` null: `INTERFACE_ALIASES_APP_COMMIT_DATE`, or the server's override), then the
+ * new ones. Derived from the alias table, never written out.
+ */
+export function interfaceNamesToWrite(appsReadNewFrom: string | null = INTERFACE_ALIASES_APP_COMMIT_DATE): string[] {
+  return appsReadNewFrom === null ? interfaceNames().map(legacyInterfaceName) : interfaceNames()
+}
+
+/** The new names and the old ones they stand for, from the alias table (`work / actor / artifact`, `request / …`). */
+export function newInterfaceNameWords(): { newNames: string; oldNames: string } {
+  const renamed = interfaceNames().filter(isNewInterfaceName)
+  return { newNames: renamed.join(' / '), oldNames: renamed.map(legacyInterfaceName).join(' / ') }
+}
+
+/**
+ * The one refusal of what writes an interface's new name while no released app reads it (`appsReadNewFrom` null):
+ * a company's `.acb/types/` file (the index keeps the last valid version) and a plugin package (the shelf) alike.
+ * Null when it may be written. `where` names what wrote it (「型「customer」」).
+ */
+export function newInterfaceNamesRefusal(where: string, appsReadNewFrom: string | null): string | null {
+  if (appsReadNewFrom !== null) return null
+  const { newNames, oldNames } = newInterfaceNameWords()
+  return `${where}: 共通の型の新しい名前（${newNames}）を読めるアプリがまだ配られていません。いまは前の名前（${oldNames}）で書いてください`
+}
+
 /** Whether a definition writes a new interface name anywhere (`implements`, a link's `interface`): apps from before the rename misread it. */
 export function writesNewInterfaceName(def: Pick<TypeDefinition, 'implements' | 'links'>): boolean {
   return def.implements.some(isNewInterfaceName) || Object.values(def.links).some(l => l.targetIsInterface === true && isNewInterfaceName(l.target))
@@ -781,7 +809,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       if (l.interface !== undefined) {
         // An interface target: any type implementing it. Named explicitly, so an unknown one is an error (a type target is only a label).
         if (l.target !== undefined) { err(`つながり「${lname}」には target か interface のどちらか一方を書いてください`); continue }
-        if (!isInterfaceName(l.interface)) { err(`つながり「${lname}」の interface「${String(l.interface)}」という共通の型はありません（${interfaceNames().join(' / ')}）`); continue }
+        if (!isInterfaceName(l.interface)) { err(`つながり「${lname}」の interface「${String(l.interface)}」という共通の型はありません（${interfaceNamesToWrite().join(' / ')}）`); continue }
         target = l.interface
         toInterface = true
       } else {
@@ -871,7 +899,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
   if (!implementsRaw) err('implements は共通の型の名前の並びで書いてください')
   else {
     for (const i of implementsRaw) {
-      if (!isInterfaceName(i)) { err(`共通の型「${String(i)}」はありません`); continue }
+      if (!isInterfaceName(i)) { err(`共通の型「${String(i)}」はありません（${interfaceNamesToWrite().join(' / ')}）`); continue }
       // One interface under its old and its new name (records.md "Interface names") would be claimed twice.
       const twice = implementsList.find(j => j !== i && canonicalInterface(j) === canonicalInterface(i))
       if (twice !== undefined) { err(`共通の型「${twice}」と「${String(i)}」は同じものです。どちらか1つにしてください`); continue }

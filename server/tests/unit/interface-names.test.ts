@@ -17,6 +17,7 @@ import { join, relative } from 'path'
 import {
   compareTypeDefinitions, fieldLabel, INTERFACE_ALIASES, isNewInterfaceName, legacyInterfaceName, canonicalInterface,
   parseTypeFile, STARTED_BY_LABEL, withLegacyInterfaceNames, writesNewInterfaceName, type TypeDefinition,
+  interfaceNamesToWrite, newInterfaceNamesRefusal,
 } from '../../../shared/core/record-types'
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import { companyExtensionConflicts } from '../../../shared/core/plugin-type-upgrade'
@@ -81,7 +82,12 @@ describe('the alias table and its accessors', () => {
 
   it('which app reads them: by commit date, unknown or no cutoff = no', () => {
     expect(INTERFACE_ALIASES_APP_COMMIT_DATE).toBeNull()
+    // The wire asks what the app says it reads, never its date.
+    expect(knowsInterfaceAliases(undefined)).toBe(false)
     expect(knowsInterfaceAliases('0.0.1+abc1234.20991231000000')).toBe(false)
+    expect(knowsInterfaceAliases('interface-aliases')).toBe(true)
+    expect(knowsInterfaceAliases('x,interface-aliases')).toBe(true)
+    expect(knowsInterfaceAliases('interface-aliases-v2')).toBe(false)
     const cutoff = '20261214000000'
     expect(builtSince('0.0.1+abc1234.20261214000000', cutoff)).toBe(true)
     expect(builtSince('0.0.1+abc1234.20261213235959', cutoff)).toBe(false)
@@ -149,6 +155,25 @@ function readPackage(name: string) {
   const ui = existsSync(join(dir, 'ui')) ? walk(join(dir, 'ui')).map(p => relative(dir, p).split('\\').join('/')).sort() : []
   return { manifest: readFileSync(join(dir, 'plugin.yaml'), 'utf8'), types, mapping: null, steps, ui }
 }
+
+describe('what a writer is told agrees with what is refused (agy review 12-14)', () => {
+  it('while no app reads the new names, the hint lists the old ones, the same the refusal asks for', () => {
+    expect(INTERFACE_ALIASES_APP_COMMIT_DATE).toBeNull()
+    const hint = parseTypeFile('guest', GUEST_TEXT('counterpart', 'nothing_like_it'))
+    expect(hint.ok).toBe(false)
+    const said = hint.ok ? '' : hint.errors.join()
+    for (const name of interfaceNamesToWrite()) expect(said).toContain(name)
+    for (const name of ['work', 'actor', 'artifact']) expect(said).not.toContain(` ${name}`)
+    const refusal = newInterfaceNamesRefusal('型「guest」', null) ?? ''
+    for (const old of Object.keys(INTERFACE_ALIASES)) {
+      expect(refusal).toContain(old)
+      expect(interfaceNamesToWrite()).toContain(old)
+    }
+    // Once apps read them: the new names, and nothing refused.
+    expect(interfaceNamesToWrite('20261214000000')).toEqual(expect.arrayContaining(Object.values(INTERFACE_ALIASES)))
+    expect(newInterfaceNamesRefusal('型「guest」', '20261214000000')).toBeNull()
+  })
+})
 
 describe('a plugin package writing a new name says the oldest app it works with (min_app_build)', () => {
   const FLOW = readPackage('sample-flow')

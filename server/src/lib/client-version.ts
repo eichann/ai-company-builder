@@ -3,7 +3,7 @@
  * shared/core/client-version.ts (the admin console ranks builds with the same
  * copy); the server's feature gates on it are below.
  */
-import { builtSince, INTERFACE_ALIASES_APP_COMMIT_DATE, parseClientVersion } from '../../shared/core/client-version'
+import { clientReads, INTERFACE_ALIASES_APP_COMMIT_DATE, parseClientVersion, READS_INTERFACE_ALIASES } from '../../shared/core/client-version'
 
 export {
   clientBuildOf,
@@ -164,11 +164,13 @@ export function setInterfaceAliasesClientCutoffForTests(value: string | null | u
 }
 
 /**
- * Does this desktop-app build read `work` / `actor` / `artifact` as `request` / `counterpart` / `prepared` (design
- * 2026-12-13 §9-3)? By the build's commit date alone; unknown (no version — the admin console, an older app without
- * the header —, unparsable, no commit date) = no, and always no while the cutoff is null. An app that does not is
- * sent every definition with the old names (`withLegacyInterfaceNames`): no date switch, an old PC may come back.
+ * Does this desktop app read `work` / `actor` / `artifact` as `request` / `counterpart` / `prepared` (design
+ * 2026-12-13 §9-3)? Only when it says so: `X-ACB-Client-Reads` names `interface-aliases` (`reads`, sent by every build
+ * that carries the alias code). Never by its version or commit date — a branch made before the rename and committed
+ * after the cutoff, a dev or `nogit` build would pass a date — and an app that says nothing (an older one, the admin
+ * console) = no. Such an app is sent every definition with the old names (`withLegacyInterfaceNames`): no date switch,
+ * an old PC may come back. (The cutoff above is for plugins writing the new names, `plugin-package.ts`.)
  */
-export function knowsInterfaceAliases(version: string | null | undefined, cutoff: string | null = interfaceAliasesClientCutoff()): boolean {
-  return builtSince(version, cutoff)
+export function knowsInterfaceAliases(reads: string | null | undefined): boolean {
+  return clientReads(reads, READS_INTERFACE_ALIASES)
 }

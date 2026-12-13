@@ -34,8 +34,14 @@ export interface MappingObject {
   visibleToSaid: boolean
   import: { pipelines: string[]; updatedWithinDays: number | null; max: number }
   fields: Record<string, MappingField>
-  /** Links of the record's type, filled from the outside system's associations. */
+  /** Links of the record's type, filled from the outside system's associations. Never a link to an interface (below). */
   links: Record<string, { fromAssociation: string }>
+  /**
+   * Links to an interface the mapping names (records.md "Interface names"): an interface is no object's record type, so
+   * an import cannot fill one. Kept out of `links` — a mapping in force with one keeps working and asks nothing outside
+   * for it — and refused when a mapping is saved or checked (`newMappingProblems`). Absent when there is none.
+   */
+  interfaceLinks?: string[]
 }
 
 export interface PluginMapping {
@@ -183,6 +189,7 @@ export function parsePluginMapping(text: string, pkg: { manifest: PluginManifest
     if (new Set(writtenFrom).size !== writtenFrom.length) err(`「${oname}」: 同じ外の項目に2つの欄から書き戻すことはできません`)
 
     const links: Record<string, { fromAssociation: string }> = {}
+    const interfaceLinks: string[] = []
     const rawLinks = o.links ?? {}
     if (!isYamlMap(rawLinks)) err(`「${oname}」の links は「つながりの名前: { from_association }」の形で書いてください`)
     else for (const [lname, l] of Object.entries(rawLinks)) {
@@ -191,9 +198,13 @@ export function parsePluginMapping(text: string, pkg: { manifest: PluginManifest
         err(`「${oname}」の links の「${lname}」は { from_association: 外の結びつきの名前 } の形で書いてください`)
         continue
       }
+      if (type.links[lname].targetIsInterface === true) { interfaceLinks.push(lname); continue }
       links[lname] = { fromAssociation: l.from_association }
     }
-    objects[oname] = { visibleToFolder, visibleToSaid: Object.prototype.hasOwnProperty.call(o, 'visible_to_folder'), import: importRule, fields, links }
+    objects[oname] = {
+      visibleToFolder, visibleToSaid: Object.prototype.hasOwnProperty.call(o, 'visible_to_folder'), import: importRule, fields, links,
+      ...(interfaceLinks.length > 0 ? { interfaceLinks } : {}),
+    }
   }
 
   const closingStages: string[] = []
@@ -299,4 +310,19 @@ export function mappingPlaceProblems(mapping: Pick<PluginMapping, 'objects'>): s
   return Object.entries(mapping.objects)
     .filter(([, o]) => !o.visibleToSaid)
     .map(([name]) => `「${name}」の visible_to_folder を書いてください（見せる部署のフォルダ。会社のみんなに見せるときは null と書きます）`)
+}
+
+/**
+ * A link to an interface in a mapping (`interfaceLinks`): nothing fills it — the outside system's object is one type,
+ * never "any type implementing it" — so a new mapping may not name one. One mapping in force keeps working (the link
+ * is skipped; owner decision 2026-12-14).
+ */
+export function mappingInterfaceLinkProblems(mapping: Pick<PluginMapping, 'objects'>): string[] {
+  return Object.entries(mapping.objects).flatMap(([name, o]) => (o.interfaceLinks ?? []).map(l =>
+    `「${name}」の links の「${l}」は共通の型へのつながりです。取り込みでは埋められないので、外してください`))
+}
+
+/** Everything a mapping being saved or checked must say that one in force may lack (who sees its records, no link to an interface). */
+export function newMappingProblems(mapping: Pick<PluginMapping, 'objects'>): string[] {
+  return [...mappingPlaceProblems(mapping), ...mappingInterfaceLinkProblems(mapping)]
 }

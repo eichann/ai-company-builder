@@ -16,6 +16,7 @@ import type { DistributedPlugin } from '../../../../shared/types/plugins'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { APP_BRIDGE_VERSION } from '../../../shared/plugin-bridge-ops'
 import type { PluginScreens, PluginScreensResult } from '../../../shared/plugin-screens'
+import type { PackageNeedingNewerApp } from '../../../shared/plugin-app-build'
 import type { IpcRegistrar } from '../../ipc/registrar'
 
 /**
@@ -41,6 +42,15 @@ export function screensOfPackage(ref: PluginPackageRef, manifestText: string, fi
   return { plugin: { id: m.id, version: m.version }, label: m.label, tab: ui.tab, peek: ui.peek, recordSections: ui.recordSections, fileActions: ui.fileActions }
 }
 
+/** What stands in a package's slots when it needs a newer app: its tab (if it has one) with the notice, nothing else. */
+function newerAppScreen(ref: PluginPackageRef, p: PackageNeedingNewerApp): PluginScreens {
+  return {
+    plugin: ref, label: p.label, needsNewerApp: true,
+    tab: p.tab ? { label: p.tab.label, icon: p.tab.icon, entry: '' } : null,
+    peek: null, recordSections: [], fileActions: [],
+  }
+}
+
 export interface PluginScreensDeps {
   /** What the company's agent policy lists now (asked of the server when nothing is known yet); null = unknown. */
   listed: (companyId: string) => Promise<DistributedPlugin[] | null>
@@ -51,6 +61,11 @@ export interface PluginScreensDeps {
   isMainWindow: (senderId: number) => boolean
   /** This app's build (X-ACB-Client-Version's form): a package's `min_app_build` is checked against it. */
   appVersion?: string
+  /**
+   * A listed version the store did not keep because it needs a newer app (`store.ts` `needingNewerApp`): its tab
+   * says so instead of vanishing (no frame, peek, sections or file actions). Absent: none.
+   */
+  needingNewerApp?: (companyId: string, ref: PluginPackageRef) => PackageNeedingNewerApp | null
   settleTimeoutMs?: number
 }
 
@@ -66,6 +81,11 @@ export function createPluginScreens(deps: PluginScreensDeps) {
       const screens: PluginScreens[] = []
       for (const p of listed) {
         const ref = { id: p.id, version: p.version }
+        const newer = deps.needingNewerApp?.(companyId, ref)
+        if (newer) {
+          screens.push(newerAppScreen(ref, newer))
+          continue
+        }
         const kept = await deps.declaration(companyId, ref)
         const s = kept ? screensOfPackage(ref, kept.manifest, kept.files, deps.appVersion) : null
         if (s) screens.push(s)

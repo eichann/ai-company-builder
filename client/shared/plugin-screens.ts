@@ -16,6 +16,11 @@ export interface PluginScreens {
   peek: PluginUi['peek']
   recordSections: PluginUi['recordSections']
   fileActions: PluginUi['fileActions']
+  /**
+   * The package needs a newer app (`plugin-app-build.ts`): this app keeps none of it, so its tab shows the update
+   * notice (its `entry` is empty) and it has no peek, sections or file actions. Absent: an ordinary screen.
+   */
+  needsNewerApp?: true
 }
 
 export type PluginScreensResult =

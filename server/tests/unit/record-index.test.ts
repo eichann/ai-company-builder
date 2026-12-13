@@ -28,6 +28,7 @@ import type { RecordFileChange } from '../../src/ports/record-files'
 import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
+import { setInterfaceAliasesClientCutoffForTests } from '../../src/lib/client-version'
 
 const TS = '2026-10-31T00:00:00.000Z'
 let conn: Database.Database
@@ -177,6 +178,33 @@ describe('index: type definitions', () => {
     const kinds = source.forCompany('a').records.problems(50).map(p => p.kind)
     expect(kinds).toContain('breaking_type_change')
     expect(kinds).toContain('type_version')
+  })
+
+  it('an interface’s new name (work / actor / artifact) is refused while no app reads it; the old names and, once apps do, the new ones are taken (agy review 12-14)', () => {
+    const withLink = (version: number, iface: string) => DEAL_TYPE(version, '[open, won, lost, paused]').replace('links:\n', `links:\n  maker: { label: 作った人, interface: ${iface}, cardinality: one }\n`)
+    const dealVersions = () => {
+      const types = service.types(owner('a'))
+      if (!types.ok) throw new Error('types')
+      return types.value.types.find(t => t.definition.name === 'deal')!.versions
+    }
+    try {
+      setInterfaceAliasesClientCutoffForTests(null)
+      for (const text of [withLink(2, 'actor'), withLink(2, 'artifact')]) {
+        push('a', { '.acb/types/deal.md': text })
+        expect(dealVersions()).toEqual([1])
+        // One problem per file: it says which names to write instead, from the alias table (the parser's hint lists the same).
+        const refused = source.forCompany('a').records.problems(50).filter(p => p.kind === 'invalid_type')
+        expect(refused).toHaveLength(1)
+        expect(refused[0].detail).toContain('counterpart / prepared')
+      }
+      push('a', { '.acb/types/deal.md': withLink(2, 'prepared') })
+      expect(dealVersions()).toEqual([1, 2])
+      setInterfaceAliasesClientCutoffForTests('20261214000000')
+      push('a', { '.acb/types/deal.md': withLink(3, 'artifact') })
+      expect(dealVersions()).toEqual([1, 2, 3])
+    } finally {
+      setInterfaceAliasesClientCutoffForTests(undefined)
+    }
   })
 
   it('an additive change with a higher version is the new version; records keep theirs', () => {

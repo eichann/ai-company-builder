@@ -222,6 +222,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (rule.import.updatedWithinDays !== null) {
       filters.push({ property: MODIFIED, is: 'at-least', value: String(clock.nowMs() - rule.import.updatedWithinDays * 86_400_000) })
     }
+    // Links to an interface are never in `rule.links` (`interfaceLinks`, plugin-mapping.ts): none asks for a get per record.
     const hasLinks = Object.keys(rule.links).length > 0
     let after: string | null = null
     for (;;) {

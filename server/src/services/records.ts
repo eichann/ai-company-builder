@@ -659,17 +659,17 @@ export function createRecordService(deps: RecordServiceDeps) {
     },
 
     /**
-     * `appVersion`: the caller's X-ACB-Client-Version. An app that does not read the interfaces' new names
+     * `reads`: the caller's X-ACB-Client-Reads. An app that does not say it reads the interfaces' new names
      * (`knowsInterfaceAliases`: an older build, an unknown one, none) gets every definition with the old ones
      * (design 2026-12-13 §9-3): it compares the names as written, and a `work` it does not know would silently lose
      * a finished mark, a peek's rows or a link it may take. Stored definitions are never rewritten.
      */
-    types(member: Member, appVersion?: string | null): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
+    types(member: Member, reads?: string | null): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
       for (const row of records.typeVersions()) versions.set(row.name, [...(versions.get(row.name) ?? []), row.version])
-      const asRead = knowsInterfaceAliases(appVersion) ? (d: TypeDefinition) => d : withLegacyInterfaceNames
+      const asRead = knowsInterfaceAliases(reads) ? (d: TypeDefinition) => d : withLegacyInterfaceNames
       const types = [...currentTypes(records)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, t]): RecordTypeView => ({
         definition: asRead(t.definition), source: t.source, versions: versions.get(name) ?? [t.version],
       }))

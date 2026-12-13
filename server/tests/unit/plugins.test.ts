@@ -25,7 +25,7 @@ import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import {
   acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb,
-  mappingPlaceProblems, parsePluginManifest, parsePluginMapping, pluginAvailableTo, typeNameLayerProblem, validatePluginPackage,
+  mappingPlaceProblems, newMappingProblems, parsePluginManifest, parsePluginMapping, pluginAvailableTo, typeNameLayerProblem, validatePluginPackage,
   type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
 
@@ -449,6 +449,23 @@ describe('mapping checks', () => {
     // null reads as the whole company, as an older server reads it.
     const r = parsePluginMapping('deal:\n  visible_to_folder: null\n  fields: {}\n', p)
     expect(r.ok && r.value.objects.deal.visibleToFolder).toBeNull()
+  })
+
+  it('a link to an interface is not filled by an import: left out of what runs (no get per record), refused in a new mapping (agy review 12-14)', () => {
+    const withInterfaceLink = { ...p, types: { ...p.types, deal: { ...p.types.deal, links: { ...p.types.deal.links, maker: { label: '作り手', target: 'counterpart', targetIsInterface: true, cardinality: 'one' as const } } } } }
+    const text = 'deal:\n  visible_to_folder: null\n  fields: {}\n  links:\n    maker: { from_association: companies }\n'
+    const r = parsePluginMapping(text, withInterfaceLink)
+    if (!r.ok) throw new Error(r.errors.join())
+    // A mapping in force with it keeps working: the link is simply not filled, and asks nothing outside.
+    expect(r.value.objects.deal.links).toEqual({})
+    expect(newMappingProblems(r.value).join()).toContain('「deal」の links の「maker」')
+    // A link to a type is filled as before and needs nothing.
+    const typed = parsePluginMapping('deal:\n  visible_to_folder: null\n  fields: {}\n  links:\n    customer: { from_association: companies }\n', withInterfaceLink)
+    if (!typed.ok) throw new Error(typed.errors.join())
+    expect(typed.value.objects.deal.links).toEqual({ customer: { fromAssociation: 'companies' } })
+    expect(newMappingProblems(typed.value)).toEqual([])
+    // What saving asks includes who sees the records (one list of a new mapping's problems).
+    expect(newMappingProblems({ objects: { deal: { ...typed.value.objects.deal, visibleToSaid: false } } }).join()).toContain('visible_to_folder')
   })
 
   it('write: true needs an update operation for the object', () => {

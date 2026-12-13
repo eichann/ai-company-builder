@@ -132,6 +132,30 @@ describe('the code scan', () => {
     }
   })
 
+  it('also through a copy of the claims, a fallback, a callback, a variable and the array side (agy review 12-14)', () => {
+    // `typeImplements` (the app's copy of a type's claims) is read without the `implements` word, so it is
+    // compared here; the other forms read a held name one step removed.
+    const forms = [
+      "item.typeImplements.includes('work')",
+      "(item.typeImplements ?? []).includes('counterpart')",
+      "(l.target || '') === 'request'",
+      "def.links.x.interface.some(i => i === 'actor')",
+      "item.typeImplements.some(i => i === 'prepared')",
+      "item.typeImplements.find(function (i) { return i == 'artifact' })",
+      "const t = l.target; if (t === 'counterpart') return 1",
+      "const { target } = l; if (target === 'work') return 1",
+      "['request', 'work'].includes(l.target)",
+      "['actor'].indexOf(item.typeImplements[0]) >= 0",
+    ]
+    for (const form of forms) expect(sitesOf(`function f(def, l, item) { ${form} }`).bypasses, form).toHaveLength(1)
+    for (const form of [
+      "item.typeImplements.some(i => i === 'task')", "['file', 'task'].includes(l.target)", "const t = l.name; if (t === 'counterpart') return 1",
+      "const t = l.target; if (other === 'work') return 1", "item.typeImplements.some(i => implementsInterface(def, i))",
+    ]) {
+      expect(sitesOf(`function f(def, l, item, other) { ${form} }`).bypasses, form).toEqual([])
+    }
+  })
+
   it('lets only the accessors read the table, and writing implements is no read', () => {
     expect(sitesOf('function interfaceNames() { return Object.keys(INTERFACES) }', 'shared/core/record-types.ts').bypasses).toEqual([])
     expect(sitesOf('function other() { return Object.keys(INTERFACES) }', 'shared/core/record-types.ts').bypasses).toHaveLength(1)

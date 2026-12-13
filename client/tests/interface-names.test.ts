@@ -14,6 +14,8 @@ import { dropLinkPlan } from '../shared/link-drop'
 import { thingKindOf } from '../shared/thing-words'
 import { screensOfPackage } from '../electron/features/plugins/screens'
 import { actionToolSpecs } from '../electron/records/tools'
+import { clientIdentityHeaders } from '../electron/client-identity'
+import { CLIENT_READS_HEADER, clientReads, READS_INTERFACE_ALIASES } from '../../shared/core/client-version'
 
 const defs = new Map(coreTypeDefinitions().map(d => [d.name, d]))
 const customerOld: TypeDefinition = { ...defs.get('project')!, name: 'customer', label: '顧客', implements: ['counterpart'], links: {} }
@@ -74,4 +76,8 @@ test('the AI is told 「始めた人」 where the card says it, never 「依頼�
   const cancel = specs.find(s => s.name === 'task__cancel')!
   assert.match(cancel.description, /始めた人/)
   for (const s of specs) assert.doesNotMatch(s.description, /依頼した人/, s.name)
+})
+
+test('every request to the server says this app reads the new names (the server gives them only then)', () => {
+  assert.ok(clientReads(clientIdentityHeaders()[CLIENT_READS_HEADER], READS_INTERFACE_ALIASES))
 })

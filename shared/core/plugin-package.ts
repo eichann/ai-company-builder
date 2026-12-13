@@ -12,7 +12,7 @@ import {
 import { parsePluginManifest } from './plugin-manifest'
 import { workContextProblems } from './plugin-work-context'
 import { INTERFACE_ALIASES_APP_COMMIT_DATE } from './client-version'
-import { isMoneyField, isNewInterfaceName, legacyInterfaceName, parseTypeFile, writesNewInterfaceName, type TypeDefinition } from './record-types'
+import { isMoneyField, isNewInterfaceName, newInterfaceNamesRefusal, newInterfaceNameWords, parseTypeFile, writesNewInterfaceName, type TypeDefinition } from './record-types'
 
 /**
  * A whole package as found on the shelf: the declaration and the type files
@@ -104,11 +104,10 @@ function newNamesProblems(manifest: PluginManifest, owned: Record<string, TypeDe
     ...(manifest.ui?.peek && isNewInterfaceName(manifest.ui.peek.implements) ? ['ui の peek'] : []),
   ]
   if (where.length === 0) return []
-  const names = 'work / actor / artifact'
-  const old = ['work', 'actor', 'artifact'].map(legacyInterfaceName).join(' / ')
-  if (from === null) return [`${where.join('・')}: 共通の型の新しい名前（${names}）を読めるアプリがまだ配られていません。いまは前の名前（${old}）で書いてください`]
-  if (manifest.minAppBuild === undefined || manifest.minAppBuild < from) {
-    return [`${where.join('・')}: 共通の型の新しい名前（${names}）を書く包みは、min_app_build に ${from} 以降を書いてください（それより古いアプリはこの名前を読めません）`]
+  const notYet = newInterfaceNamesRefusal(where.join('・'), from)
+  if (notYet !== null) return [notYet]
+  if (manifest.minAppBuild === undefined || manifest.minAppBuild < (from as string)) {
+    return [`${where.join('・')}: 共通の型の新しい名前（${newInterfaceNameWords().newNames}）を書く包みは、min_app_build に ${from} 以降を書いてください（それより古いアプリはこの名前を読めません）`]
   }
   return []
 }

@@ -3,10 +3,10 @@
  * counterpart → actor, prepared → artifact). `GET /records/types` is the one answer carrying definitions;
  * an app that does not read the new names compares them as written, so:
  *
- * - an app without the header, an unparsable one, one without a commit date, one older than the cutoff —
- *   and every app while the cutoff is null — gets each new name written as its old one (implements and a
- *   link's interface), on the session route and the AI's;
- * - an app at or after the cutoff gets the definitions as stored;
+ * - only an app that says it reads them (`X-ACB-Client-Reads: interface-aliases`, sent by the builds that carry the
+ *   alias code) gets the definitions as stored; any other — none said, another word, and whatever its version or
+ *   commit date (a dev build, `nogit`, a branch made before the rename and committed after the cutoff) — gets each
+ *   new name written as its old one (implements and a link's interface), on the session route and the AI's;
  * - the stored definition is never rewritten, and a definition that writes only old names is answered as is.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
@@ -28,6 +28,7 @@ import { companiesRoute } from '../../src/routes/companies'
 import { recordsRoute } from '../../src/routes/records'
 import { recordsAiRoute } from '../../src/routes/records-ai'
 import { setInterfaceAliasesClientCutoffForTests } from '../../src/lib/client-version'
+import { CLIENT_READS_HEADER, READS_INTERFACE_ALIASES } from '../../shared/core/client-version'
 import { canonicalTypeJson, parseTypeFile } from '../../shared/core/record-types'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
@@ -44,11 +45,13 @@ let co: string
 const CUTOFF = '20261214000000'
 const OLD = '0.0.1+abc1234.20261210000000'
 const NEW = '0.0.1+def5678.20261215000000'
+const READS = READS_INTERFACE_ALIASES
 
-async function call(method: string, path: string, opts: { body?: unknown; token?: string; version?: string } = {}) {
+async function call(method: string, path: string, opts: { body?: unknown; token?: string; version?: string; reads?: string } = {}) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`
   if (opts.version !== undefined) headers['X-ACB-Client-Version'] = opts.version
+  if (opts.reads !== undefined) headers[CLIENT_READS_HEADER] = opts.reads
   const res = await app.request(path, { method, headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}) })
   const text = await res.text()
   let json: Json = null
@@ -76,9 +79,9 @@ actions: {}
 ---
 `
 
-async function types(version?: string): Promise<Map<string, Json>> {
+async function types(version?: string, reads?: string): Promise<Map<string, Json>> {
   currentUser.id = 'iw-owner'
-  const r = await call('GET', `/api/companies/${co}/records/types`, { version })
+  const r = await call('GET', `/api/companies/${co}/records/types`, { version, reads })
   expect(r.status, JSON.stringify(r.body)).toBe(200)
   return new Map(r.body.data.types.map((t: Json) => [t.definition.name, t.definition]))
 }
@@ -100,48 +103,52 @@ beforeAll(async () => {
 afterAll(() => setInterfaceAliasesClientCutoffForTests(undefined))
 
 describe('GET /records/types and the interfaces’ new names', () => {
-  it('while no app reads them (cutoff null): every app gets the old names, the stored definition unchanged', async () => {
-    setInterfaceAliasesClientCutoffForTests(null)
+  it('an app that does not say it reads them gets the old names, whatever its version and the cutoff; the stored definition unchanged', async () => {
     const before = storedGuest()
-    for (const version of [undefined, NEW, OLD]) {
-      const guest = (await types(version)).get('guest')
-      expect(guest.implements).toEqual(['counterpart'])
-      expect(guest.links.visit).toMatchObject({ target: 'request', targetIsInterface: true })
-      expect(guest.links.made).toMatchObject({ target: 'prepared', targetIsInterface: true })
-      expect(guest.links.bundle).toMatchObject({ target: 'bundle', targetIsInterface: true })
+    const FUTURE_NOGIT = '0.0.1+nogit.20991231000000'
+    for (const cutoff of [null, CUTOFF]) {
+      setInterfaceAliasesClientCutoffForTests(cutoff)
+      for (const version of [undefined, NEW, OLD, FUTURE_NOGIT, 'not-a-build']) {
+        for (const reads of [undefined, '', 'something-else', 'interface-aliases-v0']) {
+          const guest = (await types(version, reads)).get('guest')
+          expect(guest.implements, `${version} ${reads}`).toEqual(['counterpart'])
+          expect(guest.links.visit).toMatchObject({ target: 'request', targetIsInterface: true })
+          expect(guest.links.made).toMatchObject({ target: 'prepared', targetIsInterface: true })
+          expect(guest.links.bundle).toMatchObject({ target: 'bundle', targetIsInterface: true })
+        }
+      }
     }
     expect(storedGuest()).toBe(before)
     expect(JSON.parse(before).implements).toEqual(['actor'])
   })
 
-  it('with the cutoff: an older, unknown or dateless app gets the old names; an app at or after it the stored ones', async () => {
-    setInterfaceAliasesClientCutoffForTests(CUTOFF)
-    for (const version of [undefined, OLD, 'not-a-build', '0.0.1+nogit.00000000000000']) {
-      const guest = (await types(version)).get('guest')
-      expect(guest.implements, String(version)).toEqual(['counterpart'])
-      expect(guest.links.visit.target).toBe('request')
+  it('an app that says it reads them gets the definitions as stored; the core types are the same for both', async () => {
+    for (const cutoff of [null, CUTOFF]) {
+      setInterfaceAliasesClientCutoffForTests(cutoff)
+      for (const reads of [READS, `other, ${READS}`, ` ${READS} `]) {
+        const fresh = await types(OLD, reads)
+        expect(fresh.get('guest').implements, reads).toEqual(['actor'])
+        expect(fresh.get('guest').links.visit.target).toBe('work')
+        expect(fresh.get('guest').links.made.target).toBe('artifact')
+        // The core types write the old names and are answered exactly as stored, to old and new alike.
+        expect(fresh.get('task').implements).toContain('request')
+        expect((await types(OLD)).get('task')).toEqual(fresh.get('task'))
+      }
     }
-    const fresh = await types(NEW)
-    expect(fresh.get('guest').implements).toEqual(['actor'])
-    expect(fresh.get('guest').links.visit.target).toBe('work')
-    expect(fresh.get('guest').links.made.target).toBe('artifact')
-    // The core types write the old names and are answered exactly as stored, to old and new alike.
-    expect(fresh.get('task').implements).toContain('request')
-    expect((await types(OLD)).get('task')).toEqual(fresh.get('task'))
   })
 
   it('the AI’s route answers by its app the same way', async () => {
     setInterfaceAliasesClientCutoffForTests(CUTOFF)
     currentUser.id = 'iw-owner'
     const token = (await call('POST', `/api/companies/${co}/me/record-tokens`, { body: { conversationId: 'conv-iw', agent: 'claude-code', scope: 'read' } })).body.data.token
-    const guestOf = async (version?: string) => {
+    const guestOf = async (version?: string, reads?: string) => {
       currentUser.id = null
-      const r = await call('GET', '/api/records-ai/types', { token, version })
+      const r = await call('GET', '/api/records-ai/types', { token, version, reads })
       expect(r.status, JSON.stringify(r.body)).toBe(200)
       return r.body.data.types.find((t: Json) => t.definition.name === 'guest').definition
     }
     expect((await guestOf()).implements).toEqual(['counterpart'])
-    expect((await guestOf(OLD)).implements).toEqual(['counterpart'])
-    expect((await guestOf(NEW)).implements).toEqual(['actor'])
+    expect((await guestOf(NEW)).implements).toEqual(['counterpart'])
+    expect((await guestOf(OLD, READS)).implements).toEqual(['actor'])
   })
 })

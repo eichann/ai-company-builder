@@ -38,8 +38,10 @@ import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { findPrivateScope } from '../../shared/core/permissions'
 import {
-  canonicalTypeJson, compareTypeDefinitions, parseTypeFile, storedTypeDefinition, typeNameOfPath, type TypeDefinition,
+  canonicalTypeJson, compareTypeDefinitions, newInterfaceNamesRefusal, parseTypeFile, storedTypeDefinition, typeNameOfPath,
+  writesNewInterfaceName, type TypeDefinition,
 } from '../../shared/core/record-types'
+import { interfaceAliasesClientCutoff } from '../lib/client-version'
 import { fileLinkPath, parseRecordFile, RECORD_ID_RE, type ParsedRecordFile } from '../../shared/core/records'
 import type { ScopeWithRules } from '../../shared/core/permissions'
 import type { Clock } from '../ports/clock'
@@ -166,6 +168,10 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
     const parsed = parseTypeFile(name, c.text)
     if (!parsed.ok) { problem(c.path, 'invalid_type', parsed.errors.slice(0, 5).join(' / ')); continue }
     const def = parsed.definition
+    // An interface's new name (work / actor / artifact) while no released app reads it: the same refusal as the
+    // shelf's (records.md "Interface names"); the last valid version stays in force.
+    const notYet = writesNewInterfaceName(def) ? newInterfaceNamesRefusal(`型「${name}」`, interfaceAliasesClientCutoff()) : null
+    if (notYet !== null) { problem(c.path, 'invalid_type', notYet); continue }
     if (cur) {
       const change = compareTypeDefinitions(cur.definition, def)
       if (change.breaking.length > 0) {

@@ -112,7 +112,8 @@ export {
 export { combineUse, validatePluginPackage } from './plugin-package'
 export { contextIdSeen, ownerMatches, sourceKey, workContextIds, workContextLimits, workContextProblems, workWhose, type WorkContextId } from './plugin-work-context'
 export {
-  DEFAULT_APPROVERS, MAPPING_IMPORT_MAX, MAPPING_SECTIONS, checkMappingAgainstProperties, mappingPlaceProblems, parsePluginMapping,
+  DEFAULT_APPROVERS, MAPPING_IMPORT_MAX, MAPPING_SECTIONS, checkMappingAgainstProperties, mappingInterfaceLinkProblems, mappingPlaceProblems,
+  newMappingProblems, parsePluginMapping,
   type ExternalPropertyInfo, type MappingField, type MappingObject, type PluginMapping,
 } from './plugin-mapping'
 export { approverFor, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy } from './plugin-policies'
