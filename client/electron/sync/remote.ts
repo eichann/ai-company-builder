@@ -14,7 +14,6 @@
 // ensurePromisorConfig repairs repositories that already lost the config.
 
 import fs from 'fs'
-import path from 'path'
 import type { SimpleGit } from 'simple-git'
 import type { SyncLogger } from './types'
 
@@ -125,66 +124,44 @@ export function onServer(url: string, server: string): boolean {
   return a.hostname === b.hostname || (LOOPBACK.has(a.hostname) && LOOPBACK.has(b.hostname))
 }
 
-/** The repository's own config file (`.git/config`, a `.git` file's gitdir, a worktree's common dir), or null. */
-function repoConfigFile(repoPath: string): string | null {
-  const dotGit = path.join(repoPath, '.git')
-  let gitDir: string
+/**
+ * Whether the app's git may be given `url` explicitly (first setup's clone and ls-remote): an
+ * address on this computer's server, or a local path / file URL (no credentials go anywhere).
+ */
+export function explicitRemoteAllowed(url: string, server: string): boolean {
+  if (/^file:\/\//i.test(url)) return true
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return onServer(url, server)
+  if (/^(?:[^@/\s]+@)?[^:/\s]+:/.test(url) && !/^[A-Za-z]:[\\/]/.test(url)) return false // scp-like ssh (a Windows drive is a path)
+  return true
+}
+
+/** An ssh address (`git@host:path`, `ssh://git@host/path`) of the server's host: an old clone sync moves to https. */
+function sshOnServer(url: string, server: string): boolean {
+  let host: string | null = null
+  const scp = url.match(/^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)/)
+  if (url.startsWith('ssh://')) {
+    try { host = new URL(url).hostname } catch { host = null }
+  } else if (scp) host = scp[1]
+  if (!host) return false
   try {
-    const stat = fs.statSync(dotGit)
-    if (stat.isDirectory()) gitDir = dotGit
-    else {
-      const pointer = fs.readFileSync(dotGit, 'utf8').match(/^gitdir:\s*(.+?)\s*$/m)
-      if (!pointer) return null
-      gitDir = path.resolve(repoPath, pointer[1])
-    }
+    return host.toLowerCase() === new URL(server).hostname
   } catch {
-    return null
+    return false
   }
-  try {
-    const common = fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()
-    if (common) gitDir = path.resolve(gitDir, common)
-  } catch { /* not a worktree */ }
-  return path.join(gitDir, 'config')
 }
 
 export type OriginVerdict = 'on-server' | 'other-server' | 'no-origin'
 
 /**
- * Where the repository's `origin` points, read from its config file without running git (no
- * process, nothing sent): `on-server` when every url / pushurl of origin is on `server`;
- * `other-server` when one is not, or when the file rewrites addresses (`insteadOf`,
- * `pushInsteadOf`) or includes another file, since then the address git would use is not the one
- * written; `no-origin` for a folder that is no repository yet or has no origin (first setup and
- * clones, whose address comes from this computer's server).
+ * Where origin points, from the addresses git itself would use (`git remote get-url --all origin`
+ * and `--push`: every config file and include, `insteadOf` / `pushInsteadOf` applied; run without
+ * the token, services/app-git.ts): `on-server` when every one is on `server` (an old ssh address of
+ * the server's host too: sync moves it to https before anything else); `other-server` otherwise;
+ * `no-origin` when git reported no repository or no origin (first setup, a clone, `ls-remote` by
+ * an address that came from this server).
  */
-export function originVerdict(repoPath: string, server: string): OriginVerdict {
-  const file = repoConfigFile(repoPath)
-  if (!file) return 'no-origin'
-  let text: string
-  try {
-    text = fs.readFileSync(file, 'utf8')
-  } catch {
-    return 'no-origin'
-  }
-  let section = ''
-  const urls: string[] = []
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/^\s+/, '')
-    if (!line || line.startsWith('#') || line.startsWith(';')) continue
-    const header = line.match(/^\[\s*([^\]\s"]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/)
-    if (header) {
-      section = `${header[1].toLowerCase()}${header[2] !== undefined ? ` ${header[2]}` : ''}`
-      if (/^include/.test(header[1].toLowerCase())) return 'other-server'
-      continue
-    }
-    const entry = line.match(/^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/)
-    if (!entry) continue
-    const key = entry[1].toLowerCase()
-    if (key === 'insteadof' || key === 'pushinsteadof') return 'other-server'
-    if (section === 'remote origin' && (key === 'url' || key === 'pushurl')) {
-      urls.push((entry[2] ?? '').replace(/\s+[#;].*$/, '').trim().replace(/^"(.*)"$/, '$1'))
-    }
-  }
-  if (urls.length === 0) return 'no-origin'
-  return urls.every(url => onServer(url, server)) ? 'on-server' : 'other-server'
+export function originVerdict(urls: readonly string[] | 'no-origin', server: string): OriginVerdict {
+  if (urls === 'no-origin') return 'no-origin'
+  if (urls.length === 0) return 'other-server'
+  return urls.every(url => onServer(url, server) || sshOnServer(url, server)) ? 'on-server' : 'other-server'
 }

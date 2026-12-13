@@ -57,7 +57,7 @@ import {
 import { findLargeFiles, LARGE_FILE_THRESHOLD } from './large-files'
 import { moveOwnLinesToLocal, readLocalLargeFiles, writeLocalLargeFiles } from './local-ignores'
 import { ensureGitignoreUnionMerge, tidyMergedGitignores } from './gitignore-merge'
-import { ensurePromisorConfig, OTHER_SERVER_MESSAGE, originVerdict, setRemoteUrl } from './remote'
+import { ensurePromisorConfig, OTHER_SERVER_MESSAGE, setRemoteUrl } from './remote'
 import { appliedExclusions, applySparseSelection, readSparseConfig, sparseConfigPath, staleExclusions, writeSparseConfig } from './sparse'
 import { exclusionsInside, isNotDownloaded } from '../../shared/sparse-paths'
 import { holdBackOutsideCheckout, outsideCheckoutMessage, type OutsideCheckoutResult } from './outside-checkout'
@@ -1998,7 +1998,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
 
   // A company folder cloned from another server (the app was pointed elsewhere since): nothing is
   // fetched, pushed or received, and that server never gets this login's token (./remote.ts).
-  const ofOtherServer = (repoPath: string): boolean => !!deps.serverUrl && originVerdict(repoPath, deps.serverUrl()) === 'other-server'
+  const ofOtherServer = (repoPath: string): boolean => deps.ofOtherServer?.(repoPath) ?? false
   const otherServer = { success: false, errorType: 'other_server', error: OTHER_SERVER_MESSAGE } as GitSyncResult
 
   const syncWith = (runDeps: SyncDeps, repoPath: string, companyId: string, commitMessage: string): Promise<GitSyncResult> =>

@@ -1,7 +1,7 @@
 // The login's git token goes only to this computer's server (audit 2026-12-05 High #3, residual ①):
 // a company folder cloned from another server (the app was pointed elsewhere since) gets no token
-// from the app's git, whatever runs in it, and its origin is judged from the repository's own
-// config without running git. Sync's refusal through main.ts: ipc-server-address.test.ts.
+// from the app's git, whatever runs in it (origin as git itself reads it, asked without the token),
+// first setup uses only an address on this server, and git follows no redirect. Sync's refusal through main.ts: ipc-server-address.test.ts.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -9,7 +9,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import http from 'node:http'
 import { createAppGit } from '../electron/services/app-git'
-import { onServer, originVerdict } from '../electron/sync/remote'
+import { explicitRemoteAllowed, onServer } from '../electron/sync/remote'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const SERVER = 'https://acb.example.com'
@@ -34,29 +34,56 @@ test('a remote is on the server when scheme, host and port are the same (a user 
   }
 })
 
-test('the origin is judged from the repository\'s config: every url and pushurl, and a rewrite or include is never trusted', () => {
-  assert.equal(originVerdict(repo('fresh'), SERVER), 'no-origin')
-  assert.equal(originVerdict(path.join(makeTempDir('acb-git-token-'), 'missing'), SERVER), 'no-origin')
-  assert.equal(originVerdict(repo('ours', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`]), SERVER), 'on-server')
-  assert.equal(originVerdict(repo('theirs', ['remote', 'add', 'origin', 'https://old.example.com/api/git-http/co.git']), SERVER), 'other-server')
-  assert.equal(originVerdict(repo('push', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`],
-    ['config', 'remote.origin.pushurl', 'https://old.example.com/co.git']), SERVER), 'other-server')
-  assert.equal(originVerdict(repo('rewrite', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`],
-    ['config', `url.https://evil.example/.insteadOf`, `${SERVER}/`]), SERVER), 'other-server')
-  assert.equal(originVerdict(repo('include', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`],
-    ['config', 'include.path', '/elsewhere/config']), SERVER), 'other-server')
-  // A `.git` file pointing at the repository (a submodule-style layout).
-  const real = repo('real', ['remote', 'add', 'origin', 'https://old.example.com/co.git'])
-  const linked = path.join(path.dirname(real), 'linked')
-  fs.mkdirSync(linked)
-  fs.writeFileSync(path.join(linked, '.git'), `gitdir: ${path.join(real, '.git')}\n`)
-  assert.equal(originVerdict(linked, SERVER), 'other-server')
+// What git itself says origin is (every config file, includes, rewrites), asked without the token.
+function verdictOf(dir: string, server = SERVER) {
+  return createAppGit({ token: () => 'tok', serverUrl: () => server, appGitDir: () => path.join(path.dirname(dir), 'appgit') }).originVerdict(dir)
+}
+const appendConfig = (dir: string, text: string) => fs.appendFileSync(path.join(dir, '.git', 'config'), text)
+
+test('origin is what git itself would use: every url and pushurl, rewrites, includes and odd spellings', () => {
+  assert.equal(verdictOf(repo('fresh')), 'no-origin')
+  assert.equal(verdictOf(path.join(makeTempDir('acb-git-token-'), 'missing')), 'no-origin')
+  assert.equal(verdictOf(makeTempDir('acb-git-token-')), 'no-origin') // a plain folder (ls-remote by URL runs in one)
+  assert.equal(verdictOf(repo('ours', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`])), 'on-server')
+  assert.equal(verdictOf(repo('ssh', ['remote', 'add', 'origin', 'git@acb.example.com:co.git'])), 'on-server', 'an old ssh clone of this server (sync moves it)')
+  assert.equal(verdictOf(repo('theirs', ['remote', 'add', 'origin', 'https://old.example.com/api/git-http/co.git'])), 'other-server')
+  assert.equal(verdictOf(repo('push', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`],
+    ['config', 'remote.origin.pushurl', 'https://old.example.com/co.git'])), 'other-server')
+  assert.equal(verdictOf(repo('rewrite', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`],
+    ['config', 'url.https://evil.example/.insteadOf', `${SERVER}/`])), 'other-server')
+  // Spellings a hand-written parser missed (Codex review): git reads all of them.
+  const dotted = repo('dotted'); appendConfig(dotted, '[remote.origin]\n\turl = https://old.example.com/co.git\n')
+  assert.equal(verdictOf(dotted), 'other-server')
+  const inline = repo('inline'); appendConfig(inline, '[remote "origin"] url = https://old.example.com/co.git\n')
+  assert.equal(verdictOf(inline), 'other-server')
+  const escaped = repo('escaped'); appendConfig(escaped, '[remote "ori\\gin"]\n\turl = https://old.example.com/co.git\n')
+  assert.equal(verdictOf(escaped), 'other-server')
+  // A rewrite in an included file.
+  const included = repo('included', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`])
+  const extra = path.join(path.dirname(included), 'extra.config')
+  fs.writeFileSync(extra, `[url "https://evil.example/"]\n\tinsteadOf = ${SERVER}/\n`)
+  execFileSync('git', ['config', 'include.path', extra], { cwd: included })
+  assert.equal(verdictOf(included), 'other-server')
+})
+
+test('an address given to git explicitly (first setup) is used only on this server, or as a local path', () => {
+  assert.equal(explicitRemoteAllowed(`${SERVER}/api/git-http/co.git`, SERVER), true)
+  assert.equal(explicitRemoteAllowed('https://old.example.com/api/git-http/co.git', SERVER), false)
+  assert.equal(explicitRemoteAllowed('git@old.example.com:co.git', SERVER), false)
+  assert.equal(explicitRemoteAllowed('ext::sh -c evil', SERVER), false)
+  assert.equal(explicitRemoteAllowed('/srv/repos/co.git', SERVER), true)
+  assert.equal(explicitRemoteAllowed('C:\\repos\\co.git', SERVER), true)
+  assert.equal(explicitRemoteAllowed('file:///srv/repos/co.git', SERVER), true)
 })
 
 // Two git servers on this computer that only ask for a password and record what was sent.
-async function askingServer(): Promise<{ url: string; sent: string[]; close: () => Promise<void> }> {
+async function askingServer(redirectTo?: () => string): Promise<{ url: string; sent: string[]; close: () => Promise<void> }> {
   const sent: string[] = []
   const server = http.createServer((req, res) => {
+    if (redirectTo) {
+      res.writeHead(302, { Location: `${redirectTo()}${req.url}` }).end()
+      return
+    }
     if (req.headers.authorization) sent.push(Buffer.from(req.headers.authorization.replace(/^Basic /, ''), 'base64').toString())
     res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="acb"' }).end()
   })
@@ -77,6 +104,19 @@ test('the app\'s git sends the token only to this computer\'s server, never to t
     await lsRemote(repo('rewritten', ['remote', 'add', 'origin', `${ours.url}/api/git-http/co.git`],
       ['config', `url.${theirs.url}/.insteadOf`, `${ours.url}/`]))
     assert.deepEqual(theirs.sent.filter(pair => pair.includes('tok-123')), [], 'the other server never gets it')
+  } finally {
+    await ours.close()
+    await theirs.close()
+  }
+})
+
+test('a server that redirects git elsewhere never makes it hand the token to the other host', async () => {
+  const theirs = await askingServer()
+  const ours = await askingServer(() => theirs.url)
+  try {
+    const appGit = createAppGit({ token: () => 'tok-123', serverUrl: () => ours.url, appGitDir: () => path.join(makeTempDir('acb-git-token-'), 'git') })
+    await appGit.create(repo('redirected', ['remote', 'add', 'origin', `${ours.url}/api/git-http/co.git`])).raw(['ls-remote', 'origin']).catch(() => '')
+    assert.deepEqual(theirs.sent, [])
   } finally {
     await ours.close()
     await theirs.close()

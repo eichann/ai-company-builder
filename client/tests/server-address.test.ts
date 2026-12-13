@@ -174,3 +174,30 @@ test('validateServerUrl answers with the same check (no fetch of its own)', asyn
   assert.deepEqual(await h.call('config:validateServerUrl', 'https://169.254.169.254'), { valid: false, error: SERVER_ADDRESS_PRIVATE })
   assert.deepEqual(seen, ['https://169.254.169.254'])
 })
+
+test('a sign-in answer that arrives after leaving the server is not kept: the old server\'s cookie never reaches the new one', async () => {
+  const { registerAuthIpc } = await import('../electron/features/auth/ipc.ts')
+  const { createSession } = await import('../electron/services/session.ts')
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn), on: () => {} } as unknown as IpcRegistrar
+  const session = createSession()
+  let server = 'https://old.example.com'
+  let answer: (response: Response) => void = () => {}
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async (url: string) => String(url).endsWith('/sign-in/email')
+    ? new Promise<Response>(resolve => { answer = resolve })
+    : new Response('{}')) as typeof fetch
+  try {
+    const auth = registerAuthIpc(ipc, { session, serverUrl: () => server, onSignedOut: () => {} })
+    const signingIn = handlers.get('auth:signIn')!({}, 'me@example.com', 'pw', server) as Promise<{ success: boolean }>
+    await new Promise(resolve => setImmediate(resolve))
+    // The member confirmed another server meanwhile: main signs out, then saves it.
+    await auth.signOut()
+    server = 'https://new.example.com'
+    answer(new Response('{}', { headers: { 'Set-Cookie': 'better-auth.session_token=old.sig; Path=/' } }))
+    assert.equal((await signingIn).success, false)
+    assert.deepEqual(session.cookies(), [])
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})

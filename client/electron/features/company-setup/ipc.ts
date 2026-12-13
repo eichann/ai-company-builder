@@ -18,7 +18,7 @@ import type { AppGit } from '../../services/app-git'
 import type { Session } from '../../services/session'
 import { decideCompanyFolder, inspectLocalFolder, sameCompanyRemote, watchPackBytes, type CompanyFolderDecision } from '../../sync/company-folder'
 import { checkoutSelectedDepartments } from '../../sync/first-setup'
-import { configureOrigin } from '../../sync/remote'
+import { configureOrigin, explicitRemoteAllowed } from '../../sync/remote'
 import { isDownloadFailure } from '../../sync/sparse'
 import type { PathGuard } from '../ports'
 import type { WorkingFolders } from '../../services/working-folders'
@@ -157,7 +157,13 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     })
     if (!repoInfoResponse.ok) return null
     const repoInfo = await repoInfoResponse.json()
-    return typeof repoInfo.data?.httpsUrl === 'string' && repoInfo.data.httpsUrl ? repoInfo.data.httpsUrl : null
+    const url = typeof repoInfo.data?.httpsUrl === 'string' && repoInfo.data.httpsUrl ? repoInfo.data.httpsUrl : null
+    // The login's token goes only to this computer's server (sync-guards.md): an address elsewhere is not used.
+    if (url && !explicitRemoteAllowed(url, serverUrl())) {
+      console.warn('Git setup: the repository address is not on this computer\'s server; not used')
+      return null
+    }
+    return url
   }
 
   // Which setup a chosen company folder gets (./sync/company-folder.ts). Reads

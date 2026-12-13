@@ -9,7 +9,7 @@ import { resolveGitBinary, resolveGitDir } from 'dugite'
 import type { SimpleGit } from 'simple-git'
 import { gitIdentityConfig } from '../client-identity'
 import { configuredGitCommand, createConfiguredGit } from '../sync/git-factory'
-import { originVerdict } from '../sync/remote'
+import { originVerdict, type OriginVerdict } from '../sync/remote'
 
 export interface AppGitDeps {
   /** The session token git presents to the server ('' when signed out). */
@@ -30,7 +30,15 @@ export interface AppGit {
   searchCommand(): ReturnType<typeof configuredGitCommand>
   /** Bundled git, or the system-git fallback (the UI warns about the latter). */
   binaryStatus(): { bundled: boolean; binary: string }
+  /**
+   * Whether the repository's origin is on this computer's server (sync/remote.ts originVerdict),
+   * asked of git without the token; `no-origin` when no server is given (deps.serverUrl).
+   */
+  originVerdict(repoPath: string): OriginVerdict
 }
+
+/** How long one answer of `originVerdict` is reused for a folder (git is asked synchronously). */
+const ORIGIN_VERDICT_TTL_MS = 5_000
 
 const ASKPASS_FILE = process.platform === 'win32' ? 'git-askpass.bat' : 'git-askpass.sh'
 const ASKPASS_CONTENT = process.platform === 'win32' ? '@echo %GIT_TOKEN%\r\n' : '#!/bin/sh\necho "$GIT_TOKEN"\n'
@@ -130,6 +138,49 @@ export function createAppGit(deps: AppGitDeps): AppGit {
     return resolvedGit
   }
 
+  // origin's addresses as git itself would use them (every config file, includes, insteadOf),
+  // asked without the token. Synchronous: createGit decides the token before git starts.
+  const verdicts = new Map<string, { verdict: OriginVerdict; at: number }>()
+  function readOriginVerdict(repoPath: string): OriginVerdict {
+    if (!deps.serverUrl) return 'no-origin'
+    const server = deps.serverUrl()
+    const key = `${path.resolve(repoPath)}\0${server}`
+    const cached = verdicts.get(key)
+    if (cached && Date.now() - cached.at < ORIGIN_VERDICT_TTL_MS) return cached.verdict
+    const { binary, configArgs, env } = searchCommand()
+    const urls = (push: boolean): string[] | 'no-origin' => {
+      try {
+        return execFileSync(binary, [...configArgs, '-C', repoPath, 'remote', 'get-url', ...(push ? ['--push'] : []), '--all', 'origin'], {
+          env: { ...env, LC_ALL: 'C', LANGUAGE: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000, windowsHide: true,
+        }).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      } catch (error) {
+        const stderr = String((error as { stderr?: unknown }).stderr ?? '')
+        // No repository here, or no origin: an address given on the command line (clone, ls-remote).
+        if (/not a git repository|No such remote/i.test(stderr) || !fs.existsSync(repoPath)) return 'no-origin'
+        return [] // anything else: not known to be this server
+      }
+    }
+    const fetchUrls = urls(false)
+    const verdict = fetchUrls === 'no-origin' ? 'no-origin' : (() => {
+      const pushUrls = urls(true)
+      return originVerdict(pushUrls === 'no-origin' ? fetchUrls : [...fetchUrls, ...pushUrls], server)
+    })()
+    verdicts.set(key, { verdict, at: Date.now() })
+    return verdict
+  }
+
+  function searchCommand() {
+    const { binary, envOverrides } = getResolvedGit()
+    return configuredGitCommand({
+      binary,
+      askPassPath: getGitAskPassPath(),
+      token: '', // read-only local commands: no server access
+      appGitDir: deps.appGitDir(),
+      envOverrides,
+      extraConfig: gitIdentityConfig(),
+    })
+  }
+
   // Create a simpleGit instance with HTTPS token authentication
   function createGit(repoPath: string, extraEnv?: Record<string, string>): SimpleGit {
     const { binary, envOverrides } = getResolvedGit()
@@ -137,7 +188,7 @@ export function createAppGit(deps: AppGitDeps): AppGit {
       binary,
       askPassPath: getGitAskPassPath(),
       // A folder of another server never gets this login's token (sync/remote.ts originVerdict).
-      token: deps.serverUrl && originVerdict(repoPath, deps.serverUrl()) === 'other-server' ? '' : deps.token(),
+      token: readOriginVerdict(repoPath) === 'other-server' ? '' : deps.token(),
       // App-owned hooks/ and templates/ (empty): the member's git hooks and
       // init.templateDir never run in the app (sync/git-factory.ts appGitDirs).
       appGitDir: deps.appGitDir(),
@@ -153,20 +204,11 @@ export function createAppGit(deps: AppGitDeps): AppGit {
     // Search tab / Cmd+P / history panel: electron/git-search.ts (limits, what
     // is searched, no lazy fetch). The same git configuration as createGit, for a
     // process whose output is streamed and stopped early.
-    searchCommand() {
-      const { binary, envOverrides } = getResolvedGit()
-      return configuredGitCommand({
-        binary,
-        askPassPath: getGitAskPassPath(),
-        token: '', // read-only local commands: no server access
-        appGitDir: deps.appGitDir(),
-        envOverrides,
-        extraConfig: gitIdentityConfig(),
-      })
-    },
+    searchCommand,
     binaryStatus() {
       const { binary, fallback } = getResolvedGit()
       return { bundled: !fallback, binary }
     },
+    originVerdict: readOriginVerdict,
   }
 }

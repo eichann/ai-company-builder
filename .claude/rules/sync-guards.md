@@ -70,16 +70,20 @@ what git actually sees through the app's `createGit`.
   (mutation-checked).
 - **The token goes only to this computer's server** (12/5 audit High #3, residual ①: a folder cloned
   from a server the app was pointed at earlier). `services/app-git.ts` gives `GIT_TOKEN` only when the
-  repository's origin is on the configured server (`sync/remote.ts` `originVerdict`: every `url` /
-  `pushurl` of `[remote "origin"]` with the same scheme, host and port — `localhost` / `127.0.0.1` /
-  `[::1]` count as one —, read from the repository's own config without running git; an `insteadOf`,
-  `pushInsteadOf` or `include` there counts as another server) or when it has no origin yet (a clone or
-  `ls-remote` whose address came from this server's API). Sync (`git:sync`, `git:autoSync` receive,
-  `applyPrivateFolderChoices`) refuses such a folder before anything else, `errorType: 'other_server'`,
-  「このフォルダは別のサーバーの会社のものです。今のサーバーでは同期できません。」 (`SyncDeps.serverUrl`; the
-  sync harness passes none). Not covered: a rewrite in the member's global git config (~/.gitconfig).
-  Tests: `client/tests/git-token-server.test.ts` (two real HTTP servers: the other never gets the
-  token), `ipc-server-address.test.ts` (sync refused, nothing fetched) — mutation-checked.
+  repository's origin is on the configured server — asked of git itself without the token
+  (`git remote get-url --all origin` and `--push`, `LC_ALL=C`: every config file, include and
+  `insteadOf` / `pushInsteadOf` applied; answer reused 5 s per folder × server), classified by
+  `sync/remote.ts` `originVerdict` (same scheme, host and port; `localhost` / `127.0.0.1` / `[::1]` are
+  one; an old ssh address of the server's host counts, sync moves it to https first) — or when there
+  is no repository or no origin (a clone or `ls-remote` given an address: first setup takes one only on
+  this server or a local path, `explicitRemoteAllowed`; private folders' `cloneUrlAllowed` ties them to
+  the company's origin). Git follows no redirect (`http.followRedirects=false`, `git-factory.ts`), so
+  a server cannot send git on to another host that asks for the token. Sync (`git:sync`, `git:autoSync`
+  receive, `applyPrivateFolderChoices`) refuses a folder of another server before anything else,
+  `errorType: 'other_server'`, 「このフォルダは別のサーバーの会社のものです。今のサーバーでは同期できません。」
+  (`SyncDeps.ofOtherServer`; the sync harness passes none). Tests: `client/tests/git-token-server.test.ts`
+  (real HTTP servers: another origin, a rewrite and a redirect never get the token; git's odd config
+  spellings), `ipc-server-address.test.ts` (sync refused, nothing fetched) — mutation-checked.
 - The member's own hooks and templates never run: `core.hooksPath` and `GIT_TEMPLATE_DIR` point
   at app-owned empty directories (`<userData>/git/{hooks,templates}`, `appGitDirs`), for bundled
   and system git alike. A global git-secrets template once made a partial-clone commit hang

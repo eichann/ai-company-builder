@@ -170,6 +170,12 @@ function TypedAddress({ onBack, onComplete }: { onBack: () => void; onComplete: 
       if (result.valid) {
         // Main checks the address again and asks the member in its own dialog; only its yes saves it.
         const saved = await setServerUrl(normalizedUrl)
+        // Saved after the member said yes in main's dialog: the app goes on with it even when this
+        // screen was left meanwhile (the parent reads the saved server again).
+        if (saved.success && !onScreen.current) {
+          onComplete()
+          return
+        }
         if (!onScreen.current) return
         if (!saved.success) {
           setError(saved.error || 'このアドレスにつながりませんでした')
