@@ -4,6 +4,7 @@
 // deliverable folder for the write guard, and is done only when it handed over what it made (a
 // やること linked to the record) — the record itself stays at the step's state.
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import { createAiTurnClaims } from '../electron/features/ai-turns/claims'
 import { createRecordsApi } from '../electron/records/api'
@@ -124,7 +125,7 @@ test('a person\'s consultation of a step: its folder is asked of the server once
 
 test('the chat server never runs a business plugin step\'s turn without its deliverable folder held', async () => {
   const { startChatServer } = await import('../electron/chat-server')
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     pluginStepTools: () => ({ allowsRecordTool: () => true, builtinTools: ['Write'] }),

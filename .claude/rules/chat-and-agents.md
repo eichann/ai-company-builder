@@ -134,6 +134,20 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   `preload.ts` / `features/settings/ipc.ts`; regenerate `ipc-inventory.txt` with
   `UPDATE_IPC_INVENTORY=1`) and run `agent-registry*.test.ts`.
 
+## Where a turn works: main decides (security review 2026-12-14, after audit 2026-12-05 #2)
+
+The chat server took `workingDirectory`, `companyRootPath` and `companyId` from the page's request as they were, so a
+script in the page could start a turn in any folder (the home folder) or name no company, and 「AI の囲い」 — looked up
+by company — never applied. Now `electron/features/chat/place.ts` (`createChatPlaces`, wired by `server-config.ts` from
+main's `AllowedRoots`, `companyRootRefusal` — the rule that opens a remembered company folder — and the sign-in's
+generation) is the one rule: the company folder is exactly a registered root, that root is this account's folder of the
+named company (confirmed once per sign-in), and the working folder lies in that root (by real location, not in another
+registered root). `chatTurn` asks `config.chatPlace` before anything of the turn (marks, the agent, the sandbox) and
+uses only its answer; none, or no decider, answers 403 `CHAT_PLACE_REFUSED` and starts nothing (fail closed). Normal
+use is unchanged: the screen always sends its open company's folder. Tests: `client/tests/chat-place.test.ts` (the
+rule, the chat server refusing before an agent starts, and the inventory of every agent start in `electron/` — a new
+one fails until it is listed with why); other chat-server tests pass `tests/chat-place-trusting.ts`.
+
 ## The AI's environment (allowlist)
 
 `client/electron/agents/agent-env.ts`; tests `client/tests/agent-env.test.ts`.

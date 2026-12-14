@@ -7,6 +7,7 @@
  * - nothing the AI can reach submits: no tool, no chat-server path, no record token ever names the submit route.
  */
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import os from 'node:os'
@@ -128,7 +129,7 @@ test('nothing the AI reaches submits: only the session IPC names the submit rout
 async function chatTurn(body: Record<string, unknown>, extra: Record<string, unknown> = {}, guard = true) {
   const { startChatServer } = await import('../electron/chat-server')
   const asked: Array<boolean | undefined> = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     ...(guard ? { getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }) } : {}),
