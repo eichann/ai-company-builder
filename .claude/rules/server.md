@@ -965,6 +965,36 @@ path stays inside `/manual-admin/`), the admin console's proxy (`/manual-admin`,
   `admin/tests/login.test.tsx`, `admin/tests/lib.test.ts` (`manualSiteOf`), and the Docker images
   workflow's smoke step (both sites in the image, 401 without a session).
 
+## The minimum app version (owner decision 2026-12-14)
+
+One setting, one check, so supporting old desktop apps is a number the owner raises instead of branches in code.
+
+- **The setting**: `MIN_APP_VERSION` (`lib/config.ts` `minAppVersion`, `major.minor.patch`, e.g. `0.8.0`; in
+  `.env` / `docker-compose.yml`). Unset or empty = off: every app answered. Any other value stops the server at start
+  (`index.ts`): a typo must neither lock everyone out nor silently do nothing.
+- **The rule**: `shared/core/client-version.ts` `meetsMinimumAppVersion` — the build's major.minor.patch against the
+  minimum; a pre-release (`-dev`) and the commit date never matter; a version that does not parse never meets it.
+- **The check** (`routes/app-version-gate.ts`, `app.use('/api/*')` right after the client-activity record, so a
+  refused app's version still reaches the admin's members page): a request that carries `X-ACB-Client-Version` — every
+  request of the app: API, its AI's record-token calls (`/api/records-ai`, sent by main's fetch), git — and is older, or
+  unparsable, gets **426** `{ success: false, error: 「…アプリを新しくしてください…」, code: 'APP_UPDATE_REQUIRED',
+  minVersion, appDownloadUrl }` before any route runs; git-http the same words as `text/plain` (git shows it as
+  `remote: …`). A request **without** the header is never judged: the admin console in a browser, outside services
+  (webhooks, Slack events, OAuth callbacks), a Skill's tool on the key broker's relay (a child process, no header).
+  Not gated even for an old app: `GET /api/config`, `GET /api/me`, `/api/auth/**` — so an old app stays signed in and
+  reaches its company list, which shows the refusal's `error` as its load error (every released app does). Not a
+  permission: routes still decide who may do what.
+- **The app** (since this change): `client-identity.ts`'s fetch wrapper hands a 426 `APP_UPDATE_REQUIRED` from the
+  server to main (`features/app-update/ipc.ts`, kept until quit; `appUpdate:required`, `appUpdate:state`), and the
+  renderer draws `features/app-update/components/AppUpdateBanner.tsx` over every screen (never in place of one: an
+  unsaved edit stays mounted) with 「新しいアプリをダウンロード」 when the server has `APP_DOWNLOAD_URL`, else
+  「管理者から受け取ってください」.
+- **Raising it**: look at each member's app version on the admin console's members page first; once raised, an
+  older app can only sign in or out.
+- Tests: `tests/unit/min-app-version.test.ts`, `tests/integration/app-version-gate.test.ts` (inventory over every route
+  of `src/app.ts`: gated unless listed in `NOT_GATED` / outside /api in `NOT_APP`, each with its reason — a new route
+  is covered the day it is added; mutation-checked), `client/tests/app-update-required.test.ts`.
+
 ## Request log
 
 stdout is shared by every company on the server, so the request log (`lib/request-log.ts`,

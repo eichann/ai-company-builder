@@ -26,6 +26,7 @@ import { jobProposalsAiRoute, jobProposalsRoute } from './routes/job-proposals'
 import { privateFoldersRoute } from './routes/private-folders'
 import { holdingReviewRoute } from './routes/holding-review'
 import { clientActivityMiddleware } from './routes/client-activity-middleware'
+import { appVersionGate } from './routes/app-version-gate'
 import { agentEventsRoute } from './routes/agent-events'
 import { agentSandboxRoute } from './routes/agent-sandbox'
 import { agentBrowserRoute } from './routes/agent-browser'
@@ -109,6 +110,9 @@ app.use('*', cors({
 
 // Record the desktop-app build (X-ACB-Client-Version) per member and company.
 app.use('/api/*', clientActivityMiddleware)
+// The minimum app version (server.md "The minimum app version"): after the activity record, so a refused app's
+// version still shows on the admin's members page.
+app.use('/api/*', appVersionGate)
 
 // What no route handled. A handler that throws gets one fixed answer: an error's message can hold
 // a git command line, a path, a private folder's name or what the member sent, so neither the

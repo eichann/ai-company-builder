@@ -26,6 +26,7 @@ import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWind
 import type { AuthMode, CodexStatus } from './agent'
 import type { MyAffiliationAnswer } from '../../shared/types/task-settings'
 import type { StartupRendererReport } from './startup-timeline'
+import type { AppUpdateRequired } from './app-update'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
 import type { VoicePromptSettings } from './voice-prompt'
@@ -919,6 +920,8 @@ export interface IpcInvokeChannels {
   'appLink:serverOffer': { args: []; result: { server: string } | null }
   'appLink:acceptServer': { args: [shown: string]; result: SimpleResult }
   'appLink:dismissServer': { args: []; result: void }
+  // The server refused this build as older than its minimum (features/app-update): null until it did
+  'appUpdate:state': { args: []; result: AppUpdateRequired | null }
   // Extra environment variable names passed to AI processes (agents/agent-env.ts), this computer only
   'config:getAgentEnvPassthrough': { args: []; result: string[] }
   'config:setAgentEnvPassthrough': { args: [names: string[]]; result: { names: string[]; invalid: string[]; denied: string[] } }
@@ -1176,6 +1179,8 @@ export interface IpcEventChannels {
   'writeAccess:changed': [data: { companyId: string; access: WriteAccess }]
   /** The received minutes of this company may have changed: re-read them (`minutes:notices`). */
   'minutes:changed': [data: { companyId: string }]
+  /** The server refused this build as older than its minimum: show 「アプリを新しくしてください」 (once per run). */
+  'appUpdate:required': [info: AppUpdateRequired]
   /** 「あなたの番」 or the notices of this company may have changed: re-read them (`notifications:state`). */
   'notifications:changed': [data: { companyId: string }]
   /**
@@ -1361,6 +1366,8 @@ export interface ElectronAPI {
   getAppLinkServerOffer: Invoke<'appLink:serverOffer'>
   acceptAppLinkServer: Invoke<'appLink:acceptServer'>
   dismissAppLinkServer: Invoke<'appLink:dismissServer'>
+  getAppUpdateRequired: Invoke<'appUpdate:state'>
+  onAppUpdateRequired: Subscribe<'appUpdate:required'>
   getAgentEnvPassthrough: Invoke<'config:getAgentEnvPassthrough'>
   setAgentEnvPassthrough: Invoke<'config:setAgentEnvPassthrough'>
 

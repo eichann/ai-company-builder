@@ -17,6 +17,7 @@
 import { join } from 'path'
 import { GOOGLE_HOSTS } from '../../shared/core/google'
 import { SLACK_HOSTS } from '../../shared/core/slack'
+import { MIN_APP_VERSION_RE } from '../../shared/core/client-version'
 
 export const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), 'data')
 export const REPOS_DIR = process.env.REPOS_DIR || join(DATA_DIR, 'repos')
@@ -292,6 +293,19 @@ export function appDownloadUrl(env: NodeJS.ProcessEnv = process.env): string | n
   } catch {
     return null
   }
+}
+
+/**
+ * The oldest desktop app this server still answers (`MIN_APP_VERSION`, e.g. `0.8.0`; server.md "The minimum app
+ * version"). Unset or empty = off (every app answered, as before). Anything but `major.minor.patch` throws: index.ts
+ * reads it at start, so a mistyped value stops the server instead of locking every member out or doing nothing.
+ * Read per call (tests set it).
+ */
+export function minAppVersion(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  const raw = env.MIN_APP_VERSION?.trim()
+  if (!raw) return null
+  if (!MIN_APP_VERSION_RE.test(raw)) throw new Error('MIN_APP_VERSION must be major.minor.patch (e.g. 0.8.0), or empty for no minimum')
+  return raw
 }
 
 /**
