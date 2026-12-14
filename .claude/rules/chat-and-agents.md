@@ -175,10 +175,10 @@ one fails until it is listed with why); other chat-server tests pass `tests/chat
   Code (chat, titles, prompt suggestions, hand-off) and Codex (chat, one-shots, status) are covered.
   `runClaudeOneShot` (commit messages, voice) spawns with `inheritEnv: false` through the same
   function, and so do the API-key mode's commands (`chat-tools.ts`). Sync's git env is separate.
-- The API-key mode's `readFile` / `readSkillFile` read only the first 50 KB of a regular file
+- The API-key mode's `readFile` reads only the first 50 KB of a regular file
   (`readFileHead`: stat first, never the whole file; a folder, pipe or device is refused). Test:
   `client/tests/chat-tools-read.test.ts`.
-- Its file tools (`readFile`, `listDirectory`, `writeFile`, `readSkillFile`) open a path only when, every link
+- Its file tools (`readFile`, `listDirectory`, `writeFile`) open a path only when, every link
   resolved (an ancestor's too), it stays inside the turn's company folder and the places the app lets the member open
   (`ToolPlaces`, `AllowedRoots.validate`, `LINK_ESCAPE_MESSAGE`; Codex audit #6, 2026-12-13): checked right before
   each open, a write again after the approval. The open itself is bound to that check (`electron/verified-files.ts`,
@@ -192,7 +192,7 @@ one fails until it is listed with why); other chat-server tests pass `tests/chat
   read. Its
   `executeCommand` runs as the member's OS user once approved; the pattern list is no read boundary, and its turns
   take the company's 「AI の囲い」 only as a degraded decision (`agent-sandbox.md`); record-only marks its reads
-  (`readFile`, `listDirectory`, `readSkillFile`) with relative paths resolved from the tool's working folder
+  (`readFile`, `listDirectory`) with relative paths resolved from the tool's working folder
   (`sandboxConcern`'s `cwd`). Tests: `chat-tools-read.test.ts` (races through `verifiedFileHooks`), `sandbox-observe.test.ts`.
 - Escape hatch: Settings → AIに渡す環境変数 (`config.json` `agentEnvPassthrough`, this computer
   only; `config:get/setAgentEnvPassthrough`): exact names, ≤ 50, deny still wins; empty by

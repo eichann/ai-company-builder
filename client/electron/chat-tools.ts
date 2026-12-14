@@ -143,37 +143,6 @@ const executeCommandSchema = z.object({
   command: z.string().describe('Shell command to execute'),
 })
 
-// ============================================================================
-// Skill Tools (read-only, scoped to skill folder)
-// ============================================================================
-
-const readSkillFileSchema = z.object({
-  path: z.string().describe(
-    'File path relative to the skill folder. Examples: "rules/format-rules.md", "references/sample.csv"'
-  ),
-})
-
-export function createSkillTools(skillFolderPath: string, events?: ToolEventTracker, toolStop?: ToolStopCheck, places?: ToolPlaces) {
-  const opens = openCheck(path.resolve(skillFolderPath), places)
-  return {
-    readSkillFile: tool({
-      description:
-        'Read a file from the current skill folder (rules/, references/, scripts/). ' +
-        'Path is relative to the skill folder root.',
-      inputSchema: readSkillFileSchema,
-      execute: async ({ path: filePath }) => {
-        const log = logCall(events, 'readSkillFile', { path: filePath }, skillFolderPath, toolStop)
-        log.refuseIfStopped()
-        return log.run(async () => {
-          const absPath = validatePath(filePath, skillFolderPath)
-          opens(absPath)
-          return readFileHead(absPath, 50_000)
-        })
-      },
-    }),
-  }
-}
-
 export function createFileSystemTools(workingDirectory: string, requestApproval?: RequestApproval, writeGuard?: WriteGuard, events?: ToolEventTracker, turnEnv?: Record<string, string>, toolStop?: ToolStopCheck, places?: ToolPlaces) {
   const opens = openCheck(path.resolve(workingDirectory), places)
   return {

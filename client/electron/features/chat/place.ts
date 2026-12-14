@@ -9,6 +9,7 @@
 //   - the working folder lies inside that company folder (and in no other registered root nested in it).
 // The chat server asks this before anything of the turn starts and uses only what it answers; the sandbox, the write
 // guard and the tools are all looked up from it. Tests: tests/chat-place.test.ts.
+import fs from 'node:fs'
 import type { PathGuard } from '../ports'
 import type { ChatPlace, ChatPlaceRequest } from '../../chat-server'
 
@@ -39,6 +40,8 @@ export function createChatPlaces(deps: ChatPlaceDeps): (request: ChatPlaceReques
     }
     // Exactly a registered root, and the working folder under that same root (never a root nested inside it).
     if (deps.paths.rootOf(companyRoot) !== companyRoot || deps.paths.rootOf(working) !== companyRoot) return null
+    // A folder that is there (the check above also passes a file, or a name not made yet).
+    try { if (!fs.statSync(working).isDirectory()) return null } catch { return null }
     const at = deps.generation()
     const key = `${at}\0${companyId}\0${companyRoot}`
     if (!confirmed.has(key)) {

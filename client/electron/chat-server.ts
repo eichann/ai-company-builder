@@ -46,7 +46,7 @@ import type { AgentSandboxSettings } from '../../shared/core/agent-sandbox'
 import { CHOICE_PART_TYPE, type ChoicePromptRecord, type ChoiceResult } from '../shared/choice-prompt'
 import { createAgentConnection, type AgentHost } from './agents/registry'
 import { AGENTS, isAgentId, modelHasLargeContext, type AgentId } from '../shared/agents/registry'
-import { createFileSystemTools, createSkillTools } from './chat-tools'
+import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
 import { carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
@@ -463,7 +463,6 @@ export async function startChatServer(config: ChatServerConfig) {
       systemPrompt,
       workingDirectory,
       activeDepartment,
-      skillInfo,
       images,
       modelId,
       effort,
@@ -486,7 +485,6 @@ export async function startChatServer(config: ChatServerConfig) {
     }: ChatRequestOptions & {
       messages: UIMessage[]
       systemPrompt?: string
-      skillInfo?: { skillFolderPath: string }
     } = body
 
     const authMode = requestedAuthMode || config.getAuthMode()
@@ -913,9 +911,7 @@ export async function startChatServer(config: ChatServerConfig) {
       const toolEvents = turnToolEvents(host, authMode, modelRequest)
       const places = { companyRoot: companyRootPath, allowed: config.localPaths }
       const fsTools = workingDirectory ? createFileSystemTools(workingDirectory, config.requestToolApproval, writeGuard, toolEvents, turnEnv, turnStop?.toolStopped, places) : undefined
-      const skillTools = skillInfo?.skillFolderPath ? createSkillTools(skillInfo.skillFolderPath, toolEvents, turnStop?.toolStopped, places) : undefined
-      if (!fsTools && !skillTools) return undefined
-      return { ...fsTools, ...skillTools }
+      return fsTools
     })()
 
     let inputMessages = messages

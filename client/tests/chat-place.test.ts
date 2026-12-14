@@ -21,6 +21,7 @@ const sales = path.join(company, '営業')
 const other = path.join(base, 'other-company')
 const outside = path.join(base, 'home')
 for (const dir of [sales, other, outside]) fs.mkdirSync(dir, { recursive: true })
+fs.writeFileSync(path.join(sales, 'memo.md'), 'm')
 fs.symlinkSync(outside, path.join(company, 'link-out'))
 
 function world(refusal: (companyId: string, folder: string) => string | null = (id, folder) => (id === 'co' && folder === company ? null : 'not yours')) {
@@ -49,6 +50,8 @@ test('a turn works only in a registered company folder of that company, in that 
     ['a folder inside the company named as the company folder', { companyId: 'co', companyRootPath: sales, workingDirectory: sales }],
     ['another company named for this folder', { companyId: 'other', companyRootPath: company, workingDirectory: sales }],
     ['a registered folder that is not this company\'s', { companyId: 'co', companyRootPath: other, workingDirectory: other }],
+    ['a file as the working folder', { companyId: 'co', companyRootPath: company, workingDirectory: path.join(sales, 'memo.md') }],
+    ['a folder not made yet', { companyId: 'co', companyRootPath: company, workingDirectory: path.join(sales, 'new') }],
     ['no company', { companyRootPath: company, workingDirectory: sales }],
     ['no company folder', { companyId: 'co', workingDirectory: sales }],
     ['no working folder', { companyId: 'co', companyRootPath: company }],
@@ -122,6 +125,10 @@ test('the chat server starts no agent in a place main does not know, and none at
   assert.equal(ok.status, 200)
   assert.equal(ok.started[0]?.workingDirectory, sales)
   assert.deepEqual(ok.sandboxAsked, [`co ${company}`])
+  // Only main's answer is used afterwards, never the request's own words.
+  const decided = await post({ chatPlace: async () => ({ companyId: 'co', companyRoot: company, workingDirectory: sales }) }, { companyId: 'other', companyRootPath: other, workingDirectory: other })
+  assert.equal(decided.started[0]?.workingDirectory, sales)
+  assert.deepEqual(decided.sandboxAsked, [`co ${company}`])
 })
 
 // The inventory: every way the app starts an agent or a model for a consultation. A new one must decide its place
@@ -137,17 +144,24 @@ test('every place that starts an agent for a turn is known: the chat turn behind
     }
   }
   walk(electron)
+  // Each start (file × call) with why its folder is main's: a new one fails until it is listed here.
   const KNOWN: Record<string, string> = {
-    'chat-server.ts': '/api/chat: chatTurn asks config.chatPlace before the connection is made; /api/generate-title: a title model with no tools and no folder',
-    'features/chat/server-config.ts': 'the factory the chat server calls (createConnection), wrapping the registry for narrowed turns',
-    'features/chat/narrowed-turn.ts': 'narrows the requests of a connection the chat server made; starts nothing of its own',
+    'chat-server.ts .createChatModel(': '/api/chat: chatTurn asks config.chatPlace first; the model works in the folder main decided',
+    'chat-server.ts createAgentConnection(': '/api/generate-title: a title model with no tools and no folder',
+    'chat-server.ts runSecondOpinion(': '「もう一方の AI に聞く」: the factory runs it in a new empty temp folder (agents/registry.ts inEmptyFolder)',
+    'features/chat/server-config.ts createAgentConnection(': 'the factory chatTurn calls (createConnection), after the place is decided',
+    'features/chat/server-config.ts runWebReader(': '「Web で調べる」: a new empty temp folder (inEmptyFolder)',
+    'features/chat/server-config.ts runSecondOpinion(': 'the same second opinion: a new empty temp folder',
+    'features/chat/narrowed-turn.ts .createChatModel(': 'narrows the requests of a connection chatTurn made; starts nothing of its own',
+    'features/chat-history/wire.ts writeAgentHandoff(': 'the hand-off memo writer: <userData>/handoff-worker, never a folder the page names',
+    'main.ts browserOperatorOf(': '「ブラウザ操作」\'s operator: its own browser window, no company folder',
   }
-  const found: string[] = []
+  const START = /\b(createAgentConnection|runOneShotText|writeAgentHandoff|runWebReader|runSecondOpinion|browserOperatorOf)\(|(\.createChatModel)\(/g
+  const found = new Set<string>()
   for (const file of files) {
     const rel = path.relative(electron, file).split(path.sep).join('/')
     if (rel.startsWith('agents/')) continue // the agents themselves: started only through these
-    const text = fs.readFileSync(file, 'utf-8')
-    if (/\bcreateAgentConnection\(|\.createChatModel\(/.test(text)) found.push(rel)
+    for (const m of fs.readFileSync(file, 'utf-8').matchAll(START)) found.add(`${rel} ${m[1] ?? m[2]}(`)
   }
-  assert.deepEqual(found.sort(), Object.keys(KNOWN).sort(), 'a new agent start: decide its place through main (features/chat/place.ts) and list it here with why')
+  assert.deepEqual([...found].sort(), Object.keys(KNOWN).sort(), 'a new agent start: decide its place through main (features/chat/place.ts) and list it here with why')
 })
