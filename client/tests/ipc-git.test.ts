@@ -409,6 +409,7 @@ test('「元に戻す」 of a file whose name reads as a pattern puts back that 
   git(h.base, repo, ['add', '--', ':(literal)n*.md'])
   assert.deepEqual(await h.invoke('git:revertFile', repo, 'n*.md', 'added'), { success: true })
   assert.equal(fs.existsSync(path.join(repo, 'n*.md')), false)
+  assert.equal(git(h.base, repo, ['ls-files', '--', ':(literal)n*.md']).trim(), '', 'the new file left the index')
   assert.equal(git(h.base, repo, ['ls-files', '--', 'nx.md']).trim(), 'nx.md')
 })
 
