@@ -38,7 +38,9 @@ test('enforce: secret places are unreadable for commands and for the Read tool (
   const { sandbox, permissionsDeny } = claudeSandboxOptions(resolved)
   const codex = codexSandboxConfig(resolved) as { permissions: Record<string, { filesystem: Record<string, string> }> }
   const codexFs = codex.permissions[CODEX_SANDBOX_PROFILE].filesystem
-  for (const place of [`${HOME}/.ssh`, `${HOME}/.aws`, `${HOME}/Library/Keychains`, '/Library/Keychains', `${HOME}/Library/Application Support/Google/Chrome`, USER_DATA]) {
+  for (const place of [`${HOME}/.ssh`, `${HOME}/.aws`, `${HOME}/Library/Keychains`, '/Library/Keychains', `${HOME}/Library/Application Support/Google/Chrome`, USER_DATA,
+    // the agents' own logins (audit 2026-12-05 中13)
+    `${HOME}/.codex/auth.json`, `${HOME}/.claude/.credentials.json`]) {
     assert.ok(sandbox.filesystem.denyRead.includes(place), `sandbox denyRead ${place}`)
     assert.ok(permissionsDeny.includes(`Read(/${place}/**)`), `Read deny ${place}`)
     assert.equal(codexFs[place], 'deny', `codex ${place}`)

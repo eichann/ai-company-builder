@@ -260,9 +260,6 @@ export async function untrackReservedPaths(options: {
     note: 'rejected by the server: a folder name that cannot be used in the company folder; not shared — save these under another name',
   })
 
-  const squashedMessages = (await git.raw(['log', '--format=%s', `${upstreamHash}..${localHead}`]))
-    .split('\n').map(s => s.trim()).filter(Boolean)
-
   // 2. Squash, 3. drop the paths from the commit and from disk.
   await git.raw(['reset', '--soft', upstreamHash])
   for (const file of paths) {
@@ -294,9 +291,9 @@ export async function untrackReservedPaths(options: {
   let committed = false
   const remaining = (await git.raw(['diff', '--cached', '--name-only', '-z', upstreamHash])).replace(/\0/g, '')
   if (remaining) {
-    const subject = squashedMessages.length === 1 ? squashedMessages[0] : 'Sync from AI Company Builder'
-    const body = squashedMessages.length > 1 ? `\n\n${squashedMessages.map(m => `- ${m}`).join('\n')}` : ''
-    await git.commit(`${subject}${body}\n\n（使えない名前のフォルダのファイルは共有対象から外しました）`)
+    // A fixed subject, never the squashed commits' messages: an AI-written message may name the private folder these
+    // files were refused for, and it would reach everyone in the company's history (audit 2026-12-05 中18).
+    await git.commit('Sync from AI Company Builder\n\n（使えない名前のフォルダのファイルは共有対象から外しました）')
     committed = true
   }
   return { files: backedUp, folders, backupPath, reasons: rejection.reasons, committed, restoredMoves }

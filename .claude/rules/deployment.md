@@ -527,8 +527,13 @@ is public, so anyone can open a PR; code from a fork must never run on that Mac.
   methods (`secretBox` in `electron-adapter.ts`) are deprecated in 45 and removed in 46: move to
   the async ones before that bump.
 
-- **Cookie encryption fuse** (`client/package.json` `build.electronFuses: { enableCookieEncryption: true }`, the only
-  fuse flipped; `agent-browser.md` "Keeping a login on disk"): electron-builder flips it right before signing. One-way: a
+- **Electron fuses** (`client/package.json` `build.electronFuses`; electron-builder flips them right before signing).
+  `runAsNode`, `enableNodeOptionsEnvironmentVariable`, `enableNodeCliInspectArguments` are **off** (audit 2026-12-05
+  中17): `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect` would let anything that can start the signed app run its
+  own code under the app's identity. So the main process must not `process.fork` or start its own binary as Node (a
+  standalone Node process is a `utilityProcess`); development and the tests run an unfused Electron and are unaffected.
+  Check a release: `npx @electron/fuses read --app "<the .app>"` (`RunAsNode is Disabled`, …).
+- **Cookie encryption fuse** (`enableCookieEncryption: true`; `agent-browser.md` "Keeping a login on disk"). One-way: a
   build without it cannot read cookies written after it (nothing the app relies on; a rolled-back build removes kept
   logins at start). A plain store from before is read and encrypted on its next write. Check a release with
   `npx @electron/fuses read --app "<the .app>"` (`EnableCookieEncryption is Enabled`). Test:

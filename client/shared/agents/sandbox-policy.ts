@@ -40,6 +40,10 @@ export const SECRET_READ_PATHS: readonly string[] = [
   '~/.docker/config.json',
   '~/.git-credentials',
   '~/.config/gh/hosts.yml',
+  // The agents' own logins (audit 2026-12-05 中13): the CLI reads them itself, outside the sandbox; a command or the
+  // Read tool never needs them. (On a Mac Claude Code keeps its login in the Keychain, already above.)
+  '~/.codex/auth.json',
+  '~/.claude/.credentials.json',
   '~/Library/Keychains',
   '/Library/Keychains',
   '~/Library/Cookies',
