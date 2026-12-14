@@ -393,15 +393,17 @@ what git actually sees through the app's `createGit`.
   look-alike for everyone, and an undone move put the look-alike back over the member's edit
   (audit 2026-12-05 中18 follow-up). `*`, `?` and `:` are refused by the server
   (`[WINPATH_DETECTED]`) but can still sit in a local, unpushed path. Left as they are, on
-  purpose: commands that take plain file names (`update-index`, `hash-object`, `check-ignore`:
-  the prefix would become part of the name; `check-ignore` still reads a leading `:` as magic, so
-  its paths go as `./<path>`: `large-files.ts`, `nested-repos.ts`), the batch under `--literal-pathspecs`
+  purpose: commands that take plain file names (`update-index`, `hash-object`: the prefix would
+  become part of the name), `check-ignore` (refuses the prefix, yet reads a leading `:` as magic,
+  so its paths go as `./<path>`: `large-files.ts`, `nested-repos.ts`), the batch under `--literal-pathspecs`
   (`nested-repos.ts`), case-insensitive folder specs `:(literal,icase)<folder>/` and exclusion
   specs (`:(exclude,…)`), the sparse-checkout and `.git/info/exclude` patterns (patterns by
   design; large-file lines escape their glob characters), the fixed `.gitignore` and `.`.
   Scenarios: 「a deleted file named like a pattern is restored alone…」, 「a server deletion of a
   file named like a pattern…」 (`scenarios.test.ts`), 「a move undone for a file named like a
-  pattern…」 (`write-denied.test.ts`); each fails with its call unquoted.
+  pattern…」 (`write-denied.test.ts`); each fails with its call unquoted. Defence, not caught by a
+  test: the job check's literal folder (a `[…]` folder never matches a look-alike's files; `*` and
+  `?` are refused by the server) and `check-ignore`'s `./` (a `:` name is refused by the server too).
 
 ## Remote, sparse checkout and not-downloaded folders
 

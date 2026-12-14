@@ -8,7 +8,8 @@
  *
  * For every git command that takes pathspecs after `--` (add, rm, checkout, diff, ls-files,
  * ls-tree, log, show, status). Not for commands that take plain file names (update-index,
- * hash-object, check-ignore): they would read the prefix as part of the name. Not under
+ * hash-object): they would read the prefix as part of the name. Not for check-ignore either: it
+ * refuses the prefix, yet reads a leading `:` as magic, so its paths go as `./<path>`. Not under
  * `--literal-pathspecs` either (it turns all magic off, the prefix included). Pathspecs that are
  * patterns on purpose (`:(exclude,glob)…`, case-insensitive `:(literal,icase)<folder>/`, `.`)
  * are written where they are used.
