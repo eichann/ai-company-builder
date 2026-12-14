@@ -99,7 +99,8 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   in a root-only folder, outside the checkout and `./data`; generated with
   `docker compose run --user 0:0 …` then `chown`, see `.env.example`) is mounted read-only at `/run/secrets/broker-kek`
   (`BROKER_KEK_FILE`); unset → `/dev/null` is mounted and the broker stays off
-  (`key-broker.md`). Same in `docs/self-hosting/docker-compose.production.yml`.
+  (`key-broker.md`). Rotating it (api stopped, `src/cli/rotate-broker-kek.ts`): `key-broker.md` "Rotating the
+  KEK" and the self-hosting guides. Same in `docs/self-hosting/docker-compose.production.yml`.
   `BROKER_TOKEN_TTL_MINUTES` (15–60, default 30) sets the tokens' lifetime;
   `BROKER_MAX_REQUEST_MB` (100) and `BROKER_UPSTREAM_TIMEOUT_SECONDS` (600) bound the relay;
   `BROKER_DAY_UTC_OFFSET_MINUTES` (540, Japan) is where the daily caps' day begins;

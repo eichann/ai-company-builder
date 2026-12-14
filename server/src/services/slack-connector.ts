@@ -24,12 +24,12 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { RoleConnector } from '../ports/connector-roles'
 import type { SlackChangeRow, SlackDataSource } from '../ports/slack'
 import { requireFullAccess, type Member } from './access'
-import type { BrokerVault } from './broker-vault'
+import { slackAppSealContext, type BrokerVault } from './broker-vault'
 import type { MemberOAuth } from './member-oauth'
 import { slackEscape } from './slack-chat'
 import { ok, refuse, type Outcome } from './outcome'
 import {
-  isSlackFeature, normalizeSlackScopes, slackAppSealContext, slackFeaturesOf, slackScopesFor, SLACK_FEATURES,
+  isSlackFeature, normalizeSlackScopes, slackFeaturesOf, slackScopesFor, SLACK_FEATURES,
   type SlackClient, type SlackFeature, type SlackResult,
 } from './slack-client'
 
