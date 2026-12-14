@@ -582,16 +582,18 @@ changes after the person looked).
   2026-12-14, audit 2026-12-05 中12; no daily send count either, not decided): the bytes go with the body
   (`cleanupBodies`, 30 days after sent / discarded), and **a draft nobody changed for 90 days**
   (`MAIL_DRAFT_FILE_RETENTION_DAYS`, `services/outbound-mail.ts`: no version made since — attaching,
-  taking off and editing each make one; never one with a send `sending` or `unknown` — the person still
-  decides, and a send under way must leave a sent mail with its copy) loses its files' bytes too, the draft
+  taking off and editing each make one; never one with a send `sending`, `unknown` or `sent` — the person
+  still decides, a send under way must leave a sent mail with its copy, and a send row `sent` before its
+  mail was marked finished is a sent mail) loses its files' bytes too, the draft
   and its text staying. The name, size and sha256 stay in the versions; the view says `bytesDeleted` and
   `bytesDeletedText`, the sentence of the rule that took them (`fileGoneText`: deleted before the mail was
   finished → 「…下書きが90日変わらなかったため…もう一度付けてください。」, also after a later discard; else
   「…送ってから30日たったため…」 / 「…下書きを捨ててから30日たったため…」); the card and the AI's summary
-  (`removed`) show it as is (an older card its own 30-day words). The card offers no ［確かめて送る］ while a
+  (`removed`) show it as is (an older server's answer without a reason: the neutral 「保存の期間を過ぎたため…」). The card offers no ［確かめて送る］ while a
   file of the draft has no copy (［外す］ stays); a send of such a draft → 409 `ATTACHMENT_GONE` with that
   sentence + 「何も送っていません。」 (not `ATTACHMENT_CHANGED`), nothing sent, no send row, and the card goes
-  back to the draft and reads it again. Attaching the same bytes again keeps them again
+  back to the draft and reads it again — also when 「開いて確かめる」 answers `ATTACHMENT_GONE` (the IPC keeps that
+  code). Attaching the same bytes again keeps them again
   with a new version (same content hash; the 90 days start over); `mail_draft_update` sends a removed file
   up again (`tools.ts`: a file on the draft is skipped only while its copy is kept). Rows are per draft
   (company, message, sha256): the same file in another draft is that draft's own copy, judged by its own
@@ -625,7 +627,7 @@ MIME parsed back with the Japanese names and exact bytes, mails without files st
 allow-list's exact upload; taking a file off, its bytes gone at discard, the rest after 30 days,
 410; 「a draft nobody changed for 90 days」: removed after 91 days, kept at 89, the same file in a draft
 changed today, another company's draft of the same id, a mail discarded today and a send under way or
-unknown kept, one that came back not sent removed, a second run changes nothing, the sentence on the view
+unknown or sent (not yet marked finished) kept, one that came back not sent removed, a second run changes nothing, the sentence on the view
 / the AI's view / the download / the send with nothing sent and no send row, still the idle reason after a
 discard, attaching again keeps it; no file name in logs), `threads.test.ts` (a reply and a Slack reply take no file),
 `server/tests/unit/mail-message.test.ts` 「attachments」 (canonical additive, names, the message
@@ -634,7 +636,7 @@ without files byte for byte, the MIME and RFC 2231, refusals), permission matrix
 out, non-PDF, size, nothing made on a bad file, record token not session, the update's list, the
 send's `attachmentsShown`, opening only the bytes asked for, a removed file sent up again and named to the AI), `client/tests/ui/mail-draft-card.spec.ts`
 (files shown, opened, one taken off, listed again at confirm, the send names those shown; a removed copy:
-the reason shown, no open, no ［確かめて送る］; a stale card's refused send reads the draft again).
+the reason shown, no open, no ［確かめて送る］; a stale card's refused send or open reads the draft again).
 
 ## Retention (§9 q9)
 

@@ -68,6 +68,9 @@ const staleFiles: OutboundMailView = {
   attachments: [{ name: '古い提案書.pdf', size: 900_000, sha256: 'e'.repeat(64), bytesDeleted: false }],
 }
 const staleFilesCard: MailDraftCard = { ...card, id: 'card-6', draft: staleFiles }
+// Another such card: 「開いて確かめる」 finds the copy gone and the card reads the draft again.
+const staleOpen: OutboundMailView = { ...staleFiles, id: 'outbound_message-7c7c7c7c7c7c7c7c', subject: '以前の資料のお送り（開こうとした）' }
+const staleOpenCard: MailDraftCard = { ...card, id: 'card-7', draft: staleOpen }
 const afterRemoval: OutboundMailView = { ...withFiles, version: 4, hash: `sha256:${'f1'.repeat(32)}`, attachments: [withFiles.attachments![0]] }
 // A colleague already sent this meeting's thank-you (outbound-mail.md "One send per source").
 const second: OutboundMailView = { ...draft, id: 'outbound_message-5e5e5e5e5e5e5e5e', subject: '商談のお礼（2通目）', cc: [], to: [draft.to[0]], linkCount: 0, awaitReply: undefined }
@@ -152,10 +155,14 @@ else if (MIRRORED) installElectronAPI({
   },
 })
 else installElectronAPI({
-  getOutboundMail: async (_companyId, messageId) => (messageId === staleFiles.id
-    ? { success: true, draft: { ...staleFiles, attachments: idleFiles.attachments } }
+  getOutboundMail: async (_companyId, messageId) => (messageId === staleFiles.id || messageId === staleOpen.id
+    ? { success: true, draft: { ...(messageId === staleOpen.id ? staleOpen : staleFiles), attachments: idleFiles.attachments } }
     : { success: false, offline: false, code: 'MAIL_NOT_FOUND', error: 'メールの下書きが見つかりません' }),
-  openOutboundMailAttachment: async (_companyId, _messageId, sha256) => { opened(sha256); return { success: true } },
+  openOutboundMailAttachment: async (_companyId, messageId, sha256) => {
+    if (messageId === staleOpen.id) return { success: false, offline: false, code: 'ATTACHMENT_GONE', error: FILE_GONE_WHY }
+    opened(sha256)
+    return { success: true }
+  },
   removeOutboundMailAttachment: async (_companyId, _messageId, sha256, expectedVersion) => (
     sha256 === ESTIMATE && expectedVersion === withFiles.version
       ? { success: true, draft: afterRemoval }
@@ -185,6 +192,7 @@ const message: UIMessage = {
     { type: 'text', text: 'お礼メールをもう1通作りました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-4', data: secondCard },
     { type: 'text', text: '前に作った提案書のメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-5', data: idleFilesCard },
     { type: 'text', text: '開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-6', data: staleFilesCard },
+    { type: 'text', text: 'もう1枚、開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-7', data: staleOpenCard },
   ] as UIMessage['parts'],
 }
 

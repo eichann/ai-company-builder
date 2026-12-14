@@ -233,9 +233,11 @@ test('「開いて確かめる」: the bytes asked for, fetched with the session
   try {
     const bytes = pdf('the proposal')
     let answer = bytes
+    let gone = false
     const seen: Seen[] = []
     const fetch = (async (url: string, init: RequestInit) => {
       seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string> })
+      if (gone) return new Response(JSON.stringify({ error: 'このファイルは、下書きが90日変わらなかったためサーバーから消しました。', code: 'ATTACHMENT_GONE' }), { status: 410 })
       return new Response(answer, { status: 200, headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="file.pdf"; filename*=UTF-8''${encodeURIComponent('../提案書.pdf')}` } })
     }) as unknown as typeof globalThis.fetch
     const opened: string[] = []
@@ -254,6 +256,12 @@ test('「開いて確かめる」: the bytes asked for, fetched with the session
     answer = pdf('something else')
     assert.equal((await api.openAttachment('co', MAIL, sha(bytes))).success, false)
     assert.equal((await api.openAttachment('co', MAIL, 'not-a-hash')).success, false)
+    assert.equal(opened.length, 1)
+    // Its copy removed (a draft unchanged for 90 days): the server's words and the code the card reads the draft again on.
+    gone = true
+    assert.deepEqual(await api.openAttachment('co', MAIL, sha(bytes)), {
+      success: false, offline: false, error: 'このファイルは、下書きが90日変わらなかったためサーバーから消しました。', code: 'ATTACHMENT_GONE',
+    })
     assert.equal(opened.length, 1)
   } finally {
     fs.rmSync(filesDir, { recursive: true, force: true })

@@ -316,6 +316,12 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setNotice(null)
     try {
       const r = await outbound.openOutboundMailAttachment(card.companyId, draft.id, f.sha256)
+      // Its copy was removed since this card was drawn: back to the draft, read again (no send offered on it).
+      if (!r.success && r.code === 'ATTACHMENT_GONE') {
+        const now = await outbound.getOutboundMail(card.companyId, draft.id).catch(() => null)
+        if (now?.success) setDraft(now.draft)
+        setStep('view')
+      }
       setNotice(r.success ? { tone: 'ok', text: MAIL_WORDS.attachmentOpened } : { tone: r.offline ? 'info' : 'error', text: r.error })
     } finally {
       setBusy(false)

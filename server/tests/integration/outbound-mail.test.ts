@@ -1125,7 +1125,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     const discardedFile = pdf(2000, 'discarded-90')
     // Old drafts whose send is under way / unknown (kept: the person still decides), or came back not sent (removed),
     // and one discarded after its copy was removed (still told the idle rule, never 「送ってから」).
-    const sendFixtures: Record<'sending' | 'unknown' | 'notSent' | 'discardedAfter', { id: string; file: Buffer }> = {} as never
+    const sendFixtures: Record<'sending' | 'unknown' | 'sentUnfinished' | 'notSent' | 'discardedAfter', { id: string; file: Buffer }> = {} as never
     const now = Date.now()
 
     beforeAll(async () => {
@@ -1144,7 +1144,8 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       backdate(discardedToday.id, 120)
       const { sqliteCompanyData: data } = await import('../../src/adapters/sqlite/company-data')
       const outbound = data(db).forCompany(CO).outbound
-      for (const kind of ['sending', 'unknown', 'notSent', 'discardedAfter'] as const) {
+      // `sentUnfinished`: the send row says sent, the mail not marked finished yet (a stop between the two writes).
+      for (const kind of ['sending', 'unknown', 'sentUnfinished', 'notSent', 'discardedAfter'] as const) {
         const d = await draft()
         const file = pdf(2000, `fixture-${kind}`)
         const v = (await attach({ token }, d.id, 1, file)).body.data.draft
@@ -1152,6 +1153,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
         if (kind !== 'discardedAfter') {
           expect(outbound.startSend({ id: `send-${kind}-${d.id}`, messageId: d.id, version: v.version, hash: v.hash, by: 'm-sato', startedAt: new Date(now - 91 * DAY).toISOString() })).toBe(true)
           if (kind === 'unknown') expect(outbound.interruptSend(`send-${kind}-${d.id}`, new Date(now - 90 * DAY).toISOString())).toBe(true)
+          if (kind === 'sentUnfinished') expect(outbound.finishSend(`send-${kind}-${d.id}`, 'sent', null, 'gm-x', new Date(now - DAY).toISOString())).toBe(true)
           if (kind === 'notSent') expect(outbound.finishSend(`send-${kind}-${d.id}`, 'not-sent', 'x', null, new Date(now - 91 * DAY).toISOString())).toBe(true)
         }
         sendFixtures[kind] = { id: d.id, file }
@@ -1175,6 +1177,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       expect(bytesOf(discardedToday.id, sha(discardedFile))).not.toBeNull()
       expect(bytesOf(sendFixtures.sending.id, sha(sendFixtures.sending.file))).not.toBeNull()
       expect(bytesOf(sendFixtures.unknown.id, sha(sendFixtures.unknown.file))).not.toBeNull()
+      expect(bytesOf(sendFixtures.sentUnfinished.id, sha(sendFixtures.sentUnfinished.file))).not.toBeNull()
       expect(bytesOf(sendFixtures.notSent.id, sha(sendFixtures.notSent.file))).toBeNull()
       expect(bytesOf(sendFixtures.discardedAfter.id, sha(sendFixtures.discardedAfter.file))).toBeNull()
       const otherRow = db.prepare('SELECT bytes, bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ?').get(OTHER, idle.id) as Json

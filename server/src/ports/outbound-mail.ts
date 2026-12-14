@@ -96,7 +96,8 @@ export interface OutboundMailRepository {
   /** Deletes the bytes of a draft's files, except those named in `keep`; the rows stay. Returns how many. */
   deleteAttachmentBytes(messageId: string, at: string, keep?: readonly string[]): number
   /**
-   * Drafts not finished (never sent or discarded), with no send under way or unknown, that still
+   * Drafts not finished (never sent or discarded), with no send under way, unknown or sent (a send row `sent` before
+   * its mail was marked finished — a stop between the two writes), that still
    * keep some file's bytes and whose content has not changed since `before` (no version made at or
    * after it): retention of idle drafts' files (outbound-mail.md "Retention").
    */

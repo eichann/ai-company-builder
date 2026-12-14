@@ -128,6 +128,12 @@ test('a file whose copy the server removed (a draft unchanged for 90 days): the 
   await expect(stale.getByRole('list', { name: '付いているファイル' })).toContainText('下書きが90日変わらなかった')
   await expect(stale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' })).toHaveCount(0)
   await expect(stale.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  // And one whose 「開いて確かめる」 finds the copy gone: told why, read again, no send offered.
+  const openedStale = page.getByRole('group', { name: 'メール：以前の資料のお送り（開こうとした）' })
+  await openedStale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' }).click()
+  await expect(openedStale.getByRole('status')).toContainText('下書きが90日変わらなかった')
+  await expect(openedStale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' })).toHaveCount(0)
+  await expect(openedStale.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
   expectNoPageErrors(state)
 })
 

@@ -131,7 +131,7 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
           AND NOT EXISTS (SELECT 1 FROM outbound_mail_versions v
             WHERE v.company_id = a.company_id AND v.message_id = a.message_id AND v.created_at >= ?)
           AND NOT EXISTS (SELECT 1 FROM outbound_sends s
-            WHERE s.company_id = a.company_id AND s.message_id = a.message_id AND s.outcome IN ('sending', 'unknown'))
+            WHERE s.company_id = a.company_id AND s.message_id = a.message_id AND s.outcome IN ('sending', 'unknown', 'sent'))
         ORDER BY a.message_id LIMIT ?`).all(companyId, before, limit) as Array<{ message_id: string }>).map(r => r.message_id)
     },
 

@@ -80,7 +80,8 @@ export const MAIL_WORDS = {
   attachments: '付いているファイル',
   openAttachment: '開いて確かめる',
   removeAttachment: '外す',
-  attachmentGone: '送ってから30日たったため、サーバーから消しました',
+  /** An older server gives no reason (its only rule was 30 days after sent / discarded): neutral words. */
+  attachmentGone: '保存の期間を過ぎたため、サーバーから消しました',
   attachmentsConfirm: '付いているファイルも、このまま送ります。中身は「開いて確かめる」で見られます。',
   attachmentOpened: 'ファイルを開きました。',
   alreadySentOpen: '開く',
@@ -232,7 +233,7 @@ const SHOWN_INSTRUCTION: Record<OutboundMailState, string> = {
 export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。'
 
 /** 「開いて確かめる」: the file was saved on this PC and handed to the viewer, or why not. */
-export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string }
+export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string; code?: string }
 
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */
 export type OutboundMailResult =
