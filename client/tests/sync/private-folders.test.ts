@@ -118,9 +118,13 @@ describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
 
     // Opened by another account: every private folder leaves the company folder before anything is reachable.
     olderApps()
+    // The folder this opening held is the one that was not there before: the sync above held one with the
+    // harness's real clock, so ordering by the stamp would depend on today's date (it broke on 2026-12-14).
+    const heldBefore = new Set(fs.readdirSync(heldIn(world, reader.dir)))
     await isolateCheckoutFor({ ...holdDeps, now: () => new Date('2026-12-14T00:00:00Z') }, reader.dir, 'account-other', false)
     assert.equal(fs.existsSync(path.join(reader.dir, ...HR.split('/'))), false, 'gone from the folder before any sync')
-    const stamps = fs.readdirSync(heldIn(world, reader.dir)).sort()
+    const stamps = fs.readdirSync(heldIn(world, reader.dir)).filter(s => !heldBefore.has(s))
+    assert.equal(stamps.length, 1, 'one new held folder for this opening')
     assert.match(fs.readFileSync(path.join(heldIn(world, reader.dir), stamps.at(-1)!, 'folders', ...HR.split('/'), '評価表.md'), 'utf8'), /評価 二度目/)
     // Round 2 #3: nothing left in .git names the folder (the list and the exclude lines went with it).
     const hrName = HR.split('/').at(-1)!
