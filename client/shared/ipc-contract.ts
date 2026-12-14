@@ -254,6 +254,8 @@ export interface EnvStatusResult {
 export type SyncErrorType =
   | 'network' | 'auth' | 'conflict' | 'locked' | 'push_failed' | 'protected_config' | 'write_denied'
   | 'personal_path' | 'local_only_path' | 'reserved_path' | 'needs_member' | 'file_open' | 'unknown'
+  // One push over the server's size limit (push-check.md "Limits on receiving"): sending it again changes nothing.
+  | 'push_too_large'
   // Older or newer apps may send others; readers treat an unknown one as a plain failure.
   | (string & Record<never, never>)
 

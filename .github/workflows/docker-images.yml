@@ -59,6 +59,8 @@ jobs:
     env:
       AUTH_SECRET: ci-only-not-a-secret-ci-only-not-a-secret
       COMPOSE_PROJECT_NAME: acb-ci
+      # The smoke push must not depend on the runner's free disk (the default floor is 10GB).
+      PUSH_MIN_FREE_DISK: 1MB
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

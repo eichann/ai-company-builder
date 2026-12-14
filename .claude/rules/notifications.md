@@ -98,7 +98,11 @@ a plugin can never draw a notice (§2-2).
   `company_restored` (「会社のデータをバックアップから戻したため、定期の仕事と AI を止めました。…」, on by default,
   recordless: written by `restorePause` after a restore to every owner / admin, key `company_restored:<at>`; shown only
   while the reader is owner / admin; opening it opens nothing; a Mac notification while unread — `deployment.md`
-  "After a restore"), `browser_shape_changed` (「ブラウザ操作：「…」の「…」の形が変わりました（…）。…地図の確かめが要ります」, on by
+  "After a restore"), `push_refused` (「サーバーの空き容量が下限（10 GB）を下回ったため、メンバーの同期を受け取れていません。…」 /
+  「〇〇さんの同期が、一度に送れる量の上限（20 GB）を超えたため、サーバーで受け取れませんでした。…」, on by default, recordless: git-http
+  refused a push by its limits, to every owner / admin, key `push_refused:disk_low:<day>` / `push_refused:too_large:<day>:<member>`;
+  shown only while the reader is owner / admin; opening it opens nothing; a Mac notification while unread for the disk —
+  `push-check.md` "Limits on receiving"), `browser_shape_changed` (「ブラウザ操作：「…」の「…」の形が変わりました（…）。…地図の確かめが要ります」, on by
   default, recordless: a member's app could not read a site's thing whole by its map — to every owner / admin, once per
   company × site × map version × thing, key `browser_shape:<site>:<version>:<thing>`; built when read from the stored names
   and counts, never a key name; shown only while the reader is an owner / admin; the inbox's amber stop row —
@@ -128,7 +132,7 @@ a plugin can never draw a notice (§2-2).
   `job_proposal_returned` (「出した定期の仕事の案「…」は差し戻されました（理由：…）…」, on by default, recordless: to the proposer
   only, once per proposal, key `job_proposal_returned:<proposal>`; the reason a fixed code's words, never text; shown only to
   the proposer while it is returned — `jobs.md` "Member proposals"). The app's notice settings offer the owner /
-  admin-only kinds (`job_proposal`, `job_paused`, `company_restored`, `browser_shape_changed`; `ADMIN_ONLY_NOTICE_KINDS`) to owners / admins only (member
+  admin-only kinds (`job_proposal`, `job_paused`, `company_restored`, `browser_shape_changed`, `push_refused`; `ADMIN_ONLY_NOTICE_KINDS`) to owners / admins only (member
   proposals' PR C, owner decisions 2026-11-22),
   `asked`, `morning_summary`, `due_tomorrow` (below), `others` (everything else: the AI's
   「用意ができた」 / 「先に渡す」 when it is not a first hand-over, 「自分で進める」 of task v5, sent back,
@@ -431,7 +435,7 @@ owner-only record, another company hear nothing; content-free) — mutation-chec
   mail drafts of it (あなた待ち); tasks are the list's.
   「知らせの設定」 (one checkbox per kind, `NOTIFICATION_KIND_LABELS`; none for a kind of a feature
   that is off in 「使う機能」, `noticeKindsShown`, `records.md` "Features on and off"; none of the owner / admin-only kinds
-  `job_proposal` / `job_paused` / `company_restored` unless the member is an owner / admin — `noticeKindsForRole`, the role read with the
+  `job_proposal` / `job_paused` / `company_restored` / `browser_shape_changed` / `push_refused` unless the member is an owner / admin — `noticeKindsForRole`, the role read with the
   dialog through `api:getCompanies`, not known → not offered; switching one keeps it, `settingsAfterSwitch`) opens from the inbox's heading (`NoticeSettingsDialog`). Opening a row marks only its notices read.
 - **Meetings** (owner decision 2026-11-26: the banner on やること is gone): the inbox takes `meetings` (the minutes
   feature's `useMinutesSlots` `inboxMeetings`, placed by AppShell; `inboxView`'s second argument) — every meeting of the
@@ -449,7 +453,7 @@ replaced I1's ① 「the number = あなた待ち = this week's turn」 and ③ 
 
 - **あなた待ち** (red; named by why it waits, never 「すぐ」「急ぎ」): what is stopped until the member acts — an unread stop
   notice the server has not settled (`STOP_NOTICES` by `STOP_LOOK`: `job_failed` red, `job_paused`, `ai_turn_stuck`,
-  `job_expired`, `job_chain_stopped`, `delegate_stopped`, `company_restored`, `browser_shape_changed` amber), an approval
+  `job_expired`, `job_chain_stopped`, `delegate_stopped`, `company_restored`, `browser_shape_changed`, `push_refused` amber), an approval
   (pending, or sent back to its requester) and a mail draft to check (`waitingTurnRow`: only those types of the server's
   turn), a 「ブラウザ操作」 draft or a run due for its confirm, and a meeting this PC's AI stopped on (`stage: 'stopped'`).
   **It leaves only when done**: the turn no longer lists the record, the server settles the stop (`settled`, "Settled

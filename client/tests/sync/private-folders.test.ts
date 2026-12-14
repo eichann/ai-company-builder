@@ -450,6 +450,26 @@ describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
     await settleAndCheck(world)
   })
 
+  scenario('a private folder refused as too large while the company folder fails for another reason: automatic sync still stops (no re-upload every run)', async t => {
+    const world = World.create(t, { members: [{ name: 'editor' }] })
+    world.createPrivateFolder('役員', { viewers: ['editor'], editors: ['editor'], files: { 'a.md': 'v1\n' } })
+    const [editor] = world.members
+    ok(await editor.sync(), 'editor')
+    const BIG = 'more than the server takes at once\n'
+    // The company folder's push is refused for room (retried later); the private folder's is over the size limit.
+    editor.write('company.md', 'company work\n').write('役員/big.bin', BIG).refusePushesCarrying(BIG).failNextPush('disk-low')
+    const out = await editor.sync()
+    assert.equal(out.result.success, false)
+    assert.equal(out.result.errorType, 'push_too_large', 'a type automatic sync stops on, not the company folder\'s retried one')
+    assert.equal(out.result.privateFolders?.find(r => r.path === '役員')?.success, false)
+    assert.equal(world.scopeFile('役員', 'big.bin'), null)
+    assert.equal(editor.readText('役員/big.bin'), BIG)
+    editor.remove('役員/big.bin')
+    ok(await editor.sync(), 'editor')
+    assert.equal(world.serverFile('company.md')?.toString(), 'company work\n')
+    await settleAndCheck(world)
+  })
+
   scenario('partial-clone member: a private folder inside a department it did not pick stays out; downloading the department brings it', async t => {
     const { world } = create(t)
     const p = await world.addPartialMember('partial', { departments: ['営業部'] })

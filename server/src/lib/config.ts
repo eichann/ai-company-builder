@@ -343,3 +343,31 @@ export function webhookAddressLimits(env: Readonly<Record<string, string | undef
     trustedProxies: trustedProxies(env),
   }
 }
+
+/**
+ * The limits on receiving a push (push-check.md "Limits on receiving", owner decision 2026-12-14):
+ * - `PUSH_MAX_SIZE` (default `20GB`): one push's data at most; git-http hands it to every receive-pack as
+ *   `receive.maxInputSize`, so git stops reading there (chunked uploads included) and nothing lands.
+ * - `PUSH_MIN_FREE_DISK` (default `10GB`): no push is received while the disk holding REPOS_DIR has less free.
+ * A size is a whole number with an optional unit `KB` / `MB` / `GB` / `TB` (1024-based; no unit = bytes), above 0
+ * (git reads 0 as "no limit"). Anything else throws: index.ts reads it at start, so a typo stops the server instead of
+ * leaving pushes unlimited. Read per call (tests set their own).
+ */
+export function pushLimits(env: Readonly<Record<string, string | undefined>> = process.env): { maxPushBytes: number; minFreeDiskBytes: number } {
+  return {
+    maxPushBytes: sizeSetting(env, 'PUSH_MAX_SIZE', 20 * GIB),
+    minFreeDiskBytes: sizeSetting(env, 'PUSH_MIN_FREE_DISK', 10 * GIB),
+  }
+}
+
+const SIZE_UNITS: Record<string, number> = { '': 1, B: 1, KB: 1024, MB: MIB, GB: GIB, TB: 1024 * GIB }
+
+function sizeSetting(env: Readonly<Record<string, string | undefined>>, name: string, fallback: number): number {
+  const raw = env[name]?.trim()
+  if (!raw) return fallback
+  const m = /^(\d+)\s*([A-Za-z]*)$/.exec(raw)
+  const unit = m ? SIZE_UNITS[m[2].toUpperCase()] : undefined
+  const bytes = m && unit !== undefined ? Number(m[1]) * unit : NaN
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error(`${name} must be a size above 0 such as 20GB or 500MB, or empty for the default`)
+  return bytes
+}

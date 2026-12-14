@@ -55,6 +55,8 @@ import type { RecordChange } from './record-engine'
 import { currentTypes } from './record-index'
 import { waitingFor } from './records'
 import { companyRestoredText } from './outside-words'
+import { pushRefusedReasonOf, type PushLimitSettings } from './push-limits'
+import { sizeText } from '../../shared/core/push-limits'
 
 
 /**
@@ -125,6 +127,8 @@ export interface NotificationServiceDeps {
    * to check (`companyRestoredText`, deployment.md "After a restore"). Absent or none → 「つなぎ先」.
    */
   connectorNamesOf?: (companyId: string) => string[]
+  /** The limits on receiving a push in force (lib/config.ts `pushLimits`): `push_refused` says them. Absent → no numbers. */
+  pushLimits?: () => PushLimitSettings
   /**
    * Stage 3 (E-26): Slack DMs for important notices plug in here
    * (services/slack-notices.ts, wired in composition.ts) — called with the
@@ -429,6 +433,24 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     return {
       id: r.id, kind: 'company_restored', recordId: '', recordType: '', recordTitle: '', version: 0, text: companyRestoredText(deps.connectorNamesOf?.(companyId) ?? []), createdAt: r.createdAt, read,
       ...(read ? {} : { desktop: { title: '会社のデータをバックアップから戻しました', body: '定期の仕事と AI を止めています。確かめてから元に戻してください' } }),
+    }
+  }
+
+  /**
+   * `push_refused` (push-check.md "Limits on receiving") as the inbox shows it, also while records are off: why the server
+   * did not take a member's sync and what to do, the limits as they are now. Built when read from the key (reason) and
+   * the actor (who pushed too much). A low disk is a Mac notification while unread.
+   */
+  function pushRefusedItem(r: NotificationRow, pusher: string): NotificationItem {
+    const read = r.readAt !== null
+    const limits = deps.pushLimits?.()
+    const diskLow = pushRefusedReasonOf(r.dedupeKey) === 'disk_low'
+    const text = diskLow
+      ? `サーバーの空き容量が${limits ? `下限（${sizeText(limits.minFreeDiskBytes)}）` : '下限'}を下回ったため、メンバーの同期を受け取れていません。各自のPCには残っています。サーバーの管理者に、空き容量を増やすよう頼んでください`
+      : `${pusher}の同期が、一度に送れる量の上限${limits ? `（${sizeText(limits.maxPushBytes)}）` : ''}を超えたため、サーバーで受け取れませんでした。本人のPCには残っています。大きなファイルを共有しないよう伝えるか、サーバーの管理者に上限を相談してください`
+    return {
+      id: r.id, kind: 'push_refused', recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read,
+      ...(diskLow && !read ? { desktop: { title: 'サーバーの空き容量が足りません', body: 'メンバーの同期を受け取れていません' } } : {}),
     }
   }
 
@@ -980,10 +1002,14 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const handle = companyData.forCompany(member.companyId)
       // Records off: only the company's own notices (a restore: deployment.md "After a restore"), never a record's.
       if (!handle.records.settings().enabled) {
+        // Kept 90 days, as below: a push refused every day while records are off must not pile up.
+        handle.notifications.prune(member.userId, new Date(clock.nowMs() - NOTIFICATION_KEEP_DAYS * 86_400_000).toISOString())
         const kinds = kindsOf(handle, member.userId)
         const rows = handle.notifications.list(member.userId, ROWS_READ)
-          .filter(r => isNotificationKind(r.kind) && kinds[r.kind] && r.kind === 'company_restored' && r.recordId === '' && hasFullAccess(member.role))
-        const items = rows.slice(0, NOTIFICATION_LIST_MAX).map(r => restoredItem(r, member.companyId))
+          .filter(r => isNotificationKind(r.kind) && kinds[r.kind] && (r.kind === 'company_restored' || r.kind === 'push_refused') && r.recordId === '' && hasFullAccess(member.role))
+        const shown = rows.slice(0, NOTIFICATION_LIST_MAX)
+        const names = deps.accounts.byIds([...new Set(shown.flatMap(r => (r.kind === 'push_refused' && r.actorId ? [r.actorId] : [])))])
+        const items = shown.map(r => (r.kind === 'push_refused' ? pushRefusedItem(r, personText(r.actorId, names)) : restoredItem(r, member.companyId)))
         return ok({ available: false, unread: rows.filter(r => r.readAt === null).length, items })
       }
       const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
@@ -1049,6 +1075,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'browser_shape_changed') return r.recordId === '' && shapeNotice(r) !== null
         // After a restore (deployment.md): only while the member is an owner / admin (they alone can resume).
         if (r.kind === 'company_restored') return r.recordId === '' && hasFullAccess(member.role)
+        // A refused push (push-check.md "Limits on receiving"): only while the member is an owner / admin.
+        if (r.kind === 'push_refused') return r.recordId === '' && hasFullAccess(member.role)
         if (jobOccurrenceKinds.has(r.kind)) return r.recordId === '' && occurrenceNotice(r) !== null
         if (recordless.has(r.kind)) return r.recordId === ''
         const rec = recs.get(r.recordId)
@@ -1096,6 +1124,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: `定期の仕事「${job.name}」を止めました：${why}`, createdAt: r.createdAt, read, ...settledMark(r, { jobState: job.state }) }
         }
         if (r.kind === 'company_restored') return restoredItem(r, member.companyId)
+        if (r.kind === 'push_refused') return pushRefusedItem(r, personText(r.actorId, names))
         if (r.kind === 'job_chain_stopped') {
           const job = chainStopped(r) as { name: string; why: string }
           // Brought back once because it stayed stopped: since when (the stop's day, from its key), in company time.

@@ -91,7 +91,7 @@ test('sending goes first when both are due (it also brings teammates\' changes)'
 })
 
 test('only failures the member must resolve stop automatic sync; network trouble retries', () => {
-  for (const errorType of ['conflict', 'needs_member', 'protected_config', 'write_denied', 'personal_path', 'local_only_path', 'reserved_path']) {
+  for (const errorType of ['conflict', 'needs_member', 'protected_config', 'write_denied', 'personal_path', 'local_only_path', 'reserved_path', 'push_too_large']) {
     assert.equal(needsMemberAfter({ success: false, errorType }), true, errorType)
   }
   assert.equal(needsMemberAfter({ success: false, secretDetected: true }), true)
