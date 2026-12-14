@@ -6,6 +6,7 @@
  * may import adapters.
  */
 import { sha256Bytes, sha256TokenDigest } from '../adapters/system'
+import { mailDailySendLimit } from '../lib/config'
 import type { CompanyRepository } from '../ports/companies'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Member } from '../services/access'
@@ -62,6 +63,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     payloads: fixedPayloads,
     digest: text => sha256TokenDigest.digest(text),
     digestBytes: sha256Bytes,
+    dailySendLimit: mailDailySendLimit(),
     members: companyId => {
       const ids = repos.memberships.listByCompany(companyId).map(m => m.user_id)
       const accounts = shared.accounts.byIds(ids)

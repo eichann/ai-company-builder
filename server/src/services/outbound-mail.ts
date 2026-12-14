@@ -32,6 +32,7 @@
  *
  * Never logged: subjects, bodies, addresses (only ids and fixed words).
  */
+import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../shared/core/calendar'
 import { CLOCK_ACTOR } from '../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import {
@@ -94,6 +95,8 @@ export const MAIL_UNKNOWN_TEXT = '届いたか分かりません。Gmail の送�
  * which shows the server's sentence as is, tells the person what to do.
  */
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
+/** The daily send limit reached (outbound-mail.md "Daily send limit"): how many today and when it opens again. */
+const dailyLimitText = (sentToday: number) => `今日はもう ${sentToday} 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。`
 const ATTACHMENT_CHANGED_TEXT = '付いているファイルが、確かめたときのものと違っています。もう一度確かめてください。何も送っていません。'
 const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止められているか、つながりません）。何も送っていません。'
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
@@ -112,6 +115,13 @@ const KIND = 'outbound_message' as const
 export interface OutboundMailDeps {
   companyData: CompanyDataSource
   clock: Clock
+  /**
+   * How many sends one member may start per company day (lib/config.ts `mailDailySendLimit`, outbound-mail.md "Daily
+   * send limit"). Required: a wiring that forgets it does not compile.
+   */
+  dailySendLimit: number
+  /** The company's time zone (the day the limit counts); absent → `DEFAULT_COMPANY_TIME_ZONE` (Japan). */
+  timeZoneOf?: (companyId: string) => string
   ids: IdGenerator
   transactions: Transactions
   writer: ServiceRecordWriter
@@ -723,6 +733,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * written, edits are refused (`acceptedSend`, checked inside their own transaction) and a
    * discard while it is `sending`. The record's version read here is the one the send's result moves.
    */
+  /** Today in the company's time: where it began and where it ends (UTC ISO), for the daily send limit. */
+  function companyDay(companyId: string): { start: string; end: string } {
+    const zone = deps.timeZoneOf?.(companyId) ?? DEFAULT_COMPANY_TIME_ZONE
+    const today = companyNow(deps.clock.nowMs(), zone).slice(0, 10)
+    const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10)
+    return { start: new Date(companyTimeMs(`${today}T00:00`, zone)).toISOString(), end: new Date(companyTimeMs(`${tomorrow}T00:00`, zone)).toISOString() }
+  }
+
   function claimSend(
     member: Member, messageId: string, version: number, hash: string, resendReason: string | null, busyText: string,
   ): { sendId: string; gate: { key: string | null; reason: string | null }; recordVersion: number } | Refusal {
@@ -739,6 +757,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       }
       const gate = sourceGate(member, now.mail, resendReason)
       if ('ok' in gate) return gate
+      // The daily send limit, counted from the stored send rows in this same transaction (a restart or two sends at
+      // once change nothing): every send — mail or Slack reply — goes through here.
+      const day = companyDay(member.companyId)
+      const sentToday = companyData.forCompany(member.companyId).outbound.sendsStartedSince(member.userId, day.start)
+      if (sentToday >= deps.dailySendLimit) {
+        return refuse('rate-limited', dailyLimitText(sentToday), {
+          code: 'DAILY_SEND_LIMIT', limit: deps.dailySendLimit, sentToday, resetsAt: day.end,
+          retryAfterSeconds: Math.max(1, Math.ceil((Date.parse(day.end) - deps.clock.nowMs()) / 1000)),
+        })
+      }
       const sendId = deps.ids.newId()
       if (!companyData.forCompany(member.companyId).outbound.startSend({
         id: sendId, messageId, version, hash, by: member.userId, startedAt: deps.clock.now(), outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null, sourceKey: gate.key, resendReason: gate.reason,
