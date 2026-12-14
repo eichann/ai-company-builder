@@ -30,6 +30,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspec } from '../../shared/git-pathspec'
 import { readExcludeLines, writeExcludeLines, type ExcludeBlock } from './local-excludes'
 import { largeFilePattern } from './large-files'
 
@@ -106,7 +107,7 @@ export function removeSharedLines(lines: readonly string[], entries: ReadonlySet
 
 /** Tracked here, or on the server's branch as of the last fetch (never downloads a blob). */
 export async function trackedOrOnServer(git: SimpleGit, rel: string): Promise<boolean> {
-  const spec = `:(literal)${rel}`
+  const spec = literalPathspec(rel)
   try {
     if ((await git.raw(['ls-files', '--', spec])).trim() !== '') return true
   } catch {

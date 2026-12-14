@@ -30,6 +30,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
 import { ProtectedConfigRecoveryError } from '../protected-config'
 import { reservedPathMessage } from '../../../shared/types/private-folders'
 import { moveInto, pruneEmptyUp } from './private-folders'
@@ -180,7 +181,7 @@ export async function holdBackReservedPaths(options: {
   writeMetadata(backupPath, { timestamp: options.now.toISOString(), folders, files, note: 'a folder name that cannot be used in the company folder; not shared — save these under another name' })
   const unstage = files.filter(f => stagedNew.has(f))
   for (let i = 0; i < unstage.length; i += 200) {
-    await git.raw(['rm', '--cached', '--sparse', '--quiet', '--ignore-unmatch', '--', ...unstage.slice(i, i + 200)])
+    await git.raw(['rm', '--cached', '--sparse', '--quiet', '--ignore-unmatch', '--', ...literalPathspecs(unstage.slice(i, i + 200))])
   }
   for (const { entry } of matched) {
     moveInto(path.join(repoPath, entry), path.join(backupPath, entry))
@@ -234,7 +235,7 @@ export async function untrackReservedPaths(options: {
   const backedUp: string[] = []
   const movedOids = new Set<string>()
   for (const file of paths) {
-    const entry = (await git.raw(['ls-tree', '-z', localHead, '--', file]).catch(() => '')).split('\0')[0]
+    const entry = (await git.raw(['ls-tree', '-z', localHead, '--', literalPathspec(file)]).catch(() => '')).split('\0')[0]
     if (!entry) continue // only an intermediate commit had it: the squash drops it
     const [mode, type, oid] = entry.slice(0, entry.indexOf('\t')).split(' ')
     if (type !== 'blob') continue
@@ -263,7 +264,7 @@ export async function untrackReservedPaths(options: {
   // 2. Squash, 3. drop the paths from the commit and from disk.
   await git.raw(['reset', '--soft', upstreamHash])
   for (const file of paths) {
-    await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', file])
+    await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', literalPathspec(file)])
     if (keepOnDisk(file)) continue
     const full = path.join(repoPath, file)
     fs.rmSync(full, { recursive: true, force: true })
@@ -277,10 +278,10 @@ export async function untrackReservedPaths(options: {
       .split('\0').filter(Boolean)
     for (const file of deleted) {
       if (paths.includes(file)) continue
-      const entry = (await git.raw(['ls-tree', '-z', upstreamHash, '--', file]).catch(() => '')).split('\0')[0]
+      const entry = (await git.raw(['ls-tree', '-z', upstreamHash, '--', literalPathspec(file)]).catch(() => '')).split('\0')[0]
       const oid = entry ? entry.slice(0, entry.indexOf('\t')).split(' ')[2] : ''
       if (oid && movedOids.has(oid) && !fs.existsSync(path.join(repoPath, file))) {
-        await git.raw(['checkout', upstreamHash, '--', file])
+        await git.raw(['checkout', upstreamHash, '--', literalPathspec(file)])
         movedOids.delete(oid)
         restoredMoves.push(file)
       }

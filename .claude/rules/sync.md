@@ -165,7 +165,8 @@ one sync keeps local. Tests: `client/tests/sync/large-files.test.ts`.
 - Stage the server version with `git add -f`, and pass `--sparse` to every index update on a
   path sync did not just check out (conflict `add -f` / `rm`, nested-repo and `.personal`
   untracking, the protected-config restore). Both were found by the harness: without them the
-  same pick failed on every sync. After the rebase, gitlinks of excluded nested repos are
+  same pick failed on every sync. Every path goes as a literal pathspec (`literalPathspecs`,
+  `sync-guards.md` "Paths reach git literally"): `note[1].md` is not a pattern for `note1.md`. After the rebase, gitlinks of excluded nested repos are
   untracked again (one extra commit; a backstop, the server refuses gitlinks anyway).
 - A conflict copy that cannot be written stops the sync: the rebase is undone (the local work is
   committed, so all of it stays) and the member reads 「ほかの人も同じところを変えていたファイルの、

@@ -26,6 +26,7 @@ import fs from 'fs'
 import path from 'path'
 import { createHash } from 'crypto'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspecs } from '../../shared/git-pathspec'
 import { appliedExclusions } from './sparse'
 import { pathKey } from '../../shared/sparse-paths'
 import type { BackupReason } from '../../shared/backup-reasons'
@@ -78,7 +79,7 @@ async function unstageToHead(git: SimpleGit, repoPath: string, folder: string): 
   if (staged.length === 0) return
   const inHead = new Map<string, { mode: string; oid: string }>()
   for (const group of chunks(staged)) {
-    const listed = await git.raw(['ls-tree', '-r', '-z', head, '--', ...group])
+    const listed = await git.raw(['ls-tree', '-r', '-z', head, '--', ...literalPathspecs(group)])
     for (const entry of listed.split('\0')) {
       const tab = entry.indexOf('\t')
       if (tab === -1) continue
@@ -88,7 +89,7 @@ async function unstageToHead(git: SimpleGit, repoPath: string, folder: string): 
   }
   const added = staged.filter(f => !inHead.has(f))
   for (const group of chunks(added)) {
-    await git.raw(['rm', '--cached', '--sparse', '--quiet', '--ignore-unmatch', '--', ...group])
+    await git.raw(['rm', '--cached', '--sparse', '--quiet', '--ignore-unmatch', '--', ...literalPathspecs(group)])
   }
   const restored = staged.filter(f => inHead.has(f))
   for (const group of chunks(restored)) {
@@ -162,7 +163,7 @@ export async function holdBackOutsideCheckout(options: {
 
   const onServer = new Set<string>()
   for (const group of chunks(files)) {
-    const listed = await git.raw(['ls-tree', '-r', '-z', '--name-only', 'origin/main', '--', ...group]).catch(() => '')
+    const listed = await git.raw(['ls-tree', '-r', '-z', '--name-only', 'origin/main', '--', ...literalPathspecs(group)]).catch(() => '')
     for (const f of listed.split('\0')) if (f) onServer.add(f)
   }
   const serverFiles = files.filter(f => onServer.has(f))

@@ -149,6 +149,21 @@ describe('git:sync WRITE_DENIED', { concurrency: CONCURRENCY }, () => {
     await settleAndCheck(world)
   })
 
+  // Guard: the recovery names each path to git literally (client/shared/git-pathspec.ts): putting
+  // back `営業部/note[1].md` must not check `営業部/note1.md` out over the member's edit (audit 2026-12-05 中18 follow-up).
+  scenario('a move undone for a file named like a pattern puts back that file only: the look-alike file keeps the member\'s edit', async t => {
+    const world = create(t, { seed: { '経理部/予算.md': BUDGET, '営業部/note[1].md': 'n0\n', '営業部/note1.md': 'v0\n' } })
+    const [a] = world.members
+    a.rename('営業部/note[1].md', '経理部/note[1].md').write('営業部/note1.md', 'member edit\n')
+    const out = ok(await a.sync(), 'a')
+    assert.deepEqual(out.dialogs.map(d => d.kind), ['deletedFiles', 'writeDenied'])
+    assert.equal(a.readText('営業部/note[1].md'), 'n0\n')
+    assert.equal(a.exists('経理部/note[1].md'), false)
+    assert.equal(a.readText('営業部/note1.md'), 'member edit\n', 'putting note[1].md back must not replace note1.md')
+    assert.equal(world.serverFile('営業部/note1.md')?.toString(), 'member edit\n')
+    await settleAndCheck(world)
+  })
+
   scenario('several unpushed commits: every allowed change survives the squash', async t => {
     const world = create(t)
     const [a] = world.members

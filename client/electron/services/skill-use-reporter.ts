@@ -28,6 +28,7 @@
 
 import fs from 'fs'
 import path from 'path'
+import { literalPathspec } from '../../shared/git-pathspec'
 import { isSkillUseName, SKILL_TREE_RE } from '../../../shared/core/skill-uses'
 import type { SkillUseSighting } from '../../shared/agent-events'
 
@@ -83,7 +84,7 @@ export async function skillFolderVersion(git: SkillUseReporterDeps['git'], root:
     return null
   }
   // --no-optional-locks: never takes index.lock (sync may be running).
-  const status = await git(root, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--ignored=no', '--', `:(literal)${rel}`])
+  const status = await git(root, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--ignored=no', '--', literalPathspec(rel)])
   return { tree, dirty: status.length > 0 }
 }
 

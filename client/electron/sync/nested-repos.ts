@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
 import { diskKey } from '../../../shared/core/paths'
 import { readExcludeBlock, writeExcludeBlock, type ExcludeBlock } from './local-excludes'
 import type { BackupReason } from '../../shared/backup-reasons'
@@ -84,7 +85,7 @@ async function sharedIgnoredAmong(git: SimpleGit, dirs: readonly string[]): Prom
   const sources = [...new Set(decided.map(d => d.source))]
   let tracked: Set<string>
   try {
-    const listed = await git.raw(['ls-files', '-z', '--', ...sources.map(s => `:(literal)${s}`)])
+    const listed = await git.raw(['ls-files', '-z', '--', ...literalPathspecs(sources)])
     tracked = new Set(listed.split('\0').filter(Boolean).map(diskKey))
   } catch {
     return new Set()
@@ -234,7 +235,7 @@ export function legacySharedExclusions(gitignoreText: string): Set<string> {
  * delete them for everyone.
  */
 export async function gitlinksUnder(git: SimpleGit, repo: string): Promise<string[]> {
-  const listed = await git.raw(['ls-files', '-s', '-z', '--', `:(literal)${repo}`]).catch(() => '')
+  const listed = await git.raw(['ls-files', '-s', '-z', '--', literalPathspec(repo)]).catch(() => '')
   const out: string[] = []
   for (const entry of listed.split('\0')) {
     const tab = entry.indexOf('\t')
@@ -349,7 +350,7 @@ export async function backUpBeforeServerOverwrite(options: {
   const tracked = new Set<string>()
   for (let i = 0; i < withIncoming.length; i += GIT_PATHS_BATCH) {
     const batch = withIncoming.slice(i, i + GIT_PATHS_BATCH)
-    const listed = await git.raw(['ls-files', '-z', '--', ...batch.map(r => `:(literal)${spec(r)}`)]).catch(() => '')
+    const listed = await git.raw(['ls-files', '-z', '--', ...batch.map(r => literalPathspec(spec(r)))]).catch(() => '')
     for (const file of listed.split('\0')) if (file) tracked.add(diskKey(file))
   }
   for (const { mode, oid, file, repo } of incoming) {
