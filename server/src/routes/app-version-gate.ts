@@ -18,20 +18,39 @@ function notGated(path: string): boolean {
   return path === '/api/config' || path === '/api/me' || path.startsWith('/api/auth/') || STOP_DELIVERY.test(path)
 }
 
+/** Routes the app never calls: an outside service's event, a provider sending the browser back, the key broker's relay. */
+const OUTSIDE_CALLERS = ['/api/webhooks/', '/api/oauth/', '/api/broker/']
+const SESSION_COOKIE = /(?:^|;\s*)(?:__Secure-)?better-auth\.session_token=/
+
+/**
+ * An app from before the version header (before 15a4a52a9, 2026-10-21) still speaks in one recognisable way: its API
+ * calls are Node's fetch from the main process (User-Agent `node`; `undici` from older Node) carrying the session
+ * cookie, and its git sends the session token as Basic auth (User-Agent `git/…`). A browser (the admin console) says
+ * `Mozilla/…`; an outside service, a script or the relay has no session cookie or calls a route the app never calls.
+ */
+function appWithoutVersion(path: string, header: (name: string) => string | undefined): boolean {
+  if (OUTSIDE_CALLERS.some(prefix => path.startsWith(prefix))) return false
+  const agent = (header('user-agent') ?? '').trim().toLowerCase()
+  if (path.startsWith('/api/git-http/')) return agent.startsWith('git/') && /^basic\s/i.test(header('authorization') ?? '')
+  return (agent === 'node' || agent === 'undici') && SESSION_COOKIE.test(header('cookie') ?? '')
+}
+
 /**
  * The minimum app version (server.md "The minimum app version"), one check at the entrance of /api: with
- * `MIN_APP_VERSION` set, a request that says it is the desktop app (`X-ACB-Client-Version`, sent by every build on
- * every API, AI-token and git request) with an older version, or one that does not parse, gets 426 before any route
- * runs. A request without the header is not the app — the admin console in a browser, an outside service's event or
- * OAuth callback, a Skill's tool on the key broker's relay — and is never judged here. Not a permission: the routes
- * decide who may do what; this only stops builds the owner no longer supports.
+ * `MIN_APP_VERSION` set, a request of the desktop app with an older version, one that does not parse, or none at all
+ * (`appWithoutVersion`: a build from before the header) gets 426 before any route runs. Every build since sends
+ * `X-ACB-Client-Version` on every API, AI-token and git request. Anything else — the admin console in a browser, an
+ * outside service's event or OAuth callback, a Skill's tool on the key broker's relay — is never judged here. Not a
+ * permission: the routes decide who may do what; this only stops builds the owner no longer supports.
  */
 export const appVersionGate: MiddlewareHandler = async (c, next) => {
   const minimum = minAppVersion()
   if (!minimum) return next()
   const version = c.req.header(CLIENT_VERSION_HEADER)
-  if (version === undefined || notGated(c.req.path)) return next()
-  if (meetsMinimumAppVersion(version, minimum)) return next()
+  if (notGated(c.req.path)) return next()
+  if (version === undefined ? !appWithoutVersion(c.req.path, (name) => c.req.header(name)) : meetsMinimumAppVersion(version, minimum)) {
+    return next()
+  }
   // git shows a text/plain error body to the member's app as "remote: …".
   if (c.req.path.startsWith('/api/git-http/')) return c.text(APP_UPDATE_REQUIRED_TEXT, APP_UPDATE_REQUIRED_STATUS)
   return c.json({

@@ -79,19 +79,49 @@ function urlOf(path: string): string {
     .replace(/\*/g, 'x')
 }
 
-async function call(route: string, version?: string): Promise<Response> {
+async function call(route: string, version?: string, extra: Record<string, string> = {}): Promise<Response> {
   const [method, path] = route.split(' ')
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...extra }
   if (version !== undefined) headers['X-ACB-Client-Version'] = version
   return app.request(urlOf(path), { method, headers })
+}
+
+/**
+ * An app from before the version header (before 15a4a52a9, 2026-10-21): its API calls are Node's fetch from the main
+ * process with the session cookie, its git is git with the session token as Basic auth — and no version.
+ */
+const PRE_HEADER_API = { 'User-Agent': 'node', Cookie: 'better-auth.session_token=abc.def' }
+const PRE_HEADER_GIT = { 'User-Agent': 'git/2.39.5', Authorization: `Basic ${Buffer.from('x:token').toString('base64')}` }
+const preHeader = (route: string) => (route.split(' ')[1].startsWith('/api/git-http/') ? PRE_HEADER_GIT : PRE_HEADER_API)
+
+/** `<METHOD> <route>` the app never calls: without a version header a request there is not judged as an app. */
+const OUTSIDE_CALLERS: Record<string, string> = {
+  'POST /api/webhooks/:endpointId': 'an outside service\'s event (Standard Webhooks)',
+  'GET /api/oauth/:provider/callback': 'the provider sends the member\'s browser back',
+}
+/** Every route under this prefix is the key broker's relay: a Skill's tool, a child process with its own token. */
+const RELAY_PREFIX = '/api/broker/'
+
+/** A refusal of an app older than the minimum, whatever the route. */
+async function refusedAsOld(route: string, res: Response): Promise<string | null> {
+  if (res.status !== 426) return `${route} → ${res.status}`
+  if (route.split(' ')[1].startsWith('/api/git-http/')) {
+    if (!(res.headers.get('content-type') ?? '').startsWith('text/plain')) return `${route} → not text/plain`
+    return (await res.text()).includes('アプリを新しくしてください') ? null : `${route} → no words`
+  }
+  const body = await res.json() as { success: boolean; code: string; error: string; minVersion: string }
+  return body.code === 'APP_UPDATE_REQUIRED' && body.success === false && body.minVersion === '0.8.0' && body.error.includes('アプリを新しくしてください')
+    ? null
+    : `${route} → ${JSON.stringify(body)}`
 }
 
 describe('the minimum app version at the entrance', () => {
   it('every route is either gated, listed as not gated, or outside /api', () => {
     const all = routes()
     expect(all.length).toBeGreaterThan(90)
-    const stale = [...Object.keys(NOT_GATED), ...Object.keys(NOT_APP)].filter(k => !all.includes(k))
+    const stale = [...Object.keys(NOT_GATED), ...Object.keys(NOT_APP), ...Object.keys(OUTSIDE_CALLERS)].filter(k => !all.includes(k))
     expect(stale, 'listed routes that no longer exist').toEqual([])
+    expect(all.some(k => k.split(' ')[1].startsWith(RELAY_PREFIX)), 'the relay is still there').toBe(true)
     const outside = all.filter(k => !k.split(' ')[1].startsWith('/api/') && !(k in NOT_APP))
     expect(outside, 'routes outside /api not in NOT_APP').toEqual([])
   })
@@ -100,20 +130,41 @@ describe('the minimum app version at the entrance', () => {
     const wrong: string[] = []
     for (const route of routes()) {
       if (route in NOT_GATED || route in NOT_APP) continue
-      const res = await call(route, OLD)
-      if (res.status !== 426) { wrong.push(`${route} → ${res.status}`); continue }
-      if (route.split(' ')[1].startsWith('/api/git-http/')) {
-        // git prints a text/plain error body as "remote: …".
-        expect(res.headers.get('content-type'), route).toMatch(/^text\/plain/)
-        expect(await res.text(), route).toContain('アプリを新しくしてください')
-      } else {
-        const body = await res.json() as { success: boolean; code: string; error: string; minVersion: string }
-        if (body.code !== 'APP_UPDATE_REQUIRED' || body.success !== false || body.minVersion !== '0.8.0' || !body.error.includes('アプリを新しくしてください')) {
-          wrong.push(`${route} → ${JSON.stringify(body)}`)
-        }
-      }
+      const problem = await refusedAsOld(route, await call(route, OLD))
+      if (problem) wrong.push(problem)
     }
     expect(wrong).toEqual([])
+  })
+
+  it('an app from before the version header is refused on every route the app calls, as an old one', async () => {
+    const wrong: string[] = []
+    for (const route of routes()) {
+      if (route in NOT_GATED || route in NOT_APP || route in OUTSIDE_CALLERS || route.split(' ')[1].startsWith(RELAY_PREFIX)) continue
+      const problem = await refusedAsOld(route, await call(route, undefined, preHeader(route)))
+      if (problem) wrong.push(problem)
+    }
+    expect(wrong).toEqual([])
+  })
+
+  it('nothing else is taken for an app without its version: a browser, an outside service, the relay, a request without a session', async () => {
+    const browser = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+    // The admin console in a browser, with its session.
+    expect((await call('GET /api/companies', undefined, { 'User-Agent': browser, Cookie: PRE_HEADER_API.Cookie })).status).toBe(401)
+    expect((await call('GET /api/companies', undefined, { 'User-Agent': browser, Cookie: '__Secure-better-auth.session_token=abc.def' })).status).toBe(401)
+    // Node's fetch without a session (a script, an outside service), and a session from another client (curl).
+    expect((await call('GET /api/companies', undefined, { 'User-Agent': 'node' })).status).toBe(401)
+    expect((await call('GET /api/companies', undefined, { 'User-Agent': 'curl/8.7.1', Cookie: PRE_HEADER_API.Cookie })).status).toBe(401)
+    // git without credentials (the first round of a clone asks for them).
+    expect((await call('GET /api/git-http/*', undefined, { 'User-Agent': 'git/2.39.5' })).status).not.toBe(426)
+    // Routes the app never calls, even in the app's shape.
+    for (const route of Object.keys(OUTSIDE_CALLERS)) {
+      expect((await call(route, undefined, PRE_HEADER_API)).status, route).not.toBe(426)
+    }
+    for (const route of routes().filter(k => k.split(' ')[1].startsWith(RELAY_PREFIX))) {
+      expect((await call(route, undefined, PRE_HEADER_API)).status, route).not.toBe(426)
+    }
+    // The production cookie name is the app's too.
+    expect((await call('GET /api/companies', undefined, { 'User-Agent': 'node', Cookie: '__Secure-better-auth.session_token=abc.def' })).status).toBe(426)
   })
 
   it('the routes listed as not gated answer an old app exactly as they answer anyone', async () => {
@@ -122,6 +173,8 @@ describe('the minimum app version at the entrance', () => {
       const old = await call(route, OLD)
       expect(old.status, route).toBe(plain.status)
       expect(await old.text(), route).toBe(await plain.text())
+      const preHeaderAnswer = await call(route, undefined, preHeader(route))
+      expect(preHeaderAnswer.status, route).not.toBe(426)
     }
     // The emergency stop's delivery reaches its own sign-in check (not a 404 or a 500).
     expect((await call('GET /api/companies/:companyId/me/events', OLD)).status).toBe(401)

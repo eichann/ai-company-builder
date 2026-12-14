@@ -979,8 +979,11 @@ One setting, one check, so supporting old desktop apps is a number the owner rai
   request of the app: API, its AI's record-token calls (`/api/records-ai`, sent by main's fetch), git — and is older, or
   unparsable, gets **426** `{ success: false, error: 「…アプリを新しくしてください…」, code: 'APP_UPDATE_REQUIRED',
   minVersion, appDownloadUrl }` before any route runs; git-http the same words as `text/plain` (git shows it as
-  `remote: …`). A request **without** the header is never judged: the admin console in a browser, outside services
-  (webhooks, Slack events, OAuth callbacks), a Skill's tool on the key broker's relay (a child process, no header).
+  `remote: …`). **A build from before the header** (commit `15a4a52a9`, 2026-10-21; every 0.x build has it) is refused
+  the same way, recognised by how it speaks (`appWithoutVersion`): Node's fetch (User-Agent `node` / `undici`) with
+  the session cookie, or git (`git/…`) with Basic auth. Any other request without the header is never judged: the
+  admin console in a browser (`Mozilla/…`), outside services and scripts (no session cookie), and — whatever they
+  send — `/api/webhooks/`, `/api/oauth/` and the key broker's relay `/api/broker/` (routes the app never calls).
   Not gated even for an old app: `GET /api/config`, `GET /api/me`, `/api/auth/**` — so an old app stays signed in and
   reaches its company list, which shows the refusal's `error` as its load error (every released app does) — and
   `GET …/me/events` + `GET …/me/agent-policy`, so raising the minimum never cuts an emergency stop to an old app that
@@ -996,8 +999,8 @@ One setting, one check, so supporting old desktop apps is a number the owner rai
   (`record-views`) takes a 426 as unreachable, never as an older server to read one record at a time.
 - **Raising it**: look at each member's app version on the admin console's members page first; once raised, an
   older app can only sign in or out.
-- **Known gaps**: builds from before the version header (commit `15a4a52a9`) send none and are not stopped; git's
-  426 is shown by sync as a connection failure (the banner from the app's API calls explains it); a consultation in
+- **Known gaps**: a pre-header build is told apart by its User-Agent, which a script could imitate — it only gets
+  refused, never more access; git's 426 is shown by sync as a connection failure (the banner from the app's API calls explains it); a consultation in
   its own window (「別ウィンドウで開く」) shows no banner, the main window does; an app released before this change
   reads a 426 on the consultations' batched read as an older server and asks once per record (≤ 200 every 3 minutes
   while it runs) — each answered at the entrance with no database or git work.
