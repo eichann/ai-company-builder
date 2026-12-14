@@ -116,8 +116,8 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
       } satisfies OutboundAttachmentRow : null
     },
     deletedAttachmentBytes(messageId) {
-      return (conn.prepare('SELECT sha256 FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ? AND bytes IS NULL ORDER BY sha256')
-        .all(companyId, messageId) as Array<{ sha256: string }>).map(r => r.sha256)
+      return (conn.prepare('SELECT sha256, bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ? AND bytes IS NULL ORDER BY sha256')
+        .all(companyId, messageId) as Array<{ sha256: string; bytes_deleted_at: string | null }>).map(r => ({ sha256: r.sha256, deletedAt: r.bytes_deleted_at }))
     },
     deleteAttachmentBytes(messageId, at, keep = []) {
       return conn.prepare(`UPDATE outbound_mail_attachments SET bytes = NULL, bytes_deleted_at = ?
@@ -130,6 +130,8 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         WHERE a.company_id = ? AND a.bytes IS NOT NULL AND m.finished_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM outbound_mail_versions v
             WHERE v.company_id = a.company_id AND v.message_id = a.message_id AND v.created_at >= ?)
+          AND NOT EXISTS (SELECT 1 FROM outbound_sends s
+            WHERE s.company_id = a.company_id AND s.message_id = a.message_id AND s.outcome IN ('sending', 'unknown'))
         ORDER BY a.message_id LIMIT ?`).all(companyId, before, limit) as Array<{ message_id: string }>).map(r => r.message_id)
     },
 

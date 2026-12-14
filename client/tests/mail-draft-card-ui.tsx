@@ -55,6 +55,19 @@ const withFiles: OutboundMailView = {
   ],
 }
 const filesCard: MailDraftCard = { ...card, id: 'card-3', draft: withFiles }
+// A draft nobody changed for 90 days: the server removed its file's copy and says why (outbound-mail.md "Retention").
+const FILE_GONE_WHY = 'このファイルは、下書きが90日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。'
+const idleFiles: OutboundMailView = {
+  ...withFiles, id: 'outbound_message-9a9a9a9a9a9a9a9a', subject: '以前の資料のお送り', version: 2, hash: `sha256:${'f2'.repeat(32)}`,
+  attachments: [{ name: '古い提案書.pdf', size: 900_000, sha256: 'e'.repeat(64), bytesDeleted: true, bytesDeletedText: FILE_GONE_WHY }],
+}
+const idleFilesCard: MailDraftCard = { ...card, id: 'card-5', draft: idleFiles }
+// The same drawn before the copy was removed: the send is refused and the card reads the draft again.
+const staleFiles: OutboundMailView = {
+  ...idleFiles, id: 'outbound_message-8b8b8b8b8b8b8b8b', subject: '以前の資料のお送り（開いたまま）',
+  attachments: [{ name: '古い提案書.pdf', size: 900_000, sha256: 'e'.repeat(64), bytesDeleted: false }],
+}
+const staleFilesCard: MailDraftCard = { ...card, id: 'card-6', draft: staleFiles }
 const afterRemoval: OutboundMailView = { ...withFiles, version: 4, hash: `sha256:${'f1'.repeat(32)}`, attachments: [withFiles.attachments![0]] }
 // A colleague already sent this meeting's thank-you (outbound-mail.md "One send per source").
 const second: OutboundMailView = { ...draft, id: 'outbound_message-5e5e5e5e5e5e5e5e', subject: '商談のお礼（2通目）', cc: [], to: [draft.to[0]], linkCount: 0, awaitReply: undefined }
@@ -139,6 +152,9 @@ else if (MIRRORED) installElectronAPI({
   },
 })
 else installElectronAPI({
+  getOutboundMail: async (_companyId, messageId) => (messageId === staleFiles.id
+    ? { success: true, draft: { ...staleFiles, attachments: idleFiles.attachments } }
+    : { success: false, offline: false, code: 'MAIL_NOT_FOUND', error: 'メールの下書きが見つかりません' }),
   openOutboundMailAttachment: async (_companyId, _messageId, sha256) => { opened(sha256); return { success: true } },
   removeOutboundMailAttachment: async (_companyId, _messageId, sha256, expectedVersion) => (
     sha256 === ESTIMATE && expectedVersion === withFiles.version
@@ -150,6 +166,7 @@ else installElectronAPI({
       return { success: false, offline: false, code: 'ALREADY_SENT_FOR_SOURCE', error: `${EARLIER.message}。それでも送るときは、アプリを新しくしてから…`, alreadySent: EARLIER }
     }
     if (messageId === second.id) return { success: true, outcome: 'sent', draft: { ...second, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-3' } }
+    if (messageId === staleFiles.id) return { success: false, offline: false, code: 'ATTACHMENT_GONE', error: `${FILE_GONE_WHY}何も送っていません。` }
     if (messageId === withFiles.id) return { success: true, outcome: 'sent', draft: { ...afterRemoval, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-2' } }
     const shown = messageId === asking.id ? asking : draft
     return {
@@ -166,6 +183,8 @@ const message: UIMessage = {
     { type: 'text', text: 'お見積りのメールも用意しました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-2', data: askingCard },
     { type: 'text', text: '提案書を付けたメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-3', data: filesCard },
     { type: 'text', text: 'お礼メールをもう1通作りました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-4', data: secondCard },
+    { type: 'text', text: '前に作った提案書のメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-5', data: idleFilesCard },
+    { type: 'text', text: '開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-6', data: staleFilesCard },
   ] as UIMessage['parts'],
 }
 

@@ -101,10 +101,17 @@ export const MAIL_UNKNOWN_TEXT = '届いたか分かりません。Gmail の送�
  * which shows the server's sentence as is, tells the person what to do.
  */
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
-/** Why a file's bytes are gone, by the rule that took them (shown on the card, the download and the send; the AI reads it too). */
+/**
+ * Why a file's bytes are gone, by the rule that took them (shown on the card, the download and the send; the AI reads it
+ * too): deleted while the mail was not finished → the idle draft's rule; else the finished mail's, sent or discarded.
+ */
 const FILE_GONE_AFTER_SENT_TEXT = 'このファイルは、送ってから30日たったためサーバーから消しました（Gmail の送信済みには残っています）。'
+const FILE_GONE_AFTER_DISCARD_TEXT = 'このファイルは、下書きを捨ててから30日たったためサーバーから消しました。'
 const FILE_GONE_IDLE_DRAFT_TEXT = `このファイルは、下書きが${MAIL_DRAFT_FILE_RETENTION_DAYS}日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。`
-const fileGoneText = (mail: OutboundMailRow) => mail.finishedAt === null ? FILE_GONE_IDLE_DRAFT_TEXT : FILE_GONE_AFTER_SENT_TEXT
+function fileGoneText(mail: OutboundMailRow, state: string, deletedAt: string | null): string {
+  if (mail.finishedAt === null || (deletedAt !== null && deletedAt < mail.finishedAt)) return FILE_GONE_IDLE_DRAFT_TEXT
+  return state === 'sent' ? FILE_GONE_AFTER_SENT_TEXT : FILE_GONE_AFTER_DISCARD_TEXT
+}
 const ATTACHMENT_CHANGED_TEXT = '付いているファイルが、確かめたときのものと違っています。もう一度確かめてください。何も送っていません。'
 const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止められているか、つながりません）。何も送っていません。'
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
@@ -509,7 +516,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       providerMessageId: typeof fields.provider_message_id === 'string' ? fields.provider_message_id : null,
       lastChangedBy: v.actorKind,
       updatedAt: s.updatedAt,
-      attachments: attachmentViews(companyId, mail, v.attachments ?? []),
+      attachments: attachmentViews(companyId, mail, s.state ?? '', v.attachments ?? []),
       ...(offersAwait(companyId, mail.messageId, fields) ? {
         awaitReply: {
           expected: fields.expects_reply === true,
@@ -521,11 +528,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** A version's files as shown: name, size, sha256 and whether the bytes were deleted (retention). */
-  function attachmentViews(companyId: string, mail: OutboundMailRow, list: readonly MailAttachment[]): MailAttachmentView[] {
+  function attachmentViews(companyId: string, mail: OutboundMailRow, state: string, list: readonly MailAttachment[]): MailAttachmentView[] {
     if (list.length === 0) return []
-    const deleted = new Set(companyData.forCompany(companyId).outbound.deletedAttachmentBytes(mail.messageId))
+    const deleted = new Map(companyData.forCompany(companyId).outbound.deletedAttachmentBytes(mail.messageId).map(r => [r.sha256, r.deletedAt]))
     return list.map(a => deleted.has(a.sha256)
-      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(mail) }
+      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(mail, state, deleted.get(a.sha256) ?? null) }
       : { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: false })
   }
 
@@ -833,7 +840,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const row = handle.outbound.attachment(d.mail.messageId, f.sha256)
       const bytes = row?.bytes ?? null
       // Deleted by retention (an idle draft's files): said so, not as a changed file.
-      if (row && !bytes) return refuse('conflict', `${fileGoneText(d.mail)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
+      if (row && !bytes) return refuse('conflict', `${fileGoneText(d.mail, d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
       if (!bytes || !deps.digestBytes || bytes.byteLength !== f.size || deps.digestBytes(bytes) !== f.sha256 || !looksLikePdf(bytes)) {
         logError('outbound-mail', 'attachment does not match its version', undefined, { message: d.mail.messageId })
         return refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
@@ -1504,7 +1511,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const named = handle.outbound.version(d.mail.messageId, version)?.attachments?.find(a => a.sha256 === sha256)
       if (!named) return ATTACHMENT_NOT_FOUND()
       const row = handle.outbound.attachment(d.mail.messageId, sha256)
-      if (!row?.bytes) return refuse('gone', fileGoneText(d.mail), { code: 'ATTACHMENT_GONE' })
+      if (!row?.bytes) return refuse('gone', fileGoneText(d.mail, d.state, row?.bytesDeletedAt ?? null), { code: 'ATTACHMENT_GONE' })
       return ok({ name: named.name, bytes: row.bytes })
     },
 

@@ -185,10 +185,13 @@ test('a file whose server copy was removed (a draft unchanged for 90 days) is se
     const { tools, seen, current } = await turnWith(c.root, start)
     const shown = JSON.parse(await tools.execute('mail_draft_show', { id: MAIL }))
     assert.deepEqual(shown.attachments, [{ name: 'removed.pdf', size: removed.byteLength, removed: why }, { name: 'kept.pdf', size: kept.byteLength }])
-    await tools.execute('mail_draft_update', { id: MAIL, expectedVersion: 3, attachments: [{ path: '営業部/.personal/提案書/removed.pdf' }, { path: '営業部/.personal/提案書/kept.pdf' }] })
-    const uploads = seen.filter(s => s.url.endsWith('/attachments') && s.method === 'POST').map(s => JSON.parse(s.body!).name)
-    assert.deepEqual(uploads, ['removed.pdf'])
+    const updated = JSON.parse(await tools.execute('mail_draft_update', { id: MAIL, expectedVersion: 3, attachments: [{ path: '営業部/.personal/提案書/removed.pdf' }, { path: '営業部/.personal/提案書/kept.pdf' }] }))
+    const uploads = seen.filter(s => s.url.endsWith('/attachments') && s.method === 'POST').map(s => JSON.parse(s.body!))
+    assert.deepEqual(uploads, [{ expectedVersion: 3, name: 'removed.pdf', contentBase64: removed.toString('base64') }])
     assert.equal(current().attachments?.every(a => !a.bytesDeleted), true)
+    // The AI is told the draft as the server keeps it now: nothing removed any more.
+    assert.equal(updated.version, 4)
+    assert.deepEqual(updated.attachments, [{ name: 'kept.pdf', size: kept.byteLength }, { name: 'removed.pdf', size: removed.byteLength }])
   } finally {
     c.done()
   }

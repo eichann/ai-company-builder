@@ -1089,7 +1089,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     service.cleanupBodies()
     expect(bytesOf(d.id, sha(keep))).toBeNull()
     const kept = (await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft
-    expect(kept.attachments).toEqual([{ name: NAME, size: 1000, sha256: sha(keep), bytesDeleted: true, bytesDeletedText: expect.stringContaining('送ってから30日') }])
+    expect(kept.attachments).toEqual([{ name: NAME, size: 1000, sha256: sha(keep), bytesDeleted: true, bytesDeletedText: expect.stringContaining('下書きを捨ててから30日') }])
     const gone = await download('m-sato', `${C()}/outbound/${d.id}/attachments/${sha(keep)}`)
     expect(gone.status).toBe(410)
     // Sent mails lose their files' bytes the same way.
@@ -1123,6 +1123,9 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     let almost: Json
     let discardedToday: Json
     const discardedFile = pdf(2000, 'discarded-90')
+    // Old drafts whose send is under way / unknown (kept: the person still decides), or came back not sent (removed),
+    // and one discarded after its copy was removed (still told the idle rule, never 「送ってから」).
+    const sendFixtures: Record<'sending' | 'unknown' | 'notSent' | 'discardedAfter', { id: string; file: Buffer }> = {} as never
     const now = Date.now()
 
     beforeAll(async () => {
@@ -1139,6 +1142,20 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       expect((await attach({ token }, discardedToday.id, 1, discardedFile)).status).toBe(200)
       expect((await person('m-sato', 'POST', `/outbound/${discardedToday.id}/discard`, {})).body.data.draft.state).toBe('discarded')
       backdate(discardedToday.id, 120)
+      const { sqliteCompanyData: data } = await import('../../src/adapters/sqlite/company-data')
+      const outbound = data(db).forCompany(CO).outbound
+      for (const kind of ['sending', 'unknown', 'notSent', 'discardedAfter'] as const) {
+        const d = await draft()
+        const file = pdf(2000, `fixture-${kind}`)
+        const v = (await attach({ token }, d.id, 1, file)).body.data.draft
+        backdate(d.id, 91)
+        if (kind !== 'discardedAfter') {
+          expect(outbound.startSend({ id: `send-${kind}-${d.id}`, messageId: d.id, version: v.version, hash: v.hash, by: 'm-sato', startedAt: new Date(now - 91 * DAY).toISOString() })).toBe(true)
+          if (kind === 'unknown') expect(outbound.interruptSend(`send-${kind}-${d.id}`, new Date(now - 90 * DAY).toISOString())).toBe(true)
+          if (kind === 'notSent') expect(outbound.finishSend(`send-${kind}-${d.id}`, 'not-sent', 'x', null, new Date(now - 91 * DAY).toISOString())).toBe(true)
+        }
+        sendFixtures[kind] = { id: d.id, file }
+      }
       // Another company holds a draft of the same id and file, changed today (the handle keeps them apart).
       const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
       const other = sqliteCompanyData(db).forCompany(OTHER).outbound
@@ -1149,18 +1166,23 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       backdate(idle.id, 91) // (CO only)
     })
 
-    it('removes the copy of a draft unchanged for more than 90 days; keeps one changed 89 days ago, the same file in a draft changed today, another company\'s, and a mail discarded today; a second run changes nothing', async () => {
+    it('removes the copy of a draft unchanged for more than 90 days; keeps one changed 89 days ago, the same file in a draft changed today, another company\'s, a mail discarded today and a send under way or unknown; a second run changes nothing', async () => {
       const service = await retentionAt(now)
-      expect(service.cleanupBodies()).toEqual({ deleted: 0, draftFiles: 1 })
+      expect(service.cleanupBodies()).toEqual({ deleted: 0, draftFiles: 3 })
       expect(bytesOf(idle.id, sha(shared))).toBeNull()
       expect(bytesOf(sameFileLater.id, sha(shared))).not.toBeNull()
       expect(bytesOf(almost.id, sha(young))).not.toBeNull()
       expect(bytesOf(discardedToday.id, sha(discardedFile))).not.toBeNull()
+      expect(bytesOf(sendFixtures.sending.id, sha(sendFixtures.sending.file))).not.toBeNull()
+      expect(bytesOf(sendFixtures.unknown.id, sha(sendFixtures.unknown.file))).not.toBeNull()
+      expect(bytesOf(sendFixtures.notSent.id, sha(sendFixtures.notSent.file))).toBeNull()
+      expect(bytesOf(sendFixtures.discardedAfter.id, sha(sendFixtures.discardedAfter.file))).toBeNull()
       const otherRow = db.prepare('SELECT bytes, bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ?').get(OTHER, idle.id) as Json
       expect(otherRow.bytes).not.toBeNull()
       expect(otherRow.bytes_deleted_at).toBeNull()
       // Idempotent: nothing more to do, the time it was removed stays the first run's.
       const first = deletedAt(CO, idle.id)
+      expect(first).toEqual([expect.any(String)])
       expect((await retentionAt(now + 3600_000)).cleanupBodies()).toEqual({ deleted: 0, draftFiles: 0 })
       expect(deletedAt(CO, idle.id)).toEqual(first)
       // The draft itself, its text and the file's name, size and sha256 stay.
@@ -1182,6 +1204,14 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       expect([sent.status, sent.body.code]).toEqual([409, 'ATTACHMENT_GONE'])
       expect(sent.body.error).toContain('何も送っていません')
       expect(sentCount()).toBe(before)
+      expect((db.prepare('SELECT COUNT(*) AS n FROM outbound_sends WHERE company_id = ? AND message_id = ?').get(CO, idle.id) as Json).n).toBe(0)
+      // Discarded after its copy was removed: still the idle draft's reason (never 「送ってから…Gmail に残っています」).
+      const after = sendFixtures.discardedAfter.id
+      expect((await person('m-sato', 'POST', `/outbound/${after}/discard`, {})).body.data.draft.state).toBe('discarded')
+      const read = (await person('m-sato', 'GET', `/outbound/${after}`)).body.data.draft
+      expect(read.attachments[0].bytesDeletedText).toContain('下書きが90日変わらなかった')
+      const openedAfter = await download('m-sato', `${C()}/outbound/${after}/attachments/${sha(sendFixtures.discardedAfter.file)}`)
+      expect(JSON.parse(openedAfter.bytes.toString()).error).toContain('下書きが90日変わらなかった')
       expect(stateOf(idle.id).state).toBe('draft')
     })
 
