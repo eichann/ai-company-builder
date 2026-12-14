@@ -360,7 +360,7 @@ the sign-in.
    parse, → 403 `ACB_DESTINATION_NOT_ALLOWED` 「…送る内容を読めないため確かめられません（圧縮しない JSON で
    送ってください）。」, nothing sent; a body sent as another content type (or none) whose first byte is
    `{` / `[` is read as JSON (`startsLikeJson`). Not refused: an empty body, and a Gemini resumable
-   upload's chunk (`/upload/…?upload_id=`, the file's own bytes). A key without models streams as
+   upload's chunk (`/upload/…?upload_id=`, `geminiUploadId`: the file's own bytes, streamed unread). A key without models streams as
    before. Not covered: a multipart form's `model` field (OpenAI audio / files) streams unread. Test:
    `broker-relay.test.ts` 「a key that names its models never forwards a body whose model it cannot read」. `BROKER_MAX_REQUEST_MB` (default 100) → 413 `ACB_TOO_LARGE` (declared or counted).
 4. **Key swap**: `vault.reveal` → only the service's `credential` header

@@ -263,6 +263,8 @@ describe('the relay', () => {
       const chunk = '/gemini/upload/v1beta/files?upload_id=UPJSON&upload_protocol=resumable'
       expect((await call('POST', chunk, { headers: { ...g, 'content-type': 'application/octet-stream' }, body: '{"rows": [1, 2' })).status).toBe(200)
       expect((await call('POST', chunk, { headers: { ...g, 'content-type': 'application/json' }, body: '{"rows": [1, 2' })).status).toBe(200)
+      // A whole JSON file that happens to hold a `model` key is the file, not a request.
+      expect((await call('POST', chunk, { headers: { ...g, 'content-type': 'application/json' }, body: '{"model": "not-a-call"}' })).status).toBe(200)
       // The same bytes as a request elsewhere are refused.
       const elsewhere = await call('POST', '/gemini/v1beta/files', { headers: { ...g, 'content-type': 'application/octet-stream' }, body: '{"model": "gemini-x", ' })
       expect([elsewhere.status, elsewhere.json?.error?.message]).toEqual([403, expect.stringContaining('読めない')])

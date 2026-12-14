@@ -358,6 +358,15 @@ function replaceAll(text: string, secrets: string[]): string {
   return out
 }
 
+/**
+ * A chunk of a Gemini resumable upload: sent to the upload's own URL (`/upload/…?upload_id=`), it carries the file's
+ * bytes, never a model call. The one test of it (the token-less continuation, the model check's exemption).
+ */
+function geminiUploadId(service: string, rawPath: string, query: URLSearchParams): string | null {
+  const id = query.get('upload_id')
+  return service === 'gemini' && id && rawPath.startsWith('/upload/') ? id : null
+}
+
 /** How long an upload session the relay started may continue without a token (Gemini resumable uploads). */
 const UPLOAD_SESSION_MS = 60 * 60_000
 const UPLOAD_SESSIONS_MAX = 10_000
@@ -381,8 +390,8 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
     uploads.set(id, { token, until: now + UPLOAD_SESSION_MS })
   }
   const uploadToken = (service: string, rawPath: string, query: URLSearchParams): string | null => {
-    const id = query.get('upload_id')
-    if (service !== 'gemini' || !id || !rawPath.startsWith('/upload/')) return null
+    const id = geminiUploadId(service, rawPath, query)
+    if (!id) return null
     const s = uploads.get(id)
     return s && s.until > Date.now() ? s.token : null
   }
@@ -626,12 +635,12 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       let tooLarge = false
       // Whether the body could name a model the relay cannot read: compressed, or JSON (by its type, or for a key that
       // names its models by how it starts, whatever its type says) that does not parse. A key with a model list refuses it.
-      // A Gemini resumable upload's chunk is the file's own bytes (whatever they look like), never a model call: it is
-      // forwarded as before.
+      // A Gemini resumable upload's chunk is the file's own bytes (whatever they look like, a JSON file too), never a
+      // model call: it streams unread.
       const encoding = (req.headers.find(([n]) => n === 'content-encoding')?.[1] ?? '').trim().toLowerCase()
-      const fileChunk = req.service === 'gemini' && rawPath.startsWith('/upload/') && query.has('upload_id')
+      const fileChunk = geminiUploadId(req.service, rawPath, query) !== null
       let unreadable = false
-      let readAsJson = /json/i.test(contentType)
+      let readAsJson = !fileChunk && /json/i.test(contentType)
       if (!fileChunk && body && encoding !== '' && encoding !== 'identity') {
         unreadable = true
         readAsJson = false
@@ -645,7 +654,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         if (!bytes) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
         const text = new TextDecoder().decode(bytes)
         // An empty body (a POST or DELETE without one: the server hands a stream of nothing) names no model.
-        try { json = JSON.parse(text) } catch { json = null; unreadable = !fileChunk && text.trim() !== '' }
+        try { json = JSON.parse(text) } catch { json = null; unreadable = text.trim() !== '' }
         body = (async function* () { yield bytes })()
       } else if (body) {
         body = bounded(body, deps.maxRequestBytes, () => { tooLarge = true })
