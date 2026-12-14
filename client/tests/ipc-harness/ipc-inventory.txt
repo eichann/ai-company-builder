@@ -543,7 +543,7 @@ contract.type ElectronAPI.connectGoogleAll = connectGoogleAll: Invoke<'google:co
 contract.type ElectronAPI.connectSlack = connectSlack: Invoke<'slack:connect'>
 contract.type ElectronAPI.continueStep = continueStep: Invoke<'pluginSteps:continue'>
 contract.type ElectronAPI.continueTomari = continueTomari: Invoke<'tomari:continue'>
-contract.type ElectronAPI.copyFromExternal = copyFromExternal: Invoke<'fs:copyFromExternal'>
+contract.type ElectronAPI.copyFromExternal = copyFromExternal: (file: File, destPath: string) => Promise<FileOpResult>
 contract.type ElectronAPI.copyItem = copyItem: Invoke<'fs:copy'>
 contract.type ElectronAPI.createBundle = createBundle: Invoke<'tasks:createBundle'>
 contract.type ElectronAPI.createCompany = createCompany: Invoke<'api:createCompany'>
@@ -1976,7 +1976,7 @@ preload continueStep : (companyId: string, recordId: string, companyRoot?: strin
 preload continueTomari -> invoke tomari:continue($0, $1)
 preload continueTomari : (companyId: string, conversationId: string) => Promise<boolean>
 preload copyFromExternal -> invoke fs:copyFromExternal($0, $1)
-preload copyFromExternal : (sourcePath: string, destPath: string) => Promise<FileOpResult>
+preload copyFromExternal : (file: File, destPath: string) => Promise<FileOpResult>
 preload copyItem -> invoke fs:copy($0, $1)
 preload copyItem : (sourcePath: string, destPath: string) => Promise<FileOpResult>
 preload createBundle -> invoke tasks:createBundle($0, $1)

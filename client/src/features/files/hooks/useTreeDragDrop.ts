@@ -75,7 +75,7 @@ export function useTreeDragDrop({ model, privateFolders, selectedPathsRef, setSe
 
       // A copy: the original (a camera's card, the Desktop) is never touched.
       const destPath = await resolveUniquePath(destDir, file.name)
-      const result = await copyFromExternal(sourcePath, destPath)
+      const result = await copyFromExternal(file, destPath)
       if (result.success) {
         added++
       } else {

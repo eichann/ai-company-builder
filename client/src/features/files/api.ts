@@ -89,8 +89,9 @@ export function deleteItem(path: string, writes: FileTreeWrites = window.electro
   return writes.deleteItem(path)
 }
 
-export function copyFromExternal(sourcePath: string, destPath: string, writes: FileImportWrites = window.electronAPI) {
-  return writes.copyFromExternal(sourcePath, destPath)
+/** The dropped File itself, not its path: preload asks Electron where it lies (a page never names a path outside). */
+export function copyFromExternal(file: File, destPath: string, writes: FileImportWrites = window.electronAPI) {
+  return writes.copyFromExternal(file, destPath)
 }
 
 /** Where a file dropped from Finder lies on this computer; '' when it has no place on disk. */

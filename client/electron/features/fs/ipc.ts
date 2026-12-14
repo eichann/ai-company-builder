@@ -356,7 +356,8 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
   })
 
   // A Finder drop, copied in: the original (a camera's card, the Desktop) is never moved or
-  // deleted (owner, 2026-11-26). The source lies outside by design and is only read; the
+  // deleted (owner, 2026-11-26). The source lies outside by design and is only read — and only ever named by
+  // preload, from the File the member dropped (audit 2026-12-05 #2; ipc-path-guard.test.ts OUTSIDE_READS); the
   // destination is checked like any write, and main decides the drop rule (type, size).
   ipc.handle('fs:copyFromExternal', async (_, sourcePath: string, destinationPath: string) => {
     let made: 'file' | 'folder' | null = null

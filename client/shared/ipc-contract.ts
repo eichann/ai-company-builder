@@ -1308,7 +1308,12 @@ export interface ElectronAPI {
   deleteItem: Invoke<'fs:delete'>
   renameItem: Invoke<'fs:rename'>
   moveItem: Invoke<'fs:move'>
-  copyFromExternal: Invoke<'fs:copyFromExternal'>
+  /**
+   * Copies a file the member dropped from Finder into the company folder. Takes the dropped File, not a path:
+   * preload asks Electron where it lies, so a script in the page cannot name a file elsewhere on the computer
+   * (audit 2026-12-05 #2); anything else answers `success: false` without reaching main.
+   */
+  copyFromExternal: (file: File, destPath: string) => Promise<FileOpResult>
   /**
    * Where a file dropped from Finder lies on this computer ('' for a file that has
    * none). Not a channel: preload asks Electron (`webUtils.getPathForFile`; the

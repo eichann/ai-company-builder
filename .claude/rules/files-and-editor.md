@@ -144,9 +144,11 @@ freeze the window on a 15k-file company. Measurements and the dropped chokidar d
 - IPC goes through `src/features/files/api.ts`: `FileTreeReads` (listings, stat),
   `UnsharedLargeFileReads` (the too-large files, read-only git),
   `FileTreeWrites` (new file / folder, rename, move inside, delete), `FileImportWrites` (a Finder
-  drop: copies a file from anywhere on the computer, the original untouched; where the dropped file lies comes from
-  `getPathForFile`, preload's `webUtils.getPathForFile`, no IPC — `File.path` is gone since
-  Electron 32), `ReservedNameOutbound` (the typed name goes to
+  drop: copies a file from anywhere on the computer, the original untouched; it takes the dropped `File`, never a
+  path: preload asks `webUtils.getPathForFile` where it lies and sends nothing for a path string or a File made in the
+  page — audit 2026-12-05 #2, a script in the page copied `~/.ssh` in and read the copy; `ipc-path-guard.test.ts`
+  `OUTSIDE_READS`, `preload-adapters.test.ts`. `getPathForFile` alone tells the tree whether a file has a place on disk,
+  no IPC — `File.path` is gone since Electron 32), `ReservedNameOutbound` (the typed name goes to
   the server's `paths/check`), `FileDragOutbound` (Alt-drag hands a file to another app), plus the
   private-folder ports (`private-folders-client.md`).
 - **Nothing is replaced by accident** (owner, 2026-10-31: 新規ファイル with an existing name emptied

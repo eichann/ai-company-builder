@@ -62,3 +62,23 @@ test('onFileChange hands each change of a batch on its own, in order; onFileChan
     offBatches()
   }
 })
+
+// Audit 2026-12-05 #2: a script in the page (an XSS) called copyFromExternal('~/.ssh/id_ed25519', '<company>/x.txt')
+// and then fs:readFile on the copy — any file of the member's account, read through the one channel that reads
+// outside the company folder. The outside path now comes only from a File the OS handed the page (a Finder drop):
+// preload asks Electron where it lies; a path the page names, or a File made in the page, sends nothing to main.
+test('copyFromExternal reads outside the company folder only for a File the member dropped, never a path the page names', async () => {
+  const api = await loadPreload()
+  const copy = api.copyFromExternal as (file: unknown, destPath: string) => Promise<{ success: boolean }>
+  const dest = '/c/営業/x.txt'
+  const named: unknown[] = ['/Users/me/.ssh/id_ed25519', { path: '/Users/me/.ssh/id_ed25519', name: 'id_ed25519' }, new File(['x'], 'made.txt'), null]
+  for (const source of named) {
+    electronFake.renderer.calls.length = 0
+    const result = await copy(source, dest)
+    assert.deepEqual(electronFake.renderer.calls, [], `nothing reaches main for ${String(source)}`)
+    assert.equal(result.success, false)
+  }
+  electronFake.renderer.calls.length = 0
+  await copy(new electronFake.DroppedFile('/Users/me/Downloads/資料.pdf'), dest)
+  assert.deepEqual(electronFake.renderer.calls, [{ method: 'invoke', channel: 'fs:copyFromExternal', args: ['/Users/me/Downloads/資料.pdf', dest] }])
+})
