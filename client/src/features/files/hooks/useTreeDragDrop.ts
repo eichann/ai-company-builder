@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { boundaryCrossing, crossingMessage } from '../../../../shared/private-folder-ui'
-import { copyFromExternal, droppedFilePath, getStats, moveItem, startDrag } from '../api'
+import { copyFromExternal, getStats, moveItem, startDrag } from '../api'
 import type { FileEntry, FileTreeModel } from '../fileTreeModel'
 import { FILE_PATHS_DRAG_TYPE, FILE_TREE_EFFECT_ALLOWED } from '../../../shared/lib/dragTypes'
 import { dropRefusal } from '../../../../shared/file-drop'
@@ -62,9 +62,6 @@ export function useTreeDragDrop({ model, privateFolders, selectedPathsRef, setSe
     let added = 0
 
     for (const file of Array.from(fileList)) {
-      const sourcePath = droppedFilePath(file)
-      if (!sourcePath) continue
-
       // The type and size rule (client/shared/file-drop.ts) said here per file; main decides again.
       // An entry without an extension is likely a folder, which a File cannot tell.
       const refused = file.name.lastIndexOf('.') > 0 ? dropRefusal(file.name, { isDirectory: false, size: file.size }) : null
@@ -75,7 +72,7 @@ export function useTreeDragDrop({ model, privateFolders, selectedPathsRef, setSe
 
       // A copy: the original (a camera's card, the Desktop) is never touched.
       const destPath = await resolveUniquePath(destDir, file.name)
-      const result = await copyFromExternal(sourcePath, destPath)
+      const result = await copyFromExternal(file, destPath)
       if (result.success) {
         added++
       } else {

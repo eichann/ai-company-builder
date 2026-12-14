@@ -543,7 +543,7 @@ contract.type ElectronAPI.connectGoogleAll = connectGoogleAll: Invoke<'google:co
 contract.type ElectronAPI.connectSlack = connectSlack: Invoke<'slack:connect'>
 contract.type ElectronAPI.continueStep = continueStep: Invoke<'pluginSteps:continue'>
 contract.type ElectronAPI.continueTomari = continueTomari: Invoke<'tomari:continue'>
-contract.type ElectronAPI.copyFromExternal = copyFromExternal: Invoke<'fs:copyFromExternal'>
+contract.type ElectronAPI.copyFromExternal = copyFromExternal: (file: File, destPath: string) => Promise<FileOpResult>
 contract.type ElectronAPI.copyItem = copyItem: Invoke<'fs:copy'>
 contract.type ElectronAPI.createBundle = createBundle: Invoke<'tasks:createBundle'>
 contract.type ElectronAPI.createCompany = createCompany: Invoke<'api:createCompany'>
@@ -644,7 +644,6 @@ contract.type ElectronAPI.getNotificationSettings = getNotificationSettings: Inv
 contract.type ElectronAPI.getNotificationsState = getNotificationsState: Invoke<'notifications:state'>
 contract.type ElectronAPI.getOutboundMail = getOutboundMail: Invoke<'outboundMail:get'>
 contract.type ElectronAPI.getOutboundMailRecipients = getOutboundMailRecipients: Invoke<'outboundMail:recipients'>
-contract.type ElectronAPI.getPathForFile = getPathForFile: (file: File) => string
 contract.type ElectronAPI.getPermissionMode = getPermissionMode: Invoke<'config:getPermissionMode'>
 contract.type ElectronAPI.getPluginScreens = getPluginScreens: Invoke<'plugins:screens'>
 contract.type ElectronAPI.getPreviousChatVersions = getPreviousChatVersions: Invoke<'chatHistory:previousVersions'>
@@ -1976,7 +1975,7 @@ preload continueStep : (companyId: string, recordId: string, companyRoot?: strin
 preload continueTomari -> invoke tomari:continue($0, $1)
 preload continueTomari : (companyId: string, conversationId: string) => Promise<boolean>
 preload copyFromExternal -> invoke fs:copyFromExternal($0, $1)
-preload copyFromExternal : (sourcePath: string, destPath: string) => Promise<FileOpResult>
+preload copyFromExternal : (file: File, destPath: string) => Promise<FileOpResult>
 preload copyItem -> invoke fs:copy($0, $1)
 preload copyItem : (sourcePath: string, destPath: string) => Promise<FileOpResult>
 preload createBundle -> invoke tasks:createBundle($0, $1)
@@ -2177,8 +2176,6 @@ preload getOutboundMail -> invoke outboundMail:get($0, $1)
 preload getOutboundMail : (companyId: string, messageId: string) => Promise<OutboundMailResult>
 preload getOutboundMailRecipients -> invoke outboundMail:recipients($0, $1)
 preload getOutboundMailRecipients : (companyId: string, messageId: string) => Promise<OutboundMailResult>
-preload getPathForFile -> (no IPC)
-preload getPathForFile : (file: File) => string
 preload getPermissionMode -> invoke config:getPermissionMode()
 preload getPermissionMode : () => Promise<"auto" | "default" | "bypassPermissions">
 preload getPluginScreens -> invoke plugins:screens($0)
