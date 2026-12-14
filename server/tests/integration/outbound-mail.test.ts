@@ -330,8 +330,7 @@ describe('outbound mail', () => {
       for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
       db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'm-sato')
       const r = await pending
-      // The answer gate answers for the token whose member is gone (its own 401), whatever the handler answered.
-      expect(r.status).toBe(401)
+      expect(r.status).toBe(404)
       expect(r.text).not.toContain(GOOGLE_SEED.customerSuzuki)
     } finally {
       google.faults.delayMs = 0

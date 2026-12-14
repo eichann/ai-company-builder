@@ -354,8 +354,7 @@ describe('idempotency keys on outside operations within a run', () => {
       const outOfGrant = await ai(token, 'POST', '/item', body, 'create-followup-1')
       expect(outOfGrant).toMatchObject({ status: 403, body: { code: 'NOT_IN_STEP' } })
       expect(JSON.stringify(outOfGrant.body)).not.toContain(first.body.data.record.id)
-      // At the door, after the body read, and by the answer gate (any answer is gated).
-      expect(asked).toBe(3)
+      expect(asked).toBe(2)
     } finally {
       grant.mockRestore()
     }

@@ -148,7 +148,8 @@ take `serviceBody` and parse it with a zod schema in the handler after that chec
   (`roleLowered`, `services/access.ts`), for `fullAccessSomewhereElse` still owner / admin somewhere, for a record
   token `holderAgain` — and, when it was lost while the handler awaited something, answers the guard's own refusal
   (401; the non-member's 404; 403 with the guard's text for a role taken down) instead of whatever the handler
-  answered, a refusal naming a file included, with none of the handler's headers. A write the handler already did
+  answered, a refusal naming a file (a 409) included, with none of the handler's headers; the handler's own 401 / 403 /
+  404 leaves as it is (already a refusal, and the more specific one). A write the handler already did
   stays done: writes after an await ask their own kind's re-check (`answer-after-await-inventory.test.ts`). An event
   stream is cut at the first chunk after membership or role is lost (no session re-read per chunk). A request that
   changes its caller's own membership or role (leaving, stepping down) marks it (`changedOwnStanding`), so only the

@@ -67,6 +67,10 @@ app.post('/api/companies/:companyId/body-then-wait', companyMember, serviceBody,
   await held.wait()
   return c.json({ data: `seen as ${role}` })
 })
+app.get('/api/companies/:companyId/admin-own-404', companyAdmin('Only owners and admins can do this'), async (c) => {
+  await held.wait()
+  return c.json({ error: 'Not found' }, 404)
+})
 app.get('/api/me-like', signedIn, async (c) => {
   await held.wait()
   return c.json({ data: 'mine' })
@@ -208,6 +212,12 @@ describe('the answer gate (session guards)', () => {
     expect(actedAs).toBeNull()
     expect(res.status).toBe(403)
     expect(await res.json()).toEqual({ error: 'Only owners and admins can do this' })
+  })
+
+  it('the handler\'s own refusal (a 404 decided under its lock) leaves as it is: the gate never replaces a refusal with another', async () => {
+    member('gate-q', 'admin')
+    const res = await whileHeld('gate-q', `/api/companies/${CO}/admin-own-404`, () => member('gate-q', 'member'))
+    expect([res.status, JSON.parse(res.text)]).toEqual([404, { error: 'Not found' }])
   })
 
   /** A request whose body arrives when `during()` has run. */

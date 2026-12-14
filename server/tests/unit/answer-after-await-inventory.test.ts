@@ -340,7 +340,7 @@ describe('a check made before an await is asked again after it (authorization re
     // A route that reads its own body (the size limit first): the body guards' one re-read right after it.
     expect(text('routes/agent-events.ts')).toMatch(/await c\.req\.text\(\)\n[^\n]*\n\s*const gone = await standingAfterAwait\(c\)/)
     // A declared call: its checks asked again after the outside answered.
-    expect(text('services/plugin-calls.ts')).toMatch(/\}, precheck\)\n[^\n]*\n\s*if \(!stopped\) nowCheck\(\)/)
+    expect(text('services/plugin-calls.ts')).toMatch(/\}, precheck\)\n(\s*\/\/[^\n]*\n)*\s*if \(!stopped && !permit\) nowCheck\(\)/)
     // A mail: placed by its context read again; a reply's thread recipients carry the mail-read right.
     const mail = text('services/outbound-mail.ts')
     expect(mail).toMatch(/const again = contextOf\(member, body\)[\s\S]{0,2500}draftPlace\(member, again\)/)

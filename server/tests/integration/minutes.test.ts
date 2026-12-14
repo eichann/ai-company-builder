@@ -468,13 +468,11 @@ describe('the text', () => {
     const gone = await revokedMidRead(() => call(null, 'GET', `/api/records-ai/minutes/${salesId}/text?paged=1`, undefined, token), () => {
       db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = 'conv-revoked-mid-read'").run(ts(), CO)
     })
-    // The answer gate answers for the token (its own 401), whatever the handler answered.
-    expect([gone.status, gone.body.code]).toEqual([401, 'RECORD_TOKEN_INVALID'])
+    expect([gone.status, gone.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
     expect(gone.text).not.toContain('会議メモ')
     // Signed out while the read is out (still a member): the session is asked again, nothing leaves.
     const signedOut = await revokedMidRead(() => textOf('mn-tanaka', salesId), () => { currentUser.id = null })
-    // The answer gate answers for the session (the guard's own 401), whatever the handler answered.
-    expect(signedOut.status).toBe(401)
+    expect([signedOut.status, signedOut.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
     expect(signedOut.text).not.toContain('会議メモ')
     // Nothing taken away: the same reads answer.
     expect((await textOf('mn-tanaka', salesId)).status).toBe(200)

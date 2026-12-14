@@ -96,9 +96,12 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
  * (`refusalNow`: its last await comes before the synchronous reads it decides on). Lost → the guard's own refusal
  * (401 / 403 / 404), nothing of the answer: neither its body nor any header the handler set (an ETag, a range's size).
  * A write the handler already did stays done (a run's key was settled inside it). An event stream is also cut at the
- * first chunk after the standing is lost (`heldNow`, synchronous: no session re-read per chunk).
+ * first chunk after the standing is lost (`heldNow`, synchronous: no session re-read per chunk). The handler's own
+ * refusal (401 / 403 / 404, the guards' shapes) leaves as it is: it is already a refusal, and the more specific one
+ * (a reviewer demoted under the lock gets that endpoint's 404, not the guard's 403).
  */
 async function answerGate(c: Context, refusalNow: () => Promise<Response | null> | Response | null, heldNow?: () => boolean): Promise<void> {
+  if (OWN_REFUSALS.has(c.res.status)) return
   // Taken off first, an empty answer in its place: Hono copies the installed answer's headers onto any new one, and a
   // refusal built with `c` would otherwise start from the handler's prepared headers (Codex follow-up round 2).
   const answer = c.res
@@ -113,6 +116,7 @@ async function answerGate(c: Context, refusalNow: () => Promise<Response | null>
   c.res = refused
 }
 
+const OWN_REFUSALS = new Set([401, 403, 404])
 const isEventStream = (r: Response) => (r.headers.get('Content-Type') ?? '').startsWith('text/event-stream')
 
 /** The stream passed chunk by chunk while `heldNow()`; ended (its source cancelled) at the first chunk after. */

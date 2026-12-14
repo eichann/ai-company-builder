@@ -2505,7 +2505,8 @@ that awaits the outside asks it before it sends or writes (a plugin precheck's `
 mail draft's `draftAfterAwait`), the engine's action asks it at its write. **The answer gate** (`guards.ts`
 `answerGate`, after the handler; the same one every session guard runs, server.md "Route guards"): any answer of a
 record-token route — a success or a refusal that may name something — leaves only while the same token still holds
-(`holderAgain`, no await); else the token's own refusal replaces it, none of the handler's headers kept; a write
+(`holderAgain`, no await); else the token's own refusal replaces it, none of the handler's headers kept (the
+handler's own 401 / 403 / 404 leaves as it is: already a refusal, and the more specific one); a write
 already done stays done (its run key settled inside the handler).
 Test: `outbound-mail.test.ts` 「the AI's token revoked while the calendar is read: 401…」, `answer-gate.test.ts`. `tokenHeld` (an actor's
 `held`) is `holderAgain` too.

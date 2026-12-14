@@ -1041,14 +1041,13 @@ describe('access taken away while the outside system answers (second authorizati
     }
   })
 
-  it('the AI\'s token revoked while HubSpot writes: the token\'s refusal, nothing of the operation (Codex round 2)', async () => {
+  it('the AI\'s token revoked while HubSpot writes: the missing-record answer, nothing of the operation (Codex round 2)', async () => {
     const id = recordOf('1000000001')
     const token = await tokenFor('op-member')
     try {
       arrival.on = (method) => { if (method === 'PATCH') { arrival.on = null; db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND user_id = ?').run(ts(), CO, 'op-member') } }
       const r = await ai(token, 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '取り消されたトークンの答え' }))
-      // The answer gate answers for the token (its own 401), whatever the handler answered.
-      expect(r).toMatchObject({ status: 401, body: { code: 'RECORD_TOKEN_INVALID' } })
+      expect(r).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
       expect(JSON.stringify(r.body)).not.toContain('取り消されたトークンの答え')
     } finally {
       arrival.on = null
