@@ -134,17 +134,19 @@ describe('a streamed OpenAI call counts its tokens', () => {
     services.keyBroker.update(owner, keyId, { caps: { tokensPerMemberPerDay: null } })
   })
 
-  it('a stream that said include_usage false is asked anyway, its other options kept; a non-streamed body goes as it was', async () => {
+  it('asked whatever the type says, on Completions too, an int64 seed kept; a non-streamed or already-asking body goes as it was', async () => {
+    services.keyBroker.update(owner, keyId, { caps: { tokensPerMemberPerDay: null } })
     sent = []
     const token = tokenFor()
-    await call(token, JSON.stringify({ model: 'gpt-5-mini', stream: true, stream_options: { include_usage: false, include_obfuscation: false }, messages: [] }))
-    expect(JSON.parse(sent[0].body).stream_options).toEqual({ include_usage: true, include_obfuscation: false })
     // Also when the type does not say JSON: the path decides that the relay reads it.
     await call(token, '{"model":"gpt-5-mini","stream":true,"messages":[]}', '/v1/chat/completions', { 'content-type': 'text/plain' })
-    expect(JSON.parse(sent[1].body).stream_options).toEqual({ include_usage: true })
+    expect(sent[0].body).toBe('{"stream_options":{"include_usage":true},"model":"gpt-5-mini","stream":true,"messages":[]}')
     const plain = '{"model":"gpt-5-mini",  "messages":[]}'
     await call(token, plain)
-    expect(sent[2]).toMatchObject({ body: plain })
+    expect(sent[1]).toMatchObject({ body: plain })
+    const asking = '{"model":"gpt-5-mini","stream":true,"stream_options":{"include_usage":true,"include_obfuscation":false},"messages":[]}'
+    await call(token, asking)
+    expect(sent[2]).toMatchObject({ body: asking })
     // The legacy Completions API is asked the same way.
     await call(token, '{"model":"gpt-3.5-turbo-instruct","stream":true,"prompt":"やあ"}', '/v1/completions')
     expect(sent[3]).toMatchObject({ path: '/v1/completions', body: '{"stream_options":{"include_usage":true},"model":"gpt-3.5-turbo-instruct","stream":true,"prompt":"やあ"}' })
@@ -154,12 +156,14 @@ describe('a streamed OpenAI call counts its tokens', () => {
     expect(sent[4].body).toBe(`{"stream_options":{"include_usage":true},${seeded.slice(1)}`)
   })
 
-  it('options the relay would have to write again around a long number: refused, never rounded', async () => {
+  it('a stream whose own options do not ask for the usage is refused, never written again', async () => {
     sent = []
     const token = tokenFor()
-    const r = await call(token, '{"model":"gpt-5-mini","stream":true,"stream_options":{"include_obfuscation":false},"seed":9223372036854775807,"messages":[]}')
-    expect([r.status, r.json.error.code]).toEqual([403, 'ACB_DESTINATION_NOT_ALLOWED'])
-    expect(r.json.error.message).toContain('include_usage を true に')
+    for (const options of ['{"include_usage":false}', '{"include_obfuscation":false}', 'null']) {
+      const r = await call(token, `{"model":"gpt-5-mini","stream":true,"stream_options":${options},"seed":9223372036854775807,"messages":[]}`)
+      expect([r.status, r.json.error.code], options).toEqual([403, 'ACB_DESTINATION_NOT_ALLOWED'])
+      expect(r.json.error.message).toContain('include_usage を true に')
+    }
     expect(sent).toHaveLength(0)
   })
 

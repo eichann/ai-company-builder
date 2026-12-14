@@ -329,25 +329,21 @@ async function startsLikeJson(body: AsyncIterable<Uint8Array>): Promise<{ json: 
 
 /**
  * A streamed request on a path whose answer tells the tokens only when asked (`brokerCountsStreamUsage`), asking for
- * them: `stream_options.include_usage: true` put first in the object, the rest of the text unchanged; `unchanged` when
- * nothing needs to change (not streamed, already asked). A body that names `stream_options` otherwise is written
- * again from what was read (its other options kept), so no second copy of the field can say false — unless it holds a
- * number JavaScript would round (16 digits or more, e.g. an int64 `seed`): then `cannot`, and the relay refuses it
- * rather than send another request than the script wrote.
+ * them: `stream_options.include_usage: true` put first in the object, the rest of the text unchanged (no number is
+ * read and written again, so an int64 `seed` keeps its digits); `unchanged` when nothing needs to change (not
+ * streamed, already asked). A body that names `stream_options` without `include_usage: true` is `cannot`: the relay
+ * refuses it rather than write the script's options again (a second copy of the field could say false, and writing
+ * the parsed body again would round long numbers).
  */
 function askingStreamUsage(text: string, json: unknown): { asked: string } | 'unchanged' | 'cannot' {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return 'unchanged'
   const body = json as Record<string, unknown>
   if (body.stream !== true) return 'unchanged'
-  const options = body.stream_options
-  const given = options && typeof options === 'object' && !Array.isArray(options) ? options as Record<string, unknown> : null
-  if (given?.include_usage === true) return 'unchanged'
-  if (!('stream_options' in body)) {
-    const at = text.indexOf('{')
-    return { asked: `${text.slice(0, at + 1)}"stream_options":{"include_usage":true},${text.slice(at + 1)}` }
-  }
-  if (/\d{16,}/.test(text)) return 'cannot'
-  return { asked: JSON.stringify({ ...body, stream_options: { ...given, include_usage: true } }) }
+  const options = body.stream_options as { include_usage?: unknown } | null | undefined
+  if (options && typeof options === 'object' && options.include_usage === true) return 'unchanged'
+  if ('stream_options' in body) return 'cannot'
+  const at = text.indexOf('{')
+  return { asked: `${text.slice(0, at + 1)}"stream_options":{"include_usage":true},${text.slice(at + 1)}` }
 }
 
 async function readAll(body: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array | null> {
@@ -686,7 +682,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         try { json = JSON.parse(text) } catch { json = null; unreadable = text.trim() !== '' }
         const asking = countsUsage ? askingStreamUsage(text, json) : 'unchanged'
         if (asking === 'cannot') {
-          return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', '使った量を数えるため stream_options の include_usage を true にして送ってください（中継で書き直すと、長い数字が変わってしまいます）。', grant)
+          return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', '使った量を数えるため、stream_options を付けるときは include_usage を true にして送ってください。', grant)
         }
         const sent = asking === 'unchanged' ? bytes : new TextEncoder().encode(asking.asked)
         if (asking !== 'unchanged') rewrittenLength = sent.byteLength

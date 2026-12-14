@@ -367,13 +367,14 @@ the sign-in.
    the usage only when asked (`BrokerServiceInfo.usageOnRequest`, `brokerCountsStreamUsage`: OpenAI
    `/v1/chat/completions`, `/v1/completions`) is read whatever its type (any key), and a body with
    `"stream": true` gets `stream_options.include_usage: true` (`askingStreamUsage`: put first in the
-   object, the rest of the text as sent — an int64 `seed` keeps its digits; a body that already names
-   `stream_options` is written again from what was read, its other options kept, unless it holds a number
-   of 16 digits or more, which JavaScript would round → 403 「…include_usage を true にして送ってください…」;
-   the content-length follows). Such a body the relay cannot read (compressed, not JSON) → 403
+   object, the rest of the text as sent — no number is read and written again, so an int64 `seed` keeps its
+   digits; the content-length follows). A stream whose own `stream_options` do not say `include_usage: true`
+   → 403 「使った量を数えるため、stream_options を付けるときは include_usage を true にして送ってください。」,
+   nothing sent (never written again: a second copy of the field could say false, and re-serialising would
+   round long numbers; the SDKs add no `stream_options` by themselves). Such a body the relay cannot read (compressed, not JSON) → 403
    `ACB_DESTINATION_NOT_ALLOWED` 「送る内容を読めないため、使った量を数えられません…」, nothing sent. The
    script then also receives OpenAI's usage chunk (a last chunk with `choices: []`; the SDKs read it, a
-   hand-written loop over `choices[0]` must skip it), also when it asked `include_usage: false`. A stream cut
+   hand-written loop over `choices[0]` must skip it). A stream cut
    before that chunk counts its request but no tokens (OpenAI sends no usage then). The Responses API
    (`/v1/responses`) reports its usage unasked and is not touched; Gemini and Anthropic streams always carry
    it. Test: `broker-relay-stream-usage.test.ts` (mutation-checked: the path list, the content-length, the
