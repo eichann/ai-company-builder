@@ -31,6 +31,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { SimpleGit } from 'simple-git'
 import { isSkillFile } from '../../shared/core/skill-files'
+import { isLocalOnlyPath, isPersonalFolderPath } from '../../shared/core/local-folders'
 import type { BackupReason } from '../shared/backup-reasons'
 
 export const PROTECTED_CONFIG_MARKER = '[PROTECTED_CONFIG]'
@@ -419,7 +420,7 @@ export async function untrackPersonalPaths(options: {
 }): Promise<PersonalUntrackResult> {
   return untrackPaths({
     ...options,
-    accept: p => /(^|\/)\.personal\//i.test(p),
+    accept: isPersonalFolderPath,
     refusal: p => `個人用フォルダのファイルではありません: ${p}`,
     note: '（個人用フォルダ .personal のファイルは共有対象から外しました）',
   })
@@ -493,10 +494,12 @@ export function parseLocalOnlyPaths(errorMessage: string): string[] {
   return parseRejectionPaths(errorMessage, LOCAL_ONLY_PATH_MARKER)
 }
 
-/** A path inside a directory named .backups or .workspace (any depth, A–Z case folded). */
-export function isLocalOnlyPath(p: string): boolean {
-  return p.split('/').slice(0, -1).some(seg => /^\.(backups|workspace)$/i.test(seg))
-}
+/**
+ * At or inside a .backups / .workspace folder (any depth, a link in its place
+ * too, look-alike spellings folded): the push checker's rule, one copy in
+ * shared/core/local-folders.ts.
+ */
+export { isLocalOnlyPath }
 
 export async function untrackLocalOnlyPaths(options: {
   git: SimpleGit

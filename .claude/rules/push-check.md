@@ -45,8 +45,9 @@ rule (the guards table rows): `docs/architecture/sync.md` (internal).
   path staying the pushed spelling; `diskKey` (what APFS does and nothing more: `（1）` / `(1)`, ı / i, ⭐️ / ⭐ and 葛󠄀城 /
   葛城 stay two files; `client/tests/disk-key.test.ts` walks every cased character on a Mac) for the
   write gate's second pass, reserved private paths and `diskCollisions`. Over-folding refuses
-  ordinary names and stops a member's sync. `.personal` / `.backups` are not
-  folded: nothing is granted there. Test: `skill-files-hook.test.ts`.
+  ordinary names and stops a member's sync. `.personal` / `.backups` / `.workspace` are matched as
+  `lookalikeKey`s too, per segment (`shared/core/local-folders.ts`, audit #8: what a Mac folds onto them
+  is them). Test: `skill-files-hook.test.ts`.
   `foldAsciiCase` / `INSTRUCTION_FILE_RE` in `rules.ts` are bytewise twins of `shared/core`
   (`shared-core.md`).
 - The legacy shell hook stays at `server/tests/fixtures/pre-receive-hook.legacy.sh`;
@@ -201,11 +202,23 @@ Deletions are always allowed except where noted (they are how something gets uns
   in private folders' repositories. Why and the rest: `records.md`. Test:
   `tests/integration/records.test.ts`.
 - **`.personal/`** (`[PERSONAL_PATH]`, everyone incl. owner/admin): adding or modifying a file
-  inside a directory named `.personal` at any depth. Exceptions: the `.gitignore` directly inside
+  inside a directory named `.personal` at any depth, or an entry (symlink, file) named so. Exceptions: the `.gitignore` directly inside
   a `.personal/` (the server writes it), and deletions. Test: `personal-path-hook.test.ts`.
 - **`.backups/` / `.workspace/`** (`[LOCAL_ONLY_PATH]`, everyone): adding or modifying anything
-  inside them at any depth (conflict copies and the AI's scratch / cloned repos). A separate
+  inside them at any depth (conflict copies and the AI's scratch / cloned repos), or an entry named so. A separate
   marker because old apps' `PERSONAL_PATH` recovery refuses non-`.personal/` paths.
+- Both are one rule, `shared/core/local-folders.ts` (`isLocalOnlyPath`, `isPersonalFolderPath`: any
+  segment, **the entry itself included**, compared as `lookalikeKey`s), which the app's sync asks too
+  (what it leaves out of a commit, what its recovery accepts). Why (audit #8, 2026-12-05): both copies
+  needed a trailing `/`, so a link committed as `.workspace` / `.backups` / `<dept>/.personal` (or a
+  spelling like `.perſonal`) passed; it landed on every teammate's disk and their AI's scratch, conflict
+  copies or notes were written through it into a shared folder and shared by their next sync. Inventory:
+  no other regex in `server/src`, `client/electron`, `client/shared`, `shared/core` names these folders
+  (`client/tests/rule-parity-names.test.ts`, listed exceptions with their reason). An app built before
+  this cannot take such an entry out after the refusal (its recovery accepted only paths inside): that
+  member's sync stops with `local_only_path` / `personal_path` until the app is updated — only someone
+  committing such a link meets it. Tests: `personal-path-hook.test.ts` 「a link or a look-alike…」,
+  `private-folders.test.ts` (harness) 「a link named .workspace or .personal…」.
 - **Secrets** (`[SECRET_DETECTED]`; patterns `shared/core/secret-patterns.ts`, also the Skill shelf's): added lines of each commit in `rev-list <new> --not --all`
   (first parent; merges as combined diffs; root commits against the empty tree) plus the net diff,
   one `diff-tree --stdin -p` stream, deduplicated per file × pattern. New branches: whole content
