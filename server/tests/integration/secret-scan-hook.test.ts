@@ -141,8 +141,9 @@ describe('pre-receive hook: secret scan', () => {
     commitAll(clone, 'jp new branch')
     const nb = push(clone, 'feature')
     expect(nb.ok).toBe(false)
-    // New branch: the whole content of the files the tip commit changed.
-    expect(secretEntries(nb.output)).toEqual(['開発部/設定.md (OpenAI/Anthropic API Key)'])
+    // New branch: the whole content of the files the tip commit changed, then the earlier commit the server refused
+    // (still new to it, so the branch carries it: audit 2026-12-05 中5).
+    expect(secretEntries(nb.output)).toEqual(['開発部/設定.md (OpenAI/Anthropic API Key)', '営業部/見積 2026.md (AWS Access Key ID)'])
   })
 
   it('does not report a pattern that appears only in a file or folder name', () => {

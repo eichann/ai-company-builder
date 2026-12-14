@@ -26,6 +26,7 @@ import { SKILL_FOLDER_PATTERN } from '../../../shared/core/skill-files'
 import { autorunFindingsInText } from '../../../shared/core/skill-autorun'
 import { SECRET_PATTERNS } from '../../../shared/core/secret-patterns'
 import { diskKey, lookalikeKey, pathKey } from '../../../shared/core/paths'
+import { isLocalOnlyPath, isPersonalFolderPath } from '../../../shared/core/local-folders'
 
 export const ZERO_SHA = '0000000000000000000000000000000000000000'
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
@@ -174,26 +175,31 @@ export function instructionFilePaths(changedLines: string[]): string[] {
  * `.workspace/` (both in the essential .gitignore patterns, any depth). A
  * commit that adds or changes something inside one — made by hand, or by
  * another tool — would share a member's backups (the very versions they
- * lost a conflict with) or scratch files with the whole company.
+ * lost a conflict with) or scratch files with the whole company. A link or
+ * file in such a folder's place, or a spelling a Mac folds onto it, is
+ * refused too (audit #8): teammates' backups and scratch would be written
+ * through it into a shared folder. The rule is shared/core/local-folders.ts,
+ * the one the app's sync asks (decoded from git's bytes; the ASCII names
+ * match bytewise either way).
+ *
+ * `addedLines`: paths added or modified (deletions are allowed: that is how
+ * one gets unshared).
  */
-export const LOCAL_ONLY_RE = /(^|\/)\.(backups|workspace)\//i
-
-/** `addedLines`: paths added or modified (deletions are allowed: that is how one gets unshared). */
 export function localOnlyPaths(addedLines: string[]): string[] {
-  return sortUnique(addedLines.filter(l => LOCAL_ONLY_RE.test(l)))
+  return sortUnique(addedLines.filter(l => isLocalOnlyPath(textOf(l))))
 }
 
 // ----------------------------------------------------------------------------
 // Personal folders (.personal, never shared)
 // ----------------------------------------------------------------------------
 
-export const PERSONAL_RE = /(^|\/)\.personal\//i
-/** The .gitignore directly inside a .personal folder (the server writes it). */
-export const PERSONAL_ALLOWED_RE = /(^|\/)\.personal\/\.gitignore$/i
-
-/** `addedLines`: paths added or modified (deletions already filtered out by git). */
+/**
+ * `addedLines`: paths added or modified (deletions already filtered out by
+ * git). Inside a `.personal` folder, or a link / file in its place, but the
+ * `.gitignore` the server writes directly inside one (shared/core/local-folders.ts).
+ */
 export function personalPaths(addedLines: string[]): string[] {
-  return sortUnique(addedLines.filter(l => PERSONAL_RE.test(l) && !PERSONAL_ALLOWED_RE.test(l)))
+  return sortUnique(addedLines.filter(l => isPersonalFolderPath(textOf(l))))
 }
 
 // ----------------------------------------------------------------------------
@@ -440,7 +446,7 @@ export class SecretScanner {
   /** Marker columns of the current hunk: 1, or the parent count of a combined diff. */
   private columns = 1
   private readonly seen = new Set<string>()
-  private readonly lineEntries: string[] = []
+  private readonly lineEntries: Array<{ file: string; pattern: number }> = []
   private readonly fileOrder: string[] = []
   private readonly fileBest = new Map<string, number>()
 
@@ -483,7 +489,7 @@ export class SecretScanner {
       const key = `${this.file}\0${best}`
       if (this.seen.has(key)) return
       this.seen.add(key)
-      this.lineEntries.push(`  - ${this.file} (${SECRET_PATTERNS[best].name})`)
+      this.lineEntries.push({ file: this.file, pattern: best })
       return
     }
     const prev = this.fileBest.get(this.file)
@@ -493,10 +499,17 @@ export class SecretScanner {
     } else if (best < prev) this.fileBest.set(this.file, best)
   }
 
-  /** "  - <file> (<pattern name>)" entries (byte strings). */
-  entries(): string[] {
-    if (this.mode === 'line') return [...this.lineEntries]
-    return this.fileOrder.map(f => `  - ${f} (${SECRET_PATTERNS[this.fileBest.get(f) as number].name})`)
+  /** "  - <file> (<pattern name>)" entries (byte strings), leaving out the files in `except`. */
+  entries(except: ReadonlySet<string> = new Set()): string[] {
+    const found = this.mode === 'line'
+      ? this.lineEntries
+      : this.fileOrder.map(file => ({ file, pattern: this.fileBest.get(file) as number }))
+    return found.filter(e => !except.has(e.file)).map(e => `  - ${e.file} (${SECRET_PATTERNS[e.pattern].name})`)
+  }
+
+  /** The files something was found in (byte strings). */
+  files(): Set<string> {
+    return new Set(this.mode === 'line' ? this.lineEntries.map(e => e.file) : this.fileOrder)
   }
 }
 

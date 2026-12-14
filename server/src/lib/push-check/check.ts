@@ -355,10 +355,14 @@ async function checkGitlinks(ref: RefUpdate): Promise<string> {
  * across both. When the push is a single commit on top of <old>, its own
  * diff is the net diff and is not read twice.
  *
- * New branch: unchanged — the whole content of the files the tip commit
- * added or changed. Sync never creates branches (it pushes main, which the
- * server itself creates with the company), and the root commit the server
- * seeds a repository with must stay unscanned.
+ * New branch: the whole content of the files the tip commit added or
+ * changed, as before, AND — when the repository already has a ref — the diff
+ * of every commit new to the server, read as for an existing branch (audit
+ * 2026-12-05 中5: a new branch whose first commit added a secret and whose
+ * second removed it passed, the secret landing in shared history). A line
+ * entry is added only for a file the tip's entries do not name. The first
+ * push into an empty repository (the root commit the server seeds it with)
+ * stays as it was: only the tip's files.
  */
 async function checkSecrets(ref: RefUpdate, changes: RefChanges): Promise<string> {
   const diffArgs = ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv']
@@ -366,15 +370,25 @@ async function checkSecrets(ref: RefUpdate, changes: RefChanges): Promise<string
     // New branch: the whole content of the files the tip commit added or
     // changed (diff against its parent; nothing for a root or merge commit).
     const listed = await runGit(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--diff-filter=d', ref.newSha])
-    if (listed.stdout.length === 0) return ''
     const scanner = new SecretScanner('file')
     // xargs hands git the listed paths byte for byte (a JS string argument
     // could not carry a name that is not valid UTF-8), in as many batches as
     // ARG_MAX needs — one invocation per batch, not per file.
-    await streamLines('xargs', ['-0', 'git', ...diffArgs, '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', EMPTY_TREE, ref.newSha, '--'],
-      l => scanner.push(l),
-      { input: listed.stdout, env: { GIT_LITERAL_PATHSPECS: '1' } })
-    return captured(scanner.entries().join('\n'))
+    if (listed.stdout.length > 0) {
+      await streamLines('xargs', ['-0', 'git', ...diffArgs, '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', EMPTY_TREE, ref.newSha, '--'],
+        l => scanner.push(l),
+        { input: listed.stdout, env: { GIT_LITERAL_PATHSPECS: '1' } })
+    }
+    const entries = scanner.entries()
+    const anyRef = await runGit(['for-each-ref', '--count=1', '--format=%(refname)'])
+    if (anyRef.ok && anyRef.stdout.length === 0) return captured(entries.join('\n'))
+    const rl = await changes.commits()
+    if (rl.ok && rl.commits.length > 0) {
+      const lines = new SecretScanner('line')
+      await scanCommitDiffs(rl.commits, lines)
+      entries.push(...lines.entries(scanner.files()))
+    }
+    return captured(entries.join('\n'))
   }
   const scanner = new SecretScanner('line')
   const netOk = await streamGitLines([...diffArgs, '--src-prefix=a/', '--dst-prefix=b/', ref.oldSha, ref.newSha], l => scanner.push(l))
@@ -389,15 +403,21 @@ async function checkSecrets(ref: RefUpdate, changes: RefChanges): Promise<string
       const parents = await runGit(['rev-list', '--parents', '-n', '1', ref.newSha])
       onlyNetDiff = parents.ok && captured(parents.stdout.toString('latin1')) === `${ref.newSha} ${ref.oldSha}`
     }
-    if (!onlyNetDiff) {
-      await streamGitLines(
-        ['-c', 'core.quotePath=false', 'diff-tree', '--stdin', '-r', '--root', '-c', '-M', '-p', '--no-color', '--no-ext-diff',
-          '--no-textconv', '--no-commit-id', '--src-prefix=a/', '--dst-prefix=b/'],
-        l => scanner.push(l),
-        { input: rl.commits + '\n' })
-    }
+    if (!onlyNetDiff) await scanCommitDiffs(rl.commits, scanner)
   }
   return captured(scanner.entries().join('\n'))
+}
+
+/**
+ * Each listed commit's own diff (against its first parent; merges as combined diffs; root commits against the empty
+ * tree) in one `diff-tree --stdin` stream, into the scanner.
+ */
+async function scanCommitDiffs(commits: string, scanner: SecretScanner): Promise<void> {
+  await streamGitLines(
+    ['-c', 'core.quotePath=false', 'diff-tree', '--stdin', '-r', '--root', '-c', '-M', '-p', '--no-color', '--no-ext-diff',
+      '--no-textconv', '--no-commit-id', '--src-prefix=a/', '--dst-prefix=b/'],
+    l => scanner.push(l),
+    { input: commits + '\n' })
 }
 
 export async function runPushCheck(stdin: Buffer, ctx: PushCheckContext): Promise<PushCheckResult> {

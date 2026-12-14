@@ -105,7 +105,7 @@ server's `[RESERVED_PATH]` and sync's recovery are the safety net.
 ## Guards (keep them; tests in `client/tests/sync/private-folders.test.ts` unless noted)
 
 - The company repo never tracks private content: after every `git add` there, anything under a
-  private folder, `.backups/` or `.workspace/` is unstaged (index only) before committing. A
+  private folder, `.backups/` or `.workspace/` (a link named so too: `shared/core/local-folders.ts`) is unstaged (index only) before committing. A
   shared `.gitignore` negation (`!評価/`, `!*`) outranks `info/exclude`, once staged the clone as
   a gitlink and blocked the reader's sync for good. Exclusion pathspecs cannot be used (git
   refuses an `add` naming an ignored path). `assertPrivacy` checks this in every harness world.
@@ -116,7 +116,8 @@ server's `[RESERVED_PATH]` and sync's recovery are the safety net.
 - `[RESERVED_PATH]` is resolved without a dialog and the files leave their place: before staging
   (`holdBackReservedPaths`: new folder prefixes of new paths, ≤ 50 per sync) or after a rejection
   (`untrackReservedPaths`: squash with the ancestor check, back up from the commit, `rm --cached`
-  + delete, an exact move put back, commit, push once) → `.backups/<ts>_reserved_path/` with
+  + delete, an exact move put back, commit with the fixed subject 「Sync from AI Company Builder」 — never the squashed
+  commits' messages, which an AI may have written naming the folder (audit 2026-12-05 中18) —, push once) → `.backups/<ts>_reserved_path/` with
   `_metadata.json`; the server's reason lines are shown verbatim (since 2026-12-13 one generic line
   naming no folder, `RESERVED_PATH_GENERIC_REASON`; older servers' 『folder』 lines are still read). A second rejection →
   `errorType: 'reserved_path'`, no loop, no PENDING_PUSH. Left in place, the file would be

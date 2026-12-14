@@ -86,6 +86,7 @@ import type { SyncDeps, SyncDialog } from './types'
 import { BACKUP_METADATA_FILE, backupCopyName, renamedCopies } from './backup-names'
 import { readExcludeLines, writeExcludeLines, type ExcludeBlock } from './local-excludes'
 import { isTempSaveFile, TEMP_SAVE_EXCLUDE_PATTERN } from '../../shared/temp-save-file'
+import { LOCAL_ONLY_FOLDERS } from '../../../shared/core/local-folders'
 import { isOfficeLockFile, OFFICE_LOCK_EXCLUDE_PATTERNS } from '../../shared/office-lock-files'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import { isSkillLeftover, skillExcludeLines, SKILL_LEFTOVER_PATTERNS } from '../../shared/skill-leftovers'
@@ -274,6 +275,21 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       await ensurePromisorConfig(git, log)
     } catch (promisorError) {
       log.warn('Git sync: Could not check the partial clone config:', promisorError)
+    }
+
+    // A link in place of .backups / .workspace is never followed (audit #8): sync's copies and the
+    // AI's scratch would be written through it into wherever it points (a shared folder: shared by
+    // the next sync), and the pruning below would delete what is there. Only the link goes, never
+    // what it points at; one the company had is unshared by this sync like any deletion. The push
+    // checker refuses new ones (shared/core/local-folders.ts).
+    if (!isScope) {
+      for (const name of LOCAL_ONLY_FOLDERS) {
+        const at = path.join(repoPath, name)
+        if (fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          fs.unlinkSync(at)
+          log.warn(`Git sync: Removed a link in place of ${name} (never followed)`)
+        }
+      }
     }
 
     // Clean up old backups (older than 30 days) — async to avoid blocking UI
