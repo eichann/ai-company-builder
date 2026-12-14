@@ -274,7 +274,7 @@ without a check and answers no `check`. The words say no more than validity:
   At most `BROKER_TOKENS_PER_MEMBER` (50) live tokens per member and company → 429
   `TOO_MANY_TOKENS`. Expired tokens are deleted a day after expiry (on issue).
 - `DELETE /me/broker-tokens/:tokenId`: the member's own token only (another's → 404).
-- `revokeAll(companyId, userId | null)`: the emergency stop (M2) will call it.
+- Every live token of a company is revoked by 「すべての鍵を止める」 (`keyBroker.stopAll`, below).
 - **`validate(token, service)` (for K4)** → `{ ok, grant }` or a reason (`broker-off`,
   `malformed`, `unknown`, `revoked`, `expired`, `not-member`, `service-not-granted`, `no-key`).
   It **re-decides the key on every call** (`resolveKey`: the service's rule, an active company
@@ -362,7 +362,18 @@ the sign-in.
    `{` / `[` is read as JSON (`startsLikeJson`). Not refused: an empty body, and a Gemini resumable
    upload's chunk (`/upload/…?upload_id=`, `geminiUploadId`: the file's own bytes, streamed unread). A key without models streams as
    before. Not covered: a multipart form's `model` field (OpenAI audio / files) streams unread. Test:
-   `broker-relay.test.ts` 「a key that names its models never forwards a body whose model it cannot read」. `BROKER_MAX_REQUEST_MB` (default 100) → 413 `ACB_TOO_LARGE` (declared or counted).
+   `broker-relay.test.ts` 「a key that names its models never forwards a body whose model it cannot read」.
+   **A streamed call counts its tokens** (audit 中7, owner 2026-12-14): a POST to a path whose stream tells
+   the usage only when asked (`BrokerServiceInfo.usageOnRequest`, `brokerCountsStreamUsage`: OpenAI
+   `/v1/chat/completions`, `/v1/completions`) is read whatever its type (any key), and a body with
+   `"stream": true` gets `stream_options.include_usage: true` (`askingStreamUsage`: put first in the
+   object, the rest of the text as sent; a body that already names `stream_options` is written again
+   from what was read, its other options kept; the content-length follows). Such a body the relay cannot
+   read (compressed, not JSON) → 403 `ACB_DESTINATION_NOT_ALLOWED` 「送る内容を読めないため、使った量を
+   数えられません…」, nothing sent. The Responses API (`/v1/responses`) reports its usage unasked and is
+   not touched; Gemini and Anthropic streams always carry it. Test: `broker-relay-stream-usage.test.ts`
+   (mutation-checked: the path list, the content-length, the refusal, the rewrite of given options, reading
+   a body whatever its type). `BROKER_MAX_REQUEST_MB` (default 100) → 413 `ACB_TOO_LARGE` (declared or counted).
 4. **Key swap**: `vault.reveal` → only the service's `credential` header
    (`BrokerServiceInfo.credential`: gemini `x-goog-api-key`, openai `Authorization: Bearer`,
    anthropic `x-api-key`). Dropped upstream: every credential header, `?key=`, cookies,
@@ -555,8 +566,14 @@ who uses it).
   the history; resuming is per key. It also stops every member's **OAuth permission (Google, every provider)** in the
   company at once (`onStopAll` → `memberOAuth.stopAll`: grants `stopped`, the sealed refresh
   tokens cleared, revoked at the provider in the background); a member resumes with 「Google で許可」
-  (`member-oauth.md`, `google-connector.md`). Tokens are not revoked, so the AI gets the "stopped" answer
-  (revoking would answer "token expired").
+  (`member-oauth.md`, `google-connector.md`). **It also revokes every live relay token of the company**
+  (`brokerTokens.revokeAll(company, null)`, owner decision 2026-12-14, audit 中9: a token issued before the stop must
+  not work again once a key is resumed). Accepted cost: a running AI now gets 401 `ACB_TOKEN_INVALID`
+  「ACB の通行証の期限が切れたか…新しい相談でもう一度お試しください。」 instead of 「…止めています」 (before, tokens
+  were kept for that sentence), and the app keeps handing a consultation its revoked token until it nears expiry, so
+  after resuming a new consultation works (the confirmation and 管理者の手引き 14 say so). A single key's stop
+  revokes nothing (its AI gets 「止めています」). Tests: `broker-records.test.ts` 「the emergency stop … revokes live
+  tokens」, `broker-relay-generic.test.ts`, `broker-key-choice.test.ts` (mutation-checked).
   A company-wide stop of the whole AI (M2, `agent-stop.md`) also refuses every relay call with
   `ACB_STOPPED` 「管理者が AI の利用を一時停止しています。…」 until it is released.
 - **Daily caps** (the key's `caps`): `broker_usage` (company, key, member, day: requests,

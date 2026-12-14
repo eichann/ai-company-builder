@@ -33,6 +33,7 @@ import {
   BROKER_NO_KEY_PLACEHOLDER,
   brokerNoKeyMessage,
   BROKER_TOKEN_PREFIX,
+  brokerCountsStreamUsage,
   brokerRelayReadOnlyAllows,
   builtinBrokerService,
   builtinHostsOutside,
@@ -324,6 +325,26 @@ async function startsLikeJson(body: AsyncIterable<Uint8Array>): Promise<{ json: 
     }
   })()
   return { json: json === true, body: rest }
+}
+
+/**
+ * A streamed request on a path whose answer tells the tokens only when asked (`brokerCountsStreamUsage`), asking for
+ * them: `stream_options.include_usage: true` put first in the object, the rest of the text unchanged; or null when
+ * nothing needs to change (not streamed, already asked). A body that names `stream_options` otherwise is written
+ * again from what was read (its other options kept), so no second copy of the field can say false.
+ */
+function askingStreamUsage(text: string, json: unknown): string | null {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null
+  const body = json as Record<string, unknown>
+  if (body.stream !== true) return null
+  const options = body.stream_options
+  const given = options && typeof options === 'object' && !Array.isArray(options) ? options as Record<string, unknown> : null
+  if (given?.include_usage === true) return null
+  if (!('stream_options' in body)) {
+    const at = text.indexOf('{')
+    return `${text.slice(0, at + 1)}"stream_options":{"include_usage":true},${text.slice(at + 1)}`
+  }
+  return JSON.stringify({ ...body, stream_options: { ...given, include_usage: true } })
 }
 
 async function readAll(body: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array | null> {
@@ -639,8 +660,13 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       // model call: it streams unread.
       const encoding = (req.headers.find(([n]) => n === 'content-encoding')?.[1] ?? '').trim().toLowerCase()
       const fileChunk = geminiUploadId(req.service, rawPath, query) !== null
+      // A path whose streamed answer counts its tokens only when asked (OpenAI's Chat Completions): read whatever the
+      // type says, so the relay can ask; unreadable → refused below (audit 2026-12-05 中7: streams were counted as 0).
+      const countsUsage = !fileChunk && brokerCountsStreamUsage(builtin, req.method, path.decoded)
       let unreadable = false
-      let readAsJson = !fileChunk && /json/i.test(contentType)
+      // The body's length once the relay asked for the usage (the client's content-length no longer holds).
+      let rewrittenLength: number | null = null
+      let readAsJson = !fileChunk && (countsUsage || /json/i.test(contentType))
       if (!fileChunk && body && encoding !== '' && encoding !== 'identity') {
         unreadable = true
         readAsJson = false
@@ -655,12 +681,18 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         const text = new TextDecoder().decode(bytes)
         // An empty body (a POST or DELETE without one: the server hands a stream of nothing) names no model.
         try { json = JSON.parse(text) } catch { json = null; unreadable = text.trim() !== '' }
-        body = (async function* () { yield bytes })()
+        const asked = countsUsage ? askingStreamUsage(text, json) : null
+        const sent = asked === null ? bytes : new TextEncoder().encode(asked)
+        if (asked !== null) rewrittenLength = sent.byteLength
+        body = (async function* () { yield sent })()
       } else if (body) {
         body = bounded(body, deps.maxRequestBytes, () => { tooLarge = true })
       }
       const model = modelOf(path.decoded, json)
       if (model) meta.model = normalizeBrokerModel(model) ?? undefined
+      if (countsUsage && unreadable) {
+        return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', '送る内容を読めないため、使った量を数えられません（圧縮しない JSON で送ってください）。', grant)
+      }
 
       // 4. The real key, in the service's one header; our token stays here.
       const day = deps.dayOf(deps.nowMs())
@@ -682,6 +714,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         headers[name] = headers[name] ? `${headers[name]}, ${value}` : value
       }
       headers['accept-encoding'] = 'identity'
+      if (rewrittenLength !== null) headers['content-length'] = String(rewrittenLength)
       if (relay) headers[relay.header] = relayCredentialValue(relay.format, secret)
       else if (builtin?.credential === 'authorization') headers.authorization = `Bearer ${secret}`
       else if (builtin) headers[builtin.credential] = secret

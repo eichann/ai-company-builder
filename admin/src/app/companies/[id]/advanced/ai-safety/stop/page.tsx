@@ -191,7 +191,7 @@ function KeysCard({ view, onChanged }: { view: AgentStopView; onChanged: () => v
         open={confirming}
         onOpenChange={setConfirming}
         title="すべての鍵を今すぐ止めますか？"
-        description="会社の鍵とメンバーの自分の鍵をすべて「停止中」にします。API の呼び出しは次の1回から止まります。再開は「詳しい設定 › AI の安全 › API キー」で鍵ごとに行います。"
+        description="会社の鍵とメンバーの自分の鍵をすべて「停止中」にします。API の呼び出しは次の1回から止まります。いまの相談の AI が持っている通行証も使えなくなるので、鍵を再開したあとは新しい相談から使えます。再開は「詳しい設定 › AI の安全 › API キー」で鍵ごとに行います。"
         confirmLabel="すべて止める"
         onConfirm={stopAll}
       />
