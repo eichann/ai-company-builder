@@ -156,8 +156,14 @@ export function builtSince(version: string | null | undefined, cutoff: string | 
 export const CLIENT_READS_HEADER = 'X-ACB-Client-Reads'
 /** The app reads the interfaces' new names (`work`, `actor`, `artifact`) as their old ones (records.md "Interface names"). */
 export const READS_INTERFACE_ALIASES = 'interface-aliases'
+/**
+ * The app reads 「頼まれています」 (`detail: handed` of 決めること, `DECIDE_DETAILS`) on a row without acceptance, so the server
+ * may list another type's work that first came to the member (design 型の型の入れ替え §9-4, `decide-list.md`). An app
+ * before 2026-12-11 dropped that detail and said 「引き受けるか決めてください」.
+ */
+export const READS_DECIDE_HANDED = 'decide-handed'
 /** The words this app sends in `X-ACB-Client-Reads`. */
-export const CLIENT_READS: readonly string[] = [READS_INTERFACE_ALIASES]
+export const CLIENT_READS: readonly string[] = [READS_INTERFACE_ALIASES, READS_DECIDE_HANDED]
 
 /** Does the `X-ACB-Client-Reads` value say `word` (comma-separated, exact words, spaces around ignored)? */
 export function clientReads(header: string | null | undefined, word: string): boolean {

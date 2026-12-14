@@ -15,7 +15,8 @@ import { thingKindOf } from '../shared/thing-words'
 import { screensOfPackage } from '../electron/features/plugins/screens'
 import { actionToolSpecs } from '../electron/records/tools'
 import { clientIdentityHeaders } from '../electron/client-identity'
-import { CLIENT_READS_HEADER, clientReads, READS_INTERFACE_ALIASES } from '../../shared/core/client-version'
+import { CLIENT_READS_HEADER, clientReads, READS_DECIDE_HANDED, READS_INTERFACE_ALIASES } from '../../shared/core/client-version'
+import { decideAnswerOf, decideLine } from '../shared/decide-inbox'
 
 const defs = new Map(coreTypeDefinitions().map(d => [d.name, d]))
 const customerOld: TypeDefinition = { ...defs.get('project')!, name: 'customer', label: '顧客', implements: ['counterpart'], links: {} }
@@ -80,4 +81,15 @@ test('the AI is told 「始めた人」 where the card says it, never 「依頼�
 
 test('every request to the server says this app reads the new names (the server gives them only then)', () => {
   assert.ok(clientReads(clientIdentityHeaders()[CLIENT_READS_HEADER], READS_INTERFACE_ALIASES))
+})
+
+test('this app says it reads 頼まれています, and does: another type\'s work asked of the member reads so, never 「引き受けるか」', () => {
+  // The server lists another type's work that first came to the member only to an app that says so (decide-list.md).
+  assert.ok(clientReads(clientIdentityHeaders()[CLIENT_READS_HEADER], READS_DECIDE_HANDED))
+  const answer = decideAnswerOf({
+    available: true, total: 1, coverage: [], checkedAt: '2026-12-14T01:00:00.000Z',
+    items: [{ key: 'record:deal_task-abc123', kind: 'asked', detail: 'handed', recordId: 'deal_task-abc123', recordType: 'deal_task', title: '見積の確認', at: '2026-12-14T01:00:00.000Z', due: null }],
+  })
+  assert.equal(answer?.items.length, 1)
+  assert.equal(decideLine(answer!.items[0]), '頼まれています')
 })

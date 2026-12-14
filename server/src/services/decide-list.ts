@@ -20,6 +20,9 @@
  *   the items answered.
  * - **頼まれごと only when asked for** (`handed`): without it the answer is byte for byte what it was, and with it they
  *   are the first cut at `DECIDE_MAX`, so they never push a decision out.
+ * - **Another type's work that first came to the member only for an app that reads 頼まれています** (`workArrivals`,
+ *   design 型の型の入れ替え §9-4): the same candidates, read check and ledger rows as every other row; the rule is the
+ *   core's (`workArrivalOf` through `decisionKindOf`), and its rows are 頼まれごと (`detail: handed`): cut first.
  */
 import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/record-origin'
 import {
@@ -48,7 +51,7 @@ export const FIRST_ROWS = 5
 /** Rows per page of a candidate read (a page is read, checked, then the next). */
 export const DECIDE_PAGE = 500
 /** The fields the rule reads from a record's state (short ones only). */
-const FIELDS = ['assignee', 'next_actor', TASK_KIND_FIELD, 'due', 'requested_by'] as const
+const FIELDS = ['assignee', 'next_actor', TASK_KIND_FIELD, 'due', 'requested_by', 'waiting_on'] as const
 /** The link a reply request names its contact by (core `reply_request` → `interaction`, origin). */
 const CONTACT_LINK = MESSAGE_TYPE
 const REPLY_REQUEST_TYPE = 'reply_request'
@@ -101,9 +104,10 @@ export function createDecideListService(deps: DecideListDeps) {
     /**
      * `handed`: the app asked for 頼まれごと too (tasks in the member's turn they did not make). `skillShare`: the app
      * shows a Skill asked to be shared (approvals.md "Skills asked to be shared"); to any other app such an approval
-     * is no decision (it would approve it without placing it).
+     * is no decision (it would approve it without placing it). `workArrivals`: the app reads 頼まれています on a row
+     * without acceptance, so another type's work that first came to the member may be one (`workArrivalOf`).
      */
-    list(member: Member, ask: { handed?: boolean; skillShare?: boolean } = {}): DecideListAnswer {
+    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; workArrivals?: boolean } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
@@ -186,6 +190,7 @@ export function createDecideListService(deps: DecideListDeps) {
           // A stop is the viewer's own run, never one of whom they cover.
           runs: actingFor === null && f.state !== null && aiTurnStates(def).has(f.state) ? runsByRecord.get(id) ?? [] : [],
           department: c.department,
+          ...(ask.workArrivals === true ? { workArrivals: true } : {}),
         })
       }
       // Ledger rows only for records in a turn of the member (or of whom they cover): a few first, the newest
