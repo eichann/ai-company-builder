@@ -941,7 +941,8 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
   }
 
   let autoMatch: boolean | undefined
-  if (raw.auto_match !== undefined && raw.auto_match !== null) {
+  // Present means said: an empty `auto_match:` is no answer (it would read as the old name's default).
+  if (raw.auto_match !== undefined) {
     if (typeof raw.auto_match !== 'boolean') err('auto_match は true か false で書いてください')
     else if (!implementsInterface({ implements: implementsList }, 'actor')) err('auto_match（自動でまとめる印）は、共通の型 actor（もとの名前 counterpart）を持つ型だけに書けます')
     else autoMatch = raw.auto_match

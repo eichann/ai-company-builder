@@ -1156,7 +1156,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     affiliation: createAffiliationService({ companyData: shared.companyData, bundleKinds: member => bundleKinds.kinds(member) }),
     // The names behind person ids in the AI's record answers (records.md "Typed tools in the app").
     // 探す (records.md "探す"): records found by words, with department, mine, 案件 and summaries.
-    recordFind: createRecordFind({ companyData: shared.companyData, concerned }),
+    recordFind: createRecordFind({ companyData: shared.companyData, concerned, catchUpIdentities: member => inboxLane.identities.catchUp(member) }),
     peopleNames,
     absences,
     aiRuns,

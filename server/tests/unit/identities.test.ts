@@ -66,22 +66,22 @@ function company(id: string) {
   for (const [name, text] of [['customer', CUSTOMER_TYPE], ['student', STUDENT_TYPE], ['guest', GUEST_TYPE]]) defineType(id, name, text)
 }
 
-function defineType(co: string, name: string, text: string) {
+function defineType(co: string, name: string, text: string, at = TS) {
   const t = parseTypeFile(name, text)
   if (!t.ok) throw new Error(t.errors.join())
-  source.forCompany(co).records.insertTypeVersion({ name, version: t.definition.version, definition: canonicalTypeJson(t.definition), source: 'file', commitSha: null, createdAt: TS })
+  source.forCompany(co).records.insertTypeVersion({ name, version: t.definition.version, definition: canonicalTypeJson(t.definition), source: 'file', commitSha: null, createdAt: at })
 }
 
 /** A 相手 record (server only), optionally in a folder or someone's own. */
-function customer(title: string, fields: Record<string, string>, opts: { co?: string; folder?: string; owner?: string; type?: string } = {}): string {
+function customer(title: string, fields: Record<string, string>, opts: { co?: string; folder?: string; owner?: string; type?: string; at?: string } = {}): string {
   const type = opts.type ?? 'customer'
   const id = `${type}-${String(++n).padStart(8, '0')}`
   const records = source.forCompany(opts.co ?? 'a').records
   records.upsert({
     id, type, typeVersion: 1, scopeId: null, path: null, folder: opts.folder ?? null, personalOwner: opts.owner ?? null,
-    title, summary: '', createdAt: TS, updatedAt: TS, removedAt: null,
+    title, summary: '', createdAt: opts.at ?? TS, updatedAt: opts.at ?? TS, removedAt: null,
   })
-  records.writeState({ recordId: id, state: 'active', fields: JSON.stringify(fields), version: 1, updatedAt: TS }, 0)
+  records.writeState({ recordId: id, state: 'active', fields: JSON.stringify(fields), version: 1, updatedAt: opts.at ?? TS }, 0)
   return id
 }
 
@@ -524,5 +524,44 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     expect(memberIds(s2)).toEqual([s2])
     const s3 = student('受講生 A（3）', person('kid@example.jp'))
     expect(memberIds(s1)).toEqual([s1, s3].sort())
+  })
+
+  it('putting the mark on before anyone looked re-matches nothing made before it either', () => {
+    const before = '2026-11-01T00:00:00.000Z'
+    const s1 = customer('受講生 B', person('kid2@example.jp'), { type: 'student', at: before })
+    const s2 = customer('受講生 B（2）', person('kid2@example.jp'), { type: 'student', at: before })
+    // Nothing asked yet: neither is in a group when the mark comes.
+    defineType('a', 'student', actorType('受講生', 'version: 2\nimplements: [actor]\nauto_match: true'), '2026-11-03T00:00:00.000Z')
+    const s3 = customer('受講生 B（3）', person('kid2@example.jp'), { type: 'student', at: '2026-11-04T00:00:00.000Z' })
+    for (const id of [s1, s2, s3]) expect(memberIds(id)).toEqual([id])
+    const s4 = customer('受講生 B（4）', person('kid2@example.jp'), { type: 'student', at: '2026-11-05T00:00:00.000Z' })
+    expect(memberIds(s3)).toEqual([s3, s4].sort())
+    expect(memberIds(s1)).toEqual([s1])
+  })
+
+  it('an address marked records of two groups share is none of them (they are candidates of each other)', () => {
+    const s1 = student('受講生 C', person('kid3@example.jp'))
+    const s2 = student('受講生 C（2）', person('kid3@example.jp'))
+    look()
+    defineType('a', 'student', actorType('受講生', 'version: 2\nimplements: [actor]\nauto_match: true'))
+    expect(memberIds(s1)).toEqual([s1])
+    expect(memberIds(s2)).toEqual([s2])
+    expect(ok(svc.resolveAddress(m('u-alice'), 'kid3@example.jp'))).toEqual({ person: [], company: [] })
+    // Put together by a person, the address is that one group again.
+    const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: s1, b: s2, reason: '同じ人' }))
+    ok(svc.decide(m('u-alice'), p.proposal.id, 'approve'))
+    expect(ok(svc.resolveAddress(m('u-alice'), 'kid3@example.jp')).person.sort()).toEqual([s1, s2].sort())
+  })
+
+  it('an unmarked member a person approved in never explains a match the reader cannot see', () => {
+    const hidden = customer('鈴木さん（秘書室）', person('suzuki2@a-corp.example'), { folder: '秘書室' })
+    const shown = customer('鈴木さん', person('suzuki2@a-corp.example'))
+    expect(identityOf(shown).members.find(x => x.recordId === shown)?.how).toBe('email')
+    const s = student('鈴木さん（受講生）', person('suzuki2@a-corp.example'))
+    const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: hidden, b: s, reason: '同じ人' }))
+    ok(svc.decide(m('u-alice'), p.proposal.id, 'approve'))
+    const mallory = identityOf(shown, 'u-mallory')
+    expect(mallory.members.find(x => x.recordId === shown)?.how).toBe('new')
+    expect(mallory.members.map(x => x.recordId).sort()).toEqual([shown, s].sort())
   })
 })

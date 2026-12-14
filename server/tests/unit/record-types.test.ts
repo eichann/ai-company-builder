@@ -630,6 +630,9 @@ describe('the mark 「自動でまとめる」 (auto_match, design 2026-12-13 §
     expect('autoMatch' in def('implements: [counterpart]')).toBe(false)
     expect(actor('implements: [actor]\nauto_match: yes').ok).toBe(false)
     expect(actor('implements: [actor]\nauto_match: 1').ok).toBe(false)
+    // Present means said: an empty value is no answer.
+    expect(actor('implements: [actor]\nauto_match: null').ok).toBe(false)
+    expect(actor('implements: [actor]\nauto_match:').ok).toBe(false)
     const notActor = actor('implements: []\nauto_match: true')
     expect(notActor.ok).toBe(false)
     if (!notActor.ok) expect(notActor.errors.join()).toContain('actor（もとの名前 counterpart）')

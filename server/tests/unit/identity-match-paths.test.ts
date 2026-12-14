@@ -24,6 +24,17 @@ const PATHS: Record<string, { automatic: boolean; why: string }> = {
   'server/src/services/identities.ts\tresolveAddress': { automatic: true, why: 'an address expands only through marked 相手 (autoMatchAllowed, the address the other side)' },
   'server/src/services/identities.ts\tdecide': { automatic: false, why: 'a person approves a proposal (identity.md "Approving")' },
   'server/src/services/identities.ts\tsplit': { automatic: false, why: 'a person takes a record out into a group of its own; it merges nothing' },
+  // Searches of records by a key field (`{ name: 'domain' | 'email', values }`): another way to treat two 相手 as one.
+  'server/src/services/plugin-operation-similar.ts\tcounterpartsOf': { automatic: true, why: 'similar records widen a 相手 to those of the same domain only when both types are marked (autoMatchAllowed)' },
+  'server/src/services/minutes.ts\tbundleCandidates': { automatic: false, why: "a meeting's まとまり suggestions by the attendees' domains: a person picks one; no 相手 is treated as another" },
+}
+
+/** A records filter on a matching key, `{ name: 'domain' | 'email', values: … }`. */
+function keyFilter(node: ts.Node): boolean {
+  if (!ts.isObjectLiteralExpression(node)) return false
+  const props = node.properties.filter(ts.isPropertyAssignment)
+  const named = props.some(p => ts.isIdentifier(p.name) && p.name.text === 'name' && ts.isStringLiteral(p.initializer) && ['domain', 'email'].includes(p.initializer.text))
+  return named && props.some(p => ts.isIdentifier(p.name) && p.name.text === 'values')
 }
 
 function files(dir: string): string[] {
@@ -56,10 +67,10 @@ function scan(): Map<string, string> {
   const out = new Map<string, string>()
   for (const file of SCANNED.flatMap(files)) {
     const text = readFileSync(join(REPO_ROOT, file), 'utf-8')
-    if (![...CALLS].some(c => text.includes(c))) continue
+    if (![...CALLS].some(c => text.includes(c)) && !/name: '(domain|email)'/.test(text)) continue
     const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
     const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && CALLS.has(node.expression.name.text)) {
+      if ((ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && CALLS.has(node.expression.name.text)) || keyFilter(node)) {
         const fn = enclosing(node)
         out.set(`${file}\t${fn ? nameOf(fn) : '(top level)'}`, fn ? fn.getText(sf) : '')
       }

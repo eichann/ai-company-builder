@@ -29,6 +29,7 @@ import type { AddressInfo } from 'net'
 import { serve, type ServerType } from '@hono/node-server'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
+import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
@@ -780,6 +781,38 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     withDeal('customer-apxcorpheld00001', 'deal-apxcorpheld000001')
     const b = await aiAsksNewDeal(meetingWith('customer-apxcorpseed00001'), '新規開拓プランT')
     expect(b.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apxcorpheld000001')
+  })
+
+  it('the same domain reaches only 相手 whose types both carry the mark 「自動でまとめる」 (design 2026-12-13 §9-5)', async () => {
+    // A 相手 type without the mark (implements the new name, no auto_match): its records share a domain without being one.
+    const guest = parseTypeFile('guest', '---\nlabel: ゲスト\nversion: 1\nimplements: [actor]\nstorage: server\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n')
+    if (!guest.ok) throw new Error(guest.errors.join())
+    db.prepare("INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, 'guest', 1, ?, 'file', NULL, ?)").run(CO, canonicalTypeJson(guest.definition), ts())
+    const tv = (type: string) => type === 'guest' ? 1 : (db.prepare('SELECT type_version FROM records WHERE company_id = ? AND type = ? LIMIT 1').get(CO, type) as Json).type_version
+    const insert = (id: string, type: string, fields: Json, state: string) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?, NULL)')
+        .run(CO, id, type, tv(type), '営業部', id, '', ts(), ts())
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, state, JSON.stringify(fields), ts())
+    }
+    const withDeal = (actor: string, deal: string) => {
+      insert(deal, 'deal', { assignee: 'ap-member' }, 'proposal')
+      db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, deal, 'customer', actor)
+    }
+    const domain = { domain: 'w-corp.example', counterpart_kind: 'company' }
+    // From a marked 顧客: an unmarked ゲスト of its domain is not reached, a marked 顧客 is.
+    insert('customer-apwcorpseed00001', 'customer', domain, 'active')
+    insert('guest-apwcorpguest000001', 'guest', domain, 'active')
+    withDeal('guest-apwcorpguest000001', 'deal-apwcorpguest00001')
+    insert('customer-apwcorpother0001', 'customer', domain, 'active')
+    withDeal('customer-apwcorpother0001', 'deal-apwcorpother00001')
+    const a = await aiAsksNewDeal(meetingWith('customer-apwcorpseed00001'), '新規開拓プランS')
+    const found = a.similar.items.map((x: Json) => x.recordId)
+    expect(found).toContain('deal-apwcorpother00001')
+    expect(found).not.toContain('deal-apwcorpguest00001')
+    // From the unmarked ゲスト: its own deal only, never the 顧客 of its domain.
+    const b = await aiAsksNewDeal(meetingWith('guest-apwcorpguest000001'), '新規開拓プランR')
+    const fromGuest = b.similar.items.filter((x: Json) => x.matchedBy === 'counterpart').map((x: Json) => x.recordId)
+    expect(fromGuest).toEqual(['deal-apwcorpguest00001'])
   })
 
   it('「同じ」: the requester ends the request without creating anything; the meeting now belongs to that deal', async () => {

@@ -17,7 +17,7 @@
  * is left out as if it did not exist (counts included). At most SIMILAR_MAX.
  * A search that cannot be asked now leaves ACB's own records (`unavailable`).
  */
-import { identityKeysOf, isFreeMailDomain } from '../../shared/core/identity'
+import { autoMatchAllowed, identityKeysOf, isFreeMailDomain } from '../../shared/core/identity'
 import { MEETING_TYPE } from '../../shared/core/minutes'
 import type { SimilarRule } from '../../shared/core/plugins'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -35,7 +35,7 @@ import { isObj, type PluginOperationDeps } from './plugin-operation-common'
 import { TITLE_MAX } from './plugin-operation-inputs'
 import { linkAllowed, readsRecordNow, recordReader } from './record-access'
 import { currentTypes } from './record-index'
-import { implementsInterface } from '../../shared/core/record-types'
+import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
 import { readableCandidates } from './records'
 
 /** One search carries up to 2 相手 and 3 words (within the wire's `maxSearchGroups`; checked in createOperationSimilar). */
@@ -60,7 +60,11 @@ export function createOperationSimilar(
     const reader = recordReader(member, handle.scopes.listWithRules())
     const meeting = handle.records.byIds([meetingId])[0]
     if (!meeting || meeting.type !== MEETING_TYPE || meeting.removedAt !== null || !reader.record(meeting)) return []
-    const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'actor')).map(([n]) => n))
+    const actorDefs = [...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'actor'))
+    const counterpartTypes = new Set(actorDefs.map(([n]) => n))
+    // The same domain stands for the same 相手 only as automatic matching would join them: both types carry the mark
+    // 「自動でまとめる」 (`autoMatchAllowed`; identity.md). An unmarked 相手 is widened only by its identity (a person's approval).
+    const markedTypes = new Set(actorDefs.filter(([, t]) => autoMatchesIdentity(t.definition)).map(([n]) => n))
     // Only the 相手 the member can follow from the meeting are where it starts (a link they may follow to a
     // record they read): one they cannot read must not lead to its 名寄せ group or its domain, and a 相手 a
     // person split off (held) is not widened to its group (plugins.md "Similar records").
@@ -76,9 +80,11 @@ export function createOperationSimilar(
       if (m) for (const x of handle.identities.members(m.identityId)) if (!x.held) ids.add(x.recordId)
       const s = handle.records.states([id])[0]
       const domain = s ? identityKeysOf(fieldsOf(s.fields)).domain : null
-      if (domain && !isFreeMailDomain(domain) && counterpartTypes.size > 0) {
+      const startType = handle.records.byIds([id])[0]?.type ?? ''
+      const others = [...markedTypes].filter(t => autoMatchAllowed({ marked: markedTypes.has(startType) }, { marked: markedTypes.has(t) }))
+      if (domain && !isFreeMailDomain(domain) && others.length > 0) {
         // The first SCAN the member reads and that are not held (cut after the read check: records.md "No leaks").
-        const same = readableCandidates(handle.records, { types: [...counterpartTypes], fields: [{ name: 'domain', values: [domain] }] },
+        const same = readableCandidates(handle.records, { types: others, fields: [{ name: 'domain', values: [domain] }] },
           r => reader.record(r) && !held(r.id), SCAN)
         for (const r of same.rows) ids.add(r.id)
       }

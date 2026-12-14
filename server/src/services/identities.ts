@@ -37,7 +37,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { recordReader, type ConcernedReading, type RecordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
-import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
+import { autoMatchesIdentity, implementsInterface, storedTypeDefinition } from '../../shared/core/record-types'
 
 export const IDENTITY_PROPOSAL_NOT_FOUND = { error: '提案が見つかりません', code: 'IDENTITY_PROPOSAL_NOT_FOUND' }
 /**
@@ -68,18 +68,21 @@ export interface IdentityDeps {
 
 export type IdentityActor = { kind: 'human' } | { kind: 'ai' }
 
-interface Ctx {
-  handle: CompanyData
-  reader: RecordReader
-  counterparts: Set<string>
-  /** The 相手 types carrying the mark 「自動でまとめる」 now (`autoMatchesIdentity`). */
-  marked: Set<string>
-}
-
 /** The 相手 types, and those of them whose records are matched automatically (design 2026-12-13 §9-5). */
 interface ActorTypes {
   counterparts: Set<string>
   marked: Set<string>
+  /**
+   * Per marked type, since when it has carried the mark without a break: the stored time of the oldest version of its
+   * latest marked run ('' = every version). A record made before that joins as unmarked when it is first caught up,
+   * so putting the mark on never matches records already there (design §9-5: 付けても昔の記録をまとめ直さない).
+   */
+  markedSince: Map<string, string>
+}
+
+interface Ctx extends ActorTypes {
+  handle: CompanyData
+  reader: RecordReader
 }
 
 export function createIdentityService(deps: IdentityDeps) {
@@ -96,17 +99,34 @@ export function createIdentityService(deps: IdentityDeps) {
       counterparts.add(name)
       if (autoMatchesIdentity(t.definition)) marked.add(name)
     }
-    return { counterparts, marked }
+    const markedSince = new Map<string, string>()
+    if (marked.size > 0) {
+      const versions = handle.records.typeVersions().filter(v => marked.has(v.name)).sort((a, b) => a.version - b.version)
+      for (const name of marked) {
+        const own = versions.filter(v => v.name === name)
+        let since = ''
+        for (let i = own.length - 1; i >= 0; i--) {
+          if (!autoMatchesIdentity(storedTypeDefinition(own[i].definition))) { since = own[i + 1]?.createdAt ?? ''; break }
+        }
+        markedSince.set(name, since)
+      }
+    }
+    return { counterparts, marked, markedSince }
   }
 
   /**
-   * Whether each of these records' types carries the mark now (a record whose row is gone: not marked). Read when
-   * matching, never stored with the member: a mark taken off stops new matches at once and splits nothing already
-   * together; a mark put on matches only what comes from then on (`catchUp` never takes a member again).
+   * Whether a record counts as marked (one side of `autoMatchAllowed`): its type carries the mark now, and did when the
+   * record was made. Read when asked, never stored with the member: a mark taken off stops new matches at once and
+   * splits nothing already together; a mark put on matches only records made from then on — never one already there,
+   * whether it joined its own group before or is caught up only now.
    */
-  function markedOf(handle: CompanyData, marked: ReadonlySet<string>, ids: string[]): Map<string, boolean> {
-    const rows = handle.records.byIds([...new Set(ids)])
-    return new Map(rows.map(r => [r.id, marked.has(r.type)]))
+  function isMarked(types: ActorTypes, row: { type: string; createdAt: string } | null | undefined): boolean {
+    return !!row && types.marked.has(row.type) && row.createdAt >= (types.markedSince.get(row.type) ?? '')
+  }
+
+  function markedOf(handle: CompanyData, types: ActorTypes, ids: string[]): Map<string, boolean> {
+    // `find` keeps removed rows (`byIds` would drop them, as `readsWhole` notes): a removed member is still judged by its type.
+    return new Map([...new Set(ids)].map(id => [id, isMarked(types, handle.records.find(id))]))
   }
 
   /**
@@ -116,7 +136,7 @@ export function createIdentityService(deps: IdentityDeps) {
    */
   function join(handle: CompanyData, recordId: string, keys: IdentityKeys, marked: boolean, types: ActorTypes, at: string): void {
     const rows = handle.identities.withKeys(keys.email, keys.domain)
-    const markOf = markedOf(handle, types.marked, rows.map(r => r.recordId))
+    const markOf = markedOf(handle, types, rows.map(r => r.recordId))
     const found = autoMatch({ ...keys, marked }, rows.map(r => ({ ...r, marked: markOf.get(r.recordId) ?? false })))
     const identityId = found?.identityId ?? deps.ids.newId()
     if (!found) handle.identities.createIdentity(identityId, keys.kind, at)
@@ -133,15 +153,15 @@ export function createIdentityService(deps: IdentityDeps) {
   function catchUp(handle: CompanyData, types: ActorTypes): void {
     if (types.counterparts.size === 0) return
     const known = new Set(handle.identities.memberRecordIds())
-    const candidates = handle.records.candidates({ types: [...types.counterparts] }, CATCH_UP_LIMIT)
-    const typeOf = new Map(candidates.map(r => [r.id, r.type]))
-    const fresh = candidates.map(r => r.id).filter(id => !known.has(id)).sort()
+    const fresh = handle.records.candidates({ types: [...types.counterparts] }, CATCH_UP_LIMIT)
+      .map(r => r.id).filter(id => !known.has(id)).sort()
     if (fresh.length === 0) return
     const at = deps.clock.now()
     deps.transactions.run(() => {
       for (const id of fresh) {
         if (handle.identities.member(id)) continue
-        join(handle, id, identityKeysOf(fieldsOf(handle, id)), types.marked.has(typeOf.get(id) ?? ''), types, at)
+        const row = handle.records.find(id)
+        join(handle, id, identityKeysOf(fieldsOf(handle, id)), isMarked(types, row), types, at)
       }
     })
   }
@@ -210,10 +230,13 @@ export function createIdentityService(deps: IdentityDeps) {
    * or domain — else the match was with someone they cannot read, and it reads as the start of the
    * group (`new`), so nothing tells them such a member exists.
    */
-  function shownHow(visible: IdentityMemberRow[], m: Pick<IdentityMemberRow, 'recordId' | 'email' | 'domain'>, how: IdentityHow): IdentityHow {
+  function shownHow(visible: IdentityMemberRow[], m: Pick<IdentityMemberRow, 'recordId' | 'email' | 'domain'>, how: IdentityHow, couldMatch: (o: IdentityMemberRow) => boolean): IdentityHow {
     if (how !== 'email' && how !== 'domain') return how
     const key = how === 'email' ? m.email : m.domain
-    const shared = key !== null && visible.some(o => o.recordId !== m.recordId && (how === 'email' ? o.email : o.domain) === key)
+    // Only a member automatic matching could have joined it to (its type marked: `autoMatchAllowed`) explains it: an
+    // unmarked one a person approved into the group shares the address too, and naming the match then would tell the
+    // reader another, hidden member was its target (Codex review 2026-12-14).
+    const shared = key !== null && visible.some(o => o.recordId !== m.recordId && (how === 'email' ? o.email : o.domain) === key && couldMatch(o))
     return shared ? how : 'new'
   }
 
@@ -223,6 +246,7 @@ export function createIdentityService(deps: IdentityDeps) {
     const visible = all.filter(m => rows.has(m.recordId))
     const visibleIds = new Set(visible.map(m => m.recordId))
     const byRecord = new Map(visible.map(m => [m.recordId, m]))
+    const couldMatch = (o: IdentityMemberRow) => autoMatchAllowed({ marked: true }, { marked: isMarked(ctx, rows.get(o.recordId)) })
     const entries = ctx.handle.identities.historyOf([...visibleIds])
     // A proposal one of whose records the caller cannot read is a proposal that does not exist: its
     // entries (proposed, rejected, approved) are left out too.
@@ -241,12 +265,12 @@ export function createIdentityService(deps: IdentityDeps) {
       const seen = lastJoin.get(m.recordId)
       const how: IdentityHow = seen ? seen.how : (m.how === 'approved' ? 'new' : m.how)
       const joinedAt = seen ? seen.at : (shownEntries.find(h => h.recordId === m.recordId)?.at ?? m.joinedAt)
-      return { recordId: m.recordId, type: r.type, title: r.title, how: shownHow(visible, m, how), held: m.held, joinedAt }
+      return { recordId: m.recordId, type: r.type, title: r.title, how: shownHow(visible, m, how, couldMatch), held: m.held, joinedAt }
     })
     const history: IdentityHistoryView[] = shownEntries.map(h => {
       const m = byRecord.get(h.recordId)
       return {
-        at: h.at, action: h.action, recordId: h.recordId, how: h.how !== null && m ? shownHow(visible, m, h.how) : h.how, proposalId: h.proposalId,
+        at: h.at, action: h.action, recordId: h.recordId, how: h.how !== null && m ? shownHow(visible, m, h.how, couldMatch) : h.how, proposalId: h.proposalId,
         actor: { kind: h.actorKind, userId: h.actorId },
       }
     })
@@ -254,6 +278,14 @@ export function createIdentityService(deps: IdentityDeps) {
   }
 
   return {
+    /**
+     * Lets every live 相手 not yet in an identity join one, as every call here does first — for a reader of the groups
+     * elsewhere (探す's 相手 summary), so what it shows does not wait for an unrelated lookup. Writes only memberships.
+     */
+    catchUp(member: Member): void {
+      context(member)
+    },
+
     /** GET …/identities/records/:recordId — the 相手's identity, as far as the caller can read. */
     ofRecord(member: Member, recordId: string): Outcome<IdentityView> {
       const c = context(member)
@@ -423,16 +455,19 @@ export function createIdentityService(deps: IdentityDeps) {
         const live = readable(ctx, rows.map(m => m.recordId))
         return rows.filter(m => {
           const row = live.get(m.recordId)
-          return !m.held && row !== undefined && ctx.counterparts.has(row.type) && autoMatchAllowed(theAddress, { marked: ctx.marked.has(row.type) })
+          return !m.held && row !== undefined && ctx.counterparts.has(row.type) && autoMatchAllowed(theAddress, { marked: isMarked(ctx, row) })
         })
       }
       const byEmail = seeds(ids.withKeys(email, null).filter(m => m.email === email))
       const byDomain = domain ? seeds(ids.withKeys(null, domain).filter(m => m.kind === 'company' && m.domain === domain)) : []
+      // One group only: marked records the address reaches in two groups nobody put together (made before the mark,
+      // split apart, approved apart) are candidates of each other, not one answer — none is (Codex review 2026-12-14).
+      const one = (rows: IdentityMemberRow[]) => (new Set(rows.map(r => r.identityId)).size === 1 ? gather(rows) : [])
       // Only the stated kinds: a 相手 of unstated kind (no counterpart_kind) is neither the person nor the
       // company of the address — the inbox would link it as "the one person" (identity.md "Kinds").
       return ok({
-        person: gather(byEmail.filter(m => m.kind === 'person')),
-        company: [...new Set([...gather(byEmail.filter(m => m.kind === 'company')), ...gather(byDomain)])],
+        person: one(byEmail.filter(m => m.kind === 'person')),
+        company: one([...byEmail.filter(m => m.kind === 'company'), ...byDomain]),
       })
     },
   }

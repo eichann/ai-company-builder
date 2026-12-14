@@ -28,6 +28,8 @@ export interface RecordFindDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
   concerned?: ConcernedReading
   companyData: CompanyDataSource
+  /** Lets new 相手 join their identity first (services/identities.ts `catchUp`), so a summary spans the groups as they are. */
+  catchUpIdentities?: (member: Member) => void
 }
 
 /** Hits answered (newest first); `total` still counts every readable match. */
@@ -175,9 +177,11 @@ export function createRecordFind(deps: RecordFindDeps) {
       const { rows: visible, capped } = readableCandidates(c.records, { text }, keepPrimed(c.reader, r => c.reader.record(r) && !c.old.has(r.id)), Infinity)
       const hits = hitsOf(c.records, c.reader, c.defs, member, visible.slice(0, FIND_MAX_HITS), c.old)
       const words = foldAsciiCase(text)
-      const hubs = hits
+      const hubHits = hits
         .filter(h => isHubType(c.defs.get(h.record.type)?.definition) && foldAsciiCase(h.record.title.normalize('NFC')).includes(words))
         .slice(0, FIND_MAX_HUBS)
+      if (hubHits.some(h => implementsInterface(c.defs.get(h.record.type)?.definition, 'actor'))) deps.catchUpIdentities?.(member)
+      const hubs = hubHits
         .map(h => hubOf(c.records, c.identities, c.reader, c.defs, visible.find(r => r.id === h.record.id)!, b.today as string, member.userId))
       return ok({ total: visible.length, ...(capped ? { more: true as const } : {}), hits, hubs })
     },

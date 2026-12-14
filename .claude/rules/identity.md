@@ -36,8 +36,11 @@ connectors only propose here. No screen until stage 5.
   address — is never joined to another nor joined by one, whichever is made first; it still gets an
   identity of its own (so it can be viewed, proposed and approved: candidates stay candidates). The
   mark is read when matching, never stored with a member: **taking it off splits nothing** already
-  together (new records just stop joining), **putting it on re-matches nothing** already there
-  (catch-up never takes a member again; only records that come later join). A new version may change
+  together (new records just stop joining), **putting it on re-matches nothing** already there: a
+  record counts as marked only when its type carries the mark now **and did when the record was made**
+  (`isMarked`: `createdAt` at or after the oldest stored version of the type's latest unbroken marked
+  run), so records made before — already in a group of their own or caught up only now — are neither
+  joined nor joined by later ones; only records made from then on match. A new version may change
   whether a type is marked only by writing `auto_match` (`compareTypeDefinitions`: renaming
   `counterpart` → `actor` alone would turn matching off — breaking until `auto_match: true` or
   `false` is written). Every key lookup and membership write is listed in
@@ -126,15 +129,30 @@ a held record ("Split"). **Kinds**: `person` holds only records of kind `person`
 kind `company`; a 相手 of unstated kind (no `counterpart_kind`) is in neither — the inbox links
 `person[0]` as "the one person" and minutes the company, and an unstated record may be either
 (before 2026-12-12 `person` took every kind but company).
-It starts only from a readable, not held 相手 **of a marked type** (`autoMatchAllowed`, the address
-the other side): an unmarked one sharing the address is a candidate, not who the address is, and its
+It starts only from a readable, not held, **marked** 相手 (`autoMatchAllowed`, the address the other
+side; `isMarked`): an unmarked one sharing the address is a candidate, not who the address is, and its
 group is never reached through it; a marked one's whole group is (an unmarked member a person
-approved into it included).
+approved into it included). **One group or none**, per kind (person; company = by address ∪ by
+domain): marked records of two groups nobody put together (made before the mark, approved apart)
+are candidates of each other, so the address resolves to nothing until a person approves them as one.
+
+What a reader is told of how a member joined (`how` email / domain) needs a **marked** member they
+read sharing that key: an unmarked one a person approved in never explains a match whose real
+partner is hidden from them (it then reads `new`).
+
+Similar records (`plugin-operation-similar.ts` `counterpartsOf`, plugins.md "Similar records") widen
+a 相手 to others of its company domain only when both types are marked (`autoMatchAllowed`); an
+unmarked 相手 is widened only by its identity (what a person approved). A meeting's まとまり
+suggestions by the attendees' domains (`minutes.ts` `bundleCandidates`) treat no 相手 as another
+(a person picks one) and are listed as such in `identity-match-paths.test.ts`, which also lists every
+records filter on `domain` / `email`.
 
 探す's 相手 summary (`record-find.ts` `hubOf`, records.md "探す") spans the identity: it goes on from
 every other live 相手 record of the hub's identity **that the caller reads** — never from one they
 cannot read, so a record they can read is never reached (or counted) through a group member hidden
-from them.
+from them. Before summing a 相手 hub, 探す lets new 相手 join their identity
+(`RecordFindDeps.catchUpIdentities` → `identities.catchUp`), so the summary does not wait for an
+unrelated identity call.
 
 ## Tests
 
