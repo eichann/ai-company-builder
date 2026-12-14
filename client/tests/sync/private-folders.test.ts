@@ -619,6 +619,55 @@ describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
     await settleAndCheck(world)
   })
 
+  // Audit #8 (2026-12-05): a link in place of a folder that never leaves the PC.
+  scenario('[LOCAL_ONLY_PATH] / [PERSONAL_PATH]: a link named .workspace or .personal never reaches the company, so a teammate\'s AI scratch is never written into a shared folder', async t => {
+    const { world, reader, other } = create(t)
+    ok(await other.sync(), 'other')
+    ok(await reader.sync(), 'reader')
+    // Committed by hand: the push checker refuses it, the app takes it out of the commit (kept on disk).
+    fs.symlinkSync('営業部', other.path('.workspace'))
+    fs.symlinkSync('.', other.path('営業部/.personal'))
+    other.world.git(other.dir, ['add', '-f', '.workspace', '営業部/.personal'])
+    other.world.git(other.dir, ['-c', 'user.name=o', '-c', 'user.email=o@example.com', 'commit', '-q', '-m', 'links'])
+    ok(await other.sync(), 'other')
+    assert.equal(world.serverTree().has('.workspace'), false, 'the .workspace link never reached the company')
+    assert.equal(world.serverTree().has('営業部/.personal'), false, 'the .personal link never reached the company')
+    assert.equal(fs.lstatSync(other.path('.workspace'), { throwIfNoEntry: false }), undefined, 'sync never follows a .workspace link: only the link went')
+    assert.ok(fs.lstatSync(other.path('営業部/.personal')).isSymbolicLink(), 'the .personal link stays on the PC that made it')
+    assert.equal(other.readText('営業部/提案.md'), '提案 v1\n', 'nothing the links pointed at changed')
+    // Made deeper on the PC and never committed by hand: sync leaves it out before committing.
+    fs.symlinkSync('../営業部', reader.path('人事/.backups'))
+    ok(await reader.sync(), 'reader')
+    assert.equal(world.serverTree().has('人事/.backups'), false, 'a link the sync stages is left out')
+    fs.unlinkSync(reader.path('人事/.backups'))
+    ok(await reader.sync(), 'reader')
+    assert.equal(fs.existsSync(reader.path('.workspace')), false, 'the teammate never received the link')
+    // The teammate's AI writes its scratch where .workspace is: it stays on that PC.
+    fs.mkdirSync(reader.path('.workspace'))
+    fs.writeFileSync(reader.path('.workspace/下書き.md'), 'scratch\n')
+    ok(await reader.sync(), 'reader')
+    assert.equal(world.serverFile('営業部/下書き.md'), null, 'the scratch file stayed on the PC')
+    fs.unlinkSync(other.path('営業部/.personal'))
+    fs.rmSync(reader.path('.workspace'), { recursive: true, force: true })
+    await settleAndCheck(world)
+  })
+
+  scenario('a .backups that is a link is never followed: old backups are pruned only in the real folder', async t => {
+    const { world, reader } = create(t)
+    ok(await reader.sync(), 'reader')
+    const outside = path.join(world.root, 'outside-of-the-company')
+    const old = path.join(outside, '2026-01-01T00-00-00-000')
+    fs.mkdirSync(old, { recursive: true })
+    fs.writeFileSync(path.join(old, 'keep.md'), 'not a backup\n')
+    const longAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000)
+    fs.utimesSync(old, longAgo, longAgo)
+    fs.rmSync(reader.path('.backups'), { recursive: true, force: true })
+    fs.symlinkSync(outside, reader.path('.backups'))
+    ok(await reader.sync(), 'reader')
+    assert.equal(fs.readFileSync(path.join(old, 'keep.md'), 'utf-8'), 'not a backup\n', 'nothing outside the company folder was deleted')
+    assert.equal(fs.lstatSync(reader.path('.backups'), { throwIfNoEntry: false })?.isSymbolicLink() ?? false, false, 'the link is gone, nothing it pointed at')
+  })
+
   scenario('the AI may not write into a private folder the member may only read', async t => {
     const world = World.create(t, { members: [{ name: 'viewer' }] })
     world.createPrivateFolder('役員', { viewers: ['viewer'], editors: [] })

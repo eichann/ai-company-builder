@@ -29,7 +29,8 @@
  * `attachmentsShown` (the sha256 of each file the person was shown): an app that cannot show
  * files cannot send them unseen (ATTACHMENTS_NOT_SHOWN). Codes: ATTACHMENT_INVALID (400, `problems`),
  * ATTACHMENT_NOT_HERE (400: a reply or a Slack reply), ATTACHMENT_NOT_FOUND (404),
- * ATTACHMENT_GONE (410: the bytes were deleted 30 days after sending), ATTACHMENT_CHANGED (409: the
+ * ATTACHMENT_GONE (410 on download, 409 on send: the bytes were deleted 30 days after sending,
+ * or 90 days after a draft last changed), ATTACHMENT_CHANGED (409: the
  * stored file no longer matches; nothing sent), ATTACHMENTS_NOT_SHOWN (409).
  *
  * Refusal codes: MAIL_NOT_FOUND (404, also another company's / another member's
@@ -112,8 +113,10 @@ export interface MailAttachmentView {
   name: string
   size: number
   sha256: string
-  /** True once the bytes were deleted (30 days after sent / discarded); the name and size stay. */
+  /** True once the bytes were deleted (30 days after sent / discarded, or 90 days after a draft last changed); the name and size stay. */
   bytesDeleted: boolean
+  /** With `bytesDeleted`: why, in plain Japanese (the card and the AI show it as is). Absent from an older server. */
+  bytesDeletedText?: string
 }
 
 export interface MailRecipientsView {

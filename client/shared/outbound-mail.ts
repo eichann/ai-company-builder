@@ -80,7 +80,8 @@ export const MAIL_WORDS = {
   attachments: '付いているファイル',
   openAttachment: '開いて確かめる',
   removeAttachment: '外す',
-  attachmentGone: '送ってから30日たったため、サーバーから消しました',
+  /** An older server gives no reason (its only rule was 30 days after sent / discarded): neutral words. */
+  attachmentGone: '保存の期間を過ぎたため、サーバーから消しました',
   attachmentsConfirm: '付いているファイルも、このまま送ります。中身は「開いて確かめる」で見られます。',
   attachmentOpened: 'ファイルを開きました。',
   alreadySentOpen: '開く',
@@ -179,7 +180,9 @@ function readAttachments(v: unknown): MailAttachmentView[] {
     const a = x as Record<string, unknown>
     if (typeof a.name !== 'string' || sanitizeAttachmentName(a.name) !== a.name || typeof a.size !== 'number' || !Number.isInteger(a.size) || a.size <= 0
       || typeof a.sha256 !== 'string' || !SHA256_HEX_RE.test(a.sha256)) return []
-    out.push({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: a.bytesDeleted === true })
+    const gone = a.bytesDeleted === true
+    const why = gone && typeof a.bytesDeletedText === 'string' && a.bytesDeletedText.length > 0 && a.bytesDeletedText.length <= 200 ? a.bytesDeletedText : null
+    out.push({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: gone, ...(why ? { bytesDeletedText: why } : {}) })
   }
   return out
 }
@@ -214,7 +217,8 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
     cc: draft.cc.map(r => ({ ref: r.ref, email: r.email, name: r.name, source: r.source })),
     subject: draft.subject, body: draft.body,
     // Names and sizes only (never a path): the member opens each file on the card.
-    attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size })),
+    // A file retention removed says so (the member attaches it again to send it).
+    attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size, ...(a.bytesDeleted ? { removed: a.bytesDeletedText ?? MAIL_WORDS.attachmentGone } : {}) })),
     instruction: shown ? SHOWN_INSTRUCTION[draft.state] : 'The draft is shown to the member as a card. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. To change it, call mail_draft_update with this version as expectedVersion.',
   }
 }
@@ -229,7 +233,7 @@ const SHOWN_INSTRUCTION: Record<OutboundMailState, string> = {
 export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。'
 
 /** 「開いて確かめる」: the file was saved on this PC and handed to the viewer, or why not. */
-export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string }
+export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string; code?: string }
 
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */
 export type OutboundMailResult =

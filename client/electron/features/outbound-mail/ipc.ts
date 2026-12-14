@@ -83,7 +83,11 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     if (!res.ok) {
       const json = (await res.json().catch(() => null)) as { error?: unknown; code?: unknown } | null
       log.warn(`[outbound-mail] attachment: answered ${res.status}${typeof json?.code === 'string' ? ` ${json.code}` : ''}`)
-      return { success: false, offline: res.status >= 500, error: typeof json?.error === 'string' && res.status < 500 ? json.error : refused.error }
+      return {
+        success: false, offline: res.status >= 500, error: typeof json?.error === 'string' && res.status < 500 ? json.error : refused.error,
+        // ATTACHMENT_GONE: the card reads the draft again (its list then says which file to attach again).
+        ...(json?.code === 'ATTACHMENT_GONE' ? { code: 'ATTACHMENT_GONE' } : {}),
+      }
     }
     const bytes = new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0)))
     if (!looksLikePdf(bytes) || createHash('sha256').update(bytes).digest('hex') !== sha256) return refused
