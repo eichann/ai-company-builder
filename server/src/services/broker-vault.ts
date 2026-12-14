@@ -144,8 +144,9 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
         if (sealed.kekId === c.kekId) { current++; continue }
         try {
           const next = await c.rewrap(sealed, brokerSecretContext(companyId, keyId))
-          brokerKeys.rewrap(companyId, keyId, next.wrappedKey, next.kekId)
-          rewrapped++
+          // Replaced meanwhile: the new secret stays, counted as failed like the others below.
+          if (brokerKeys.rewrap(companyId, keyId, sealed, next.wrappedKey, next.kekId)) rewrapped++
+          else failed++
         } catch {
           failed++
         }

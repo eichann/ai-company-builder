@@ -394,21 +394,26 @@ docker compose up -d api   # ログに "Key broker: on" と出ます
 漏れたおそれがあるとき、または決めた周期で行います。これで暗号化しているもの（API キー、Webhook の秘密、Google・Slack のつなぎの秘密とメンバーの許可）がすべて新しい KEK に移り、登録し直す必要はありません。
 
 ```bash
-OLD=$(grep '^BROKER_KEK_HOST_FILE=' .env | cut -d= -f2-)      # いま使っている KEK
-NEW=/etc/acb/broker-kek-$(date +%Y%m%d)                        # 毎回新しい名前
-docker compose run --rm --no-deps --user 0:0 -v /etc/acb:/kek api \
-  node --import tsx src/cli/generate-broker-kek.ts "/kek/$(basename "$NEW")"
-sudo chown --reference="$OLD" "$NEW"                           # 古いものと同じ持ち主（ACB_UID:ACB_GID）、mode 600
-docker compose stop api                                        # 動いている api は古い KEK しか知らないため止める
-sudo cp -a data "data.before-kek-rotation-$(date +%Y%m%d)"     # 控え（古い KEK でしか開けません）
-docker compose run --rm --no-deps -v "$OLD:/run/kek/previous:ro" -v "$NEW:/run/kek/next:ro" api \
-  node --import tsx src/cli/rotate-broker-kek.ts /run/kek/previous /run/kek/next \
-  && sed -i "s|^BROKER_KEK_HOST_FILE=.*|BROKER_KEK_HOST_FILE=$NEW|" .env \
-  && docker compose up -d api                                  # 「0 failed」のときだけ。ログに新しい id が出ます
+( set -eu                                                       # どれかが失敗したらそこで止まり、後ろは動きません
+  unset BROKER_KEK_HOST_FILE                                    # シェルで export した値ではなく .env の値を使う
+  DC="docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml"
+  OLD=$(grep '^BROKER_KEK_HOST_FILE=' .env | cut -d= -f2- | tr -d '"'"'"' ')
+  NEW=/etc/acb/broker-kek-$(date +%Y%m%d)                       # 毎回新しい名前（作るコマンドは上書きしません）
+  $DC run --rm --no-deps --user 0:0 -v /etc/acb:/kek api \
+    node --import tsx src/cli/generate-broker-kek.ts "/kek/$(basename "$NEW")"
+  sudo chown --reference="$OLD" "$NEW"                          # 古いものと同じ持ち主（ACB_UID:ACB_GID）、mode 600
+  $DC stop api                                                  # 動いている api は古い KEK しか知らないため止める
+  sudo cp -a data "data.before-kek-rotation-$(date +%Y%m%d)"    # 控え（古い KEK でしか開けません）
+  $DC run --rm --no-deps -v "$OLD:/run/kek/previous:ro" -v "$NEW:/run/kek/next:ro" api \
+    node --import tsx src/cli/rotate-broker-kek.ts /run/kek/previous /run/kek/next
+  sed -i "s|^BROKER_KEK_HOST_FILE=.*|BROKER_KEK_HOST_FILE=$NEW|" .env
+  $DC up -d api                                                 # 「0 failed」のときだけここまで来ます。ログに新しい id が出ます
+)
 ```
 
 - 2つのファイルは1つずつ読み取り専用で渡します（api のユーザーは root だけの `/etc/acb` に入れないため）。
-- **失敗が出たら**（終了コード 1）、`.env` も api もそのままですが、一部の秘密はもう新しい KEK に移っています。**api を起動しないでください。** 2つのファイルを残したまま、`docker compose run … rotate-broker-kek.ts …` の行（続く `&&` の行ごと）を `0 failed` になるまでもう一度実行します（2回目は残りだけを移します）。直らなければ `data/` を控えから戻し、古い KEK のまま起動します。
+- 本番用の compose ファイル（ステップ 2）向けに書いています。リポジトリ直下の `docker-compose.yml` で動かしているなら、`DC` から `--project-directory . -f …` を外します。
+- **`rotate-broker-kek.ts` が失敗を出したら**（終了コード 1）、`.env` も api もそのままですが、一部の秘密はもう新しい KEK に移っています。**api を起動しないでください。** 2つのファイルを残したまま、そのコマンドを（`OLD` は `.env` にあるファイル、`NEW` は今日の `/etc/acb/broker-kek-<日付>`）もう一度実行し、`0 failed` になってから `sed` と `up` の行を実行します（2回目は残りだけを移します）。直らなければ `data/` を控えから戻し、古い KEK のまま起動します。それより前（作る・止める・控え）で止まったときは何も移っていません。原因を直し、止めていたら api を起動し直し、作りかけの新しい KEK ファイルを消してから最初からやり直します。
 - ちょうどそのとき Google・Slack の許可をしていたメンバーは、もう一度ボタンを押します。
 - 新しいファイルの控えをパスワード管理ツールに保管します。古いものは、入れ替え前のバックアップを残している間は残し（それを開くのに要ります）、その後に消します。
 

@@ -108,7 +108,7 @@ up by the owner, 2026-10-30: right after the two dials).
   sign-in started in the last 10 minutes (`oauth_pending`, single use: the member presses 「… で許可」 again).
   Contexts are built only by `broker-vault.ts` (`grantSealContext`, `slackAppSealContext`,
   `googleClientSealContext`), so a secret is re-wrapped under exactly the binding it was sealed with.
-  A row changed while it runs keeps its newer value (compare-and-set) and counts as failed. Prints counts and
+  A row changed while it runs (broker keys too: `rewrap` compares the ciphertext and wrapped key read) keeps its newer value (compare-and-set) and counts as failed. Prints counts and
   one-way ids, never a key; exit 1 when anything failed — then some secrets are under the new KEK and some
   under the previous one, so the api stays stopped and both files are kept until a re-run says 0 failed (it
   re-wraps only what is left), or `data/` is restored from the backup. It reads `.env` like the server and

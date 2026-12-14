@@ -47,7 +47,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(`Do NOT start the api yet: ${failed} secret(s) are not under the new KEK (changed while this ran, sealed under a third KEK, or damaged), and the others already are. Keep the api stopped and BOTH files, run this again until 0 fail — or put the database back from the backup taken before and keep ${from}.`)
     return 1
   }
-  console.log(`Next: point BROKER_KEK_HOST_FILE at the new file, start the api (the log says "Key broker: on (key-encryption key ${to})"), keep the previous file's copy until you have checked it.`)
+  console.log(`Next: point the server at the new file (BROKER_KEK_HOST_FILE in .env with Docker, BROKER_KEK_FILE otherwise), start the api (the log says "Key broker: on (key-encryption key ${to})"), keep the previous file's copy until you have checked it.`)
   return 0
 }
 

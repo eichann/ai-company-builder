@@ -86,6 +86,21 @@ describe('the broker vault', () => {
     expect(await onlyNew.reveal('c2', 'k2')).toBe(FAKE_KEY)
   })
 
+  it('a key replaced while the re-wrap ran keeps its new secret, and the re-wrap says it failed', async () => {
+    const w = world()
+    await store(w, 'c1', 'k1')
+    const replacement = await w.vault.seal('c1', 'k1', 'fake-replacement-NOT-REAL-000000')
+    // The admin replaces the key between the read and the write of the re-wrap.
+    const racing = { ...w.brokerKeys, allSealed: () => {
+      const items = w.brokerKeys.allSealed()
+      w.brokerKeys.replaceSecret('c1', 'k1', replacement, 'REAL', w.at, 'u', { id: 'h-r', changedAt: w.at, changedBy: 'u', keyId: 'k1', action: 'replace', change: '{}' })
+      return items
+    } }
+    const rotating = createBrokerVault({ brokerKeys: racing, brokerCipher: { enabled: true, cipher: localSecretCipher(randomBytes(32), [w.kek]) } })
+    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 0, current: 0, failed: 1 })
+    expect(await w.vault.reveal('c1', 'k1')).toBe('fake-replacement-NOT-REAL-000000')
+  })
+
   it('a new KEK: rewrapAll also keeps webhook endpoints\' signing secrets (current and previous) readable', async () => {
     const w = world()
     const secrets = sqliteWebhookSecretRewrap(w.conn)
