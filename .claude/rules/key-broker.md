@@ -8,6 +8,8 @@ paths:
   - "server/src/adapters/sqlite/key-broker.ts"
   - "server/src/services/broker-vault.ts"
   - "server/src/cli/generate-broker-kek.ts"
+  - "server/src/cli/rotate-broker-kek.ts"
+  - "server/src/composition/broker-vault.ts"
   - "server/tests/unit/local-secret-cipher.test.ts"
   - "server/tests/unit/broker-kek.test.ts"
   - "server/tests/unit/broker-audience-diff.test.ts"
@@ -83,7 +85,8 @@ up by the owner, 2026-10-30: right after the two dials).
   open. A KMS later is a new `KeyWrapper`; `vault.rewrapAll()` re-wraps data keys only (the
   ciphertext never changes, nothing is registered again). `envelopeSecretCipher(current,
   previous)` opens rows of a retiring KEK while they are re-wrapped. `rewrapAll` also re-wraps webhook endpoints'
-  signing secrets (`webhooks.md`: current and previous, a compare-and-set per row).
+  signing secrets (`webhooks.md`: current and previous, a compare-and-set per row) and the connections' secrets
+  (below, "Rotating the KEK").
 - **KEK source**: `BROKER_KEK_FILE` (`lib/config.ts`), loaded once by `adapters/kek-file.ts`
   in `composition.ts`. The file holds 32 random bytes as base64. Refused (broker off, reason in
   the log, never the value): unset / empty / a character device (compose mounts `/dev/null`
@@ -96,6 +99,25 @@ up by the owner, 2026-10-30: right after the two dials).
   `DATA_DIR`) — in production through `docker compose run --rm --no-deps -v /etc/acb:/kek api
   node --import tsx src/cli/generate-broker-kek.ts /kek/broker-kek` (`.env.example`,
   `docs/self-hosting/README*.md`). Keep a copy off the server (password manager).
+- **Rotating the KEK** (owner decision 2026-12-14, audit 中10): `src/cli/rotate-broker-kek.ts <previous KEK
+  file> <new KEK file>` (its own composition root; both files checked like the server's; refuses the same KEK
+  twice) runs `vault.rewrapAll()` over everything sealed under the KEK — broker keys, webhook secrets
+  (current and previous), the Google client secret, members' refresh tokens (`connector_grants`, Google and
+  Slack; only active grants, compare-and-set) and the Slack app's three secrets — through
+  `composition/broker-vault.ts` `brokerVaultOver`, the one list the server uses too. Left out on purpose: a
+  sign-in started in the last 10 minutes (`oauth_pending`, single use: the member presses 「… で許可」 again).
+  Contexts are built only by `broker-vault.ts` (`grantSealContext`, `slackAppSealContext`,
+  `googleClientSealContext`), so a secret is re-wrapped under exactly the binding it was sealed with.
+  Prints counts and one-way ids, never a key; exit 1 when anything failed (then the server must stay on the
+  previous KEK; a second run re-wraps only what is left). **Procedure** (`docs/self-hosting/README*.md`
+  "Rotating the KEK"): generate a new file → stop `api` → back up `data/` → run the command (`docker compose
+  run --rm --no-deps -v /etc/acb:/kek api node --import tsx src/cli/rotate-broker-kek.ts /kek/broker-kek
+  /kek/broker-kek-new`) → point `BROKER_KEK_HOST_FILE` at the new file → start `api` (log: the new id) →
+  store the new copy in the password manager, destroy the previous one once checked. The api is stopped
+  because a running server holds only the previous KEK. Database backups taken before the rotation still
+  need the previous KEK (keep it as long as those backups). Tests: `tests/unit/broker-vault.test.ts`
+  (each kind re-wrapped and opened with the new KEK alone, a stopped grant never brought back),
+  `tests/unit/broker-kek.test.ts` 「rotating」 (the command end to end, refusals).
 - **Tables** (`db/schema/broker.ts`): `broker_keys` (scope `company`|`user` + `owner_user_id`,
   `service`, `display_name`, `last4`, the sealed value `cipher_scheme`/`ciphertext`/`nonce`/
   `tag`/`wrapped_key`/`kek_id`, JSON `destinations` {hosts, pathPrefixes, models}, JSON

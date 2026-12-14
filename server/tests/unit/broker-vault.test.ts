@@ -12,7 +12,12 @@ import { initDatabase } from '../../src/db'
 import { sqliteKeyBrokerRepository } from '../../src/adapters/sqlite/key-broker'
 import { localSecretCipher } from '../../src/adapters/local-secret-cipher'
 import { sqliteWebhookSecretRewrap } from '../../src/adapters/sqlite/webhooks'
-import { BrokerDisabledError, createBrokerVault } from '../../src/services/broker-vault'
+import { sqliteConnectorSecretRewrap } from '../../src/adapters/sqlite/connectors'
+import { sqliteSlackSecretRewrap } from '../../src/adapters/sqlite/slack'
+import { brokerVaultOver } from '../../src/composition/broker-vault'
+import {
+  BrokerDisabledError, createBrokerVault, googleClientSealContext, grantSealContext, slackAppSealContext,
+} from '../../src/services/broker-vault'
 import type { BrokerKeyRow } from '../../src/ports/key-broker'
 
 const FAKE_KEY = 'fake-test-key-NOT-REAL-vault-0123456789'
@@ -117,6 +122,60 @@ describe('the broker vault', () => {
     expect(await rotating.rewrapAll()).toEqual({ rewrapped: 0, current: 0, failed: 0 })
     const [now] = real.all()
     expect(now.sealed).toEqual(revokedTo)
+  })
+
+  /** The Google client secret, a Google and a Slack grant (one more stopped: no token) and the Slack app's secrets, sealed under `w.kek`. */
+  async function connectorWorld() {
+    const w = world()
+    const seal = (ctx: Parameters<typeof w.vault.sealConnector>[0], v: string) => w.vault.sealConnector(ctx, v).then(s => JSON.stringify(s))
+    w.conn.prepare(`INSERT INTO google_oauth_clients (company_id, client_id, secret_last4, client_secret_sealed, domain, enabled, created_at, created_by, updated_at, updated_by)
+      VALUES ('c1', 'cid', 'REAL', ?, 'example.com', 1, ?, 'u', ?, 'u')`).run(await seal(googleClientSealContext('c1'), 'google-client-NOT-REAL'), w.at, w.at)
+    const grant = w.conn.prepare(`INSERT INTO connector_grants (company_id, user_id, provider, grant_id, account_email, scopes, refresh_token_sealed, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'a@example.com', '[]', ?, ?, ?, ?)`)
+    grant.run('c1', 'u1', 'google', 'g1', await seal(grantSealContext('google', 'c1', 'g1'), 'google-refresh-NOT-REAL'), 'active', w.at, w.at)
+    grant.run('c2', 'u1', 'slack', 's1', await seal(grantSealContext('slack', 'c2', 's1'), 'slack-user-NOT-REAL'), 'active', w.at, w.at)
+    grant.run('c1', 'u2', 'google', 'g2', null, 'stopped', w.at, w.at)
+    w.conn.prepare(`INSERT INTO slack_apps (company_id, team_id, client_id, client_secret_sealed, client_secret_last4, signing_secret_sealed, bot_token_sealed,
+      created_at, created_by, updated_at, updated_by) VALUES ('c2', 'T1', 'cid', ?, 'REAL', ?, ?, ?, 'u', ?, 'u')`)
+      .run(await seal(slackAppSealContext('c2', 'client-secret'), 'slack-client-NOT-REAL'), await seal(slackAppSealContext('c2', 'signing-secret'), 'slack-signing-NOT-REAL'),
+        await seal(slackAppSealContext('c2', 'bot-token'), 'slack-bot-NOT-REAL'), w.at, w.at)
+    const sources = { connectorSecrets: sqliteConnectorSecretRewrap(w.conn), slackSecrets: sqliteSlackSecretRewrap(w.conn) }
+    return { ...w, sources }
+  }
+
+  it('a new KEK: rewrapAll also moves the Google client secret, members\' refresh tokens and the Slack app\'s secrets', async () => {
+    const w = await connectorWorld()
+    const before = w.sources.connectorSecrets.all()
+    const newKek = randomBytes(32)
+    // The server's own vault (and the rotation command's): every kind of sealed secret is on its list.
+    const rotating = brokerVaultOver(w.conn, { enabled: true, cipher: localSecretCipher(newKek, [w.kek]) })
+    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 6, current: 0, failed: 0 })
+    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 0, current: 6, failed: 0 })
+    // Each opens with the new KEK alone, under the binding it was sealed with; the ciphertext never changed.
+    const onlyNew = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(newKek) } })
+    const opened: string[] = []
+    for (const s of w.sources.connectorSecrets.all()) {
+      opened.push(await onlyNew.openConnector(s.kind === 'google-client' ? googleClientSealContext(s.companyId) : grantSealContext(s.provider, s.companyId, s.grantId), s.sealed))
+    }
+    for (const s of w.sources.slackSecrets.all()) opened.push(await onlyNew.openConnector(slackAppSealContext(s.companyId, s.which), s.sealed))
+    expect(opened.sort()).toEqual(['google-client-NOT-REAL', 'google-refresh-NOT-REAL', 'slack-bot-NOT-REAL', 'slack-client-NOT-REAL', 'slack-signing-NOT-REAL', 'slack-user-NOT-REAL'])
+    expect(w.sources.connectorSecrets.all().map(s => s.sealed.ciphertext)).toEqual(before.map(s => s.sealed.ciphertext))
+    // The stopped grant holds no token, before or after.
+    expect(w.conn.prepare("SELECT refresh_token_sealed FROM connector_grants WHERE grant_id = 'g2'").get()).toEqual({ refresh_token_sealed: null })
+  })
+
+  it('a re-wrap never brings back a grant stopped or a secret replaced while it ran', async () => {
+    const w = await connectorWorld()
+    const real = w.sources
+    const replaced = JSON.stringify(await w.vault.sealConnector(slackAppSealContext('c2', 'bot-token'), 'slack-bot-new-NOT-REAL'))
+    const racing = {
+      connectorSecrets: { all: () => { const items = real.connectorSecrets.all(); w.conn.prepare("UPDATE connector_grants SET status = 'stopped', refresh_token_sealed = NULL WHERE grant_id = 'g1'").run(); return items }, save: real.connectorSecrets.save },
+      slackSecrets: { all: () => { const items = real.slackSecrets.all(); w.conn.prepare("UPDATE slack_apps SET bot_token_sealed = ? WHERE company_id = 'c2'").run(replaced); return items }, save: real.slackSecrets.save },
+    }
+    const rotating = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(randomBytes(32), [w.kek]) }, ...racing })
+    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 4, current: 0, failed: 0 })
+    expect(w.conn.prepare("SELECT refresh_token_sealed FROM connector_grants WHERE grant_id = 'g1'").get()).toEqual({ refresh_token_sealed: null })
+    expect(w.conn.prepare("SELECT bot_token_sealed FROM slack_apps WHERE company_id = 'c2'").get()).toEqual({ bot_token_sealed: replaced })
   })
 
   it('without a KEK the broker is off and says why; nothing is sealed or revealed', async () => {

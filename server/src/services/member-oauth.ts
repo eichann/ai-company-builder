@@ -26,7 +26,7 @@ import type { ConnectorChangeRow, ConnectorGrantRow, ConnectorProvider, Connecto
 import type { TokenDigest } from '../ports/key-broker'
 import { logError } from '../lib/error-log'
 import type { Member } from './access'
-import type { BrokerVault, ConnectorSecretContext } from './broker-vault'
+import { grantSealContext, type BrokerVault } from './broker-vault'
 
 /** Emails compared as ACB stores them (`normalizeEmail`); an unreadable one matches nothing. Provider-neutral. */
 function sameEmail(a: string, b: string): boolean {
@@ -45,11 +45,6 @@ export type GrantChangeAction = 'grant' | 'grant-revoked' | 'grant-stopped' | 'g
 /** Where the provider sends the browser back (Google's is registered in each company's Google Cloud client). */
 export function oauthCallbackPath(provider: ConnectorProvider): string {
   return `/api/oauth/${provider}/callback`
-}
-
-/** Where a member's refresh token is sealed: per provider, bound to the company and the grant. */
-export function grantSealContext(provider: ConnectorProvider, companyId: string, grantId: string): ConnectorSecretContext {
-  return { purpose: `acb-${provider}-grant`, companyId, id: grantId }
 }
 
 export interface OAuthTokens {

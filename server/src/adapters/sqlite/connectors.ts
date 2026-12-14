@@ -4,7 +4,9 @@
  * Sealed secrets are stored as their JSON envelope only.
  */
 import type Database from 'better-sqlite3'
-import type { ConnectorChangeRow, ConnectorGrantRow, ConnectorProvider, ConnectorRepository, GoogleRelaySettingsRow, OAuthClientRow, OAuthPendingRow } from '../../ports/connectors'
+import type {
+  ConnectorChangeRow, ConnectorGrantRow, ConnectorProvider, ConnectorRepository, ConnectorSecretRewrap, GoogleRelaySettingsRow, OAuthClientRow, OAuthPendingRow,
+} from '../../ports/connectors'
 import type { SealedSecret } from '../../ports/secret-cipher'
 
 type ClientRow = {
@@ -255,6 +257,35 @@ export function sqliteConnectorRepository(conn: Database.Database, companyId: st
         conn.prepare('INSERT INTO connector_history (id, company_id, provider, action, user_id, at, by_user, change) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)')
           .run(historyId, companyId, 'roles', 'role-choice', at, by, JSON.stringify({ role, connectorId }))
       })()
+    },
+  }
+}
+
+/**
+ * Every sealed connector secret (the Google client secret, members' refresh tokens), for the operator's re-wrap under
+ * a new KEK (broker-vault.ts `rewrapAll`, cli/rotate-broker-kek.ts): the control plane, like the broker keys'.
+ * Pending sign-ins (`oauth_pending`, 10 minutes, single use) are left out.
+ */
+export function sqliteConnectorSecretRewrap(conn: Database.Database): ConnectorSecretRewrap {
+  const text = (s: SealedSecret) => JSON.stringify(s)
+  return {
+    all() {
+      const clients = conn.prepare('SELECT company_id, client_secret_sealed FROM google_oauth_clients')
+        .all() as Array<{ company_id: string; client_secret_sealed: string }>
+      const grants = conn.prepare('SELECT company_id, provider, grant_id, refresh_token_sealed FROM connector_grants WHERE refresh_token_sealed IS NOT NULL')
+        .all() as Array<{ company_id: string; provider: ConnectorProvider; grant_id: string; refresh_token_sealed: string }>
+      return [
+        ...clients.map(r => ({ kind: 'google-client' as const, companyId: r.company_id, sealed: sealedOf(r.client_secret_sealed) })),
+        ...grants.map(r => ({ kind: 'grant' as const, companyId: r.company_id, provider: r.provider, grantId: r.grant_id, sealed: sealedOf(r.refresh_token_sealed) })),
+      ]
+    },
+    save(secret, next) {
+      return secret.kind === 'google-client'
+        ? conn.prepare('UPDATE google_oauth_clients SET client_secret_sealed = ? WHERE company_id = ? AND client_secret_sealed = ?')
+          .run(text(next), secret.companyId, text(secret.sealed)).changes === 1
+        // (A grant revoked or stopped holds no token: the table's CHECK, so it never matches.)
+        : conn.prepare('UPDATE connector_grants SET refresh_token_sealed = ? WHERE company_id = ? AND provider = ? AND grant_id = ? AND refresh_token_sealed = ?')
+          .run(text(next), secret.companyId, secret.provider, secret.grantId, text(secret.sealed)).changes === 1
     },
   }
 }

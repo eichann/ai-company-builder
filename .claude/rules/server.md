@@ -25,7 +25,7 @@ routes/    HTTP only: a guard (routes/guards.ts), parsed input, call a service, 
                       private-folders.ts (scope repositories + their rows),
                       local-secret-cipher.ts, kek-file.ts, upstream-https.ts
 src/composition.ts — the only module that imports adapters (with its lane parts composition/*.ts); routes take `services` from it
-src/cli/           operator commands (generate-broker-kek.ts, company-archive.ts, erase-content.ts; read-only: identity-domain-rejudge.ts, interface-usage.ts — records.md "Interface inventory"), each its own composition root
+src/cli/           operator commands (generate-broker-kek.ts, rotate-broker-kek.ts, company-archive.ts, erase-content.ts; read-only: identity-domain-rejudge.ts, interface-usage.ts — records.md "Interface inventory"), each its own composition root
 ```
 
 - `server/tests/unit/layering.test.ts` enforces the direction: ports import only ports (and

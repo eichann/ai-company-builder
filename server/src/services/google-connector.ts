@@ -26,7 +26,7 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorChangeRow, ConnectorRepository } from '../ports/connectors'
 import { requireFullAccess, type Member } from './access'
-import type { BrokerVault } from './broker-vault'
+import { googleClientSealContext, type BrokerVault } from './broker-vault'
 import type { GoogleClient } from './google-client'
 import type { MemberOAuth } from './member-oauth'
 import { ok, refuse, type Outcome } from './outcome'
@@ -262,7 +262,7 @@ export function createGoogleConnector(deps: GoogleConnectorDeps) {
         return refuse('bad-request', '練習用の Google につながっているため、本物のクライアント シークレットは登録できません（練習用の値だけ）。', { code: 'REAL_KEY_ON_PRACTICE' })
       }
       const sealed = secret === null ? null : {
-        sealed: await brokerVault.sealConnector({ purpose: 'acb-google-client', companyId: member.companyId, id: 'google-client' }, secret),
+        sealed: await brokerVault.sealConnector(googleClientSealContext(member.companyId), secret),
         last4: secret.slice(-4),
       }
       connectors.saveClient({ clientId, domain: domain.value, at: clock.now(), by: member.userId }, sealed, change('client', member.userId, null, {

@@ -389,6 +389,26 @@ docker compose up -d api   # ログに "Key broker: on" と出ます
 - ファイルはチェックアウトの外、`data/` の外（`data/` のバックアップに含めない）、root だけが入れるフォルダーに置き、api の uid（`ACB_UID`）の持ち物・モード `600` にします。グループや他人が読める・`DATA_DIR` の中にある場合、サーバーは使いません。root の持ち物のままだとサーバーが読めず、ログに `cannot be opened (EACCES)` と出て預かりは止まったままになります。
 - 中身の控えをサーバーの外（パスワード管理ツール）に1つ保管してください。失うと、預けたキーはすべて読めなくなります。
 
+#### 鍵の鍵（KEK）の入れ替え
+
+漏れたおそれがあるとき、または決めた周期で行います。これで暗号化しているもの（API キー、Webhook の秘密、Google・Slack のつなぎの秘密とメンバーの許可）がすべて新しい KEK に移り、登録し直す必要はありません。
+
+```bash
+docker compose run --rm --no-deps --user 0:0 -v /etc/acb:/kek api \
+  node --import tsx src/cli/generate-broker-kek.ts /kek/broker-kek-new
+sudo chown 1000:1000 /etc/acb/broker-kek-new
+docker compose stop api                       # 動いている api は古い KEK しか知らないため止める
+cp -a data data.before-kek-rotation           # 控え（古い KEK でしか開けません）
+docker compose run --rm --no-deps -v /etc/acb:/kek api \
+  node --import tsx src/cli/rotate-broker-kek.ts /kek/broker-kek /kek/broker-kek-new
+# 「… 0 failed.」なら切り替え。それ以外は古い KEK のまま、原因を直してからもう一度実行
+sed -i 's|^BROKER_KEK_HOST_FILE=.*|BROKER_KEK_HOST_FILE=/etc/acb/broker-kek-new|' .env
+docker compose up -d api                      # ログに新しい KEK の id が出ます
+```
+
+- ちょうどそのとき Google・Slack の許可をしていたメンバーは、もう一度ボタンを押します。
+- 新しいファイルの控えをパスワード管理ツールに保管します。古いものは、入れ替え前のバックアップを残している間は残し（それを開くのに要ります）、その後に消します。
+
 ### ポート
 
 | ポート | サービス | バインド | 用途 |

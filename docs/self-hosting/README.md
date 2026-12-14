@@ -419,6 +419,29 @@ docker compose up -d api   # the log says "Key broker: on"
 - Store a copy of its contents in a password manager, off the server. Without it, every stored
   key is unreadable after a loss of the server.
 
+#### Rotating the KEK
+
+Do this when the KEK may have been exposed, or on your own schedule. Everything sealed with it
+(API keys, webhook secrets, the Google and Slack connections' secrets and members' permissions)
+moves to the new KEK; nobody has to register anything again.
+
+```bash
+docker compose run --rm --no-deps --user 0:0 -v /etc/acb:/kek api \
+  node --import tsx src/cli/generate-broker-kek.ts /kek/broker-kek-new
+sudo chown 1000:1000 /etc/acb/broker-kek-new
+docker compose stop api                       # a running api knows only the old KEK
+cp -a data data.before-kek-rotation           # a backup (it still needs the old KEK)
+docker compose run --rm --no-deps -v /etc/acb:/kek api \
+  node --import tsx src/cli/rotate-broker-kek.ts /kek/broker-kek /kek/broker-kek-new
+# "… 0 failed." → switch; anything else → keep the old KEK and run it again after fixing the cause
+sed -i 's|^BROKER_KEK_HOST_FILE=.*|BROKER_KEK_HOST_FILE=/etc/acb/broker-kek-new|' .env
+docker compose up -d api                      # the log names the new KEK's id
+```
+
+- A member who was signing in with Google or Slack at that moment presses the button again.
+- Store the new file's copy in the password manager. Keep the old one as long as you keep backups
+  taken before the rotation (they open only with it); then destroy it.
+
 ### Ports
 
 | Port | Service | Binding | Purpose |
