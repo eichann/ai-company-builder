@@ -140,25 +140,28 @@ describe('request log', () => {
       vi.spyOn(services.departments, 'delete').mockRejectedValue(gitFailure()),
       vi.spyOn(services.departments, 'syncWithRepo').mockRejectedValue(gitFailure()),
     ]
-    const dept = db.prepare('SELECT id FROM departments WHERE company_id = ? LIMIT 1').get(co) as { id: string }
-    const base = `/api/companies/${co}/departments`
-    const requests: Array<[string, string, unknown?]> = [
-      ['POST', base, { name: 'rl-new', folder: 'rl-new' }],
-      ['PUT', `${base}/${dept.id}`, { name: 'rl-renamed' }],
-      ['DELETE', `${base}/${dept.id}`],
-      ['POST', `${base}/sync`],
-    ]
-    for (const [method, path, body] of requests) {
-      const res: Response = await app.request(`http://acb.test${path}`, {
-        method,
-        headers: { 'x-test-user': OWNER, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      })
-      const text = await res.text()
-      expect(res.status, `${method} ${path}`).toBe(500)
-      for (const leaked of [SECRET_FOLDER, 'Command failed', '/srv/acb']) expect(text, `${method} ${path}`).not.toContain(leaked)
+    try {
+      const dept = db.prepare('SELECT id FROM departments WHERE company_id = ? LIMIT 1').get(co) as { id: string }
+      const base = `/api/companies/${co}/departments`
+      const requests: Array<[string, string, unknown?]> = [
+        ['POST', base, { name: 'rl-new', folder: 'rl-new' }],
+        ['PUT', `${base}/${dept.id}`, { name: 'rl-renamed' }],
+        ['DELETE', `${base}/${dept.id}`],
+        ['POST', `${base}/sync`],
+      ]
+      for (const [method, path, body] of requests) {
+        const res: Response = await app.request(`http://acb.test${path}`, {
+          method,
+          headers: { 'x-test-user': OWNER, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        })
+        const text = await res.text()
+        expect(res.status, `${method} ${path}`).toBe(500)
+        for (const leaked of [SECRET_FOLDER, 'Command failed', '/srv/acb']) expect(text, `${method} ${path}`).not.toContain(leaked)
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore()
     }
-    for (const spy of spies) spy.mockRestore()
   })
 
   it('prints the request id (also returned as X-Request-Id), method, route pattern, status, duration, company and user', async () => {

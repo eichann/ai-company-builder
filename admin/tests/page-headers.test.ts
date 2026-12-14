@@ -26,6 +26,7 @@ describe('the console page headers', () => {
       expect(h['X-Frame-Options'], page).toBe('DENY')
       expect(h['Content-Security-Policy'], page).toBe("frame-ancestors 'none'")
       expect(h['X-Content-Type-Options'], page).toBe('nosniff')
+      expect(h['Referrer-Policy'], page).toBe('same-origin')
     }
     for (const other of ['/api/me', '/api', '/manual', '/manual/index.html', '/manual-admin', '/manual-admin/index.html']) {
       expect(headersFor(other), other).toEqual({})
