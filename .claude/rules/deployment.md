@@ -146,7 +146,7 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   `127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16`, because behind Docker's published port the api's peer is the
   compose network's gateway (staging: its Caddy container). `ACB_WEBHOOK_FAILURES_PER_MINUTE` (60),
   `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (600), `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) tune it (`.env.example`; passed through by both compose files, staging
-  keeps the defaults). An edge (CDN / load balancer) put in front of Caddy later must be in Caddy's own
+  keeps the defaults). `MAIL_DAILY_SEND_LIMIT` (300, 1–100000; `outbound-mail.md` "Daily send limit") is passed through the same way. An edge (CDN / load balancer) put in front of Caddy later must be in Caddy's own
   `trusted_proxies` **and in `TRUSTED_PROXIES`**, or every client arrives as the edge's addresses (sign-in's
   limit then counts all of them as one). Only a proxy that **replaces** `X-Forwarded-For` (Caddy does) may be in
   it: with `BIND_ADDR=0.0.0.0` Docker's port forwarding shows every outside client as the network's gateway, so

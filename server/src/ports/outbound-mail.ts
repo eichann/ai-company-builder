@@ -155,6 +155,8 @@ export interface OutboundMailRepository {
    * (writing-style.md "ACB's own sends"). Pointers only.
    */
   sendsBy(userId: string, since: string, limit: number): OutboundSendRow[]
+  /** How many send rows a member started at or after `since`, whatever their outcome: the daily send limit's count. */
+  sendsStartedSince(userId: string, since: string): number
   /**
    * Per mail with a send that went out (sent): the lower-case domains of its recipients. Who asks counts only the mails
    * they read (outbound-mail.md "Who reads a sent mail": 「初めての相手」 never tells of a mail kept from them).
