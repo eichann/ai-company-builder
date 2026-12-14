@@ -386,14 +386,16 @@ what git actually sees through the app's `createGit`.
   pathspecs (restore, conflict `checkout --ours` / `add` / `rm`, untracking, the rejection
   recoveries' `rm` / `checkout` / `ls-tree`, `ls-files`, `diff`) goes after `--` through
   `literalPathspec(s)` (`client/shared/git-pathspec.ts`, the one place the `:(literal)` prefix is
-  written; `git-search.ts`, `git:revertFile` / `git:fileDiff` and the skill-use reporter use it too). Plain git
+  written; `git-search.ts`, `git:revertFile` / `git:fileDiff`, the skill-use reporter and a job's
+  `new_files` check use it too). Plain git
   read `note[1].md` as a pattern that also matches `note1.md`: restoring a deleted file checked
   the look-alike out over the member's unsynced edit, following a server deletion removed the
   look-alike for everyone, and an undone move put the look-alike back over the member's edit
   (audit 2026-12-05 中18 follow-up). `*`, `?` and `:` are refused by the server
   (`[WINPATH_DETECTED]`) but can still sit in a local, unpushed path. Left as they are, on
   purpose: commands that take plain file names (`update-index`, `hash-object`, `check-ignore`:
-  the prefix would become part of the name), the batch under `--literal-pathspecs`
+  the prefix would become part of the name; `check-ignore` still reads a leading `:` as magic, so
+  its paths go as `./<path>`: `large-files.ts`, `nested-repos.ts`), the batch under `--literal-pathspecs`
   (`nested-repos.ts`), case-insensitive folder specs `:(literal,icase)<folder>/` and exclusion
   specs (`:(exclude,…)`), the sparse-checkout and `.git/info/exclude` patterns (patterns by
   design; large-file lines escape their glob characters), the fixed `.gitignore` and `.`.

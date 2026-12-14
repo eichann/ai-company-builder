@@ -19,6 +19,7 @@ import { readdir, realpath, stat } from 'node:fs/promises'
 import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
 import { jobPathProblem } from '../../../../shared/core/jobs'
 import { diskKey } from '../../../../shared/core/paths'
+import { literalPathspec } from '../../../shared/git-pathspec'
 import {
   JOB_PC_STEP, jobFirstMessage, jobToolAccess, jobWriteArea, parseJobTurn, parseJobTurns,
   type JobFound, type JobToolAccess, type JobWriteArea, type QueuedJobTurn,
@@ -854,7 +855,7 @@ export async function newFilesByGit(git: Git, root: string, place: string, windo
     && await git(r.repo, ['merge-base', '--is-ancestor', window.sinceCommit, window.upto]).then(() => true, () => false)
     ? window.sinceCommit : null
   const range = from ? [`${from}..${window.upto}`] : [`--since=${new Date(Date.parse(window.since)).toISOString()}`, window.upto]
-  const outText = await git(r.repo, ['log', ...range, '--diff-filter=A', '--name-only', '--format=', '-z', '--', r.relInRepo]).catch(() => null)
+  const outText = await git(r.repo, ['log', ...range, '--diff-filter=A', '--name-only', '--format=', '-z', '--', literalPathspec(r.relInRepo)]).catch(() => null)
   if (outText === null) return null
   const files = [...new Set(outText.split('\0').map(x => x.trim()).filter(Boolean))]
   return files.slice(0, NEW_FILES_MAX).map(f => (r.repoPrefix ? `${r.repoPrefix}/${f}` : f))
