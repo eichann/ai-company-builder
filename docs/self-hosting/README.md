@@ -293,6 +293,9 @@ sudo apt install -y caddy
 ```bash
 sudo tee /etc/caddy/Caddyfile > /dev/null << 'EOF'
 your-domain.com {
+    # Browsers keep to https for this address (a year).
+    header Strict-Transport-Security "max-age=31536000"
+
     handle /api/* {
         reverse_proxy localhost:3001
     }

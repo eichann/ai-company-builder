@@ -7,7 +7,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import { auth, authDb } from './lib/auth'
-import { serverAuthSettings } from './lib/auth-settings'
+import { crossSiteRefused, serverAuthSettings } from './lib/auth-settings'
 import { meRoute } from './routes/me'
 import { privateHoldingRoute } from './routes/private-holding'
 import { companiesRoute } from './routes/companies'
@@ -107,6 +107,22 @@ app.use('*', cors({
   origin: serverAuthSettings().trustedOrigins,
   credentials: true,
 }))
+
+// A change sent with the sign-in cookie from a page sign-in does not trust is refused before any route
+// (server.md "Requests from another page", audit 2026-12-05 中2): SameSite=Lax still sends the cookie with a
+// form post from another subdomain of the same site.
+export const CROSS_SITE_REFUSED = {
+  error: 'このページの住所からの操作は受け付けていません。サーバーに登録した住所（PUBLIC_URL）で管理画面を開き直してください。',
+  code: 'CROSS_SITE_REFUSED',
+} as const
+app.use('/api/*', async (c, next) => {
+  const refused = crossSiteRefused(
+    { method: c.req.method, origin: c.req.header('origin'), cookie: c.req.header('cookie') },
+    serverAuthSettings().trustedOrigins,
+  )
+  if (refused) return c.json(CROSS_SITE_REFUSED, 403)
+  await next()
+})
 
 // Record the desktop-app build (X-ACB-Client-Version) per member and company.
 app.use('/api/*', clientActivityMiddleware)

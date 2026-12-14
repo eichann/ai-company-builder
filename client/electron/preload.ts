@@ -167,8 +167,16 @@ const api: ElectronAPI = {
   deleteItem: (path: string) => invoke('fs:delete', path),
   renameItem: (oldPath: string, newPath: string) => invoke('fs:rename', oldPath, newPath),
   moveItem: (sourcePath: string, destPath: string) => invoke('fs:move', sourcePath, destPath),
-  copyFromExternal: (sourcePath: string, destPath: string) => invoke('fs:copyFromExternal', sourcePath, destPath),
-  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  // The one way main reads a file outside the company folder (a Finder drop, copied in). Where that file lies comes
+  // only from Electron, for a File the OS handed the page — never a path the page names (audit 2026-12-05 #2: a script
+  // in the page copied ~/.ssh in, then read the copy). A path string, a File made in the page or anything else
+  // sends nothing (Electron throws for what is not a File, answers '' for one with no place on disk).
+  copyFromExternal: (file: File, destPath: string) => {
+    let sourcePath = ''
+    try { sourcePath = webUtils.getPathForFile(file) } catch { sourcePath = '' }
+    if (!sourcePath) return Promise.resolve({ success: false, error: 'Finder から入れたファイルではないため、取り込めません。' })
+    return invoke('fs:copyFromExternal', sourcePath, destPath)
+  },
   copyItem: (sourcePath: string, destPath: string) => invoke('fs:copy', sourcePath, destPath),
   getStats: (path: string) => invoke('fs:stat', path),
 

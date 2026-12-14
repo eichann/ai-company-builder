@@ -6,6 +6,7 @@
  * an ordinary consultation with the same words still gets it. (The connection's own drop: `tomari-tools.test.ts`.)
  */
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -31,7 +32,7 @@ async function turn(appSessionId: string) {
     },
   } as unknown as AgentConnection
   const { startChatServer } = await import('../electron/chat-server')
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     createConnection: () => connection,

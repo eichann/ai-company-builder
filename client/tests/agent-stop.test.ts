@@ -6,6 +6,7 @@
 // refused, running turns stop, each agent refuses a stopped kind of tool and
 // logs it `stopped`, sync's commit message falls back to the fixed text).
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -569,7 +570,7 @@ test('API key: a stopped kind is refused inside the tool and logged stopped', as
 test('the chat server refuses a new turn while the AI is stopped, before any agent starts', async () => {
   const { startChatServer } = await import('../electron/chat-server')
   let started = 0
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'api-key', getApiKey: () => { started++; return 'k' }, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     prepareAgentStop: async () => ({ refused: '管理者が AI の利用を一時停止しています。再開されるまでお待ちください。', toolStopped: () => 'all' }),
@@ -592,7 +593,7 @@ test('the chat server refuses a new turn while the AI is stopped, before any age
 test('「ブラウザ操作」 request: an administrator\'s stop of the turn reaches the request (its preview, reads and registration end)', async () => {
   const { startChatServer } = await import('../electron/chat-server')
   let signal: AbortSignal | undefined
-  const server: Awaited<ReturnType<typeof startChatServer>> = await startChatServer({
+  const server: Awaited<ReturnType<typeof startChatServer>> = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     createBrowserRequest: turn => { signal = turn.signal; return undefined },
@@ -622,7 +623,7 @@ test('titles: no AI is asked while the AI is stopped (the renderer keeps its own
   const { startChatServer } = await import('../electron/chat-server')
   let asked = 0
   let allowed = false
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'api-key', getApiKey: () => { asked++; return undefined }, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     oneShotAiAllowed: () => allowed,

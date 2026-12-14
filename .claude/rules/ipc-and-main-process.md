@@ -433,6 +433,12 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   before it had an owner goes to the signed-in account only when the company folder's git identity is its email
   (`legacyOwnerIsMe`), and is set aside otherwise — never handed to the next person. Users: the chat history, the private folders'
   list, the broker tokens, the AI policy, the record tokens' renewal, 所属.
+- **Reading outside the company folders** happens on one channel only, `fs:copyFromExternal`'s source (a Finder
+  drop), and that path never comes from the page: preload's `copyFromExternal(file: File, dest)` asks Electron
+  (`webUtils.getPathForFile`) where the member's dropped File lies and sends nothing otherwise — a script in the page
+  (an XSS) once named `~/.ssh/…` there and read the copy (audit 2026-12-05 #2). A new channel that reads outside goes
+  into `OUTSIDE_READS` in `tests/ipc-path-guard.test.ts` (its one preload caller must take a `File`); tests also
+  `preload-adapters.test.ts`.
 - Operations on the entry itself (`fs:delete`, rename/move source, `git:revertFile` of a new file)
   judge the link, not its target (delete uses `lstat`), so a link inside can still be removed. The
   file tree lists links without descending into them.
@@ -521,6 +527,9 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   scheme, no other shape of the declared one), which the shell opens only when an app on this computer takes it
   (`electron-adapter.ts` `openExternal`: `app.getApplicationNameForProtocol`, else refused so the screen opens the web
   page) (`electron/external-url.ts`; test `ipc-app.test.ts` 「…a connector's app link in its exact shape only…」).
+- A file the renderer names reaches a git pathspec as `:(literal)<path>` where git would match patterns
+  (`git:revertFile`: 「元に戻す」 of `a*.md` or `note[1].md` put back look-alikes without keeping them, audit 2026-12-05
+  中18; test `ipc-git.test.ts` 「…whose name reads as a pattern…」).
 - A commit the renderer names reaches git only as a hex object id (`commitIdArg`,
   `/^[0-9a-f]{4,64}$/i`, `git-search.ts`; `showCommitArgs` / `commitFileDiffArgs`), and paths
   always follow `--`. Other renderer-supplied git arguments are after `--`, behind `-e`, or

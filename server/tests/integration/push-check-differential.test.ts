@@ -227,6 +227,34 @@ function attemptSecretOnlyInIntermediateCommit(repo: Repo, a: Attempt, expectedE
 }
 
 /**
+ * The same intended difference on a new branch (audit 2026-12-05 中5): besides
+ * the files the tip commit added or changed (the legacy hook's whole scan),
+ * the push checker reads every commit new to the server once the repository
+ * has a ref, so a secret an earlier commit of the branch added — and the tip
+ * no longer touches — is named too. The expected output is the legacy output
+ * with `extraEntries` appended to its SECRET_DETECTED list (the legacy hook
+ * already rejects for the tip's files). Never applied.
+ */
+function attemptNewBranchHistory(repo: Repo, a: Attempt, extraEntries: string[]): void {
+  const stdin = a.updates.map(([ref, sha]) => `${repo.ref(ref)} ${sha} ${ref}\n`).join('')
+  for (const { label, env } of ROLE_ENVS) {
+    const legacy = runHook(legacyHook, repo.bare, stdin, env)
+    const next = runHook(newHook, repo.bare, stdin, env)
+    const what = `${a.label} [${label}]`
+    expect({ what, status: legacy.status, secret: legacy.stderr.includes('[SECRET_DETECTED]') }).toEqual({ what, status: 1, secret: true })
+    const lines = legacy.stderr.split('\n')
+    // The section's path lines: the first `  - ` line after the marker and the ones right after it.
+    const marker = lines.findIndex(l => l.includes('[SECRET_DETECTED]'))
+    let last = lines.findIndex((l, i) => i > marker && l.startsWith('  - '))
+    while (lines[last + 1]?.startsWith('  - ')) last++
+    lines.splice(last + 1, 0, ...extraEntries.map(e => `  - ${e}`))
+    expect({ what, status: next.status, stdout: next.stdout, stderr: next.stderr })
+      .toEqual({ what, status: 1, stdout: legacy.stdout, stderr: lines.join('\n') })
+    compared++
+  }
+}
+
+/**
  * The second intended difference: paths the legacy hook did not protect and
  * the push checker does — Codex's project layer (`.codex/` at any depth, a
  * file or symlink named `.codex`), the rest of `.claude/` and `.agents/`
@@ -436,7 +464,15 @@ describe('push checker vs legacy shell hook: identical output and status', () =>
 
     const nb1 = repo.commit(tree(base, { 'n1.md': `${PAT}\n` }), [c0])
     const nb2 = repo.commit(tree(base, { 'n1.md': `${PAT}\n`, 'n2.md': `x\n${AWS}\n${PEM}\n`, 'n3.md': `${SK}\n${AWS}\n`, '開発部/設定.md': `${SK}\n`, 'old.txt': `${AWS}\nkeep\n!\n` }), [nb1])
-    attempt(repo, { label: 'new branch: whole content of the tip commit files', updates: [['refs/heads/feature', nb2]] })
+    // The tip's files as before, plus (intended difference, attemptNewBranchHistory) n1.md, which only the branch's
+    // first commit added: the tip leaves it unchanged.
+    attemptNewBranchHistory(repo, { label: 'new branch: the tip commit files and every new commit', updates: [['refs/heads/feature', nb2]] },
+      ['n1.md (GitHub Personal Access Token)'])
+    // Added in the branch's first commit, removed in its second: the tip's files are clean, the history is not.
+    const nbAdded = repo.commit(tree(base, { 'nb-tmp.md': `${AWS}\n` }), [c0])
+    const nbRemoved = repo.commit(tree(base, { 'nb-other.md': 'x\n' }), [nbAdded])
+    attemptSecretOnlyInIntermediateCommit(repo, { label: 'new branch: secret added then removed', updates: [['refs/heads/removed', nbRemoved]] },
+      ['nb-tmp.md (AWS Access Key ID)'])
 
     // Intended difference (see attemptSecretOnlyInIntermediateCommit):
     // added in one commit, removed in the next — the net diff is clean.
@@ -446,7 +482,9 @@ describe('push checker vs legacy shell hook: identical output and status', () =>
       ['edit.txt (GitHub Personal Access Token)', 'tmp.md (AWS Access Key ID)'])
 
     const merge = repo.commit(tree(base, { 'm.md': `${AWS}\n` }), [c0, nb1])
-    attempt(repo, { label: 'new branch whose tip is a merge (not scanned, as before)', updates: [['refs/heads/merged', merge]] })
+    // A merge tip's files were never scanned (the legacy hook diffs against no parent); its commits are now.
+    attemptSecretOnlyInIntermediateCommit(repo, { label: 'new branch whose tip is a merge', updates: [['refs/heads/merged', merge]] },
+      ['m.md (AWS Access Key ID)', 'n1.md (GitHub Personal Access Token)'])
 
     // Many files on a new branch: several xargs batches in the legacy hook.
     const many: Record<string, string> = {}

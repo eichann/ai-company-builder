@@ -4,6 +4,7 @@
 // chat server's connection words 「AIとの接続でエラーが発生しました。」, so 「Google の許可が要ります」 never showed. A broken
 // connection still shows only those words.
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -18,7 +19,7 @@ const CONNECTION_WORDS = 'AIとの接続でエラーが発生しました。'
 /** One turn of the real chat server whose agent streams `chunks`; the reply as the renderer reads it. */
 async function replyOf(chunks: unknown[]): Promise<{ message: UIMessage | undefined; body: string }> {
   const { startChatServer } = await import('../electron/chat-server')
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),

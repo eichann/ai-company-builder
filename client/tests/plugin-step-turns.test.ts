@@ -4,6 +4,7 @@
 // holds the step's tool ceiling for that consultation only; the record leaving the step's state is
 // done. A fake company server answers the turns, the claim (with the pin), the step on the record.
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import path from 'path'
@@ -181,7 +182,7 @@ test('the procedure on this PC: the pinned package file only inside its folder; 
 test('the chat server refuses a plugin step whose ceiling main does not hold (never runs it unrestricted)', async () => {
   const { startChatServer } = await import('../electron/chat-server')
   const asked: string[] = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     pluginStepTools: (conversationId, step) => { asked.push(`${conversationId} ${step}`); return null },
@@ -263,7 +264,7 @@ test("a person step's consultation: its first request binds it on the server, an
 
   const { startChatServer } = await import('../electron/chat-server')
   const bound: string[] = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     bindPluginStep: async (companyId, conversationId, step) => { bound.push(`${companyId} ${conversationId} ${step.pluginId}__${step.step}`); return false },

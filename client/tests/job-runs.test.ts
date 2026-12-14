@@ -8,6 +8,7 @@
 // - the procedure is the pinned one (not here → given back for later), and the AI stops before the
 //   approved minutes run out or when the server takes the run away.
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
@@ -622,7 +623,7 @@ test('the report refused (paused, stopped, its time): the AI is told no やる�
 test('the chat server never runs a job\'s turn without its run: the token is asked only with the run, and none → no turn', async () => {
   const { startChatServer } = await import('../electron/chat-server')
   const asked: unknown[] = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     pluginStepTools: () => ({ allowsRecordTool: () => true, builtinTools: [] }),
@@ -730,7 +731,7 @@ test('a job\'s run lost while its turn was being prepared never runs: the turn, 
   // the turn's registration — main's stop found no turn then. The chat server asks the ceiling again once it tracks it.
   const { startChatServer } = await import('../electron/chat-server')
   let asked = 0
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     // Held when the turn starts, gone by the time it is tracked.
@@ -759,7 +760,7 @@ test('a job turn gets no broker variables: no one is there, so no pass to the re
   const { startChatServer } = await import('../electron/chat-server')
   const brokerAsked: string[] = []
   let ceilings = 0
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     // Held when the turn starts, gone once it is tracked: the turn stops before any AI runs, after its environment is made.

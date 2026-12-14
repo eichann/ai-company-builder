@@ -540,6 +540,19 @@ The admin console's calls are pinned by `server/tests/integration/admin-contract
   one bucket (ten wrong passwords locked everyone out). Test: `tests/security/sign-in-address.test.ts`
   (mutation-checked).
   Cookies in production: `__Secure-`, Secure, HttpOnly, SameSite=Lax.
+- **Requests from another page** (audit 2026-12-05 中2): SameSite=Lax still sends the cookie with a
+  form post from another subdomain of the same site, and a `text/plain` form body reaches a route as
+  JSON. So every `/api/*` request that may change something (not GET / HEAD / OPTIONS), carries a
+  cookie and has an `Origin` outside the trusted list above (`null` included) is answered 403
+  `{ code: 'CROSS_SITE_REFUSED' }` before any route (`crossSiteRefused` in `lib/auth-settings.ts`,
+  the middleware in `app.ts`). No cookie (the relay's token, webhooks' signatures) or no `Origin`
+  (the app's main process, git, Slack) passes as before. Test: `tests/security/cross-site.test.ts`
+  (mutation-checked).
+- **The admin console's own pages** send `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`,
+  `nosniff` and `Referrer-Policy: same-origin` (`admin/next.config.ts` `headers()`; not on `/api`
+  and the manuals, which the api answers with its own): no page elsewhere can lay the console over
+  its buttons (audit 中3). Test: `admin/tests/page-headers.test.ts` (Next.js's own source matcher).
+  HSTS is the reverse proxy's: the self-hosting Caddyfile sets it.
 - `tests/security/auth-origins.test.ts` (the production list, the start refusal, a dev origin
   refused by the real instance, the base URL, the per-address limit).
 

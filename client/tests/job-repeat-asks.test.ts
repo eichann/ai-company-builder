@@ -7,6 +7,7 @@
  *   Skill the AI really loaded counts.
  */
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -240,7 +241,7 @@ test('a turn offering the tools gets the question and connects its Skill sink; a
 async function chatTurn(body: Record<string, unknown>, extra: Record<string, unknown> = {}, offered = true) {
   const { startChatServer } = await import('../electron/chat-server')
   const asked: unknown[] = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
