@@ -119,7 +119,8 @@ describe('the broker vault', () => {
     // The owner revokes between the read and the write of the re-wrap.
     const racing = { all: () => { const items = real.all(); w.conn.prepare('UPDATE webhook_endpoints SET secret_sealed = ? WHERE id = ?').run(JSON.stringify(revokedTo), 'wh_1'); return items }, save: real.save }
     const rotating = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(randomBytes(32), [w.kek]) }, webhookSecrets: racing })
-    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 0, current: 0, failed: 0 })
+    // Not overwritten, and not reported as done: the newer secret may still be under the previous KEK.
+    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 0, current: 0, failed: 1 })
     const [now] = real.all()
     expect(now.sealed).toEqual(revokedTo)
   })
@@ -173,7 +174,7 @@ describe('the broker vault', () => {
       slackSecrets: { all: () => { const items = real.slackSecrets.all(); w.conn.prepare("UPDATE slack_apps SET bot_token_sealed = ? WHERE company_id = 'c2'").run(replaced); return items }, save: real.slackSecrets.save },
     }
     const rotating = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(randomBytes(32), [w.kek]) }, ...racing })
-    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 4, current: 0, failed: 0 })
+    expect(await rotating.rewrapAll()).toEqual({ rewrapped: 4, current: 0, failed: 2 })
     expect(w.conn.prepare("SELECT refresh_token_sealed FROM connector_grants WHERE grant_id = 'g1'").get()).toEqual({ refresh_token_sealed: null })
     expect(w.conn.prepare("SELECT bot_token_sealed FROM slack_apps WHERE company_id = 'c2'").get()).toEqual({ bot_token_sealed: replaced })
   })

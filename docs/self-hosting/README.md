@@ -426,18 +426,25 @@ Do this when the KEK may have been exposed, or on your own schedule. Everything 
 moves to the new KEK; nobody has to register anything again.
 
 ```bash
+OLD=$(grep '^BROKER_KEK_HOST_FILE=' .env | cut -d= -f2-)      # the KEK in use
+NEW=/etc/acb/broker-kek-$(date +%Y%m%d)                        # a new name each time
 docker compose run --rm --no-deps --user 0:0 -v /etc/acb:/kek api \
-  node --import tsx src/cli/generate-broker-kek.ts /kek/broker-kek-new
-sudo chown 1000:1000 /etc/acb/broker-kek-new
-docker compose stop api                       # a running api knows only the old KEK
-cp -a data data.before-kek-rotation           # a backup (it still needs the old KEK)
-docker compose run --rm --no-deps -v /etc/acb:/kek api \
-  node --import tsx src/cli/rotate-broker-kek.ts /kek/broker-kek /kek/broker-kek-new
-# "… 0 failed." → switch; anything else → keep the old KEK and run it again after fixing the cause
-sed -i 's|^BROKER_KEK_HOST_FILE=.*|BROKER_KEK_HOST_FILE=/etc/acb/broker-kek-new|' .env
-docker compose up -d api                      # the log names the new KEK's id
+  node --import tsx src/cli/generate-broker-kek.ts "/kek/$(basename "$NEW")"
+sudo chown --reference="$OLD" "$NEW"                           # ACB_UID:ACB_GID, as the old one; mode 600
+docker compose stop api                                        # a running api knows only the old KEK
+sudo cp -a data "data.before-kek-rotation-$(date +%Y%m%d)"     # a backup (it still needs the old KEK)
+docker compose run --rm --no-deps -v "$OLD:/run/kek/previous:ro" -v "$NEW:/run/kek/next:ro" api \
+  node --import tsx src/cli/rotate-broker-kek.ts /run/kek/previous /run/kek/next \
+  && sed -i "s|^BROKER_KEK_HOST_FILE=.*|BROKER_KEK_HOST_FILE=$NEW|" .env \
+  && docker compose up -d api                                  # only after "0 failed"; the log names the new id
 ```
 
+- Each file is mounted on its own, read-only: the api's user may not enter the root-only `/etc/acb`.
+- **If the command reports failures** (exit 1), `.env` and the api are left as they were, but some
+  secrets are already under the new KEK: **do not start the api.** Keep both files and run the
+  `docker compose run … rotate-broker-kek.ts …` line (with its `&&` lines) again until it says
+  `0 failed` — a second run moves only what is left. If it keeps failing, put `data/` back from the
+  backup and start on the old KEK.
 - A member who was signing in with Google or Slack at that moment presses the button again.
 - Store the new file's copy in the password manager. Keep the old one as long as you keep backups
   taken before the rotation (they open only with it); then destroy it.

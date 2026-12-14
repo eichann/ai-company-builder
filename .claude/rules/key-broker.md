@@ -108,11 +108,14 @@ up by the owner, 2026-10-30: right after the two dials).
   sign-in started in the last 10 minutes (`oauth_pending`, single use: the member presses 「… で許可」 again).
   Contexts are built only by `broker-vault.ts` (`grantSealContext`, `slackAppSealContext`,
   `googleClientSealContext`), so a secret is re-wrapped under exactly the binding it was sealed with.
-  Prints counts and one-way ids, never a key; exit 1 when anything failed (then the server must stay on the
-  previous KEK; a second run re-wraps only what is left). **Procedure** (`docs/self-hosting/README*.md`
+  A row changed while it runs keeps its newer value (compare-and-set) and counts as failed. Prints counts and
+  one-way ids, never a key; exit 1 when anything failed — then some secrets are under the new KEK and some
+  under the previous one, so the api stays stopped and both files are kept until a re-run says 0 failed (it
+  re-wraps only what is left), or `data/` is restored from the backup. It reads `.env` like the server and
+  refuses a `DATA_DIR` without the database (an empty one would report success). **Procedure** (`docs/self-hosting/README*.md`
   "Rotating the KEK"): generate a new file → stop `api` → back up `data/` → run the command (`docker compose
-  run --rm --no-deps -v /etc/acb:/kek api node --import tsx src/cli/rotate-broker-kek.ts /kek/broker-kek
-  /kek/broker-kek-new`) → point `BROKER_KEK_HOST_FILE` at the new file → start `api` (log: the new id) →
+  run` with each file mounted read-only on its own — the api's user cannot enter the root-only folder — and a
+  new dated name each time) → only on 0 failed: point `BROKER_KEK_HOST_FILE` at it and start `api` (log: the new id) →
   store the new copy in the password manager, destroy the previous one once checked. The api is stopped
   because a running server holds only the previous KEK. Database backups taken before the rotation still
   need the previous KEK (keep it as long as those backups). Tests: `tests/unit/broker-vault.test.ts`

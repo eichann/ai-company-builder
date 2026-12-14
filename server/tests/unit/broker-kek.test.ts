@@ -8,7 +8,7 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import { randomBytes } from 'crypto'
 import Database from 'better-sqlite3'
@@ -117,6 +117,12 @@ describe('rotating the KEK (operator command)', () => {
       allowPrivateContent: false, status: 'active', kekId: sealed.kekId, createdAt: at, createdBy: 'u', updatedAt: at, updatedBy: 'u', secretUpdatedAt: at,
     }, sealed, { id: 'h1', changedAt: at, changedBy: 'u', keyId: 'k1', action: 'create', change: '{}' })
     conn.close()
+
+    // A DATA_DIR that is not the server's: refused, and no empty database made there (it would report success).
+    const elsewhere = join(dir, 'rotate-elsewhere')
+    mkdirSync(elsewhere)
+    expect((await rotate([oldFile, newFile], { DATA_DIR: elsewhere })).code).toBe(1)
+    expect(existsSync(join(elsewhere, 'app.sqlite'))).toBe(false)
 
     const env = { DATA_DIR: data }
     expect((await rotate([oldFile], env)).code).toBe(2)

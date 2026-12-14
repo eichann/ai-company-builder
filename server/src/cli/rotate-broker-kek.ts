@@ -8,12 +8,17 @@
  *
  * With the api STOPPED (a running server holds the previous KEK only and could not open what this
  * re-wraps). Procedure: .claude/rules/key-broker.md "Rotating the KEK", docs/self-hosting/README*.md.
- * Both files are checked like the server's (owner-only, outside DATA_DIR, 32 bytes). Prints counts
- * and the KEKs' one-way ids, never a key. Exit 1 when anything could not be re-wrapped: then keep
- * the previous KEK (the server must not start on the new one), find out why, run it again — a second
- * run re-wraps only what is still under the previous KEK.
+ * Both files are checked like the server's (owner-only, outside DATA_DIR, 32 bytes); the database must
+ * already exist where the server keeps it (DATA_DIR, read from the environment and .env like the server).
+ * Prints counts and the KEKs' one-way ids, never a key. Exit 1 when anything could not be re-wrapped:
+ * some secrets may then be under the new KEK and some under the previous one, so the api stays
+ * stopped, both files are kept, and the command is run again until nothing fails (a second run
+ * re-wraps only what is left) — or the database is put back from the backup taken before.
  */
-import { DATA_DIR } from '../lib/config'
+// Must be the first import: .env names DATA_DIR for a server run outside Docker.
+import '../env'
+import { existsSync } from 'fs'
+import { APP_DB_PATH, DATA_DIR } from '../lib/config'
 import { loadKekFile } from '../adapters/kek-file'
 import { kekFingerprint, localSecretCipher } from '../adapters/local-secret-cipher'
 
@@ -29,6 +34,8 @@ async function main(argv: string[]): Promise<number> {
   const from = `local:${kekFingerprint(previous.kek)}`
   const to = `local:${kekFingerprint(next.kek)}`
   if (from === to) { previous.kek.fill(0); next.kek.fill(0); console.error('Refusing: both files hold the same KEK.'); return 1 }
+  // Opening the database module would create an empty one: refuse instead (a wrong DATA_DIR would report success).
+  if (!existsSync(APP_DB_PATH)) { previous.kek.fill(0); next.kek.fill(0); console.error(`No database at ${APP_DB_PATH}: is DATA_DIR the server's?`); return 1 }
   const { db } = await import('../db')
   const { brokerVaultOver } = await import('../composition/broker-vault')
   const vault = brokerVaultOver(db, { enabled: true, cipher: localSecretCipher(next.kek, [previous.kek]) })
@@ -37,7 +44,7 @@ async function main(argv: string[]): Promise<number> {
   const { rewrapped, current, failed } = await vault.rewrapAll()
   console.log(`Re-wrapped ${rewrapped} secret(s) from ${from} to ${to}; ${current} already under ${to}; ${failed} failed.`)
   if (failed > 0) {
-    console.error(`Do NOT start the server on the new KEK: ${failed} secret(s) are not under it (sealed under a third KEK, or damaged). Keep ${from}, find out why, run this again.`)
+    console.error(`Do NOT start the api yet: ${failed} secret(s) are not under the new KEK (changed while this ran, sealed under a third KEK, or damaged), and the others already are. Keep the api stopped and BOTH files, run this again until 0 fail — or put the database back from the backup taken before and keep ${from}.`)
     return 1
   }
   console.log(`Next: point BROKER_KEK_HOST_FILE at the new file, start the api (the log says "Key broker: on (key-encryption key ${to})"), keep the previous file's copy until you have checked it.`)
@@ -45,6 +52,6 @@ async function main(argv: string[]): Promise<number> {
 }
 
 main(process.argv.slice(2)).then(code => { process.exitCode = code }, () => {
-  console.error('The re-wrap stopped with an error (nothing printed of any key). Keep the previous KEK and run it again.')
+  console.error('The re-wrap stopped with an error (nothing printed of any key). Some secrets may already be under the new KEK: keep the api stopped and both files, and run it again.')
   process.exitCode = 1
 })
