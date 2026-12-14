@@ -304,6 +304,13 @@ export interface TypeDefinition {
    * definition then, so stored definitions of other types compare equal).
    */
   placeFollows?: string
+  /**
+   * YAML `auto_match: true | false` (design 2026-12-13 §9-5, 「自動でまとめる印」): whether records of this type are
+   * matched automatically (名寄せ: the same address / company domain → the same 相手). Only on a type claiming `actor`.
+   * Absent = marked (`autoMatchesIdentity`; owner decision 2026-12-14: claiming `actor` under either name keeps
+   * matching on) — left out of the definition then, so stored definitions compare equal.
+   */
+  autoMatch?: boolean
   actions: Record<string, ActionDef>
 }
 
@@ -586,6 +593,17 @@ export function implementsInterface(def: { readonly implements?: readonly string
   return claimed.some(i => canonicalInterface(i) === wanted)
 }
 
+/**
+ * Whether records of this type are matched automatically (名寄せ, design 2026-12-13 §9-5): its `auto_match` as
+ * written, else true — a type claiming `actor` (or its old name `counterpart`) is matched unless it says
+ * `auto_match: false` (owner decision 2026-12-14). A type that is no `actor` never is. Whether two records are put
+ * together is then `identity.ts` `autoMatchAllowed` — both sides marked.
+ */
+export function autoMatchesIdentity(def: Pick<TypeDefinition, 'implements' | 'autoMatch'> | null | undefined): boolean {
+  if (!def || !implementsInterface(def, 'actor')) return false
+  return def.autoMatch ?? true
+}
+
 /** Whether `name` is an interface of `INTERFACES`, under its name or an old one (the parser's and the plugin declarations' check). */
 export function isInterfaceName(name: unknown): name is string {
   return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, canonicalInterface(name))
@@ -675,6 +693,17 @@ export function fieldLabel(def: Pick<TypeDefinition, 'implements' | 'fields'> | 
 }
 
 /**
+ * A field kept under the interface's old name (`counterpart_kind`) written with its new one (`actor_kind`) by
+ * mistake (agy review 2026-12-13 6-4): the hint, or ''. The fields keep their names; only the interface was renamed.
+ */
+function misnamedFieldHint(key: string, fname: string, def: Pick<TypeDefinition, 'fields'>): string {
+  const old = legacyInterfaceName(key)
+  if (old === key || !fname.startsWith(`${old}_`)) return ''
+  const guessed = `${key}_${fname.slice(old.length + 1)}`
+  return Object.prototype.hasOwnProperty.call(def.fields, guessed) ? `（「${guessed}」ではなく「${fname}」です。共通の型の名前が変わっても、欄の名前は前のままです）` : ''
+}
+
+/**
  * Why a definition does not keep the promise of interface `name` (empty =
  * it does): the parser's check of `implements`. `interfaces`: the set to check
  * against — `INTERFACES` (through `interfaceDef`, old names included) unless a
@@ -687,7 +716,10 @@ export function interfaceProblems(name: string, def: Pick<TypeDefinition, 'field
   const out: string[] = []
   for (const [fname, kind] of Object.entries(i.fields)) {
     const f = def.fields[fname]
-    if (!f || f.kind !== kind || f.source !== 'server') { out.push(`共通の型「${name}」には欄「${fname}」（kind: ${kind}, source: server）が要ります`); continue }
+    if (!f || f.kind !== kind || f.source !== 'server') {
+      out.push(`共通の型「${name}」には欄「${fname}」（kind: ${kind}, source: server）が要ります${f ? '' : misnamedFieldHint(key, fname, def)}`)
+      continue
+    }
     const need = i.options?.[fname]
     if (need && !need.every(o => f.options?.includes(o))) out.push(`共通の型「${name}」の欄「${fname}」には選択肢 ${need.join(' / ')} が要ります`)
   }
@@ -744,7 +776,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
   const err = (m: string) => { if (errors.length < 50) errors.push(m) }
   if (!ONTOLOGY_NAME_RE.test(name)) err(`型の名前「${name}」は英小文字・数字・_ で書いてください`)
   if (!isYamlMap(raw)) return { ok: false, errors: ['定義は「項目名: 値」の形で書いてください'] }
-  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'actions', 'description'])
+  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description'])
   for (const k of Object.keys(raw)) if (!known.has(k)) err(`知らない項目「${k}」があります`)
 
   if (!isStr(raw.label)) err('label（画面に出す名前）を書いてください')
@@ -906,6 +938,14 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       implementsList.push(i)
       for (const problem of interfaceProblems(i, { fields, final })) err(problem)
     }
+  }
+
+  let autoMatch: boolean | undefined
+  // Present means said: an empty `auto_match:` is no answer (it would read as the old name's default).
+  if (raw.auto_match !== undefined) {
+    if (typeof raw.auto_match !== 'boolean') err('auto_match は true か false で書いてください')
+    else if (!implementsInterface({ implements: implementsList }, 'actor')) err('auto_match（自動でまとめる印）は、共通の型 actor（もとの名前 counterpart）を持つ型だけに書けます')
+    else autoMatch = raw.auto_match
   }
 
   const personFields = new Set(Object.entries(fields).filter(([, f]) => f.kind === 'person').map(([n]) => n))
@@ -1088,6 +1128,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       ...(createStates ? { createStates } : {}),
       ...(proposalStates ? { proposalStates } : {}),
       ...(placeFollows ? { placeFollows } : {}),
+      ...(autoMatch !== undefined ? { autoMatch } : {}),
       actions,
     },
   }

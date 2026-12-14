@@ -1034,7 +1034,16 @@ Three interfaces have new names: **`work`** (仕事, was `request`), **`actor`**
 - **「始めた人」**: `requested_by` stays in the contract; its label 「依頼した人」 on a type claiming `work` is shown as
   「始めた人」 (`fieldLabel`, display only: the card's fields, the records table's columns, an action's arguments;
   a label a company or plugin chose is shown as written). The AI's tool words say 始めた人.
-- Not here (later PRs of the design): the 決めること list's Work rows, an actor's auto-match, an artifact's approval.
+- **An actor's mark 「自動でまとめる」** (PR 3, design §9-5): a type claiming `actor` may say `auto_match: true | false`
+  (`TypeDefinition.autoMatch`, absent when not written; a boolean, on an `actor` only — else a parser error). Absent,
+  a type claiming `actor` under either name is marked (`autoMatchesIdentity`, owner decision 2026-12-14: nobody uses
+  the key yet, so a rename `counterpart` → `actor` keeps matching on and is an ordinary change); only
+  `auto_match: false` takes it off. What the mark does: `identity.md` "The mark". The fields keep their names: a type
+  writing `actor_kind` for `counterpart_kind` is told so (`interfaceProblems`). Older builds: their parser does not know
+  the key (`invalid_type`, the last valid version stays; a plugin package with it is refused on their shelf); released
+  apps read definitions as JSON and ignore it. `auto_match:` with no value (or `null`) is a parser error: present means
+  said. No rollback floor (owner decision 2026-12-14).
+- Not here (later PRs of the design): the 決めること list's Work rows, an artifact's approval.
 
 ### Interface inventory (型の型の影響一覧, design 2026-12-12 第2版, owner approval 2026-12-13)
 

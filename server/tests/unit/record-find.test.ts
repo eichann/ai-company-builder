@@ -6,7 +6,9 @@
  * - nothing the caller cannot read is found, counted in `total`, named as a hit's 案件 or
  *   counted in a summary (owner-only records, a private folder's records and files);
  * - a summary counts open やること, meetings, decisions and files of a 案件, and its next meeting;
- * - the empty tab lists only the caller's unfinished 案件 and their meetings of the window.
+ * - the empty tab lists only the caller's unfinished 案件 and their meetings of the window;
+ * - a 相手's summary spans the other 相手 records of its identity (名寄せ) — only those the caller reads, so
+ *   nothing is reached through one they cannot (design 2026-12-13 §9-5).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -17,7 +19,10 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import { createRecordFind, departmentOf, type RecordFind } from '../../src/services/record-find'
+import { createIdentityService } from '../../src/services/identities'
+import { concernedOver } from '../helpers/concerned'
 import type { Member } from '../../src/services/access'
+import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const TODAY = '2026-11-03'
@@ -136,6 +141,90 @@ describe('探す with nothing typed', () => {
     const home = ok(find.home(m('u-bob'), { today: TODAY, from: '2026-11-02', to: '2026-11-10' }))
     expect(home.bundles.map(b => b.record.id)).toEqual([mine.id])
     expect(home.meetings.map(h => h.record.title)).toEqual(['きのうの会議', 'あしたの会議'])
+  })
+})
+
+describe('a 相手 across its identity (名寄せ, design 2026-12-13 §9-5)', () => {
+  const CUSTOMER = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
+  function customer(id: string, title: string, opts: { owner?: string; domain?: string; email?: string } = {}) {
+    const records = source.forCompany('a').records
+    records.upsert({ id, type: 'customer', typeVersion: 1, scopeId: null, path: null, folder: null, personalOwner: opts.owner ?? null, title, summary: '', createdAt: TS, updatedAt: TS, removedAt: null })
+    const fields = { counterpart_kind: 'company', domain: opts.domain ?? 'a-corp.example', ...(opts.email ? { email: opts.email } : {}) }
+    records.writeState({ recordId: id, state: 'active', fields: JSON.stringify(fields), version: 1, updatedAt: TS }, 0)
+  }
+  function useIdentities() {
+    const identities = createIdentityService({
+      companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => 0 },
+      ids: { newId: (() => { let n = 0; return () => `ident-${++n}` })(), newToken: () => 'x' }, concerned: concernedOver(source),
+    })
+    find = createRecordFind({ companyData: source, sameActor: (member, ids, leaveOut) => identities.sameActor(member, ids, leaveOut) })
+  }
+  function defineCustomer() {
+    const t = parseTypeFile('customer', CUSTOMER)
+    if (!t.ok) throw new Error(t.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'customer', version: 1, definition: canonicalTypeJson(t.definition), source: 'file', commitSha: null, createdAt: TS })
+  }
+
+  it('counts what the other 相手 records of its identity hold — never through one the caller cannot read', () => {
+    defineCustomer()
+    useIdentities()
+    customer('customer-000001', '株式会社エー')
+    customer('customer-000002', '株式会社エー（請求）')
+    // u-alice's own record of the same company: nobody else reads it.
+    customer('customer-000003', 'エー社（自分用）', { owner: 'u-alice' })
+    customer('customer-000004', 'ほかの会社 エー商店', { domain: 'b-corp.example' })
+    create('u-alice', { type: 'task', title: '見積を出す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000001' } })
+    create('u-alice', { type: 'task', title: '請求を直す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000002' } })
+    // Readable by everyone, but linked only to u-alice's own record: reached only through it.
+    create('u-alice', { type: 'task', title: '下調べ', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000003' } })
+    create('u-alice', { type: 'task', title: '別の会社の件', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000004' } })
+    const hubOf = (who: string) => ok(find.find(m(who), { text: '株式会社エー', today: TODAY })).hubs.find(h => h.id === 'customer-000001')!
+    expect(hubOf('u-bob').counts.openTasks).toBe(2)
+    expect(hubOf('u-alice').counts.openTasks).toBe(3)
+    // Another company's work never shows, and a 相手 alone in its identity is as before.
+    expect(ok(find.find(m('u-bob'), { text: 'エー商店', today: TODAY })).hubs[0].counts.openTasks).toBe(1)
+  })
+
+  it('never puts together two records the caller reads only through one they cannot (agy 2026-12-14)', () => {
+    defineCustomer()
+    useIdentities()
+    // u-alice's own record ties the two others: its domain is 000002's, its address is 000003's (joined first: oldest id).
+    customer('customer-000001', 'エー社（自分用）', { owner: 'u-alice', email: 'keiri@a-corp.example' })
+    customer('customer-000002', '株式会社エー')
+    customer('customer-000003', '株式会社エー経理', { domain: 'a-corp-keiri.example', email: 'keiri@a-corp.example' })
+    create('u-alice', { type: 'task', title: '見積を出す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000002' } })
+    create('u-alice', { type: 'task', title: '請求を直す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000003' } })
+    const hubOf = (who: string) => ok(find.find(m(who), { text: '株式会社エー', today: TODAY })).hubs.find(h => h.id === 'customer-000002')!
+    expect(hubOf('u-alice').counts.openTasks).toBe(2)
+    expect(hubOf('u-bob').counts.openTasks).toBe(1)
+  })
+
+  it('never goes on from a 相手 left behind by an old connection (agy 2026-12-14)', () => {
+    defineCustomer()
+    useIdentities()
+    customer('customer-000001', '株式会社エー')
+    customer('customer-000002', 'エー社（前の接続）')
+    create('u-alice', { type: 'task', title: '見積を出す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000001' } })
+    create('u-alice', { type: 'task', title: '前の接続の件', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000002' } })
+    const hub = () => ok(find.find(m('u-alice'), { text: '株式会社エー', today: TODAY })).hubs.find(h => h.id === 'customer-000001')!
+    expect(hub().counts.openTasks).toBe(2)
+    // customer-000002 came from a connection the company no longer has.
+    conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'p', 'gone', 'acc', 'company', 'x1', 'customer-000002', ?)").run(TS)
+    expect(hub().counts.openTasks).toBe(1)
+  })
+
+  it('an old connection\'s 相手 ties no two others either (Codex 2026-12-14)', () => {
+    defineCustomer()
+    useIdentities()
+    // The old connection's record joins first: its domain is 000002's, its address 000003's.
+    customer('customer-000001', 'エー社（前の接続）', { email: 'keiri@a-corp.example' })
+    customer('customer-000002', '株式会社エー')
+    customer('customer-000003', '株式会社エー経理', { domain: 'a-corp-keiri.example', email: 'keiri@a-corp.example' })
+    conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'p', 'gone', 'acc', 'company', 'x1', 'customer-000001', ?)").run(TS)
+    create('u-alice', { type: 'task', title: '見積を出す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000002' } })
+    create('u-alice', { type: 'task', title: '請求を直す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000003' } })
+    const hub = ok(find.find(m('u-alice'), { text: '株式会社エー', today: TODAY })).hubs.find(h => h.id === 'customer-000002')!
+    expect(hub.counts.openTasks).toBe(1)
   })
 })
 

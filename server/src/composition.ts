@@ -684,6 +684,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     aiStopped: companyId => agentStops.companyStopped(companyId),
+    sameActor: (member, ids) => inboxLane.identities.sameActor(member, ids),
   })
 
   // A contract-3 connector's reads (plugins.md "Contract 3"), behind the operations' gate; its service gets no relay.
@@ -1157,7 +1158,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     affiliation: createAffiliationService({ companyData: shared.companyData, bundleKinds: member => bundleKinds.kinds(member) }),
     // The names behind person ids in the AI's record answers (records.md "Typed tools in the app").
     // 探す (records.md "探す"): records found by words, with department, mine, 案件 and summaries.
-    recordFind: createRecordFind({ companyData: shared.companyData, concerned }),
+    recordFind: createRecordFind({ companyData: shared.companyData, concerned, sameActor: (member, ids, leaveOut) => inboxLane.identities.sameActor(member, ids, leaveOut) }),
     peopleNames,
     absences,
     aiRuns,

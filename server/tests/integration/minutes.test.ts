@@ -299,6 +299,34 @@ describe('discovery', () => {
     // 名寄せ: the outside participants' company is the meeting's 相手 even without a まとまり (never a まとまり without a click).
     const customer = (db.prepare("SELECT id FROM records WHERE company_id = ? AND type = 'customer'").get(CO) as Json).id as string
     expect(linkOf(salesId, 'counterpart')).toBe(customer)
+    // An attendee's domain finds a 相手 only of a type carrying the mark 「自動でまとめる」 (design 2026-12-13 §9-5, agy 2026-12-14):
+    // with it taken off, the 顧客's 案件 are not offered by the domain.
+    const latest = db.prepare("SELECT version, definition, source FROM record_types WHERE company_id = ? AND name = 'customer' ORDER BY version DESC LIMIT 1").get(CO) as { version: number; definition: string; source: string }
+    db.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)')
+      .run(CO, 'customer', latest.version + 1, JSON.stringify({ ...JSON.parse(latest.definition), autoMatch: false }), latest.source, '2026-11-06T00:00:00.000Z')
+    try {
+      const off = await textOf('mn-sato', salesId)
+      expect(off.status, off.text).toBe(200)
+      expect(off.body.data.candidates.map((c: Json) => c.title)).toEqual([])
+    } finally {
+      db.prepare("DELETE FROM record_types WHERE company_id = ? AND name = 'customer' AND version = ?").run(CO, latest.version + 1)
+    }
+    // Newer 顧客 of the same domain that only someone else reads never push the readable one's 案件 out (cut after the read
+    // check: records.md "No leaks"; Codex review 2026-12-14).
+    const cust = db.prepare("SELECT r.id, r.type_version, s.fields FROM records r JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id WHERE r.company_id = ? AND r.type = 'customer' LIMIT 1").get(CO) as { id: string; type_version: number; fields: string }
+    const hiddenIds = Array.from({ length: 200 }, (_, i) => `customer-mnhidden${String(i).padStart(5, '0')}`)
+    for (const id of hiddenIds) {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL)')
+        .run(CO, id, 'customer', cust.type_version, 'mn-yamada', id, '', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, 'active', cust.fields, '2099-01-01T00:00:00.000Z')
+    }
+    try {
+      const crowded = await textOf('mn-sato', salesId)
+      expect(crowded.body.data.candidates.map((c: Json) => c.title).sort()).toEqual(['生成AI研修 2期（株式会社サンプル）', '研修導入（株式会社サンプル）'])
+    } finally {
+      for (const table of ['identity_members', 'record_state']) db.prepare(`DELETE FROM ${table} WHERE company_id = ? AND record_id LIKE 'customer-mnhidden%'`).run(CO)
+      db.prepare("DELETE FROM records WHERE company_id = ? AND id LIKE 'customer-mnhidden%'").run(CO)
+    }
     const t = await textOf('mn-sato', salesId)
     expect(t.status, t.text).toBe(200)
     expect(t.body.data.bundle).toBeNull()

@@ -30,11 +30,11 @@ function parse(name: string, text: string): TypeDefinition {
   if (!r.ok) throw new Error(r.errors.join('\n'))
   return r.definition
 }
-const GUEST_TEXT = (implementsList: string, linkTarget = 'work', version = 1) => `---
+const GUEST_TEXT = (implementsList: string, linkTarget = 'work', version = 1, mark?: boolean) => `---
 label: ゲスト
 version: ${version}
 storage: server
-implements: [${implementsList}]
+implements: [${implementsList}]${mark === undefined ? '' : `\nauto_match: ${mark}`}
 fields:
   counterpart_kind: { label: 種類, kind: choice, source: server, options: [company, person] }
   domain: { label: ドメイン, kind: text, source: server }
@@ -50,7 +50,7 @@ final: []
 actions: {}
 ---
 `
-const guest = (implementsList: string, linkTarget: string, version = 1) => parse('guest', GUEST_TEXT(implementsList, linkTarget, version))
+const guest = (implementsList: string, linkTarget: string, version = 1, mark?: boolean) => parse('guest', GUEST_TEXT(implementsList, linkTarget, version, mark))
 
 describe('the alias table and its accessors', () => {
   it('old and new names answer alike; a new one back to its old', () => {
@@ -120,7 +120,8 @@ describe('「始めた人」', () => {
 describe('old and new names are one meaning', () => {
   it('stored old, file new (and back): never breaking; a change needs a version, an unchanged reinstall none', () => {
     const stored = guest('counterpart', 'request')
-    const file = guest('actor', 'work')
+    // The new name says whether its records are matched automatically (the old one read as yes: design 2026-12-13 §9-5).
+    const file = guest('actor', 'work', 1, true)
     for (const [a, b] of [[stored, file], [file, stored]]) {
       const same = compareTypeDefinitions(a, b)
       expect(same.breaking).toEqual([])
@@ -132,13 +133,15 @@ describe('old and new names are one meaning', () => {
     // Dropping the interface is still breaking, whichever spelling.
     expect(compareTypeDefinitions(file, guest('outside_event', 'work', 2)).breaking).toContainEqual(expect.stringContaining('actor'))
     expect(compareTypeDefinitions(stored, guest('outside_event', 'request', 2)).breaking).toContainEqual(expect.stringContaining('counterpart'))
+    // The rename alone keeps matching on (owner 2026-12-14): an ordinary change.
+    expect(compareTypeDefinitions(stored, guest('actor', 'work', 2)).breaking).toEqual([])
   })
 
   it('a company extension written one way of a plugin type written the other: no conflict', () => {
     const plugin = guest('counterpart', 'request', 3)
-    const company = guest('actor', 'work', 4)
+    const company = guest('actor', 'work', 4, true)
     expect(companyExtensionConflicts(company, plugin)).toEqual([])
-    expect(companyExtensionConflicts(guest('counterpart', 'request', 4), guest('actor', 'work', 3))).toEqual([])
+    expect(companyExtensionConflicts(guest('counterpart', 'request', 4), guest('actor', 'work', 3, true))).toEqual([])
   })
 })
 
