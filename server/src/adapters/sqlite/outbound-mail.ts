@@ -124,6 +124,14 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         WHERE company_id = ? AND message_id = ? AND bytes IS NOT NULL AND sha256 NOT IN (SELECT value FROM json_each(?))`)
         .run(at, companyId, messageId, JSON.stringify(keep)).changes
     },
+    idleDraftsWithFiles(before, limit) {
+      return (conn.prepare(`SELECT DISTINCT a.message_id FROM outbound_mail_attachments a
+        JOIN outbound_mails m ON m.company_id = a.company_id AND m.message_id = a.message_id
+        WHERE a.company_id = ? AND a.bytes IS NOT NULL AND m.finished_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM outbound_mail_versions v
+            WHERE v.company_id = a.company_id AND v.message_id = a.message_id AND v.created_at >= ?)
+        ORDER BY a.message_id LIMIT ?`).all(companyId, before, limit) as Array<{ message_id: string }>).map(r => r.message_id)
+    },
 
     typedRecipients(messageId) {
       return (conn.prepare('SELECT ref, email, name FROM outbound_typed_recipients WHERE company_id = ? AND message_id = ? ORDER BY added_at, ref')

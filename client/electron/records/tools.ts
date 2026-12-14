@@ -1419,7 +1419,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         }
       }
       for (const f of files) {
-        if (!draft || (draft.attachments ?? []).some(a => a.sha256 === f.sha256)) continue
+        // Already on the draft: skipped — unless retention removed its copy (sent again, the server keeps it again).
+        if (!draft || (draft.attachments ?? []).some(a => a.sha256 === f.sha256 && !a.bytesDeleted)) continue
         const on = await access.call('POST', `/outbound/${enc(draft.id)}/attachments`, {
           expectedVersion: draft.version, name: f.name, contentBase64: Buffer.from(f.bytes).toString('base64'),
         }, signal, { timeoutMs: 120_000 })

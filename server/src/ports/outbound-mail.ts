@@ -95,6 +95,12 @@ export interface OutboundMailRepository {
   deletedAttachmentBytes(messageId: string): string[]
   /** Deletes the bytes of a draft's files, except those named in `keep`; the rows stay. Returns how many. */
   deleteAttachmentBytes(messageId: string, at: string, keep?: readonly string[]): number
+  /**
+   * Drafts not finished (never sent or discarded) that still keep some file's bytes and whose
+   * content has not changed since `before` (no version made at or after it): retention of idle
+   * drafts' files (outbound-mail.md "Retention").
+   */
+  idleDraftsWithFiles(before: string, limit: number): string[]
 
   /** Addresses a person typed for this draft (「あなたが入力」). */
   typedRecipients(messageId: string): OutboundRecipientRow[]

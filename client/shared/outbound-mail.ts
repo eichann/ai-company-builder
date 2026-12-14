@@ -179,7 +179,9 @@ function readAttachments(v: unknown): MailAttachmentView[] {
     const a = x as Record<string, unknown>
     if (typeof a.name !== 'string' || sanitizeAttachmentName(a.name) !== a.name || typeof a.size !== 'number' || !Number.isInteger(a.size) || a.size <= 0
       || typeof a.sha256 !== 'string' || !SHA256_HEX_RE.test(a.sha256)) return []
-    out.push({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: a.bytesDeleted === true })
+    const gone = a.bytesDeleted === true
+    const why = gone && typeof a.bytesDeletedText === 'string' && a.bytesDeletedText.length > 0 && a.bytesDeletedText.length <= 200 ? a.bytesDeletedText : null
+    out.push({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: gone, ...(why ? { bytesDeletedText: why } : {}) })
   }
   return out
 }
@@ -214,7 +216,8 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
     cc: draft.cc.map(r => ({ ref: r.ref, email: r.email, name: r.name, source: r.source })),
     subject: draft.subject, body: draft.body,
     // Names and sizes only (never a path): the member opens each file on the card.
-    attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size })),
+    // A file retention removed says so (the member attaches it again to send it).
+    attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size, ...(a.bytesDeleted ? { removed: a.bytesDeletedText ?? MAIL_WORDS.attachmentGone } : {}) })),
     instruction: shown ? SHOWN_INSTRUCTION[draft.state] : 'The draft is shown to the member as a card. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. To change it, call mail_draft_update with this version as expectedVersion.',
   }
 }

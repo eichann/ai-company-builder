@@ -14,6 +14,8 @@
  * - no header injection through the subject or a typed address;
  * - another company's draft id (or another member's) answers the same 404 and changes nothing;
  * - the body is gone 30 days after sending (fake clock), the hash / subject / Gmail id stay;
+ * - a draft unchanged for 90 days loses its files' copies (only its own, only its company's), says
+ *   so in plain words, and a send of it stops with nothing sent;
  * - no access or refresh token in any answer, log line or table; no subject, body or address
  *   in any log line.
  */
@@ -1087,12 +1089,110 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     service.cleanupBodies()
     expect(bytesOf(d.id, sha(keep))).toBeNull()
     const kept = (await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft
-    expect(kept.attachments).toEqual([{ name: NAME, size: 1000, sha256: sha(keep), bytesDeleted: true }])
+    expect(kept.attachments).toEqual([{ name: NAME, size: 1000, sha256: sha(keep), bytesDeleted: true, bytesDeletedText: expect.stringContaining('送ってから30日') }])
     const gone = await download('m-sato', `${C()}/outbound/${d.id}/attachments/${sha(keep)}`)
     expect(gone.status).toBe(410)
     // Sent mails lose their files' bytes the same way.
     const sentWithFiles = db.prepare('SELECT COUNT(*) AS n FROM outbound_mail_attachments a JOIN outbound_mails m ON m.company_id = a.company_id AND m.message_id = a.message_id WHERE a.company_id = ? AND m.finished_at IS NOT NULL AND a.bytes IS NOT NULL').get(CO).n
     expect(sentWithFiles).toBe(0)
+  })
+
+  describe('a draft nobody changed for 90 days loses its files\' copies (outbound-mail.md "Retention", owner decision 2026-12-14)', () => {
+    const DAY = 24 * 3600_000
+    const backdate = (id: string, days: number) =>
+      db.prepare('UPDATE outbound_mail_versions SET created_at = ? WHERE company_id = ? AND message_id = ?').run(new Date(Date.now() - days * DAY).toISOString(), CO, id)
+    const deletedAt = (co: string, id: string) => (db.prepare('SELECT bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ?').all(co, id) as Json[]).map(r => r.bytes_deleted_at)
+    async function retentionAt(nowMs: number) {
+      const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+      const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+      const companyData = sqliteCompanyData(db)
+      const clock = { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() }
+      return createOutboundMailService({
+        companyData, transactions: sqliteTransactions(db), clock, ids: { newId: () => 'x', newToken: () => 'x' },
+        writer: null as never, digest: () => '', members: () => [], meetingAttendees: async () => null,
+        bundleContacts: async () => ({ ok: false, reason: 'x' }), mail: { senderAccount: async () => ({ ok: false, reason: 'unavailable' }), send: async () => ({ ok: false, kind: 'not-sent', reason: 'x' }) },
+        companyIds: () => [CO, OTHER], payloads: createFixedPayloads({ companyData, clock }),
+      })
+    }
+    const shared = pdf(2000, 'shared-90')
+    const young = pdf(2000, 'young-90')
+    let idle: Json
+    let sameFileLater: Json
+    let almost: Json
+    let discardedToday: Json
+    const discardedFile = pdf(2000, 'discarded-90')
+    const now = Date.now()
+
+    beforeAll(async () => {
+      idle = await draft()
+      expect((await attach({ token }, idle.id, 1, shared)).status).toBe(200)
+      sameFileLater = await draft()
+      expect((await attach({ token }, sameFileLater.id, 1, shared)).status).toBe(200)
+      almost = await draft()
+      expect((await attach({ token }, almost.id, 1, young)).status).toBe(200)
+      backdate(idle.id, 91)
+      backdate(almost.id, 89)
+      // Drafted long ago, discarded today: the 30-day rule of a finished mail decides, not the idle one.
+      discardedToday = await draft()
+      expect((await attach({ token }, discardedToday.id, 1, discardedFile)).status).toBe(200)
+      expect((await person('m-sato', 'POST', `/outbound/${discardedToday.id}/discard`, {})).body.data.draft.state).toBe('discarded')
+      backdate(discardedToday.id, 120)
+      // Another company holds a draft of the same id and file, changed today (the handle keeps them apart).
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      const other = sqliteCompanyData(db).forCompany(OTHER).outbound
+      const at = new Date(now).toISOString()
+      other.insertMail({ messageId: idle.id, authorId: 'm-other-owner', fromEmail: 'owner@other.example', meetingId: null, bundleId: null, createdAt: at, finishedAt: null, bodyDeletedAt: null })
+      other.insertVersion({ messageId: idle.id, version: 1, to: [], cc: [], attachments: [{ name: NAME, size: shared.byteLength, sha256: sha(shared) }], actorKind: 'human', createdAt: at })
+      other.putAttachment({ messageId: idle.id, sha256: sha(shared), name: NAME, size: shared.byteLength, bytes: shared, addedBy: 'm-other-owner', addedAt: at })
+      backdate(idle.id, 91) // (CO only)
+    })
+
+    it('removes the copy of a draft unchanged for more than 90 days; keeps one changed 89 days ago, the same file in a draft changed today, another company\'s, and a mail discarded today; a second run changes nothing', async () => {
+      const service = await retentionAt(now)
+      expect(service.cleanupBodies()).toEqual({ deleted: 0, draftFiles: 1 })
+      expect(bytesOf(idle.id, sha(shared))).toBeNull()
+      expect(bytesOf(sameFileLater.id, sha(shared))).not.toBeNull()
+      expect(bytesOf(almost.id, sha(young))).not.toBeNull()
+      expect(bytesOf(discardedToday.id, sha(discardedFile))).not.toBeNull()
+      const otherRow = db.prepare('SELECT bytes, bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ?').get(OTHER, idle.id) as Json
+      expect(otherRow.bytes).not.toBeNull()
+      expect(otherRow.bytes_deleted_at).toBeNull()
+      // Idempotent: nothing more to do, the time it was removed stays the first run's.
+      const first = deletedAt(CO, idle.id)
+      expect((await retentionAt(now + 3600_000)).cleanupBodies()).toEqual({ deleted: 0, draftFiles: 0 })
+      expect(deletedAt(CO, idle.id)).toEqual(first)
+      // The draft itself, its text and the file's name, size and sha256 stay.
+      expect(stateOf(idle.id).state).toBe('draft')
+    })
+
+    it('the draft says so in plain words to the member and the AI; opening or sending it answers that sentence, nothing sent', async () => {
+      const view = (await person('m-sato', 'GET', `/outbound/${idle.id}`)).body.data.draft
+      expect(view.body).toBe('提案書をお送りします。')
+      expect(view.attachments).toEqual([{ name: NAME, size: shared.byteLength, sha256: sha(shared), bytesDeleted: true, bytesDeletedText: expect.stringContaining('下書きが90日変わらなかった') }])
+      const forAi = await ai(token, 'GET', `/outbound/${idle.id}`)
+      expect(forAi.status, forAi.text).toBe(200)
+      expect(forAi.body.data.draft.attachments[0].bytesDeletedText).toContain('もう一度付けて')
+      const opened = await download('m-sato', `${C()}/outbound/${idle.id}/attachments/${sha(shared)}`)
+      expect(opened.status).toBe(410)
+      expect(JSON.parse(opened.bytes.toString())).toMatchObject({ code: 'ATTACHMENT_GONE', error: expect.stringContaining('下書きが90日変わらなかった') })
+      const before = sentCount()
+      const sent = await person('m-sato', 'POST', `/outbound/${idle.id}/send`, { hash: view.hash, attachmentsShown: [sha(shared)] })
+      expect([sent.status, sent.body.code]).toEqual([409, 'ATTACHMENT_GONE'])
+      expect(sent.body.error).toContain('何も送っていません')
+      expect(sentCount()).toBe(before)
+      expect(stateOf(idle.id).state).toBe('draft')
+    })
+
+    it('attaching the same file again keeps it again with a new version, so the 90 days start over', async () => {
+      const again = await attach({ token }, idle.id, 2, shared)
+      expect(again.status, again.text).toBe(200)
+      expect(again.body.data.draft).toMatchObject({ version: 3, attachments: [{ sha256: sha(shared), bytesDeleted: false }] })
+      expect(bytesOf(idle.id, sha(shared))).not.toBeNull()
+      expect((await retentionAt(Date.now())).cleanupBodies().draftFiles).toBe(0)
+      expect(bytesOf(idle.id, sha(shared))).not.toBeNull()
+    })
   })
 
   it('no file name or bytes in any log line', () => {

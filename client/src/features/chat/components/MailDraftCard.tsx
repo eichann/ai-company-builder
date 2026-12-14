@@ -53,7 +53,7 @@ function AttachmentList({ files, busy, onOpen, onRemove }: {
           <span className="font-medium text-gray-800 dark:text-zinc-200">{f.name}</span>
           <span className="text-gray-500 dark:text-zinc-400">{fileSizeLabel(f.size)}</span>
           {f.bytesDeleted
-            ? <span className="text-gray-500 dark:text-zinc-400">{MAIL_WORDS.attachmentGone}</span>
+            ? <span className="text-gray-500 dark:text-zinc-400">{f.bytesDeletedText ?? MAIL_WORDS.attachmentGone}</span>
             : <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.openAttachment}`} onClick={() => onOpen(f)}>{MAIL_WORDS.openAttachment}</button>}
           {onRemove && <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.removeAttachment}`} onClick={() => onRemove(f)}>{MAIL_WORDS.removeAttachment}</button>}
         </li>)}
