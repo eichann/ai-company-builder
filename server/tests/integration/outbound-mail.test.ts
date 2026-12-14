@@ -1711,10 +1711,11 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   })
 
   describe('the daily send limit: 300 sends per member per company day (outbound-mail.md "Daily send limit", owner decision 2026-12-14)', () => {
-    // 2027-03-10 12:00 in Japan; that day began 2027-03-09T15:00Z and ends 2027-03-10T15:00Z.
-    const NOON = Date.parse('2027-03-10T03:00:00Z')
-    const DAY_START = Date.parse('2027-03-09T15:00:00Z')
-    const DAY_END = Date.parse('2027-03-10T15:00:00Z')
+    // 2099-03-10 12:00 in Japan (far ahead, so the file's real-clock sends never fall on it); that day began
+    // 2099-03-09T15:00Z and ends 2099-03-10T15:00Z.
+    const NOON = Date.parse('2099-03-10T03:00:00Z')
+    const DAY_START = Date.parse('2099-03-09T15:00:00Z')
+    const DAY_END = Date.parse('2099-03-10T15:00:00Z')
     let seeded = 0
     async function seed(co: string, user: string, n: number, atMs: number) {
       const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
@@ -1733,8 +1734,9 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     beforeAll(async () => {
       clockAt.ms = NOON
       // 佐藤's 299 sends today (any outcome counts: each was an attempt), 5 just before the day began; 田中's 400 today;
-      // the same user id's 400 in another company today — only the first 299 are 佐藤's in this company today.
-      await seed(CO, 'm-sato', 299, DAY_START + 60_000)
+      // the same user id's 400 in another company today — only the 299 from 0:00 on are 佐藤's in this company today.
+      await seed(CO, 'm-sato', 1, DAY_START) // exactly 0:00 counts
+      await seed(CO, 'm-sato', 298, DAY_START + 60_000)
       await seed(CO, 'm-sato', 5, DAY_START - 60_000)
       await seed(CO, 'm-tanaka', 400, NOON - 3600_000)
       await seed(OTHER, 'm-sato', 400, NOON - 3600_000)
