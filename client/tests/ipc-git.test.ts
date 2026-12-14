@@ -390,6 +390,29 @@ test('「元に戻す」 of a root _metadata.json keeps the member\'s version be
   assert.equal(fs.readFileSync(path.join(repo, '_metadata.json'), 'utf-8'), '{"mine":true}\n')
 })
 
+test('「元に戻す」 of a file whose name reads as a pattern puts back that file only (audit 2026-12-05 中18)', async () => {
+  const repo = path.join(root, 'revert-pattern-name')
+  commitRepo(h.base, repo, { 'note[1].md': 'shared\n', 'note1.md': 'shared\n', 'a*.md': 'shared\n', 'ab.md': 'shared\n' })
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.backups/\n')
+  for (const name of ['note[1].md', 'note1.md', 'a*.md', 'ab.md']) fs.writeFileSync(path.join(repo, name), 'mine\n')
+  fs.rmSync(path.join(repo, 'ab.md'))
+  assert.deepEqual(await h.invoke('git:revertFile', repo, 'note[1].md', 'modified'), { success: true })
+  assert.deepEqual(await h.invoke('git:revertFile', repo, 'a*.md', 'modified'), { success: true })
+  assert.equal(fs.readFileSync(path.join(repo, 'note[1].md'), 'utf-8'), 'shared\n')
+  assert.equal(fs.readFileSync(path.join(repo, 'a*.md'), 'utf-8'), 'shared\n')
+  // The look-alikes keep the member's work: unchanged, and a deleted one stays deleted.
+  assert.equal(fs.readFileSync(path.join(repo, 'note1.md'), 'utf-8'), 'mine\n')
+  assert.equal(fs.existsSync(path.join(repo, 'ab.md')), false)
+  // A new file named like a pattern, already staged: only it leaves the index, a shared look-alike stays shared.
+  commitRepo(h.base, repo, { 'nx.md': 'shared\n' }, 'nx')
+  fs.writeFileSync(path.join(repo, 'n*.md'), 'new\n')
+  git(h.base, repo, ['add', '--', ':(literal)n*.md'])
+  assert.deepEqual(await h.invoke('git:revertFile', repo, 'n*.md', 'added'), { success: true })
+  assert.equal(fs.existsSync(path.join(repo, 'n*.md')), false)
+  assert.equal(git(h.base, repo, ['ls-files', '--', ':(literal)n*.md']).trim(), '', 'the new file left the index')
+  assert.equal(git(h.base, repo, ['ls-files', '--', 'nx.md']).trim(), 'nx.md')
+})
+
 test('backup:list / backup:restore: both backup places, newest first, private ids, no way out of either', async () => {
   const repo = path.join(root, 'backups')
   writeFiles(repo, {

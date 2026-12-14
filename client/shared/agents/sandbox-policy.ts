@@ -85,6 +85,22 @@ export interface SandboxHost {
   toolDirs?: readonly string[]
   /** The ACB server's host name: always reachable (sync, company files, the key broker later). */
   serverHost?: string
+  /** Where the agent CLIs keep their settings when moved (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`; absolute or `~/`). */
+  agentConfigDirs?: { codex?: string; claude?: string }
+}
+
+/**
+ * The agents' own logins (audit 2026-12-05 中13), in the folder each CLI keeps its settings in — `CODEX_HOME`,
+ * `CLAUDE_CONFIG_DIR` when set (`SandboxHost.agentConfigDirs`), else `~/.codex`, `~/.claude`. The CLI reads them
+ * itself, outside the sandbox; a command or the Read tool never needs them. (On a Mac Claude Code keeps its login in
+ * the Keychain, denied above.)
+ */
+export function agentLoginFiles(dirs: SandboxHost['agentConfigDirs']): string[] {
+  // The default folders always (a login left there from before the move is still a login), and the moved ones.
+  return unique([
+    ...['~/.codex', dirs?.codex].map(dir => dir ? `${trimSlash(dir)}/auth.json` : undefined),
+    ...['~/.claude', dirs?.claude].map(dir => dir ? `${trimSlash(dir)}/.credentials.json` : undefined),
+  ])
 }
 
 /** The policy with every path absolute and every list merged and de-duplicated. */
@@ -127,7 +143,7 @@ function unique(values: Iterable<string | undefined>): string[] {
 /** Merge the company setting with this computer's facts. */
 export function resolveSandbox(settings: Pick<AgentSandboxSettings, 'allowedDomains' | 'deniedReadPaths'>, host: SandboxHost): ResolvedSandbox {
   const expand = (value: string) => expandHomePath(value, host.home)
-  const fixed = unique([...SECRET_READ_PATHS.map(expand), ...(host.appDataDirs ?? []).map(expand)])
+  const fixed = unique([...SECRET_READ_PATHS, ...agentLoginFiles(host.agentConfigDirs), ...(host.appDataDirs ?? [])].map(expand))
   const denyRead = unique([...fixed, ...settings.deniedReadPaths.map(expand)])
   // The company folder and the tools must stay readable when the company
   // denies a folder around them: re-allow one only when such a denied place

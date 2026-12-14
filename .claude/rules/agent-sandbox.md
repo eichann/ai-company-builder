@@ -62,7 +62,9 @@ is below, editable per company in the admin. Background: `docs/sandbox-web-broke
   `normalizeDeniedReadPath`: `/abs` or `~/x`, no `~` alone, `..`, globs, control characters),
   `sandboxAllowsHost`.
 - `client/shared/agents/sandbox-policy.ts` (pure): `resolveSandbox(settings, host)` → absolute
-  `denyRead` = `SECRET_READ_PATHS` (the Jamf managed list + `~/.aws`, `~/.azure`) + the
+  `denyRead` = `SECRET_READ_PATHS` (the Jamf managed list + `~/.aws`, `~/.azure`) + the agents' own logins
+  (`agentLoginFiles`: `auth.json` in `~/.codex` and `CODEX_HOME`, `.credentials.json` in `~/.claude` and
+  `CLAUDE_CONFIG_DIR`, the host's `agentConfigDirs` from the shell env — the CLIs read them outside the sandbox) + the
   company's paths + the app's userData; `allowRead` = the company folder / tool folders only
   when a company-denied folder contains them, never one inside a secret place or one containing
   a denied place (Claude: allowRead beats denyRead); `allowWrite` = package caches

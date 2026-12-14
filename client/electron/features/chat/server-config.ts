@@ -242,7 +242,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       if (!policy) return undefined
       const { home, appDataDirs } = deps.agentEvents.paths()
       if (!home) return undefined
-      const pathVar = deps.shellEnv.env().PATH ?? ''
+      const shellVars = deps.shellEnv.env()
+      const pathVar = shellVars.PATH ?? ''
       return {
         settings: policy.sandbox,
         host: {
@@ -251,6 +252,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
           appDataDirs,
           toolDirs: pathVar.split(process.platform === 'win32' ? ';' : ':').filter(dir => dir.startsWith('/')),
           serverHost: hostOf(deps.serverUrl()),
+          // The agents' settings folders as the CLIs will see them (the env allowlist passes both names).
+          agentConfigDirs: { codex: shellVars.CODEX_HOME || undefined, claude: shellVars.CLAUDE_CONFIG_DIR || undefined },
         },
       }
     },

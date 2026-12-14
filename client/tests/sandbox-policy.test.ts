@@ -38,11 +38,18 @@ test('enforce: secret places are unreadable for commands and for the Read tool (
   const { sandbox, permissionsDeny } = claudeSandboxOptions(resolved)
   const codex = codexSandboxConfig(resolved) as { permissions: Record<string, { filesystem: Record<string, string> }> }
   const codexFs = codex.permissions[CODEX_SANDBOX_PROFILE].filesystem
-  for (const place of [`${HOME}/.ssh`, `${HOME}/.aws`, `${HOME}/Library/Keychains`, '/Library/Keychains', `${HOME}/Library/Application Support/Google/Chrome`, USER_DATA]) {
+  for (const place of [`${HOME}/.ssh`, `${HOME}/.aws`, `${HOME}/Library/Keychains`, '/Library/Keychains', `${HOME}/Library/Application Support/Google/Chrome`, USER_DATA,
+    // the agents' own logins (audit 2026-12-05 中13)
+    `${HOME}/.codex/auth.json`, `${HOME}/.claude/.credentials.json`]) {
     assert.ok(sandbox.filesystem.denyRead.includes(place), `sandbox denyRead ${place}`)
     assert.ok(permissionsDeny.includes(`Read(/${place}/**)`), `Read deny ${place}`)
     assert.equal(codexFs[place], 'deny', `codex ${place}`)
   }
+  assert.ok(permissionsDeny.includes(`Read(/${HOME}/.codex/auth.json)`), 'the login file itself')
+  // Moved settings folders (CODEX_HOME, CLAUDE_CONFIG_DIR): the logins there are denied too.
+  const moved = resolveSandbox(settings, { ...host, agentConfigDirs: { codex: '/opt/codex-home/', claude: '~/cc' } })
+  assert.ok(moved.denyRead.includes('/opt/codex-home/auth.json'))
+  assert.ok(moved.denyRead.includes(`${HOME}/cc/.credentials.json`))
   // Every entry is absolute: a `~` the CLI might not expand is never handed over.
   for (const place of sandbox.filesystem.denyRead) assert.ok(place.startsWith('/'), place)
   // The company's own extra places are added.

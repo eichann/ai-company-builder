@@ -284,8 +284,10 @@ describe('git:sync private folders', { concurrency: CONCURRENCY }, () => {
     other.pathCheckDown = true // the server could not be asked (rate limit, error)
     other.write(`${HR}/メモ.md`, 'notes\n').write('営業部/別件.md', 'other work\n')
     other.rename('人事/規程.md', `${HR}/規程.md`)
-    const out = ok(await other.sync(), 'other')
+    // The AI's commit message names the folder: the commit that reaches the company must not (audit 2026-12-05 中18).
+    const out = ok(await other.sync(`${HR} にメモを追加`), 'other')
     assert.deepEqual([...(out.result.reservedPathFiles ?? [])].sort(), [`${HR}/メモ.md`, `${HR}/規程.md`].sort())
+    assert.doesNotMatch(world.git(world.bare, ['log', '--format=%B', 'main']), /評価/, 'the private folder is named in no shared commit message')
     assert.match(out.result.message ?? '', /（この場所は使えません。別の名前のフォルダに保存してください。）/, 'the server reason, verbatim')
     assert.doesNotMatch(out.result.message ?? '', /『人事\/評価』/, 'the server names no folder')
     assert.equal(other.readText('人事/規程.md'), '規程 v1\n', 'the moved file is back where it was')
