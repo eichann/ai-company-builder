@@ -1,4 +1,4 @@
-// The API-key chat's readFile / readSkillFile (electron/chat-tools.ts) read
+// The API-key chat's readFile (electron/chat-tools.ts) reads
 // only the first 50 KB of a file: a huge file in the company folder was read
 // whole into the app's memory before being cut (a file over 2 GiB failed
 // outright), and anything that is not a regular file is refused instead of read.

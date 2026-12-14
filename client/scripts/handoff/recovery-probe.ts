@@ -24,6 +24,8 @@ const start = () => startChatServer({
   getClaudeCodeCliPath: () => process.env.ACB_HANDOFF_CLAUDE_CLI || path.join(os.homedir(), '.local/bin/claude'),
   getApiKey: () => undefined, getAuthMode: () => 'claude-code', buildSystemPrompt: () => '',
   requestToolApproval: async () => ({ approved: false }), requestInteraction: async () => ({ cancelled: true }),
+  // The probe's own empty folder is the place (the app decides it in features/chat/place.ts).
+  chatPlace: async () => ({ companyId: 'probe', companyRoot: cwd, workingDirectory: cwd }),
   prepareRecovery: (company, id, messages) => recoveryContext(history.get(company, id), store.read(company, id), messages),
   onRecovery: (_, __, event) => { events.push(event) },
   persistAgentSession: (company, id, session) => { assert.ok(history.patch(company, id, { agentSession: session })) },

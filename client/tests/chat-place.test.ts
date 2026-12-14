@@ -23,6 +23,7 @@ const outside = path.join(base, 'home')
 for (const dir of [sales, other, outside]) fs.mkdirSync(dir, { recursive: true })
 fs.writeFileSync(path.join(sales, 'memo.md'), 'm')
 fs.symlinkSync(outside, path.join(company, 'link-out'))
+fs.symlinkSync(other, path.join(company, 'link-other'))
 
 function world(refusal: (companyId: string, folder: string) => string | null = (id, folder) => (id === 'co' && folder === company ? null : 'not yours')) {
   const paths = new AllowedRoots()
@@ -45,6 +46,7 @@ test('a turn works only in a registered company folder of that company, in that 
   const refused: Array<[string, Record<string, unknown>]> = [
     ['the working folder outside every company folder', { companyId: 'co', companyRootPath: company, workingDirectory: outside }],
     ['the working folder through a link out of the company', { companyId: 'co', companyRootPath: company, workingDirectory: path.join(company, 'link-out') }],
+    ['the working folder through a link into another registered folder', { companyId: 'co', companyRootPath: company, workingDirectory: path.join(company, 'link-other') }],
     ['the working folder in another registered folder', { companyId: 'co', companyRootPath: company, workingDirectory: other }],
     ['a company folder that is not a registered one', { companyId: 'co', companyRootPath: outside, workingDirectory: outside }],
     ['a folder inside the company named as the company folder', { companyId: 'co', companyRootPath: sales, workingDirectory: sales }],
@@ -147,6 +149,7 @@ test('every place that starts an agent for a turn is known: the chat turn behind
   // Each start (file × call) with why its folder is main's: a new one fails until it is listed here.
   const KNOWN: Record<string, string> = {
     'chat-server.ts .createChatModel(': '/api/chat: chatTurn asks config.chatPlace first; the model works in the folder main decided',
+    'chat-server.ts recoverSessionModel(': 'the same turn, its lost agent session recovered: the same connection and request, after the place',
     'chat-server.ts createAgentConnection(': '/api/generate-title: a title model with no tools and no folder',
     'chat-server.ts runSecondOpinion(': '「もう一方の AI に聞く」: the factory runs it in a new empty temp folder (agents/registry.ts inEmptyFolder)',
     'features/chat/server-config.ts createAgentConnection(': 'the factory chatTurn calls (createConnection), after the place is decided',
@@ -156,12 +159,20 @@ test('every place that starts an agent for a turn is known: the chat turn behind
     'features/chat-history/wire.ts writeAgentHandoff(': 'the hand-off memo writer: <userData>/handoff-worker, never a folder the page names',
     'main.ts browserOperatorOf(': '「ブラウザ操作」\'s operator: its own browser window, no company folder',
   }
-  const START = /\b(createAgentConnection|runOneShotText|writeAgentHandoff|runWebReader|runSecondOpinion|browserOperatorOf)\(|(\.createChatModel)\(/g
-  const found = new Set<string>()
+  // How many of each: another start of the same kind in the same file fails too. The registry's one-shot texts (commit
+  // messages, voice, writing style, とまり's memo) reach `runOneShotText` through ports main.ts hands them, in a neutral
+  // folder of the app's (agents/registry.ts): no call site here names a folder.
+  const COUNT: Record<string, number> = { 'main.ts browserOperatorOf(': 3, 'features/chat/narrowed-turn.ts .createChatModel(': 3 }
+  const START = /\b(createAgentConnection|runOneShotText|writeAgentHandoff|runWebReader|runSecondOpinion|browserOperatorOf|recoverSessionModel)\(|(\.createChatModel)\(/g
+  const found: Record<string, number> = {}
   for (const file of files) {
     const rel = path.relative(electron, file).split(path.sep).join('/')
     if (rel.startsWith('agents/')) continue // the agents themselves: started only through these
-    for (const m of fs.readFileSync(file, 'utf-8').matchAll(START)) found.add(`${rel} ${m[1] ?? m[2]}(`)
+    for (const m of fs.readFileSync(file, 'utf-8').matchAll(START)) {
+      const key = `${rel} ${m[1] ?? m[2]}(`
+      found[key] = (found[key] ?? 0) + 1
+    }
   }
-  assert.deepEqual([...found].sort(), Object.keys(KNOWN).sort(), 'a new agent start: decide its place through main (features/chat/place.ts) and list it here with why')
+  const expected = Object.fromEntries(Object.keys(KNOWN).map(key => [key, COUNT[key] ?? 1]))
+  assert.deepEqual(found, expected, 'a new agent start: decide its place through main (features/chat/place.ts) and list it here with why')
 })

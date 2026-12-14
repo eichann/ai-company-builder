@@ -143,8 +143,10 @@ main's `AllowedRoots`, `companyRootRefusal` — the rule that opens a remembered
 generation) is the one rule: the company folder is exactly a registered root, that root is this account's folder of the
 named company (confirmed once per sign-in), and the working folder lies in that root (by real location, not in another
 registered root). `chatTurn` asks `config.chatPlace` before anything of the turn (marks, the agent, the sandbox) and
-uses only its answer; none, or no decider, answers 403 `CHAT_PLACE_REFUSED` and starts nothing (fail closed). Normal
-use is unchanged: the screen always sends its open company's folder. Tests: `client/tests/chat-place.test.ts` (the
+uses only its answer; none, or no decider, answers 403 `CHAT_PLACE_REFUSED` and starts nothing (fail closed). Online
+use is unchanged (the screen always sends its open company's folder). Offline, a company confirmed earlier in this
+sign-in keeps working; a first turn whose check cannot be answered (membership not cached, a company without the shared
+folder whose `folderKind` cannot be read) is refused with the sentence — the safe side, as reopening that folder is. Tests: `client/tests/chat-place.test.ts` (the
 rule, the chat server refusing before an agent starts, and the inventory of every agent start in `electron/` — a new
 one fails until it is listed with why); other chat-server tests pass `tests/chat-place-trusting.ts`.
 

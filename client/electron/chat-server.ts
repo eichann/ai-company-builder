@@ -905,7 +905,7 @@ export async function startChatServer(config: ChatServerConfig) {
       }) : connection.createChatModel(modelRequest)
     } catch (error) { turn?.end('failed'); void records?.close(); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
 
-    // API key mode: add filesystem tools + optional skill tools
+    // API key mode: add filesystem tools
     const tools = (() => {
       if (connection.ownsConversation) return undefined
       const toolEvents = turnToolEvents(host, authMode, modelRequest)
