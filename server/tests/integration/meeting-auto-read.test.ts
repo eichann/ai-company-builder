@@ -46,10 +46,14 @@ const EMAILS: Record<string, { email: string; name: string }> = {
   'ar-tanaka': { email: GOOGLE_SEED.colleague, name: '田中 誠' },
   'ar-yamada': { email: YAMADA, name: '山田 花子' },
 }
-const currentUser = vi.hoisted(() => ({ id: null as string | null }))
+// `of`: each request's user, fixed at its first read (the answer gate reads it again after the handler; requests overlap here).
+const currentUser = vi.hoisted(() => ({ id: null as string | null, of: new WeakMap<Request, string | null>() }))
 vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
+  getUserFromRequest: vi.fn().mockImplementation(async (req: Request) => {
+    if (!currentUser.of.has(req)) currentUser.of.set(req, currentUser.id)
+    const id = currentUser.of.get(req)
+    return id ? { id: id, email: `${id}@x`, name: id, image: null, emailVerified: true } : null
+  }),
   getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
     new Map(ids.filter(id => EMAILS[id]).map(id => [id, EMAILS[id]]))),
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },

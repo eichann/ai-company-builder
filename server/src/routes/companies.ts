@@ -8,7 +8,7 @@ import type { CompanyRow } from '../ports/companies'
 import { DEFAULT_COMPANY_FOLDER_KIND, parseCompanyFolderKind, storedCompanyFolderKind } from '../../shared/core/company-folder'
 import { isStartingShape, STARTING_SHAPE_IDS } from '../../shared/core/record-use'
 import { refusal } from './respond'
-import { companyAdmin, companyMember, serviceBody, signedIn } from './guards'
+import { changedOwnStanding, companyAdmin, companyMember, serviceBody, signedIn } from './guards'
 
 export const companiesRoute = new Hono()
 const { companies } = services
@@ -159,6 +159,7 @@ companiesRoute.put('/:companyId/members/:userId/role', companyMember, serviceBod
 
   const changed = companies.changeRole(actor.value, c.req.param('userId'), role)
   if (!changed.ok) return refusal(c, changed)
+  if (changed.value.userId === member.userId) changedOwnStanding(c)
 
   return c.json({ success: true, data: changed.value })
 })
@@ -169,6 +170,7 @@ companiesRoute.delete('/:companyId/members/:userId', companyAdmin('Only owners a
 
   const removed = companies.removeMember(actor, c.req.param('userId'))
   if (!removed.ok) return refusal(c, removed)
+  if (c.req.param('userId') === actor.userId) changedOwnStanding(c)
 
   return c.json({
     success: true,

@@ -145,6 +145,11 @@ export interface OutboundMailDeps {
   mail: MailSender
   /** メールを読む (the role): a reply's thread — its recipients (source `thread`) and its In-Reply-To / References. */
   mailReader?: Pick<MailReader, 'getThread' | 'getMessage'>
+  /**
+   * Whether the member's own permission to read their mail still holds now (no await): a thread's recipients are
+   * offered, drafted and sent to only while it does, like the calendar's (`collect`'s rights). Absent → never.
+   */
+  mailReadNow?: (companyId: string, userId: string) => boolean
   /** チャットに返す (the role): a Slack reply, the member's own permission; never retried. */
   chat?: ChatSender
   /** Every company (the retention run opens each one's handle). */
@@ -375,6 +380,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       thread = await mailThreadOf(member, ctx.interactionId)
       if (thread === null) unreadable.push('thread')
       else {
+        rights.push({ source: 'thread', still: () => deps.mailReadNow?.(member.companyId, member.userId) ?? false })
         for (const m of thread.messages) {
           for (const a of [...(m.from ? [m.from] : []), ...m.to, ...m.cc]) if (normalizeEmail(a.email) !== ctx.from) add('thread', a.email, a.name || null)
         }
@@ -1333,7 +1339,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const at = deps.clock.now()
       // The content (its hash goes into the record), the record and the rows: all or nothing.
       const mail: OutboundMailRow = { messageId, authorId: member.userId, fromEmail: from, meetingId: ctx.meetingId, bundleId: ctx.bundleId, createdAt: at, finishedAt: null, bodyDeletedAt: null }
-      const place = draftPlace(member, ctx)
+      // Placed by what the mail is about as it is now (`again`), not as first read: its place may have narrowed meanwhile.
+      const place = draftPlace(member, again)
       if ('ok' in place) return place
       const made = tryWrite(() => {
         const fixed = deps.payloads.fix(member.companyId, KIND, messageId, checked.canonical)

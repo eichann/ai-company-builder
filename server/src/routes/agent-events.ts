@@ -23,7 +23,7 @@ import { Hono } from 'hono'
 import { CLIENT_VERSION_HEADER } from '../lib/client-activity'
 import { services } from '../composition'
 import { refusal } from './respond'
-import { companyMember, serviceBody } from './guards'
+import { companyMember, serviceBody, standingAfterAwait } from './guards'
 import { bodyLimit } from 'hono/body-limit'
 
 export const agentEventsRoute = new Hono()
@@ -36,10 +36,13 @@ const MAX_BODY_BYTES = 1024 * 1024
 const eventsBodyLimit = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: c => c.json({ error: 'Request body too large' }, 413) })
 
 agentEventsRoute.post('/agent-events', companyMember, eventsBodyLimit, async (c) => {
-  const member = c.var.member
   const declared = Number(c.req.header('Content-Length') ?? 0)
   if (declared > MAX_BODY_BYTES) return c.json({ error: 'Request body too large' }, 413)
   const text = await c.req.text()
+  // The body was awaited: the member as they are now (the body guards' one re-read).
+  const gone = await standingAfterAwait(c)
+  if (gone) return gone
+  const member = c.var.member
   if (text.length > MAX_BODY_BYTES) return c.json({ error: 'Request body too large' }, 413)
   let body: unknown
   try { body = JSON.parse(text) } catch { return c.json({ error: 'Invalid JSON body' }, 400) }

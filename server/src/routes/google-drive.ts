@@ -45,9 +45,9 @@ import { NOT_IN_STEP } from '../services/not-in-step'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import type { ActorInput } from '../services/record-engine/types'
 import type { DriveJobScope } from '../services/google-drive'
-import { aiActor, keyedWrite } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite } from './record-ai-auth'
 import { refusal } from './respond'
-import { aiActs, aiReads, companyMember, publicRoute, serviceBody } from './guards'
+import { aiActs, aiReads, companyMember, publicRoute, serviceBody, sessionMemberNow, stillStanding } from './guards'
 
 const { googleDrive, googleDriveView, recordEngine, jobRuns } = services
 
@@ -123,13 +123,14 @@ googleDriveRoute.get('/me/google/drive/view/:fileId', companyMember, async (c) =
  */
 googleDriveRoute.post('/me/google/drive/overwrite-confirmations/:confirmationId', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  const r = await googleDrive.decideOverwrite(member, c.req.param('confirmationId'), c.var.body)
+  const r = await googleDrive.decideOverwrite(member, c.req.param('confirmationId'), c.var.body, () => stillStanding(c))
   if (!r.ok) return answer(c, r)
   const { recordId, conversationId, ...decision } = r.value
   if (decision.state === 'written' && typeof recordId === 'string') {
     // As the AI of that consultation (it named the record): every record check an AI's link meets applies. A refusal
     // there is said on the card (`notLinked`), never only a log line.
-    const linked = linkPutToRecord(member, { kind: 'ai', conversationId: conversationId ?? null, runId: null }, recordId, { drivePut: decision.drivePut, existing: false })
+    // The write was awaited: linked as the member is now (the session and the membership read again).
+    const linked = linkPutToRecord(await sessionMemberNow(c, member), { kind: 'ai', conversationId: conversationId ?? null, runId: null }, recordId, { drivePut: decision.drivePut, existing: false })
     if (linked !== null && linked !== true) return answer(c, { ok: true, value: { ...decision, notLinked: { recordId, code: linked.code } } })
   }
   return answer(c, { ok: true, value: decision })
@@ -182,7 +183,9 @@ googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
     if (!put.ok) return answer(c, put)
     // A job's run links its puts to the やること its finish makes (jobs.md), never to a record its body names.
     const recordId = scope ? undefined : (body as { recordId?: unknown } | null)?.recordId
-    const linked = typeof recordId === 'string' ? linkPutToRecord(now.member, actor, recordId, put.value) : null
+    // The upload was awaited: linked for the token's member as they are now (`holderAgain`, the one re-read), else not.
+    const after = holderAgain(c, now)
+    const linked = typeof recordId === 'string' ? linkPutToRecord(after instanceof Response ? null : after.member, actor, recordId, put.value) : null
     // Linked, or done in Drive but not linked (said plainly: the member can link it from the card), or nothing to say.
     const value = linked === null ? put.value
       : linked === true ? { ...put.value, linkedTo: { recordId: recordId as string } }
@@ -199,10 +202,10 @@ googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
  * (owner FB 2026-11-14: never only a log line — the AI tells the member, who can link it from the card).
  * null: nothing to say (a replay, not done, already linked).
  */
-function linkPutToRecord(member: Member, actor: ActorInput, recordId: string, put: DrivePutAnswer): true | { code: string } | null {
+function linkPutToRecord(member: Member | null, actor: ActorInput, recordId: string, put: DrivePutAnswer): true | { code: string } | null {
   if (put.existing || put.drivePut.state !== 'done') return null
-  // The upload was awaited: a second write (the link) only while the AI's token still holds (Codex follow-up round 3).
-  if (actor.held && !actor.held()) return { code: 'UNAUTHORIZED' }
+  // `member`: read again after the upload's await by the caller (null: the credential or the membership is gone).
+  if (!member) return { code: 'UNAUTHORIZED' }
   try {
     const file = googleDrive.putLinkable(member, put.drivePut.id)
     if (!file) return { code: 'NOT_LINKABLE' }

@@ -42,10 +42,14 @@ const EMAILS: Record<string, string> = {
   'm-kato': 'kato@div.example',
 }
 const NAMES: Record<string, string> = { 'm-owner': '阿部', 'm-sato': '佐藤 健', 'm-tanaka': '田中', 'm-other-owner': '他社', 'm-kato': '加藤' }
-const currentUser = vi.hoisted(() => ({ id: null as string | null }))
+// `of`: each request's user, fixed at its first read (the answer gate reads it again after the handler; requests overlap here).
+const currentUser = vi.hoisted(() => ({ id: null as string | null, of: new WeakMap<Request, string | null>() }))
 vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
+  getUserFromRequest: vi.fn().mockImplementation(async (req: Request) => {
+    if (!currentUser.of.has(req)) currentUser.of.set(req, currentUser.id)
+    const id = currentUser.of.get(req)
+    return id ? { id: id, email: `${id}@x`, name: id, image: null, emailVerified: true } : null
+  }),
   getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
     new Map(ids.filter(id => EMAILS[id]).map(id => [id, { email: EMAILS[id], name: NAMES[id] }]))),
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
@@ -295,6 +299,25 @@ describe('outbound mail', () => {
     } finally {
       google.faults.delayMs = 0
       token = await tokenFor('m-sato')
+    }
+  })
+
+  it('the meeting made owner-only while the recipients are read: the draft is placed as the meeting is now (its owner only)', async () => {
+    const refs = (await ai(token, 'POST', '/outbound-recipients', { meetingId })).body.data.recipients
+    const to = [pick(refs, 'calendar', GOOGLE_SEED.customerSuzuki).ref]
+    const seen = google.requests.length
+    google.faults.delayMs = 300
+    const kept = db.prepare('SELECT personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, meetingId) as Json
+    try {
+      const pending = ai(token, 'POST', '/outbound', { meetingId, toRefs: to, subject: '狭まった会議', body: '本文' })
+      for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('m-sato', CO, meetingId)
+      const r = await pending
+      expect(r.status, r.text).toBe(201)
+      expect((db.prepare('SELECT personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, r.body.data.draft.id) as Json).personal_owner).toBe('m-sato')
+    } finally {
+      google.faults.delayMs = 0
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(kept.personal_owner, CO, meetingId)
     }
   })
 
