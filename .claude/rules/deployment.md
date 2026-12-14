@@ -80,6 +80,12 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   includes create and start. Both images are pinned by digest
   (`docker buildx imagetools inspect <image>:<tag>` for a new one). CI step "Docker API proxy
   lets autoheal list and restart, nothing else".
+- **Every outside image is pinned by digest** (audit 2026-12-05 中19, owner decision 2026-12-14): the Dockerfiles'
+  `FROM node:20-slim@sha256:…` and every compose `image:` (`<image>:<tag>@sha256:<index digest>`, from
+  `docker buildx imagetools inspect <image>:<tag>`), so a moved tag never changes what is built or run. Dependabot
+  (`docker` for `/server`, `/admin`; `docker-compose` for `/`, `/staging`) proposes new digests weekly; Node majors
+  by hand. Compose's default `NODE_ENV` stays `development` (owner: the self-hosting guide requires `production`).
+  Test: `server/tests/unit/image-pins.test.ts`.
 - `admin` is a production build (`next build`, standalone server) with no source mount, because
   it is internet-facing and must not run `next dev`. Rebuild after admin changes
   (`docker compose up -d --build admin`), or use `pnpm dev:admin` on the host for hot reload.
