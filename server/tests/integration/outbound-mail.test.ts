@@ -42,10 +42,14 @@ const EMAILS: Record<string, string> = {
   'm-kato': 'kato@div.example',
 }
 const NAMES: Record<string, string> = { 'm-owner': '阿部', 'm-sato': '佐藤 健', 'm-tanaka': '田中', 'm-other-owner': '他社', 'm-kato': '加藤' }
-const currentUser = vi.hoisted(() => ({ id: null as string | null }))
+// `of`: each request's user, fixed at its first read (the answer gate reads it again after the handler; requests overlap here).
+const currentUser = vi.hoisted(() => ({ id: null as string | null, of: new WeakMap<Request, string | null>() }))
 vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
+  getUserFromRequest: vi.fn().mockImplementation(async (req: Request) => {
+    if (!currentUser.of.has(req)) currentUser.of.set(req, currentUser.id)
+    const id = currentUser.of.get(req)
+    return id ? { id: id, email: `${id}@x`, name: id, image: null, emailVerified: true } : null
+  }),
   getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
     new Map(ids.filter(id => EMAILS[id]).map(id => [id, { email: EMAILS[id], name: NAMES[id] }]))),
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
@@ -326,7 +330,8 @@ describe('outbound mail', () => {
       for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
       db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'm-sato')
       const r = await pending
-      expect(r.status).toBe(404)
+      // The answer gate answers for the token whose member is gone (its own 401), whatever the handler answered.
+      expect(r.status).toBe(401)
       expect(r.text).not.toContain(GOOGLE_SEED.customerSuzuki)
     } finally {
       google.faults.delayMs = 0

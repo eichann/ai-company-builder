@@ -24,7 +24,7 @@ vi.mock('../../src/lib/auth', () => ({
 import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
 import { services } from '../../src/composition'
-import { aiReads, changedOwnStanding, companyAdmin, companyMember, fullAccessSomewhereElse, signedIn } from '../../src/routes/guards'
+import { aiReads, changedOwnStanding, companyAdmin, companyMember, fullAccessSomewhereElse, serviceBody, signedIn } from '../../src/routes/guards'
 
 const CO = 'gate-co'
 const ts = () => new Date().toISOString()
@@ -40,6 +40,7 @@ function holdable() {
 let held = holdable()
 
 const app = new Hono()
+app.use('*', async (c, next) => { c.header('Access-Control-Allow-Origin', 'app://acb'); await next() })
 app.get('/api/companies/:companyId/secret', companyMember, async (c) => {
   await held.wait()
   c.header('ETag', '"digest-of-secret"')
@@ -59,6 +60,8 @@ app.delete('/api/companies/:companyId/leave', companyAdmin('Only owners and admi
   changedOwnStanding(c)
   return c.json({ success: true })
 })
+app.post('/api/companies/:companyId/role-now', companyAdmin('Only owners and admins can do this'), serviceBody, (c) => { actedAs = c.var.member.role; return c.json({ role: c.var.member.role }) })
+let actedAs: string | null = null
 app.get('/api/me-like', signedIn, async (c) => {
   await held.wait()
   return c.json({ data: 'mine' })
@@ -112,6 +115,7 @@ describe('the answer gate (session guards)', () => {
     expect(res.text).not.toContain('極秘')
     expect(res.headers.get('ETag')).toBeNull()
     expect(res.headers.get('Content-Disposition')).toBeNull()
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('app://acb')
   })
 
   it('a refusal that names a file is gated too (a Drive 409 confirmation)', async () => {
@@ -185,5 +189,27 @@ describe('the answer gate (session guards)', () => {
     }, auth)
     expect(res.status).toBe(401)
     expect(res.text).not.toContain('極秘')
+  })
+  it('a role taken down while the body is read: the handler never runs on the role of before', async () => {
+    member('gate-l', 'admin')
+    let push!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({ start(ctl) { push = ctl } })
+    const pending = app.request(`/api/companies/${CO}/role-now`, { method: 'POST', body, headers: { 'x-test-user': 'gate-l', 'Content-Type': 'application/json' }, duplex: 'half' } as RequestInit)
+    await new Promise(r => setTimeout(r, 30))
+    member('gate-l', 'member')
+    push.enqueue(new TextEncoder().encode('{}'))
+    push.close()
+    const res = await pending
+    expect(actedAs).toBeNull()
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Only owners and admins can do this' })
+  })
+
+  it('the AI\'s token whose member\'s role was taken down meanwhile: 401', async () => {
+    member('gate-m', 'admin')
+    const issued = services.recordAiTokens.issue({ companyId: CO, userId: 'gate-m', role: 'admin' }, { conversationId: 'conv-gate-m', agent: 'claude-code', scope: 'read' })
+    if (!issued.ok) throw new Error(JSON.stringify(issued))
+    const res = await whileHeld('gate-m', '/api/records-ai/conflict', () => member('gate-m', 'member'), { Authorization: `Bearer ${issued.value.token}` })
+    expect(res.status).toBe(401)
   })
 })

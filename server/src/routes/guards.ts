@@ -65,6 +65,15 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
     if (!stands(member)) return refusal(member)
     c.set('user', user)
     c.set('member', member)
+    // After the body read: still a member, the role not taken down, and `c.var.member` with the role as it is now.
+    afterAwait.set(c, () => {
+      const now = services.access.memberOf(companyId, user.id)
+      if (!stands(now, member.role)) return refusal(now)
+      c.set('member', now)
+      return null
+    })
+    const standsNow = () => stands(services.access.memberOf(companyId, user.id), member.role)
+    memberStandsNow.set(c, standsNow)
     await next()
     // The answer gate: the same session, still a member, the role not taken down — asked again now.
     await answerGate(c, async () => {
@@ -72,7 +81,7 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
       if (ownStandingChanged.has(c)) return null
       const now = services.access.memberOf(companyId, user.id)
       return stands(now, member.role) ? null : refusal(now)
-    }, () => stands(services.access.memberOf(companyId, user.id), member.role))
+    }, standsNow)
   }))
 }
 
@@ -95,6 +104,8 @@ async function answerGate(c: Context, refusalNow: () => Promise<Response | null>
   c.res = undefined
   if (!refused) { c.res = heldNow && answer.body && isEventStream(answer) ? cutWhenLost(answer, heldNow) : answer; return }
   void answer.body?.cancel().catch(() => {})
+  // The app-wide CORS headers (set before any guard, app.ts) stay, so a trusted origin still reads the refusal.
+  for (const [name, value] of answer.headers) if (name.startsWith('access-control-')) refused.headers.set(name, value)
   c.res = refused
 }
 
@@ -109,6 +120,16 @@ function cutWhenLost(answer: Response, heldNow: () => boolean): Response {
     },
   }))
   return new Response(body, { status: answer.status, headers: answer.headers })
+}
+
+/**
+ * Whether the session member of this request still stands — still a member, the role not taken down — read now with
+ * no await (the company guards' own rule): for a service's last synchronous step before something leaves after its
+ * awaits (a Drive press's upload, `beforeSend`). The session itself is asked by the answer gate. Outside a company guard: false.
+ */
+const memberStandsNow = new WeakMap<Context, () => boolean>()
+export function stillStanding(c: Context): boolean {
+  return memberStandsNow.get(c)?.() ?? false
 }
 
 /**
@@ -207,34 +228,37 @@ function recordToken(needs: 'read' | 'act') {
     const holder = recordTokenNow(c, needs)
     if (holder instanceof Response) return holder
     c.set('holder', holder)
-    tokenNeeds.set(c, needs)
+    // The token read again (`holderAgain`, the one re-read: the token, its member, the run's fence and route grant), its
+    // member's role not taken down since the door.
+    const tokenNow = (): RecordTokenHolder | Response => {
+      const now = holderAgain(c, holder, needs)
+      if (now instanceof Response) return now
+      return roleLowered(holder.member.role, now.member.role) ? c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401) : now
+    }
+    // After the body read: `c.var.holder` replaced by the token as it is now (authorization review follow-up round 3:
+    // /query, /actions, /undo, /file-links used the holder the guard read before the body).
+    afterAwait.set(c, () => {
+      const now = tokenNow()
+      if (now instanceof Response) return now
+      c.set('holder', now)
+      return null
+    })
     await next()
-    // The answer gate for the token: the same token, read again with no await (`holderAgain`, the one re-read); lost →
-    // the token's own refusal (401, a stopped run's 403). A refusal is gated too (it may name what it refused).
-    await answerGate(c, () => { const now = holderAgain(c, holder, needs); return now instanceof Response ? now : null })
+    // The answer gate for the token, with no await; lost → the token's own refusal (401, a stopped run's 403). A
+    // refusal is gated too (it may name what it refused).
+    await answerGate(c, () => { const now = tokenNow(); return now instanceof Response ? now : null })
   }))
 }
 
-/** What the record-token guard of this request asked for (`aiReads` / `aiActs`); none for any other guard. */
-const tokenNeeds = new WeakMap<Context, 'read' | 'act'>()
-
 /**
- * After a guard-side await (the body read): the record token read again (`recordTokenNow`: the token, its member and
- * role, the run's fence and route grant) and `c.var.holder` replaced by it, so a handler never acts for a holder of
- * before the await (authorization review follow-up round 3: /query, /actions, /undo, /file-links used the holder the
- * guard read before the body). Revoked, fenced, demoted out of the route, or another token → the guard's own answer.
- * A request without a record token: nothing to do. The one place every body guard asks (inventory-tested).
+ * The caller's standing read again after a guard-side await (the body read), set by the guard of this request: a
+ * session member's membership and role (and `c.var.member` with the role now), a record token's holder (and
+ * `c.var.holder` replaced). Lost → the guard's own answer. None (`signedIn`, …): nothing to do. Every body guard asks
+ * it (`standingAfterAwait`, inventory-tested), so no handler acts on a check made before the body was awaited.
  */
-function holderAfterAwait(c: Context): Response | null {
-  const needs = tokenNeeds.get(c)
-  if (!needs) return null
-  const before = c.get('holder') as RecordTokenHolder | undefined
-  if (!before) return c.json(unauthorized, 401)
-  // The one re-read of a token after an await (record-ai-auth.ts `holderAgain`).
-  const now = holderAgain(c, before, needs)
-  if (now instanceof Response) return now
-  c.set('holder', now)
-  return null
+const afterAwait = new WeakMap<Context, () => Response | null>()
+function standingAfterAwait(c: Context): Response | null {
+  return afterAwait.get(c)?.() ?? null
 }
 
 /** The record token's holder as it is now, or the refusal (record-ai-auth.ts `recordTokenNow`: one copy). */
@@ -255,7 +279,7 @@ async function jsonOrNull(req: { json(): Promise<unknown> }): Promise<unknown> {
 export function body<S extends z.ZodType>(schema: S, error = INVALID_BODY) {
   return createMiddleware<{ Variables: { body: z.output<S> } }>(async (c, next) => {
     const parsed = schema.safeParse(await jsonOrNull(c.req))
-    const gone = holderAfterAwait(c)
+    const gone = standingAfterAwait(c)
     if (gone) return gone
     if (!parsed.success) return c.json({ error }, 400)
     c.set('body', parsed.data)
@@ -276,7 +300,7 @@ export function query<S extends z.ZodType>(schema: S, error = 'Invalid query') {
 /** The JSON body as `unknown` (null when it is not JSON), for a service that validates its own input. */
 export const serviceBody = createMiddleware<{ Variables: { body: unknown } }>(async (c, next) => {
   const parsed = await jsonOrNull(c.req)
-  const gone = holderAfterAwait(c)
+  const gone = standingAfterAwait(c)
   if (gone) return gone
   c.set('body', parsed)
   await next()

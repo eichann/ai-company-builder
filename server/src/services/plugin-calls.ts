@@ -23,7 +23,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { EXTERNAL_ID_RE, withNow, type ConnectorResult, type PluginConnector } from './plugin-connector'
+import { EXTERNAL_ID_RE, withNow, type ConnectorResult, type PluginConnector, type Precheck } from './plugin-connector'
 import { notActive, type OperationActor } from './plugin-operation-common'
 import type { PluginOperationService } from './plugin-operations'
 import type { ActivePlugin, PluginService } from './plugins'
@@ -213,7 +213,7 @@ export function createPluginCalls(deps: PluginCallDeps) {
    * be (`expected_environment`): stated and the same, or nothing reads. The account is
    * bound on first sight; another one → refused. Asked as `system`.
    */
-  async function accountRefusal(member: Member, plugin: ActivePlugin, precheck: () => Promise<string | null>) {
+  async function accountRefusal(member: Member, plugin: ActivePlugin, precheck: Precheck) {
     const info = plugin.manifest.accountInfo
     if (!info?.idField || !info.environmentField) return refuse('conflict', 'つなぎ先のアカウントを確かめられません', { code: 'ACCOUNT_UNREADABLE' })
     if (!info.expectedEnvironment) return refuse('conflict', 'このつなぎ先は、どの環境につなぐかが決められていないため読めません', { code: 'ENVIRONMENT_NOT_STATED' })
@@ -235,6 +235,8 @@ export function createPluginCalls(deps: PluginCallDeps) {
     const changed = () => refuse('conflict', 'つなぎ先のアカウントが変わっています。管理者が新しいつなぎ先として始めるまで読めません', { code: 'ACCOUNT_CHANGED' })
     if (plugin.accountId !== null && plugin.accountId !== seen) return changed()
     if (plugin.accountId === null) {
+      // The first bind is a write after the account's await: the call's precheck asked again first (as an import's).
+      if (precheck.now?.()) return refuse('conflict', 'つなぎ先のアカウントを確かめられません', { code: 'ACCOUNT_UNREADABLE' })
       const repo = companyData.forCompany(member.companyId).plugins
       const bound = repo.bindAccount(plugin.connectorId, plugin.connectionId, seen, {
         id: deps.ids.newId(), pluginId: plugin.connectorId, action: 'account', at: clock.now(), by: 'connector', change: JSON.stringify({ connectionId: plugin.connectionId, accountId: seen }),

@@ -47,7 +47,7 @@ import type { ActorInput } from '../services/record-engine/types'
 import type { DriveJobScope } from '../services/google-drive'
 import { aiActor, holderAgain, keyedWrite } from './record-ai-auth'
 import { refusal } from './respond'
-import { aiActs, aiReads, companyMember, publicRoute, serviceBody, sessionMemberNow } from './guards'
+import { aiActs, aiReads, companyMember, publicRoute, serviceBody, sessionMemberNow, stillStanding } from './guards'
 
 const { googleDrive, googleDriveView, recordEngine, jobRuns } = services
 
@@ -123,7 +123,7 @@ googleDriveRoute.get('/me/google/drive/view/:fileId', companyMember, async (c) =
  */
 googleDriveRoute.post('/me/google/drive/overwrite-confirmations/:confirmationId', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  const r = await googleDrive.decideOverwrite(member, c.req.param('confirmationId'), c.var.body)
+  const r = await googleDrive.decideOverwrite(member, c.req.param('confirmationId'), c.var.body, () => stillStanding(c))
   if (!r.ok) return answer(c, r)
   const { recordId, conversationId, ...decision } = r.value
   if (decision.state === 'written' && typeof recordId === 'string') {

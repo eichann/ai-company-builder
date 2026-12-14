@@ -22,7 +22,7 @@
  *    body, so a run's idempotency key is settled and the write never goes out twice.
  * 9. **A check made before an await, used after it** (authorization review follow-up round 3): each kind is asked again
  *    after the last await by one shared re-check, and the places that must call it are listed below —
- *    - the AI's token after the body is read (guards.ts `holderAfterAwait`, the body guards' one copy);
+ *    - the caller's standing after the body is read (guards.ts `standingAfterAwait`, the body guards' one copy: a session member's role, the AI's token);
  *    - the AI's token deep in a service, after its outside awaits (`aiActor(c, h).held` → `actorGone`);
  *    - the installs a plugin request was prepared on, connection and key included (`installsAsPrepared`);
  *    - the approver, before an approved operation is sent (`asApproved` / `approverNow`);
@@ -199,13 +199,14 @@ describe('a check made before an await is asked again after it (authorization re
     const guards = text('routes/guards.ts')
     const reads = callsOf(guards, /await jsonOrNull\(/g)
     expect(reads.length).toBeGreaterThan(0)
-    expect(reads.filter(i => !/holderAfterAwait\(c\)/.test(after(guards, i, 3))), 'call holderAfterAwait(c) right after the await').toEqual([])
+    expect(reads.filter(i => !/standingAfterAwait\(c\)/.test(after(guards, i, 3))), 'call standingAfterAwait(c) right after the await').toEqual([])
     // One re-read of a token after an await (`holderAgain`): `recordTokenNow` is called only at the door and inside it.
     const readers = files().flatMap(f => [...text(f).matchAll(/\brecordTokenNow\(/g)].filter(m => !/function\s+$/.test(text(f).slice(Math.max(0, (m.index ?? 0) - 30), m.index))).map(() => f))
     expect(readers.sort(), 'read a token again with holderAgain(c, h, needs)').toEqual(['routes/guards.ts', 'routes/record-ai-auth.ts'])
     // The answer gate: every record-token request's answer leaves only while the same token holds (Codex round 1); every
     // guard's gate is listed in tests/security/auth-guards.test.ts.
-    expect(guards).toMatch(/await answerGate\(c, \(\) => \{ const now = holderAgain\(c, holder, needs\)/)
+    expect(guards).toMatch(/const tokenNow = \(\): RecordTokenHolder \| Response => \{\n\s*const now = holderAgain\(c, holder, needs\)/)
+    expect(guards).toMatch(/await answerGate\(c, \(\) => \{ const now = tokenNow\(\)/)
     const tokenRoutes = files().filter(f => f.startsWith('routes/') && f !== 'routes/guards.ts' && /\b(aiReads|aiActs|recordToken\()/.test(text(f)))
     expect(tokenRoutes.length).toBeGreaterThan(0)
     expect(tokenRoutes.filter(f => /c\.req\.(json|text|arrayBuffer|parseBody|formData)\(/.test(text(f))), 'read the body through body() / serviceBody').toEqual([])
@@ -309,11 +310,23 @@ describe('a check made before an await is asked again after it (authorization re
     const imp = text('services/plugin-import.ts')
     expect(before(imp, /repo\.bindAccount\(/g, /stillWrites\(precheck\)/, 6)).toEqual([])
     expect(before(imp, /storeBusinessTypes\(companyData/g, /const stop = account\.ok \? stillWrites\(precheck\)/, 12)).toEqual([])
-    // An approval request: the requester (token, membership and role, the record) asked in the creating transaction.
+    // An approval request: the requester asked in the creating transaction — the token, the operation's own precheck
     const approvals = text('services/approvals.ts')
-    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,200}roleLowered\(member\.role, role\)[\s\S]{0,200}readsRecordNow\([\s\S]{0,1600}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
-    // 「同じ」: the person's standing asked again after the plugin's await, and the record read as they are now.
+    // (the operation's own precheck: role, `who`, record), and the approver chosen again for the people as they are now.
+    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,120}if \(still\(\)\)[\s\S]{0,200}resolveApprover\(member, rule, place, [^\n]*\) !== approver[\s\S]{0,1600}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
+    expect(text('services/plugin-operation-approvals.ts').match(/folder: place, still: \(\) => precheck\.now\?\.\(\) \?\? null/g)).toHaveLength(3)
+    // 「同じ」: the person's standing asked again after the plugin's await, the record read and the meeting linked as they are now.
     expect(approvals).toMatch(/async sameAs\([\s\S]{0,3000}await deps\.plugin\([\s\S]{0,900}standing\(now, again\)[\s\S]{0,600}recordReader\(now,/)
+    expect(approvals).toMatch(/meetingLink \? await meetingLink\(now, a\.meeting/)
+    // A declared call's first account bind: its precheck asked again first.
+    expect(before(text('services/plugin-calls.ts'), /repo\.bindAccount\(/g, /if \(precheck\.now\?\.\(\)\)/, 4)).toEqual([])
+    // A Drive read: what lets the member's AI read the file asked again after the last Google call, on both answers.
+    const reads = callsOf(drive, /renewFilePick\(member, fileId\)\n\s*return ok\(\{/g)
+    expect(reads.length).toBe(2)
+    expect(before(drive, /renewFilePick\(member, fileId\)\n\s*return ok\(\{/g, /if \(!mayRead\(\)\) return notPicked\(\)/, 2)).toEqual([])
+    // A pressed overwrite: the pressing member as they are now, asked by the put before the upload and before the trust.
+    expect(text('routes/google-drive.ts')).toMatch(/decideOverwrite\(member, c\.req\.param\('confirmationId'\), c\.var\.body, \(\) => stillStanding\(c\)\)/)
+    expect(drive).toMatch(/runId: null, held \}/)
     // A typed operation: a refresh asks the operation's own `who` (its precheck); an update writes the outside read only
     // while its precheck still holds.
     const ops = text('services/plugin-operations.ts')
