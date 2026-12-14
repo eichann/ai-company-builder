@@ -1195,11 +1195,14 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       const pick = live?.kind === 'file' ? live : null
       const put = h.putOfFile(member.userId, fileId)
       // A file the member linked to a record stays theirs to read while the link exists (google-drive.md "How long a pick lasts").
-      const linked = !pick && !put && linkedReadable(member, fileId)
-      if (!pick && !put && !linked) {
+      // What lets the member's AI read it, asked again after the last Google call before the file is handed out (a pick
+      // taken away or the link removed while Google answered: nothing of it).
+      const mayRead = () => h.pick(member.userId, fileId, clock.now())?.kind === 'file' || !!h.putOfFile(member.userId, fileId) || linkedReadable(member, fileId)
+      const notPicked = () => {
         const lapsed = h.anyPick(member.userId, fileId)?.kind === 'file'
         return refuse('forbidden', lapsed ? PICK_LAPSED : 'このファイルはメンバーが選んだものでも、このメンバーの drive_put で置いたものでも、メンバーがやることにつないだものでもありません。drive_pick_files でメンバーに選んでもらってください。', { code: 'DRIVE_NOT_PICKED', ...(lapsed ? { lapsed: true } : {}) })
       }
+      if (!pick && !put && !linkedReadable(member, fileId)) return notPicked()
       const knownName = pick?.name ?? put?.name ?? ''
       const noAccess = 'このファイルを Google Drive から開けませんでした（消されたか、見られなくなった可能性があります）。'
       const m = await meta(member.companyId, member.userId, fileId)
@@ -1216,6 +1219,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         const bytes = r.bytes ?? new Uint8Array()
         if (bytes.byteLength > DRIVE_READ_PDF_MAX_BYTES) return refuse('bad-request', 'この PDF は大きすぎて読めません（10 MB まで）。', { code: 'DRIVE_FILE_TOO_LARGE' })
         if (checkDrivePutContent('pdf', bytes) !== null && bytes.byteLength <= DRIVE_PUT_MAX_BYTES) return refuse('bad-request', 'PDF として読めませんでした。', { code: 'DRIVE_TYPE_UNREADABLE' })
+        if (!mayRead()) return notPicked()
         renewFilePick(member, fileId)
         return ok({ ...base, text: null, truncated: false, pdfBase64: Buffer.from(bytes).toString('base64'), instructionLike: [] })
       }
@@ -1246,6 +1250,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       if (truncated) text = text.slice(0, DRIVE_READ_TEXT_MAX) + TRUNCATED
       if (comments) text += commentsText(comments)
       else if (put && mimeType === DRIVE_DOC_MIME) text += '\n\n--- このドキュメントのコメントは読めませんでした（上書きの前に、もう一度読んでください） ---'
+      if (!mayRead()) return notPicked()
       renewFilePick(member, fileId)
       return ok({
         // 【】 → 〔〕 (outside-text.ts): the text cannot close the block, in an older app too.
@@ -1385,9 +1390,25 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         if (confirmed) return confirmed.audienceSig === sig ? null : refuse('conflict', SHARING_CHANGED, { code: 'DRIVE_SHARING_CHANGED' })
         return { view: { anyone: aud.anyone, outsideDomains: aud.outsideDomains, insideOthers: aud.insideOthers, privateSource }, sig, trustOffered: !privateSource && !aud.anyone }
       }
+      // The run's fence (records.md "Execution runs"): the token was checked before the lookups below are awaited; it
+      // is checked again by the Google client right before each write leaves, after its own awaits (the token), and
+      // before a confirmation (the content kept for the member's press) is stored after them.
+      const fence: { refused: Refusal | null } = { refused: null }
+      const runStillHolds = () => {
+        // The run's fence first (its own answers: RUN_SUPERSEDED, AI_STOPPED), then the token itself, a consultation's
+        // included (authorization review follow-up round 3: only a run was fenced).
+        if (actor.kind === 'ai' && actor.runId && typeof actor.runGeneration === 'number' && deps.runFence) {
+          fence.refused = deps.runFence(member, { id: actor.runId, generation: actor.runGeneration })
+          if (fence.refused) return false
+        }
+        if (actorGone(actor)) { fence.refused = credentialGone(); return false }
+        return true
+      }
+
       const isAsk = (v: Outcome<never> | AudienceAsk | null): v is AudienceAsk => v !== null && 'sig' in v
       /** The put waits for the member's press (the app's card): nothing sent, the content kept on the server. */
       const askAudience = (ask: AudienceAsk): Outcome<never> => {
+        if (!runStillHolds()) return fence.refused as Refusal
         const asked = askBeforeOverwrite(h.googleDrive, member, actor.conversationId as string, {
           requestKey: body.requestKey as string, folderId: row.folderId, fileId: targetId, name: target?.name ?? named.name, kind: form.kind, as: form.as,
           sha256: body.sha256 as string, content: bytes, recordId, fingerprint: null, revision: null, revisionAt: null, commentsSeen: null, editors: [], commented: false,
@@ -1538,6 +1559,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
               // Who sees the place, when that is asked too: on the same card.
               const ask = pendingAsk as AudienceAsk | null
               pendingAsk = null
+              if (!runStillHolds()) return fence.refused as Refusal
               const asked = askBeforeOverwrite(h.googleDrive, member, actor.conversationId as string, {
                 requestKey: body.requestKey as string, folderId: row.folderId, fileId: targetId, name: target?.name ?? named.name, kind: form.kind, as: form.as,
                 sha256: body.sha256 as string, content: bytes, recordId,
@@ -1559,20 +1581,6 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       if (refusedBefore) {
         h.googleDrive.dropPut(id)
         return refusedBefore
-      }
-
-      // The run's fence (records.md "Execution runs"): the token was checked before the lookups above were awaited; it
-      // is checked again by the Google client right before each write below leaves, after its own awaits (the token).
-      const fence: { refused: Refusal | null } = { refused: null }
-      const runStillHolds = () => {
-        // The run's fence first (its own answers: RUN_SUPERSEDED, AI_STOPPED), then the token itself, a consultation's
-        // included (authorization review follow-up round 3: only a run was fenced).
-        if (actor.kind === 'ai' && actor.runId && typeof actor.runGeneration === 'number' && deps.runFence) {
-          fence.refused = deps.runFence(member, { id: actor.runId, generation: actor.runGeneration })
-          if (fence.refused) return false
-        }
-        if (actorGone(actor)) { fence.refused = credentialGone(); return false }
-        return true
       }
 
       // The revision a record may point to stays in Drive: a file's head revision is kept forever before it is replaced
@@ -1707,7 +1715,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
      * every other check of a put runs again. `recordId`: the consultation's やること the request named (for the route's
      * link following the new revision; never answered).
      */
-    async decideOverwrite(member: Member, id: string, body: unknown): Promise<Outcome<DriveOverwriteDecision & { recordId?: string | null; conversationId?: string | null }>> {
+    async decideOverwrite(member: Member, id: string, body: unknown, held?: () => boolean): Promise<Outcome<DriveOverwriteDecision & { recordId?: string | null; conversationId?: string | null }>> {
       if (!isObj(body) || (body.action !== 'confirm' && body.action !== 'decline')) return refuse('bad-request', 'action must be confirm or decline')
       if (body.trust !== undefined && typeof body.trust !== 'boolean') return refuse('bad-request', 'trust must be a boolean')
       const repo = handle(member.companyId).googleDrive
@@ -1730,7 +1738,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       if (!repo.moveOverwriteConfirmation(row.id, ['open'], 'writing')) return BUSY
       let put: Outcome<DrivePutAnswer>
       try {
-        put = await service.put(member, { kind: 'ai', conversationId: row.conversationId, runId: null }, {
+        // `held`: the pressing member as they are now, asked by the put right before each write leaves (`runStillHolds`).
+        put = await service.put(member, { kind: 'ai', conversationId: row.conversationId, runId: null, held }, {
           folderId: row.folderId, name: row.name, kind: row.kind, as: row.as, sha256: row.sha256, contentBase64: Buffer.from(row.content).toString('base64'),
           requestKey: row.requestKey, ...(row.fileId !== null ? { updateFileId: row.fileId } : {}), askPerson: true, askAudience: true,
           ...(row.privateSource ? { privateSource: true } : {}),
@@ -1750,7 +1759,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       // reported as written.
       repo.moveOverwriteConfirmation(row.id, ['writing'], 'written')
       // 「このフォルダはもう聞かない」: only where the card offered it, for exactly the people outside who saw it then.
-      if (body.trust === true && row.trustOffered && row.audienceSig && row.audience) {
+      if (body.trust === true && row.trustOffered && row.audienceSig && row.audience && (held?.() ?? true)) {
         const pick = repo.pick(member.userId, row.folderId, clock.now())
         repo.trustFolder({
           userId: member.userId, folderId: row.folderId, folderName: pick?.name ?? put.value.drivePut.folderName ?? '', audienceSig: row.audienceSig,

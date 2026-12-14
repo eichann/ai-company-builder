@@ -127,6 +127,7 @@ work	code	server/src/services/records.ts	opened	# the turn-holder's first openin
 work	code	server/src/services/records.ts	waitingFor	# 「あなたの番」: records of types claiming request whose next_actor is the member
 work	code	server/src/services/slack-notices.ts	turnNotices	# Slack's turn DMs only for a request
 work	code	shared/core/decide-list.ts	comeBackOf	# 決めること's 戻ってきた (came back) only for a request
+work	code	shared/core/decide-list.ts	workArrivalOf	# 決めること's 頼まれています for another type's work only for a request
 work	code	shared/core/record-turns.ts	turnHolder	# whose turn it is (turnHolder) only for a request
 work	code	shared/core/record-types.ts	fieldLabel	# a work's requested_by still labelled 「依頼した人」 is shown as 「始めた人」
 work	code	shared/core/record-types.ts	validateTypeDefinition	# an action's hand_to is allowed only on a type claiming work (request)

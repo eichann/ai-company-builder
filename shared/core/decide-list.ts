@@ -19,6 +19,7 @@
  * | 5 | `minutes_proposals` ⑤ | a `task` of kind `minutes_review` whose turn is `me`, with open proposals the caller counted |
  * | 6 | `came_back` ⑦ | `comeBackOf` (below) |
  * | 7 | `asked` ③ | only when the caller asks (`handed`): any other `task` in `me`'s turn they did not make (`detail: handed`) |
+ * | 8 | `asked` ③ | only when the caller asks (`workArrivals`): another type's work that first came to `me` (`workArrivalOf`, `detail: handed`) |
  *
  * 「見た。あとでやる」 is NOT applied here: the server compares the returned `returnKey` with its mark afterwards
  * (design B-3), so a resent press compares with the return as it was before the mark.
@@ -27,7 +28,7 @@
  */
 import { AI_RUN_PERSON_STATES, type AiRunState } from './ai-runs'
 import { aiClosedAsNoReply } from './interaction-closure'
-import { acceptanceOf, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
+import { acceptanceOf, CORE_TYPE_FILES, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, MINUTES_REVIEW_KIND, TASK_KIND_FIELD, WAIT_OVER } from './core-types'
 import type { ActorKind, LedgerValue } from './record-ledger'
 import { turnHolder } from './record-turns'
 import { aiTurnStates, implementsInterface, type TypeDefinition } from './record-types'
@@ -122,6 +123,13 @@ export interface DecideFacts {
    * `asked` / `handed`. Absent or false: the answer is exactly what it is without this.
    */
   handed?: boolean
+  /**
+   * The app reads 頼まれています (`detail: handed`) on a row without acceptance (design 型の型の入れ替え §9-4): then a
+   * record of a type that is not a core type, implementing `work`, that first came to the member is `asked` / `handed`
+   * (`workArrivalOf`). Absent or false: the answer is exactly what it is without this (an older app would read such a
+   * row as 「引き受けるか決めてください」).
+   */
+  workArrivals?: boolean
 }
 
 export interface DecideVerdict {
@@ -265,6 +273,46 @@ export function comeBackOf(f: DecideFacts): ComeBackVerdict | null {
   return { back: 'from_person', returnKey, at: e.at }
 }
 
+/** The state the app's やること reads as 返事待ち for any type (`classifyTasks`): never a 「頼まれた」. */
+const WAITING_STATE = 'waiting'
+
+/** The person who asked by this entry: a person in person, or the person whose AI it was at their request; else nobody. */
+function askerOf(e: TurnEntry): string | null {
+  if (e.actorKind === 'human') return e.actorId
+  if (e.actorKind === 'ai') return e.askedBy
+  return null
+}
+
+/**
+ * 「頼まれた」 for another type's work (design 型の型の入れ替え §9-4, 「狭く足す」): a record of a type that is **not** a core
+ * type (the core types keep their own rows: acceptance, review, 頼まれごと), implementing `work`, in `me`'s turn, that
+ * **first came to them** and is not dealt with yet. Asked only after every other kind (the caller, `decisionKindOf`).
+ *
+ * - **Came to them**: the newest entry that made the turn theirs (the ledger's turn reading, `walkBack`, as ⑦), within
+ *   the rows read (`TURN_ENTRIES_MAX`; an arrival older than them is not shown) — from **nobody's** turn: a create, a
+ *   proposal taken up, an empty assignee filled, a final state reopened. From another person's turn it is ⑦
+ *   `from_person`; the AI's hand-over out of its turn ⑦ `draft_ready` (both decided before this).
+ * - **Asked by a person**: the entry is a person's, or an AI's at a person's request (`askedBy`). An outside system's
+ *   import or sync and an AI on its own (a job, a run) asked nobody: not shown (an import of 500 records is no 500
+ *   requests).
+ * - **Self-assignment** is no request: written by the member, their AI at their request, or someone on their behalf —
+ *   or, for a covered member, by that member (`dealtWith`).
+ * - **Dealt with**: any write by them after it (the same rule as ⑦: a tag counts); there is no 「見た」 mark yet.
+ * - **Waiting**: the Work promise's `waiting_on` set, or the state `waiting` (which the app's やること puts under
+ *   返事待ち for any type: `client/shared/tasks.ts` `classifyTasks`), is 「待っている」, never a decision; final, the AI's
+ *   turn and a proposal are nobody's turn (`turnHolder`). Gone / deleted and unreadable records never reach here (the caller).
+ */
+export function workArrivalOf(f: DecideFacts): { at: string } | null {
+  if (Object.prototype.hasOwnProperty.call(CORE_TYPE_FILES, f.type) || !implementsInterface(f.def, 'work')) return null
+  const waitingOn = f.fields.waiting_on
+  if (f.state === WAITING_STATE || (typeof waitingOn === 'string' && waitingOn.trim() !== '')) return null
+  const arrival = turnArrival(f)
+  if (!arrival || arrival.touchedSince || arrival.before !== null) return null
+  const e = arrival.entry
+  if (askerOf(e) === null || dealtWith(f, e)) return null
+  return { at: e.at }
+}
+
 /**
  * Which kind of 「決めること」 one record is for `me`, or null (design A-2; first match wins). The caller has
  * already checked the member reads the record, that its type's feature is not view-only and that it is not a
@@ -303,6 +351,8 @@ export function decisionKindOf(f: DecideFacts): DecideVerdict | null {
   const back = comeBackOf(f)
   if (back) return { kind: 'came_back', back: back.back, at: back.at, returnKey: back.returnKey }
   if (f.handed === true && f.type === TASK_TYPE && mine) return { kind: 'asked', detail: 'handed', at: arrivedAt() }
+  const arrived = f.workArrivals === true && mine ? workArrivalOf(f) : null
+  if (arrived) return { kind: 'asked', detail: 'handed', at: arrived.at }
   return null
 }
 

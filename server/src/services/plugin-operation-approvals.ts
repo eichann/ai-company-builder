@@ -46,7 +46,7 @@ export function createOperationApprovals(
      */
     async prepareApproval(
       member: Member, actor: OperationActor, pluginId: string, recordId: string | null, operation: string, input: unknown,
-    ): Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null }>> {
+    ): Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>> {
       // Inside a step's run a request needs the step's `approvals` (C4), checked before anything else.
       const gate = await checks.approvalStepRefusal(member, actor, pluginId)
       if (gate) return gate
@@ -76,7 +76,7 @@ export function createOperationApprovals(
         if (!account.ok) return conflict(words(member.companyId, pluginId).accountUnconfirmable, 'ACCOUNT_CHANGED', { reason: account.reason })
         return ok({
           payload: { ...head(plugin), accountId: account.accountId, record: null, object: op.object, externalId: null, changes: [], create: { title: given.fields.title as string, properties: given.properties } },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, still: () => precheck.now?.() ?? null,
         })
       }
 
@@ -101,7 +101,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: valuesOf(member.companyId, recordId).version }, object: op.object,
             externalId: link.externalId, changes: [], create: { title: typeof given.fields.title === 'string' ? given.fields.title : '', properties: given.properties },
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, still: () => precheck.now?.() ?? null,
         })
       }
 
@@ -151,7 +151,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: now.version }, object: link.object,
             externalId: link.externalId, changes, create: null,
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing), folder: place,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing), folder: place, still: () => precheck.now?.() ?? null,
         })
       }), true)
     },

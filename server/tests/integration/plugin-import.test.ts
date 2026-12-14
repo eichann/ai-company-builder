@@ -386,6 +386,31 @@ describe('runs, stops and connections', () => {
     expect((await services.plugins.setEnabled(owner, 'sample-leads', { enabled: false })).ok).toBe(true)
   })
 
+  it('the plugin turned off while a new connection\'s account is read: the account is not bound (stillWrites)', async () => {
+    const kept = db.prepare("SELECT connection_id, account_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-hub'").get(CO)
+    expect(services.pluginImport.renewConnection(owner, 'sample-hub').ok).toBe(true)
+    const real = way.send.bind(way)
+    let fired = false
+    way.send = async (req) => {
+      const r = await real(req)
+      if (!fired && /\/account-info\//.test(req.path)) {
+        fired = true
+        db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
+      }
+      return r
+    }
+    try {
+      const r = await services.pluginImport.run(owner, 'sample-sales')
+      expect(fired).toBe(true)
+      expect(r.ok && r.value.status).toBe('stopped')
+      expect(db.prepare("SELECT account_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-hub'").get(CO).account_id).toBeNull()
+    } finally {
+      way.send = real
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
+      db.prepare("UPDATE plugin_installs SET connection_id = ?, account_id = ? WHERE company_id = ? AND plugin_id IN ('sample-hub', 'sample-sales')").run(kept.connection_id, kept.account_id, CO)
+    }
+  })
+
   it('the records switch off: no import', async () => {
     db.prepare('UPDATE record_settings SET enabled = 0 WHERE company_id = ?').run(CO)
     expect(await services.pluginImport.run(owner, 'sample-sales')).toMatchObject({ ok: false, body: { code: 'RECORDS_DISABLED' } })
