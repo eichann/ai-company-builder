@@ -989,42 +989,22 @@ takes any まとまり) — mutation-checked.
 
 Three interfaces have new names: **`work`** (仕事, was `request`), **`actor`** (相手（人・法人）, was `counterpart`),
 **`artifact`** (成果物, was `prepared`); `bundle` and `outside_event` are unchanged. One table,
-`INTERFACE_ALIASES` (`shared/core/record-types.ts`), read only by its accessors (`canonicalInterface`,
-`legacyInterfaceName`; the inventory's scanner refuses any other read).
+`INTERFACE_ALIASES` (`shared/core/record-types.ts`), read only by its accessors (`canonicalInterface`, and `legacyInterfaceName` for a field-name hint; the
+inventory's scanner refuses any other read). Never remove an entry: an old name may come back in an old file.
 
 - **Nothing written is rewritten**: stored definitions, the core types (still `implements: [request]`,
   `interface: counterpart` — no version goes up for the rename), plugin files, record links and the ledger keep
   the name they were written with. Every check asks the accessor, so old and new are one meaning:
   `compareTypeDefinitions` compares both sides canonically (old → new is a change — a higher version — never
   breaking, and back), `companyExtensionConflicts` likewise, an unchanged reinstall compares equal.
-- **Older apps** compare names as written. `GET /records/types` (session and the AI's) is the one answer
-  carrying definitions: only an app that **says it reads the new names** gets them as stored — every request of
-  this app carries `X-ACB-Client-Reads: interface-aliases` (`CLIENT_READS_HEADER`, `READS_INTERFACE_ALIASES`,
-  `clientReads`: comma-separated exact words, `shared/core/client-version.ts`; the server's `knowsInterfaceAliases`,
-  `server/src/lib/client-version.ts`). Everyone else — no header (the admin console, every app before this one),
-  another word — gets each definition through `withLegacyInterfaceNames` (each new name written as its old one in
-  `implements` and in a link's `interface`; a type link and an old-name definition untouched). **Never by version
-  or commit date** (agy review 2026-12-14): a build of another branch, a local build or one whose date is later
-  than this change without carrying it would have been sent names it cannot read; a capability word is carried
-  only by code that reads it. No date switch either: an old PC can come back any day. The word is not sent to git
-  (`gitIdentityConfig` sends the version and platform only). Test: `tests/integration/interface-names-wire.test.ts`,
-  `client/tests/interface-names.test.ts`. `INTERFACE_ALIASES_APP_COMMIT_DATE` (**null until this change is on
-  main**) is the cutoff for what may be **written** with a new name (below), not for what is sent.
-- **A company's `.acb/types/` file writing a new name** (a type's `implements` or a link's `interface`) is
-  refused by the index while the cutoff in effect (`interfaceAliasesClientCutoff`) is null — the file is reported
-  `invalid_type` with `newInterfaceNamesRefusal`'s words (「まだ配られていません…前の名前（…）で書いてください」)
-  and the last valid version stays (`record-index.ts`). The words and the parser's hints say the names one may
-  write now (`interfaceNamesToWrite`: the old ones while the cutoff is null), never a name that is then refused.
-  Test: `server/tests/unit/record-index.test.ts`, `interface-names.test.ts` "what a writer is told agrees".
-- **A plugin package writing a new name** (a type's `implements` or link `interface`, `ui.peek.implements`) must
-  say `min_app_build: "<YYYYMMDDHHmmss>"` (a top-level key, the oldest app build it works with) at or after that
-  cutoff (`validatePluginPackage` → `newNamesProblems`; the shelf passes the server's cutoff in effect): apps read
-  `plugin.yaml` from disk, so the server cannot send them the old names. While the cutoff is null such a package
-  is refused on the shelf (the names come from the alias table, `newInterfaceNameWords`, never literals). An app
-  at or after the build uses it; an older one of this generation keeps none of it — no screens, steps, outside
-  works, bridge or files, its tab says to update (`plugins.md` "A package that needs a newer app"); an app before
-  the key refuses the unknown key (none either). Old names need nothing. A type claiming one interface under both names
-  (`implements: [actor, counterpart]`) is a parser error.
+- **Both names work everywhere, in either direction** (owner decision 2026-12-14, 「版の差のための仕組みを軽くする」
+  recommendation 2): the server answers definitions as written (`GET /records/types` hands back `implements: [work]` or
+  `[request]`, whichever is stored), a company's `.acb/types/` file and a plugin package may write either name, and
+  nothing is split by app. An app older than the alias table is not served a translation: it is refused by the
+  server's minimum app version. So no capability header, no cutoff date and no `min_app_build` on a plugin exist
+  for this. A type claiming one interface under both names (`implements: [actor, counterpart]`) is a parser error.
+  Tests: `server/tests/unit/interface-names.test.ts` ("both names are taken everywhere"), `record-index.test.ts`
+  (an `.acb/types/` file with a new name indexed and answered as written).
 - A mapping's `links` entry on an interface link names no type, so the import never fills it: the parser keeps
   it apart (`MappingObject.interfaceLinks`, never in `links`, so it is neither matched nor counted by `hasLinks`),
   and saving a mapping or 「確かめる」 with one is refused in plain words (`newMappingProblems` →
@@ -1043,7 +1023,7 @@ Three interfaces have new names: **`work`** (仕事, was `request`), **`actor`**
   the key (`invalid_type`, the last valid version stays; a plugin package with it is refused on their shelf); released
   apps read definitions as JSON and ignore it. `auto_match:` with no value (or `null`) is a parser error: present means
   said. No rollback floor (owner decision 2026-12-14).
-- Not here (later PRs of the design): the 決めること list's Work rows, an artifact's approval.
+- The 決めること list's Work rows: `decide-list.md`. Not here (later PRs of the design): an artifact's approval.
 
 ### Interface inventory (型の型の影響一覧, design 2026-12-12 第2版, owner approval 2026-12-13)
 

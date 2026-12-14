@@ -9,7 +9,6 @@
 *	code	server/src/services/record-engine/links.ts	interfaceLinkMisses	# a create's interface link takes only live, readable records whose type claims the interface (else BAD_LINK)
 *	code	server/src/services/record-engine/links.ts	interfaceLinkRefusal	# an interface link's BAD_LINK refusal names the interface by its label (interfaceDef)
 *	code	server/src/services/record-engine/record-links.ts	recordLink	# linking a record later: the target fits an interface link when its type claims the interface
-*	code	server/src/services/record-index.ts	applyRecordChanges	# a company type file writing a new name refused while no app reads it (newInterfaceNamesRefusal)
 *	code	server/src/services/records.ts	query	# POST /records/query { implements }: the types claiming the asked interface
 *	code	shared/core/interface-usage.ts	has	# a proposal keeps an interface when it has the canonical name
 *	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names made canonical
@@ -17,20 +16,14 @@
 *	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under the canonical name
 *	code	shared/core/interface-usage.ts	interfaceWho	# a who-entry's interface named canonically
 *	code	shared/core/plugin-flow-declaration.ts	parseUi	# a plugin's ui.peek.implements must be an interface (isInterfaceName; the message lists interfaceNames)
-*	code	shared/core/plugin-package.ts	newNamesProblems	# a package writing a new interface name must say min_app_build at or after the apps that read it
 *	code	shared/core/record-types.ts	compareTypeDefinitions	# a new version that stops claiming an interface is a breaking change
 *	code	shared/core/record-types.ts	implementsInterface	# the accessor: a claim matches under its canonical name (old names read as new)
 *	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise under its canonical name
-*	code	shared/core/record-types.ts	interfaceNamesToWrite	# the names a writer is told: old ones until apps read the new ones
 *	code	shared/core/record-types.ts	interfaceProblems	# a definition keeps an interface's promise (fields, options, final states); against a proposal for interfaceImpact
 *	code	shared/core/record-types.ts	isInterfaceName	# the accessor: a name (or an old name) is an interface
-*	code	shared/core/record-types.ts	isNewInterfaceName	# the accessor: a name only apps from after the rename know (work / actor / artifact)
 *	code	shared/core/record-types.ts	linkPersonOk	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
 *	code	shared/core/record-types.ts	misnamedFieldHint	# a field kept under the interface's old name written with its new one (actor_kind for counterpart_kind) is pointed out
-*	code	shared/core/record-types.ts	newInterfaceNameWords	# the renamed ones and their old names, from the alias table (refusal sentences)
 *	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a request
-*	code	shared/core/record-types.ts	withLegacyInterfaceNames	# the accessor: a definition with each new name written as its old one, for an app from before the rename
-*	code	shared/core/record-types.ts	writesNewInterfaceName	# the accessor: a definition writes a new name in implements or a link's interface
 actor	code	client/shared/record-drop.ts	droppedRecordSummary	# a dropped record's summary lists its linked counterparts
 actor	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is called 相手 in the app's words
 actor	code	server/src/services/identities.ts	actorTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups), and which of them carry the mark 「自動でまとめる」

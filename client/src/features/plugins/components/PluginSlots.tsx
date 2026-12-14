@@ -5,7 +5,6 @@ import { PuzzlePiece, X } from '@phosphor-icons/react'
 import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import type { PluginScreens } from '../../../../shared/plugin-screens'
 import { PLUGIN_SCREENS_OFFLINE_TEXT } from '../../../../shared/plugin-screens'
-import { PLUGIN_NEEDS_NEWER_APP_TEXT } from '../../../../shared/plugin-app-build'
 import type { TaskListItem } from '../../../../shared/tasks'
 import type { PluginBridgePort } from '../api'
 import { PEEK_GROUP_LABELS, type FileActionSlot, type RecordSectionSlot } from '../model'
@@ -33,7 +32,6 @@ export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, po
   frameUrl?: (src: string) => string
   port?: PluginBridgePort
 }) {
-  if (screen?.needsNewerApp) return <PluginCalmMessage text={PLUGIN_NEEDS_NEWER_APP_TEXT} />
   if (!screen?.tab) return <PluginCalmMessage text={failed ? PLUGIN_SCREENS_OFFLINE_TEXT : 'この画面は、いまは使えません。'} />
   return (
     <PluginFrame

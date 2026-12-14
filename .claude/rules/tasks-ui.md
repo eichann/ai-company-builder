@@ -509,7 +509,7 @@ row's hover 「相談する」 (latest, else new) is unchanged. Tests: `record-c
 
 A **meeting** and a **来た連絡** get their own parts in the record card (`RecordDetails.tsx`, built by
 main with `recordDetailOf`, `client/shared/record-details.ts`; the fields they show are not repeated
-under ほかの項目): a meeting's thin line (when, members who attended + 社外 n人, 担当), the summary as
+under ほかの項目): a meeting's thin line (when, members who attended + 会社のアドレス以外の人 n人 — `external_count`: listed addresses outside the company's Google domain, so a member invited by another address counts too —, 担当), the summary as
 the body, 決めたこと / やること apart (its linked decisions and tasks, not its 「議事録を確認する」:
 `minutesReview`), and in 「つながっているもの」 the group 「Google で開く」: 「文字起こしを開く」「Gemini のメモを
 開く」 (Google Docs by the ids in `source_ref`) and 「カレンダーの予定を開く」 (the meeting's day: ACB keeps

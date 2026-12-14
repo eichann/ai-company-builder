@@ -40,7 +40,7 @@ as a notice when the AI settled it), a final state, a proposal, the AI's turn wi
 
 For a member whose やること list is off (`tasks.md` "Each member's record switches"), so nothing asked of them is missed.
 `GET /me/decide?include=handed` adds a 7th, last rule: any other `task` in the member's turn they did not make is
-`asked` with `detail: handed` (and its `due`). **An app that does not ask gets byte for byte what it got before.** The
+`asked` with `detail: handed` (and its `due`). **Without it no other `task` is added** (another type's work that first came to the member is listed either way: below). The
 answer then carries `handed: { total }` — also how the app knows the server understood (an older one ignores the query):
 it must not hide the やること list without it.
 
@@ -70,12 +70,11 @@ its time the arrival's) when:
 Visibility, gone records, the delegate (`actingFor`), a stop's owner and the cap are the list's own (above): the rule
 sees only what the read check let through. Its rows are 頼まれごと: cut first at `DECIDE_MAX`.
 
-**Only to an app that reads 「頼まれています」** (`DecideFacts.workArrivals`): an app before 2026-12-11 dropped `detail: handed`
-and said 「引き受けるか決めてください」. The route asks it for `?include=handed` or `X-ACB-Client-Reads: decide-handed`
-(`READS_DECIDE_HANDED`, `shared/core/client-version.ts`, sent by every request of this app); any other app gets byte for
-byte what it got. `ACCEPTANCE` and `WAIT_OVER` stay core-only. Tests: `decide-list-core.test.ts`, `decide-list.test.ts`,
-`record-switches.test.ts` (who gets it), `decide-list-one-way.test.ts` (the server writes no kind of its own and imports no
-part of the rule past `decisionKindOf`), `client/tests/interface-names.test.ts` — mutation-checked.
+**Listed to every app** (owner decision 2026-12-14, 「版の差のための仕組みを軽くする」: an app older than these rows is refused by
+the server's minimum app version, so nothing is split by app). `?include=handed` keeps its own meaning (the member's other
+tasks, 頼まれごと). `ACCEPTANCE` and `WAIT_OVER` stay core-only. Tests: `decide-list-core.test.ts`, `decide-list.test.ts`,
+`record-switches.test.ts` (every app gets it, not the one who asked), `decide-list-one-way.test.ts` (the server writes no
+kind of its own and imports no part of the rule past `decisionKindOf`), `client/tests/interface-names.test.ts` — mutation-checked.
 
 ## ⑦ came back (`comeBackOf`), the same record only
 

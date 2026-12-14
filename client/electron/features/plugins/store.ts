@@ -23,7 +23,6 @@ import { randomUUID } from 'node:crypto'
 import { PLUGIN_PACKAGE_DIR_RE } from '../../../../shared/core/plugin-package-paths'
 import type { DistributedPlugin } from '../../../../shared/types/plugins'
 import { pluginPackageName } from '../../../shared/plugin-packages'
-import { packageNeedingNewerApp, type PackageNeedingNewerApp } from '../../../shared/plugin-app-build'
 import type { FetchPluginPackage, PackageFile } from './fetch'
 
 export interface PluginStoreDeps {
@@ -32,11 +31,6 @@ export interface PluginStoreDeps {
   /** The signed-in account; nothing is kept without one. */
   userId: () => string | null
   fetchPackage: FetchPluginPackage
-  /**
-   * This app's build (X-ACB-Client-Version's form): a package whose `min_app_build` it is before is never kept
-   * (`packageNeedingNewerApp`, plugins.md "A package that needs a newer app"). Absent: every such package needs one.
-   */
-  appVersion?: string
   /** What this company lists and the app keeps changed (a package came, went or was replaced): its screens change (A6). */
   onChanged?: (companyId: string) => void
   log?: Pick<Console, 'warn' | 'info'>
@@ -47,8 +41,6 @@ interface StoreIndex {
   listed: Record<string, string[]>
   /** Package name → the fingerprint its folder was verified against. */
   kept: Record<string, string>
-  /** Package name → a verified package not kept because it needs a newer app: its fingerprint and what its screens show. */
-  newer: Record<string, PackageNeedingNewerApp & { fingerprint: string; appVersion: string }>
 }
 
 const INDEX_FILE = 'index.json'
@@ -59,8 +51,6 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
   let chain: Promise<void> = Promise.resolve()
 
   const indexPath = () => path.join(deps.dir(), INDEX_FILE)
-  const readText = (file: string): string => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } }
-
   function readIndex(): StoreIndex {
     try {
       const raw = JSON.parse(fs.readFileSync(indexPath(), 'utf8')) as Partial<StoreIndex>
@@ -68,15 +58,9 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
       for (const [k, v] of Object.entries(raw.listed ?? {})) if (Array.isArray(v)) listed[k] = v.filter(n => typeof n === 'string' && PLUGIN_PACKAGE_DIR_RE.test(n))
       const kept: Record<string, string> = {}
       for (const [k, v] of Object.entries(raw.kept ?? {})) if (PLUGIN_PACKAGE_DIR_RE.test(k) && typeof v === 'string') kept[k] = v
-      const newer: StoreIndex['newer'] = {}
-      for (const [k, v] of Object.entries(raw.newer ?? {})) {
-        if (!PLUGIN_PACKAGE_DIR_RE.test(k) || typeof v !== 'object' || v === null || typeof v.fingerprint !== 'string' || typeof v.label !== 'string') continue
-        const tab = typeof v.tab === 'object' && v.tab !== null && typeof v.tab.label === 'string' && typeof v.tab.icon === 'string' ? { label: v.tab.label, icon: v.tab.icon } : undefined
-        newer[k] = { fingerprint: v.fingerprint, appVersion: typeof v.appVersion === 'string' ? v.appVersion : '', label: v.label, ...(tab ? { tab } : {}) }
-      }
-      return { listed, kept, newer }
+      return { listed, kept }
     } catch {
-      return { listed: {}, kept: {}, newer: {} }
+      return { listed: {}, kept: {} }
     }
   }
   function writeIndex(index: StoreIndex): void {
@@ -114,25 +98,13 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
     const root = deps.dir()
     const index = readIndex()
     const key = `${user}\0${companyId}`
-    const keptHere = () => (index.listed[key] ?? []).filter(n => index.kept[n] !== undefined || index.newer[n] !== undefined)
-      .map(n => `${n}=${index.kept[n] ?? `newer:${index.newer[n]?.fingerprint}`}`).sort().join('\n')
+    const keptHere = () => (index.listed[key] ?? []).filter(n => index.kept[n] !== undefined).map(n => `${n}=${index.kept[n]}`).sort().join('\n')
     const before = keptHere()
     index.listed[key] = plugins.map(pluginPackageName)
 
     for (const entry of plugins) {
       const name = pluginPackageName(entry)
-      // Kept before: asked again with this build (a folder kept by a build before this rule, or after a downgrade).
-      if (index.kept[name] === entry.fingerprint && fs.existsSync(path.join(root, name, 'plugin.yaml'))) {
-        const newer = packageNeedingNewerApp(readText(path.join(root, name, 'plugin.yaml')), deps.appVersion)
-        if (!newer) continue
-        fs.rmSync(path.join(root, name), { recursive: true, force: true })
-        delete index.kept[name]
-        index.newer[name] = { fingerprint: entry.fingerprint, appVersion: deps.appVersion ?? '', ...newer }
-        log.info(`[plugins] ${name}: needs a newer app, not kept`)
-        continue
-      }
-      // Verified before by this very build and needing a newer app: nothing would change by fetching it again.
-      if (index.newer[name]?.fingerprint === entry.fingerprint && index.newer[name]?.appVersion === (deps.appVersion ?? '')) continue
+      if (index.kept[name] === entry.fingerprint && fs.existsSync(path.join(root, name, 'plugin.yaml'))) continue
       const got = await deps.fetchPackage(companyId, entry)
       if (!got.ok) {
         log.warn(`[plugins] ${name}: not kept (${got.reason})`)
@@ -143,17 +115,6 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
         }
         continue
       }
-      // A package that needs a newer app is never kept: nothing of it runs or shows here (only the notice).
-      const manifest = got.files.find(f => f.path === 'plugin.yaml')
-      const newer = manifest ? packageNeedingNewerApp(new TextDecoder().decode(manifest.bytes), deps.appVersion) : null
-      if (newer) {
-        fs.rmSync(path.join(root, name), { recursive: true, force: true })
-        delete index.kept[name]
-        index.newer[name] = { fingerprint: entry.fingerprint, appVersion: deps.appVersion ?? '', ...newer }
-        log.info(`[plugins] ${name}: needs a newer app, not kept`)
-        continue
-      }
-      delete index.newer[name]
       try {
         place(name, got.files)
         index.kept[name] = entry.fingerprint
@@ -165,7 +126,6 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
 
     // Remove what no company lists any more, and anything else left in the folder.
     const wanted = new Set(Object.values(index.listed).flat())
-    for (const name of Object.keys(index.newer)) if (!wanted.has(name)) delete index.newer[name]
     for (const name of Object.keys(index.kept)) {
       if (wanted.has(name)) continue
       fs.rmSync(path.join(root, name), { recursive: true, force: true })
@@ -182,31 +142,7 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
     if (keptHere() !== before) deps.onChanged?.(companyId)
   }
 
-  /** The packages this company lists now that need a newer app (`newer`), by name. */
-  function newerListed(companyId: string): Array<[string, PackageNeedingNewerApp]> {
-    const user = deps.userId()
-    if (!user) return []
-    const index = readIndex()
-    return (index.listed[`${user}\0${companyId}`] ?? []).flatMap(n => {
-      const e = index.newer[n]
-      return e ? [[n, { label: e.label, ...(e.tab ? { tab: e.tab } : {}) }] as [string, PackageNeedingNewerApp]] : []
-    })
-  }
-
   return {
-    /**
-     * The one gate of the plugin entry points that start work on this PC (plugins.md "A package that needs a newer
-     * app"): a version of `pluginId` this company lists needs a newer app — its AI turns, outside works and a
-     * person's steps are then not run here (even of an older version pinned: the safe side).
-     */
-    needsNewerApp(companyId: string, pluginId: string): boolean {
-      return newerListed(companyId).some(([n]) => n.startsWith(`${pluginId}@`))
-    },
-    /** What the screens show of one listed version that needs a newer app, or null (it is kept, or not listed). */
-    needingNewerApp(companyId: string, ref: { id: string; version: string }): PackageNeedingNewerApp | null {
-      const name = pluginPackageName(ref)
-      return newerListed(companyId).find(([n]) => n === name)?.[1] ?? null
-    },
     /** Keep exactly what this company's policy lists (one sync at a time). */
     sync(companyId: string, plugins: DistributedPlugin[]): Promise<void> {
       const next = chain.then(() => run(companyId, plugins)).catch((error: unknown) => {

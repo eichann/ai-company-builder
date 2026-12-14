@@ -86,12 +86,6 @@ export interface AiTurnClaimsDeps {
    * Skill's SKILL.md at the pinned tree in the member's company folder. null = not on this PC.
    */
   readProcedure?: (companyId: string, pin: PluginStepProcedurePin, file: string, companyRoot: string | null) => Promise<string | null>
-  /**
-   * The one gate of a plugin's entry points (`plugins/store.ts` `needsNewerApp`, plugins.md "A package that needs a
-   * newer app"): a plugin the company lists in a version this app is too old for runs no step or outside work here —
-   * not listed, not claimed (another PC with a newer app takes them). Absent: none needs one.
-   */
-  needsNewerApp?: (companyId: string, pluginId: string) => boolean
   // lane C ▲
   /**
    * A scheduled job's run on this PC (jobs.md "The app's runner", job-runs.ts): reading a shelf Skill's
@@ -380,7 +374,6 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     holds: (companyId, key, handle) => held.get(heldKey(companyId, key)) === handle,
     // The plugin's procedure of the pinned version, from the package this PC keeps (a company Skill is never one here).
     readProcedure: (companyId, pin, file) => deps.readProcedure?.(companyId, pin, file, null) ?? Promise.resolve(null),
-    needsNewerApp: deps.needsNewerApp,
   }) : null
 
   return {
@@ -456,10 +449,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     async pluginTurns(companyId: string): Promise<QueuedPluginStep[]> {
       if (!COMPANY.test(companyId)) return []
       const r = await session(companyId, 'GET', '/me/plugin-step-turns')
-      const parsed = r?.status === 200 ? parsePluginStepTurns(r.data) : null
-      const runnable = (t: QueuedPluginStep) => !deps.needsNewerApp?.(companyId, t.pluginId)
-      if (parsed === null) return [...(pluginTurns.get(companyId)?.values() ?? [])].filter(runnable)
-      const turns = parsed.filter(runnable)
+      const turns = r?.status === 200 ? parsePluginStepTurns(r.data) : null
+      if (turns === null) return [...(pluginTurns.get(companyId)?.values() ?? [])]
       pluginTurns.set(companyId, new Map(turns.map(t => [t.recordId, t])))
       return turns
     },
@@ -519,8 +510,6 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       if (!deps.windowOpen() || !deps.aiAllowed() || !agentCan(agent, 'recordActions')) return { claimed: false, reason: 'not-allowed' }
       // No person present: not without a stop policy the server confirmed (before any server call).
       if (!(await deps.stopPolicyConfirmed(companyId).catch(() => false))) return { claimed: false, reason: 'not-allowed' }
-      // Listed before its package turned out too new for this app: not here either.
-      if (pluginTurn && deps.needsNewerApp?.(companyId, pluginTurn.pluginId)) return { claimed: false, reason: 'not-allowed' }
       if (pluginTurn) return claimPluginStep(companyId, pluginTurn, conversationId, companyRoot ?? null)
       if (!kind) return { claimed: false, reason: 'not-allowed' }
       const now = await recordOf(companyId, recordId)

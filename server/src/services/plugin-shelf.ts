@@ -34,7 +34,6 @@ import {
   type PluginPackage, type PluginSignature,
 } from '../../shared/core/plugins'
 import type { PluginShelfSource } from '../ports/plugins'
-import { interfaceAliasesClientCutoff } from '../lib/client-version'
 
 export interface ShelfPackage {
   pkg: PluginPackage
@@ -91,8 +90,7 @@ export function createPluginShelf(source: PluginShelfSource): PluginShelf {
       const next: ShelfPackage[] = []
       const refused = [...scan.problems]
       for (const files of scan.packages) {
-        // A package writing an interface's new name must say an app that reads it (records.md "Interface names").
-        const checked = validatePluginPackage({ manifest: files.manifest, types: files.types, mapping: files.mapping, steps: files.steps, ui: files.ui, appsReadNewInterfaceNamesFrom: interfaceAliasesClientCutoff() })
+        const checked = validatePluginPackage({ manifest: files.manifest, types: files.types, mapping: files.mapping, steps: files.steps, ui: files.ui })
         if (!checked.ok) { refused.push({ dir: files.dir, reason: checked.errors.slice(0, 3).join(' / ') }); continue }
         const m = checked.value.manifest
         // A browser connector is a contract only so far (plugins.md "Browser connectors"): never on the
