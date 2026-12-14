@@ -91,7 +91,8 @@ original text: `docs/architecture/sync.md` (internal; may be absent).
 ```
 0    serialize per repository (syncLocks); leftover lock files (index, HEAD, ORIG_HEAD, main,
      origin/main) are removed, one that may be in use stops this repository with `locked` (interrupted.ts)
-1    repair a partial clone's lost promisor config (remote.ts); prune backups older than 30 days
+1    repair a partial clone's lost promisor config (remote.ts); a link at the root's .backups /
+     .workspace is removed (only the link: never followed, audit #8); prune backups older than 30 days
      (both places); recover stale rebase / merge / cherry-pick state unless something may still be
      working there, whatever the clean-up can take copied to a new .backups/<ts>_before_recovery/
      first, commits pinned under refs/acb-recovery/ (interrupted.ts); write `.gitignore merge=union`
@@ -120,8 +121,8 @@ original text: `docs/architecture/sync.md` (internal; may be absent).
 7    reconcile the sparse checkout with the member's exclusions (download-choices.md)
 8    warn about files deleted locally (sync / restore / cancel)
 9    keep the app's temporary save files and office lock files ignored (.git/info/exclude blocks) → git add --sparse .
-     → unstage anything under .backups/, .workspace/ or a private folder, any temporary
-     save file and any new office lock file (index only) → commit (AI message, below) → record localHash
+     → unstage anything at or under .backups/, .workspace/ (shared/core/local-folders.ts) or a private
+     folder, any temporary save file and any new office lock file (index only) → commit (AI message, below) → record localHash
 9.5  files at paths of a locally excluded nested repo (or of a folder a tracked .gitignore ignores,
      not searched in step 5) that origin/main now has (a teammate's
      same-path folder) and that differ → copied to .backups/<ts>_nested_repo/ (the pull would

@@ -433,6 +433,12 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   before it had an owner goes to the signed-in account only when the company folder's git identity is its email
   (`legacyOwnerIsMe`), and is set aside otherwise — never handed to the next person. Users: the chat history, the private folders'
   list, the broker tokens, the AI policy, the record tokens' renewal, 所属.
+- **Reading outside the company folders** happens on one channel only, `fs:copyFromExternal`'s source (a Finder
+  drop), and that path never comes from the page: preload's `copyFromExternal(file: File, dest)` asks Electron
+  (`webUtils.getPathForFile`) where the member's dropped File lies and sends nothing otherwise — a script in the page
+  (an XSS) once named `~/.ssh/…` there and read the copy (audit 2026-12-05 #2). A new channel that reads outside goes
+  into `OUTSIDE_READS` in `tests/ipc-path-guard.test.ts` (its one preload caller must take a `File`); tests also
+  `preload-adapters.test.ts`.
 - Operations on the entry itself (`fs:delete`, rename/move source, `git:revertFile` of a new file)
   judge the link, not its target (delete uses `lstat`), so a link inside can still be removed. The
   file tree lists links without descending into them.

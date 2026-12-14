@@ -5,6 +5,7 @@
  * fetches per turn.
  */
 import test from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import { createToolEventTracker, type AgentToolEvent, type ToolEventSandbox } from '../shared/agent-events'
 import { decideTurnSandbox, resolveSandbox, sandboxConcern } from '../shared/agents/sandbox-policy'
@@ -137,7 +138,7 @@ test('an API-key turn follows the company sandbox: enforce + stop refuses it, re
   const { SANDBOX_MESSAGES } = await import('../shared/agents/sandbox-policy')
   const turnOf = async (onUnavailable: 'stop' | 'record-only') => {
     const seen: Array<{ sandbox?: { mode: string } }> = []
-    const server = await startChatServer({
+    const server = await startChatServer({ chatPlace: trustingChatPlace,
       getAuthMode: () => 'api-key', getApiKey: () => 'sk-ant-test', buildSystemPrompt: () => '', getShellEnv: () => ({}),
       getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => false, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
       getAgentSandbox: async (_c, root) => ({ settings: { mode: 'enforce', allowedDomains: [], deniedReadPaths: [], onUnavailable }, host: { home: HOME, companyRoot: root } }),

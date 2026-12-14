@@ -87,7 +87,7 @@ services:
       - /app/admin/.next/cache:mode=1777
 
   front:
-    image: caddy:2.8.4-alpine
+    image: caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
     ports:
       # Loopback only; host and container ports differ (OrbStack ≤ 2.2.0 drops a loopback
       # forward when they match).

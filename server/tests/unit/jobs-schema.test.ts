@@ -149,6 +149,8 @@ const LATER_INDEXES = [
   'record_audience_subjects_member_gone',
   // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
   'idx_outbound_mails_receipt',
+  // outbound-mail.md "Daily send limit": a member's sends of a company day.
+  'idx_outbound_sends_user_day',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so

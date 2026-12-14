@@ -39,8 +39,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorGrantRow, ConnectorRepository } from '../ports/connectors'
 import type { Clock } from '../ports/clock'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
-import type { BrokerVault } from './broker-vault'
-import { grantSealContext } from './member-oauth'
+import { googleClientSealContext, grantSealContext, type BrokerVault } from './broker-vault'
 import { logError } from '../lib/error-log'
 
 const HEADERS_TIMEOUT_MS = 30_000
@@ -289,7 +288,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     const client = handle.client()
     const sealed = handle.clientSecret()
     if (!client || !sealed) return { stop: 'not-configured' }
-    const secret = await deps.brokerVault.openConnector({ purpose: 'acb-google-client', companyId, id: 'google-client' }, sealed)
+    const secret = await deps.brokerVault.openConnector(googleClientSealContext(companyId), sealed)
     if (deps.practiceGoogle && !isPracticeGoogleSecret(secret)) return { stop: 'practice-real-secret' }
     return { clientId: client.clientId, secret }
   }

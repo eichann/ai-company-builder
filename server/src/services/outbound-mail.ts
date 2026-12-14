@@ -32,6 +32,7 @@
  *
  * Never logged: subjects, bodies, addresses (only ids and fixed words).
  */
+import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../shared/core/calendar'
 import { CLOCK_ACTOR } from '../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import {
@@ -68,8 +69,15 @@ import { createSourceSlots, type SourceSlots } from './source-slots'
 import { fieldsOf, mailThreadIdOf, threadPointerOf, type ThreadPointer } from './threads'
 import { implementsInterface } from '../../shared/core/record-types'
 
-/** How long a sent / discarded mail's body stays on the server (§9 q9). */
+/** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
+/**
+ * How long the files' bytes of a draft nobody changed stay on the server (owner decision 2026-12-14,
+ * audit 2026-12-05 中12: no size quota, but no copy kept forever). Counted from the draft's last
+ * version — attaching, taking off or editing makes a new one; a sent / discarded mail follows
+ * `MAIL_BODY_RETENTION_DAYS` instead.
+ */
+export const MAIL_DRAFT_FILE_RETENTION_DAYS = 90
 const DAY_MS = 24 * 60 * 60 * 1000
 const CLEANUP_CHUNK = 500
 /**
@@ -94,6 +102,19 @@ export const MAIL_UNKNOWN_TEXT = '届いたか分かりません。Gmail の送�
  * which shows the server's sentence as is, tells the person what to do.
  */
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
+/** The daily send limit reached (outbound-mail.md "Daily send limit"): how many today and when it opens again. */
+const dailyLimitText = (sentToday: number) => `今日はもう ${sentToday} 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。`
+/**
+ * Why a file's bytes are gone, by the rule that took them (shown on the card, the download and the send; the AI reads it
+ * too): deleted while the mail was not finished → the idle draft's rule; else the finished mail's, sent or discarded.
+ */
+const FILE_GONE_AFTER_SENT_TEXT = 'このファイルは、送ってから30日たったためサーバーから消しました（Gmail の送信済みには残っています）。'
+const FILE_GONE_AFTER_DISCARD_TEXT = 'このファイルは、下書きを捨ててから30日たったためサーバーから消しました。'
+const FILE_GONE_IDLE_DRAFT_TEXT = `このファイルは、下書きが${MAIL_DRAFT_FILE_RETENTION_DAYS}日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。`
+function fileGoneText(mail: OutboundMailRow, state: string, deletedAt: string | null): string {
+  if (mail.finishedAt === null || (deletedAt !== null && deletedAt < mail.finishedAt)) return FILE_GONE_IDLE_DRAFT_TEXT
+  return state === 'sent' ? FILE_GONE_AFTER_SENT_TEXT : FILE_GONE_AFTER_DISCARD_TEXT
+}
 const ATTACHMENT_CHANGED_TEXT = '付いているファイルが、確かめたときのものと違っています。もう一度確かめてください。何も送っていません。'
 const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止められているか、つながりません）。何も送っていません。'
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
@@ -112,6 +133,13 @@ const KIND = 'outbound_message' as const
 export interface OutboundMailDeps {
   companyData: CompanyDataSource
   clock: Clock
+  /**
+   * How many sends one member may start per company day (lib/config.ts `mailDailySendLimit`, outbound-mail.md "Daily
+   * send limit"). Required: a wiring that forgets it does not compile.
+   */
+  dailySendLimit: number
+  /** The company's time zone (the day the limit counts); absent → `DEFAULT_COMPANY_TIME_ZONE` (Japan). */
+  timeZoneOf?: (companyId: string) => string
   ids: IdGenerator
   transactions: Transactions
   writer: ServiceRecordWriter
@@ -498,7 +526,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       providerMessageId: typeof fields.provider_message_id === 'string' ? fields.provider_message_id : null,
       lastChangedBy: v.actorKind,
       updatedAt: s.updatedAt,
-      attachments: attachmentViews(companyId, mail.messageId, v.attachments ?? []),
+      attachments: attachmentViews(companyId, mail, s.state ?? '', v.attachments ?? []),
       ...(offersAwait(companyId, mail.messageId, fields) ? {
         awaitReply: {
           expected: fields.expects_reply === true,
@@ -510,10 +538,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** A version's files as shown: name, size, sha256 and whether the bytes were deleted (retention). */
-  function attachmentViews(companyId: string, messageId: string, list: readonly MailAttachment[]): MailAttachmentView[] {
+  function attachmentViews(companyId: string, mail: OutboundMailRow, state: string, list: readonly MailAttachment[]): MailAttachmentView[] {
     if (list.length === 0) return []
-    const deleted = new Set(companyData.forCompany(companyId).outbound.deletedAttachmentBytes(messageId))
-    return list.map(a => ({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: deleted.has(a.sha256) }))
+    const deleted = new Map(companyData.forCompany(companyId).outbound.deletedAttachmentBytes(mail.messageId).map(r => [r.sha256, r.deletedAt]))
+    return list.map(a => deleted.has(a.sha256)
+      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(mail, state, deleted.get(a.sha256) ?? null) }
+      : { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: false })
   }
 
   /** The member's own draft (the author only; anyone else, another company's id or a missing one: the same 404). */
@@ -723,6 +753,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * written, edits are refused (`acceptedSend`, checked inside their own transaction) and a
    * discard while it is `sending`. The record's version read here is the one the send's result moves.
    */
+  /** Today in the company's time: where it began and where it ends (UTC ISO), for the daily send limit. */
+  function companyDay(companyId: string): { start: string; end: string } {
+    const zone = deps.timeZoneOf?.(companyId) ?? DEFAULT_COMPANY_TIME_ZONE
+    const today = companyNow(deps.clock.nowMs(), zone).slice(0, 10)
+    const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10)
+    return { start: new Date(companyTimeMs(`${today}T00:00`, zone)).toISOString(), end: new Date(companyTimeMs(`${tomorrow}T00:00`, zone)).toISOString() }
+  }
+
   function claimSend(
     member: Member, messageId: string, version: number, hash: string, resendReason: string | null, busyText: string,
   ): { sendId: string; gate: { key: string | null; reason: string | null }; recordVersion: number } | Refusal {
@@ -739,6 +777,19 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       }
       const gate = sourceGate(member, now.mail, resendReason)
       if ('ok' in gate) return gate
+      // A second press while this draft's send is live answers as before (startSend below is what holds it), not as the limit.
+      const live = companyData.forCompany(member.companyId).outbound.lastSend(messageId)?.outcome
+      if (live === 'sending' || live === 'sent' || live === 'unknown') return refuse('conflict', busyText, { code: 'SEND_IN_PROGRESS' })
+      // The daily send limit, counted from the stored send rows in this same transaction (a restart or two sends at
+      // once change nothing): every send — mail or Slack reply — goes through here.
+      const day = companyDay(member.companyId)
+      const sentToday = companyData.forCompany(member.companyId).outbound.sendsStartedSince(member.userId, day.start)
+      if (sentToday >= deps.dailySendLimit) {
+        return refuse('rate-limited', dailyLimitText(sentToday), {
+          code: 'DAILY_SEND_LIMIT', limit: deps.dailySendLimit, sentToday, resetsAt: day.end,
+          retryAfterSeconds: Math.max(1, Math.ceil((Date.parse(day.end) - deps.clock.nowMs()) / 1000)),
+        })
+      }
       const sendId = deps.ids.newId()
       if (!companyData.forCompany(member.companyId).outbound.startSend({
         id: sendId, messageId, version, hash, by: member.userId, startedAt: deps.clock.now(), outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null, sourceKey: gate.key, resendReason: gate.reason,
@@ -819,6 +870,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     for (const f of files) {
       const row = handle.outbound.attachment(d.mail.messageId, f.sha256)
       const bytes = row?.bytes ?? null
+      // Deleted by retention (an idle draft's files): said so, not as a changed file.
+      if (row && !bytes) return refuse('conflict', `${fileGoneText(d.mail, d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
       if (!bytes || !deps.digestBytes || bytes.byteLength !== f.size || deps.digestBytes(bytes) !== f.sha256 || !looksLikePdf(bytes)) {
         logError('outbound-mail', 'attachment does not match its version', undefined, { message: d.mail.messageId })
         return refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
@@ -1430,7 +1483,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     /**
      * A PDF attached (person or their AI): POST /outbound/:id/attachments { expectedVersion, name,
      * contentBase64 } → a new version whose fixed content names the file (name, size, sha256).
-     * The same bytes attached already change nothing.
+     * The same bytes attached already change nothing — unless retention deleted them: then they
+     * are kept again with a new version (so the idle clock starts over).
      */
     attach(member: Member, actor: ActorInput, messageId: unknown, rawBody: unknown): Outcome<{ draft: OutboundMailView }> {
       const off = enabled(member.companyId)
@@ -1449,9 +1503,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       }
       if (!deps.digestBytes) return refuse('unavailable', 'いまはファイルを付けられません。', { code: 'ATTACHMENTS_UNAVAILABLE' })
       const sha256 = deps.digestBytes(bytes)
+      const store = (handle: ReturnType<CompanyDataSource['forCompany']>) => handle.outbound.putAttachment({ messageId: d.mail.messageId, sha256, name, size: bytes.byteLength, bytes, addedBy: member.userId, addedAt: deps.clock.now() })
       return changeFiles(member, actor, d, body.expectedVersion, list => {
-        if (list.some(a => a.sha256 === sha256)) return null
-        return { list: [...list, { name, size: bytes.byteLength, sha256 }], store: handle => handle.outbound.putAttachment({ messageId: d.mail.messageId, sha256, name, size: bytes.byteLength, bytes, addedBy: member.userId, addedAt: deps.clock.now() }) }
+        if (list.some(a => a.sha256 === sha256)) {
+          return companyData.forCompany(member.companyId).outbound.attachment(d.mail.messageId, sha256)?.bytes ? null : { list: [...list], store }
+        }
+        return { list: [...list, { name, size: bytes.byteLength, sha256 }], store }
       })
     },
 
@@ -1485,7 +1542,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const named = handle.outbound.version(d.mail.messageId, version)?.attachments?.find(a => a.sha256 === sha256)
       if (!named) return ATTACHMENT_NOT_FOUND()
       const row = handle.outbound.attachment(d.mail.messageId, sha256)
-      if (!row?.bytes) return refuse('gone', 'このファイルは、送ってから30日たったためサーバーから消しました（Gmail の送信済みには残っています）。', { code: 'ATTACHMENT_GONE' })
+      if (!row?.bytes) return refuse('gone', fileGoneText(d.mail, d.state, row?.bytesDeletedAt ?? null), { code: 'ATTACHMENT_GONE' })
       return ok({ name: named.name, bytes: row.bytes })
     },
 
@@ -1606,13 +1663,18 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
     /**
      * Retention (§9 q9): the body of every mail sent or discarded more than
-     * 30 days ago is deleted, company by company through each one's handle.
-     * The hash, recipients, subject and Gmail id stay.
+     * 30 days ago is deleted, with its files' bytes; and the files' bytes of
+     * every draft unchanged for 90 days (`MAIL_DRAFT_FILE_RETENTION_DAYS`) —
+     * company by company through each one's handle. The hash, recipients,
+     * subject, Gmail id and the files' names, sizes and sha256 stay. A second
+     * run finds nothing more to do.
      */
-    cleanupBodies(): { deleted: number } {
+    cleanupBodies(): { deleted: number; draftFiles: number } {
       const cutoff = new Date(deps.clock.nowMs() - MAIL_BODY_RETENTION_DAYS * DAY_MS).toISOString()
+      const idleCutoff = new Date(deps.clock.nowMs() - MAIL_DRAFT_FILE_RETENTION_DAYS * DAY_MS).toISOString()
       const at = deps.clock.now()
       let deleted = 0
+      let draftFiles = 0
       for (const companyId of deps.companyIds()) {
         const outbound = companyData.forCompany(companyId).outbound
         for (;;) {
@@ -1628,8 +1690,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
           }
           if (due.length < CLEANUP_CHUNK) break
         }
+        // Rows are per draft (company, message, sha256): the same file in another draft is that draft's own copy, judged by its own clock.
+        for (;;) {
+          const idle = outbound.idleDraftsWithFiles(idleCutoff, CLEANUP_CHUNK)
+          for (const messageId of idle) draftFiles += outbound.deleteAttachmentBytes(messageId, at)
+          if (idle.length < CLEANUP_CHUNK) break
+        }
       }
-      return { deleted }
+      return { deleted, draftFiles }
     },
   }
 }

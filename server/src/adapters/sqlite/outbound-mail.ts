@@ -116,13 +116,23 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
       } satisfies OutboundAttachmentRow : null
     },
     deletedAttachmentBytes(messageId) {
-      return (conn.prepare('SELECT sha256 FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ? AND bytes IS NULL ORDER BY sha256')
-        .all(companyId, messageId) as Array<{ sha256: string }>).map(r => r.sha256)
+      return (conn.prepare('SELECT sha256, bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ? AND bytes IS NULL ORDER BY sha256')
+        .all(companyId, messageId) as Array<{ sha256: string; bytes_deleted_at: string | null }>).map(r => ({ sha256: r.sha256, deletedAt: r.bytes_deleted_at }))
     },
     deleteAttachmentBytes(messageId, at, keep = []) {
       return conn.prepare(`UPDATE outbound_mail_attachments SET bytes = NULL, bytes_deleted_at = ?
         WHERE company_id = ? AND message_id = ? AND bytes IS NOT NULL AND sha256 NOT IN (SELECT value FROM json_each(?))`)
         .run(at, companyId, messageId, JSON.stringify(keep)).changes
+    },
+    idleDraftsWithFiles(before, limit) {
+      return (conn.prepare(`SELECT DISTINCT a.message_id FROM outbound_mail_attachments a
+        JOIN outbound_mails m ON m.company_id = a.company_id AND m.message_id = a.message_id
+        WHERE a.company_id = ? AND a.bytes IS NOT NULL AND m.finished_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM outbound_mail_versions v
+            WHERE v.company_id = a.company_id AND v.message_id = a.message_id AND v.created_at >= ?)
+          AND NOT EXISTS (SELECT 1 FROM outbound_sends s
+            WHERE s.company_id = a.company_id AND s.message_id = a.message_id AND s.outcome IN ('sending', 'unknown', 'sent'))
+        ORDER BY a.message_id LIMIT ?`).all(companyId, before, limit) as Array<{ message_id: string }>).map(r => r.message_id)
     },
 
     typedRecipients(messageId) {
@@ -199,6 +209,10 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
     sendsBy(userId, since, limit) {
       return (conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND by_user = ? AND started_at >= ? AND outcome IN ('sending', 'sent', 'unknown')
         ORDER BY started_at, rowid LIMIT ?`).all(companyId, userId, since, limit) as SendRow[]).map(toSend)
+    },
+    sendsStartedSince(userId, since) {
+      return (conn.prepare('SELECT COUNT(*) AS n FROM outbound_sends WHERE company_id = ? AND by_user = ? AND started_at >= ?')
+        .get(companyId, userId, since) as { n: number }).n
     },
     sentDomains() {
       const rows = conn.prepare(`SELECT s.message_id, v.to_json, v.cc_json FROM outbound_sends s

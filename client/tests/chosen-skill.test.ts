@@ -4,6 +4,7 @@
 // between two, and none deeper; Codex gets no department Skill. Main trusts nothing of the request: a real SKILL.md inside
 // the company, reached through no link, in no folder left out. A request without it (an older renderer) is unchanged.
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -69,7 +70,7 @@ async function turnOf(root: string, body: Record<string, unknown>) {
   const { startChatServer } = await import('../electron/chat-server')
   let request: { skillFolders?: string[] } | undefined
   let system = ''
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root, getAccess: () => undefined }),

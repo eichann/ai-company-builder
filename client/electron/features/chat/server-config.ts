@@ -19,6 +19,7 @@ import { recordToolProviders, type RecordToolProviderDeps } from '../../records/
 import type { JobWriteArea } from '../../../shared/ai-turn-steps/job'
 import type { DrivePicking } from '../google/drive'
 import type { PathGuard } from '../ports'
+import { CHAT_PLACE_REFUSED, createChatPlaces } from './place'
 import { companyFilesInstructions, createCompanyFileTools } from '../../company-files/tools'
 import { createWebResearchBudget, createWebResearchTools } from '../../web-research/tools'
 import { WEB_RESEARCH_INSTRUCTIONS } from '../../../shared/web-research'
@@ -118,8 +119,15 @@ export interface ChatServerConfigDeps {
   jobMinutesRead?: (conversationId: string, recordId: string, text: string, docVersion: string | null) => void
   /** Whether a consultation's record token is bound to an execution run (records/runs.ts). */
   runBound?: (companyId: string, conversationId: string) => boolean
-  /** The allowed-roots check (a Drive put reads a local file). */
+  /** The allowed-roots check (a Drive put reads a local file; where a turn works, with `companyFolderRefusal`). */
   paths?: PathGuard
+  /**
+   * null: the folder is this account's folder of the company (features/fs/company-roots.ts `companyRootRefusal`).
+   * With `paths` and `generation` it decides where every turn works (place.ts); absent, every turn is refused.
+   */
+  companyFolderRefusal?: (companyId: string, folder: string) => Promise<string | null>
+  /** The sign-in's generation (a company folder confirmed for a turn is asked again after another sign-in). */
+  generation?: () => number
   /** Which Skill a consultation used (services/skill-use-reporter.ts, records.md "Which Skill"); absent = not recorded. */
   skillUses?: Pick<SkillUseReporter, 'observe'>
   /** 「毎週同じ時間にやりましょうか？」 (features/jobs/repeat-asks.ts, jobs.md "Asking after repeats (PR D)"); absent = never asked. */
@@ -160,7 +168,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
   const webResearchBudget = createWebResearchBudget()
   // The tools of a conversation's turn: a narrowed one's (client/shared/turn-tools.ts), else today's.
   const toolsOf = (conversationId: string | null | undefined) => turnToolsOf(deps.narrowing, conversationId)
+  const { paths, companyFolderRefusal, generation } = deps
   return {
+    // Where each turn works: main's places only (place.ts); without what it needs, no turn runs.
+    ...(paths && companyFolderRefusal && generation ? { chatPlace: createChatPlaces({ paths, companyFolderRefusal, generation }) } : {}),
+    chatPlaceRefused: CHAT_PLACE_REFUSED,
     // Every model request of a narrowed conversation goes without the tools it must not have (features/chat/narrowed-turn.ts).
     createConnection: (id, host) => narrowedConnection(createAgentConnection(id, host), id, deps.narrowing),
     getAuthMode: () => deps.config.authMode(),

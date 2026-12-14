@@ -309,6 +309,13 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
   'adapters/sqlite/browser-lines.ts': [
     ['SELECT company_id, id FROM browser_line_executions WHERE secret_hash = ?', 'a write of an opened line reports with its secret only: this lookup by the secret\'s hash is what finds the company (control plane)'],
   ],
+  'adapters/sqlite/connectors.ts': [
+    ['SELECT company_id, client_secret_sealed FROM google_oauth_clients', 'the operator\'s KEK re-wrap (broker-vault.ts rewrapAll, cli/rotate-broker-kek.ts): every sealed connector secret, as every broker key (control plane)'],
+    ['SELECT company_id, provider, grant_id, refresh_token_sealed FROM connector_grants WHERE refresh_token_sealed IS NOT NULL', 'the operator\'s KEK re-wrap (broker-vault.ts rewrapAll, cli/rotate-broker-kek.ts): every sealed connector secret, as every broker key (control plane)'],
+  ],
+  'adapters/sqlite/slack.ts': [
+    ['SELECT company_id, client_secret_sealed, signing_secret_sealed, bot_token_sealed FROM slack_apps', 'the operator\'s KEK re-wrap (broker-vault.ts rewrapAll, cli/rotate-broker-kek.ts): every sealed connector secret, as every broker key (control plane)'],
+  ],
   'adapters/sqlite/google-drive.ts': [
     ['SELECT company_id FROM google_drive_pick_tickets WHERE ticket_hash = ?', BY_TOKEN],
   ],

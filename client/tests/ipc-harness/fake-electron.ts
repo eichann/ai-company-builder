@@ -284,6 +284,25 @@ export const ipcRenderer = {
   removeListener: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'removeListener', channel, args }); return removeRendererListener(channel, args[0]) },
 }
 
+/** A file the member dropped from Finder, as the page holds it: only Electron knows where it lies. */
+export class DroppedFile {
+  constructor(readonly fakePath: string) {}
+}
+
+/**
+ * Electron's `webUtils.getPathForFile`: a dropped File's place on disk ('' for a File made in the page);
+ * anything that is not a File throws, as Electron's does. The inventory's placeholder arguments
+ * (`<arg0>`, tests/ipc-harness/inventory.ts) stand for a dropped File and answer themselves.
+ */
+export const webUtils = {
+  getPathForFile: (file: unknown): string => {
+    if (file instanceof DroppedFile) return file.fakePath
+    if (typeof file === 'string' && /^<arg\d+>$/.test(file)) return file
+    if (typeof File !== 'undefined' && file instanceof File) return ''
+    throw new TypeError('Error processing argument at index 0, conversion failure from')
+  },
+}
+
 function removeRendererListener(channel: string, listener: unknown) {
   const list = rendererListeners.get(channel) ?? []
   const at = list.indexOf(listener as RendererListener)
@@ -292,6 +311,6 @@ function removeRendererListener(channel: string, listener: unknown) {
 }
 
 export default {
-  app, BrowserWindow, ipcMain, dialog, shell, net, protocol, nativeImage, Notification, session, systemPreferences, contextBridge, ipcRenderer, screen,
+  app, BrowserWindow, ipcMain, dialog, shell, net, protocol, nativeImage, Notification, session, systemPreferences, contextBridge, ipcRenderer, webUtils, screen,
   WebContentsView, webContents,
 }

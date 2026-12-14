@@ -3,6 +3,7 @@
 // Without the split, a Claude Code chat would lose ACB's tool and safety paragraphs, or carry the tab of the moment
 // in its system prompt.
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -17,7 +18,7 @@ async function turnOf(body: Record<string, unknown>) {
   const { startChatServer } = await import('../electron/chat-server')
   let request: { standingInstructions?: string } | undefined
   let system = ''
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
