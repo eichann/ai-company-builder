@@ -431,6 +431,8 @@ const api: ElectronAPI = {
   getAppLinkServerOffer: () => invoke('appLink:serverOffer'),
   acceptAppLinkServer: (shown: string) => invoke('appLink:acceptServer', shown),
   dismissAppLinkServer: () => invoke('appLink:dismissServer'),
+  getAppUpdateRequired: () => invoke('appUpdate:state'),
+  onAppUpdateRequired: callback => subscribe('appUpdate:required', callback),
   getAgentEnvPassthrough: () => invoke('config:getAgentEnvPassthrough'),
   setAgentEnvPassthrough: (names: string[]) => invoke('config:setAgentEnvPassthrough', names),
 

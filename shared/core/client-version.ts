@@ -132,3 +132,33 @@ export function compareClientBuilds(a: ClientBuild, b: ClientBuild): number {
   if (!pa || !pb) return pa ? 1 : pb ? -1 : 0
   return compareClientVersions(pa, pb)
 }
+
+/**
+ * The refusal of an app older than the minimum: HTTP 426 with this `code` (and a Japanese `error`, `minVersion`,
+ * `appDownloadUrl`). The server answers it; the desktop app shows its 「アプリを新しくしてください」 banner on it.
+ */
+export const APP_UPDATE_REQUIRED = 'APP_UPDATE_REQUIRED'
+export const APP_UPDATE_REQUIRED_STATUS = 426
+
+/**
+ * The server's minimum app version (`MIN_APP_VERSION`, server.md "The minimum app version"): `major.minor.patch`
+ * only, as client/package.json's version is written.
+ */
+export const MIN_APP_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+
+/**
+ * Does build `version` meet the minimum (`major.minor.patch`)? Its major.minor.patch alone decides: a pre-release
+ * (`-dev`) and the commit date never matter, so a development run of the current version passes. A missing or
+ * unparsable version never meets it.
+ */
+export function meetsMinimumAppVersion(version: string | null | undefined, minimum: string): boolean {
+  const parsed = parseClientVersion(version)
+  const min = MIN_APP_VERSION_RE.exec(minimum)
+  if (!parsed || !min) return false
+  const have = [parsed.major, parsed.minor, parsed.patch]
+  for (let i = 0; i < 3; i++) {
+    const need = Number(min[i + 1])
+    if (have[i] !== need) return have[i] > need
+  }
+  return true
+}

@@ -11,8 +11,15 @@ import { scheduleServerClock } from './lib/server-clock-schedule'
 import { startLoadLog } from './lib/load-log'
 import { services } from './composition'
 import { CLOCK_INTERVAL_MS } from './services/server-clock'
-import { PRACTICE_UPSTREAMS } from './lib/config'
+import { minAppVersion, PRACTICE_UPSTREAMS } from './lib/config'
 import { app } from './app'
+
+// The minimum app version (server.md "The minimum app version"): a value that is not major.minor.patch stops the start
+// here, never at the first request.
+{
+  const minimum = minAppVersion()
+  console.log(minimum ? `Minimum app version: ${minimum} (older apps are asked to update)` : 'Minimum app version: off')
+}
 
 // Initialize database
 initDatabase()

@@ -2,6 +2,7 @@ contract.events agent-interaction:closed
 contract.events agent-interaction:request
 contract.events app:closeRequested
 contract.events appCommand:request
+contract.events appUpdate:required
 contract.events browser:changed
 contract.events chat-server:info
 contract.events chat:hiddenStart
@@ -51,6 +52,7 @@ contract.invoke appCommand:respond
 contract.invoke appLink:acceptServer
 contract.invoke appLink:dismissServer
 contract.invoke appLink:serverOffer
+contract.invoke appUpdate:state
 contract.invoke approvals:approve
 contract.invoke approvals:get
 contract.invoke approvals:sameAs
@@ -585,6 +587,7 @@ contract.type ElectronAPI.getAgentInteractions = getAgentInteractions: Invoke<'a
 contract.type ElectronAPI.getAiTurnStopConfirmed = getAiTurnStopConfirmed: Invoke<'aiTurns:stopConfirmed'>
 contract.type ElectronAPI.getApiKeyStatus = getApiKeyStatus: Invoke<'config:getApiKeyStatus'>
 contract.type ElectronAPI.getAppLinkServerOffer = getAppLinkServerOffer: Invoke<'appLink:serverOffer'>
+contract.type ElectronAPI.getAppUpdateRequired = getAppUpdateRequired: Invoke<'appUpdate:state'>
 contract.type ElectronAPI.getApproval = getApproval: Invoke<'approvals:get'>
 contract.type ElectronAPI.getArchivedChatSessions = getArchivedChatSessions: Invoke<'chatHistory:archivedList'>
 contract.type ElectronAPI.getArchivedChatSessionsAbout = getArchivedChatSessionsAbout: Invoke<'chatHistory:archivedAbout'>
@@ -722,6 +725,7 @@ contract.type ElectronAPI.observeTomariHandoff = observeTomariHandoff: Invoke<'t
 contract.type ElectronAPI.onAgentInteraction = onAgentInteraction: Subscribe<'agent-interaction:request'>
 contract.type ElectronAPI.onAgentInteractionClosed = onAgentInteractionClosed: Subscribe<'agent-interaction:closed'>
 contract.type ElectronAPI.onAppCommandRequest = onAppCommandRequest: Subscribe<'appCommand:request'>
+contract.type ElectronAPI.onAppUpdateRequired = onAppUpdateRequired: Subscribe<'appUpdate:required'>
 contract.type ElectronAPI.onBrowserChanged = onBrowserChanged: Subscribe<'browser:changed'>
 contract.type ElectronAPI.onChatHistoryChanged = onChatHistoryChanged: Subscribe<'chatHistory:changed'>
 contract.type ElectronAPI.onChatServerInfo = onChatServerInfo: Subscribe<'chat-server:info'>
@@ -1009,6 +1013,7 @@ contract.type IpcEventChannels.'agent-interaction:closed' = 'agent-interaction:c
 contract.type IpcEventChannels.'agent-interaction:request' = 'agent-interaction:request': [request: AgentInteractionRequest]
 contract.type IpcEventChannels.'app:closeRequested' = 'app:closeRequested': []
 contract.type IpcEventChannels.'appCommand:request' = 'appCommand:request': [request: AppCommandRequest]
+contract.type IpcEventChannels.'appUpdate:required' = 'appUpdate:required': [info: AppUpdateRequired]
 contract.type IpcEventChannels.'browser:changed' = 'browser:changed': [change: { companyId: string }]
 contract.type IpcEventChannels.'chat-server:info' = 'chat-server:info': [info: ChatServerInfo]
 contract.type IpcEventChannels.'chat:hiddenStart' = 'chat:hiddenStart': [request: HiddenStartRequest]
@@ -1059,6 +1064,7 @@ contract.type IpcInvokeChannels.'appCommand:respond' = 'appCommand:respond': { a
 contract.type IpcInvokeChannels.'appLink:acceptServer' = 'appLink:acceptServer': { args: [shown: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'appLink:dismissServer' = 'appLink:dismissServer': { args: []; result: void }
 contract.type IpcInvokeChannels.'appLink:serverOffer' = 'appLink:serverOffer': { args: []; result: { server: string } | null }
+contract.type IpcInvokeChannels.'appUpdate:state' = 'appUpdate:state': { args: []; result: AppUpdateRequired | null }
 contract.type IpcInvokeChannels.'approvals:approve' = 'approvals:approve': { args: [companyId: string, approvalId: string, hash: string, reason: string]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'approvals:get' = 'approvals:get': { args: [companyId: string, approvalId: string]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'approvals:sameAs' = 'approvals:sameAs': { args: [companyId: string, approvalId: string, recordId: string, linkMeeting: boolean]; result: ApprovalResult }
@@ -1502,6 +1508,7 @@ main.handle appCommand:respond @ features/app-commands/ipc.ts (requestId: string
 main.handle appLink:acceptServer @ features/app-link/ipc.ts (shown?: unknown)
 main.handle appLink:dismissServer @ features/app-link/ipc.ts ()
 main.handle appLink:serverOffer @ features/app-link/ipc.ts ()
+main.handle appUpdate:state @ features/app-update/ipc.ts ()
 main.handle approvals:approve @ features/approvals/ipc.ts (companyId, approvalId, hash, reason)
 main.handle approvals:get @ features/approvals/ipc.ts (companyId, approvalId)
 main.handle approvals:sameAs @ features/approvals/ipc.ts (companyId, approvalId, recordId, linkMeeting)
@@ -1860,6 +1867,7 @@ main.on tomari:flushSession @ features/tomari/conversation-ipc.ts (companyId, ch
 main.send agent-interaction:${event} @ main.ts
 main.send app:closeRequested @ main.ts
 main.send appCommand:request @ features/app-commands/ipc.ts
+main.send appUpdate:required @ main.ts
 main.send browser:changed @ main.ts
 main.send chat-server:info @ main.ts
 main.send chat:hiddenStart @ main.ts
@@ -2055,6 +2063,8 @@ preload getApiKeyStatus -> invoke config:getApiKeyStatus()
 preload getApiKeyStatus : () => Promise<ApiKeyStatus>
 preload getAppLinkServerOffer -> invoke appLink:serverOffer()
 preload getAppLinkServerOffer : () => Promise<{ server: string; } | null>
+preload getAppUpdateRequired -> invoke appUpdate:state()
+preload getAppUpdateRequired : () => Promise<AppUpdateRequired | null>
 preload getApproval -> invoke approvals:get($0, $1)
 preload getApproval : (companyId: string, approvalId: string) => Promise<ApprovalResult>
 preload getArchivedChatSessions -> invoke chatHistory:archivedList($0, $1)
@@ -2329,6 +2339,8 @@ preload onAgentInteractionClosed -> on agent-interaction:closed(<fn>) ; removeLi
 preload onAgentInteractionClosed : (callback: (request: AgentInteractionRequest) => void) => () => void
 preload onAppCommandRequest -> on appCommand:request(<fn>) ; removeListener appCommand:request(<fn>)
 preload onAppCommandRequest : (callback: (request: AppCommandRequest) => void) => () => void
+preload onAppUpdateRequired -> on appUpdate:required(<fn>) ; removeListener appUpdate:required(<fn>)
+preload onAppUpdateRequired : (callback: (info: AppUpdateRequired) => void) => () => void
 preload onBrowserChanged -> on browser:changed(<fn>) ; removeListener browser:changed(<fn>)
 preload onBrowserChanged : (callback: (change: { companyId: string; }) => void) => () => void
 preload onChatHistoryChanged -> on chatHistory:changed(<fn>) ; removeListener chatHistory:changed(<fn>)

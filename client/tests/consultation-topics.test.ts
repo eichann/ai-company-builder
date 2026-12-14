@@ -106,6 +106,10 @@ test('the batched read unreachable: offline at once, without one read per record
   const out = harness({ 'task-0000aa': { status: 200, body: { data: TASK } } }, () => ({ status: 401, body: { error: 'x' } }))
   assert.equal((await out.api.topics('co1', ['task-0000aa'])).success, false)
   assert.equal(out.requests.filter(r => r.path.includes('/records/item/')).length, 0)
+  // An app too old for the server (426, server.md "The minimum app version") is not an older server either.
+  const old = harness({ 'task-0000aa': { status: 200, body: { data: TASK } } }, () => ({ status: 426, body: { error: 'x', code: 'APP_UPDATE_REQUIRED' } }))
+  assert.equal((await old.api.topics('co1', ['task-0000aa'])).success, false)
+  assert.equal(old.requests.filter(r => r.path.includes('/records/item/')).length, 0)
 })
 
 test('a record\'s answer says whether it is settled — one of its type\'s final states — and nothing when the type does not say (FB #54)', () => {
