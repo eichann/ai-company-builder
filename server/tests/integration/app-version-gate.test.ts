@@ -116,10 +116,16 @@ describe('the minimum app version at the entrance', () => {
     expect(wrong).toEqual([])
   })
 
-  it('the routes listed as not gated still answer an old app', async () => {
+  it('the routes listed as not gated answer an old app exactly as they answer anyone', async () => {
     for (const route of Object.keys(NOT_GATED)) {
-      expect((await call(route, OLD)).status, route).not.toBe(426)
+      const plain = await call(route)
+      const old = await call(route, OLD)
+      expect(old.status, route).toBe(plain.status)
+      expect(await old.text(), route).toBe(await plain.text())
     }
+    // The emergency stop's delivery reaches its own sign-in check (not a 404 or a 500).
+    expect((await call('GET /api/companies/:companyId/me/events', OLD)).status).toBe(401)
+    expect((await call('GET /api/companies/:companyId/me/agent-policy', OLD)).status).toBe(401)
   })
 
   it('an unparsable version is refused like an old one', async () => {

@@ -998,7 +998,9 @@ One setting, one check, so supporting old desktop apps is a number the owner rai
   older app can only sign in or out.
 - **Known gaps**: builds from before the version header (commit `15a4a52a9`) send none and are not stopped; git's
   426 is shown by sync as a connection failure (the banner from the app's API calls explains it); a consultation in
-  its own window (「別ウィンドウで開く」) shows no banner, the main window does.
+  its own window (「別ウィンドウで開く」) shows no banner, the main window does; an app released before this change
+  reads a 426 on the consultations' batched read as an older server and asks once per record (≤ 200 every 3 minutes
+  while it runs) — each answered at the entrance with no database or git work.
 - Tests: `tests/unit/min-app-version.test.ts`, `tests/integration/app-version-gate.test.ts` (inventory over every route
   of `src/app.ts`: gated unless listed in `NOT_GATED` / outside /api in `NOT_APP`, each with its reason — a new route
   is covered the day it is added; mutation-checked), `client/tests/app-update-required.test.ts`.

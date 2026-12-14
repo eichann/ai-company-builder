@@ -17,8 +17,9 @@ export function AppUpdateBanner() {
   const { downloadUrl, minVersion } = required
   if (folded) {
     return (
-      <div className="fixed bottom-0 right-0 z-toast p-3" data-testid="app-update-banner">
-        <Button variant="primary" size="sm" onClick={() => setFolded(false)}>アプリを新しくしてください</Button>
+      // Bottom left, away from the chat's send button; only the button itself takes clicks.
+      <div className="pointer-events-none fixed bottom-0 left-0 z-toast p-3" data-testid="app-update-banner">
+        <Button variant="primary" size="sm" className="pointer-events-auto" onClick={() => setFolded(false)}>アプリを新しくしてください</Button>
       </div>
     )
   }
