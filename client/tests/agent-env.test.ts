@@ -38,15 +38,16 @@ test('the allowlist keeps what the CLIs and tools need and drops everything else
     CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/x', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_AGENT_SDK_VERSION: '0.3', ACB_DEBUG: '1',
     // not on the list
     EDITOR: 'vim', NVM_DIR: '/n', MY_APP_SETTING: 'x', CLAUDECODE: '1', npm_config_prefix: '/p',
+    // the SSH agent signs as the member wherever their keys open: only when the member lists it (audit 2026-12-05 中13)
     ...SECRETS,
   }
   const { env, dropped } = buildAgentEnv(source)
   for (const key of ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'TZ', 'XDG_CONFIG_HOME',
-    'SSH_AUTH_SOCK', 'HTTPS_PROXY', 'https_proxy', 'no_proxy', 'ALL_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE',
+    'HTTPS_PROXY', 'https_proxy', 'no_proxy', 'ALL_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE',
     'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_AGENT_SDK_VERSION', 'ACB_DEBUG']) {
     assert.equal(env[key], source[key as keyof typeof source], key)
   }
-  for (const key of ['EDITOR', 'NVM_DIR', 'MY_APP_SETTING', 'CLAUDECODE', 'npm_config_prefix', ...Object.keys(SECRETS)]) {
+  for (const key of ['EDITOR', 'NVM_DIR', 'MY_APP_SETTING', 'CLAUDECODE', 'npm_config_prefix', 'SSH_AUTH_SOCK', ...Object.keys(SECRETS)]) {
     assert.ok(!(key in env), key)
     assert.ok(dropped.includes(key), key)
   }
@@ -65,6 +66,11 @@ test('Windows names are kept whatever their spelling (Path, SystemRoot, ProgramF
   for (const key of Object.keys(source).filter(k => k !== 'OneDrive' && k !== 'AZURE_CLIENT_SECRET')) assert.equal(env[key], source[key as keyof typeof source], key)
   assert.ok(!('OneDrive' in env))
   assert.ok(!('AZURE_CLIENT_SECRET' in env))
+})
+
+test('the SSH agent reaches the AI only when the member lists SSH_AUTH_SOCK (audit 2026-12-05 中13)', () => {
+  assert.ok(!('SSH_AUTH_SOCK' in buildAgentEnv({ SSH_AUTH_SOCK: '/tmp/ssh.sock' }).env))
+  assert.equal(buildAgentEnv({ SSH_AUTH_SOCK: '/tmp/ssh.sock' }, ['SSH_AUTH_SOCK']).env.SSH_AUTH_SOCK, '/tmp/ssh.sock')
 })
 
 test('deny beats allow: a secret-looking name under an allowed prefix or in the pass-through list is dropped', () => {

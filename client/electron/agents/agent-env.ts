@@ -32,8 +32,9 @@ export const ALLOW_NAMES: readonly string[] = [
   // POSIX basics
   'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TEMP', 'TMP',
   'LANG', 'LANGUAGE', 'TERM', 'COLORTERM', 'TZ', '__CF_USER_TEXT_ENCODING',
-  // git over ssh inside tools
-  'SSH_AUTH_SOCK', 'GIT_SSH', 'GIT_SSH_COMMAND',
+  // git over ssh inside tools. Not SSH_AUTH_SOCK: the agent's socket signs as the member to every SSH server
+  // their keys open (audit 2026-12-05 中13, owner decision 2026-12-14); a member who needs it lists it themselves.
+  'GIT_SSH', 'GIT_SSH_COMMAND',
   // proxies (both spellings: the comparison is case-insensitive)
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY',
   // corporate TLS
