@@ -456,8 +456,8 @@ const getServerApiUrl = (): string => config.serverUrl()
 // Every fetch() to the server's origin carries X-ACB-Client-Version /
 // X-ACB-Client-Platform, so the server knows which build each member runs.
 // A refusal of this build as too old (features/app-update) reaches the window once, from whichever call met it.
-const appUpdate = registerAppUpdateIpc(ipc)
-installServerFetchIdentity(getServerApiUrl, globalThis, info => appUpdate.required(info, shown => appWindow.send('appUpdate:required', shown)))
+const appUpdate = registerAppUpdateIpc(ipc, getServerApiUrl)
+installServerFetchIdentity(getServerApiUrl, globalThis, (info, origin) => appUpdate.required(info, origin, shown => appWindow.send('appUpdate:required', shown)))
 console.log(`[client-identity] build ${BUILD_INFO.version} (built ${BUILD_INFO.builtAt})`)
 // The member's session with the server (cookies, in memory only).
 const session = createSession()

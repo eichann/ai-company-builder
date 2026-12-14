@@ -982,15 +982,23 @@ One setting, one check, so supporting old desktop apps is a number the owner rai
   `remote: …`). A request **without** the header is never judged: the admin console in a browser, outside services
   (webhooks, Slack events, OAuth callbacks), a Skill's tool on the key broker's relay (a child process, no header).
   Not gated even for an old app: `GET /api/config`, `GET /api/me`, `/api/auth/**` — so an old app stays signed in and
-  reaches its company list, which shows the refusal's `error` as its load error (every released app does). Not a
-  permission: routes still decide who may do what.
+  reaches its company list, which shows the refusal's `error` as its load error (every released app does) — and
+  `GET …/me/events` + `GET …/me/agent-policy`, so raising the minimum never cuts an emergency stop to an old app that
+  is still running (`agent-stop.md`). `/api/auth/**` is whole on purpose: sign-up with an invitation works too (the
+  new account then meets the refusal). Not a permission: routes still decide who may do what.
 - **The app** (since this change): `client-identity.ts`'s fetch wrapper hands a 426 `APP_UPDATE_REQUIRED` from the
-  server to main (`features/app-update/ipc.ts`, kept until quit; `appUpdate:required`, `appUpdate:state`), and the
-  renderer draws `features/app-update/components/AppUpdateBanner.tsx` over every screen (never in place of one: an
-  unsaved edit stays mounted) with 「新しいアプリをダウンロード」 when the server has `APP_DOWNLOAD_URL`, else
-  「管理者から受け取ってください」.
+  server to main with the server it came from (`features/app-update/ipc.ts`, kept until quit for that server: after
+  the member points the app at another server it is not shown, and a late answer from the earlier one is not taken;
+  `appUpdate:required`, `appUpdate:state`), and the renderer draws
+  `features/app-update/components/AppUpdateBanner.tsx` over every screen (never in place of one: an unsaved edit stays
+  mounted; 「小さくする」 folds it to a small button so it never hides a control) with 「新しいアプリをダウンロード」 when
+  the server has `APP_DOWNLOAD_URL`, else 「管理者から受け取ってください」. The consultations' batched read
+  (`record-views`) takes a 426 as unreachable, never as an older server to read one record at a time.
 - **Raising it**: look at each member's app version on the admin console's members page first; once raised, an
   older app can only sign in or out.
+- **Known gaps**: builds from before the version header (commit `15a4a52a9`) send none and are not stopped; git's
+  426 is shown by sync as a connection failure (the banner from the app's API calls explains it); a consultation in
+  its own window (「別ウィンドウで開く」) shows no banner, the main window does.
 - Tests: `tests/unit/min-app-version.test.ts`, `tests/integration/app-version-gate.test.ts` (inventory over every route
   of `src/app.ts`: gated unless listed in `NOT_GATED` / outside /api in `NOT_APP`, each with its reason — a new route
   is covered the day it is added; mutation-checked), `client/tests/app-update-required.test.ts`.

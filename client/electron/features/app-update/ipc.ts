@@ -1,24 +1,31 @@
 // The server refused this build as older than its minimum (server.md "The minimum app version"): main keeps the
-// refusal from the first server answer that carried it (client-identity.ts hands every one here) and the renderer
-// shows 「アプリを新しくしてください」 from it — `appUpdate:required` (main.ts sends it) and `appUpdate:state` for a
-// window that loaded after. Kept until the app quits: a build does not get newer while it runs.
+// refusal (client-identity.ts hands every one here, with the server it came from) and the renderer shows
+// 「アプリを新しくしてください」 from it — `appUpdate:required` (main.ts sends it) and `appUpdate:state` for a window that
+// loaded after. It belongs to that server: once the member points the app at another one it is not shown, and a late
+// answer from the earlier server is not taken.
 //   appUpdate:state
 
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { AppUpdateRequired } from '../../../shared/app-update'
 
 export interface AppUpdateNotice {
-  /** A refusal met by any server call; `changed` (main.ts: the window event) runs only for the first one. */
-  required(info: AppUpdateRequired, changed: (info: AppUpdateRequired) => void): void
+  /** A refusal met by a call to `origin`; `changed` (main.ts: the window event) runs once per server, and only for this computer's server now. */
+  required(info: AppUpdateRequired, origin: string, changed: (info: AppUpdateRequired) => void): void
 }
 
-export function registerAppUpdateIpc(ipc: IpcRegistrar): AppUpdateNotice {
-  let current: AppUpdateRequired | null = null
-  ipc.handle('appUpdate:state', () => current)
+function originOf(url: string): string | null {
+  try { return new URL(url).origin } catch { return null }
+}
+
+export function registerAppUpdateIpc(ipc: IpcRegistrar, getServerUrl: () => string): AppUpdateNotice {
+  let current: { origin: string; info: AppUpdateRequired } | null = null
+  const ofThisServer = () => (current && current.origin === originOf(getServerUrl()) ? current.info : null)
+  ipc.handle('appUpdate:state', () => ofThisServer())
   return {
-    required(info, changed) {
-      if (current) return
-      current = info
+    required(info, origin, changed) {
+      if (origin !== originOf(getServerUrl())) return
+      if (current?.origin === origin) return
+      current = { origin, info }
       changed(info)
     },
   }

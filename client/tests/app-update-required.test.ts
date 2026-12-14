@@ -5,6 +5,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { installServerFetchIdentity } from '../electron/client-identity'
 import { appUpdateRequiredFrom, type AppUpdateRequired } from '../shared/app-update'
+import { registerAppUpdateIpc } from '../electron/features/app-update/ipc'
+import type { IpcRegistrar } from '../electron/ipc/registrar'
 
 const SERVER = 'https://acb.example.com'
 const REFUSAL = { success: false, error: 'アプリを新しくしてください。', code: 'APP_UPDATE_REQUIRED', minVersion: '0.8.0', appDownloadUrl: 'https://example.com/ACB.dmg' }
@@ -44,4 +46,30 @@ test('the refusal is read strictly: its code, an https download link only', () =
   assert.deepEqual(appUpdateRequiredFrom(426, { code: 'APP_UPDATE_REQUIRED' }), { minVersion: null, downloadUrl: null })
   assert.deepEqual(appUpdateRequiredFrom(426, { ...REFUSAL, appDownloadUrl: 'javascript:alert(1)', minVersion: 7 }), { minVersion: null, downloadUrl: null })
   assert.deepEqual(appUpdateRequiredFrom(426, { ...REFUSAL, appDownloadUrl: 'http://example.com/a.dmg' }), { minVersion: '0.8.0', downloadUrl: null })
+})
+
+test('the notice belongs to the server that refused: another server, or a late answer from the earlier one, shows nothing', () => {
+  let server = 'https://a.example.com/'
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn), on: () => {} } as unknown as IpcRegistrar
+  const notice = registerAppUpdateIpc(ipc, () => server)
+  const state = () => handlers.get('appUpdate:state')!({})
+  const sent: AppUpdateRequired[] = []
+  const info = { minVersion: '0.8.0', downloadUrl: null }
+  notice.required(info, 'https://a.example.com', i => sent.push(i))
+  notice.required(info, 'https://a.example.com', i => sent.push(i))
+  assert.equal(sent.length, 1)
+  assert.deepEqual(state(), info)
+  server = 'https://b.example.com'
+  assert.equal(state(), null)
+  notice.required(info, 'https://a.example.com', i => sent.push(i))
+  assert.equal(sent.length, 1)
+  assert.equal(state(), null)
+  notice.required(info, 'https://b.example.com', i => sent.push(i))
+  assert.equal(sent.length, 2)
+  // The first refusal arriving late from a server the app has already left.
+  const later = registerAppUpdateIpc(ipc, () => 'https://c.example.com')
+  later.required(info, 'https://b.example.com', i => sent.push(i))
+  assert.equal(sent.length, 2)
+  assert.equal(state(), null)
 })

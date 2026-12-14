@@ -35,6 +35,8 @@ const NOT_GATED: Record<string, string> = {
   'GET /api/me': 'keeps an old app signed in, so it reaches its company list, which shows the refusal\'s words',
   'GET /api/auth/**': 'sign-in and sign-out: an old app can sign in (and then sees the refusal) or sign out',
   'POST /api/auth/**': 'sign-in and sign-out: an old app can sign in (and then sees the refusal) or sign out',
+  'GET /api/companies/:companyId/me/events': 'the push channel: a running old app must still hear an emergency stop',
+  'GET /api/companies/:companyId/me/agent-policy': 'the AI policy an emergency stop changes: an old app still applies it',
 }
 
 /** `<METHOD> <route>` outside /api → why the gate is not there. */

@@ -32,6 +32,7 @@ import type { AiRunView } from '../../../../shared/types/ai-runs'
 import type { ViewersAnswer, ViewersLabel } from '../../../../shared/types/viewers'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { originLineage, type RecordLineage } from '../../../shared/record-lineage'
+import { APP_UPDATE_REQUIRED_STATUS } from '../../../../shared/core/client-version'
 import { consultationTopicFrom, consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
 import { implementsInterface } from '../../../../shared/core/record-types'
 
@@ -149,8 +150,8 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     for (let i = 0; i < ids.length; i += MAX_RECORD_TOPIC_IDS) {
       const asked = ids.slice(i, i + MAX_RECORD_TOPIC_IDS)
       const a = await call(companyId, 'POST', '/records/topics', { ids: asked })
-      // Signed out: one read per record would only be refused 200 times.
-      if (a === null || a.status >= 500 || a.status === 401) return { kind: 'unreachable', answer: a }
+      // Signed out, or this app too old for the server (426): one read per record would only be refused 200 times.
+      if (a === null || a.status >= 500 || a.status === 401 || a.status === APP_UPDATE_REQUIRED_STATUS) return { kind: 'unreachable', answer: a }
       // Records turned off: nothing to show for any of them (the single read's answer too).
       if (disabled(a)) { for (const id of asked) topics[id] = null; continue }
       const got = a.status === 200 ? (a.json?.data as { topics?: unknown } | undefined)?.topics : undefined

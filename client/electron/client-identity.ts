@@ -75,7 +75,7 @@ function originOf(url: string): string | null {
 export function installServerFetchIdentity(
   getServerUrl: () => string,
   target: { fetch: typeof fetch } = globalThis,
-  onUpdateRequired?: (info: AppUpdateRequired) => void,
+  onUpdateRequired?: (info: AppUpdateRequired, origin: string) => void,
 ): void {
   const original = target.fetch
   if ((original as { acbIdentity?: boolean }).acbIdentity) return
@@ -92,7 +92,7 @@ export function installServerFetchIdentity(
     return answer.then(res => {
       if (res.status === APP_UPDATE_REQUIRED_STATUS) {
         res.clone().json()
-          .then(body => { const info = appUpdateRequiredFrom(res.status, body); if (info) onUpdateRequired(info) })
+          .then(body => { const info = appUpdateRequiredFrom(res.status, body); if (info) onUpdateRequired(info, serverOrigin) })
           .catch(() => {})
       }
       return res
