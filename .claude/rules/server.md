@@ -1000,7 +1000,8 @@ One setting, one check, so supporting old desktop apps is a number the owner rai
 - **Raising it**: look at each member's app version on the admin console's members page first; once raised, an
   older app can only sign in or out.
 - **Known gaps**: a pre-header build is told apart by its User-Agent, which a script could imitate — it only gets
-  refused, never more access; git's 426 is shown by sync as a connection failure (the banner from the app's API calls explains it); a consultation in
+  refused, never more access (the staging kit's seeder, `staging/seed.mjs`, speaks the same way: staging leaves
+  `MIN_APP_VERSION` unset); git's 426 is shown by sync as a connection failure (the banner from the app's API calls explains it); a consultation in
   its own window (「別ウィンドウで開く」) shows no banner, the main window does; an app released before this change
   reads a 426 on the consultations' batched read as an older server and asks once per record (≤ 200 every 3 minutes
   while it runs) — each answered at the entrance with no database or git work.

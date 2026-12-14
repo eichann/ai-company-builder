@@ -163,8 +163,14 @@ describe('the minimum app version at the entrance', () => {
     for (const route of routes().filter(k => k.split(' ')[1].startsWith(RELAY_PREFIX))) {
       expect((await call(route, undefined, PRE_HEADER_API)).status, route).not.toBe(426)
     }
-    // The production cookie name is the app's too.
+    // The production cookie name is the app's too, and so is older Node's fetch (`undici`).
     expect((await call('GET /api/companies', undefined, { 'User-Agent': 'node', Cookie: '__Secure-better-auth.session_token=abc.def' })).status).toBe(426)
+    expect((await call('GET /api/companies', undefined, { 'User-Agent': 'undici', Cookie: PRE_HEADER_API.Cookie })).status).toBe(426)
+  })
+
+  it('a current app speaks the same way and is answered by its version, never by its shape', async () => {
+    expect((await call('GET /api/companies', NEW, PRE_HEADER_API)).status).toBe(401)
+    expect((await call('GET /api/git-http/*', NEW, PRE_HEADER_GIT)).status).not.toBe(426)
   })
 
   it('the routes listed as not gated answer an old app exactly as they answer anyone', async () => {
