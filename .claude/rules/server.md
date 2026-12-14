@@ -965,6 +965,50 @@ path stays inside `/manual-admin/`), the admin console's proxy (`/manual-admin`,
   `admin/tests/login.test.tsx`, `admin/tests/lib.test.ts` (`manualSiteOf`), and the Docker images
   workflow's smoke step (both sites in the image, 401 without a session).
 
+## The minimum app version (owner decision 2026-12-14)
+
+One setting, one check, so supporting old desktop apps is a number the owner raises instead of branches in code.
+
+- **The setting**: `MIN_APP_VERSION` (`lib/config.ts` `minAppVersion`, `major.minor.patch`, e.g. `0.8.0`; in
+  `.env` / `docker-compose.yml`). Unset or empty = off: every app answered. Any other value stops the server at start
+  (`index.ts`): a typo must neither lock everyone out nor silently do nothing.
+- **The rule**: `shared/core/client-version.ts` `meetsMinimumAppVersion` — the build's major.minor.patch against the
+  minimum; a pre-release (`-dev`) and the commit date never matter; a version that does not parse never meets it.
+- **The check** (`routes/app-version-gate.ts`, `app.use('/api/*')` right after the client-activity record, so a
+  refused app's version still reaches the admin's members page): a request that carries `X-ACB-Client-Version` — every
+  request of the app: API, its AI's record-token calls (`/api/records-ai`, sent by main's fetch), git — and is older, or
+  unparsable, gets **426** `{ success: false, error: 「…アプリを新しくしてください…」, code: 'APP_UPDATE_REQUIRED',
+  minVersion, appDownloadUrl }` before any route runs; git-http the same words as `text/plain` (git shows it as
+  `remote: …`). **A build from before the header** (commit `15a4a52a9`, 2026-10-21; every 0.x build has it) is refused
+  the same way, recognised by how it speaks (`appWithoutVersion`): Node's fetch (User-Agent `node` / `undici`) with
+  the session cookie, or git (`git/…`) with Basic auth. Any other request without the header is never judged: the
+  admin console in a browser (`Mozilla/…`), outside services and scripts (no session cookie), and — whatever they
+  send — `/api/webhooks/`, `/api/oauth/` and the key broker's relay `/api/broker/` (routes the app never calls).
+  Not gated even for an old app: `GET /api/config`, `GET /api/me`, `/api/auth/**` — so an old app stays signed in and
+  reaches its company list, which shows the refusal's `error` as its load error (every released app does) — and
+  `GET …/me/events` + `GET …/me/agent-policy`, so raising the minimum never cuts an emergency stop to an old app that
+  is still running (`agent-stop.md`). `/api/auth/**` is whole on purpose: sign-up with an invitation works too (the
+  new account then meets the refusal). Not a permission: routes still decide who may do what.
+- **The app** (since this change): `client-identity.ts`'s fetch wrapper hands a 426 `APP_UPDATE_REQUIRED` from the
+  server to main with the server it came from (`features/app-update/ipc.ts`, kept until quit for that server: after
+  the member points the app at another server it is not shown, and a late answer from the earlier one is not taken;
+  `appUpdate:required`, `appUpdate:state`), and the renderer draws
+  `features/app-update/components/AppUpdateBanner.tsx` over every screen (never in place of one: an unsaved edit stays
+  mounted; 「小さくする」 folds it to a small button so it never hides a control) with 「新しいアプリをダウンロード」 when
+  the server has `APP_DOWNLOAD_URL`, else 「管理者から受け取ってください」. The consultations' batched read
+  (`record-views`) takes a 426 as unreachable, never as an older server to read one record at a time.
+- **Raising it**: look at each member's app version on the admin console's members page first; once raised, an
+  older app can only sign in or out.
+- **Known gaps**: a pre-header build is told apart by its User-Agent, which a script could imitate — it only gets
+  refused, never more access (the staging kit's seeder, `staging/seed.mjs`, speaks the same way: staging leaves
+  `MIN_APP_VERSION` unset); git's 426 is shown by sync as a connection failure (the banner from the app's API calls explains it); a consultation in
+  its own window (「別ウィンドウで開く」) shows no banner, the main window does; an app released before this change
+  reads a 426 on the consultations' batched read as an older server and asks once per record (≤ 200 every 3 minutes
+  while it runs) — each answered at the entrance with no database or git work.
+- Tests: `tests/unit/min-app-version.test.ts`, `tests/integration/app-version-gate.test.ts` (inventory over every route
+  of `src/app.ts`: gated unless listed in `NOT_GATED` / outside /api in `NOT_APP`, each with its reason — a new route
+  is covered the day it is added; mutation-checked), `client/tests/app-update-required.test.ts`.
+
 ## Request log
 
 stdout is shared by every company on the server, so the request log (`lib/request-log.ts`,

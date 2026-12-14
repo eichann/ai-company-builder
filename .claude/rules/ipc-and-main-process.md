@@ -46,7 +46,8 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   and a connector's declared app link, `external-url.ts`; a skill's `tools/<tool>` web app is no longer started from
   the app — tools:start / stop removed 2026-12-13, owner decision: it ran a skill's code unasked, 12/5 audit High #7;
   plugins replace it; `ipc-app.test.ts` pins that neither channel is registered), `app-link` (appLink:serverOffer / acceptServer /
-  dismissServer: the invitation link's server address, below), `chat` (`server-config.ts`: what the embedded
+  dismissServer: the invitation link's server address, below), `app-update` (appUpdate:state and the event
+  `appUpdate:required`: the server refused this build as older than its minimum, `server.md` "The minimum app version"), `chat` (`server-config.ts`: what the embedded
   chat server gets; `system-prompt.ts`; `own-words-ipc.ts` chat:markOwnWords: 「本人の頼み」's one-turn mark, from a
   window that shows the consultation, at a send press the shell saw on it, `chat-and-agents.md` "The person's own words"; `hidden-starts.ts` chat:hiddenClaim / hiddenStatus and the event
   `chat:hiddenStart`: a consultation main starts behind the shown one, main window's main frame only, `chat-and-agents.md`

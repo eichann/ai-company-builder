@@ -11,6 +11,8 @@
  * each member last synced.
  */
 import type { BuildInfo } from '../shared/build-info'
+import { appUpdateRequiredFrom, type AppUpdateRequired } from '../shared/app-update'
+import { APP_UPDATE_REQUIRED_STATUS } from '../../shared/core/client-version'
 import { CLIENT_READS, CLIENT_READS_HEADER } from '../../shared/core/client-version'
 
 declare const __ACB_BUILD_INFO__: BuildInfo | undefined
@@ -66,11 +68,14 @@ function originOf(url: string): string | null {
  * identity headers. One wrapper instead of editing every call site: it also
  * covers call sites added later, in any main-process module. Requests to any
  * other origin pass through untouched, and headers a caller set explicitly
- * are kept.
+ * are kept. The server's refusal of this build (426 APP_UPDATE_REQUIRED,
+ * server.md "The minimum app version") is also handed to `onUpdateRequired`,
+ * whichever call met it; the caller still reads the answer as before.
  */
 export function installServerFetchIdentity(
   getServerUrl: () => string,
   target: { fetch: typeof fetch } = globalThis,
+  onUpdateRequired?: (info: AppUpdateRequired, origin: string) => void,
 ): void {
   const original = target.fetch
   if ((original as { acbIdentity?: boolean }).acbIdentity) return
@@ -82,7 +87,16 @@ export function installServerFetchIdentity(
     for (const [name, value] of Object.entries(clientIdentityHeaders())) {
       if (!headers.has(name)) headers.set(name, value)
     }
-    return original(input, { ...init, headers })
+    const answer = original(input, { ...init, headers })
+    if (!onUpdateRequired) return answer
+    return answer.then(res => {
+      if (res.status === APP_UPDATE_REQUIRED_STATUS) {
+        res.clone().json()
+          .then(body => { const info = appUpdateRequiredFrom(res.status, body); if (info) onUpdateRequired(info, serverOrigin) })
+          .catch(() => {})
+      }
+      return res
+    })
   }
   ;(wrapped as { acbIdentity?: boolean }).acbIdentity = true
   target.fetch = wrapped as typeof fetch
