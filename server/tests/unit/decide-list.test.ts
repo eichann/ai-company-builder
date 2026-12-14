@@ -404,7 +404,7 @@ describe('頼まれごと (`handed`): only for an app that asks', () => {
   })
 })
 
-describe('another type\'s work that first comes to her (`workArrivals`, design 型の型の入れ替え §9-4)', () => {
+describe('another type\'s work that first comes to her (design 型の型の入れ替え §9-4)', () => {
   /** A business plugin's work type (not a core type). */
   const DEAL_TASK = `---
 label: 商談のやること
@@ -433,18 +433,10 @@ actions:
     ({ v: 1, action: 'create', to: 'open', actor, kind, changes: [['state', null, 'open'], ['assignee', null, assignee]] })
   const deal = (fields: Record<string, string>, entries: Entry[], opts: { place?: Place; hidden?: boolean } = {}) =>
     put('deal_task', 'open', fields, { entries, ...opts })
-  const arrivals = (userId: string) => service.list(m(userId), { workArrivals: true })
+  const arrivals = (userId: string) => service.list(m(userId))
   const rows = (a: DecideListAnswer) => Object.fromEntries(a.items.map(i => [i.recordId, [i.kind, i.detail ?? null]]))
 
   beforeEach(() => install())
-
-  it('an app that does not read the wording gets the very same answer, whatever was asked of her', () => {
-    everyKind()
-    const before = JSON.stringify(list('u-alice'))
-    deal({ assignee: 'u-alice', due: '2026-01-01' }, [made('u-bob')])
-    expect(JSON.stringify(list('u-alice'))).toBe(before)
-    expect(JSON.stringify(service.list(m('u-alice'), { handed: true }))).not.toContain('deal_task')
-  })
 
   it('made for her by Bob (or Bob\'s AI): 頼まれています with its due; not her own, an import, or one waiting on something', () => {
     const bobs = deal({ assignee: 'u-alice', due: '2026-12-09' }, [made('u-bob')])

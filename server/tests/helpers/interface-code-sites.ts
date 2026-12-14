@@ -36,7 +36,6 @@ const IN_STRING = /\b(?:implements|interface)\s*:\s*\[?\s*["']?([a-z][a-z_]*)/g
 /** Accessors and where the interface's name is among their arguments (`null`: they name none — every interface). */
 const ACCESSORS: Record<string, number | null> = {
   implementsInterface: 1, interfaceDef: 0, isInterfaceName: 0, interfaceProblems: 0, canonicalInterface: 0, interfaceNames: null,
-  legacyInterfaceName: 0, isNewInterfaceName: 0, writesNewInterfaceName: null, withLegacyInterfaceNames: null,
 }
 
 /**
@@ -106,7 +105,7 @@ const EQUALITY = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.E
 /** Where the table and the alias list may be read: inside these accessors of `record-types.ts` only. */
 const TABLE_READERS: Record<string, readonly string[]> = {
   INTERFACES: ['isInterfaceName', 'interfaceDef', 'interfaceNames'],
-  INTERFACE_ALIASES: ['canonicalInterface', 'legacyInterfaceName'],
+  INTERFACE_ALIASES: ['canonicalInterface'],
 }
 const TABLE_FILE = 'shared/core/record-types.ts'
 
@@ -118,13 +117,10 @@ const TABLE_FILE = 'shared/core/record-types.ts'
 export const IMPLEMENTS_READS: Record<string, string> = {
   'shared/core/record-types.ts\timplementsInterface': 'the accessor itself',
   'shared/core/record-types.ts\tvalidateTypeDefinition': 'the parser reads the YAML key and checks each name with isInterfaceName',
-  'shared/core/record-types.ts\twritesNewInterfaceName': 'whether a definition spells a claim with a new name (isNewInterfaceName), for old apps and plugins\' minimum app',
-  'shared/core/record-types.ts\twithLegacyInterfaceNames': 'rewrites each claim to its old name for an app from before the rename (legacyInterfaceName)',
   'shared/core/record-types.ts\tcompareTypeDefinitions': 'every claim of the earlier version must still be claimed (asked through implementsInterface)',
   'shared/core/interface-usage.ts\tinterfaceUsage': 'enumerates the claims, each name made canonical',
   'shared/core/interface-usage.ts\tinterfaceImpact': 'enumerates the claims, each checked with interfaceProblems',
   'shared/core/plugin-flow-declaration.ts\tparseUi': 'reads ui.peek.implements out of plugin.yaml and checks it with isInterfaceName',
-  'shared/core/plugin-package.ts\tnewNamesProblems': 'reads ui.peek.implements to ask isNewInterfaceName: a package writing a new name needs min_app_build',
   'server/src/cli/interface-usage.ts\tinstalledPeeks': 'hands an installed plugin\'s peek interface to interfaceImpact',
   'server/src/services/records.ts\tparseQuery': 'reads a query\'s implements and keeps it (the query asks implementsInterface)',
   'server/src/services/records.ts\tquery': 'hands the query\'s implements to implementsInterface',

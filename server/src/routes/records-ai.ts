@@ -55,7 +55,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
-import { CLIENT_READS_HEADER } from '../../shared/core/client-version'
 import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
@@ -82,7 +81,7 @@ function named<T>(c: Context, member: Member, result: Outcome<T>) {
 
 recordsAiRoute.get('/types', aiReads, (c) => {
   const h = c.var.holder
-  return answer(c, records.types(h.member, c.req.header(CLIENT_READS_HEADER)))
+  return answer(c, records.types(h.member))
 })
 
 recordsAiRoute.get('/my-turn', aiReads, (c) => {

@@ -11,7 +11,7 @@
  */
 import type { RecordSwitch } from '../../shared/core/record-switches'
 import { findPrivateScope, type ScopeWithRules } from '../../shared/core/permissions'
-import { aiTurnStates, implementsInterface, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, withLegacyInterfaceNames, type FieldKind, type TypeDefinition } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, type FieldKind } from '../../shared/core/record-types'
 import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPath, RECORD_ID_RE } from '../../shared/core/records'
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
@@ -28,7 +28,6 @@ import type { RecordAccessRow, RecordCandidateFilter, RecordLinkRow, RecordRepos
 import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
-import { knowsInterfaceAliases } from '../lib/client-version'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS, MAIL_STUB_NOTICE, mailStubFields, mailStubTitle } from '../../shared/core/mail-visibility'
@@ -658,20 +657,14 @@ export function createRecordService(deps: RecordServiceDeps) {
       return indexer.schedule(member.companyId)
     },
 
-    /**
-     * `reads`: the caller's X-ACB-Client-Reads. An app that does not say it reads the interfaces' new names
-     * (`knowsInterfaceAliases`: an older build, an unknown one, none) gets every definition with the old ones
-     * (design 2026-12-13 §9-3): it compares the names as written, and a `work` it does not know would silently lose
-     * a finished mark, a peek's rows or a link it may take. Stored definitions are never rewritten.
-     */
-    types(member: Member, reads?: string | null): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
+    /** Every current definition as written (an interface's old or new name alike: records.md "Interface names"). */
+    types(member: Member): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
       for (const row of records.typeVersions()) versions.set(row.name, [...(versions.get(row.name) ?? []), row.version])
-      const asRead = knowsInterfaceAliases(reads) ? (d: TypeDefinition) => d : withLegacyInterfaceNames
       const types = [...currentTypes(records)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, t]): RecordTypeView => ({
-        definition: asRead(t.definition), source: t.source, versions: versions.get(name) ?? [t.version],
+        definition: t.definition, source: t.source, versions: versions.get(name) ?? [t.version],
       }))
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
       // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.

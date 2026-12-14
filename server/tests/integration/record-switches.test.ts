@@ -4,8 +4,7 @@
  * - a member's switch is saved and read back as theirs; the company's 最初の値 is the owners' and admins' to set;
  * - switched off, 「やること」 changes nothing on the server: the records stay readable;
  * - `GET /me/decide` gives 頼まれごと only for `?include=handed`; any other query answers what no query does;
- * - another type's work that first came to the member only to an app that reads 頼まれています (`?include=handed`, or
- *   `X-ACB-Client-Reads: decide-handed`); any other app gets what it always got.
+ * - another type's work that first came to the member is listed to every app (no query, no header needed).
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -32,7 +31,6 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { createServiceRecordWriter } from '../../src/services/record-engine'
 import { MEETING_READ_REQUEST_ACTION } from '../../../shared/core/minutes'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
-import { CLIENT_READS_HEADER, READS_DECIDE_HANDED, READS_INTERFACE_ALIASES } from '../../../shared/core/client-version'
 
 const CO = 'rs-co'
 const BASE = `/api/companies/${CO}`
@@ -40,9 +38,9 @@ const TS = '2026-12-11T00:00:00.000Z'
 const ROLE: Record<string, string> = { 'rs-owner': 'owner', 'rs-alice': 'member', 'rs-bob': 'member' }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function call(user: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: any }> {
+async function call(user: string, method: string, path: string, body?: unknown): Promise<{ status: number; data: any }> {
   const res = await app.request(`${BASE}${path}`, {
-    method, headers: { 'x-user': user, ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+    method, headers: { 'x-user': user, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
   })
   const json = await res.json().catch(() => null) as { data?: unknown } | null
   return { status: res.status, data: json?.data }
@@ -124,7 +122,7 @@ describe('頼まれごと', () => {
 })
 
 describe('another type\'s work that first came to the member (design 型の型の入れ替え §9-4)', () => {
-  it('only to an app that reads 頼まれています: ?include=handed or the app saying so; any other app gets what it always got', async () => {
+  it('is listed to every app, with or without ?include=handed; not to the one who asked', async () => {
     const t = parseTypeFile('rs_deal_task', `---
 label: 商談のやること
 version: 1
@@ -153,13 +151,11 @@ actions:
       .run(CO, id, TS, JSON.stringify([{ field: 'state', before: null, after: 'open' }, { field: 'assignee', before: null, after: 'rs-alice' }]))
 
     const mine = (a: { items: Array<{ recordId: string }> }) => a.items.filter(i => i.recordId === id)
-    expect(mine((await call('rs-alice', 'GET', '/me/decide')).data)).toEqual([])
-    expect(mine((await call('rs-alice', 'GET', '/me/decide', undefined, { [CLIENT_READS_HEADER]: READS_INTERFACE_ALIASES })).data)).toEqual([])
-    expect(mine((await call('rs-alice', 'GET', '/me/decide', undefined, { [CLIENT_READS_HEADER]: `${READS_INTERFACE_ALIASES}, ${READS_DECIDE_HANDED}` })).data))
+    expect(mine((await call('rs-alice', 'GET', '/me/decide')).data))
       .toMatchObject([{ kind: 'asked', detail: 'handed', recordType: 'rs_deal_task', title: '見積の確認' }])
     expect(mine((await call('rs-alice', 'GET', '/me/decide?include=handed')).data)).toMatchObject([{ kind: 'asked', detail: 'handed' }])
     // Bob, who asked, has nothing to decide about it.
-    expect(mine((await call('rs-bob', 'GET', '/me/decide', undefined, { [CLIENT_READS_HEADER]: READS_DECIDE_HANDED })).data)).toEqual([])
+    expect(mine((await call('rs-bob', 'GET', '/me/decide')).data)).toEqual([])
   })
 })
 

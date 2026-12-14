@@ -19,7 +19,7 @@
  * | 5 | `minutes_proposals` ⑤ | a `task` of kind `minutes_review` whose turn is `me`, with open proposals the caller counted |
  * | 6 | `came_back` ⑦ | `comeBackOf` (below) |
  * | 7 | `asked` ③ | only when the caller asks (`handed`): any other `task` in `me`'s turn they did not make (`detail: handed`) |
- * | 8 | `asked` ③ | only when the caller asks (`workArrivals`): another type's work that first came to `me` (`workArrivalOf`, `detail: handed`) |
+ * | 8 | `asked` ③ | another type's work that first came to `me` (`workArrivalOf`, `detail: handed`) |
  *
  * 「見た。あとでやる」 is NOT applied here: the server compares the returned `returnKey` with its mark afterwards
  * (design B-3), so a resent press compares with the return as it was before the mark.
@@ -123,13 +123,6 @@ export interface DecideFacts {
    * `asked` / `handed`. Absent or false: the answer is exactly what it is without this.
    */
   handed?: boolean
-  /**
-   * The app reads 頼まれています (`detail: handed`) on a row without acceptance (design 型の型の入れ替え §9-4): then a
-   * record of a type that is not a core type, implementing `work`, that first came to the member is `asked` / `handed`
-   * (`workArrivalOf`). Absent or false: the answer is exactly what it is without this (an older app would read such a
-   * row as 「引き受けるか決めてください」).
-   */
-  workArrivals?: boolean
 }
 
 export interface DecideVerdict {
@@ -351,7 +344,7 @@ export function decisionKindOf(f: DecideFacts): DecideVerdict | null {
   const back = comeBackOf(f)
   if (back) return { kind: 'came_back', back: back.back, at: back.at, returnKey: back.returnKey }
   if (f.handed === true && f.type === TASK_TYPE && mine) return { kind: 'asked', detail: 'handed', at: arrivedAt() }
-  const arrived = f.workArrivals === true && mine ? workArrivalOf(f) : null
+  const arrived = mine ? workArrivalOf(f) : null
   if (arrived) return { kind: 'asked', detail: 'handed', at: arrived.at }
   return null
 }

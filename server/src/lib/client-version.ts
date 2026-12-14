@@ -3,7 +3,7 @@
  * shared/core/client-version.ts (the admin console ranks builds with the same
  * copy); the server's feature gates on it are below.
  */
-import { clientReads, INTERFACE_ALIASES_APP_COMMIT_DATE, parseClientVersion, READS_INTERFACE_ALIASES } from '../../shared/core/client-version'
+import { parseClientVersion } from '../../shared/core/client-version'
 
 export {
   clientBuildOf,
@@ -149,28 +149,4 @@ export function sendsExplicitPlace(version: string | null | undefined, cutoff: s
   const parsed = parseClientVersion(version)
   if (!parsed || !parsed.commitDate) return false
   return parsed.commitDate >= cutoff
-}
-
-let interfaceAliasesCutoffOverride: { value: string | null } | null = null
-
-/** The cutoff in effect: INTERFACE_ALIASES_APP_COMMIT_DATE (shared/core) unless a test overrode it. */
-export function interfaceAliasesClientCutoff(): string | null {
-  return interfaceAliasesCutoffOverride ? interfaceAliasesCutoffOverride.value : INTERFACE_ALIASES_APP_COMMIT_DATE
-}
-
-/** Tests only: pretend released apps read the interfaces' new names from this commit date (undefined = back to the constant). */
-export function setInterfaceAliasesClientCutoffForTests(value: string | null | undefined): void {
-  interfaceAliasesCutoffOverride = value === undefined ? null : { value }
-}
-
-/**
- * Does this desktop app read `work` / `actor` / `artifact` as `request` / `counterpart` / `prepared` (design
- * 2026-12-13 §9-3)? Only when it says so: `X-ACB-Client-Reads` names `interface-aliases` (`reads`, sent by every build
- * that carries the alias code). Never by its version or commit date — a branch made before the rename and committed
- * after the cutoff, a dev or `nogit` build would pass a date — and an app that says nothing (an older one, the admin
- * console) = no. Such an app is sent every definition with the old names (`withLegacyInterfaceNames`): no date switch,
- * an old PC may come back. (The cutoff above is for plugins writing the new names, `plugin-package.ts`.)
- */
-export function knowsInterfaceAliases(reads: string | null | undefined): boolean {
-  return clientReads(reads, READS_INTERFACE_ALIASES)
 }

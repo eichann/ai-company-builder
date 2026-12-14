@@ -300,13 +300,13 @@ describe('⑦ stopped', () => {
   })
 })
 
-describe('another type\'s work that first comes to the member (`workArrivals`, design 型の型の入れ替え §9-4)', () => {
+describe('another type\'s work that first comes to the member (design 型の型の入れ替え §9-4)', () => {
   const made = (over: Partial<TurnEntry> = {}, assignee: string = ME) => entry(1, {
     action: 'create', toState: 'open', ...over,
     turnChanges: [{ field: 'state', before: null, after: 'open' }, { field: 'assignee', before: null, after: assignee }],
   })
   const deal = (entries: TurnEntry[], fields: DecideFacts['fields'] = { assignee: ME }, more: Partial<DecideFacts> = {}) =>
-    facts('deal_task', 'open', fields, { recentEntries: entries, workArrivals: true, ...more })
+    facts('deal_task', 'open', fields, { recentEntries: entries, ...more })
 
   it('made for her by someone else: 頼まれています (`asked` / `handed`, the wording an app without acceptance reads), at the arrival', () => {
     const f = deal([made()])
@@ -315,13 +315,8 @@ describe('another type\'s work that first comes to the member (`workArrivals`, d
     expect(decisionKindOf(deal([made({ actorKind: 'ai', actorId: BOB, askedBy: BOB })]))).toMatchObject({ kind: 'asked', detail: 'handed' })
   })
 
-  it('only for an app that reads the wording: without `workArrivals` the answer is what it was', () => {
-    expect(decisionKindOf({ ...deal([made()]), workArrivals: false })).toBeNull()
-    expect(decisionKindOf({ ...deal([made()]), workArrivals: undefined })).toBeNull()
-  })
-
   it('a core type keeps its own rules (a task is 頼まれごと only through `handed`)', () => {
-    const task = facts('task', 'todo', { assignee: ME }, { recentEntries: [made()], workArrivals: true })
+    const task = facts('task', 'todo', { assignee: ME }, { recentEntries: [made()] })
     expect(decisionKindOf(task)).toBeNull()
   })
 
@@ -372,7 +367,6 @@ describe('another type\'s work that first comes to the member (`workArrivals`, d
     const fromBob = deal([made({}, BOB), entry(2, { action: 'assign', turnChanges: [{ field: 'assignee', before: BOB, after: ME }] })])
     expect(decisionKindOf(fromBob)).toMatchObject({ kind: 'came_back', back: 'from_person' })
     const drafted = facts('deal_task', 'open', { assignee: ME }, {
-      workArrivals: true,
       recentEntries: [
         entry(1, { action: 'create', toState: 'preparing', turnChanges: [{ field: 'state', before: null, after: 'preparing' }, { field: 'assignee', before: null, after: ME }] }),
         entry(2, { action: 'draft', fromState: 'preparing', toState: 'open', actorKind: 'ai', actorId: ME, turnChanges: [{ field: 'state', before: 'preparing', after: 'open' }] }),
@@ -442,23 +436,22 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
   }
 
   it('whenever it says no, the first rows decide exactly as all of them (2000 seeded lives, also when covering someone)', () => {
-    // Counted apart: the cases as before (a task and a reply request, no `workArrivals`) and the new ones.
+    // Counted apart: the core types and another type's work.
     let decided = 0
     let decidedNew = 0
     let differ = 0
     for (let seed = 1; seed <= 2000; seed++) {
       // A task (⑦ only) and a reply request (① takes its time from the arrival).
-      // …and another type's work, whose first arrival is 頼まれた (`workArrivals`).
+      // …and another type's work, whose first arrival is 頼まれた (`workArrivalOf`).
       for (const [type, open] of [['task', 'todo'], ['reply_request', 'open'], ['deal_task', 'open']] as const) {
       const life = lifeOf(seed, 5 + (seed % 40), open)
-      // Both an app that reads 頼まれています and one that does not (Codex review 1: the old answer keeps its coverage).
-      for (const [actingFor, workArrivals] of [[null, false], [BOB, false], [null, true], [BOB, true]] as const) {
-        const all = facts(type, life.state, life.fields, { recentEntries: life.entries, actingFor, workArrivals })
+      for (const actingFor of [null, BOB]) {
+        const all = facts(type, life.state, life.fields, { recentEntries: life.entries, actingFor })
         const first = { ...all, recentEntries: [...life.entries].sort((a, b) => b.version - a.version).slice(0, 5) }
         const same = JSON.stringify(decisionKindOf(first)) === JSON.stringify(decisionKindOf(all))
         if (!same) differ++
         if (!needsOlderRows(first)) {
-          if (type !== 'deal_task' && !workArrivals) decided++
+          if (type !== 'deal_task') decided++
           else decidedNew++
           expect(decisionKindOf(first)).toEqual(decisionKindOf(all))
         }

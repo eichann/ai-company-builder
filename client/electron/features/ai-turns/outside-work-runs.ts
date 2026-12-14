@@ -84,8 +84,6 @@ export interface OutsideWorkRunDeps {
   finishRun: (companyId: string, key: string, failure: Failure | null) => Promise<{ status: number; code?: string } | null>
   /** The plugin's procedure at the pinned version on this PC (claims.ts's reader); null = not here yet. */
   readProcedure?: (companyId: string, pin: PluginStepProcedurePin, file: string) => Promise<string | null>
-  /** The plugin entry points' one gate (claims.ts): a work of a plugin this app is too old for is not listed or claimed here. */
-  needsNewerApp?: (companyId: string, pluginId: string) => boolean
   deviceId: string
   /** Stops the consultation's AI turn (main's chat turns' abort, reason `job-ended`). */
   stopTurn: (conversationId: string) => void
@@ -109,10 +107,8 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
     /** The member's works this app can run now; offline or an older server (404): the last list, none at first. */
     async turns(companyId: string): Promise<QueuedOutsideWork[]> {
       const r = await deps.session(companyId, 'GET', '/me/outside-work-turns')
-      const parsed = r?.status === 200 ? parseOutsideWorkTurns(r.data) : r?.status === 404 ? [] : null
-      const runnable = (t: QueuedOutsideWork) => !deps.needsNewerApp?.(companyId, t.pluginId)
-      if (parsed === null) return [...(listed.get(companyId)?.values() ?? [])].filter(runnable)
-      const turns = parsed.filter(runnable)
+      const turns = r?.status === 200 ? parseOutsideWorkTurns(r.data) : r?.status === 404 ? [] : null
+      if (turns === null) return [...(listed.get(companyId)?.values() ?? [])]
       listed.set(companyId, new Map(turns.map(t => [t.workId, t])))
       return turns
     },
@@ -126,7 +122,7 @@ export function createOutsideWorkRuns(deps: OutsideWorkRunDeps) {
     async claim(companyId: string, key: string, conversationId: string): Promise<AiTurnClaimResult> {
       const workId = outsideWorkIdOf(key)
       const turn = workId ? listed.get(companyId)?.get(workId) ?? null : null
-      if (!workId || !turn || deps.needsNewerApp?.(companyId, turn.pluginId)) return { claimed: false, reason: 'not-allowed' }
+      if (!workId || !turn) return { claimed: false, reason: 'not-allowed' }
       const sent = deps.clockStamp()
       // Counted from the send (never later by the answer's travel time), as a job's.
       const sentAt = now()
