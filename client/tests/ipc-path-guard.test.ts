@@ -259,9 +259,9 @@ test('a path main reads outside the company folders comes only from a dropped Fi
   const inventory = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc-harness/ipc-inventory.txt'), 'utf-8').split('\n')
   for (const [channel, { param, preload }] of Object.entries(OUTSIDE_READS)) {
     assert.ok(EXEMPT[channel]?.[param], `${channel} '${param}' reads outside the roots: it stays EXEMPT, with this reason`)
-    const callers = inventory.filter(line => line.startsWith('preload ') && line.includes(` -> invoke ${channel}(`))
+    const callers = inventory.filter(line => line.startsWith('preload ') && line.split(' -> ')[1]?.split(' ; ').some(call => call.startsWith(`invoke ${channel}(`)))
     assert.deepEqual(callers.map(line => line.split(' ')[1]), [preload], `${channel}: only ${preload} may call it`)
     const type = inventory.find(line => line.startsWith(`preload ${preload} : `))
-    assert.match(type ?? '', /^preload \S+ : \(\w+: File,/, `${preload} takes the dropped File, never a path the page names`)
+    assert.match(type ?? '', /^preload \S+ : \([^:,()]+: File,/, `${preload} takes the dropped File, never a path the page names`)
   }
 })
