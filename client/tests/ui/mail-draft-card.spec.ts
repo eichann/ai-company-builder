@@ -112,6 +112,31 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   expectNoPageErrors(state)
 })
 
+test('a file whose copy the server removed (a draft unchanged for 90 days): the server\'s reason is shown, it cannot be opened or sent, only taken off', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card')
+  const card = page.getByRole('group', { name: 'メール：以前の資料のお送り', exact: true })
+  const files = card.getByRole('list', { name: '付いているファイル' })
+  await expect(files).toContainText('古い提案書.pdf')
+  await expect(files).toContainText('下書きが90日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。')
+  await expect(card.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '古い提案書.pdfを外す' })).toBeEnabled()
+  await expect(card.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  // A card drawn before the copy was removed: the send is refused (nothing sent) and the card reads the draft again.
+  const stale = page.getByRole('group', { name: 'メール：以前の資料のお送り（開いたまま）' })
+  await stale.getByRole('button', { name: '確かめて送る' }).click()
+  await stale.getByRole('button', { name: 'この内容で送る' }).click()
+  await expect(stale.getByRole('list', { name: '付いているファイル' })).toContainText('下書きが90日変わらなかった')
+  await expect(stale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' })).toHaveCount(0)
+  await expect(stale.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  // And one whose 「開いて確かめる」 finds the copy gone: told why, read again, no send offered.
+  const openedStale = page.getByRole('group', { name: 'メール：以前の資料のお送り（開こうとした）' })
+  await openedStale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' }).click()
+  await expect(openedStale.getByRole('status')).toContainText('下書きが90日変わらなかった')
+  await expect(openedStale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' })).toHaveCount(0)
+  await expect(openedStale.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  expectNoPageErrors(state)
+})
+
 test('drawn outside its consultation (とまり\'s 「頼んだこと」): the draft as the server holds it now; a refused press reads it again', async ({ page }) => {
   const state = await openPreview(page, 'mail-draft-card', { mirrored: '1' })
   const list = page.getByRole('region', { name: '頼んだことのカード' })

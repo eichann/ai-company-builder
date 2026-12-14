@@ -53,7 +53,7 @@ function AttachmentList({ files, busy, onOpen, onRemove }: {
           <span className="font-medium text-gray-800 dark:text-zinc-200">{f.name}</span>
           <span className="text-gray-500 dark:text-zinc-400">{fileSizeLabel(f.size)}</span>
           {f.bytesDeleted
-            ? <span className="text-gray-500 dark:text-zinc-400">{MAIL_WORDS.attachmentGone}</span>
+            ? <span className="text-gray-500 dark:text-zinc-400">{f.bytesDeletedText ?? MAIL_WORDS.attachmentGone}</span>
             : <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.openAttachment}`} onClick={() => onOpen(f)}>{MAIL_WORDS.openAttachment}</button>}
           {onRemove && <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.removeAttachment}`} onClick={() => onRemove(f)}>{MAIL_WORDS.removeAttachment}</button>}
         </li>)}
@@ -182,7 +182,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       if (kept) { setNotice({ tone: 'warn', text: MAIL_WORDS.replyBoxChangedKept }); return }
     }
     if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
-    if (r.code === 'CONTENT_CHANGED') setStep('view')
+    // ATTACHMENT_GONE: back to the draft, whose list (read again) says which file to attach again.
+    if (r.code === 'CONTENT_CHANGED' || r.code === 'ATTACHMENT_GONE') setStep('view')
     // The reply box has no confirm step of its own: the earlier send and its reason box are shown in that step.
     if (r.alreadySent) { setEarlier(r.alreadySent); if (replyBox) setStep('confirm'); return }
     setNotice({ tone: r.offline ? 'info' : 'error', text: r.error })
@@ -199,7 +200,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       // keeps offering a press on a copy that is no longer true.
       // (Not a stale edit, VERSION_CONFLICT: taking the newer version under the member's open form would let 保存 replace
       // a change made elsewhere unseen.)
-      else if (!r.draft && (r.code === 'NOT_DRAFT' || r.code === 'SEND_IN_PROGRESS' || r.code === 'NOT_UNKNOWN')) {
+      // ATTACHMENT_GONE: a file's copy was removed meanwhile (a draft unchanged for 90 days) — the list shows which.
+      else if (!r.draft && (r.code === 'NOT_DRAFT' || r.code === 'SEND_IN_PROGRESS' || r.code === 'NOT_UNKNOWN' || r.code === 'ATTACHMENT_GONE')) {
         const now = await outbound.getOutboundMail(card.companyId, draft.id).catch(() => null)
         failed(now?.success ? { ...r, draft: now.draft } : r)
       } else failed(r)
@@ -314,6 +316,12 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setNotice(null)
     try {
       const r = await outbound.openOutboundMailAttachment(card.companyId, draft.id, f.sha256)
+      // Its copy was removed since this card was drawn: back to the draft, read again (no send offered on it).
+      if (!r.success && r.code === 'ATTACHMENT_GONE') {
+        const now = await outbound.getOutboundMail(card.companyId, draft.id).catch(() => null)
+        if (now?.success) setDraft(now.draft)
+        setStep('view')
+      }
       setNotice(r.success ? { tone: 'ok', text: MAIL_WORDS.attachmentOpened } : { tone: r.offline ? 'info' : 'error', text: r.error })
     } finally {
       setBusy(false)
@@ -403,7 +411,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void discard()}>{MAIL_WORDS.discard}</button>
         </>}
         {!replyBox && draft.state === 'draft' && step === 'view' && <>
-          <button type="button" className={PRIMARY} disabled={busy} onClick={startConfirm}>{MAIL_WORDS.sendButton}</button>
+          {/* A file whose copy was removed cannot be sent: its line says to attach it again (the server refuses too). */}
+          <button type="button" className={PRIMARY} disabled={busy || files.some(f => f.bytesDeleted)} onClick={startConfirm}>{MAIL_WORDS.sendButton}</button>
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void startEdit()}>{MAIL_WORDS.edit}</button>
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void discard()}>{MAIL_WORDS.discard}</button>
         </>}

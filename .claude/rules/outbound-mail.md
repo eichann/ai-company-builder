@@ -561,7 +561,8 @@ changes after the person looked).
   (`GET …/attachments/:sha256`, `application/pdf`, `Content-Disposition: attachment`, `no-store`,
   `nosniff`) with the session only, and only a file of the current version: the person opens exactly
   what will be sent. Anyone else / another company / a missing id: the same 404 `MAIL_NOT_FOUND`; a
-  file the version does not name: 404 `ATTACHMENT_NOT_FOUND`; bytes deleted: 410 `ATTACHMENT_GONE`.
+  file the version does not name: 404 `ATTACHMENT_NOT_FOUND`; bytes deleted: 410 `ATTACHMENT_GONE` (with the
+  sentence of the rule that took them, below).
 - **Released apps** (the compatibility choice): the hash alone is not proof that the person saw
   the files — the server made it and any app echoes it. A send of a version with files must carry
   `attachmentsShown` = the sha256 of every file the card showed (exactly the version's set), else
@@ -577,8 +578,26 @@ changes after the person looked).
   Gmail `POST /upload/gmail/v1/users/me/messages/send?uploadType=media` (`message/rfc822`), the one
   upload `gmailCallAllowed` lets through (`google-connector.md`). Without files: the plain `raw`
   send, byte for byte as before. Never retried.
-- **Retention**: the bytes go with the body (`cleanupBodies`, 30 days after sent / discarded); the
-  name, size and sha256 stay in the versions (the view says `bytesDeleted`). When a draft leaves
+- **Retention** (no size quota: per mail 3 PDFs / 10 MB, nothing per company — owner decision
+  2026-12-14, audit 2026-12-05 中12; no daily send count either, not decided): the bytes go with the body
+  (`cleanupBodies`, 30 days after sent / discarded), and **a draft nobody changed for 90 days**
+  (`MAIL_DRAFT_FILE_RETENTION_DAYS`, `services/outbound-mail.ts`: no version made since — attaching,
+  taking off and editing each make one; never one with a send `sending`, `unknown` or `sent` — the person
+  still decides, a send under way must leave a sent mail with its copy, and a send row `sent` before its
+  mail was marked finished is a sent mail) loses its files' bytes too, the draft
+  and its text staying. The name, size and sha256 stay in the versions; the view says `bytesDeleted` and
+  `bytesDeletedText`, the sentence of the rule that took them (`fileGoneText`: deleted before the mail was
+  finished → 「…下書きが90日変わらなかったため…もう一度付けてください。」, also after a later discard; else
+  「…送ってから30日たったため…」 / 「…下書きを捨ててから30日たったため…」); the card and the AI's summary
+  (`removed`) show it as is (an older server's answer without a reason: the neutral 「保存の期間を過ぎたため…」). The card offers no ［確かめて送る］ while a
+  file of the draft has no copy (［外す］ stays); a send of such a draft → 409 `ATTACHMENT_GONE` with that
+  sentence + 「何も送っていません。」 (not `ATTACHMENT_CHANGED`), nothing sent, no send row, and the card goes
+  back to the draft and reads it again — also when 「開いて確かめる」 answers `ATTACHMENT_GONE` (the IPC keeps that
+  code). Attaching the same bytes again keeps them again
+  with a new version (same content hash; the 90 days start over); `mail_draft_update` sends a removed file
+  up again (`tools.ts`: a file on the draft is skipped only while its copy is kept). Rows are per draft
+  (company, message, sha256): the same file in another draft is that draft's own copy, judged by its own
+  last change; another company's never. When a draft leaves
   「下書き」 (sent or discarded), the bytes of files its last version no longer names go at once
   (`dropUnsentFiles`): nothing will send them.
 - **Logs**: never a file name or bytes (ids and fixed words only).
@@ -606,13 +625,18 @@ on all three routes; a released app's send refused, a file swapped after confirm
 CONTENT_CHANGED; other bytes in storage → ATTACHMENT_CHANGED with no send row; the upload way, the
 MIME parsed back with the Japanese names and exact bytes, mails without files still `raw`, the
 allow-list's exact upload; taking a file off, its bytes gone at discard, the rest after 30 days,
-410; no file name in logs), `threads.test.ts` (a reply and a Slack reply take no file),
+410; 「a draft nobody changed for 90 days」: removed after 91 days, kept at 89, the same file in a draft
+changed today, another company's draft of the same id, a mail discarded today and a send under way or
+unknown or sent (not yet marked finished) kept, one that came back not sent removed, a second run changes nothing, the sentence on the view
+/ the AI's view / the download / the send with nothing sent and no send row, still the idle reason after a
+discard, attaching again keeps it; no file name in logs), `threads.test.ts` (a reply and a Slack reply take no file),
 `server/tests/unit/mail-message.test.ts` 「attachments」 (canonical additive, names, the message
 without files byte for byte, the MIME and RFC 2231, refusals), permission matrix + `CROSS`,
 `company-scoped-sql.test.ts`; `client/tests/outbound-mail-attachments.test.ts` (path escape, links
 out, non-PDF, size, nothing made on a bad file, record token not session, the update's list, the
-send's `attachmentsShown`, opening only the bytes asked for), `client/tests/ui/mail-draft-card.spec.ts`
-(files shown, opened, one taken off, listed again at confirm, the send names those shown).
+send's `attachmentsShown`, opening only the bytes asked for, a removed file sent up again and named to the AI), `client/tests/ui/mail-draft-card.spec.ts`
+(files shown, opened, one taken off, listed again at confirm, the send names those shown; a removed copy:
+the reason shown, no open, no ［確かめて送る］; a stale card's refused send or open reads the draft again).
 
 ## Retention (§9 q9)
 
@@ -620,7 +644,10 @@ send's `attachmentsShown`, opening only the bytes asked for), `client/tests/ui/m
 company through its handle): a mail `sent` or `discarded` more than 30 days ago loses its body —
 the fixed payloads' canonical text (`clearBodies`) and its attachments' bytes; the hash, recipients,
 subject, Gmail id, state, ledger and the files' names, sizes and sha256 stay. The view says
-`bodyDeleted` (and each file `bytesDeleted`).
+`bodyDeleted` (and each file `bytesDeleted`). In the same run, a draft not finished whose newest
+version is older than 90 days loses its files' bytes only ("Attachments"; `idleDraftsWithFiles`).
+Both passes pick only what still has something to delete, so a second run changes nothing; the run is
+synchronous (no request interleaves between finding and deleting). Logged as counts only.
 
 ## Routes (contract `shared/types/outbound-mail.ts`)
 

@@ -91,10 +91,17 @@ export interface OutboundMailRepository {
   putAttachment(row: { messageId: string; sha256: string; name: string; size: number; bytes: Uint8Array; addedBy: string; addedAt: string }): void
   /** A stored file of a draft (with its bytes, null once deleted), or null. */
   attachment(messageId: string, sha256: string): OutboundAttachmentRow | null
-  /** The sha256 of a draft's files whose bytes were deleted. */
-  deletedAttachmentBytes(messageId: string): string[]
+  /** A draft's files whose bytes were deleted: each sha256 and when. */
+  deletedAttachmentBytes(messageId: string): Array<{ sha256: string; deletedAt: string | null }>
   /** Deletes the bytes of a draft's files, except those named in `keep`; the rows stay. Returns how many. */
   deleteAttachmentBytes(messageId: string, at: string, keep?: readonly string[]): number
+  /**
+   * Drafts not finished (never sent or discarded), with no send under way, unknown or sent (a send row `sent` before
+   * its mail was marked finished — a stop between the two writes), that still
+   * keep some file's bytes and whose content has not changed since `before` (no version made at or
+   * after it): retention of idle drafts' files (outbound-mail.md "Retention").
+   */
+  idleDraftsWithFiles(before: string, limit: number): string[]
 
   /** Addresses a person typed for this draft (「あなたが入力」). */
   typedRecipients(messageId: string): OutboundRecipientRow[]

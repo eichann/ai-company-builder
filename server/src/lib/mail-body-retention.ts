@@ -1,5 +1,6 @@
 /**
- * Outbound mail's retention (services/outbound-mail.ts `cleanupBodies`,
+ * Outbound mail's retention (services/outbound-mail.ts `cleanupBodies`: bodies and files
+ * 30 days after sent / discarded, files of drafts unchanged for 90 days;
  * `.claude/rules/outbound-mail.md`): once a few seconds after the server
  * starts, then every day — one run per server, each company through its own
  * handle. Timers are unref'd; a failed run is logged (counts only, never a
@@ -8,7 +9,7 @@
 import type { RetentionSchedule } from './agent-event-retention'
 
 export function scheduleMailBodyRetention(
-  cleanup: () => { deleted: number },
+  cleanup: () => { deleted: number; draftFiles: number },
   options: { initialDelayMs?: number; intervalMs?: number; log?: (message: string) => void } = {},
 ): RetentionSchedule {
   const log = options.log ?? ((message: string) => console.log(message))
@@ -17,8 +18,9 @@ export function scheduleMailBodyRetention(
     if (running) return
     running = true
     try {
-      const { deleted } = cleanup()
+      const { deleted, draftFiles } = cleanup()
       if (deleted > 0) log(`[outbound-mail] retention: deleted the body of ${deleted} mail(s) sent or discarded 30+ days ago`)
+      if (draftFiles > 0) log(`[outbound-mail] retention: deleted ${draftFiles} file(s) of drafts unchanged for 90+ days`)
     } catch (error) {
       log(`[outbound-mail] retention failed: ${error instanceof Error ? error.name : 'unknown error'}`)
     } finally {
