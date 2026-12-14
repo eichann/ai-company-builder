@@ -1764,6 +1764,12 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       expect(sent.length).toBe(before + 1)
       expect(sendsOf(refusedDraft.id)).toEqual([])
       expect(stateOf(refusedDraft.id).state).toBe('draft')
+      // A second press while a draft's send is still going answers 「送っている途中」, not the limit (the client then reads
+      // the draft again instead of saying nothing was sent).
+      const pressed = await draft('送っている途中')
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      expect(sqliteCompanyData(db).forCompany(CO).outbound.startSend({ id: 'seed-live', messageId: pressed.id, version: pressed.version, hash: pressed.hash, by: 'm-sato', startedAt: new Date(NOON).toISOString() })).toBe(true)
+      expect((await service.send(sato, pressed.id, { hash: pressed.hash })).body?.code).toBe('SEND_IN_PROGRESS')
     })
 
     it('a Slack reply goes through the same count: refused at the limit, nothing posted', async () => {

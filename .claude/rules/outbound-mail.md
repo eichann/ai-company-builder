@@ -216,13 +216,14 @@ company's time zone (`timeZoneOf`, as the job proposals; Japan by default, `DEFA
 - At the limit: 429 `rate-limited`, `code: 'DAILY_SEND_LIMIT'`, `limit`, `sentToday`, `resetsAt` (the next
   company midnight, ISO), `Retry-After`, and `error`
   「今日はもう 300 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。」 —
-  nothing sent, no send row, the draft stays `draft`. Released cards show a status < 500's `error` as is
+  nothing sent, no send row, the draft stays `draft`. A press on a draft whose send is live (`sending` / `sent` / `unknown`)
+  still answers 409 `SEND_IN_PROGRESS` first, so the card reads it again rather than saying nothing was sent. Released cards show a status < 500's `error` as is
   (`ipc.ts` `call`), so no app change is needed. The AI never sends (it drafts), so nothing changes for it.
 - Tests: `outbound-mail.test.ts` 「the daily send limit」 (an injected clock on a far-future day: a row at exactly 0:00 counts, the 300th goes, the 301st is
   refused with the text and nothing sent; yesterday's rows, 田中's and another company's do not count; a Slack
   reply is refused at the limit; 23:59:59 still refused, 0:00 Japan opens again) and
   `tests/unit/mail-daily-send-limit.test.ts` (the setting) — mutation-checked: no check, `>` for `>=`, the
-  member and company filters, a UTC day, no day start, `>` for the day start's `>=`, mail-only counting; the setting's bounds, fractions and
+  member and company filters, a UTC day, no day start, `>` for the day start's `>=`, no live-send answer before the limit, mail-only counting; the setting's bounds, fractions and
   fallback.
 
 ## A send left half-done (a crash, a restart, a restore)

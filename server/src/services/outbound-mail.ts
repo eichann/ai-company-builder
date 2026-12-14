@@ -757,6 +757,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       }
       const gate = sourceGate(member, now.mail, resendReason)
       if ('ok' in gate) return gate
+      // A second press while this draft's send is live answers as before (startSend below is what holds it), not as the limit.
+      const live = companyData.forCompany(member.companyId).outbound.lastSend(messageId)?.outcome
+      if (live === 'sending' || live === 'sent' || live === 'unknown') return refuse('conflict', busyText, { code: 'SEND_IN_PROGRESS' })
       // The daily send limit, counted from the stored send rows in this same transaction (a restart or two sends at
       // once change nothing): every send — mail or Slack reply — goes through here.
       const day = companyDay(member.companyId)
