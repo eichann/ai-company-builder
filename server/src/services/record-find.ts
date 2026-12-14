@@ -15,7 +15,6 @@ import { fileLinkKind, fileLinkShown } from '../../shared/core/records'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import type { RecordFindHit, RecordFindHome, RecordFindHub, RecordFindResult, RecordSummary } from '../../shared/types/records'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { IdentityRepository } from '../ports/identities'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository } from '../ports/records'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
@@ -28,8 +27,11 @@ export interface RecordFindDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
   concerned?: ConcernedReading
   companyData: CompanyDataSource
-  /** Lets new 相手 join their identity first (services/identities.ts `catchUp`), so a summary spans the groups as they are. */
-  catchUpIdentities?: (member: Member) => void
+  /**
+   * The 相手 records the caller is told are one with these (services/identities.ts `sameActor`: their 名寄せ group as the
+   * caller sees it, new 相手 caught up first). Without it a 相手's summary is its own record's only.
+   */
+  sameActor?: (member: Member, recordIds: string[]) => string[]
 }
 
 /** Hits answered (newest first); `total` still counts every readable match. */
@@ -99,27 +101,25 @@ export function createRecordFind(deps: RecordFindDeps) {
   }
 
   /**
-   * The other records of a 相手's identity (名寄せ: the same company or person, put together automatically or by a
-   * person, `identity.md`) that the caller reads — live 相手 records only. Only these are where the hub goes on from:
-   * one the caller cannot read is never a step, so a record they read is never reached through it (design
-   * 2026-12-13 §9-5, agy: the group must not let them infer what they cannot open).
+   * The other records of a 相手's identity (名寄せ, `identity.md`) the caller is told are one with it (`deps.sameActor`:
+   * tied through records they read only, design 2026-12-13 §9-5) — live, readable 相手 records not left behind by an
+   * old connection (as every hit here). Only these are where the hub goes on from.
    */
-  function sameActor(records: RecordRepository, identities: IdentityRepository, reader: RecordReader, defs: Defs, hub: RecordAccessRow): RecordAccessRow[] {
-    const own = identities.member(hub.id)
-    if (!own) return []
-    const others = identities.members(own.identityId).map(m => m.recordId).filter(id => id !== hub.id)
+  function sameActor(member: Member, records: RecordRepository, reader: RecordReader, defs: Defs, old: ReadonlySet<string>, hub: RecordAccessRow): RecordAccessRow[] {
+    const others = (deps.sameActor?.(member, [hub.id]) ?? []).filter(id => id !== hub.id)
     if (others.length === 0) return []
-    return records.byIds(others).filter(r => r.removedAt === null && implementsInterface(defs.get(r.type)?.definition, 'actor') && reader.record(r))
+    return records.byIds(others).filter(r => r.removedAt === null && !old.has(r.id) && implementsInterface(defs.get(r.type)?.definition, 'actor') && reader.record(r))
   }
 
   /**
    * A 相手's or 案件's summary over what the caller reads (a 相手: its 案件 and what is in them too — across every
    * 相手 record of its identity the caller reads, so one company's work across projects and services shows in one).
    */
-  function hubOf(records: RecordRepository, identities: IdentityRepository, reader: RecordReader, defs: Defs, hub: RecordAccessRow, today: string, viewerId: string): RecordFindHub {
+  function hubOf(member: Member, records: RecordRepository, reader: RecordReader, defs: Defs, old: ReadonlySet<string>, hub: RecordAccessRow, today: string): RecordFindHub {
+    const viewerId = member.userId
     const def = defs.get(hub.type)?.definition
     const isActor = implementsInterface(def, 'actor')
-    const starts = [hub, ...(isActor ? sameActor(records, identities, reader, defs, hub) : [])]
+    const starts = [hub, ...(isActor ? sameActor(member, records, reader, defs, old, hub) : [])]
     const startIds = new Set(starts.map(r => r.id))
     const hop1 = neighbours(records, reader, starts).filter(r => !startIds.has(r.id))
     const bundles = hop1.filter(r => implementsInterface(defs.get(r.type)?.definition, 'bundle'))
@@ -159,7 +159,6 @@ export function createRecordFind(deps: RecordFindDeps) {
     if (!records.settings().enabled) return null
     return {
       records,
-      identities: handle.identities,
       reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned),
       defs: currentTypes(records),
       old: new Set(handle.plugins.oldConnectionRecordIds()),
@@ -180,9 +179,8 @@ export function createRecordFind(deps: RecordFindDeps) {
       const hubHits = hits
         .filter(h => isHubType(c.defs.get(h.record.type)?.definition) && foldAsciiCase(h.record.title.normalize('NFC')).includes(words))
         .slice(0, FIND_MAX_HUBS)
-      if (hubHits.some(h => implementsInterface(c.defs.get(h.record.type)?.definition, 'actor'))) deps.catchUpIdentities?.(member)
       const hubs = hubHits
-        .map(h => hubOf(c.records, c.identities, c.reader, c.defs, visible.find(r => r.id === h.record.id)!, b.today as string, member.userId))
+        .map(h => hubOf(member, c.records, c.reader, c.defs, c.old, visible.find(r => r.id === h.record.id)!, b.today as string))
       return ok({ total: visible.length, ...(capped ? { more: true as const } : {}), hits, hubs })
     },
 
@@ -196,13 +194,11 @@ export function createRecordFind(deps: RecordFindDeps) {
       // Newest first already; only the caller's own and unfinished, read until five are found.
       const bundles: RecordFindHome['bundles'] = []
       const candidates = bundleTypes.length > 0 ? readable({ types: bundleTypes }) : []
-      // A まとまり that is also a 相手 is summed across its identity: let new 相手 join theirs first.
-      if (bundleTypes.some(t => implementsInterface(c.defs.get(t)?.definition, 'actor'))) deps.catchUpIdentities?.(member)
       for (let i = 0; i < candidates.length && bundles.length < HOME_MAX; i += 50) {
         for (const h of hitsOf(c.records, c.reader, c.defs, member, candidates.slice(i, i + 50), c.old)) {
           const def = c.defs.get(h.record.type)?.definition
           if (bundles.length >= HOME_MAX || !h.mine || (h.record.state !== null && def?.final.includes(h.record.state))) continue
-          bundles.push({ ...h, hub: hubOf(c.records, c.identities, c.reader, c.defs, candidates.find(r => r.id === h.record.id)!, b.today as string, member.userId) })
+          bundles.push({ ...h, hub: hubOf(member, c.records, c.reader, c.defs, c.old, candidates.find(r => r.id === h.record.id)!, b.today as string) })
         }
       }
       const meetingRows = readable({ types: ['meeting'], ranges: [{ name: 'meeting_at', gte: b.from as string, lt: b.to as string }] })

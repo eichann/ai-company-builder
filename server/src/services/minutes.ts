@@ -68,7 +68,8 @@ import type { ServiceActor, ServiceRecordWriter } from './record-engine'
 import type { AfterActionListener } from './record-engine/types'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
-import { implementsInterface } from '../../shared/core/record-types'
+import { autoMatchAllowed } from '../../shared/core/identity'
+import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
 
 export interface MinutesTextOptions {
   /** The caller hands the text to its AI in parts (minutes.md "Long minutes"). */
@@ -411,7 +412,11 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       })
     }
     let byDomain: RecordRow[] = []
-    const counterparts = [...typesImplementing(handle, 'counterpart').keys()]
+    // An attendee's domain stands for a 相手 only as automatic matching would take it (`autoMatchAllowed`, the address
+    // being the marked side): a 相手 of a type without the mark 「自動でまとめる」 is never found by its domain alone
+    // (design 2026-12-13 §9-5; identity.md "The mark").
+    const counterparts = [...typesImplementing(handle, 'counterpart')]
+      .filter(([, def]) => autoMatchAllowed({ marked: true }, { marked: autoMatchesIdentity(def) })).map(([name]) => name)
     if (externalDomains.length > 0 && counterparts.length > 0) {
       const found = records.candidates({ types: counterparts, fields: [{ name: 'domain', values: externalDomains }] }, 200)
         .filter(c => !old.has(c.id) && reader.record(c))

@@ -713,6 +713,8 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
   })
 
   it('名寄せ: a 相手 record of the same company domain (not imported, no HubSpot id) finds the same deals', async () => {
+    // The imported 顧客 says it is a company: a domain stands for a company only (identity.md "Kinds", agy 2026-12-14).
+    db.prepare("UPDATE record_state SET fields = json_set(fields, '$.counterpart_kind', 'company') WHERE company_id = ? AND record_id IN (SELECT id FROM records WHERE company_id = ? AND type = 'customer')").run(CO, CO)
     // Another 相手 record with the company's domain, outside any HubSpot link.
     const typeVersion = (db.prepare("SELECT type_version FROM records WHERE company_id = ? AND type = 'customer' LIMIT 1").get(CO) as Json).type_version
     const id = 'customer-apsamedomain00001'
@@ -786,8 +788,8 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
   })
 
   it('the same domain reaches only 相手 whose types both carry the mark 「自動でまとめる」 (design 2026-12-13 §9-5)', async () => {
-    // A 相手 type without the mark (implements the new name, no auto_match): its records share a domain without being one.
-    const guest = parseTypeFile('guest', '---\nlabel: ゲスト\nversion: 1\nimplements: [actor]\nstorage: server\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n')
+    // A 相手 type without the mark (auto_match: false): its records share a domain without being one.
+    const guest = parseTypeFile('guest', '---\nlabel: ゲスト\nversion: 1\nimplements: [actor]\nauto_match: false\nstorage: server\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n')
     if (!guest.ok) throw new Error(guest.errors.join())
     db.prepare("INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, 'guest', 1, ?, 'file', NULL, ?)").run(CO, canonicalTypeJson(guest.definition), ts())
     const tv = (type: string) => type === 'guest' ? 1 : (db.prepare('SELECT type_version FROM records WHERE company_id = ? AND type = ? LIMIT 1').get(CO, type) as Json).type_version
@@ -807,20 +809,50 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     withDeal('guest-apwcorpguest000001', 'deal-apwcorpguest00001')
     insert('customer-apwcorpother0001', 'customer', domain, 'active')
     withDeal('customer-apwcorpother0001', 'deal-apwcorpother00001')
+    // A person with the company's domain is not the company (identity.md "Kinds").
+    insert('customer-apwcorpperson001', 'customer', { domain: 'w-corp.example', counterpart_kind: 'person' }, 'active')
+    withDeal('customer-apwcorpperson001', 'deal-apwcorpperson0001')
     const a = await aiAsksNewDeal(meetingWith('customer-apwcorpseed00001'), '新規開拓プランS')
     const found = a.similar.items.map((x: Json) => x.recordId)
     expect(found).toContain('deal-apwcorpother00001')
     expect(found).not.toContain('deal-apwcorpguest00001')
-    // A 顧客 made before its type carried the mark (an older version) is not reached either.
+    expect(found).not.toContain('deal-apwcorpperson0001')
+    // While the 顧客 type carries no mark, a 顧客 made then is not reached by its domain; once the mark is back it is
+    // (owner 2026-12-14: the mark applies to every record of the type).
+    const latest = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'customer' ORDER BY version DESC LIMIT 1").get(CO) as { version: number; definition: string }
+    db.prepare("INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, 'customer', ?, ?, 'file', NULL, ?)")
+      .run(CO, latest.version + 1, JSON.stringify({ ...JSON.parse(latest.definition), autoMatch: false }), ts())
     insert('customer-apwcorpolder0001', 'customer', domain, 'active')
-    db.prepare('UPDATE records SET type_version = 0 WHERE company_id = ? AND id = ?').run(CO, 'customer-apwcorpolder0001')
     withDeal('customer-apwcorpolder0001', 'deal-apwcorpolder00001')
+    const off = await aiAsksNewDeal(meetingWith('customer-apwcorpseed00001'), '新規開拓プランP')
+    expect(off.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apwcorpolder00001')
+    db.prepare("DELETE FROM record_types WHERE company_id = ? AND name = 'customer' AND version = ?").run(CO, latest.version + 1)
     const c = await aiAsksNewDeal(meetingWith('customer-apwcorpseed00001'), '新規開拓プランQ')
-    expect(c.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apwcorpolder00001')
+    expect(c.similar.items.map((x: Json) => x.recordId)).toContain('deal-apwcorpolder00001')
     // From the unmarked ゲスト: its own deal only, never the 顧客 of its domain.
     const b = await aiAsksNewDeal(meetingWith('guest-apwcorpguest000001'), '新規開拓プランR')
     const fromGuest = b.similar.items.filter((x: Json) => x.matchedBy === 'counterpart').map((x: Json) => x.recordId)
     expect(fromGuest).toEqual(['deal-apwcorpguest00001'])
+  })
+
+  it('名寄せ: two 相手 the member reads, one only through a record they cannot read, are not one (agy 2026-12-14)', async () => {
+    const tv = (db.prepare("SELECT type_version FROM records WHERE company_id = ? AND type = 'customer' LIMIT 1").get(CO) as Json).type_version
+    const insert = (id: string, owner: string | null, fields: Json) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL)')
+        .run(CO, id, 'customer', tv, owner ? null : '営業部', owner, id, '', ts(), ts())
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, 'active', JSON.stringify(fields), ts())
+    }
+    // The boss's own record joins first (oldest id): its domain is the seed's, its address the other's.
+    insert('customer-apvcorp0hidden01', 'ap-boss', { domain: 'v-corp.example', email: 'ops@v-corp-ops.example', counterpart_kind: 'company' })
+    insert('customer-apvcorpseed00001', null, { domain: 'v-corp.example', counterpart_kind: 'company' })
+    insert('customer-apvcorpzother001', null, { domain: 'v-corp-ops.example', email: 'ops@v-corp-ops.example', counterpart_kind: 'company' })
+    insert('deal-apvcorpother00001', null, { assignee: 'ap-member' })
+    db.prepare("UPDATE records SET type = 'deal', type_version = (SELECT type_version FROM records WHERE company_id = ? AND type = 'deal' AND id != 'deal-apvcorpother00001' LIMIT 1) WHERE company_id = ? AND id = 'deal-apvcorpother00001'").run(CO, CO)
+    db.prepare("UPDATE record_state SET state = 'proposal' WHERE company_id = ? AND record_id = 'deal-apvcorpother00001'").run(CO)
+    db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, 'deal-apvcorpother00001', 'customer', 'customer-apvcorpzother001')
+    const a = await aiAsksNewDeal(meetingWith('customer-apvcorpseed00001'), '新規開拓プランV2')
+    expect(db.prepare('SELECT COUNT(DISTINCT identity_id) AS n FROM identity_members WHERE company_id = ? AND record_id LIKE ?').get(CO, 'customer-apvcorp%')).toEqual({ n: 1 })
+    expect(a.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apvcorpother00001')
   })
 
   it('「同じ」: the requester ends the request without creating anything; the meeting now belongs to that deal', async () => {

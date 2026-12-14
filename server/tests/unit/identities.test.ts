@@ -34,8 +34,8 @@ import { concernedOver } from '../helpers/concerned'
 const TS = '2026-11-02T00:00:00.000Z'
 const actorType = (label: string, head: string) => `---\nlabel: ${label}\n${head}\nstorage: server\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n`
 const CUSTOMER_TYPE = actorType('顧客', 'version: 1\nimplements: [counterpart]')
-/** Its new name and no mark: never matched automatically (a family may share an address). */
-const STUDENT_TYPE = actorType('受講生', 'version: 1\nimplements: [actor]')
+/** The mark taken off: never matched automatically (a family may share an address). */
+const STUDENT_TYPE = actorType('受講生', 'version: 1\nimplements: [actor]\nauto_match: false')
 /** The old name with the mark taken off on purpose. */
 const GUEST_TYPE = actorType('ゲスト', 'version: 1\nimplements: [counterpart]\nauto_match: false')
 
@@ -85,6 +85,8 @@ function customer(title: string, fields: Record<string, string>, opts: { co?: st
   return id
 }
 
+/** The one answer of an address (`resolveAddress` without its candidates). */
+const addr = (member: Member, address: string) => { const r = ok(svc.resolveAddress(member, address)); return { person: r.person, company: r.company } }
 const identityOf = (id: string, who = 'u-alice', co = 'a') => ok(svc.ofRecord(m(who, co), id))
 const memberIds = (id: string, who = 'u-alice') => identityOf(id, who).members.map(x => x.recordId).sort()
 const company_ = (domain: string, email = '') => ({ counterpart_kind: 'company', domain, email })
@@ -137,8 +139,8 @@ describe('automatic matching', () => {
     const g3 = customer('個人事業 A（請求）', company_('', 'A.Shop@gmail.com'))
     expect(memberIds(g1)).toEqual([g1, g3].sort())
     // Address lookups: a Gmail sender finds its own 相手 but no company by domain.
-    expect(ok(svc.resolveAddress(m('u-alice'), 'someone@gmail.com'))).toEqual({ person: [], company: [] })
-    expect(ok(svc.resolveAddress(m('u-alice'), 'a.shop@gmail.com')).company.sort()).toEqual([g1, g3].sort())
+    expect(addr(m('u-alice'), 'someone@gmail.com')).toEqual({ person: [], company: [] })
+    expect(addr(m('u-alice'), 'a.shop@gmail.com').company.sort()).toEqual([g1, g3].sort())
   })
 
   it('a company and a person are not matched, even by the same address', () => {
@@ -151,8 +153,8 @@ describe('automatic matching', () => {
   it('an address finds the person and, through the domain, the company', () => {
     const c = customer('株式会社エー', company_('a-corp.example'))
     const p = customer('山口さん', person('yamaguchi@a-corp.example'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'YAMAGUCHI@a-corp.example'))).toEqual({ person: [p], company: [c] })
-    expect(ok(svc.resolveAddress(m('u-alice'), 'new@a-corp.example'))).toEqual({ person: [], company: [c] })
+    expect(addr(m('u-alice'), 'YAMAGUCHI@a-corp.example')).toEqual({ person: [p], company: [c] })
+    expect(addr(m('u-alice'), 'new@a-corp.example')).toEqual({ person: [], company: [c] })
   })
 })
 
@@ -320,31 +322,31 @@ describe('looking up an address after a split (identity.md "Split")', () => {
   it('a record a person split off is not found again by its address', () => {
     const p1 = customer('代表アドレス（営業）', person('info@e-corp.example'))
     const p2 = customer('代表アドレス（経理）', person('info@e-corp.example'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'info@e-corp.example')).person.sort()).toEqual([p1, p2].sort())
+    expect(addr(m('u-alice'), 'info@e-corp.example').person.sort()).toEqual([p1, p2].sort())
     ok(svc.split(m('u-alice'), p1))
     // The address stands for the identity it was not split from.
-    expect(ok(svc.resolveAddress(m('u-alice'), 'INFO@e-corp.example')).person).toEqual([p2])
+    expect(addr(m('u-alice'), 'INFO@e-corp.example').person).toEqual([p2])
     // Both split: the address says nothing certain any more.
     ok(svc.split(m('u-alice'), p2))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'info@e-corp.example')).person).toEqual([])
+    expect(addr(m('u-alice'), 'info@e-corp.example').person).toEqual([])
   })
 
   it('a company split off is not found again by its domain', () => {
     const c1 = customer('株式会社エフ', company_('f-corp.example'))
     const c2 = customer('エフ物産（別会社）', company_('f-corp.example'))
     ok(svc.split(m('u-alice'), c2))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'someone@f-corp.example')).company).toEqual([c1])
+    expect(addr(m('u-alice'), 'someone@f-corp.example').company).toEqual([c1])
     // Brought back by an approved proposal: found again.
     const pr = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c1, b: c2, reason: '同じ会社だった' })).proposal
     ok(svc.decide(m('u-alice'), pr.id, 'approve'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'someone@f-corp.example')).company.sort()).toEqual([c1, c2].sort())
+    expect(addr(m('u-alice'), 'someone@f-corp.example').company.sort()).toEqual([c1, c2].sort())
   })
 
   it('a 相手 of unstated kind is not the person of an address', () => {
     const unstated = customer('担当者不明', { email: 'who@g-corp.example' })
     const p = customer('田中さん', person('tanaka@g-corp.example'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'who@g-corp.example'))).toEqual({ person: [], company: [] })
-    expect(ok(svc.resolveAddress(m('u-alice'), 'tanaka@g-corp.example')).person).toEqual([p])
+    expect(addr(m('u-alice'), 'who@g-corp.example')).toEqual({ person: [], company: [] })
+    expect(addr(m('u-alice'), 'tanaka@g-corp.example').person).toEqual([p])
     expect(memberIds(unstated)).toEqual([unstated])
   })
 })
@@ -363,7 +365,7 @@ describe('no leaks', () => {
     expect(JSON.stringify(view)).not.toContain(secret)
     expect(JSON.stringify(view)).not.toContain('秘書室')
     expect(ok(svc.proposals(m('u-mallory'))).proposals).toEqual([])
-    expect(ok(svc.resolveAddress(m('u-mallory'), 'x@a-corp.example')).company).toEqual([open])
+    expect(addr(m('u-mallory'), 'x@a-corp.example').company).toEqual([open])
     const missingRecord = 'customer-99999999'
     const asMissing = (r: unknown, id: string) => JSON.parse(JSON.stringify(r).replaceAll(id, '<id>'))
     expect(asMissing(svc.ofRecord(m('u-mallory'), secret), secret)).toEqual(asMissing(svc.ofRecord(m('u-mallory'), missingRecord), missingRecord))
@@ -400,7 +402,7 @@ describe('no leaks', () => {
     expect(svc.split(m('u-owner'), theirs)).toMatchObject({ ok: false, kind: 'not-found' })
     expect(svc.decide(m('u-owner'), p.id, 'approve')).toMatchObject({ ok: false, kind: 'not-found', body: { code: 'IDENTITY_PROPOSAL_NOT_FOUND' } })
     expect(ok(svc.proposals(m('u-owner'))).proposals).toEqual([])
-    expect(ok(svc.resolveAddress(m('u-owner'), 'x@b2.example')).company).toEqual([])
+    expect(addr(m('u-owner'), 'x@b2.example').company).toEqual([])
     expect(conn.prepare("SELECT * FROM identity_members WHERE company_id = 'b' ORDER BY record_id").all()).toEqual(before)
     expect(ok(svc.proposals(m('u-carol', 'b'))).proposals.map(x => x.status)).toEqual(['pending'])
   })
@@ -451,10 +453,10 @@ describe('what a reader is told comes from what they read (identity.md "What a r
     const shown = customer('山口さん', person('yamaguchi@a-corp.example'))
     const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: shown, b: hidden, reason: '同じ人' })).proposal
     ok(svc.decide(m('u-alice'), p.id, 'approve'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'yamaguchi@private.example')).person.sort()).toEqual([hidden, shown].sort())
-    expect(ok(svc.resolveAddress(m('u-mallory'), 'yamaguchi@private.example'))).toEqual({ person: [], company: [] })
+    expect(addr(m('u-alice'), 'yamaguchi@private.example').person.sort()).toEqual([hidden, shown].sort())
+    expect(addr(m('u-mallory'), 'yamaguchi@private.example')).toEqual({ person: [], company: [] })
     // Its own address still finds it.
-    expect(ok(svc.resolveAddress(m('u-mallory'), 'yamaguchi@a-corp.example')).person).toEqual([shown])
+    expect(addr(m('u-mallory'), 'yamaguchi@a-corp.example').person).toEqual([shown])
   })
 })
 
@@ -493,16 +495,16 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
 
   it('an address is only who a marked record is: an unmarked one with it is a candidate, not an answer', () => {
     const s = student('受講生', person('shared@example.jp'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'shared@example.jp'))).toEqual({ person: [], company: [] })
+    expect(addr(m('u-alice'), 'shared@example.jp')).toEqual({ person: [], company: [] })
     const c = customer('保護者', person('shared@example.jp'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'shared@example.jp'))).toEqual({ person: [c], company: [] })
+    expect(addr(m('u-alice'), 'shared@example.jp')).toEqual({ person: [c], company: [] })
     const g = customer('ゲスト社', company_('c-corp.example'), { type: 'guest' })
-    expect(ok(svc.resolveAddress(m('u-alice'), 'x@c-corp.example')).company).toEqual([])
+    expect(addr(m('u-alice'), 'x@c-corp.example').company).toEqual([])
     expect(g).toBeTruthy()
     // What a person put together is reached through the marked one.
     const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c, b: s, reason: '同じ人' }))
     ok(svc.decide(m('u-alice'), p.proposal.id, 'approve'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'shared@example.jp')).person.sort()).toEqual([c, s].sort())
+    expect(addr(m('u-alice'), 'shared@example.jp').person.sort()).toEqual([c, s].sort())
   })
 
   it('taking the mark off splits nothing; new records no longer join', () => {
@@ -515,37 +517,90 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     expect(memberIds(c3)).toEqual([c3])
   })
 
-  it('putting the mark on re-matches nothing already there; only what comes next is matched', () => {
+  it('putting the mark on matches what is there already; a group a person made stays as it is (owner 2026-12-14)', () => {
     const s1 = student('受講生 A', person('kid@example.jp'))
     const s2 = student('受講生 A（2）', person('kid@example.jp'))
+    const t1 = student('受講生 B', person('kid-b@example.jp'))
+    const t2 = student('受講生 B（家）', person('kid-b-home@example.jp'))
+    ok(svc.decide(m('u-alice'), ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: t1, b: t2, reason: '同じ人' })).proposal.id, 'approve'))
+    const t3 = student('受講生 B（3）', person('kid-b@example.jp'))
+    // A split record stays out.
+    const held = student('受講生 A（別人）', person('kid@example.jp'))
+    ok(svc.split(m('u-alice'), held))
     expect(memberIds(s1)).toEqual([s1])
-    // Stored at the same moment as the records above: what tells them apart is the version they were made under.
     defineType('a', 'student', actorType('受講生', 'version: 2\nimplements: [actor]\nauto_match: true'))
-    expect(memberIds(s1)).toEqual([s1])
-    expect(memberIds(s2)).toEqual([s2])
-    const s3 = customer('受講生 A（3）', person('kid@example.jp'), { type: 'student', typeVersion: 2 })
-    expect(memberIds(s3)).toEqual([s3])
-    expect(memberIds(s1)).toEqual([s1])
-    const s4 = customer('受講生 A（4）', person('kid@example.jp'), { type: 'student', typeVersion: 2 })
-    expect(memberIds(s3)).toEqual([s3, s4].sort())
+    expect(memberIds(s1)).toEqual([s1, s2].sort())
+    expect(identityOf(s1).members.map(x => x.how).sort()).toEqual(['email', 'new'])
+    // t3 was alone: it joins the group a person made; that group is not moved anywhere.
+    expect(memberIds(t1)).toEqual([t1, t2, t3].sort())
+    expect(memberIds(held)).toEqual([held])
+    const s4 = student('受講生 A（4）', person('kid@example.jp'))
+    expect(memberIds(s1)).toEqual([s1, s2, s4].sort())
   })
 
-  it('putting the mark on before anyone looked re-matches nothing made before it either', () => {
-    const before = '2026-11-01T00:00:00.000Z'
-    const s1 = customer('受講生 B', person('kid2@example.jp'), { type: 'student', at: before })
-    const s2 = customer('受講生 B（2）', person('kid2@example.jp'), { type: 'student', at: before })
-    // Nothing asked yet: neither is in a group when the mark comes.
-    defineType('a', 'student', actorType('受講生', 'version: 2\nimplements: [actor]\nauto_match: true'), '2026-11-03T00:00:00.000Z')
-    // Made under the old version while the new one was being stored (a plugin upgrade awaiting its checks): not marked.
-    const late = customer('受講生 B（遅れ）', person('kid2@example.jp'), { type: 'student', at: '2026-11-03T00:00:01.000Z' })
-    const s3 = customer('受講生 B（3）', person('kid2@example.jp'), { type: 'student', at: '2026-11-04T00:00:00.000Z', typeVersion: 2 })
-    for (const id of [s1, s2, late, s3]) expect(memberIds(id)).toEqual([id])
-    const s4 = customer('受講生 B（4）', person('kid2@example.jp'), { type: 'student', at: '2026-11-05T00:00:00.000Z', typeVersion: 2 })
-    expect(memberIds(s3)).toEqual([s3, s4].sort())
-    expect(memberIds(s1)).toEqual([s1])
+  it('a record is judged once, as its type is when it first joins — whatever was indexed first (agy 2026-12-14)', () => {
+    // Indexed before its type file (no type yet): not a 相手 yet, so it waits; it joins marked when the type comes.
+    const early = customer('木村さん', person('kimura@a-corp.example'), { type: 'client', typeVersion: 0, at: '2026-10-01T00:00:00.000Z' })
+    look()
+    defineType('a', 'client', actorType('取引先', 'version: 1\nimplements: [counterpart]'), '2026-11-05T00:00:00.000Z')
+    const later = customer('木村さん（2）', person('kimura@a-corp.example'), { type: 'client' })
+    expect(memberIds(early)).toEqual([early, later].sort())
+    expect(addr(m('u-alice'), 'kimura@a-corp.example').person.sort()).toEqual([early, later].sort())
   })
 
-  it('an address marked records of two groups share is none of them (they are candidates of each other)', () => {
+  it('taking the mark off and putting it back strands nothing: today\'s groups keep their address (agy 2026-12-14)', () => {
+    const c1 = customer('松本さん', person('matsumoto@a-corp.example'))
+    const c2 = customer('松本さん（請求）', person('matsumoto@a-corp.example'))
+    expect(memberIds(c1)).toEqual([c1, c2].sort())
+    // Members from before the column (NULL) read as marked: every 相手 was matched automatically then.
+    conn.prepare('UPDATE identity_members SET marked = NULL').run()
+    defineType('a', 'customer', actorType('顧客', 'version: 2\nimplements: [counterpart]\nauto_match: false'), '2026-11-03T00:00:00.000Z')
+    expect(addr(m('u-alice'), 'matsumoto@a-corp.example').person.sort()).toEqual([c1, c2].sort())
+    const off = customer('松本さん（印なしの間）', person('matsumoto@a-corp.example'), { typeVersion: 2 })
+    expect(memberIds(off)).toEqual([off])
+    defineType('a', 'customer', actorType('顧客', 'version: 3\nimplements: [counterpart]\nauto_match: true'), '2026-11-04T00:00:00.000Z')
+    expect(addr(m('u-alice'), 'matsumoto@a-corp.example').person.sort()).toEqual([c1, c2, off].sort())
+    const c3 = customer('松本さん（3）', person('matsumoto@a-corp.example'), { typeVersion: 3 })
+    // What joined while the mark was off is matched once it is back (owner 2026-12-14: the mark applies to history).
+    expect(memberIds(off)).toEqual([c1, c2, c3, off].sort())
+  })
+
+  it('an address reaches an unmarked record a person put with a marked one (agy 2026-12-14)', () => {
+    const c = customer('保護者', person('parent@a-corp.example'))
+    const s = student('受講生（保護者の連絡先）', person('parent2@example.jp'))
+    ok(svc.decide(m('u-alice'), ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c, b: s, reason: '同じ人' })).proposal.id, 'approve'))
+    expect(addr(m('u-alice'), 'parent2@example.jp').person.sort()).toEqual([c, s].sort())
+  })
+
+  it('never tells a reader two records they read are one when only a record they cannot read ties them (agy 2026-12-14)', () => {
+    // 秘書室's record joins first (oldest id): its domain is a's, its address is b's.
+    const hidden = customer('エー社（秘書室）', company_('a-corp.example', 'hisho@a-corp.example'), { folder: '秘書室' })
+    const a = customer('株式会社エー', company_('a-corp.example'))
+    const b = customer('エー社 秘書', company_('a-corp-hisho.example', 'hisho@a-corp.example'))
+    expect(memberIds(a)).toEqual([hidden, a, b].sort())
+    expect(memberIds(a, 'u-mallory')).toEqual([a])
+    expect(memberIds(b, 'u-mallory')).toEqual([b])
+    expect(identityOf(b, 'u-mallory').members[0].how).toBe('new')
+    // For this reader the address reaches two groups (b by address, a by domain): candidates, not one answer.
+    expect(ok(svc.resolveAddress(m('u-mallory'), 'hisho@a-corp.example'))).toEqual({ person: [], company: [], candidates: { person: [], company: [[b], [a]] } })
+    expect(addr(m('u-mallory'), 'x@a-corp.example').company).toEqual([a])
+    expect(addr(m('u-alice'), 'x@a-corp.example').company.sort()).toEqual([hidden, a, b].sort())
+    expect(svc.sameActor(m('u-mallory'), [a]).sort()).toEqual([a])
+    expect(svc.sameActor(m('u-alice'), [a]).sort()).toEqual([hidden, a, b].sort())
+  })
+
+  it('an approval the reader cannot see never makes a later member look like the earlier one (agy 2026-12-14)', () => {
+    const x = customer('近藤さん', person('kondo@a-corp.example'))
+    const y = customer('近藤さん（2）', person('kondo@a-corp.example'))
+    const hidden = customer('近藤さん（秘書室）', person('kondo-home@example.jp'), { folder: '秘書室' })
+    // Approving x with the hidden record rewrites x's membership: x now looks newer than y.
+    ok(svc.decide(m('u-alice'), ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: hidden, b: x, reason: '同じ人' })).proposal.id, 'approve'))
+    const mallory = identityOf(x, 'u-mallory')
+    expect(mallory.members.find(o => o.recordId === x)?.how).toBe('new')
+    expect(mallory.members.find(o => o.recordId === y)?.how).toBe('email')
+  })
+
+  it('an address two groups share is none of them: both are offered as candidates (owner 2026-12-14)', () => {
     const c1 = customer('佐藤さん', person('sato@a-corp.example'))
     const c2 = customer('佐藤さん（請求）', person('sato@a-corp.example'))
     expect(memberIds(c1)).toEqual([c1, c2].sort())
@@ -555,11 +610,11 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     const p = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: other, b: c2, reason: '同じ人' }))
     ok(svc.decide(m('u-alice'), p.proposal.id, 'approve'))
     expect(memberIds(c2)).toEqual([c2, other].sort())
-    expect(ok(svc.resolveAddress(m('u-alice'), 'sato@a-corp.example'))).toEqual({ person: [], company: [] })
+    expect(ok(svc.resolveAddress(m('u-alice'), 'sato@a-corp.example'))).toEqual({ person: [], company: [], candidates: { person: [[c1], [c2, other].sort()], company: [] } })
     // Put together by a person, the address is that one group again.
     const q = ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c1, b: c2, reason: '同じ人' }))
     ok(svc.decide(m('u-alice'), q.proposal.id, 'approve'))
-    expect(ok(svc.resolveAddress(m('u-alice'), 'sato@a-corp.example')).person.sort()).toEqual([c1, c2, other].sort())
+    expect(addr(m('u-alice'), 'sato@a-corp.example').person.sort()).toEqual([c1, c2, other].sort())
   })
 
   it('a member that came later never explains how an earlier one joined', () => {
@@ -570,6 +625,22 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     const mallory = identityOf(a, 'u-mallory')
     expect(mallory.members.find(x => x.recordId === a)?.how).toBe('new')
     expect(mallory.members.find(x => x.recordId === b)?.how).toBe('email')
+  })
+
+  it('a member automatic matching never took does not explain a match, even one tied to the reader\'s view (mutation 2026-12-14)', () => {
+    const o = student('エー社（受講の窓口）', company_('o.example', 'info@e1-corp.example'))
+    look()
+    customer('エー社（秘書室）', company_('hidden.example', 'info@e1-corp.example'), { folder: '秘書室' })
+    look()
+    const mm = customer('エー社', company_('e1-corp.example', 'info@e1-corp.example'))
+    look()
+    const r = customer('エー社（経理）', company_('e1-corp.example', 'keiri@e1-corp.example'))
+    look()
+    ok(svc.decide(m('u-alice'), ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: r, b: o, reason: '同じ会社' })).proposal.id, 'approve'))
+    const mallory = identityOf(mm, 'u-mallory')
+    expect(mallory.members.map(x => x.recordId).sort()).toEqual([o, mm, r].sort())
+    // mm joined through the hidden record: o shares its address and came first, but automatic matching never took o.
+    expect(mallory.members.find(x => x.recordId === mm)?.how).toBe('new')
   })
 
   it('an unmarked member a person approved in never explains a match the reader cannot see', () => {
@@ -585,6 +656,8 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     ok(svc.decide(m('u-alice'), p.proposal.id, 'approve'))
     const mallory = identityOf(shown, 'u-mallory')
     expect(mallory.members.find(x => x.recordId === shown)?.how).toBe('new')
-    expect(mallory.members.map(x => x.recordId).sort()).toEqual([shown, s, t].sort())
+    // …and s and t are with it only through the hidden record: not with it for this reader.
+    expect(mallory.members.map(x => x.recordId)).toEqual([shown])
+    expect(identityOf(shown).members.map(x => x.recordId).sort()).toEqual([hidden, shown, s, t].sort())
   })
 })

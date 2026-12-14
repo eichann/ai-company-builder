@@ -88,7 +88,7 @@ export interface MatchCandidate {
   domain: string | null
   /** Split off by a person: never a target of automatic matching. */
   held: boolean
-  /** Its type carries the mark 「自動でまとめる」 (`record-types.ts` `autoMatchesIdentity`), as read now. */
+  /** Its type carries the mark 「自動でまとめる」 now (`record-types.ts` `autoMatchesIdentity`). */
   marked: boolean
 }
 
@@ -123,6 +123,54 @@ export function autoMatch(keys: IdentityKeys & { marked: boolean }, candidates: 
     if (byDomain) return { identityId: byDomain.identityId, how: 'domain' }
   }
   return null
+}
+
+/** A member of one identity as the reader's view of it is drawn (`readableGroup`). */
+export interface GroupMember {
+  recordId: string
+  kind: IdentityKind | null
+  email: string | null
+  domain: string | null
+  held: boolean
+  /** Automatic matching took it (stored: its type carried the mark when it joined, or since — server `catchUp`). */
+  marked: boolean
+}
+
+/**
+ * Whether two members are tied by their keys alone — what automatic matching would put together (`autoMatchAllowed`
+ * on both members' marks, neither held, the same kind, and the same address or the same company domain, never a
+ * free-mail one). Anyone reading both records can tell this for themselves.
+ */
+export function keysTie(a: GroupMember, b: GroupMember): boolean {
+  if (a.held || b.held || a.kind !== b.kind || !autoMatchAllowed(a, b)) return false
+  if (a.email !== null && a.email === b.email) return true
+  return a.kind === 'company' && a.domain !== null && a.domain === b.domain && !isFreeMailDomain(a.domain)
+}
+
+/**
+ * **What a reader is told is one 相手** (identity.md "What a reader is told"): of one identity's members **the reader
+ * reads** (`members`), those tied to `start` through readable members only — by their keys (`keysTie`) or by a person's
+ * approval of two of them (`approvals`: approved proposals, both sides read). A member the identity holds only through a
+ * record the reader cannot read is not with them for this reader: its being the same 相手 is that record's to tell.
+ * Returns the record ids reached, `start` included (empty when `start` is not among `members`).
+ */
+export function readableGroup(members: readonly GroupMember[], approvals: ReadonlyArray<readonly [string, string]>, start: string): Set<string> {
+  const byId = new Map(members.map(m => [m.recordId, m]))
+  if (!byId.has(start)) return new Set()
+  const approved = new Map<string, string[]>()
+  for (const [a, b] of approvals) {
+    if (!byId.has(a) || !byId.has(b)) continue
+    approved.set(a, [...(approved.get(a) ?? []), b])
+    approved.set(b, [...(approved.get(b) ?? []), a])
+  }
+  const reached = new Set([start])
+  const queue = [start]
+  while (queue.length > 0) {
+    const at = byId.get(queue.shift()!)!
+    const next = [...(approved.get(at.recordId) ?? []), ...members.filter(o => keysTie(at, o)).map(o => o.recordId)]
+    for (const id of next) if (!reached.has(id)) { reached.add(id); queue.push(id) }
+  }
+  return reached
 }
 
 /** How a member came to be in its identity. */

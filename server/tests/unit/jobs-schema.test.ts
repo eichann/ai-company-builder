@@ -167,6 +167,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   plugin_step_requests: ['done_by_job TEXT'],
   // identity.md "Approving": the two groups as proposed.
   identity_proposals: ['members_seen TEXT'],
+  // identity.md "The mark": whether a member joined carrying the mark (NULL: from before, reads as marked).
+  identity_members: ['marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
   // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
   outbound_mails: ['receipt_id TEXT'],
 }

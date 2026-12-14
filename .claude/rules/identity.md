@@ -29,27 +29,26 @@ connectors only propose here. No screen until stage 5.
   yahoo.co.jp, docomo.ne.jp, …) are never a company domain. Persons are never matched by domain.
   Only the same kind (company / person / unstated) is matched. The oldest member wins a tie.
 - **The mark 「自動でまとめる」, asked on both sides** (design 2026-12-13 §9-5): a type says
-  `auto_match: true | false` (`record-types.ts`, only on an `actor`); absent, a type claiming the old
-  name `counterpart` is marked and one claiming `actor` is not (`autoMatchesIdentity`). Records are
-  matched automatically **only when both types carry it** (`identity.ts` `autoMatchAllowed`, the one
-  rule; `autoMatch` asks it per candidate): an unmarked record — 受講生・保護者 who share a family
-  address — is never joined to another nor joined by one, whichever is made first; it still gets an
-  identity of its own (so it can be viewed, proposed and approved: candidates stay candidates). The
-  mark is read when matching, never stored with a member: **taking it off splits nothing** already
-  together (new records just stop joining), **putting it on re-matches nothing** already there: a
-  record counts as marked only when its type carries the mark now **and did when the record was made**
-  (`record-types.ts` `recordCarriesMark` over `markSince`, read through `record-index.ts`
-  `markedActorTypes`: made under a version of the type's latest unbroken marked run — its
-  `typeVersion` — and not before that version was stored), so records made before — already in a
-  group of their own, caught up only now, or made under the old version while the new one was being
-  stored — are neither joined nor joined by later ones; only records made from then on match. An
-  unmarked record looks nothing up when it joins (its group is its own). A new version may change
-  whether a type is marked only by writing `auto_match` (`compareTypeDefinitions`: renaming
-  `counterpart` → `actor` alone would turn matching off — breaking until `auto_match: true` or
-  `false` is written). Every key lookup and membership write is listed in
-  `server/tests/unit/identity-match-paths.test.ts`; the automatic ones must ask the rule.
+  `auto_match: true | false` (`record-types.ts`, only on an `actor`); absent, every `actor` type (either
+  name) is marked (`autoMatchesIdentity`; owner decision 2026-12-14). Records are matched automatically
+  **only when both types carry it now** (`identity.ts` `autoMatchAllowed`, the one rule; `autoMatch` asks it
+  per candidate, `keysTie` too): an unmarked record — 受講生・保護者 who share a family address — is never
+  joined to another nor joined by one, whichever is made first; it still gets an identity of its own (so it
+  can be viewed, proposed and approved: candidates stay candidates) and looks nothing up.
+  **The mark applies to every record of the type, past and future** (owner decision 2026-12-14): a member
+  keeps whether automatic matching took it (`identity_members.marked`, additive, nullable; NULL — every
+  member from before — reads as taken); **putting the mark on matches history**: catch-up matches every
+  member that joined unmatched and is alone in its group (not held) by its keys as it joined, and marks
+  one a person put with others as matched without moving it (`identities.unmatched`). **Taking it off**
+  stops new automatic merges at once and **splits nothing**: members it took stay tied, for every reader
+  and every address. Nothing depends on type versions, creation times or indexing order (no "before the
+  mark" logic): a record whose type is not stored yet is not a 相手 and joins when it is.
+  Every key lookup, group read and membership write is listed in
+  `server/tests/unit/identity-match-paths.test.ts` (found in the syntax tree only); the automatic ones
+  must call the rule.
 - **Catch-up**: every call first lets live 相手 that are in no identity join one (record id order,
-  one transaction). A record keeps the keys it joined with.
+  one transaction; `identities.unjoined`: the records not yet members, oldest id first — never cut by
+  how recently a record changed). A record keeps the keys it joined with.
 - **Anything else is a proposal a person approves.** The AI proposes through its record token
   (`POST /api/records-ai/identities/proposals`, an act token; it can never approve), a person
   through the member route. Both records must be readable 相手 of the same kind, not already one
@@ -101,17 +100,28 @@ connectors only propose here. No screen until stage 5.
   `IDENTITY_PROPOSAL_NOT_FOUND`) — checked before "already decided" (409).
 - Answers hold record ids, types and titles of readable records and opaque identity ids; never a
   folder or a private folder's name. Counts are not answered.
-- **What a reader is told** (audit 9, 2026-12-13): how a member joined (`how`, in members and in
-  `joined` history) says `email` / `domain` only when another member the caller reads has that
-  address / domain — a match with someone they cannot read reads as `new`; history entries of a
-  proposal with a side they cannot read are left out — and so is what such an approval made of a member they read: its
-  `how` and `joinedAt` come from the last join entry the caller is shown (an approval they cannot see never reads as
-  `approved`, nor dates the member); an address lookup starts only from 相手 the
-  caller reads (`resolveAddress`'s seeds), so an unreadable record's address never leads to its
-  group. The plugin's similar records (`plugin-operation-similar.ts`) start only from the meeting's
-  相手 the member reads and may follow (`linkAllowed`), and widen neither a held record nor to held
-  members. Approving's `IDENTITY_NEEDS_WIDER_APPROVER` stays (above). Tests: `identities.test.ts`
-  「what a reader is told…」, `tests/integration/approvals.test.ts` 「名寄せ: a 相手 the member cannot read…」.
+- **What a reader is told** (audit 9, 2026-12-13; agy 2026-12-14): **whatever a reader sees about
+  identity is derivable from records they read** — connectivity within the readable subgraph
+  (`identity.ts` `readableGroup`, server `groupOf`). Of a group, a reader is told of the members they
+  read that are tied to the start **through readable members only**: by their keys as automatic
+  matching tied them (`keysTie` over members it took — `marked`, whatever their type says now — same kind,
+  same address or company domain) or by an
+  approved proposal of two of them. A member the group holds only through a record they cannot read is
+  not with them for that reader — in the identity view, address lookups (`resolveAddress`), 探す's
+  相手 summary and similar records alike (`identities.sameActor`). Pre-existing on main before
+  2026-12-14 (every readable member was shown); fixed here.
+  How a member joined (`how`, in members and in `joined` history) says `email` / `domain` only when a
+  member of that view **automatic matching took** (`marked`) **that joined before it** — its last `joined`
+  entry in the append-only history's order, never `joinedAt`, which an approval rewrites (pre-existing
+  leak, agy 2026-12-14) — has that key; else it
+  reads `new`. History entries of a proposal with a side they cannot read are left out — and so is what
+  such an approval made of a member they read: its `how` and `joinedAt` come from the last join entry
+  the caller is shown. An address lookup starts only from 相手 the caller reads. The plugin's similar
+  records start only from the meeting's 相手 the member reads and may follow (`linkAllowed`), and widen
+  neither a held record nor to held members. Approving's `IDENTITY_NEEDS_WIDER_APPROVER` stays (above).
+  Tests: `identities.test.ts` 「what a reader is told…」 and 「never tells a reader two records…」,
+  `tests/integration/approvals.test.ts` 「名寄せ: a 相手 the member cannot read…」 and 「…only through a
+  record they cannot read…」, `record-find.test.ts` 「never puts together…」.
 - Company: behind the handle (`handle.identities`, four tables with `company_id`); another
   company's records and proposals are missing and unchanged. Records switched off → 404
   `RECORDS_DISABLED` as the records routes.
@@ -132,43 +142,36 @@ a held record ("Split"). **Kinds**: `person` holds only records of kind `person`
 kind `company`; a 相手 of unstated kind (no `counterpart_kind`) is in neither — the inbox links
 `person[0]` as "the one person" and minutes the company, and an unstated record may be either
 (before 2026-12-12 `person` took every kind but company).
-It starts only from a readable, not held, **marked** 相手 (`autoMatchAllowed`, the address the other
-side; `isMarked`): an unmarked one sharing the address is a candidate, not who the address is, and its
-group is never reached through it; a marked one's whole group is (an unmarked member a person
-approved into it included). **One group or none**, per kind (person; company = by address ∪ by
-domain): marked records of two groups nobody put together (made before the mark, approved apart)
-are candidates of each other, so the address resolves to nothing until a person approves them as one.
-
-What a reader is told of how a member joined (`how` email / domain) needs a **marked** member they
-read sharing that key **that was there before it** (joined earlier; in one catch-up, a lower record
-id): an unmarked one a person approved in, or one that came later, never explains a match whose real
-partner is hidden from them (it then reads `new`).
+It starts from the readable, not held 相手 with that address (domain), and answers the caller's view of
+each one's group (`groupOf`) **when that group holds a member automatic matching took** (`marked`): an
+address shared only by unmarked records is a candidate, not who it is; one a person put with a matched
+record is reached (agy 2026-12-14). **One group, else candidates**, per kind (person; company = by address
+∪ by domain): `person` / `company` hold the one group or nothing; when the address reaches two or more
+groups nobody put together (approved apart, or tied only through a record the caller cannot read), each
+is offered in `candidates.person` / `candidates.company` (`AddressAnswer`, owner decision 2026-12-14) —
+never linked or sent to automatically: the inbox and minutes read only `person` / `company`, and a person
+chooses.
 
 Similar records (`plugin-operation-similar.ts` `counterpartsOf`, plugins.md "Similar records") widen
-a 相手 to others of its company domain only when both records carry the mark (`autoMatchAllowed`,
-`recordCarriesMark`); an unmarked 相手 — also one made before its type was marked — is widened only
-by its identity (what a person approved). A meeting's まとまり
-suggestions by the attendees' domains (`minutes.ts` `bundleCandidates`) treat no 相手 as another
-(a person picks one) and are listed as such in `identity-match-paths.test.ts`, which also lists every
-records filter on `domain` / `email`.
+a 相手 to its group as the member sees it (`identities.sameActor`, catch-up first) and to 相手 that
+automatic matching would tie to it by its company domain as both read now (`keysTie`: both marked,
+both company — a domain that came in after the record joined counts). A meeting's まとまり suggestions
+by the attendees' domains (`minutes.ts` `bundleCandidates`) reach only 相手 of a type carrying the
+mark (`autoMatchAllowed`, the attendee's address the marked side; simplest rule: the type's mark now).
+`identity-match-paths.test.ts` lists every records filter that is or may be on `domain` / `email`.
 
-探す's 相手 summary (`record-find.ts` `hubOf`, records.md "探す") spans the identity: it goes on from
-every other live 相手 record of the hub's identity **that the caller reads** — never from one they
-cannot read, so a record they can read is never reached (or counted) through a group member hidden
-from them. Before summing a 相手 hub, 探す lets new 相手 join their identity
-(`RecordFindDeps.catchUpIdentities` → `identities.catchUp`; the empty 探す's まとまり too when a
-type is both), so the summary does not wait for an unrelated identity call. Known: catch-up reads the
-`CATCH_UP_LIMIT` most recently changed 相手 (as before this change), so an older 相手 never in a
-group is caught up only once it changes.
+探す's 相手 summary (`record-find.ts` `hubOf`, records.md "探す") spans the hub's group as the caller
+sees it (`RecordFindDeps.sameActor` → `identities.sameActor`: catch-up first, tied through readable
+records only), never a record left behind by an old connection.
 
 ## Tests
 
 `server/tests/unit/identities.test.ts` (matching, free mail, kinds, proposals, rejection, split
 and held — also in address lookups, unstated kinds there —, who may approve before and after
 2026-12-12 and the answer naming nothing, groups changed since the proposal, history, no leaks through private folders and owner-only records, cross-company; the mark on both sides in both
-orders, addresses, the mark taken off and put on);
-`server/tests/unit/identity-match-paths.test.ts` (every merge and key lookup path listed; the automatic
-ones ask `autoMatchAllowed`); `record-find.test.ts` 「a 相手 across its identity」;
+orders, addresses, the mark taken off, put on and back, indexing order, readable subgraph);
+`server/tests/unit/identity-match-paths.test.ts` (every merge, key lookup and group read listed from the
+syntax tree; the automatic ones call the rule); `record-find.test.ts` 「a 相手 across its identity」;
 `server/tests/unit/identity-core.test.ts` (free-mail domains however written, proposal bodies);
 the permission matrix rows (lane B).
 

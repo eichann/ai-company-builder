@@ -307,8 +307,8 @@ export interface TypeDefinition {
   /**
    * YAML `auto_match: true | false` (design 2026-12-13 §9-5, 「自動でまとめる印」): whether records of this type are
    * matched automatically (名寄せ: the same address / company domain → the same 相手). Only on a type claiming `actor`.
-   * Absent = the type's default (`autoMatchesIdentity`: true for a type that claims it under the old name
-   * `counterpart`, false for `actor`) — left out of the definition then, so stored definitions compare equal.
+   * Absent = marked (`autoMatchesIdentity`; owner decision 2026-12-14: claiming `actor` under either name keeps
+   * matching on) — left out of the definition then, so stored definitions compare equal.
    */
   autoMatch?: boolean
   actions: Record<string, ActionDef>
@@ -595,43 +595,13 @@ export function implementsInterface(def: { readonly implements?: readonly string
 
 /**
  * Whether records of this type are matched automatically (名寄せ, design 2026-12-13 §9-5): its `auto_match` as
- * written, else true when it claims `actor` under the old name `counterpart` (every such type matched automatically
- * before the mark existed), else false. A type that is no `actor` never is. Whether two records are put together is
- * then `identity.ts` `autoMatchAllowed` — both sides marked.
+ * written, else true — a type claiming `actor` (or its old name `counterpart`) is matched unless it says
+ * `auto_match: false` (owner decision 2026-12-14). A type that is no `actor` never is. Whether two records are put
+ * together is then `identity.ts` `autoMatchAllowed` — both sides marked.
  */
 export function autoMatchesIdentity(def: Pick<TypeDefinition, 'implements' | 'autoMatch'> | null | undefined): boolean {
   if (!def || !implementsInterface(def, 'actor')) return false
-  return def.autoMatch ?? def.implements.includes(legacyInterfaceName('actor'))
-}
-
-/** Where a type's latest unbroken run of marked versions starts: its first version and when that version was stored. */
-export interface MarkSince {
-  version: number
-  at: string
-}
-
-/**
- * Since when the newest version of one type has carried the mark without a break (`autoMatchesIdentity` for every
- * version from there on), or null when the newest does not carry it. `versions`: every stored version of one type.
- */
-export function markSince(versions: readonly { version: number; definition: TypeDefinition; createdAt: string }[]): MarkSince | null {
-  const sorted = [...versions].sort((a, b) => a.version - b.version)
-  let since: MarkSince | null = null
-  for (const v of sorted) {
-    if (!autoMatchesIdentity(v.definition)) since = null
-    else if (since === null) since = { version: v.version, at: v.createdAt }
-  }
-  return since
-}
-
-/**
- * Whether a record carries its type's mark (one side of `identity.ts` `autoMatchAllowed`): the type carries it now,
- * and did when the record was made — made under a marked version (`typeVersion`) and not before that version was
- * stored. So putting the mark on never makes a record already there matchable (design 2026-12-13 §9-5: 付けても昔の
- * 記録をまとめ直さない), and taking it off (`since` null) stops every record at once.
- */
-export function recordCarriesMark(since: MarkSince | null | undefined, row: { typeVersion: number | null; createdAt: string }): boolean {
-  return !!since && row.typeVersion !== null && row.typeVersion >= since.version && row.createdAt >= since.at
+  return def.autoMatch ?? true
 }
 
 /** Whether `name` is an interface of `INTERFACES`, under its name or an old one (the parser's and the plugin declarations' check). */
@@ -1206,12 +1176,6 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
   // pointing it at another link would let what is made next be wider than its parent.
   if (prev.placeFollows && prev.placeFollows !== next.placeFollows) {
     breaking.push(next.placeFollows ? `見える範囲をそろえる相手（place_follows）を「${prev.placeFollows}」から「${next.placeFollows}」に変える` : `見える範囲をそろえる相手（place_follows: ${prev.placeFollows}）をやめる`)
-  }
-
-  // Whether new records are matched automatically changes only when the new version says so (design 2026-12-13 §9-5):
-  // claiming `actor` under its new name instead of `counterpart` would otherwise turn matching off with no word.
-  if (next.autoMatch === undefined && autoMatchesIdentity(prev) !== autoMatchesIdentity(next)) {
-    breaking.push(`自動でまとめる印を、auto_match を書かずに${autoMatchesIdentity(prev) ? '外す' : '付ける'}（どちらにするか auto_match: true / false で書いてください）`)
   }
 
   const strip = (d: TypeDefinition) => canonicalTypeJson({ ...d, version: 0 })

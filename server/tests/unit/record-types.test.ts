@@ -638,26 +638,17 @@ describe('the mark 「自動でまとめる」 (auto_match, design 2026-12-13 §
     if (!notActor.ok) expect(notActor.errors.join()).toContain('actor（もとの名前 counterpart）')
   })
 
-  it('the old name reads as marked, the new name as not, unless the type says', () => {
+  it('an actor is marked under either name unless it says auto_match: false (owner 2026-12-14)', () => {
     expect(autoMatchesIdentity(def('implements: [counterpart]'))).toBe(true)
-    expect(autoMatchesIdentity(def('implements: [actor]'))).toBe(false)
-    expect(autoMatchesIdentity(def('implements: [actor]\nauto_match: true'))).toBe(true)
+    expect(autoMatchesIdentity(def('implements: [actor]'))).toBe(true)
+    expect(autoMatchesIdentity(def('implements: [actor]\nauto_match: false'))).toBe(false)
     expect(autoMatchesIdentity(def('implements: [counterpart]\nauto_match: false'))).toBe(false)
     expect(autoMatchesIdentity(task())).toBe(false)
   })
 
-  it('a new version changes whether records are matched only by saying so', () => {
-    const before = def('implements: [counterpart]')
-    // Renamed to the new name alone: matching would stop with no word — breaking.
-    expect(compareTypeDefinitions(before, def('implements: [actor]', 2)).breaking.join()).toContain('auto_match')
-    // Said: kept on, or taken off on purpose.
-    expect(compareTypeDefinitions(before, def('implements: [actor]\nauto_match: true', 2)).breaking).toEqual([])
-    expect(compareTypeDefinitions(before, def('implements: [counterpart]\nauto_match: false', 2)).breaking).toEqual([])
-    // A mark written once and then left out changes it too.
-    expect(compareTypeDefinitions(def('implements: [actor]\nauto_match: true'), def('implements: [actor]', 2)).breaking.join()).toContain('auto_match')
-    // Saying what it already was is an ordinary change.
-    const same = compareTypeDefinitions(before, def('implements: [counterpart]\nauto_match: true', 2))
-    expect(same).toMatchObject({ changed: true, breaking: [], versionProblem: null })
+  it('renaming counterpart to actor is an ordinary change: the mark carries over', () => {
+    const r = compareTypeDefinitions(def('implements: [counterpart]'), def('implements: [actor]', 2))
+    expect(r).toMatchObject({ changed: true, breaking: [], versionProblem: null })
   })
 
   it('points out a field written with the new name where it keeps its old one (actor_kind)', () => {

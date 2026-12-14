@@ -17,7 +17,7 @@
  * is left out as if it did not exist (counts included). At most SIMILAR_MAX.
  * A search that cannot be asked now leaves ACB's own records (`unavailable`).
  */
-import { autoMatchAllowed, identityKeysOf, isFreeMailDomain } from '../../shared/core/identity'
+import { identityKeysOf, keysTie, type GroupMember } from '../../shared/core/identity'
 import { MEETING_TYPE } from '../../shared/core/minutes'
 import type { SimilarRule } from '../../shared/core/plugins'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -34,8 +34,8 @@ import type { OperationChecks } from './plugin-operation-checks'
 import { isObj, type PluginOperationDeps } from './plugin-operation-common'
 import { TITLE_MAX } from './plugin-operation-inputs'
 import { linkAllowed, readsRecordNow, recordReader } from './record-access'
-import { currentTypes, markedActorTypes } from './record-index'
-import { implementsInterface, recordCarriesMark } from '../../shared/core/record-types'
+import { currentTypes } from './record-index'
+import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
 import { readableCandidates } from './records'
 
 /** One search carries up to 2 相手 and 3 words (within the wire's `maxSearchGroups`; checked in createOperationSimilar). */
@@ -49,46 +49,51 @@ export function titleWords(title: string): string[] {
 }
 
 export function createOperationSimilar(
-  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'connector' | 'importer' | 'wire' | 'roleOf'> & { checks: Pick<OperationChecks, 'newRecordChecks' | 'precheckFor'> },
+  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'connector' | 'importer' | 'wire' | 'roleOf' | 'sameActor'> & { checks: Pick<OperationChecks, 'newRecordChecks' | 'precheckFor'> },
 ) {
-  const { companyData, connector, importer, checks, wire } = deps
+  const { companyData, connector, importer, checks, wire, sameActor } = deps
   if (COUNTERPART_GROUPS + NAME_WORDS > wire.maxSearchGroups) throw new Error('similar records: more search groups than the outside system takes')
 
-  /** The 相手 the request is about: its meeting's 相手, with its 名寄せ identity and the same company domain — only records the member reads. */
+  /**
+   * The 相手 the request is about: its meeting's 相手 the member reads, with what the member is told is one with them
+   * (`sameActor`: their 名寄せ group through records they read) and the 相手 automatic matching would put with them by
+   * their keys as they read now (`keysTie`: both marked, same kind, the same company domain — never a free-mail one; a
+   * domain that came in after the record joined its group too). A 相手 a person split off (held) is never widened nor
+   * reached (plugins.md "Similar records", identity.md).
+   */
   function counterpartsOf(member: Member, handle: CompanyData, meetingId: string | null): string[] {
     if (meetingId === null || !RECORD_ID_RE.test(meetingId)) return []
     const reader = recordReader(member, handle.scopes.listWithRules())
     const meeting = handle.records.byIds([meetingId])[0]
     if (!meeting || meeting.type !== MEETING_TYPE || meeting.removedAt !== null || !reader.record(meeting)) return []
-    const counterpartTypes = new Set([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'actor')).map(([n]) => n))
-    // The same domain stands for the same 相手 only as automatic matching would join them: both records carry the mark
-    // 「自動でまとめる」 (`autoMatchAllowed`, `recordCarriesMark`; identity.md). An unmarked 相手 — also one made before its
-    // type was marked — is widened only by its identity (what a person approved).
-    const marks = markedActorTypes(handle.records)
-    const carries = (r: RecordRow | undefined) => !!r && counterpartTypes.has(r.type) && recordCarriesMark(marks.get(r.type), r)
-    const markedTypes = [...marks.keys()].filter(t => counterpartTypes.has(t))
+    const types = currentTypes(handle.records)
+    const counterpartTypes = new Set([...types].filter(([, t]) => implementsInterface(t.definition, 'actor')).map(([n]) => n))
     // Only the 相手 the member can follow from the meeting are where it starts (a link they may follow to a
-    // record they read): one they cannot read must not lead to its 名寄せ group or its domain, and a 相手 a
-    // person split off (held) is not widened to its group (plugins.md "Similar records").
+    // record they read): one they cannot read must not lead to its 名寄せ group or its domain.
     const linked = handle.records.linksFrom([meeting.id]).filter(l => l.name === 'counterpart' && l.targetId).map(l => l.targetId as string)
     const first = handle.records.byIds(linked)
       .filter(r => r.removedAt === null && counterpartTypes.has(r.type) && linkAllowed(meeting, r) && reader.record(r)).map(r => r.id)
-    const ids = new Set<string>(first)
-    // A held 相手 (split off by a person) means "not what its address or domain stands for": never widened, never reached.
-    const held = (id: string) => handle.identities.member(id)?.held === true
-    for (const id of first) {
-      const m = handle.identities.member(id)
-      if (m?.held) continue
-      if (m) for (const x of handle.identities.members(m.identityId)) if (!x.held) ids.add(x.recordId)
-      const s = handle.records.states([id])[0]
-      const domain = s ? identityKeysOf(fieldsOf(s.fields)).domain : null
-      const start = carries(handle.records.byIds([id])[0])
-      if (domain && !isFreeMailDomain(domain) && start && markedTypes.length > 0) {
-        // The first SCAN the member reads, not held and marked (cut after those checks: records.md "No leaks").
-        const same = readableCandidates(handle.records, { types: markedTypes, fields: [{ name: 'domain', values: [domain] }] },
-          r => reader.record(r) && !held(r.id) && autoMatchAllowed({ marked: start }, { marked: carries(handle.records.byIds([r.id])[0]) }), SCAN)
-        for (const r of same.rows) ids.add(r.id)
-      }
+    const starts = first.filter(id => handle.identities.member(id)?.held !== true)
+    // Its group as the member sees it (new 相手 caught up first, so every live 相手 below is a member).
+    const ids = new Set<string>([...first, ...(sameActor?.(member, starts) ?? [])])
+    // A 相手 as automatic matching reads it now: its current keys and its type's mark.
+    const asMatched = (r: RecordRow): GroupMember | null => {
+      const m = handle.identities.member(r.id)
+      if (!m) return null
+      const s = handle.records.states([r.id])[0]
+      const keys = identityKeysOf(s ? fieldsOf(s.fields) : {})
+      return { recordId: r.id, ...keys, held: m.held, marked: autoMatchesIdentity(types.get(r.type)?.definition) }
+    }
+    for (const start of handle.records.byIds(starts)) {
+      const a = asMatched(start)
+      if (!a || a.kind !== 'company' || a.domain === null) continue
+      // The first SCAN the member reads that automatic matching would tie to it (cut after those checks: records.md "No leaks").
+      const same = readableCandidates(handle.records, { types: [...counterpartTypes], fields: [{ name: 'domain', values: [a.domain] }] }, r => {
+        if (!reader.record(r)) return false
+        const b = asMatched(handle.records.byIds([r.id])[0])
+        return b !== null && keysTie(a, { ...b, email: null })
+      }, SCAN)
+      for (const r of same.rows) ids.add(r.id)
     }
     return handle.records.byIds([...ids]).filter(r => r.removedAt === null && counterpartTypes.has(r.type) && reader.record(r)).map(r => r.id)
   }

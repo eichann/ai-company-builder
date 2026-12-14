@@ -120,7 +120,6 @@ export const IMPLEMENTS_READS: Record<string, string> = {
   'shared/core/record-types.ts\tvalidateTypeDefinition': 'the parser reads the YAML key and checks each name with isInterfaceName',
   'shared/core/record-types.ts\twritesNewInterfaceName': 'whether a definition spells a claim with a new name (isNewInterfaceName), for old apps and plugins\' minimum app',
   'shared/core/record-types.ts\twithLegacyInterfaceNames': 'rewrites each claim to its old name for an app from before the rename (legacyInterfaceName)',
-  'shared/core/record-types.ts\tautoMatchesIdentity': 'whether a claim of actor is spelled with its old name counterpart (legacyInterfaceName): the type matched automatically before the mark existed',
   'shared/core/record-types.ts\tcompareTypeDefinitions': 'every claim of the earlier version must still be claimed (asked through implementsInterface)',
   'shared/core/interface-usage.ts\tinterfaceUsage': 'enumerates the claims, each name made canonical',
   'shared/core/interface-usage.ts\tinterfaceImpact': 'enumerates the claims, each checked with interfaceProblems',

@@ -299,6 +299,18 @@ describe('discovery', () => {
     // 名寄せ: the outside participants' company is the meeting's 相手 even without a まとまり (never a まとまり without a click).
     const customer = (db.prepare("SELECT id FROM records WHERE company_id = ? AND type = 'customer'").get(CO) as Json).id as string
     expect(linkOf(salesId, 'counterpart')).toBe(customer)
+    // An attendee's domain finds a 相手 only of a type carrying the mark 「自動でまとめる」 (design 2026-12-13 §9-5, agy 2026-12-14):
+    // with it taken off, the 顧客's 案件 are not offered by the domain.
+    const latest = db.prepare("SELECT version, definition, source FROM record_types WHERE company_id = ? AND name = 'customer' ORDER BY version DESC LIMIT 1").get(CO) as { version: number; definition: string; source: string }
+    db.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)')
+      .run(CO, 'customer', latest.version + 1, JSON.stringify({ ...JSON.parse(latest.definition), autoMatch: false }), latest.source, '2026-11-06T00:00:00.000Z')
+    try {
+      const off = await textOf('mn-sato', salesId)
+      expect(off.status, off.text).toBe(200)
+      expect(off.body.data.candidates.map((c: Json) => c.title)).toEqual([])
+    } finally {
+      db.prepare("DELETE FROM record_types WHERE company_id = ? AND name = 'customer' AND version = ?").run(CO, latest.version + 1)
+    }
     const t = await textOf('mn-sato', salesId)
     expect(t.status, t.text).toBe(200)
     expect(t.body.data.bundle).toBeNull()

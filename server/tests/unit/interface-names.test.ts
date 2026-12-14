@@ -133,8 +133,8 @@ describe('old and new names are one meaning', () => {
     // Dropping the interface is still breaking, whichever spelling.
     expect(compareTypeDefinitions(file, guest('outside_event', 'work', 2)).breaking).toContainEqual(expect.stringContaining('actor'))
     expect(compareTypeDefinitions(stored, guest('outside_event', 'request', 2)).breaking).toContainEqual(expect.stringContaining('counterpart'))
-    // The rename alone, without saying it, would stop matching: that one thing is breaking.
-    expect(compareTypeDefinitions(stored, guest('actor', 'work', 2)).breaking).toEqual([expect.stringContaining('auto_match')])
+    // The rename alone keeps matching on (owner 2026-12-14): an ordinary change.
+    expect(compareTypeDefinitions(stored, guest('actor', 'work', 2)).breaking).toEqual([])
   })
 
   it('a company extension written one way of a plugin type written the other: no conflict', () => {

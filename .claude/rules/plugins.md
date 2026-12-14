@@ -1940,12 +1940,13 @@ operations:
 - Found, in this order, at most `SIMILAR_MAX` (5), each a live record of the create's type the
   member may read (an unreadable one does not exist — no count), not from an old connection:
   1. `counterpart`: records of that type linking to the request's 相手 — the 相手 of its meeting
-     (`basis.meetingId`), every record of that 相手's 名寄せ identity (`identity.md`) and the 相手
-     records with the same company domain (`identityKeysOf`, never a free-mail domain) — only 相手
+     (`basis.meetingId`), its 名寄せ group as the member sees it (`identities.sameActor`: tied through
+     records they read, `identity.md`) and the 相手 automatic matching would tie to it by its company
+     domain as both read now (`keysTie`: both marked, both company, never a free-mail domain) — only 相手
      the member may read (the first 50 of them, newest first, counted after the read check: 2026-12-13,
      records.md "No leaks"; starting only from the meeting's 相手 the member reads and may follow, `identity.md`;
      a held 相手 — split off by a person — is neither widened by its domain nor reached through one; the domain
-     widens only between 相手 whose types both carry the mark 「自動でまとめる」, `identity.md` "The mark");
+     widens only between marked 相手, `identity.md` "The mark");
   2. the connector's search (read only, the member's key and checks as any read; nothing written):
      `counterpart.property EQ <outside id>` for up to 2 of those 相手 that this plugin imported
      through the current connection, and `CONTAINS_TOKEN` on the mapping's title property for up to
