@@ -9,6 +9,7 @@
  *   consultation gets the general words and keeps its session.
  */
 import { test, after } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
@@ -57,7 +58,7 @@ const REFUSAL = 'API Error: Opus 5.5\'s safeguards flagged this message (https:/
 async function chatTurn(narrowing: TurnNarrowing, agent: ReturnType<typeof fakeAgent>, appSessionId: string, texts: string[], extra: Record<string, unknown> = {}) {
   const { startChatServer } = await import('../electron/chat-server')
   let body = ''
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     createConnection: () => narrowedConnection(agent.connection, 'claude-code', narrowing),

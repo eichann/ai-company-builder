@@ -46,7 +46,7 @@ import type { AgentSandboxSettings } from '../../shared/core/agent-sandbox'
 import { CHOICE_PART_TYPE, type ChoicePromptRecord, type ChoiceResult } from '../shared/choice-prompt'
 import { createAgentConnection, type AgentHost } from './agents/registry'
 import { AGENTS, isAgentId, modelHasLargeContext, type AgentId } from '../shared/agents/registry'
-import { createFileSystemTools, createSkillTools } from './chat-tools'
+import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
 import { carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
@@ -80,7 +80,22 @@ export interface AiTurnToolCeiling {
   builtinTools: string[]
 }
 
+/** What a request names of where its AI works: only a choice among the places main knows (features/chat/place.ts). */
+export interface ChatPlaceRequest { companyId?: unknown; companyRootPath?: unknown; workingDirectory?: unknown }
+/** Where a turn's AI works, as main decided it. */
+export interface ChatPlace { companyId: string; companyRoot: string; workingDirectory: string }
+/** The refusal of a turn whose place main does not know (the screen shows `error` as it is). */
+export const CHAT_PLACE_REFUSED_CODE = 'CHAT_PLACE_REFUSED'
+
 export interface ChatServerConfig extends AgentHost {
+  /**
+   * Where a turn's AI works, decided by main (features/chat/place.ts): the request's company, company folder and
+   * working folder only pick among the places main knows. null — or no decider at all — refuses the turn before
+   * anything of it starts; the turn then uses only what this answered (sandbox, write guard, tools, prompt).
+   */
+  chatPlace?: (request: ChatPlaceRequest) => Promise<ChatPlace | null>
+  /** The sentence a refused place shows. */
+  chatPlaceRefused?: string
   /** How a turn's agent is started; tests hand in a fake agent to see what the chat server gives it. Default: the registry's. */
   createConnection?: (id: AgentId, host: AgentHost) => AgentConnection
   /** Runs one of the app's AI commands in the window showing the consultation (features/app-commands/ipc.ts). */
@@ -438,13 +453,16 @@ export async function startChatServer(config: ChatServerConfig) {
 
   // POST /api/chat
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request body as parsed, read field by field below
-  const chatTurn = async (c: Context, body: any) => {
+  const chatTurn = async (c: Context, requested: any) => {
+    // Where this turn's AI works is main's decision, before anything of the turn starts (marks, the agent, the sandbox).
+    const place = config.chatPlace && requested && typeof requested === 'object' ? await config.chatPlace(requested).catch(() => null) : null
+    if (!place) return c.json({ error: config.chatPlaceRefused ?? 'この相談の会社フォルダを確かめられませんでした。', code: CHAT_PLACE_REFUSED_CODE }, 403)
+    const body = { ...requested, companyId: place.companyId, companyRootPath: place.companyRoot, workingDirectory: place.workingDirectory }
     const {
       messages,
       systemPrompt,
       workingDirectory,
       activeDepartment,
-      skillInfo,
       images,
       modelId,
       effort,
@@ -467,7 +485,6 @@ export async function startChatServer(config: ChatServerConfig) {
     }: ChatRequestOptions & {
       messages: UIMessage[]
       systemPrompt?: string
-      skillInfo?: { skillFolderPath: string }
     } = body
 
     const authMode = requestedAuthMode || config.getAuthMode()
@@ -888,15 +905,13 @@ export async function startChatServer(config: ChatServerConfig) {
       }) : connection.createChatModel(modelRequest)
     } catch (error) { turn?.end('failed'); void records?.close(); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
 
-    // API key mode: add filesystem tools + optional skill tools
+    // API key mode: add filesystem tools
     const tools = (() => {
       if (connection.ownsConversation) return undefined
       const toolEvents = turnToolEvents(host, authMode, modelRequest)
       const places = { companyRoot: companyRootPath, allowed: config.localPaths }
       const fsTools = workingDirectory ? createFileSystemTools(workingDirectory, config.requestToolApproval, writeGuard, toolEvents, turnEnv, turnStop?.toolStopped, places) : undefined
-      const skillTools = skillInfo?.skillFolderPath ? createSkillTools(skillInfo.skillFolderPath, toolEvents, turnStop?.toolStopped, places) : undefined
-      if (!fsTools && !skillTools) return undefined
-      return { ...fsTools, ...skillTools }
+      return fsTools
     })()
 
     let inputMessages = messages
