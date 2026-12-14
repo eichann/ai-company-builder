@@ -81,6 +81,21 @@ export interface ConnectorChangeRow {
   change: string
 }
 
+/** A sealed connector secret, for the operator's re-wrap under a new KEK (broker-vault.ts `rewrapAll`). */
+export type SealedConnectorSecret =
+  | { kind: 'google-client'; companyId: string; sealed: SealedSecret }
+  | { kind: 'grant'; companyId: string; provider: ConnectorProvider; grantId: string; sealed: SealedSecret }
+
+/** Every sealed connector secret of every company (the control plane, like the broker keys' re-wrap). */
+export interface ConnectorSecretRewrap {
+  all(): SealedConnectorSecret[]
+  /**
+   * Write the re-wrapped secret only while the row still holds the one read (`secret.sealed`): a secret replaced,
+   * revoked or stopped meanwhile (its token cleared) wins: false, nothing written — a re-wrap never brings a stopped grant back.
+   */
+  save(secret: SealedConnectorSecret, next: SealedSecret): boolean
+}
+
 export interface ConnectorRepository {
   // The company's OAuth client (one per company).
   client(): OAuthClientRow | null

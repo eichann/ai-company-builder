@@ -85,6 +85,8 @@ export const outboundMailSchema = `
     );
 
     CREATE INDEX IF NOT EXISTS idx_outbound_sends_message ON outbound_sends(company_id, message_id, started_at);
+    -- the daily send limit's count (outbound-mail.md "Daily send limit")
+    CREATE INDEX IF NOT EXISTS idx_outbound_sends_user_day ON outbound_sends(company_id, by_user, started_at);
     CREATE INDEX IF NOT EXISTS idx_outbound_mails_finished ON outbound_mails(company_id, finished_at);
 `
 

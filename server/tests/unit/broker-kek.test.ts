@@ -8,10 +8,15 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import { randomBytes } from 'crypto'
+import Database from 'better-sqlite3'
 import { loadKekFile } from '../../src/adapters/kek-file'
+import { kekFingerprint, localSecretCipher } from '../../src/adapters/local-secret-cipher'
+import { sqliteKeyBrokerRepository } from '../../src/adapters/sqlite/key-broker'
+import { initDatabase } from '../../src/db'
+import { createBrokerVault } from '../../src/services/broker-vault'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const run = promisify(execFile)
@@ -83,4 +88,55 @@ describe('generating a KEK (operator command)', () => {
     expect(readFileSync(target, 'utf8')).toBe(before)
     expect((await gen(join(dataDir, 'kek'), { DATA_DIR: dataDir })).code).toBe(1)
   }, 30_000)
+})
+
+describe('rotating the KEK (operator command)', () => {
+  const cli = resolve(__dirname, '../../src/cli/rotate-broker-kek.ts')
+  const rotate = (args: string[], env: Record<string, string>) =>
+    run(process.execPath, ['--import', 'tsx', cli, ...args], { cwd: resolve(__dirname, '../..'), env: { ...process.env, ...env } })
+      .then(r => ({ code: 0, out: r.stdout + r.stderr }), (e: { code: number; stdout: string; stderr: string }) => ({ code: e.code, out: e.stdout + e.stderr }))
+  const FAKE = 'fake-test-key-NOT-REAL-rotate-0123456789'
+
+  it('moves a stored key to the new KEK (opens with it alone), prints no key, and a second run has nothing left', async () => {
+    const data = join(dir, 'rotate-data')
+    const oldKek = randomBytes(32)
+    const newKek = randomBytes(32)
+    const oldFile = kekFile('rotate-old', oldKek.toString('base64'))
+    const newFile = kekFile('rotate-new', newKek.toString('base64'))
+    const { mkdirSync } = await import('fs')
+    mkdirSync(data, { recursive: true })
+    const conn = new Database(join(data, 'app.sqlite'))
+    initDatabase(conn)
+    const at = new Date().toISOString()
+    conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('c1', 'c1', 'c1', 'u', at, at)
+    const keys = sqliteKeyBrokerRepository(conn)
+    const sealed = await createBrokerVault({ brokerKeys: keys, brokerCipher: { enabled: true, cipher: localSecretCipher(oldKek) } }).seal('c1', 'k1', FAKE)
+    keys.insert({
+      id: 'k1', companyId: 'c1', scope: 'company', ownerUserId: null, service: 'gemini', displayName: 'Gemini', last4: 'REAL',
+      destinations: '{"hosts":["generativelanguage.googleapis.com"],"pathPrefixes":[],"models":[]}', audience: '{"everyone":true}', caps: '{}',
+      allowPrivateContent: false, status: 'active', kekId: sealed.kekId, createdAt: at, createdBy: 'u', updatedAt: at, updatedBy: 'u', secretUpdatedAt: at,
+    }, sealed, { id: 'h1', changedAt: at, changedBy: 'u', keyId: 'k1', action: 'create', change: '{}' })
+    conn.close()
+
+    // A DATA_DIR that is not the server's: refused, and no empty database made there (it would report success).
+    const elsewhere = join(dir, 'rotate-elsewhere')
+    mkdirSync(elsewhere)
+    expect((await rotate([oldFile, newFile], { DATA_DIR: elsewhere })).code).toBe(1)
+    expect(existsSync(join(elsewhere, 'app.sqlite'))).toBe(false)
+
+    const env = { DATA_DIR: data }
+    expect((await rotate([oldFile], env)).code).toBe(2)
+    expect((await rotate([oldFile, oldFile], env)).code).toBe(1)
+    const r = await rotate([oldFile, newFile], env)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('Re-wrapped 1 secret(s)')
+    expect(r.out).toContain(`local:${kekFingerprint(newKek)}`)
+    for (const secret of [FAKE, oldKek.toString('base64'), newKek.toString('base64')]) expect(r.out).not.toContain(secret.slice(0, 12))
+    expect((await rotate([oldFile, newFile], env)).out).toContain('Re-wrapped 0 secret(s)')
+
+    const after = new Database(join(data, 'app.sqlite'))
+    const onlyNew = createBrokerVault({ brokerKeys: sqliteKeyBrokerRepository(after), brokerCipher: { enabled: true, cipher: localSecretCipher(newKek) } })
+    expect(await onlyNew.reveal('c1', 'k1')).toBe(FAKE)
+    after.close()
+  }, 60_000)
 })

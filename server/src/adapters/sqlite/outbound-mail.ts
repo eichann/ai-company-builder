@@ -210,6 +210,10 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
       return (conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND by_user = ? AND started_at >= ? AND outcome IN ('sending', 'sent', 'unknown')
         ORDER BY started_at, rowid LIMIT ?`).all(companyId, userId, since, limit) as SendRow[]).map(toSend)
     },
+    sendsStartedSince(userId, since) {
+      return (conn.prepare('SELECT COUNT(*) AS n FROM outbound_sends WHERE company_id = ? AND by_user = ? AND started_at >= ?')
+        .get(companyId, userId, since) as { n: number }).n
+    },
     sentDomains() {
       const rows = conn.prepare(`SELECT s.message_id, v.to_json, v.cc_json FROM outbound_sends s
         JOIN outbound_mail_versions v ON v.company_id = s.company_id AND v.message_id = s.message_id AND v.version = s.version

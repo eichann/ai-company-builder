@@ -93,6 +93,24 @@ export const BROKER_DAY_UTC_OFFSET_MINUTES = Number.isFinite(Number(process.env.
   ? Number(process.env.BROKER_DAY_UTC_OFFSET_MINUTES)
   : 540
 
+/** A member's sends through ACB per company day when `MAIL_DAILY_SEND_LIMIT` says nothing usable (owner decision 2026-12-14). */
+export const MAIL_DAILY_SEND_LIMIT_DEFAULT = 300
+
+/**
+ * How many sends (mails and Slack replies, outbound-mail.md "Daily send limit") one member may start per company day:
+ * `MAIL_DAILY_SEND_LIMIT` (1–100000), else the default — never unlimited. Read once when the app is built.
+ */
+export function mailDailySendLimit(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  return wholeNumberSetting(env, 'MAIL_DAILY_SEND_LIMIT', 1, 100_000, MAIL_DAILY_SEND_LIMIT_DEFAULT)
+}
+
+/** A whole-number env setting within min–max; anything else (unset, blank, a typo, out of range) is the fallback. */
+function wholeNumberSetting(env: Readonly<Record<string, string | undefined>>, name: string, min: number, max: number, fallback: number): number {
+  const raw = env[name]
+  const n = Number(raw)
+  return raw !== undefined && raw.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback
+}
+
 /**
  * Who may create companies: `operator` (default), later `approved` /
  * `self_serve` (services/company-creation-policy.ts). Raw value; the
@@ -331,11 +349,7 @@ export function trustedProxies(env: Readonly<Record<string, string | undefined>>
 export function webhookAddressLimits(env: Readonly<Record<string, string | undefined>> = process.env): {
   failuresPerMinute: number; requestsPerMinute: number; maxAddresses: number; trustedProxies: string[]
 } {
-  const read = (name: string, min: number, max: number, fallback: number) => {
-    const raw = env[name]
-    const n = Number(raw)
-    return raw !== undefined && raw.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback
-  }
+  const read = (name: string, min: number, max: number, fallback: number) => wholeNumberSetting(env, name, min, max, fallback)
   return {
     failuresPerMinute: read('ACB_WEBHOOK_FAILURES_PER_MINUTE', 1, 100_000, 60),
     requestsPerMinute: read('ACB_WEBHOOK_REQUESTS_PER_MINUTE', 1, 1_000_000, 600),

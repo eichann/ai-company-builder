@@ -419,6 +419,44 @@ docker compose up -d api   # the log says "Key broker: on"
 - Store a copy of its contents in a password manager, off the server. Without it, every stored
   key is unreadable after a loss of the server.
 
+#### Rotating the KEK
+
+Do this when the KEK may have been exposed, or on your own schedule. Everything sealed with it
+(API keys, webhook secrets, the Google and Slack connections' secrets and members' permissions)
+moves to the new KEK; nobody has to register anything again.
+
+```bash
+( set -eu                                                       # any step failing stops here: nothing after it runs
+  unset BROKER_KEK_HOST_FILE                                    # the value in .env decides, not one exported in the shell
+  DC="docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml"
+  OLD=$(grep '^BROKER_KEK_HOST_FILE=' .env | cut -d= -f2- | tr -d '"'"'"' ')
+  NEW=/etc/acb/broker-kek-$(date +%Y%m%d)                       # a new name each time (the generator never overwrites)
+  $DC run --rm --no-deps --user 0:0 -v /etc/acb:/kek api \
+    node --import tsx src/cli/generate-broker-kek.ts "/kek/$(basename "$NEW")"
+  sudo chown --reference="$OLD" "$NEW"                          # ACB_UID:ACB_GID, as the old one; mode 600
+  $DC stop api                                                  # a running api knows only the old KEK
+  sudo cp -a data "data.before-kek-rotation-$(date +%Y%m%d)"    # a backup (it still needs the old KEK)
+  $DC run --rm --no-deps -v "$OLD:/run/kek/previous:ro" -v "$NEW:/run/kek/next:ro" api \
+    node --import tsx src/cli/rotate-broker-kek.ts /run/kek/previous /run/kek/next
+  sed -i "s|^BROKER_KEK_HOST_FILE=.*|BROKER_KEK_HOST_FILE=$NEW|" .env
+  $DC up -d api                                                 # reached only after "0 failed"; the log names the new id
+)
+```
+
+- Each file is mounted on its own, read-only: the api's user may not enter the root-only `/etc/acb`.
+- Written for the production compose file (Step 2); with the root `docker-compose.yml`, drop
+  `--project-directory . -f …` from `DC`.
+- **If `rotate-broker-kek.ts` reports failures** (exit 1), `.env` and the api are left as they
+  were, but some secrets are already under the new KEK: **do not start the api.** Keep both files
+  and run that command again (`OLD` is still the file in `.env`, `NEW` today's
+  `/etc/acb/broker-kek-<date>`), then the `sed` and `up` lines, once it says `0 failed` — a second
+  run moves only what is left. If it keeps failing, put `data/` back from the backup and start on
+  the old KEK. A failure before it (generating, stopping, the backup) moved nothing: fix the cause,
+  start the api again if it was stopped, and delete a new KEK file it made before starting over.
+- A member who was signing in with Google or Slack at that moment presses the button again.
+- Store the new file's copy in the password manager. Keep the old one as long as you keep backups
+  taken before the rotation (they open only with it); then destroy it.
+
 ### Ports
 
 | Port | Service | Binding | Purpose |

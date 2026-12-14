@@ -83,8 +83,8 @@ core connector serving the roles 予定を読む / メールを読む・送る /
   refused`, never the message): `minutes.md` "When Google refuses the text".
 - Nothing secret is ever answered, logged or stored in plain text (test below). Seals use the
   broker's KEK; without one (`vault-off`) nothing can be registered or used. `rewrapAll` (KEK
-  rotation) does not yet re-wrap these rows — `envelopeSecretCipher(current, previous)` keeps
-  opening them while the old KEK is loaded.
+  rotation, `key-broker.md` "Rotating the KEK") re-wraps the client secret and members' refresh tokens
+  under the binding they were sealed with (`googleClientSealContext`, `grantSealContext`), compare-and-set.
 
 ## Scopes (`shared/core/google.ts`)
 

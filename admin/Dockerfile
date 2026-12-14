@@ -11,7 +11,7 @@
 # ---------------------------------------------------------------------------
 # deps: install the admin's dependencies from the committed lockfile
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS deps
+FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS deps
 
 WORKDIR /app
 
@@ -58,7 +58,7 @@ RUN pnpm build
 # ---------------------------------------------------------------------------
 # runtime (default target): the standalone server only
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS runtime
+FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS runtime
 
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \

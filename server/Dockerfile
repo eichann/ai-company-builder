@@ -8,7 +8,7 @@
 # ---------------------------------------------------------------------------
 # deps: install the server's dependencies from the lockfile
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS deps
+FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS deps
 
 # Toolchain for better-sqlite3 in case no prebuilt binary matches (it normally
 # downloads one; node-gyp compiling from source is the fallback). Build stage
@@ -77,7 +77,7 @@ RUN node --import tsx src/cli/build-manual.ts manual manual manual-site \
 # ---------------------------------------------------------------------------
 # runtime
 # ---------------------------------------------------------------------------
-FROM node:20-slim
+FROM node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
 
 WORKDIR /app
 

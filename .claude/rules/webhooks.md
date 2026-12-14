@@ -146,7 +146,7 @@ rules above do not depend on it). Production's Caddy is a stock build without a 
   during a rotation's grace, `previous_secret_sealed` + `previous_valid_until` (vault purpose `acb-webhook-endpoint`,
   bound to company + endpoint; **re-wrapped with the broker's keys by `rewrapAll`**, `WebhookSecretRewrap`, whose write
 is a compare-and-set on the sealed value read — a rotation or revocation made during the re-wrap wins, so a re-wrap
-never brings a revoked secret back; nothing calls `rewrapAll` in production yet);
+never brings a revoked secret back, and the lost write counts as failed; the operator's `cli/rotate-broker-kek.ts` calls it, `key-broker.md` "Rotating the KEK");
   `secret_version` (+ 1 per rotation / revocation, the compare-and-set key); `connection_id`; who / when created,
   secret set, changed.
 - `outside_events`: plugin, **the package it came under** (`plugin_version`, `plugin_fingerprint`), `connection_id`,

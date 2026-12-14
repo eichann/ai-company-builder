@@ -598,6 +598,7 @@ describe('retention (fake clock)', () => {
     expect(sent.length).toBe(2)
     let nowMs = Date.parse(sent[1].finished_at)
     const service = createOutboundMailService({
+      dailySendLimit: 300,
       companyData, transactions: sqliteTransactions(db),
       clock: { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() },
       ids: { newId: () => 'x', newToken: () => 'x' },
@@ -1081,6 +1082,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     const nowMs = Date.now() + 31 * 24 * 3600_000
     const clock = { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() }
     const service = createOutboundMailService({
+      dailySendLimit: 300,
       companyData, transactions: sqliteTransactions(db), clock, ids: { newId: () => 'x', newToken: () => 'x' },
       writer: null as never, digest: () => '', members: () => [], meetingAttendees: async () => null,
       bundleContacts: async () => ({ ok: false, reason: 'x' }), mail: { senderAccount: async () => ({ ok: false, reason: 'unavailable' }), send: async () => ({ ok: false, kind: 'not-sent', reason: 'x' }) },
@@ -1488,6 +1490,9 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   const contactsRight = { now: true }
   /** The sender's role and the company's other members as `roleOf` / `members` answer them now (follow-up round 3). */
   const world = { role: 'member' as string | null, tanaka: true, afterSend: null as (() => void) | null }
+  /** The service's clock: the real one unless a test sets `at` (the daily send limit's days). */
+  const clockAt = { ms: null as number | null }
+  const clock = { nowMs: () => clockAt.ms ?? Date.now(), now: () => new Date(clockAt.ms ?? Date.now()).toISOString() }
 
   beforeAll(async () => {
     const { createOutboundMailService } = await import('../../src/services/outbound-mail')
@@ -1503,7 +1508,8 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     })
     const { concernedOver } = await import('../helpers/concerned')
     service = createOutboundMailService({
-      companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => world.role,
+      dailySendLimit: 300,
+      companyData, concerned: concernedOver(companyData), transactions, clock, ids: randomIds, writer, roleOf: () => world.role,
       payloads: createFixedPayloads({ companyData, clock: systemClock }),
       digest: text => createHash('sha256').update(text).digest('hex'),
       members: () => [
@@ -1835,6 +1841,94 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     const r = await service.send(sato, d.id, { hash: now.hash })
     expect(r.ok, JSON.stringify(r)).toBe(true)
     expect(posted).toEqual(['直した返事です。'])
+  })
+
+  describe('the daily send limit: 300 sends per member per company day (outbound-mail.md "Daily send limit", owner decision 2026-12-14)', () => {
+    // 2099-03-10 12:00 in Japan (far ahead, so the file's real-clock sends never fall on it); that day began
+    // 2099-03-09T15:00Z and ends 2099-03-10T15:00Z.
+    const NOON = Date.parse('2099-03-10T03:00:00Z')
+    const DAY_START = Date.parse('2099-03-09T15:00:00Z')
+    const DAY_END = Date.parse('2099-03-10T15:00:00Z')
+    let seeded = 0
+    async function seed(co: string, user: string, n: number, atMs: number) {
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      const outbound = sqliteCompanyData(db).forCompany(co).outbound
+      const at = new Date(atMs).toISOString()
+      for (let i = 0; i < n; i++) {
+        const id = `outbound_message-seed${String(seeded++).padStart(10, '0')}`
+        outbound.insertMail({ messageId: id, authorId: user, fromEmail: 'seed@a-corp.example', meetingId: null, bundleId: null, createdAt: at, finishedAt: at, bodyDeletedAt: null })
+        expect(outbound.startSend({ id: `seed-${id}`, messageId: id, version: 1, hash: `sha256:${'0'.repeat(64)}`, by: user, startedAt: at })).toBe(true)
+        if (i % 3 === 1) outbound.finishSend(`seed-${id}`, 'not-sent', 'x', null, at)
+        if (i % 3 === 2) outbound.finishSend(`seed-${id}`, 'sent', null, `gseed${i}`, at)
+      }
+    }
+    let refusedDraft: Json
+
+    beforeAll(async () => {
+      clockAt.ms = NOON
+      // 佐藤's 299 sends today (any outcome counts: each was an attempt), 5 just before the day began; 田中's 400 today;
+      // the same user id's 400 in another company today — only the 299 from 0:00 on are 佐藤's in this company today.
+      await seed(CO, 'm-sato', 1, DAY_START) // exactly 0:00 counts
+      await seed(CO, 'm-sato', 298, DAY_START + 60_000)
+      await seed(CO, 'm-sato', 5, DAY_START - 60_000)
+      await seed(CO, 'm-tanaka', 400, NOON - 3600_000)
+      await seed(OTHER, 'm-sato', 400, NOON - 3600_000)
+    })
+    afterAll(() => {
+      clockAt.ms = null
+      for (const co of [CO, OTHER]) {
+        db.prepare("DELETE FROM outbound_sends WHERE company_id = ? AND id LIKE 'seed-%'").run(co)
+        db.prepare("DELETE FROM outbound_mails WHERE company_id = ? AND message_id LIKE 'outbound_message-seed%'").run(co)
+      }
+    })
+
+    it('the 300th send of the day goes; the 301st is refused in plain words with nothing sent; other members, companies and yesterday do not count', async () => {
+      const d300 = await draft('300通目')
+      const before = sent.length
+      const ok300 = await service.send(sato, d300.id, { hash: d300.hash })
+      expect(ok300.ok, JSON.stringify(ok300)).toBe(true)
+      expect(sent.length).toBe(before + 1)
+      refusedDraft = await draft('301通目')
+      const r = await service.send(sato, refusedDraft.id, { hash: refusedDraft.hash })
+      expect(r.ok).toBe(false)
+      expect(r.kind).toBe('rate-limited')
+      expect(r.body).toMatchObject({ code: 'DAILY_SEND_LIMIT', limit: 300, sentToday: 300, resetsAt: new Date(DAY_END).toISOString(), retryAfterSeconds: (DAY_END - NOON) / 1000 })
+      expect(r.body.error).toBe('今日はもう 300 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。')
+      expect(sent.length).toBe(before + 1)
+      expect(sendsOf(refusedDraft.id)).toEqual([])
+      expect(stateOf(refusedDraft.id).state).toBe('draft')
+      // A second press while a draft's send is still going answers 「送っている途中」, not the limit (the client then reads
+      // the draft again instead of saying nothing was sent).
+      const pressed = await draft('送っている途中')
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      expect(sqliteCompanyData(db).forCompany(CO).outbound.startSend({ id: 'seed-live', messageId: pressed.id, version: pressed.version, hash: pressed.hash, by: 'm-sato', startedAt: new Date(NOON).toISOString() })).toBe(true)
+      expect((await service.send(sato, pressed.id, { hash: pressed.hash })).body?.code).toBe('SEND_IN_PROGRESS')
+    })
+
+    it('a Slack reply goes through the same count: refused at the limit, nothing posted', async () => {
+      const thread = `C0CAP:${Math.floor(NOON / 1000)}.000300`
+      expect(services.inbox.receive(CO, 'm-sato', {
+        channel: 'chat', messageId: thread, references: [], threadRef: `slack:${thread}`, sourceRef: `slack:${thread}`,
+        occurredAt: new Date(NOON).toISOString(), subject: null, from: { address: 'slack:U0ONE' }, to: [{ address: 'slack-member:m-sato', memberId: 'm-sato' }],
+      })).toBe('created')
+      const interactionId = (db.prepare('SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND message_id = ?').get(CO, thread) as Json).interaction_id
+      const made = await service.create(sato, human, { interactionId, body: '上限の日の返事です。' })
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      const before = posted.length
+      const r = await service.send(sato, made.value.draft.id, { hash: made.value.draft.hash })
+      expect(r.body?.code).toBe('DAILY_SEND_LIMIT')
+      expect(posted.length).toBe(before)
+      expect(sendsOf(made.value.draft.id)).toEqual([])
+    })
+
+    it('opens again when the company day turns (0:00 in Japan), counted from the stored rows', async () => {
+      clockAt.ms = DAY_END - 1000
+      expect((await service.send(sato, refusedDraft.id, { hash: refusedDraft.hash })).body?.code).toBe('DAILY_SEND_LIMIT')
+      clockAt.ms = DAY_END
+      const r = await service.send(sato, refusedDraft.id, { hash: refusedDraft.hash })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      expect(sendsOf(refusedDraft.id)).toEqual([{ outcome: 'sent' }])
+    })
   })
 
   it('the normal path sends once to both; a double press sends exactly one mail', async () => {
