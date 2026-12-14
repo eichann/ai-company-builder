@@ -403,6 +403,13 @@ test('「元に戻す」 of a file whose name reads as a pattern puts back that 
   // The look-alikes keep the member's work: unchanged, and a deleted one stays deleted.
   assert.equal(fs.readFileSync(path.join(repo, 'note1.md'), 'utf-8'), 'mine\n')
   assert.equal(fs.existsSync(path.join(repo, 'ab.md')), false)
+  // A new file named like a pattern, already staged: only it leaves the index, a shared look-alike stays shared.
+  commitRepo(h.base, repo, { 'nx.md': 'shared\n' }, 'nx')
+  fs.writeFileSync(path.join(repo, 'n*.md'), 'new\n')
+  git(h.base, repo, ['add', '--', ':(literal)n*.md'])
+  assert.deepEqual(await h.invoke('git:revertFile', repo, 'n*.md', 'added'), { success: true })
+  assert.equal(fs.existsSync(path.join(repo, 'n*.md')), false)
+  assert.equal(git(h.base, repo, ['ls-files', '--', 'nx.md']).trim(), 'nx.md')
 })
 
 test('backup:list / backup:restore: both backup places, newest first, private ids, no way out of either', async () => {

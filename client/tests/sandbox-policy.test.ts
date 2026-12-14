@@ -45,6 +45,11 @@ test('enforce: secret places are unreadable for commands and for the Read tool (
     assert.ok(permissionsDeny.includes(`Read(/${place}/**)`), `Read deny ${place}`)
     assert.equal(codexFs[place], 'deny', `codex ${place}`)
   }
+  assert.ok(permissionsDeny.includes(`Read(/${HOME}/.codex/auth.json)`), 'the login file itself')
+  // Moved settings folders (CODEX_HOME, CLAUDE_CONFIG_DIR): the logins there are denied too.
+  const moved = resolveSandbox(settings, { ...host, agentConfigDirs: { codex: '/opt/codex-home/', claude: '~/cc' } })
+  assert.ok(moved.denyRead.includes('/opt/codex-home/auth.json'))
+  assert.ok(moved.denyRead.includes(`${HOME}/cc/.credentials.json`))
   // Every entry is absolute: a `~` the CLI might not expand is never handed over.
   for (const place of sandbox.filesystem.denyRead) assert.ok(place.startsWith('/'), place)
   // The company's own extra places are added.
