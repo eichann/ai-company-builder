@@ -65,14 +65,18 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
     if (!stands(member)) return refusal(member)
     c.set('user', user)
     c.set('member', member)
-    // After the body read: still a member, the role not taken down, and `c.var.member` with the role as it is now.
-    afterAwait.set(c, () => {
+    // `door`: the role the handler acts on — the role at the door, or as read again after the body (never taken down since).
+    let door = member.role
+    // After the body read: the same session, still a member, the role not taken down, and `c.var.member` with the role now.
+    afterAwait.set(c, async () => {
+      if ((await getUserFromRequest(c.req.raw, { fresh: true }))?.id !== user.id) return c.json(unauthorized, 401)
       const now = services.access.memberOf(companyId, user.id)
-      if (!stands(now, member.role)) return refusal(now)
+      if (!stands(now, door)) return refusal(now)
       c.set('member', now)
+      door = now.role
       return null
     })
-    const standsNow = () => stands(services.access.memberOf(companyId, user.id), member.role)
+    const standsNow = () => stands(services.access.memberOf(companyId, user.id), door)
     memberStandsNow.set(c, standsNow)
     await next()
     // The answer gate: the same session, still a member, the role not taken down — asked again now.
@@ -80,7 +84,7 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
       if ((await getUserFromRequest(c.req.raw, { fresh: true }))?.id !== user.id) return c.json(unauthorized, 401)
       if (ownStandingChanged.has(c)) return null
       const now = services.access.memberOf(companyId, user.id)
-      return stands(now, member.role) ? null : refusal(now)
+      return stands(now, door) ? null : refusal(now)
     }, standsNow)
   }))
 }
@@ -228,19 +232,22 @@ function recordToken(needs: 'read' | 'act') {
     const holder = recordTokenNow(c, needs)
     if (holder instanceof Response) return holder
     c.set('holder', holder)
+    // `door`: the role the handler acts on (at the door, or as read again after the body).
+    let door = holder.member.role
     // The token read again (`holderAgain`, the one re-read: the token, its member, the run's fence and route grant), its
     // member's role not taken down since the door.
     const tokenNow = (): RecordTokenHolder | Response => {
       const now = holderAgain(c, holder, needs)
       if (now instanceof Response) return now
-      return roleLowered(holder.member.role, now.member.role) ? c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401) : now
+      return roleLowered(door, now.member.role) ? c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401) : now
     }
     // After the body read: `c.var.holder` replaced by the token as it is now (authorization review follow-up round 3:
     // /query, /actions, /undo, /file-links used the holder the guard read before the body).
-    afterAwait.set(c, () => {
+    afterAwait.set(c, async () => {
       const now = tokenNow()
       if (now instanceof Response) return now
       c.set('holder', now)
+      door = now.member.role
       return null
     })
     await next()
@@ -256,9 +263,9 @@ function recordToken(needs: 'read' | 'act') {
  * `c.var.holder` replaced). Lost → the guard's own answer. None (`signedIn`, …): nothing to do. Every body guard asks
  * it (`standingAfterAwait`, inventory-tested), so no handler acts on a check made before the body was awaited.
  */
-const afterAwait = new WeakMap<Context, () => Response | null>()
-function standingAfterAwait(c: Context): Response | null {
-  return afterAwait.get(c)?.() ?? null
+const afterAwait = new WeakMap<Context, () => Promise<Response | null>>()
+export async function standingAfterAwait(c: Context): Promise<Response | null> {
+  return (await afterAwait.get(c)?.()) ?? null
 }
 
 /** The record token's holder as it is now, or the refusal (record-ai-auth.ts `recordTokenNow`: one copy). */
@@ -279,7 +286,7 @@ async function jsonOrNull(req: { json(): Promise<unknown> }): Promise<unknown> {
 export function body<S extends z.ZodType>(schema: S, error = INVALID_BODY) {
   return createMiddleware<{ Variables: { body: z.output<S> } }>(async (c, next) => {
     const parsed = schema.safeParse(await jsonOrNull(c.req))
-    const gone = standingAfterAwait(c)
+    const gone = await standingAfterAwait(c)
     if (gone) return gone
     if (!parsed.success) return c.json({ error }, 400)
     c.set('body', parsed.data)
@@ -300,7 +307,7 @@ export function query<S extends z.ZodType>(schema: S, error = 'Invalid query') {
 /** The JSON body as `unknown` (null when it is not JSON), for a service that validates its own input. */
 export const serviceBody = createMiddleware<{ Variables: { body: unknown } }>(async (c, next) => {
   const parsed = await jsonOrNull(c.req)
-  const gone = standingAfterAwait(c)
+  const gone = await standingAfterAwait(c)
   if (gone) return gone
   c.set('body', parsed)
   await next()

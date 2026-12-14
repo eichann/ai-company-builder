@@ -320,6 +320,8 @@ export function createPluginCalls(deps: PluginCallDeps) {
         actor: { member: `${ACTOR_PREFIX}${member.userId}`, email: verifiedEmail(member) },
         onSend: () => { out.sent = true; if (permit) permit.sent.value = true }, ...(lastCheck ? { lastCheck } : {}),
       }, precheck)
+      // The checks asked again after the outside answered (no await since): a stop meanwhile is a refusal, not a read.
+      if (!stopped) nowCheck()
 
       const empty = { call: name, part: target.part, data: null, items: null, next: null, cite: null }
       let answer: PluginCallAnswer

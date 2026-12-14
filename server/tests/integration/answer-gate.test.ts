@@ -62,6 +62,11 @@ app.delete('/api/companies/:companyId/leave', companyAdmin('Only owners and admi
 })
 app.post('/api/companies/:companyId/role-now', companyAdmin('Only owners and admins can do this'), serviceBody, (c) => { actedAs = c.var.member.role; return c.json({ role: c.var.member.role }) })
 let actedAs: string | null = null
+app.post('/api/companies/:companyId/body-then-wait', companyMember, serviceBody, async (c) => {
+  const role = c.var.member.role
+  await held.wait()
+  return c.json({ data: `seen as ${role}` })
+})
 app.get('/api/me-like', signedIn, async (c) => {
   await held.wait()
   return c.json({ data: 'mine' })
@@ -203,6 +208,40 @@ describe('the answer gate (session guards)', () => {
     expect(actedAs).toBeNull()
     expect(res.status).toBe(403)
     expect(await res.json()).toEqual({ error: 'Only owners and admins can do this' })
+  })
+
+  /** A request whose body arrives when `during()` has run. */
+  async function slowBody(user: string, path: string, during: () => void) {
+    let push!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({ start(ctl) { push = ctl } })
+    const pending = app.request(path, { method: 'POST', body, headers: { 'x-test-user': user, 'Content-Type': 'application/json' }, duplex: 'half' } as RequestInit)
+    await new Promise(r => setTimeout(r, 30))
+    during()
+    push.enqueue(new TextEncoder().encode('{}'))
+    push.close()
+    return pending
+  }
+
+  it('a session signed out while the body is read: the handler never runs, 401', async () => {
+    member('gate-o', 'admin')
+    actedAs = null
+    try {
+      const res = await slowBody('gate-o', `/api/companies/${CO}/role-now`, () => sessions.revoked.add('gate-o'))
+      expect(actedAs).toBeNull()
+      expect(res.status).toBe(401)
+    } finally { sessions.revoked.delete('gate-o') }
+  })
+
+  it('raised while the body is read, taken down again while the handler waits: the answer made as the raised role is refused', async () => {
+    member('gate-p', 'member')
+    held = holdable()
+    const pending = slowBody('gate-p', `/api/companies/${CO}/body-then-wait`, () => member('gate-p', 'admin'))
+    await held.arrived
+    member('gate-p', 'member')
+    held.release()
+    const res = await pending
+    expect(res.status).toBe(403)
+    expect(await res.text()).not.toContain('seen as admin')
   })
 
   it('the AI\'s token whose member\'s role was taken down meanwhile: 401', async () => {

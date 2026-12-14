@@ -172,7 +172,10 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         const properties = Object.keys(translated.properties)
         const outside = await readOutside(member.companyId, plugin, link.object, link.externalId, properties, precheck)
         // The outside read was awaited: its answer is written locally only while the precheck still holds (as an approval's).
-        if (!outside || precheck.now?.()) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+        if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+        // Refused, not unreachable (a 4xx: nothing was sent, so a run never waits on it as an unknown outcome).
+        const stop = precheck.now?.()
+        if (stop) return conflict(words(member.companyId, pluginId).currentUnreadableNothingChanged, 'OUTSIDE_UNAVAILABLE', { reason: stop })
         // Someone changed it in the outside system: bring that in first, and refuse the stale request.
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
         if (seen?.changed) {

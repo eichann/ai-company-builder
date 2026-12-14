@@ -331,12 +331,16 @@ describe('a check made before an await is asked again after it (authorization re
     // while its precheck still holds.
     const ops = text('services/plugin-operations.ts')
     expect(ops).toMatch(/importer\.refreshRecord\(member, pluginId, recordId, precheckFor\(member, actor, plugin, op\.who/)
-    expect(before(ops, /importer\.applyOne\(/g, /precheck\.now\?\.\(\)/, 3)).toEqual([])
+    expect(before(ops, /importer\.applyOne\(/g, /const stop = precheck\.now\?\.\(\)\n\s*if \(stop\) return conflict\(/, 4)).toEqual([])
     // A Drive put's link to its record: for the member read again after the upload.
     const driveRoutes = text('routes/google-drive.ts')
     const links = callsOf(driveRoutes, /linkPutToRecord\((?!member: Member)/g)
     expect(links.length).toBe(2)
     expect(links.filter(i => !/^linkPutToRecord\((await sessionMemberNow\(c, member\)|after instanceof Response \? null : after\.member),/.test(driveRoutes.slice(i)))).toEqual([])
+    // A route that reads its own body (the size limit first): the body guards' one re-read right after it.
+    expect(text('routes/agent-events.ts')).toMatch(/await c\.req\.text\(\)\n[^\n]*\n\s*const gone = await standingAfterAwait\(c\)/)
+    // A declared call: its checks asked again after the outside answered.
+    expect(text('services/plugin-calls.ts')).toMatch(/\}, precheck\)\n[^\n]*\n\s*if \(!stopped\) nowCheck\(\)/)
     // A mail: placed by its context read again; a reply's thread recipients carry the mail-read right.
     const mail = text('services/outbound-mail.ts')
     expect(mail).toMatch(/const again = contextOf\(member, body\)[\s\S]{0,2500}draftPlace\(member, again\)/)

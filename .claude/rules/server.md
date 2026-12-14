@@ -155,6 +155,8 @@ take `serviceBody` and parse it with a zod schema in the handler after that chec
   session is asked. `ownCredential` endpoints (git over HTTP, the key broker's relay, browser reports) are listed in
   `auth-guards.test.ts` `OWN_CREDENTIAL_NOT_GATED` with why. Tests: `answer-gate.test.ts`, `auth-guards.test.ts`
   (every endpoint's guard gated or listed; every gated guard calls the gate after `next()`).
+  Before the handler, a guard-side await (the body read) is followed by `standingAfterAwait`: the same re-read (the
+  session fresh too), `c.var.member` / `c.var.holder` replaced, and the gate compares against that role from then on.
 - `guard-tags.ts` holds the guard registry and `publicRoute` without the session or composition
   imports, so a public route factory (`slack.ts`) stays light.
 
