@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest'
 // Next.js's own matcher for `headers()` / `rewrites()` sources.
 import { getPathMatch } from 'next/dist/shared/lib/router/utils/path-match'
 import nextConfig from '../next.config'
+import { config as proxyConfig } from '../src/proxy'
 
 describe('the console page headers', () => {
   it('every console page refuses to be framed; /api and the manuals are not touched', async () => {
@@ -28,6 +29,11 @@ describe('the console page headers', () => {
     }
     for (const other of ['/api/me', '/api', '/manual', '/manual/index.html', '/manual-admin', '/manual-admin/index.html']) {
       expect(headersFor(other), other).toEqual({})
+    }
+    // Whatever the proxy forwards to the API is left to the API's own headers (the two lists cannot drift apart).
+    for (const forwarded of proxyConfig.matcher) {
+      const sample = forwarded.replace(':path*', 'x/y.html')
+      expect(headersFor(sample), sample).toEqual({})
     }
   })
 })
