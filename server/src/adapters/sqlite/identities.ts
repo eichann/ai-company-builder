@@ -20,7 +20,7 @@ type HistoryRow = {
   actor_kind: string; actor_id: string | null; at: string
 }
 
-const MEMBER_COLS = 'record_id, identity_id, kind, email, domain, held, how, joined_at, joined_by, marked'
+const MEMBER_COLS_NOW = 'record_id, identity_id, kind, email, domain, held, how, joined_at, joined_by, marked'
 const MEMBER_ORDER = 'ORDER BY joined_at, record_id'
 const PROPOSAL_COLS = 'id, a_record, b_record, reason, confidence, proposed_by_kind, proposed_by, status, created_at, decided_by, decided_at, members_seen'
 
@@ -42,6 +42,10 @@ const history = (r: HistoryRow): IdentityHistoryRow => ({
 })
 
 export function sqliteIdentityRepository(conn: Database.Database, companyId: string): IdentityRepository {
+  // A database from before `identity_members.marked` (the read-only rejudge CLI runs no migration): every member reads as
+  // taken, as NULL does (Codex review 2026-12-14).
+  const hasMarked = (conn.prepare('PRAGMA table_info(identity_members)').all() as Array<{ name: string }>).some(c => c.name === 'marked')
+  const MEMBER_COLS = hasMarked ? MEMBER_COLS_NOW : MEMBER_COLS_NOW.replace(', marked', ', NULL AS marked')
   return {
     memberRecordIds() {
       return (conn.prepare('SELECT record_id FROM identity_members WHERE company_id = ?').all(companyId) as Array<{ record_id: string }>).map(r => r.record_id)
@@ -89,7 +93,7 @@ export function sqliteIdentityRepository(conn: Database.Database, companyId: str
       conn.prepare('INSERT INTO identities (company_id, id, kind, created_at) VALUES (?, ?, ?, ?)').run(companyId, identityId, kind, at)
     },
     putMember(row) {
-      conn.prepare(`INSERT INTO identity_members (company_id, ${MEMBER_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      conn.prepare(`INSERT INTO identity_members (company_id, ${MEMBER_COLS_NOW}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (company_id, record_id) DO UPDATE SET identity_id = excluded.identity_id, kind = excluded.kind,
             email = excluded.email, domain = excluded.domain, held = excluded.held, how = excluded.how,
             joined_at = excluded.joined_at, joined_by = excluded.joined_by, marked = excluded.marked`)

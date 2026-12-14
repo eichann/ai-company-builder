@@ -31,7 +31,7 @@ export interface RecordFindDeps {
    * The 相手 records the caller is told are one with these (services/identities.ts `sameActor`: their 名寄せ group as the
    * caller sees it, new 相手 caught up first). Without it a 相手's summary is its own record's only.
    */
-  sameActor?: (member: Member, recordIds: string[]) => string[]
+  sameActor?: (member: Member, recordIds: string[], leaveOut: ReadonlySet<string>) => string[]
 }
 
 /** Hits answered (newest first); `total` still counts every readable match. */
@@ -106,7 +106,8 @@ export function createRecordFind(deps: RecordFindDeps) {
    * old connection (as every hit here). Only these are where the hub goes on from.
    */
   function sameActor(member: Member, records: RecordRepository, reader: RecordReader, defs: Defs, old: ReadonlySet<string>, hub: RecordAccessRow): RecordAccessRow[] {
-    const others = (deps.sameActor?.(member, [hub.id]) ?? []).filter(id => id !== hub.id)
+    // Old connections' records are left out of the group too, so they never tie two others (Codex review 2026-12-14).
+    const others = (deps.sameActor?.(member, [hub.id], old) ?? []).filter(id => id !== hub.id)
     if (others.length === 0) return []
     return records.byIds(others).filter(r => r.removedAt === null && !old.has(r.id) && implementsInterface(defs.get(r.type)?.definition, 'actor') && reader.record(r))
   }

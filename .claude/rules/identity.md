@@ -38,8 +38,11 @@ connectors only propose here. No screen until stage 5.
   **The mark applies to every record of the type, past and future** (owner decision 2026-12-14): a member
   keeps whether automatic matching took it (`identity_members.marked`, additive, nullable; NULL — every
   member from before — reads as taken); **putting the mark on matches history**: catch-up matches every
-  member that joined unmatched and is alone in its group (not held) by its keys as it joined, and marks
-  one a person put with others as matched without moving it (`identities.unmatched`). **Taking it off**
+  member that joined unmatched and is alone in its group (not held) by its keys as it joined — only to a
+  group automatic matching made (a target is a member it took, `marked`, of a type marked now), quietly:
+  no history entry, its `how` and `joinedAt` stay, so what a reader is told never changes with a record
+  they cannot read — and marks one a person put with others as matched without moving it
+  (`identities.unmatched`). **Taking it off**
   stops new automatic merges at once and **splits nothing**: members it took stay tied, for every reader
   and every address. Nothing depends on type versions, creation times or indexing order (no "before the
   mark" logic): a record whose type is not stored yet is not a 相手 and joins when it is.
@@ -119,6 +122,16 @@ connectors only propose here. No screen until stage 5.
   the caller is shown. An address lookup starts only from 相手 the caller reads. The plugin's similar
   records start only from the meeting's 相手 the member reads and may follow (`linkAllowed`), and widen
   neither a held record nor to held members. Approving's `IDENTITY_NEEDS_WIDER_APPROVER` stays (above).
+  The same rule names the group and orders it: the view's `identityId` is the caller's group's first record
+  id (never the stored id two such records share); members come in history order (never `joinedAt`); an
+  `approved` entry shows only when both its records are in the caller's group; a proposal between two
+  records tied only through a hidden one is not refused as `IDENTITY_ALREADY_SAME`; 探す leaves an old
+  connection's records out of the group (`sameActor(…, leaveOut)`), so they tie nothing.
+  **Known, accepted** (Codex 2026-12-14): automatic matching takes the first match (address before
+  domain), so a hidden record that took a readable one by address may leave two readable records of one
+  domain as two groups — the reader then gets `candidates`; catch-up takes `CATCH_UP_LIMIT` records per
+  call, so the first calls after a bulk import may answer before every record has joined; a domain is
+  searched as stored (`www.X` and `x` are matched at join, not by similar records' current-domain search).
   Tests: `identities.test.ts` 「what a reader is told…」 and 「never tells a reader two records…」,
   `tests/integration/approvals.test.ts` 「名寄せ: a 相手 the member cannot read…」 and 「…only through a
   record they cannot read…」, `record-find.test.ts` 「never puts together…」.

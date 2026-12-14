@@ -67,7 +67,7 @@ import { onList, recordReader, type RecordReader } from './record-access'
 import type { ServiceActor, ServiceRecordWriter } from './record-engine'
 import type { AfterActionListener } from './record-engine/types'
 import { currentTypes, ensureCoreTypes } from './record-index'
-import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 import { autoMatchAllowed } from '../../shared/core/identity'
 import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
 
@@ -418,8 +418,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     const counterparts = [...typesImplementing(handle, 'counterpart')]
       .filter(([, def]) => autoMatchAllowed({ marked: true }, { marked: autoMatchesIdentity(def) })).map(([name]) => name)
     if (externalDomains.length > 0 && counterparts.length > 0) {
-      const found = records.candidates({ types: counterparts, fields: [{ name: 'domain', values: externalDomains }] }, 200)
-        .filter(c => !old.has(c.id) && reader.record(c))
+      // The first 200 the member reads (cut after the read check: records.md "No leaks"; Codex review 2026-12-14).
+      const found = readableCandidates(records, { types: counterparts, fields: [{ name: 'domain', values: externalDomains }] }, c => !old.has(c.id) && reader.record(c), 200).rows
       const bundleIds = [...new Set(records.linksTo(found.map(c => c.id)).map(l => l.sourceId))]
       byDomain = open(records.byIds(bundleIds))
     }

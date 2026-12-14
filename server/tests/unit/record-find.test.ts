@@ -157,7 +157,7 @@ describe('a 相手 across its identity (名寄せ, design 2026-12-13 §9-5)', ()
       companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => 0 },
       ids: { newId: (() => { let n = 0; return () => `ident-${++n}` })(), newToken: () => 'x' }, concerned: concernedOver(source),
     })
-    find = createRecordFind({ companyData: source, sameActor: (member, ids) => identities.sameActor(member, ids) })
+    find = createRecordFind({ companyData: source, sameActor: (member, ids, leaveOut) => identities.sameActor(member, ids, leaveOut) })
   }
   function defineCustomer() {
     const t = parseTypeFile('customer', CUSTOMER)
@@ -211,6 +211,20 @@ describe('a 相手 across its identity (名寄せ, design 2026-12-13 §9-5)', ()
     // customer-000002 came from a connection the company no longer has.
     conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'p', 'gone', 'acc', 'company', 'x1', 'customer-000002', ?)").run(TS)
     expect(hub().counts.openTasks).toBe(1)
+  })
+
+  it('an old connection\'s 相手 ties no two others either (Codex 2026-12-14)', () => {
+    defineCustomer()
+    useIdentities()
+    // The old connection's record joins first: its domain is 000002's, its address 000003's.
+    customer('customer-000001', 'エー社（前の接続）', { email: 'keiri@a-corp.example' })
+    customer('customer-000002', '株式会社エー')
+    customer('customer-000003', '株式会社エー経理', { domain: 'a-corp-keiri.example', email: 'keiri@a-corp.example' })
+    conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'p', 'gone', 'acc', 'company', 'x1', 'customer-000001', ?)").run(TS)
+    create('u-alice', { type: 'task', title: '見積を出す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000002' } })
+    create('u-alice', { type: 'task', title: '請求を直す', fields: { assignee: 'u-alice' }, links: { counterpart: 'customer-000003' } })
+    const hub = ok(find.find(m('u-alice'), { text: '株式会社エー', today: TODAY })).hubs.find(h => h.id === 'customer-000002')!
+    expect(hub.counts.openTasks).toBe(1)
   })
 })
 

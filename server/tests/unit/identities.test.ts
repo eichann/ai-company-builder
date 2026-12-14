@@ -530,7 +530,9 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     expect(memberIds(s1)).toEqual([s1])
     defineType('a', 'student', actorType('受講生', 'version: 2\nimplements: [actor]\nauto_match: true'))
     expect(memberIds(s1)).toEqual([s1, s2].sort())
-    expect(identityOf(s1).members.map(x => x.how).sort()).toEqual(['email', 'new'])
+    // Matched quietly: no history entry, how and when it joined unchanged (what a reader sees never depends on a hidden record).
+    expect(identityOf(s1).members.map(x => x.how)).toEqual(['new', 'new'])
+    expect(identityOf(s1).history.filter(h => h.recordId === s1).map(h => h.action)).toEqual(['joined'])
     // t3 was alone: it joins the group a person made; that group is not moved anywhere.
     expect(memberIds(t1)).toEqual([t1, t2, t3].sort())
     expect(memberIds(held)).toEqual([held])
@@ -586,7 +588,33 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     expect(addr(m('u-mallory'), 'x@a-corp.example').company).toEqual([a])
     expect(addr(m('u-alice'), 'x@a-corp.example').company.sort()).toEqual([hidden, a, b].sort())
     expect(svc.sameActor(m('u-mallory'), [a]).sort()).toEqual([a])
-    expect(svc.sameActor(m('u-alice'), [a]).sort()).toEqual([hidden, a, b].sort())
+    // Nor by the group's name, nor by refusing to propose them (Codex review 2026-12-14).
+    expect(identityOf(a, 'u-mallory').identityId).not.toBe(identityOf(b, 'u-mallory').identityId)
+    expect(ok(svc.propose(m('u-mallory'), { kind: 'human' }, { a, b, reason: '同じ会社' })).created).toBe(true)
+    // An approval elsewhere that moved the whole group shows only to whom it is about.
+    const c = customer('シー社', company_('c-corp.example'))
+    ok(svc.decide(m('u-alice'), ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: c, b: a, reason: '同じ会社' })).proposal.id, 'approve'))
+    expect(identityOf(b, 'u-mallory').history.map(h => h.action)).not.toContain('approved')
+    expect(svc.sameActor(m('u-alice'), [a]).sort()).toEqual([hidden, a, b, c].sort())
+  })
+
+  it('putting the mark on joins those waiting to the group automatic matching made, never strands it (Codex 2026-12-14)', () => {
+    const s1 = student('受講生 C', person('kid-c@example.jp'))
+    const s2 = student('受講生 C（2）', person('kid-c@example.jp'))
+    // The students are in their groups before the 顧客 joins (so they come first by joining time).
+    look()
+    const c = customer('保護者 C', person('kid-c@example.jp'))
+    expect(memberIds(c)).toEqual([c])
+    defineType('a', 'student', actorType('受講生', 'version: 2\nimplements: [actor]\nauto_match: true'))
+    expect(memberIds(c)).toEqual([c, s1, s2].sort())
+  })
+
+  it('an approval the reader cannot see never reorders the members they see (Codex 2026-12-14)', () => {
+    const x = customer('岡田さん', person('okada@a-corp.example'))
+    const y = customer('岡田さん（2）', person('okada@a-corp.example'))
+    const hidden = customer('岡田さん（秘書室）', person('okada-home@example.jp'), { folder: '秘書室' })
+    ok(svc.decide(m('u-alice'), ok(svc.propose(m('u-alice'), { kind: 'human' }, { a: hidden, b: x, reason: '同じ人' })).proposal.id, 'approve'))
+    expect(identityOf(y, 'u-mallory').members.map(o => o.recordId)).toEqual([x, y])
   })
 
   it('an approval the reader cannot see never makes a later member look like the earlier one (agy 2026-12-14)', () => {

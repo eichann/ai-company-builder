@@ -121,9 +121,13 @@ export function createIdentityService(deps: IdentityDeps) {
   function join(handle: CompanyData, recordId: string, keys: IdentityKeys, types: ActorTypes, at: string, cache: Map<string, boolean>, current: string | null = null): void {
     const marked = markedNow(handle, types, recordId, cache)
     const rows = marked ? handle.identities.withKeys(keys.email, keys.domain).filter(r => r.recordId !== recordId) : []
-    const found = autoMatch({ ...keys, marked }, rows.map(r => ({ ...r, marked: markedNow(handle, types, r.recordId, cache) })))
-    if (!found && current !== null) {
-      handle.identities.putMember({ ...handle.identities.member(recordId)!, marked })
+    // A target: automatic matching took it (one waiting to be re-matched is not one yet) and its type carries the mark now.
+    const found = autoMatch({ ...keys, marked }, rows.map(r => ({ ...r, marked: r.marked && markedNow(handle, types, r.recordId, cache) })))
+    if (current !== null) {
+      // Matched again after the mark came (catchUp): it moves (or stays) without a history entry and keeps how and when it
+      // joined — what a reader is told never changes with a record they cannot read (Codex review 2026-12-14).
+      const m = handle.identities.member(recordId)!
+      handle.identities.putMember({ ...m, identityId: found?.identityId ?? current, marked })
       return
     }
     const identityId = found?.identityId ?? deps.ids.newId()
@@ -139,8 +143,9 @@ export function createIdentityService(deps: IdentityDeps) {
    * keys are those it had when it joined (identity.md "Not yet").
    *
    * Then the mark put on matches history (owner decision 2026-12-14): a member that joined while its type carried no
-   * mark, alone in its group and not split off, is matched now that its type does (its keys as it joined). One a person
-   * put with others stays with them (it is only marked as matched). Taking the mark off splits nothing.
+   * mark, alone in its group and not split off, is matched now that its type does (its keys as it joined), quietly (no
+   * history entry; its how and joinedAt stay). One a person put with others stays with them (it is only marked as
+   * matched). Taking the mark off splits nothing.
    */
   function catchUp(handle: CompanyData, types: ActorTypes): void {
     if (types.counterparts.size === 0) return
@@ -225,10 +230,11 @@ export function createIdentityService(deps: IdentityDeps) {
    * The members of `start`'s identity the caller is told are one 相手 with it (`readableGroup`, identity.md "What a reader
    * is told"): live, readable, and tied to it through readable members only. `start` must be a member the caller reads.
    */
-  function groupOf(ctx: Ctx, start: IdentityMemberRow): { members: IdentityMemberRow[]; rows: Map<string, RecordRow> } {
+  function groupOf(ctx: Ctx, start: IdentityMemberRow, leaveOut: ReadonlySet<string> = new Set()): { members: IdentityMemberRow[]; rows: Map<string, RecordRow> } {
     const all = ctx.handle.identities.members(start.identityId)
     const rows = readable(ctx, all.map(m => m.recordId))
-    const readableMembers = all.filter(m => rows.has(m.recordId))
+    // `leaveOut` (an old connection's records, for 探す): not a step either, so nothing is tied through them.
+    const readableMembers = all.filter(m => rows.has(m.recordId) && !leaveOut.has(m.recordId))
     const pairs = ctx.handle.identities.approvedPairs(readableMembers.map(m => m.recordId))
     // Tied by keys as automatic matching tied them: members it matched (`marked`), whatever their type says now — taking
     // the mark off never splits a group, for any reader.
@@ -266,13 +272,19 @@ export function createIdentityService(deps: IdentityDeps) {
     const proposals = proposalIds.map(id => ctx.handle.identities.proposal(id)).filter((p): p is IdentityProposalRow => p !== null)
     const sides = readable(ctx, proposals.flatMap(p => [p.a, p.b]))
     const seenProposals = new Set(proposals.filter(p => sides.has(p.a) && sides.has(p.b)).map(p => p.id))
-    const shownEntries = entries.filter(h => h.proposalId === null || seenProposals.has(h.proposalId))
+    // …and an approval only when both its records are in the caller's group: one that moved a group the caller sees
+    // apart from it is not theirs to see (Codex review 2026-12-14).
+    const inGroup = new Set(proposals.filter(p => visibleIds.has(p.a) && visibleIds.has(p.b)).map(p => p.id))
+    const shownEntries = entries.filter(h => h.proposalId === null
+      || (seenProposals.has(h.proposalId) && (h.action !== 'approved' || inGroup.has(h.proposalId))))
     // How and when a member joined come from the entries the caller is shown (identity.md "What a reader is told"): an
     // approval of a proposal they cannot see never shows as `approved` nor dates the member by it — the last join they
     // can see does (none: the start of the group, as first stored).
     const lastJoin = new Map<string, { how: IdentityHow; at: string }>()
     for (const h of shownEntries) if (h.how !== null) lastJoin.set(h.recordId, { how: h.how, at: h.at })
-    const members: IdentityMemberView[] = visible.map(m => {
+    // In the order of the history (never the stored joinedAt, which an approval the caller cannot see rewrites).
+    const inOrder = [...visible].sort((x, y) => (order.get(x.recordId) ?? 0) - (order.get(y.recordId) ?? 0) || (x.recordId < y.recordId ? -1 : 1))
+    const members: IdentityMemberView[] = inOrder.map(m => {
       const r = rows.get(m.recordId)!
       const seen = lastJoin.get(m.recordId)
       const how: IdentityHow = seen ? seen.how : (m.how === 'approved' ? 'new' : m.how)
@@ -286,7 +298,7 @@ export function createIdentityService(deps: IdentityDeps) {
         actor: { kind: h.actorKind, userId: h.actorId },
       }
     })
-    return { identityId: start.identityId, kind: ctx.handle.identities.identityKind(start.identityId), members, proposals: visibleProposals(ctx, visibleIds), history }
+    return { identityId: [...visibleIds].sort()[0], kind: ctx.handle.identities.identityKind(start.identityId), members, proposals: visibleProposals(ctx, visibleIds), history }
   }
 
   return {
@@ -295,14 +307,14 @@ export function createIdentityService(deps: IdentityDeps) {
      * one's group as the caller sees it (`groupOf`: live, readable, tied through readable members only), itself included.
      * A record that is not a readable 相手 adds nothing. New 相手 are caught up first. Nothing when records are off.
      */
-    sameActor(member: Member, recordIds: string[]): string[] {
+    sameActor(member: Member, recordIds: string[], leaveOut: ReadonlySet<string> = new Set()): string[] {
       const c = context(member)
       if (!c.ok) return []
       const out = new Set<string>()
       for (const id of recordIds) {
         const found = readableMember(c.value, id)
-        if (!found) continue
-        const { members, rows } = groupOf(c.value, found.member)
+        if (!found || leaveOut.has(id)) continue
+        const { members, rows } = groupOf(c.value, found.member, leaveOut)
         for (const m of members) if (c.value.counterparts.has(rows.get(m.recordId)!.type)) out.add(m.recordId)
       }
       return [...out]
@@ -341,7 +353,9 @@ export function createIdentityService(deps: IdentityDeps) {
       if (a.member.kind !== b.member.kind) {
         return refuse('bad-request', '会社と人は同じとみなせません', { code: 'IDENTITY_KIND_MISMATCH' })
       }
-      if (a.member.identityId === b.member.identityId) return refuse('conflict', 'すでに同じ相手としてまとまっています', { code: 'IDENTITY_ALREADY_SAME' })
+      // Already the same only as the caller sees it (`groupOf`): two records tied only through one they cannot read are
+      // two 相手 for them, and may be proposed (Codex review 2026-12-14).
+      if (groupOf(ctx, a.member).members.some(x => x.recordId === b.member.recordId)) return refuse('conflict', 'すでに同じ相手としてまとまっています', { code: 'IDENTITY_ALREADY_SAME' })
       const before = ctx.handle.identities.pairProposals(input.a, input.b)
       const pending = before.find(p => p.status === 'pending')
       if (pending) return ok({ proposal: proposalView(pending), created: false })
@@ -473,7 +487,12 @@ export function createIdentityService(deps: IdentityDeps) {
       // sent to either until a person chooses.
       const groupsOf = (rows: IdentityMemberRow[]): string[][] => {
         const out = new Map<string, string[]>()
-        for (const g of seeds(rows).map(m => groupOf(ctx, m))) {
+        const reached = new Set<string>()
+        for (const seed of seeds(rows)) {
+          // A seed already in a group found here starts nothing new (one traversal per group: Codex review 2026-12-14).
+          if (reached.has(seed.recordId)) continue
+          const g = groupOf(ctx, seed)
+          for (const x of g.members) reached.add(x.recordId)
           if (!g.members.some(x => x.marked)) continue
           const ids = g.members.filter(x => ctx.counterparts.has(g.rows.get(x.recordId)!.type)).map(x => x.recordId).sort()
           out.set(ids.join(','), ids)

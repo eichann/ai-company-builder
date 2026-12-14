@@ -48,13 +48,15 @@ beforeAll(() => {
   const put = (co: string, identityId: string, recordId: string, how: IdentityHow, email: string | null) => {
     const repo = sqliteCompanyData(conn).forCompany(co).identities
     if (how === 'new') repo.createIdentity(identityId, 'company', TS)
-    repo.putMember({ recordId, identityId, kind: 'company', email, domain: 'made-up.example', held: false, how, joinedAt: `2026-12-01T00:00:0${t++}.000Z`, joinedBy: null })
+    repo.putMember({ recordId, identityId, kind: 'company', email, domain: 'made-up.example', held: false, how, joinedAt: `2026-12-01T00:00:0${t++}.000Z`, joinedBy: null, marked: true })
   }
   put('co-a', 'idn-1', 'customer-a1', 'new', 'info@made-up.example')
   put('co-a', 'idn-1', 'customer-a2', 'domain', null)
   put('co-a', 'idn-1', 'customer-a3', 'email', 'info@made-up.example')
   put('co-b', 'idn-2', 'customer-b1', 'new', null)
   put('co-b', 'idn-2', 'customer-b2', 'email', null)
+  // A database from before `identity_members.marked` (the report runs no migration: Codex review 2026-12-14).
+  conn.exec('ALTER TABLE identity_members DROP COLUMN marked')
   conn.pragma('journal_mode = DELETE')
   conn.close()
 })

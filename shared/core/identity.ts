@@ -163,11 +163,15 @@ export function readableGroup(members: readonly GroupMember[], approvals: Readon
     approved.set(a, [...(approved.get(a) ?? []), b])
     approved.set(b, [...(approved.get(b) ?? []), a])
   }
+  // Members by address and by domain: only those sharing a key can be tied (`keysTie` decides), so each step looks at those.
+  const byKey = new Map<string, GroupMember[]>()
+  for (const m of members) for (const k of [m.email && `e:${m.email}`, m.domain && `d:${m.domain}`]) if (k) byKey.set(k, [...(byKey.get(k) ?? []), m])
   const reached = new Set([start])
   const queue = [start]
-  while (queue.length > 0) {
-    const at = byId.get(queue.shift()!)!
-    const next = [...(approved.get(at.recordId) ?? []), ...members.filter(o => keysTie(at, o)).map(o => o.recordId)]
+  for (let i = 0; i < queue.length; i++) {
+    const at = byId.get(queue[i])!
+    const sharing = [at.email && `e:${at.email}`, at.domain && `d:${at.domain}`].flatMap(k => (k ? byKey.get(k) ?? [] : []))
+    const next = [...(approved.get(at.recordId) ?? []), ...sharing.filter(o => !reached.has(o.recordId) && keysTie(at, o)).map(o => o.recordId)]
     for (const id of next) if (!reached.has(id)) { reached.add(id); queue.push(id) }
   }
   return reached
@@ -324,6 +328,10 @@ export interface IdentityProposalView {
 
 /** One 相手's identity as the caller may see it: only records the caller can read. */
 export interface IdentityView {
+  /**
+   * The caller's group, named by its first record id (identity.md "What a reader is told"): never the stored identity
+   * id, which two records tied only through one the caller cannot read would share.
+   */
   identityId: string
   kind: IdentityKind | null
   members: IdentityMemberView[]
