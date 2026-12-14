@@ -52,7 +52,8 @@ rule (the guards table rows): `docs/architecture/sync.md` (internal).
 - The legacy shell hook stays at `server/tests/fixtures/pre-receive-hook.legacy.sh`;
   `push-check-differential.test.ts` requires identical stdout / stderr / exit status on a corpus,
   except two intended changes, each with its own expectation helper: secrets in intermediate
-  commits (`attemptSecretOnlyInIntermediateCommit`) and Codex's project layer
+  commits (`attemptSecretOnlyInIntermediateCommit`; on a new branch whose tip files the legacy hook
+  already refused, `attemptNewBranchHistory`: the legacy list plus the history's files) and Codex's project layer
   (`attemptNewlyProtected`: owner/admin identical, other roles rejected with exactly the listed
   paths; the skill files rule and the default-deny of `.claude/` / `.agents/` below go through
   the same helper). Rules the legacy hook never had (instruction files, `.backups/`, write permission,
@@ -209,7 +210,10 @@ Deletions are always allowed except where noted (they are how something gets uns
 - **Secrets** (`[SECRET_DETECTED]`; patterns `shared/core/secret-patterns.ts`, also the Skill shelf's): added lines of each commit in `rev-list <new> --not --all`
   (first parent; merges as combined diffs; root commits against the empty tree) plus the net diff,
   one `diff-tree --stdin -p` stream, deduplicated per file × pattern. New branches: whole content
-  of the tip's files. 200 commits / 50,000 lines check in under a second
+  of the tip's files, then — once the repository has any ref — the added lines of every commit new
+  to the server (the same stream), naming only files the tip's entries did not (audit 2026-12-05 中5:
+  a secret one commit of a new branch added and a later one removed, or a merge tip, passed). The
+  first push into an empty repository (the seeded root commit) is still read from the tip only. 200 commits / 50,000 lines check in under a second
   (`push-check-performance.test.ts`); `secret-scan-hook.test.ts`.
 - **Write permission** (`[WRITE_DENIED]`): every changed path (adds, edits, deletes, both sides
   of a rename) must pass `resolveAccess(pusher, path).write` (`shared/core/permissions.ts`; a
