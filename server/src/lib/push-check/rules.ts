@@ -440,7 +440,7 @@ export class SecretScanner {
   /** Marker columns of the current hunk: 1, or the parent count of a combined diff. */
   private columns = 1
   private readonly seen = new Set<string>()
-  private readonly lineEntries: string[] = []
+  private readonly lineEntries: Array<{ file: string; pattern: number }> = []
   private readonly fileOrder: string[] = []
   private readonly fileBest = new Map<string, number>()
 
@@ -483,7 +483,7 @@ export class SecretScanner {
       const key = `${this.file}\0${best}`
       if (this.seen.has(key)) return
       this.seen.add(key)
-      this.lineEntries.push(`  - ${this.file} (${SECRET_PATTERNS[best].name})`)
+      this.lineEntries.push({ file: this.file, pattern: best })
       return
     }
     const prev = this.fileBest.get(this.file)
@@ -493,10 +493,17 @@ export class SecretScanner {
     } else if (best < prev) this.fileBest.set(this.file, best)
   }
 
-  /** "  - <file> (<pattern name>)" entries (byte strings). */
-  entries(): string[] {
-    if (this.mode === 'line') return [...this.lineEntries]
-    return this.fileOrder.map(f => `  - ${f} (${SECRET_PATTERNS[this.fileBest.get(f) as number].name})`)
+  /** "  - <file> (<pattern name>)" entries (byte strings), leaving out the files in `except`. */
+  entries(except: ReadonlySet<string> = new Set()): string[] {
+    const found = this.mode === 'line'
+      ? this.lineEntries
+      : this.fileOrder.map(file => ({ file, pattern: this.fileBest.get(file) as number }))
+    return found.filter(e => !except.has(e.file)).map(e => `  - ${e.file} (${SECRET_PATTERNS[e.pattern].name})`)
+  }
+
+  /** The files something was found in (byte strings). */
+  files(): Set<string> {
+    return new Set(this.mode === 'line' ? this.lineEntries.map(e => e.file) : this.fileOrder)
   }
 }
 

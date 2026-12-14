@@ -386,10 +386,7 @@ async function checkSecrets(ref: RefUpdate, changes: RefChanges): Promise<string
     if (rl.ok && rl.commits.length > 0) {
       const lines = new SecretScanner('line')
       await scanCommitDiffs(rl.commits, lines)
-      const named = new Set(entries.map(entryFile))
-      for (const e of lines.entries()) {
-        if (!named.has(entryFile(e))) entries.push(e)
-      }
+      entries.push(...lines.entries(scanner.files()))
     }
     return captured(entries.join('\n'))
   }
@@ -421,11 +418,6 @@ async function scanCommitDiffs(commits: string, scanner: SecretScanner): Promise
       '--no-textconv', '--no-commit-id', '--src-prefix=a/', '--dst-prefix=b/'],
     l => scanner.push(l),
     { input: commits + '\n' })
-}
-
-/** The file an entry `  - <file> (<pattern>)` names. */
-function entryFile(entry: string): string {
-  return entry.slice(4, entry.lastIndexOf(' ('))
 }
 
 export async function runPushCheck(stdin: Buffer, ctx: PushCheckContext): Promise<PushCheckResult> {

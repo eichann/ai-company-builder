@@ -250,6 +250,25 @@ describe('the relay', () => {
     expect((await call('POST', path, { headers: { ...auth, 'content-type': 'application/json', 'content-encoding': 'identity' }, body: '{"model":"gpt-5-mini"}' })).status).toBe(200)
     expect(received.length).toBe(before + 2)
     expect(received.at(-1)!.bodyText).toBe('{"model":"gpt-5-mini"}')
+    // No body at all (a JSON type with nothing in it) names no model: forwarded as before.
+    expect((await call('POST', path, { headers: { ...auth, 'content-type': 'application/json' }, body: '' })).status).toBe(200)
+
+    // A Gemini resumable upload's chunk is the file's bytes, never a model call: a chunk that starts like JSON, or is a
+    // piece of a JSON file, goes on under a key that names its models.
+    const gemini = db.prepare("SELECT id, destinations FROM broker_keys WHERE company_id = ? AND service = 'gemini'").get(CO)
+    db.prepare('UPDATE broker_keys SET destinations = ? WHERE id = ?')
+      .run(JSON.stringify({ ...JSON.parse(gemini.destinations), models: ['gemini-3-flash'] }), gemini.id)
+    try {
+      const g = { 'x-goog-api-key': tokenFor(['gemini']) }
+      const chunk = '/gemini/upload/v1beta/files?upload_id=UPJSON&upload_protocol=resumable'
+      expect((await call('POST', chunk, { headers: { ...g, 'content-type': 'application/octet-stream' }, body: '{"rows": [1, 2' })).status).toBe(200)
+      expect((await call('POST', chunk, { headers: { ...g, 'content-type': 'application/json' }, body: '{"rows": [1, 2' })).status).toBe(200)
+      // The same bytes as a request elsewhere are refused.
+      const elsewhere = await call('POST', '/gemini/v1beta/files', { headers: { ...g, 'content-type': 'application/octet-stream' }, body: '{"model": "gemini-x", ' })
+      expect([elsewhere.status, elsewhere.json?.error?.message]).toEqual([403, expect.stringContaining('読めない')])
+    } finally {
+      db.prepare('UPDATE broker_keys SET destinations = ? WHERE id = ?').run(gemini.destinations, gemini.id)
+    }
   })
 
   it('no key for the service (or the service not in the token): the plain-Japanese refusal, with the marker the app turns into a 「自分の鍵」 card', async () => {

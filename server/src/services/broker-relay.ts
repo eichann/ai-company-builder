@@ -626,13 +626,16 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       let tooLarge = false
       // Whether the body could name a model the relay cannot read: compressed, or JSON (by its type, or for a key that
       // names its models by how it starts, whatever its type says) that does not parse. A key with a model list refuses it.
+      // A Gemini resumable upload's chunk is the file's own bytes (whatever they look like), never a model call: it is
+      // forwarded as before.
       const encoding = (req.headers.find(([n]) => n === 'content-encoding')?.[1] ?? '').trim().toLowerCase()
+      const fileChunk = req.service === 'gemini' && rawPath.startsWith('/upload/') && query.has('upload_id')
       let unreadable = false
       let readAsJson = /json/i.test(contentType)
-      if (body && encoding !== '' && encoding !== 'identity') {
+      if (!fileChunk && body && encoding !== '' && encoding !== 'identity') {
         unreadable = true
         readAsJson = false
-      } else if (body && !readAsJson && grant.destinations.models.length > 0 && !modelOf(path.decoded, null)) {
+      } else if (!fileChunk && body && !readAsJson && grant.destinations.models.length > 0 && !modelOf(path.decoded, null)) {
         const peeked = await startsLikeJson(body)
         body = peeked.body
         readAsJson = peeked.json
@@ -640,7 +643,9 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       if (body && readAsJson) {
         const bytes = await readAll(body, Math.min(JSON_BUFFER_LIMIT, deps.maxRequestBytes))
         if (!bytes) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
-        try { json = JSON.parse(new TextDecoder().decode(bytes)) } catch { json = null; unreadable = true }
+        const text = new TextDecoder().decode(bytes)
+        // An empty body (a POST or DELETE without one: the server hands a stream of nothing) names no model.
+        try { json = JSON.parse(text) } catch { json = null; unreadable = !fileChunk && text.trim() !== '' }
         body = (async function* () { yield bytes })()
       } else if (body) {
         body = bounded(body, deps.maxRequestBytes, () => { tooLarge = true })
