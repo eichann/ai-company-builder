@@ -82,6 +82,12 @@ export interface BrokerServiceInfo {
    * relay is not read-only for it until the company says so (`brokerRelayReadOnlyByDefault`).
    */
   modelApi?: true
+  /**
+   * POST paths whose streamed answer tells the tokens used only when the request asks for it (OpenAI's Chat
+   * Completions: `stream_options.include_usage`). The relay reads these bodies and asks (`brokerCountsStreamUsage`),
+   * so a streamed call cannot pass a token cap uncounted (audit 2026-12-05 中7). Matched against the decoded path.
+   */
+  usageOnRequest?: readonly RegExp[]
 }
 
 export type BrokerCredentialHeader = 'authorization' | 'x-api-key' | 'x-goog-api-key'
@@ -97,6 +103,8 @@ export const BUILTIN_BROKER_SERVICES: readonly BrokerServiceInfo[] = [
   {
     service: 'openai', label: 'OpenAI', category: 'tool', modelApi: true, defaultHosts: ['api.openai.com'], credential: 'authorization',
     check: { path: '/v1/models', headers: {}, rejected: [401] },
+    // The Responses API (`/v1/responses`) sends its usage in `response.completed` unasked (and has no include_usage).
+    usageOnRequest: [/^\/v1\/chat\/completions$/, /^\/v1\/completions$/],
   },
   {
     service: 'anthropic', label: 'Anthropic（Claude API）', category: 'tool', modelApi: true, defaultHosts: ['api.anthropic.com'], credential: 'x-api-key',
@@ -148,6 +156,14 @@ export function brokerRelayReadOnlyAllows(service: BrokerServiceInfo | null, met
   const m = method.toUpperCase()
   if (m === 'GET' || m === 'HEAD') return true
   return m === 'POST' && !!service?.readOnlyPosts?.some(re => re.test(path))
+}
+
+/**
+ * Whether the relay must read a request's body to count its tokens: a POST to a path whose streamed answer
+ * carries the usage only when asked (`usageOnRequest`). Such a body that cannot be read is refused.
+ */
+export function brokerCountsStreamUsage(service: BrokerServiceInfo | null, method: string, path: string): boolean {
+  return method.toUpperCase() === 'POST' && !!service?.usageOnRequest?.some(re => re.test(path))
 }
 
 /**

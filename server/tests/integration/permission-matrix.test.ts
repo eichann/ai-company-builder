@@ -544,10 +544,11 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/broker/relay-services/:service', w => ({ path: `${C(w)}/broker/relay-services/matrix-svc`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('DELETE /api/companies/:companyId/broker/relay-services/:service', w => ({ path: `${C(w)}/broker/relay-services/no-such-service` }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/broker/settings', w => ({ path: `${C(w)}/broker/settings`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
-  r('POST /api/companies/:companyId/broker/stop-all', w => ({ path: `${C(w)}/broker/stop-all`, body: 'x' }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/me/broker-tokens', w => ({ path: `${C(w)}/me/broker-tokens`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('DELETE /api/companies/:companyId/me/broker-tokens/:tokenId', w => ({ path: `${C(w)}/me/broker-tokens/${w.memberToken}` }), [404, 404, 200, 404, 404, 401],
     'the member\'s token: only its holder ends it'),
+  // After the token rows: stopping every key also revokes every relay token of the company (key-broker.md), and rows run in order.
+  r('POST /api/companies/:companyId/broker/stop-all', w => ({ path: `${C(w)}/broker/stop-all`, body: 'x' }), [200, 200, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/me/broker-keys', w => ({ path: `${C(w)}/me/broker-keys` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/broker-keys/:service', w => ({ path: `${C(w)}/me/broker-keys/gemini`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('DELETE /api/companies/:companyId/me/broker-keys/:service', w => ({ path: `${C(w)}/me/broker-keys/no-such-service` }), [404, 404, 404, 404, 404, 401]),

@@ -183,7 +183,10 @@ describe('which company key a service uses', () => {
     await choose('kc-owner', CO, keyB)
     services.keyBroker.stopAll(owner)
     expect(chosenIn(CO)).toBeNull()
-    expect(await relay(token)).toMatchObject({ status: 403, code: 'ACB_STOPPED', key: null })
+    // (The stop revoked the live token; a new consultation is told the service is stopped.)
+    expect(await relay(token)).toMatchObject({ status: 401, code: 'ACB_TOKEN_INVALID', key: null })
+    expect(services.brokerTokens.issue(member, { conversationId: 'c-2', services: ['gemini'] }).value.unavailable)
+      .toEqual([{ service: 'gemini', reason: 'stopped' }])
     services.keyBroker.update(owner, keyA, { status: 'active' })
     services.keyBroker.update(owner, keyB, { status: 'active' })
 
@@ -191,7 +194,7 @@ describe('which company key a service uses', () => {
     await choose('kc-owner', CO, keyB)
     services.keyBroker.delete(owner, keyB)
     expect(chosenIn(CO)).toBeNull()
-    expect(await relay(token)).toMatchObject({ status: 200, key: SECRET_A })
+    expect(await relay(tokenOf(member))).toMatchObject({ status: 200, key: SECRET_A })
   })
 
   it('one company\'s choice does nothing to another company', async () => {

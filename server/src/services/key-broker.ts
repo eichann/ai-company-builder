@@ -80,8 +80,9 @@ import type {
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { BrokerKeyChanges, BrokerKeyRepository, BrokerKeyRow, StoredBrokerService } from '../ports/key-broker'
+import type { BrokerKeyChanges, BrokerKeyRepository, BrokerKeyRow, BrokerTokenRepository, StoredBrokerService } from '../ports/key-broker'
 import type { MembershipRepository } from '../ports/memberships'
+import type { Transactions } from '../ports/transactions'
 import { requireFullAccess, type Member } from './access'
 import type { BrokerVault } from './broker-vault'
 import { ok, refuse, type Outcome } from './outcome'
@@ -97,10 +98,13 @@ const HISTORY_LIMIT = 50
 
 export interface KeyBrokerDeps {
   brokerKeys: BrokerKeyRepository
+  /** The relay tokens: 「すべての鍵を止める」 revokes every live one of the company. */
+  brokerTokens: BrokerTokenRepository
   brokerVault: BrokerVault
   memberships: MembershipRepository
   companyData: CompanyDataSource
   accounts: AccountDirectory
+  transactions: Transactions
   clock: Clock
   ids: IdGenerator
   /** The caps' day now (YYYY-MM-DD); default the UTC day. */
@@ -157,7 +161,7 @@ function withCheck(view: BrokerView, service: string, check: BrokerKeyCheckResul
 }
 
 export function createKeyBrokerService(deps: KeyBrokerDeps) {
-  const { brokerKeys, brokerVault, memberships, companyData, accounts, clock, ids } = deps
+  const { brokerKeys, brokerTokens, brokerVault, memberships, companyData, accounts, clock, ids } = deps
   const checkKey: BrokerKeyChecker = deps.checkKey ?? (async () => null)
   /** A contract-3 connector's service or host (plugins.md "Contract 3"): bound once by composition; it gets no generic relay. */
   let relayClosed: (companyId: string, service: string, host: string) => boolean = () => false
@@ -548,20 +552,26 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
 
     /**
      * POST …/broker/stop-all — the emergency stop's 「鍵」 unit for everything:
-     * every active key (company and own) is disabled at once (the relay re-decides
-     * on every call, so a running AI gets 「管理者が…止めています」 at its next call). Each key's
-     * stop is in the history; resuming is per key.
+     * every active key (company and own) is disabled at once and every live relay
+     * token of the company is revoked (owner decision 2026-12-14, audit 中9: a token
+     * must not outlive the stop, whatever a key's state becomes; a running AI gets
+     * 「通行証の期限が切れた…」 at its next call, a new consultation gets a new token).
+     * Each key's stop is in the history; resuming is per key.
      */
     stopAll(member: Member): Outcome<BrokerView> {
       const allowed = requireFullAccess(member, KEY_BROKER_FORBIDDEN)
       if (!allowed.ok) return allowed
       const at = clock.now()
-      for (const row of brokerKeys.list(member.companyId).filter(r => r.status === 'active')) {
-        brokerKeys.update(member.companyId, row.id, { status: 'disabled' }, at, member.userId, changeRow(member, at, row.id, {
-          action: 'update', service: row.service, displayName: row.displayName, before: { status: 'active' }, after: { status: 'disabled' },
-        }))
-        forgetChoiceOf(member, row, at, 'stopped')
-      }
+      // All or nothing: a failure halfway leaves no key stopped without its tokens (or the reverse); the admin retries.
+      deps.transactions.run(() => {
+        for (const row of brokerKeys.list(member.companyId).filter(r => r.status === 'active')) {
+          brokerKeys.update(member.companyId, row.id, { status: 'disabled' }, at, member.userId, changeRow(member, at, row.id, {
+            action: 'update', service: row.service, displayName: row.displayName, before: { status: 'active' }, after: { status: 'disabled' },
+          }))
+          forgetChoiceOf(member, row, at, 'stopped')
+        }
+        brokerTokens.revokeAll(member.companyId, null, at)
+      })
       deps.onStopAll?.(member.companyId, member.userId)
       return ok(view(member.companyId))
     },
