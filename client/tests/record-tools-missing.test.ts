@@ -5,6 +5,7 @@
 // is still missing reaches the AI and the screen with its reason; a company without records is told so, with no
 // line on screen.
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -276,7 +277,7 @@ const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0
 async function turnWith(createRecordTools: (request: { renewExpired?: boolean }) => Promise<unknown>, extra: Record<string, unknown> = {}) {
   const { startChatServer } = await import('../electron/chat-server')
   let system = ''
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),

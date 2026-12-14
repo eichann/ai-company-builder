@@ -44,9 +44,9 @@ export type FileTreeWrites = ElectronPort<'createFile' | 'createDirectory' | 're
 /**
  * Copying a file dropped from Finder into the company folder: it reads a file
  * from anywhere on this computer (the original stays where it was), so it has its
- * own port. `getPathForFile` tells where the dropped file lies (preload, no IPC).
+ * own port. It takes the dropped File: preload asks Electron where it lies.
  */
-export type FileImportWrites = ElectronPort<'copyFromExternal' | 'getPathForFile'>
+export type FileImportWrites = ElectronPort<'copyFromExternal'>
 /**
  * Checking a name the member typed against private folders they cannot read:
  * main asks the company server (paths/check), so the name leaves the computer.
@@ -89,14 +89,11 @@ export function deleteItem(path: string, writes: FileTreeWrites = window.electro
   return writes.deleteItem(path)
 }
 
-export function copyFromExternal(sourcePath: string, destPath: string, writes: FileImportWrites = window.electronAPI) {
-  return writes.copyFromExternal(sourcePath, destPath)
+/** The dropped File itself, not its path: preload asks Electron where it lies (a page never names a path outside). */
+export function copyFromExternal(file: File, destPath: string, writes: FileImportWrites = window.electronAPI) {
+  return writes.copyFromExternal(file, destPath)
 }
 
-/** Where a file dropped from Finder lies on this computer; '' when it has no place on disk. */
-export function droppedFilePath(file: File, writes: FileImportWrites = window.electronAPI) {
-  return writes.getPathForFile(file)
-}
 
 /** The sentence refusing the name, or null when it may be used (or nobody knows: offline). */
 export function reservedPathRefusal(targetPath: string, outbound: ReservedNameOutbound = window.electronAPI) {

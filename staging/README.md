@@ -138,7 +138,7 @@ pnpm staging:setup
 
 コンテナ・組み立てたイメージ・`~/acb-staging-kit` のすべて（データ・パスワード・鍵・アプリの設定）を消します。
 キットの印（`secrets/compose.env` か `built.json`）がないフォルダや、ホームフォルダ・その上のフォルダは消しません。
-社内向けの設定（`~/.acb-staging-kit/config`）と、取ってきた Caddy の公開イメージ（`docker rmi caddy:2.8.4-alpine` で消せます）は残ります。
+社内向けの設定（`~/.acb-staging-kit/config`）と、取ってきた Caddy の公開イメージ（`docker images --digests caddy` で表示される IMAGE ID を `docker rmi <IMAGE ID>` で消せます）は残ります。
 
 ---
 

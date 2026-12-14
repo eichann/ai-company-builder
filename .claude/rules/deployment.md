@@ -80,6 +80,12 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   includes create and start. Both images are pinned by digest
   (`docker buildx imagetools inspect <image>:<tag>` for a new one). CI step "Docker API proxy
   lets autoheal list and restart, nothing else".
+- **Every outside image is pinned by digest** (audit 2026-12-05 中19, owner decision 2026-12-14): the Dockerfiles'
+  `FROM node:20-slim@sha256:…` and every compose `image:` (`<image>:<tag>@sha256:<index digest>`, from
+  `docker buildx imagetools inspect <image>:<tag>`), so a moved tag never changes what is built or run. Dependabot
+  (`docker` for `/server`, `/admin`; `docker-compose` for `/`, `/staging`) proposes new digests weekly; Node majors
+  by hand. Compose's default `NODE_ENV` stays `development` (owner: the self-hosting guide requires `production`).
+  Test: `server/tests/unit/image-pins.test.ts`.
 - `admin` is a production build (`next build`, standalone server) with no source mount, because
   it is internet-facing and must not run `next dev`. Rebuild after admin changes
   (`docker compose up -d --build admin`), or use `pnpm dev:admin` on the host for hot reload.
@@ -93,7 +99,8 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   in a root-only folder, outside the checkout and `./data`; generated with
   `docker compose run --user 0:0 …` then `chown`, see `.env.example`) is mounted read-only at `/run/secrets/broker-kek`
   (`BROKER_KEK_FILE`); unset → `/dev/null` is mounted and the broker stays off
-  (`key-broker.md`). Same in `docs/self-hosting/docker-compose.production.yml`.
+  (`key-broker.md`). Rotating it (api stopped, `src/cli/rotate-broker-kek.ts`): `key-broker.md` "Rotating the
+  KEK" and the self-hosting guides. Same in `docs/self-hosting/docker-compose.production.yml`.
   `BROKER_TOKEN_TTL_MINUTES` (15–60, default 30) sets the tokens' lifetime;
   `BROKER_MAX_REQUEST_MB` (100) and `BROKER_UPSTREAM_TIMEOUT_SECONDS` (600) bound the relay;
   `BROKER_DAY_UTC_OFFSET_MINUTES` (540, Japan) is where the daily caps' day begins;
@@ -146,7 +153,7 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   `127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16`, because behind Docker's published port the api's peer is the
   compose network's gateway (staging: its Caddy container). `ACB_WEBHOOK_FAILURES_PER_MINUTE` (60),
   `ACB_WEBHOOK_REQUESTS_PER_MINUTE` (600), `ACB_WEBHOOK_LIMIT_ADDRESSES` (10 000) tune it (`.env.example`; passed through by both compose files, staging
-  keeps the defaults). An edge (CDN / load balancer) put in front of Caddy later must be in Caddy's own
+  keeps the defaults). `MAIL_DAILY_SEND_LIMIT` (300, 1–100000; `outbound-mail.md` "Daily send limit") is passed through the same way. An edge (CDN / load balancer) put in front of Caddy later must be in Caddy's own
   `trusted_proxies` **and in `TRUSTED_PROXIES`**, or every client arrives as the edge's addresses (sign-in's
   limit then counts all of them as one). Only a proxy that **replaces** `X-Forwarded-For` (Caddy does) may be in
   it: with `BIND_ADDR=0.0.0.0` Docker's port forwarding shows every outside client as the network's gateway, so
@@ -527,8 +534,14 @@ is public, so anyone can open a PR; code from a fork must never run on that Mac.
   methods (`secretBox` in `electron-adapter.ts`) are deprecated in 45 and removed in 46: move to
   the async ones before that bump.
 
-- **Cookie encryption fuse** (`client/package.json` `build.electronFuses: { enableCookieEncryption: true }`, the only
-  fuse flipped; `agent-browser.md` "Keeping a login on disk"): electron-builder flips it right before signing. One-way: a
+- **Electron fuses** (`client/package.json` `build.electronFuses`; electron-builder flips them right before signing).
+  `runAsNode` and `enableNodeCliInspectArguments` are **off** (audit 2026-12-05 中17): `ELECTRON_RUN_AS_NODE` and
+  `--inspect` would let anything that can start the signed app run its own code under the app's identity. So the main
+  process must not `process.fork` or start its own binary as Node (a standalone Node process is a `utilityProcess`);
+  development and the tests run an unfused Electron and are unaffected. `enableNodeOptionsEnvironmentVariable` stays
+  on for now: that fuse also drops `NODE_EXTRA_CA_CERTS`, which a company behind a TLS-inspecting proxy needs (an owner
+  decision, listed in the PR). Check a release: `npx @electron/fuses read --app "<the .app>"` (`RunAsNode is Disabled`, …).
+- **Cookie encryption fuse** (`enableCookieEncryption: true`; `agent-browser.md` "Keeping a login on disk"). One-way: a
   build without it cannot read cookies written after it (nothing the app relies on; a rolled-back build removes kept
   logins at start). A plain store from before is read and encrypted on its next write. Check a release with
   `npx @electron/fuses read --app "<the .app>"` (`EnableCookieEncryption is Enabled`). Test:

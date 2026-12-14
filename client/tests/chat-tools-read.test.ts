@@ -1,4 +1,4 @@
-// The API-key chat's readFile / readSkillFile (electron/chat-tools.ts) read
+// The API-key chat's readFile (electron/chat-tools.ts) reads
 // only the first 50 KB of a file: a huge file in the company folder was read
 // whole into the app's memory before being cut (a file over 2 GiB failed
 // outright), and anything that is not a regular file is refused instead of read.
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { createFileSystemTools, createSkillTools } from '../electron/chat-tools'
+import { createFileSystemTools } from '../electron/chat-tools'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const dir = makeTempDir('acb-chat-tools-')
@@ -27,8 +27,6 @@ test('a file larger than the app could hold is answered with its first 50 KB, at
   assert.ok(text.endsWith('\n... (truncated)'))
   assert.ok(Buffer.byteLength(text) <= 50_000 + 20)
   assert.ok(text.startsWith('あああ'))
-  // The skill tool reads the same way.
-  assert.ok((await run(createSkillTools(dir).readSkillFile, 'video.mov')).endsWith('\n... (truncated)'))
 })
 
 test('a small file comes back whole, without a truncation mark', async () => {
@@ -82,16 +80,6 @@ test('the file tools open nothing whose real location is outside the company fol
     // The places the app lets this member open (allowed-roots.ts) are asked too.
     const refusedByApp = createFileSystemTools(working, undefined, undefined, undefined, undefined, undefined, { companyRoot: company, allowed: { validate: () => { throw new Error('Access denied: path is outside allowed directories') } } })
     await assert.rejects(run(refusedByApp.readFile, '資料/a.md'), /outside allowed/)
-    // The Skill tool: a link in the Skill's folder, or the Skill's folder itself a link out of the company folder.
-    const skill = path.join(company, '.claude/skills/visit')
-    fs.mkdirSync(skill, { recursive: true })
-    fs.writeFileSync(path.join(skill, 'SKILL.md'), 's')
-    fs.symlinkSync(path.join(other, 'secret.md'), path.join(skill, 'ref.md'))
-    const skillTools = createSkillTools(skill, undefined, undefined, { companyRoot: company })
-    assert.equal(await run(skillTools.readSkillFile, 'SKILL.md'), 's')
-    await assert.rejects(run(skillTools.readSkillFile, 'ref.md'), /リンク/)
-    fs.symlinkSync(other, path.join(company, '.claude/skills/linked'))
-    await assert.rejects(run(createSkillTools(path.join(company, '.claude/skills/linked'), undefined, undefined, { companyRoot: company }).readSkillFile, 'secret.md'), /リンク/)
   } finally {
     fs.rmSync(base, { recursive: true, force: true })
   }

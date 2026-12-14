@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'child_process'
-import { rmSync, writeFileSync, mkdirSync } from 'fs'
+import { rmSync, writeFileSync, mkdirSync, symlinkSync } from 'fs'
 import { join, dirname } from 'path'
 
 // The department route authenticates through lib/auth: act as the owner.
@@ -228,6 +228,52 @@ describe('pre-receive hook: .personal/ is never shared', () => {
     writeFile(clone, 'a.personal/x.md', 'x\n')
     commitAll(clone, 'similar names')
     const r = pushAs(clone, 'member')
+    expect(r.output).not.toContain('PERSONAL_PATH')
+    expect(r.ok).toBe(true)
+  })
+})
+
+// Audit #8 (2026-12-05): the folders that never leave a PC could be put in
+// place by a link or a spelling a Mac folds onto them. A link committed as
+// `.workspace` / `.backups` / `<dept>/.personal` lands on every teammate's
+// disk; their AI's scratch, their conflict backups or their notes are then
+// written THROUGH it into a shared folder, and their next sync shares them.
+describe('pre-receive hook: a link or a look-alike in place of a local folder', () => {
+  it('refuses a symbolic link named .workspace / .backups / .personal, at any depth, for anyone', () => {
+    const { bare, clone } = setup({ 'README.md': 'hi\n', '営業部/共有/a.md': 'a\n' })
+    const before = remoteHead(bare)
+    symlinkSync('営業部/共有', join(clone, '.workspace'))
+    symlinkSync('../営業部/共有', join(clone, '営業部/.backups'))
+    symlinkSync('共有', join(clone, '営業部/.Personal'))
+    commitAll(clone, 'links')
+    const r = pushAs(clone, 'owner')
+    expect(r.ok).toBe(false)
+    expect(sectionPaths(r.output, 'LOCAL_ONLY_PATH')).toEqual(['.workspace', '営業部/.backups'])
+    expect(sectionPaths(r.output, 'PERSONAL_PATH')).toEqual(['営業部/.Personal'])
+    expect(remoteHead(bare)).toBe(before)
+  })
+
+  it('refuses a file in a local folder spelled the way a Mac folds onto it (ſ U+017F, K U+212A)', () => {
+    const { clone } = setup({ 'README.md': 'hi\n' })
+    writeFile(clone, '営業部/.perſonal/memo.md', 'x\n')
+    writeFile(clone, '.bacKups/2026/x.md', 'x\n')
+    writeFile(clone, 'a/.workſpace/t.txt', 'x\n')
+    commitAll(clone, 'look-alikes')
+    const r = pushAs(clone, 'member')
+    expect(r.ok).toBe(false)
+    expect(sectionPaths(r.output, 'PERSONAL_PATH')).toEqual(['営業部/.perſonal/memo.md'])
+    expect(sectionPaths(r.output, 'LOCAL_ONLY_PATH').sort()).toEqual(['.bacKups/2026/x.md', 'a/.workſpace/t.txt'].sort())
+  })
+
+  it('still lets ordinary names and a link that points INTO a local folder through', () => {
+    const { clone } = setup({ 'README.md': 'hi\n' })
+    writeFile(clone, 'backups/x.md', 'x\n')
+    writeFile(clone, 'a.personal/x.md', 'x\n')
+    writeFile(clone, '.workspacex/x.md', 'x\n')
+    symlinkSync('.personal', join(clone, 'to-notes'))
+    commitAll(clone, 'ordinary')
+    const r = pushAs(clone, 'member')
+    expect(r.output).not.toContain('LOCAL_ONLY_PATH')
     expect(r.output).not.toContain('PERSONAL_PATH')
     expect(r.ok).toBe(true)
   })

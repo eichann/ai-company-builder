@@ -113,8 +113,11 @@ export interface BrokerKeyRepository {
   insert(row: BrokerKeyRow, sealed: SealedSecret, change: BrokerChangeRow): void
   update(companyId: string, keyId: string, changes: BrokerKeyChanges, at: string, by: string, change: BrokerChangeRow): void
   replaceSecret(companyId: string, keyId: string, sealed: SealedSecret, last4: string, at: string, by: string, change: BrokerChangeRow): void
-  /** Only the data key's wrapping changes (the ciphertext stays). */
-  rewrap(companyId: string, keyId: string, wrappedKey: string, kekId: string): void
+  /**
+   * Only the data key's wrapping changes (the ciphertext stays), and only while the row still holds `from` (a
+   * compare-and-set): a key replaced meanwhile keeps its new secret (false, nothing written).
+   */
+  rewrap(companyId: string, keyId: string, from: SealedSecret, wrappedKey: string, kekId: string): boolean
   delete(companyId: string, keyId: string, change: BrokerChangeRow): void
 
   services(companyId: string): StoredBrokerService[]

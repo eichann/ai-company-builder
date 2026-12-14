@@ -23,7 +23,7 @@
 // local-only Unicode fold) are pinned explicitly below.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { foldAsciiCase as clientFold, normalizeRepoPath } from '../shared/write-access'
@@ -33,8 +33,9 @@ import { normalizeReservedPath } from '../../shared/types/private-folders'
 import { pathKey as serverPathKey } from '../../shared/core/paths'
 import { isValidFolderName as coreFolderName, isValidSkillName, sanitizeSkillNameInput, suggestSkillName } from '../../shared/core/names'
 import { instructionFileAllowed, skillFileAllowed } from '../../server/src/lib/push-check/policy'
-import { agentFolderPaths, foldAsciiCase as hookFold, instructionFilePaths, protectedPaths, skillFilePaths } from '../../server/src/lib/push-check/rules'
+import { agentFolderPaths, foldAsciiCase as hookFold, instructionFilePaths, localOnlyPaths, personalPaths, protectedPaths, skillFilePaths } from '../../server/src/lib/push-check/rules'
 import { isAgentConfig } from '../../shared/core/agent-config'
+import { isLocalOnlyPath as coreLocalOnly, isPersonalFolderPath } from '../../shared/core/local-folders'
 import { isSkillFile, mayChangeSkillFile } from '../../shared/core/skill-files'
 import * as adminFolderNameModule from '../../admin/src/lib/folder-name'
 import { isInstructionFile, mayChangeInstructionFile } from '../electron/write-guard'
@@ -237,4 +238,58 @@ test('agent config: the core and the push checker\'s bytewise regexes agree on w
     assert.equal(agentFolderPaths([f]).length, 0, f)
     assert.equal(isAgentConfig(f), false, f)
   }
+})
+
+// ---------------------------------------------------------------------------
+// Folders that never leave a PC (.backups, .workspace, .personal; audit #8)
+// ---------------------------------------------------------------------------
+
+const LOCAL_FOLDER_PATHS = [
+  '.backups/2026/x.md', 'a/.Workspace/tmp.txt', '.backups', 'b/.workspace', '.backupſ/x', 'd/.worKspace', '.ｂackups/x',
+  '.personal/a', 'x/.PERSONAL/b', 'x/.personal/.gitignore', '.personal/.gitignore', 'x/.personal/sub/.gitignore', 'y/.personal',
+  '営業部/.perſonal/memo.md', 'x/.perſonal/.gitignore', '.personal/.personal/.gitignore',
+  '.backupsx/a', 'c/backups/a', 'personal/x', 'a.personal/x', '.workspacex', 'README.md', '営業部/.personalx/a',
+]
+
+test('local folders: the push checker and the app\'s sync ask one rule (a link in their place and look-alikes included)', () => {
+  for (const f of LOCAL_FOLDER_PATHS) {
+    const bytes = [Buffer.from(f, 'utf8').toString('latin1')]
+    assert.equal(localOnlyPaths(bytes).length > 0, coreLocalOnly(f), `[LOCAL_ONLY_PATH] ${JSON.stringify(f)}`)
+    assert.equal(personalPaths(bytes).length > 0, isPersonalFolderPath(f), `[PERSONAL_PATH] ${JSON.stringify(f)}`)
+  }
+  for (const f of ['.backups', 'b/.workspace', '.backupſ/x', 'y/.personal', '営業部/.perſonal/memo.md']) {
+    assert.ok(coreLocalOnly(f) || isPersonalFolderPath(f), `${f} is never shared`)
+  }
+  for (const f of ['x/.personal/.gitignore', '.backupsx/a', 'a.personal/x', 'README.md', '資料／.workspace／案.md', '資料/.workspace／/案.md', '資料/／.personal/案.md']) {
+    assert.ok(!coreLocalOnly(f) && !isPersonalFolderPath(f), `${f} is shared as usual`)
+  }
+})
+
+/**
+ * Inventory: no code that decides what may be shared keeps its own pattern
+ * for these folder names — the push checker and sync once each had one, both
+ * requiring a trailing "/", so a link named like the folder passed both.
+ * A regex naming one is allowed only in shared/core/local-folders.ts, or in a
+ * file listed here with why it is not that decision.
+ */
+const LOCAL_FOLDER_REGEX_ELSEWHERE: Record<string, string> = {
+  'client/electron/features/fs/watchers.ts': 'the file watcher skips them for speed; it decides nothing about sharing',
+}
+
+test('local folders: no other regex names .backups / .workspace / .personal', () => {
+  const roots = ['server/src', 'client/electron', 'client/shared', 'shared/core']
+  const found = new Set<string>()
+  const walk = (rel: string) => {
+    for (const name of readdirSync(join(repo, rel))) {
+      const child = `${rel}/${name}`
+      if (name === 'node_modules') continue
+      if (statSync(join(repo, child)).isDirectory()) { walk(child); continue }
+      if (!/\.(ts|tsx|mjs)$/.test(name) || /\.test\.tsx?$/.test(name) || child === 'shared/core/local-folders.ts') continue
+      const code = readFileSync(join(repo, child), 'utf8').split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
+      if (/\\\.(personal|backups|workspace)|backups\|workspace|workspace\|backups/i.test(code)) found.add(child)
+    }
+  }
+  for (const r of roots) walk(r)
+  assert.deepEqual([...found].sort(), Object.keys(LOCAL_FOLDER_REGEX_ELSEWHERE).sort(),
+    'a regex naming a local folder: ask shared/core/local-folders.ts instead, or list the file with why it decides nothing about sharing')
 })

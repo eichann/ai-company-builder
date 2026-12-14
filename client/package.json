@@ -51,7 +51,9 @@
     ],
     "beforePack": "./scripts/before-pack.mjs",
     "electronFuses": {
-      "enableCookieEncryption": true
+      "enableCookieEncryption": true,
+      "runAsNode": false,
+      "enableNodeCliInspectArguments": false
     },
     "mac": {
       "category": "public.app-category.productivity",

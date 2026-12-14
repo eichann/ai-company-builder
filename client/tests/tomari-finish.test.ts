@@ -18,6 +18,7 @@
  * - I16c: a material that read a private folder passes the mark to the finishing.
  */
 import { test, after } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -385,7 +386,7 @@ test('the chat asks to let go only on a turn with the member\'s own words — ne
     const spoke: string[] = []
     // Whether the release had come when the turn's write area was asked (it must come first: that turn is let go too).
     const areaAskedAfter: boolean[] = []
-    const server = await startChatServer({
+    const server = await startChatServer({ chatPlace: trustingChatPlace,
       getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
       getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
       getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
@@ -560,7 +561,7 @@ test('I16b: `within` holds every write inside the folder, as written and where i
 
 test('I16c: the chat marks a conversation made from private reads (asked every turn), and no other', async () => {
   const run = async (appSessionId: string, carried: (c: string, id: string) => boolean) => {
-    const server = await startChatServer({
+    const server = await startChatServer({ chatPlace: trustingChatPlace,
       getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
       getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
       getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),

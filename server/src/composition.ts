@@ -92,8 +92,7 @@ import { createAgentPolicyService } from './services/agent-policy'
 import { createSecondOpinionSettingService } from './services/second-opinion-setting'
 import { createMailVisibilityService } from './services/mail-visibility'
 import { createPushChannel } from './services/push-channel'
-import { createBrokerVault } from './services/broker-vault'
-import { sqliteWebhookSecretRewrap } from './adapters/sqlite/webhooks'
+import { brokerVaultOver } from './composition/broker-vault'
 import { createKeyBrokerService } from './services/key-broker'
 import { createBrokerTokenService } from './services/broker-tokens'
 import { createOwnBrokerKeyService } from './services/own-broker-keys'
@@ -282,8 +281,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     companyFolders,
     managedFolders: permissionViews.managedFolders,
   })
-  // Webhook endpoints' signing secrets are re-wrapped with the keys (webhooks.md).
-  const brokerVault = createBrokerVault({ ...repos, brokerCipher, webhookSecrets: sqliteWebhookSecretRewrap(conn) })
+  // Every secret sealed under the KEK, re-wrapped together (composition/broker-vault.ts).
+  const brokerVault = brokerVaultOver(conn, brokerCipher)
   // Staging only: HubSpot's connections may go to the fake HubSpot (never in production: lib/config.ts).
   const practice = options.practiceUpstreams ?? PRACTICE_UPSTREAMS
   const practiceList = practice.state === 'on' ? practice.upstreams : []

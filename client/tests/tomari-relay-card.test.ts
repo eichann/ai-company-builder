@@ -10,6 +10,7 @@
  * - the chat server hands a turn's own words to the narrowed turn's tools only when the turn redeemed a mark.
  */
 import { test, after } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
@@ -268,7 +269,7 @@ test('the chat server hands the narrowed turn\'s tools the turn\'s own words onl
   const marks = createOwnWordsMarks({ now: () => 1_000 })
   const text = '見積もりの相談に、金額は税込でと伝えて'
   const seen: Array<OwnWords | null | undefined> = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),

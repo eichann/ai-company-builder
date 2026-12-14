@@ -1,8 +1,8 @@
 /**
  * Cookies on disk are encrypted (agent-browser.md "Keeping a login on disk": the backstage guard for what runs outside
  * the company sandbox, e.g. the member's own MCP servers). What is protected:
- * - the shipped build flips Electron's `EnableCookieEncryption` fuse (and no other fuse), so a kept login's cookie file
- *   holds no cookie value in plain text;
+ * - the shipped build flips Electron's `EnableCookieEncryption` fuse, so a kept login's cookie file holds no cookie
+ *   value in plain text (and turns off running as Node and `--inspect`: the test's first case);
  * - the upgrade: a store an earlier, unencrypted build wrote is still read by the encrypting build (encrypted on its
  *   next write), so nobody loses a cookie the day this build arrives.
  * The real check copies this checkout's Electron, flips the fuse with the same `@electron/fuses` electron-builder uses,
@@ -20,9 +20,16 @@ import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
 
-test('the shipped build encrypts cookies on disk, and flips no other fuse', () => {
+test('the shipped build encrypts cookies on disk and cannot be started as plain Node or with a debugger, and flips no other fuse', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(clientDir, 'package.json'), 'utf8')) as { build: { electronFuses?: unknown } }
-  assert.deepEqual(pkg.build.electronFuses, { enableCookieEncryption: true })
+  // Audit 2026-12-05 中17: ELECTRON_RUN_AS_NODE and `--inspect` would let anything that can start the signed app run
+  // its own code under the app's identity (its Keychain items, its sign-in). NODE_OPTIONS stays: its fuse also drops
+  // NODE_EXTRA_CA_CERTS, which a company behind a TLS-inspecting proxy needs (deployment.md "Electron fuses").
+  assert.deepEqual(pkg.build.electronFuses, {
+    enableCookieEncryption: true,
+    runAsNode: false,
+    enableNodeCliInspectArguments: false,
+  })
 })
 
 const canRun = process.platform === 'darwin'

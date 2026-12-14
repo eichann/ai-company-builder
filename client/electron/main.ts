@@ -66,6 +66,7 @@ import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
 import { createAccountFolders } from './services/account-folders'
 import { createChatServerConfig } from './features/chat/server-config'
+import { companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
 import { createRelayMouth, type RelayTargets } from './features/relay/mouth'
@@ -1436,6 +1437,28 @@ registerSkillAskIpc(ipc, {
 })
 
 // The company folder on disk (features/fs): file tree, editor, watchers.
+// Whether a folder is the signed-in account's folder of a company: opening a remembered company folder
+// (fs:openCompanyFolder) and where a consultation's AI works (features/chat/place.ts) ask the same.
+const companyRoots: CompanyRootCheckDeps = {
+  isMine: companyId => myCompanies.isMine(companyId),
+  folderKind: async companyId => {
+    const res = await fetch(`${getServerApiUrl()}/api/companies/${encodeURIComponent(companyId)}`, { headers: { Cookie: session.cookies().join('; ') }, redirect: 'error' })
+    const body = res.ok ? await res.json() as { data?: { folderKind?: unknown } } | null : null
+    return typeof body?.data?.folderKind === 'string' ? body.data.folderKind : null
+  },
+  originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
+  serverUrl: getServerApiUrl,
+  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+  chosenBefore: (companyId, folder) => {
+    const owner = currentOwner()
+    if (owner === null) return false
+    if (accountFolders.chose(owner, companyId, folder)) return true
+    // The update: the account that used this computer before it keeps its folders — unless another one chose it since.
+    if (!accountFolders.usedBeforeUpdate(owner) || accountFolders.chosenByAnother(owner, folder)) return false
+    accountFolders.remember(owner, companyId, folder)
+    return true
+  },
+}
 const files = registerFsIpc(ipc, {
   paths: allowedRoots,
   shell: desktopShell,
@@ -1446,26 +1469,7 @@ const files = registerFsIpc(ipc, {
   // afresh by the next skills:list.
   onFileChanges: changes => skills.invalidateForChanges(changes),
   // A remembered company folder opened again: the signed-in account's company and that company's folder only.
-  companyRoots: {
-    isMine: companyId => myCompanies.isMine(companyId),
-    folderKind: async companyId => {
-      const res = await fetch(`${getServerApiUrl()}/api/companies/${encodeURIComponent(companyId)}`, { headers: { Cookie: session.cookies().join('; ') }, redirect: 'error' })
-      const body = res.ok ? await res.json() as { data?: { folderKind?: unknown } } | null : null
-      return typeof body?.data?.folderKind === 'string' ? body.data.folderKind : null
-    },
-    originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
-    serverUrl: getServerApiUrl,
-    onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
-    chosenBefore: (companyId, folder) => {
-      const owner = currentOwner()
-      if (owner === null) return false
-      if (accountFolders.chose(owner, companyId, folder)) return true
-      // The update: the account that used this computer before it keeps its folders — unless another one chose it since.
-      if (!accountFolders.usedBeforeUpdate(owner) || accountFolders.chosenByAnother(owner, folder)) return false
-      accountFolders.remember(owner, companyId, folder)
-      return true
-    },
-  },
+  companyRoots,
   beforeExposing: beforeOpening,
   generation: () => session.generation(),
 })
@@ -1576,6 +1580,9 @@ app.whenReady().then(async () => {
       drivePicking,
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
+      // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
+      companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder),
+      generation: () => session.generation(),
       requestInteraction: (request, appSessionId, signal) =>
         requestFromOwner(agentInteractions, webContentsForSession(appSessionId), request, appSessionId, signal),
       runAppCommand: appCommands.run,

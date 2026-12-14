@@ -134,6 +134,22 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   `preload.ts` / `features/settings/ipc.ts`; regenerate `ipc-inventory.txt` with
   `UPDATE_IPC_INVENTORY=1`) and run `agent-registry*.test.ts`.
 
+## Where a turn works: main decides (security review 2026-12-14, after audit 2026-12-05 #2)
+
+The chat server took `workingDirectory`, `companyRootPath` and `companyId` from the page's request as they were, so a
+script in the page could start a turn in any folder (the home folder) or name no company, and 「AI の囲い」 — looked up
+by company — never applied. Now `electron/features/chat/place.ts` (`createChatPlaces`, wired by `server-config.ts` from
+main's `AllowedRoots`, `companyRootRefusal` — the rule that opens a remembered company folder — and the sign-in's
+generation) is the one rule: the company folder is exactly a registered root, that root is this account's folder of the
+named company (confirmed once per sign-in), and the working folder lies in that root (by real location, not in another
+registered root). `chatTurn` asks `config.chatPlace` before anything of the turn (marks, the agent, the sandbox) and
+uses only its answer; none, or no decider, answers 403 `CHAT_PLACE_REFUSED` and starts nothing (fail closed). Online
+use is unchanged (the screen always sends its open company's folder). Offline, a company confirmed earlier in this
+sign-in keeps working; a first turn whose check cannot be answered (membership not cached, a company without the shared
+folder whose `folderKind` cannot be read) is refused with the sentence — the safe side, as reopening that folder is. Tests: `client/tests/chat-place.test.ts` (the
+rule, the chat server refusing before an agent starts, and the inventory of every agent start in `electron/` — a new
+one fails until it is listed with why); other chat-server tests pass `tests/chat-place-trusting.ts`.
+
 ## The AI's environment (allowlist)
 
 `client/electron/agents/agent-env.ts`; tests `client/tests/agent-env.test.ts`.
@@ -141,12 +157,15 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
 - AI processes never get the member's whole shell environment (a secret exported there —
   `AWS_*`, `GITHUB_TOKEN`, `OPENAI_API_KEY`, database URLs — would be readable by the AI and every
   command / MCP server it starts). `agentEnv()` keeps an allowlist: PATH, HOME, USER, LOGNAME,
-  SHELL, TMPDIR/TEMP/TMP, LANG/LANGUAGE/`LC_*`, TERM/COLORTERM, TZ, `XDG_*`, SSH_AUTH_SOCK,
+  SHELL, TMPDIR/TEMP/TMP, LANG/LANGUAGE/`LC_*`, TERM/COLORTERM, TZ, `XDG_*`,
   GIT_SSH(_COMMAND), the proxy variables (either case), NODE_EXTRA_CA_CERTS / SSL_CERT_FILE /
   SSL_CERT_DIR / REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE, CLAUDE_CONFIG_DIR, CODEX_HOME,
   `CLAUDE_CODE_*`, `CLAUDE_AGENT_SDK_*`, `ACB_*`, FORCE_COLOR, and the Windows essentials
   (SystemRoot, ComSpec, PATHEXT, APPDATA, LOCALAPPDATA, USERPROFILE, ProgramFiles*, WINDIR, …).
   Names compare case-insensitively. The CLIs sign in with their own stored login, not env.
+  `SSH_AUTH_SOCK` is **not** on it (audit 2026-12-05 中13, owner decision 2026-12-14): the agent's socket signs as
+  the member to every server their keys open, and nothing in the sandbox limits that; a member whose AI needs git over
+  SSH lists it in 「AIに渡す環境変数」 (the setting's text says so). `~/.npmrc` stays readable (owner: `npm install`).
 - Precedence: key broker variables (`client/shared/broker-env.ts`: `GEMINI_API_KEY`,
   `OPENAI_BASE_URL`, `ACB_*_API_KEY`, …) only with the app's values (a broker token, the
   placeholder, a relay URL on the company server) and dropped otherwise (`key-broker.md` K6) →
@@ -161,10 +180,10 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   Code (chat, titles, prompt suggestions, hand-off) and Codex (chat, one-shots, status) are covered.
   `runClaudeOneShot` (commit messages, voice) spawns with `inheritEnv: false` through the same
   function, and so do the API-key mode's commands (`chat-tools.ts`). Sync's git env is separate.
-- The API-key mode's `readFile` / `readSkillFile` read only the first 50 KB of a regular file
+- The API-key mode's `readFile` reads only the first 50 KB of a regular file
   (`readFileHead`: stat first, never the whole file; a folder, pipe or device is refused). Test:
   `client/tests/chat-tools-read.test.ts`.
-- Its file tools (`readFile`, `listDirectory`, `writeFile`, `readSkillFile`) open a path only when, every link
+- Its file tools (`readFile`, `listDirectory`, `writeFile`) open a path only when, every link
   resolved (an ancestor's too), it stays inside the turn's company folder and the places the app lets the member open
   (`ToolPlaces`, `AllowedRoots.validate`, `LINK_ESCAPE_MESSAGE`; Codex audit #6, 2026-12-13): checked right before
   each open, a write again after the approval. The open itself is bound to that check (`electron/verified-files.ts`,
@@ -178,7 +197,7 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   read. Its
   `executeCommand` runs as the member's OS user once approved; the pattern list is no read boundary, and its turns
   take the company's 「AI の囲い」 only as a degraded decision (`agent-sandbox.md`); record-only marks its reads
-  (`readFile`, `listDirectory`, `readSkillFile`) with relative paths resolved from the tool's working folder
+  (`readFile`, `listDirectory`) with relative paths resolved from the tool's working folder
   (`sandboxConcern`'s `cwd`). Tests: `chat-tools-read.test.ts` (races through `verifiedFileHooks`), `sandbox-observe.test.ts`.
 - Escape hatch: Settings → AIに渡す環境変数 (`config.json` `agentEnvPassthrough`, this computer
   only; `config:get/setAgentEnvPassthrough`): exact names, ≤ 50, deny still wins; empty by

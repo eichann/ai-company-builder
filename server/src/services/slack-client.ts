@@ -37,8 +37,7 @@ import type { ConnectorGrantRow } from '../ports/connectors'
 import type { Clock } from '../ports/clock'
 import type { HmacSigner, SlackDataSource } from '../ports/slack'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
-import type { BrokerVault, ConnectorSecretContext } from './broker-vault'
-import { grantSealContext } from './member-oauth'
+import { grantSealContext, slackAppSealContext, type BrokerVault } from './broker-vault'
 import { isPracticeSlackSecret, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
 
 export { isSlackFeature, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
@@ -111,11 +110,6 @@ export function slackFeaturesOf(scopes: readonly string[]): SlackFeature[] {
   const has = (s: string) => scopes.includes(s)
   if (!SLACK_IDENTITY_SCOPES.every(has)) return []
   return SLACK_FEATURES.filter(f => SLACK_FEATURE_SCOPES[f].every(has))
-}
-
-/** Where a Slack app secret is sealed: bound to the company and the secret's name. */
-export function slackAppSealContext(companyId: string, which: 'client-secret' | 'signing-secret' | 'bot-token'): ConnectorSecretContext {
-  return { purpose: 'acb-slack-app', companyId, id: which }
 }
 
 const HEADERS_TIMEOUT_MS = 30_000

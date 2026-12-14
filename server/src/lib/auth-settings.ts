@@ -86,3 +86,24 @@ export function serverAuthSettings(): AuthSettings {
   processSettings = result.settings
   return processSettings
 }
+
+/** Methods that only read: never refused for where they came from. */
+const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/**
+ * A request that may change something, carries a cookie and names a page sign-in does not trust (audit 2026-12-05
+ * 中2, server.md "Requests from another page"). The session cookie is SameSite=Lax, so a page on another subdomain
+ * of the same site still gets it sent with a form post — and a `text/plain` form body reaches a route as JSON.
+ * Browsers name the page on such a post (`Origin`; a sandboxed frame says `null`), so it is refused unless that is
+ * a trusted origin. Without a cookie there is no sign-in to borrow (the relay's tokens, the webhooks' signatures),
+ * and without an Origin it is no browser page (the desktop app's main process, git, Slack): both pass.
+ */
+export function crossSiteRefused(
+  request: { method: string; origin: string | undefined; cookie: string | undefined },
+  trustedOrigins: readonly string[],
+): boolean {
+  if (READ_METHODS.has(request.method.toUpperCase())) return false
+  if (!request.cookie) return false
+  if (request.origin === undefined) return false
+  return !trustedOrigins.includes(request.origin)
+}

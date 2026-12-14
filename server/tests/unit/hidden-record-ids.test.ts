@@ -101,6 +101,7 @@ beforeEach(() => {
     members: () => [],
   })
   mail = createOutboundMailService({
+    dailySendLimit: 300,
     companyData: source, transactions, clock, ids, writer, roleOf: (_co: string, userId: string) => (PEOPLE.includes(userId) ? 'member' : null),
     payloads: createFixedPayloads({ companyData: source, clock }),
     digest: t => createHash('sha256').update(t).digest('hex'),

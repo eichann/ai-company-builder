@@ -98,14 +98,15 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
       if (fileStatus === 'added') {
         // New file: drop it from the index if it is there (preview no longer
         // stages, so it usually is not) and delete it
-        await git.raw(['rm', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', filePath])
+        await git.raw(['rm', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', `:(literal)${filePath}`])
         const fullPath = paths.validate(path.join(safePath, filePath), { followFinal: false })
         if (fs.existsSync(fullPath)) {
           fs.unlinkSync(fullPath)
         }
       } else {
-        // Modified or deleted: restore from HEAD
-        await git.raw(['checkout', 'HEAD', '--', filePath])
+        // Modified or deleted: restore from HEAD — this one file only (a name with `*`, `?` or `[` is not a pattern
+        // that would also put back other files, without keeping them first: audit 2026-12-05 中18)
+        await git.raw(['checkout', 'HEAD', '--', `:(literal)${filePath}`])
       }
 
       return { success: true }

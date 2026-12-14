@@ -35,7 +35,7 @@ import type { SealedSecret } from '../ports/secret-cipher'
 import type { Transactions } from '../ports/transactions'
 import type { WebhookEndpointDirectory, WebhookEndpointRow, WebhookSigner } from '../ports/webhooks'
 import { requireFullAccess, type Member } from './access'
-import type { BrokerVault, ConnectorSecretContext } from './broker-vault'
+import { webhookSealContext, type BrokerVault } from './broker-vault'
 import { ok, refuse, type Outcome } from './outcome'
 import type { PluginShelf } from './plugin-shelf'
 
@@ -91,7 +91,7 @@ export interface WebhookDeps {
 type Signature = NonNullable<NonNullable<PluginManifest['calling']>['signature']>
 type Connector = { install: PluginInstallRow; manifest: PluginManifest; signature: Signature; rules: Record<string, Record<string, OutsideFieldRule>> }
 
-const sealContext = (companyId: string, endpointId: string): ConnectorSecretContext => ({ purpose: 'acb-webhook-endpoint', companyId, id: endpointId })
+const sealContext = webhookSealContext
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 export function createWebhooks(deps: WebhookDeps) {

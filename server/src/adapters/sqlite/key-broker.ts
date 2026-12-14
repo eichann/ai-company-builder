@@ -109,8 +109,9 @@ export function sqliteKeyBrokerRepository(conn: Database.Database): BrokerKeyRep
         addHistory(companyId, change)
       })()
     },
-    rewrap(companyId, keyId, wrappedKey, kekId) {
-      conn.prepare('UPDATE broker_keys SET wrapped_key = ?, kek_id = ? WHERE company_id = ? AND id = ?').run(wrappedKey, kekId, companyId, keyId)
+    rewrap(companyId, keyId, from, wrappedKey, kekId) {
+      return conn.prepare('UPDATE broker_keys SET wrapped_key = ?, kek_id = ? WHERE company_id = ? AND id = ? AND ciphertext = ? AND wrapped_key = ?')
+        .run(wrappedKey, kekId, companyId, keyId, from.ciphertext, from.wrappedKey).changes === 1
     },
     delete(companyId, keyId, change) {
       conn.transaction(() => {
