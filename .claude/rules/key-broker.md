@@ -326,7 +326,7 @@ the admin chooses 「このサービスは、この鍵を使う」.
   `admin/src/lib/key-broker.ts`). A service with one key shows nothing.
 - Tests: `tests/integration/broker-key-choice.test.ts` (owner/admin only; only this company's
   active key of the service; none chosen → refused, not the first registered; the chosen key is
-  the one sent upstream; stopped / deleted chosen key → not chosen, stop-all → `ACB_STOPPED`;
+  the one sent upstream; stopped / deleted chosen key → not chosen, stop-all → the old token revoked, a new one `unavailable: stopped`;
   cross-company; no key value in any answer or table — the decision and the clearing are
   mutation-checked), `admin/tests/key-broker.test.tsx` (only `{ keyId }` sent, stopped keys not
   offered, one key → no choice), permission matrix row.
@@ -367,13 +367,17 @@ the sign-in.
    the usage only when asked (`BrokerServiceInfo.usageOnRequest`, `brokerCountsStreamUsage`: OpenAI
    `/v1/chat/completions`, `/v1/completions`) is read whatever its type (any key), and a body with
    `"stream": true` gets `stream_options.include_usage: true` (`askingStreamUsage`: put first in the
-   object, the rest of the text as sent; a body that already names `stream_options` is written again
-   from what was read, its other options kept; the content-length follows). Such a body the relay cannot
-   read (compressed, not JSON) → 403 `ACB_DESTINATION_NOT_ALLOWED` 「送る内容を読めないため、使った量を
-   数えられません…」, nothing sent. The Responses API (`/v1/responses`) reports its usage unasked and is
-   not touched; Gemini and Anthropic streams always carry it. Test: `broker-relay-stream-usage.test.ts`
-   (mutation-checked: the path list, the content-length, the refusal, the rewrite of given options, reading
-   a body whatever its type). `BROKER_MAX_REQUEST_MB` (default 100) → 413 `ACB_TOO_LARGE` (declared or counted).
+   object, the rest of the text as sent — an int64 `seed` keeps its digits; a body that already names
+   `stream_options` is written again from what was read, its other options kept, unless it holds a number
+   of 16 digits or more, which JavaScript would round → 403 「…include_usage を true にして送ってください…」;
+   the content-length follows). Such a body the relay cannot read (compressed, not JSON) → 403
+   `ACB_DESTINATION_NOT_ALLOWED` 「送る内容を読めないため、使った量を数えられません…」, nothing sent. The
+   script then also receives OpenAI's usage chunk (a last chunk with `choices: []`; the SDKs read it, a
+   hand-written loop over `choices[0]` must skip it), also when it asked `include_usage: false`. A stream cut
+   before that chunk counts its request but no tokens (OpenAI sends no usage then). The Responses API
+   (`/v1/responses`) reports its usage unasked and is not touched; Gemini and Anthropic streams always carry
+   it. Test: `broker-relay-stream-usage.test.ts` (mutation-checked: the path list, the content-length, the
+   refusals, the rewrite of given options, reading a body whatever its type). `BROKER_MAX_REQUEST_MB` (default 100) → 413 `ACB_TOO_LARGE` (declared or counted).
 4. **Key swap**: `vault.reveal` → only the service's `credential` header
    (`BrokerServiceInfo.credential`: gemini `x-goog-api-key`, openai `Authorization: Bearer`,
    anthropic `x-api-key`). Dropped upstream: every credential header, `?key=`, cookies,
@@ -567,7 +571,7 @@ who uses it).
   company at once (`onStopAll` → `memberOAuth.stopAll`: grants `stopped`, the sealed refresh
   tokens cleared, revoked at the provider in the background); a member resumes with 「Google で許可」
   (`member-oauth.md`, `google-connector.md`). **It also revokes every live relay token of the company**
-  (`brokerTokens.revokeAll(company, null)`, owner decision 2026-12-14, audit 中9: a token issued before the stop must
+  (`brokerTokens.revokeAll(company, null)` in the same transaction as the keys — all or nothing —, owner decision 2026-12-14, audit 中9: a token issued before the stop must
   not work again once a key is resumed). Accepted cost: a running AI now gets 401 `ACB_TOKEN_INVALID`
   「ACB の通行証の期限が切れたか…新しい相談でもう一度お試しください。」 instead of 「…止めています」 (before, tokens
   were kept for that sentence), and the app keeps handing a consultation its revoked token until it nears expiry, so
@@ -720,7 +724,7 @@ vs nothing; a shell key or a foreign relay URL never reaches an AI process),
 `client/tests/broker-token-store.test.ts` (one token per consultation and department, refreshed
 before expiry, failure → nothing, no token in the log), `tests/integration/broker-records.test.ts` (one record per call with who / department / host
 / path / model / sizes / tokens and nothing secret, tokens split across chunks, refusals filed by
-who decided, stop-all → `stopped` on the next call and resume, member and token caps
+who decided, a stopped key → `stopped`, stop-all → live tokens revoked (also after resuming) and all or nothing, member and token caps
 (mutation-checked), an app cannot forge a relay record), `tests/integration/broker-relay-https.test.ts` (real HTTPS to a
 local provider with its own certificate: internal address refused before connecting and allowed
 by the exception, one internal answer among several refuses, one DNS lookup, TLS checked against

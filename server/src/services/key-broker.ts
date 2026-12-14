@@ -82,6 +82,7 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { BrokerKeyChanges, BrokerKeyRepository, BrokerKeyRow, BrokerTokenRepository, StoredBrokerService } from '../ports/key-broker'
 import type { MembershipRepository } from '../ports/memberships'
+import type { Transactions } from '../ports/transactions'
 import { requireFullAccess, type Member } from './access'
 import type { BrokerVault } from './broker-vault'
 import { ok, refuse, type Outcome } from './outcome'
@@ -103,6 +104,7 @@ export interface KeyBrokerDeps {
   memberships: MembershipRepository
   companyData: CompanyDataSource
   accounts: AccountDirectory
+  transactions: Transactions
   clock: Clock
   ids: IdGenerator
   /** The caps' day now (YYYY-MM-DD); default the UTC day. */
@@ -560,13 +562,16 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
       const allowed = requireFullAccess(member, KEY_BROKER_FORBIDDEN)
       if (!allowed.ok) return allowed
       const at = clock.now()
-      for (const row of brokerKeys.list(member.companyId).filter(r => r.status === 'active')) {
-        brokerKeys.update(member.companyId, row.id, { status: 'disabled' }, at, member.userId, changeRow(member, at, row.id, {
-          action: 'update', service: row.service, displayName: row.displayName, before: { status: 'active' }, after: { status: 'disabled' },
-        }))
-        forgetChoiceOf(member, row, at, 'stopped')
-      }
-      brokerTokens.revokeAll(member.companyId, null, at)
+      // All or nothing: a failure halfway leaves no key stopped without its tokens (or the reverse); the admin retries.
+      deps.transactions.run(() => {
+        for (const row of brokerKeys.list(member.companyId).filter(r => r.status === 'active')) {
+          brokerKeys.update(member.companyId, row.id, { status: 'disabled' }, at, member.userId, changeRow(member, at, row.id, {
+            action: 'update', service: row.service, displayName: row.displayName, before: { status: 'active' }, after: { status: 'disabled' },
+          }))
+          forgetChoiceOf(member, row, at, 'stopped')
+        }
+        brokerTokens.revokeAll(member.companyId, null, at)
+      })
       deps.onStopAll?.(member.companyId, member.userId)
       return ok(view(member.companyId))
     },

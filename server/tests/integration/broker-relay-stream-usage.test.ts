@@ -119,6 +119,8 @@ describe('a streamed OpenAI call counts its tokens', () => {
     const original = '{"model":"gpt-5-mini", "stream": true, "messages":[{"role":"user","content":"やあ"}]}'
     const r = await call(token, original)
     expect(r.status).toBe(200)
+    // The script sees the usage chunk too (an extra last chunk with no choices: the SDKs read it).
+    expect(r.text).toContain('"prompt_tokens":40')
     expect(sent).toHaveLength(1)
     expect(sent[0].body).toBe('{"stream_options":{"include_usage":true},"model":"gpt-5-mini", "stream": true, "messages":[{"role":"user","content":"やあ"}]}')
     expect(sent[0].contentLength).toBe(String(Buffer.byteLength(sent[0].body)))
@@ -143,6 +145,22 @@ describe('a streamed OpenAI call counts its tokens', () => {
     const plain = '{"model":"gpt-5-mini",  "messages":[]}'
     await call(token, plain)
     expect(sent[2]).toMatchObject({ body: plain })
+    // The legacy Completions API is asked the same way.
+    await call(token, '{"model":"gpt-3.5-turbo-instruct","stream":true,"prompt":"やあ"}', '/v1/completions')
+    expect(sent[3]).toMatchObject({ path: '/v1/completions', body: '{"stream_options":{"include_usage":true},"model":"gpt-3.5-turbo-instruct","stream":true,"prompt":"やあ"}' })
+    // An int64 seed keeps its digits: inserted as text, never rounded through a number.
+    const seeded = '{"model":"gpt-5-mini","stream":true,"seed":9223372036854775807,"messages":[]}'
+    await call(token, seeded)
+    expect(sent[4].body).toBe(`{"stream_options":{"include_usage":true},${seeded.slice(1)}`)
+  })
+
+  it('options the relay would have to write again around a long number: refused, never rounded', async () => {
+    sent = []
+    const token = tokenFor()
+    const r = await call(token, '{"model":"gpt-5-mini","stream":true,"stream_options":{"include_obfuscation":false},"seed":9223372036854775807,"messages":[]}')
+    expect([r.status, r.json.error.code]).toEqual([403, 'ACB_DESTINATION_NOT_ALLOWED'])
+    expect(r.json.error.message).toContain('include_usage を true に')
+    expect(sent).toHaveLength(0)
   })
 
   it('a body the relay cannot read on such a path is refused, nothing sent', async () => {

@@ -117,7 +117,7 @@ beforeAll(async () => {
   const everyone = { allDepartments: true, departmentIds: [], everyone: true, addUserIds: [], removeUserIds: [] }
   for (const [service, secret, extra] of [
     ['gemini', FAKE_GEMINI, {}],
-    ['openai', FAKE_OPENAI, { destinations: { hosts: ['api.openai.com'], pathPrefixes: ['/v1/chat/', '/v1/models'], models: ['gpt-5-mini'] } }],
+    ['openai', FAKE_OPENAI, { destinations: { hosts: ['api.openai.com'], pathPrefixes: ['/v1/chat/', '/v1/models', '/v1/responses'], models: ['gpt-5-mini'] } }],
     ['anthropic', FAKE_ANTHROPIC, {}],
     ['hubspot', FAKE_HUBSPOT, {}],
   ] as const) {
@@ -227,7 +227,9 @@ describe('the relay', () => {
   it('a key that names its models never forwards a body whose model it cannot read (audit 2026-12-05 中6)', async () => {
     const token = tokenFor(['openai'])
     const auth = { authorization: `Bearer ${token}` }
-    const path = '/openai/v1/chat/completions'
+    // Not a path whose body is read anyway to count a stream's tokens (Chat Completions is, broker-relay-stream-usage.test.ts):
+    // here only the key's model list makes the relay read it.
+    const path = '/openai/v1/responses'
     const before = received.length
     const refused = [
       // compressed: the relay cannot read the model (gzip of {"model":"gpt-5"} upstream would read)
