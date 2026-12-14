@@ -37,6 +37,7 @@ actor	code	server/src/services/identities.ts	actorTypes	# 名寄せ: the types w
 actor	code	server/src/services/outbound-mail.ts	counterpartLink	# a mail draft's 相手: the first live, readable linked record whose type claims counterpart
 actor	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
 actor	code	server/src/services/record-find.ts	find	# 探す: before summing a 相手 hub, lets new 相手 join their identity (identities.catchUp)
+actor	code	server/src/services/record-find.ts	home	# 探す with nothing typed: a まとまり that is also a 相手 lets new 相手 join their identity first (identities.catchUp)
 actor	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
 actor	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
 actor	code	server/src/services/record-find.ts	sameActor	# a counterpart hub in 探す goes on from the other readable counterpart records of its identity

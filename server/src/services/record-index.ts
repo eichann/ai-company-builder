@@ -38,7 +38,8 @@ import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { findPrivateScope } from '../../shared/core/permissions'
 import {
-  canonicalTypeJson, compareTypeDefinitions, newInterfaceNamesRefusal, parseTypeFile, storedTypeDefinition, typeNameOfPath,
+  canonicalTypeJson, compareTypeDefinitions, markSince, newInterfaceNamesRefusal, parseTypeFile, storedTypeDefinition, typeNameOfPath,
+  type MarkSince,
   writesNewInterfaceName, type TypeDefinition,
 } from '../../shared/core/record-types'
 import { interfaceAliasesClientCutoff } from '../lib/client-version'
@@ -57,6 +58,25 @@ export interface CurrentType {
   version: number
   definition: TypeDefinition
   source: 'file' | 'core' | 'plugin'
+}
+
+/**
+ * The types whose records are matched automatically now (名寄せ, `autoMatchesIdentity` of the version in force), each
+ * with where its marked run starts (`markSince`): what `recordCarriesMark` asks of a record.
+ */
+export function markedActorTypes(records: RecordRepository): Map<string, MarkSince> {
+  const byType = new Map<string, { version: number; definition: TypeDefinition; createdAt: string }[]>()
+  for (const row of records.typeVersions()) {
+    const list = byType.get(row.name) ?? []
+    list.push({ version: row.version, definition: storedTypeDefinition(row.definition), createdAt: row.createdAt })
+    byType.set(row.name, list)
+  }
+  const out = new Map<string, MarkSince>()
+  for (const [name, versions] of byType) {
+    const since = markSince(versions)
+    if (since) out.set(name, since)
+  }
+  return out
 }
 
 /** The version in force of every type (the highest stored). */

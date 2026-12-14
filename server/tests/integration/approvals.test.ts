@@ -746,8 +746,10 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     const domain = { domain: 'z-corp.example', counterpart_kind: 'company' }
     insert('customer-apzcorpfirst001', 'customer', null, 'ゼット社', ts(), domain, 'active')
     // An older 相手 of the same company the member reads, with its deal; then more unreadable ones than one search takes, newer.
-    insert('customer-apzcorpolder001', 'customer', null, 'ゼット社（名刺）', '2020-01-01T00:00:00.000Z', domain, 'active')
-    insert('deal-apzcorpdeal000001', 'deal', null, 'ゼット社の研修', '2020-01-01T00:00:00.000Z', { assignee: 'ap-member' }, 'proposal')
+    // (Older, but not older than its type: a record made before its type was stored would not carry the type's mark.)
+    const older = (db.prepare("SELECT MIN(created_at) AS at FROM record_types WHERE company_id = ? AND name = 'customer'").get(CO) as Json).at as string
+    insert('customer-apzcorpolder001', 'customer', null, 'ゼット社（名刺）', older, domain, 'active')
+    insert('deal-apzcorpdeal000001', 'deal', null, 'ゼット社の研修', older, { assignee: 'ap-member' }, 'proposal')
     db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, 'deal-apzcorpdeal000001', 'customer', 'customer-apzcorpolder001')
     for (let i = 0; i < 60; i++) insert(`customer-apzcorphidden${String(i).padStart(3, '0')}`, 'customer', 'ap-boss', `ゼット社（社長のメモ ${i}）`, ts(), domain, 'active')
     const approval = await aiAsksNewDeal(meetingWith('customer-apzcorpfirst001'), '新規開拓プランW')
@@ -809,6 +811,12 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     const found = a.similar.items.map((x: Json) => x.recordId)
     expect(found).toContain('deal-apwcorpother00001')
     expect(found).not.toContain('deal-apwcorpguest00001')
+    // A 顧客 made before its type carried the mark (an older version) is not reached either.
+    insert('customer-apwcorpolder0001', 'customer', domain, 'active')
+    db.prepare('UPDATE records SET type_version = 0 WHERE company_id = ? AND id = ?').run(CO, 'customer-apwcorpolder0001')
+    withDeal('customer-apwcorpolder0001', 'deal-apwcorpolder00001')
+    const c = await aiAsksNewDeal(meetingWith('customer-apwcorpseed00001'), '新規開拓プランQ')
+    expect(c.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apwcorpolder00001')
     // From the unmarked ゲスト: its own deal only, never the 顧客 of its domain.
     const b = await aiAsksNewDeal(meetingWith('guest-apwcorpguest000001'), '新規開拓プランR')
     const fromGuest = b.similar.items.filter((x: Json) => x.matchedBy === 'counterpart').map((x: Json) => x.recordId)

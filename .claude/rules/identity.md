@@ -38,9 +38,12 @@ connectors only propose here. No screen until stage 5.
   mark is read when matching, never stored with a member: **taking it off splits nothing** already
   together (new records just stop joining), **putting it on re-matches nothing** already there: a
   record counts as marked only when its type carries the mark now **and did when the record was made**
-  (`isMarked`: `createdAt` at or after the oldest stored version of the type's latest unbroken marked
-  run), so records made before — already in a group of their own or caught up only now — are neither
-  joined nor joined by later ones; only records made from then on match. A new version may change
+  (`record-types.ts` `recordCarriesMark` over `markSince`, read through `record-index.ts`
+  `markedActorTypes`: made under a version of the type's latest unbroken marked run — its
+  `typeVersion` — and not before that version was stored), so records made before — already in a
+  group of their own, caught up only now, or made under the old version while the new one was being
+  stored — are neither joined nor joined by later ones; only records made from then on match. An
+  unmarked record looks nothing up when it joins (its group is its own). A new version may change
   whether a type is marked only by writing `auto_match` (`compareTypeDefinitions`: renaming
   `counterpart` → `actor` alone would turn matching off — breaking until `auto_match: true` or
   `false` is written). Every key lookup and membership write is listed in
@@ -137,12 +140,14 @@ domain): marked records of two groups nobody put together (made before the mark,
 are candidates of each other, so the address resolves to nothing until a person approves them as one.
 
 What a reader is told of how a member joined (`how` email / domain) needs a **marked** member they
-read sharing that key: an unmarked one a person approved in never explains a match whose real
+read sharing that key **that was there before it** (joined earlier; in one catch-up, a lower record
+id): an unmarked one a person approved in, or one that came later, never explains a match whose real
 partner is hidden from them (it then reads `new`).
 
 Similar records (`plugin-operation-similar.ts` `counterpartsOf`, plugins.md "Similar records") widen
-a 相手 to others of its company domain only when both types are marked (`autoMatchAllowed`); an
-unmarked 相手 is widened only by its identity (what a person approved). A meeting's まとまり
+a 相手 to others of its company domain only when both records carry the mark (`autoMatchAllowed`,
+`recordCarriesMark`); an unmarked 相手 — also one made before its type was marked — is widened only
+by its identity (what a person approved). A meeting's まとまり
 suggestions by the attendees' domains (`minutes.ts` `bundleCandidates`) treat no 相手 as another
 (a person picks one) and are listed as such in `identity-match-paths.test.ts`, which also lists every
 records filter on `domain` / `email`.
@@ -151,8 +156,10 @@ records filter on `domain` / `email`.
 every other live 相手 record of the hub's identity **that the caller reads** — never from one they
 cannot read, so a record they can read is never reached (or counted) through a group member hidden
 from them. Before summing a 相手 hub, 探す lets new 相手 join their identity
-(`RecordFindDeps.catchUpIdentities` → `identities.catchUp`), so the summary does not wait for an
-unrelated identity call.
+(`RecordFindDeps.catchUpIdentities` → `identities.catchUp`; the empty 探す's まとまり too when a
+type is both), so the summary does not wait for an unrelated identity call. Known: catch-up reads the
+`CATCH_UP_LIMIT` most recently changed 相手 (as before this change), so an older 相手 never in a
+group is caught up only once it changes.
 
 ## Tests
 

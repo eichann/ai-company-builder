@@ -35,9 +35,9 @@ import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { recordReader, type ConcernedReading, type RecordReader } from './record-access'
-import { currentTypes } from './record-index'
+import { currentTypes, markedActorTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
-import { autoMatchesIdentity, implementsInterface, storedTypeDefinition } from '../../shared/core/record-types'
+import { implementsInterface, recordCarriesMark, type MarkSince } from '../../shared/core/record-types'
 
 export const IDENTITY_PROPOSAL_NOT_FOUND = { error: '提案が見つかりません', code: 'IDENTITY_PROPOSAL_NOT_FOUND' }
 /**
@@ -68,16 +68,13 @@ export interface IdentityDeps {
 
 export type IdentityActor = { kind: 'human' } | { kind: 'ai' }
 
-/** The 相手 types, and those of them whose records are matched automatically (design 2026-12-13 §9-5). */
+/**
+ * The 相手 types, and those of them whose records are matched automatically now (design 2026-12-13 §9-5), each with
+ * where its marked run starts (`markSince`).
+ */
 interface ActorTypes {
   counterparts: Set<string>
-  marked: Set<string>
-  /**
-   * Per marked type, since when it has carried the mark without a break: the stored time of the oldest version of its
-   * latest marked run ('' = every version). A record made before that joins as unmarked when it is first caught up,
-   * so putting the mark on never matches records already there (design §9-5: 付けても昔の記録をまとめ直さない).
-   */
-  markedSince: Map<string, string>
+  marked: Map<string, MarkSince>
 }
 
 interface Ctx extends ActorTypes {
@@ -93,25 +90,10 @@ export function createIdentityService(deps: IdentityDeps) {
 
   function actorTypes(handle: CompanyData): ActorTypes {
     const counterparts = new Set<string>()
-    const marked = new Set<string>()
-    for (const [name, t] of currentTypes(handle.records)) {
-      if (!implementsInterface(t.definition, 'actor')) continue
-      counterparts.add(name)
-      if (autoMatchesIdentity(t.definition)) marked.add(name)
-    }
-    const markedSince = new Map<string, string>()
-    if (marked.size > 0) {
-      const versions = handle.records.typeVersions().filter(v => marked.has(v.name)).sort((a, b) => a.version - b.version)
-      for (const name of marked) {
-        const own = versions.filter(v => v.name === name)
-        let since = ''
-        for (let i = own.length - 1; i >= 0; i--) {
-          if (!autoMatchesIdentity(storedTypeDefinition(own[i].definition))) { since = own[i + 1]?.createdAt ?? ''; break }
-        }
-        markedSince.set(name, since)
-      }
-    }
-    return { counterparts, marked, markedSince }
+    for (const [name, t] of currentTypes(handle.records)) if (implementsInterface(t.definition, 'actor')) counterparts.add(name)
+    const marked = markedActorTypes(handle.records)
+    for (const name of marked.keys()) if (!counterparts.has(name)) marked.delete(name)
+    return { counterparts, marked }
   }
 
   /**
@@ -120,13 +102,15 @@ export function createIdentityService(deps: IdentityDeps) {
    * splits nothing already together; a mark put on matches only records made from then on — never one already there,
    * whether it joined its own group before or is caught up only now.
    */
-  function isMarked(types: ActorTypes, row: { type: string; createdAt: string } | null | undefined): boolean {
-    return !!row && types.marked.has(row.type) && row.createdAt >= (types.markedSince.get(row.type) ?? '')
+  function isMarked(types: ActorTypes, row: { type: string; typeVersion: number | null; createdAt: string } | null | undefined): boolean {
+    return !!row && recordCarriesMark(types.marked.get(row.type), row)
   }
 
-  function markedOf(handle: CompanyData, types: ActorTypes, ids: string[]): Map<string, boolean> {
+  /** Each record's mark, kept for one catch-up (`cache`) so a batch sharing a key reads each candidate once. */
+  function markedOf(handle: CompanyData, types: ActorTypes, ids: string[], cache: Map<string, boolean>): Map<string, boolean> {
     // `find` keeps removed rows (`byIds` would drop them, as `readsWhole` notes): a removed member is still judged by its type.
-    return new Map([...new Set(ids)].map(id => [id, isMarked(types, handle.records.find(id))]))
+    for (const id of new Set(ids)) if (!cache.has(id)) cache.set(id, isMarked(types, handle.records.find(id)))
+    return cache
   }
 
   /**
@@ -134,9 +118,10 @@ export function createIdentityService(deps: IdentityDeps) {
    * unmarked type always starts its own (it is a candidate for a person's proposal), and no record ever joins one of
    * an unmarked type — both sides are asked (`autoMatchAllowed`, through `autoMatch`).
    */
-  function join(handle: CompanyData, recordId: string, keys: IdentityKeys, marked: boolean, types: ActorTypes, at: string): void {
-    const rows = handle.identities.withKeys(keys.email, keys.domain)
-    const markOf = markedOf(handle, types, rows.map(r => r.recordId))
+  function join(handle: CompanyData, recordId: string, keys: IdentityKeys, marked: boolean, types: ActorTypes, at: string, cache: Map<string, boolean>): void {
+    // An unmarked record starts its own group whatever shares its keys: nothing to look up (`autoMatchAllowed`).
+    const rows = marked ? handle.identities.withKeys(keys.email, keys.domain) : []
+    const markOf = markedOf(handle, types, rows.map(r => r.recordId), cache)
     const found = autoMatch({ ...keys, marked }, rows.map(r => ({ ...r, marked: markOf.get(r.recordId) ?? false })))
     const identityId = found?.identityId ?? deps.ids.newId()
     if (!found) handle.identities.createIdentity(identityId, keys.kind, at)
@@ -157,11 +142,13 @@ export function createIdentityService(deps: IdentityDeps) {
       .map(r => r.id).filter(id => !known.has(id)).sort()
     if (fresh.length === 0) return
     const at = deps.clock.now()
+    const cache = new Map<string, boolean>()
     deps.transactions.run(() => {
       for (const id of fresh) {
         if (handle.identities.member(id)) continue
-        const row = handle.records.find(id)
-        join(handle, id, identityKeysOf(fieldsOf(handle, id)), isMarked(types, row), types, at)
+        const marked = isMarked(types, handle.records.find(id))
+        cache.set(id, marked)
+        join(handle, id, identityKeysOf(fieldsOf(handle, id)), marked, types, at, cache)
       }
     })
   }
@@ -230,13 +217,15 @@ export function createIdentityService(deps: IdentityDeps) {
    * or domain — else the match was with someone they cannot read, and it reads as the start of the
    * group (`new`), so nothing tells them such a member exists.
    */
-  function shownHow(visible: IdentityMemberRow[], m: Pick<IdentityMemberRow, 'recordId' | 'email' | 'domain'>, how: IdentityHow, couldMatch: (o: IdentityMemberRow) => boolean): IdentityHow {
+  function shownHow(visible: IdentityMemberRow[], m: Pick<IdentityMemberRow, 'recordId' | 'email' | 'domain' | 'joinedAt'>, how: IdentityHow, couldMatch: (o: IdentityMemberRow) => boolean): IdentityHow {
     if (how !== 'email' && how !== 'domain') return how
     const key = how === 'email' ? m.email : m.domain
-    // Only a member automatic matching could have joined it to (its type marked: `autoMatchAllowed`) explains it: an
-    // unmarked one a person approved into the group shares the address too, and naming the match then would tell the
-    // reader another, hidden member was its target (Codex review 2026-12-14).
-    const shared = key !== null && visible.some(o => o.recordId !== m.recordId && (how === 'email' ? o.email : o.domain) === key && couldMatch(o))
+    // Only a member automatic matching could have joined it to explains it: one carrying the mark (`autoMatchAllowed`)
+    // that was there before it (catch-up joins in record id order, one time per run). An unmarked one a person approved
+    // in, or one that came later, shares the key too, and naming the match then would tell the reader another, hidden
+    // member was its target (Codex review 2026-12-14).
+    const before = (o: IdentityMemberRow) => o.joinedAt < m.joinedAt || (o.joinedAt === m.joinedAt && o.recordId < m.recordId)
+    const shared = key !== null && visible.some(o => o.recordId !== m.recordId && (how === 'email' ? o.email : o.domain) === key && before(o) && couldMatch(o))
     return shared ? how : 'new'
   }
 

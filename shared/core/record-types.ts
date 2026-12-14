@@ -604,6 +604,36 @@ export function autoMatchesIdentity(def: Pick<TypeDefinition, 'implements' | 'au
   return def.autoMatch ?? def.implements.includes(legacyInterfaceName('actor'))
 }
 
+/** Where a type's latest unbroken run of marked versions starts: its first version and when that version was stored. */
+export interface MarkSince {
+  version: number
+  at: string
+}
+
+/**
+ * Since when the newest version of one type has carried the mark without a break (`autoMatchesIdentity` for every
+ * version from there on), or null when the newest does not carry it. `versions`: every stored version of one type.
+ */
+export function markSince(versions: readonly { version: number; definition: TypeDefinition; createdAt: string }[]): MarkSince | null {
+  const sorted = [...versions].sort((a, b) => a.version - b.version)
+  let since: MarkSince | null = null
+  for (const v of sorted) {
+    if (!autoMatchesIdentity(v.definition)) since = null
+    else if (since === null) since = { version: v.version, at: v.createdAt }
+  }
+  return since
+}
+
+/**
+ * Whether a record carries its type's mark (one side of `identity.ts` `autoMatchAllowed`): the type carries it now,
+ * and did when the record was made — made under a marked version (`typeVersion`) and not before that version was
+ * stored. So putting the mark on never makes a record already there matchable (design 2026-12-13 §9-5: 付けても昔の
+ * 記録をまとめ直さない), and taking it off (`since` null) stops every record at once.
+ */
+export function recordCarriesMark(since: MarkSince | null | undefined, row: { typeVersion: number | null; createdAt: string }): boolean {
+  return !!since && row.typeVersion !== null && row.typeVersion >= since.version && row.createdAt >= since.at
+}
+
 /** Whether `name` is an interface of `INTERFACES`, under its name or an old one (the parser's and the plugin declarations' check). */
 export function isInterfaceName(name: unknown): name is string {
   return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, canonicalInterface(name))

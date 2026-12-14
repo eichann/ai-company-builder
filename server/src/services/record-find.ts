@@ -196,6 +196,8 @@ export function createRecordFind(deps: RecordFindDeps) {
       // Newest first already; only the caller's own and unfinished, read until five are found.
       const bundles: RecordFindHome['bundles'] = []
       const candidates = bundleTypes.length > 0 ? readable({ types: bundleTypes }) : []
+      // A まとまり that is also a 相手 is summed across its identity: let new 相手 join theirs first.
+      if (bundleTypes.some(t => implementsInterface(c.defs.get(t)?.definition, 'actor'))) deps.catchUpIdentities?.(member)
       for (let i = 0; i < candidates.length && bundles.length < HOME_MAX; i += 50) {
         for (const h of hitsOf(c.records, c.reader, c.defs, member, candidates.slice(i, i + 50), c.old)) {
           const def = c.defs.get(h.record.type)?.definition
