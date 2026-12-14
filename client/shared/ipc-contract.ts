@@ -1314,12 +1314,6 @@ export interface ElectronAPI {
    * (audit 2026-12-05 #2); anything else answers `success: false` without reaching main.
    */
   copyFromExternal: (file: File, destPath: string) => Promise<FileOpResult>
-  /**
-   * Where a file dropped from Finder lies on this computer ('' for a file that has
-   * none). Not a channel: preload asks Electron (`webUtils.getPathForFile`; the
-   * renderer's `File.path` was removed in Electron 32).
-   */
-  getPathForFile: (file: File) => string
   copyItem: Invoke<'fs:copy'>
   getStats: Invoke<'fs:stat'>
 

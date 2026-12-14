@@ -644,7 +644,6 @@ contract.type ElectronAPI.getNotificationSettings = getNotificationSettings: Inv
 contract.type ElectronAPI.getNotificationsState = getNotificationsState: Invoke<'notifications:state'>
 contract.type ElectronAPI.getOutboundMail = getOutboundMail: Invoke<'outboundMail:get'>
 contract.type ElectronAPI.getOutboundMailRecipients = getOutboundMailRecipients: Invoke<'outboundMail:recipients'>
-contract.type ElectronAPI.getPathForFile = getPathForFile: (file: File) => string
 contract.type ElectronAPI.getPermissionMode = getPermissionMode: Invoke<'config:getPermissionMode'>
 contract.type ElectronAPI.getPluginScreens = getPluginScreens: Invoke<'plugins:screens'>
 contract.type ElectronAPI.getPreviousChatVersions = getPreviousChatVersions: Invoke<'chatHistory:previousVersions'>
@@ -2177,8 +2176,6 @@ preload getOutboundMail -> invoke outboundMail:get($0, $1)
 preload getOutboundMail : (companyId: string, messageId: string) => Promise<OutboundMailResult>
 preload getOutboundMailRecipients -> invoke outboundMail:recipients($0, $1)
 preload getOutboundMailRecipients : (companyId: string, messageId: string) => Promise<OutboundMailResult>
-preload getPathForFile -> (no IPC)
-preload getPathForFile : (file: File) => string
 preload getPermissionMode -> invoke config:getPermissionMode()
 preload getPermissionMode : () => Promise<"auto" | "default" | "bypassPermissions">
 preload getPluginScreens -> invoke plugins:screens($0)

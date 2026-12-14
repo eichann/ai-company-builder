@@ -177,7 +177,6 @@ const api: ElectronAPI = {
     if (!sourcePath) return Promise.resolve({ success: false, error: 'Finder から入れたファイルではないため、取り込めません。' })
     return invoke('fs:copyFromExternal', sourcePath, destPath)
   },
-  getPathForFile: (file: File) => webUtils.getPathForFile(file),
   copyItem: (sourcePath: string, destPath: string) => invoke('fs:copy', sourcePath, destPath),
   getStats: (path: string) => invoke('fs:stat', path),
 

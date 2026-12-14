@@ -262,6 +262,6 @@ test('a path main reads outside the company folders comes only from a dropped Fi
     const callers = inventory.filter(line => line.startsWith('preload ') && line.includes(` -> invoke ${channel}(`))
     assert.deepEqual(callers.map(line => line.split(' ')[1]), [preload], `${channel}: only ${preload} may call it`)
     const type = inventory.find(line => line.startsWith(`preload ${preload} : `))
-    assert.match(type ?? '', /^preload \S+ : \(file: File,/, `${preload} takes the dropped File, never a path the page names`)
+    assert.match(type ?? '', /^preload \S+ : \(\w+: File,/, `${preload} takes the dropped File, never a path the page names`)
   }
 })
