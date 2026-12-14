@@ -22,14 +22,18 @@
 *	code	shared/core/record-types.ts	interfaceProblems	# a definition keeps an interface's promise (fields, options, final states); against a proposal for interfaceImpact
 *	code	shared/core/record-types.ts	isInterfaceName	# the accessor: a name (or an old name) is an interface
 *	code	shared/core/record-types.ts	linkPersonOk	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
+*	code	shared/core/record-types.ts	misnamedFieldHint	# a field kept under the interface's old name written with its new one (actor_kind for counterpart_kind) is pointed out
 *	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a request
 actor	code	client/shared/record-drop.ts	droppedRecordSummary	# a dropped record's summary lists its linked counterparts
 actor	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is called 相手 in the app's words
-actor	code	server/src/services/identities.ts	counterpartTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups)
+actor	code	server/src/services/identities.ts	actorTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups), and which of them carry the mark 「自動でまとめる」
 actor	code	server/src/services/outbound-mail.ts	counterpartLink	# a mail draft's 相手: the first live, readable linked record whose type claims counterpart
 actor	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
 actor	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
 actor	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
+actor	code	server/src/services/record-find.ts	sameActor	# a counterpart hub in 探す goes on from the other readable counterpart records of its identity
+actor	code	shared/core/record-types.ts	autoMatchesIdentity	# whether a counterpart type's records are matched automatically (auto_match, else yes for the old spelling)
+actor	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: auto_match only on a type claiming counterpart
 actor	field	counterpart_kind	choice
 actor	field	domain	text
 actor	field	email	text

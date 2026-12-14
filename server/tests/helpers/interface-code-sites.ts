@@ -36,6 +36,7 @@ const IN_STRING = /\b(?:implements|interface)\s*:\s*\[?\s*["']?([a-z][a-z_]*)/g
 /** Accessors and where the interface's name is among their arguments (`null`: they name none — every interface). */
 const ACCESSORS: Record<string, number | null> = {
   implementsInterface: 1, interfaceDef: 0, isInterfaceName: 0, interfaceProblems: 0, canonicalInterface: 0, interfaceNames: null,
+  legacyInterfaceName: 0,
 }
 
 /**
@@ -105,7 +106,7 @@ const EQUALITY = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.E
 /** Where the table and the alias list may be read: inside these accessors of `record-types.ts` only. */
 const TABLE_READERS: Record<string, readonly string[]> = {
   INTERFACES: ['isInterfaceName', 'interfaceDef', 'interfaceNames'],
-  INTERFACE_ALIASES: ['canonicalInterface'],
+  INTERFACE_ALIASES: ['canonicalInterface', 'legacyInterfaceName'],
 }
 const TABLE_FILE = 'shared/core/record-types.ts'
 

@@ -140,6 +140,7 @@ label: 顧客
 version: 1
 storage: server
 implements: [actor]
+auto_match: true
 fields:
   counterpart_kind: { label: x, kind: choice, source: server, options: [company, person, school] }
   domain: { label: x, kind: text, source: server }
@@ -153,7 +154,8 @@ actions: {}
     expect(newCustomer.implements).toEqual(['actor'])
     expect(implementsInterface(newCustomer, 'counterpart')).toBe(true)
     expect(interfaceUsage([customer, newCustomer]).actor.claimedBy).toEqual(['customer', 'customer'])
-    // The new name changes what is written: not breaking, but a change (a higher version).
+    // The new name changes what is written: not breaking, but a change (a higher version). It says whether its
+    // records are matched automatically, which the old name read as yes (design 2026-12-13 §9-5).
     const change = compareTypeDefinitions(customer, newCustomer)
     expect(change.breaking).toEqual([])
     expect(change.versionProblem).not.toBeNull()
