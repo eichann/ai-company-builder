@@ -297,6 +297,35 @@ function modelOf(decodedPath: string, json: unknown): string | null {
   return null
 }
 
+/**
+ * Whether a body starts like JSON (its first byte that is not a space, a line break or a BOM is `{` or `[`), with the
+ * body still whole to read or forward. Only the first chunks are read.
+ */
+async function startsLikeJson(body: AsyncIterable<Uint8Array>): Promise<{ json: boolean; body: AsyncIterable<Uint8Array> }> {
+  const it = body[Symbol.asyncIterator]()
+  const seen: Uint8Array[] = []
+  let json: boolean | null = null
+  while (json === null) {
+    const next = await it.next()
+    if (next.done) break
+    seen.push(next.value)
+    for (const b of next.value) {
+      if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d || b === 0xef || b === 0xbb || b === 0xbf) continue
+      json = b === 0x7b || b === 0x5b
+      break
+    }
+  }
+  const rest = (async function* () {
+    yield* seen
+    for (;;) {
+      const next = await it.next()
+      if (next.done) return
+      yield next.value
+    }
+  })()
+  return { json: json === true, body: rest }
+}
+
 async function readAll(body: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array | null> {
   const chunks: Uint8Array[] = []
   let size = 0
@@ -514,7 +543,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
        * it (the model, the daily caps) and once more right before forwarding with the grant read again (4b): an
        * admin who narrowed them meanwhile is obeyed. Answers the host and hosts, or the refusal.
        */
-      const limits = (g: BrokerGrant, stage: 'before-body' | 'after-body' | 'again', model?: string | null):
+      const limits = (g: BrokerGrant, stage: 'before-body' | 'after-body' | 'again', model?: string | null, unreadable = false):
         { refusal: RelayAnswer } | { host: string; hosts: string[] } => {
         const no = (answer: RelayAnswer) => ({ refusal: answer })
         const first = stage === 'before-body'
@@ -562,6 +591,11 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
           }
         }
         if (!first) {
+          // A key that names its models: a body that may name one and cannot be read (compressed, JSON that does not
+          // parse) is refused, never forwarded unchecked (audit 2026-12-05 中6: gzip or broken JSON passed the check).
+          if (models.length > 0 && model == null && unreadable) {
+            return no(jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵は使えるモデルが決まっていますが、送る内容を読めないため確かめられません（圧縮しない JSON で送ってください）。', g))
+          }
           if (models.length > 0 && model != null && !models.includes(normalizeBrokerModel(model) ?? '')) {
             return no(jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', `この鍵では、モデル「${normalizeBrokerModel(model) ?? '?'}」は使えません。`, g))
           }
@@ -590,10 +624,23 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       let body: AsyncIterable<Uint8Array> | null = req.body
       let json: unknown = null
       let tooLarge = false
-      if (body && /json/i.test(contentType)) {
+      // Whether the body could name a model the relay cannot read: compressed, or JSON (by its type, or for a key that
+      // names its models by how it starts, whatever its type says) that does not parse. A key with a model list refuses it.
+      const encoding = (req.headers.find(([n]) => n === 'content-encoding')?.[1] ?? '').trim().toLowerCase()
+      let unreadable = false
+      let readAsJson = /json/i.test(contentType)
+      if (body && encoding !== '' && encoding !== 'identity') {
+        unreadable = true
+        readAsJson = false
+      } else if (body && !readAsJson && grant.destinations.models.length > 0 && !modelOf(path.decoded, null)) {
+        const peeked = await startsLikeJson(body)
+        body = peeked.body
+        readAsJson = peeked.json
+      }
+      if (body && readAsJson) {
         const bytes = await readAll(body, Math.min(JSON_BUFFER_LIMIT, deps.maxRequestBytes))
         if (!bytes) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
-        try { json = JSON.parse(new TextDecoder().decode(bytes)) } catch { json = null }
+        try { json = JSON.parse(new TextDecoder().decode(bytes)) } catch { json = null; unreadable = true }
         body = (async function* () { yield bytes })()
       } else if (body) {
         body = bounded(body, deps.maxRequestBytes, () => { tooLarge = true })
@@ -608,7 +655,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         prunedFor = day
         brokerKeys.pruneUsage(deps.dayOf(deps.nowMs() - 40 * 86_400_000))
       }
-      const withBody = limits(grant, 'after-body', model)
+      const withBody = limits(grant, 'after-body', model, unreadable)
       if ('refusal' in withBody) return withBody.refusal
 
       const secret = await brokerVault.reveal(grant.companyId, grant.keyId)
@@ -636,7 +683,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       if (!again.ok) return tokenRefusal(again.reason, target.label, req.service)
       if (again.grant.keyId !== grant.keyId) return tokenRefusal('no-key', target.label, req.service)
       if (deps.companyStopped?.(grant.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', grant)
-      const now = limits(again.grant, 'again', model)
+      const now = limits(again.grant, 'again', model, unreadable)
       if ('refusal' in now) return now.refusal
       if (now.host !== host) return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵の送り先が変わりました。もう一度送ってください。', grant)
 

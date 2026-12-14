@@ -224,6 +224,34 @@ describe('the relay', () => {
     expect((await call('GET', '/openai/v1/models', { headers: { authorization: `Bearer ${token}` } })).status).toBe(200)
   })
 
+  it('a key that names its models never forwards a body whose model it cannot read (audit 2026-12-05 中6)', async () => {
+    const token = tokenFor(['openai'])
+    const auth = { authorization: `Bearer ${token}` }
+    const path = '/openai/v1/chat/completions'
+    const before = received.length
+    const refused = [
+      // compressed: the relay cannot read the model (gzip of {"model":"gpt-5"} upstream would read)
+      { headers: { ...auth, 'content-type': 'application/json', 'content-encoding': 'gzip' }, body: '\u001f\u008bgzip-bytes' },
+      { headers: { ...auth, 'content-type': 'application/json', 'content-encoding': ' GZip ' }, body: '{"model":"gpt-5-mini"}' },
+      // JSON that does not parse here (a provider may still read its model)
+      { headers: { ...auth, 'content-type': 'application/json' }, body: '{"model":"gpt-5", }' },
+      // JSON under another type: read and checked all the same
+      { headers: { ...auth, 'content-type': 'text/plain' }, body: ' {"model":"gpt-5"}' },
+      { headers: { ...auth }, body: '{"model":"gpt-5"}' },
+      { headers: { ...auth, 'content-type': 'text/plain' }, body: '{"model":"gpt-5", ' },
+    ]
+    for (const r of refused) {
+      const answer = await call('POST', path, r)
+      expect([answer.status, answer.json?.error?.code], JSON.stringify(r.headers)).toEqual([403, 'ACB_DESTINATION_NOT_ALLOWED'])
+    }
+    expect(received.length).toBe(before)
+    // An allowed model still goes, under either type, and identity is no compression.
+    expect((await call('POST', path, { headers: { ...auth, 'content-type': 'text/plain' }, body: '{"model":"gpt-5-mini"}' })).status).toBe(200)
+    expect((await call('POST', path, { headers: { ...auth, 'content-type': 'application/json', 'content-encoding': 'identity' }, body: '{"model":"gpt-5-mini"}' })).status).toBe(200)
+    expect(received.length).toBe(before + 2)
+    expect(received.at(-1)!.bodyText).toBe('{"model":"gpt-5-mini"}')
+  })
+
   it('no key for the service (or the service not in the token): the plain-Japanese refusal, with the marker the app turns into a 「自分の鍵」 card', async () => {
     const token = tokenFor(['gemini'])
     const r = await call('POST', '/openai/v1/chat/completions', { headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{"model":"gpt-5-mini"}' })
