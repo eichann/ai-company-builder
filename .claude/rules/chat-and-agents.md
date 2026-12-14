@@ -141,12 +141,15 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
 - AI processes never get the member's whole shell environment (a secret exported there —
   `AWS_*`, `GITHUB_TOKEN`, `OPENAI_API_KEY`, database URLs — would be readable by the AI and every
   command / MCP server it starts). `agentEnv()` keeps an allowlist: PATH, HOME, USER, LOGNAME,
-  SHELL, TMPDIR/TEMP/TMP, LANG/LANGUAGE/`LC_*`, TERM/COLORTERM, TZ, `XDG_*`, SSH_AUTH_SOCK,
+  SHELL, TMPDIR/TEMP/TMP, LANG/LANGUAGE/`LC_*`, TERM/COLORTERM, TZ, `XDG_*`,
   GIT_SSH(_COMMAND), the proxy variables (either case), NODE_EXTRA_CA_CERTS / SSL_CERT_FILE /
   SSL_CERT_DIR / REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE, CLAUDE_CONFIG_DIR, CODEX_HOME,
   `CLAUDE_CODE_*`, `CLAUDE_AGENT_SDK_*`, `ACB_*`, FORCE_COLOR, and the Windows essentials
   (SystemRoot, ComSpec, PATHEXT, APPDATA, LOCALAPPDATA, USERPROFILE, ProgramFiles*, WINDIR, …).
   Names compare case-insensitively. The CLIs sign in with their own stored login, not env.
+  `SSH_AUTH_SOCK` is **not** on it (audit 2026-12-05 中13, owner decision 2026-12-14): the agent's socket signs as
+  the member to every server their keys open, and nothing in the sandbox limits that; a member whose AI needs git over
+  SSH lists it in 「AIに渡す環境変数」 (the setting's text says so). `~/.npmrc` stays readable (owner: `npm install`).
 - Precedence: key broker variables (`client/shared/broker-env.ts`: `GEMINI_API_KEY`,
   `OPENAI_BASE_URL`, `ACB_*_API_KEY`, …) only with the app's values (a broker token, the
   placeholder, a relay URL on the company server) and dropped otherwise (`key-broker.md` K6) →
