@@ -62,7 +62,6 @@ export function registerPrivateFoldersIpc(ipc: IpcRegistrar, { paths, api, guard
       name: input.name,
       ...(Array.isArray(input.viewers) ? { viewers: input.viewers.filter(v => typeof v === 'string') } : {}),
       ...(Array.isArray(input.editors) ? { editors: input.editors.filter(v => typeof v === 'string') } : {}),
-      ...(input.force === true ? { force: true } : {}),
     }))
   })
 }

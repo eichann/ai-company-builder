@@ -296,8 +296,9 @@ What followed the department tab is answered from 所属 instead; the tab went i
   a request's default place is `home` — with `home: null` or `unreadable`, ask (or owner-only), never 全社.
   `defaultBundleFolder` (`bundle-place.ts`) is the server's (the AI's create); the app no longer calls it.
 - **The app's reading** (`features/workspace/affiliation.ts` `readAffiliation`, `hooks/useMyAffiliation.ts`): the
-  server's answer, else (an older server without `/me/affiliation`) the older per-department read
-  (`companySetup:myDepartments`), else `unreadable`; `loading` until main answers. **Main's one reader**
+  server's answer, else `unreadable` (no older per-department read: every server a MIN_APP_VERSION app reaches has
+  `/me/affiliation`); `loading` until main answers. While `unreadable` the screen has no departments of the member and
+  the company's own 案件・プロジェクト kind (`affiliationPlaces` `unreadBundleKind`). **Main's one reader**
   (`electron/services/my-affiliation.ts`, made in `main.ts` for the IPC and the chat's instruction texts): the company id
   is checked before it goes into the URL, no redirect is followed, a server out of reach answers the 所属 read a moment
   ago for the same member, and a refusal (401 / 403 / 404: no longer a member) or a sign-out / another account drops it; of reads
@@ -341,7 +342,7 @@ What followed the department tab is answered from 所属 instead; the tab went i
   `client/tests/skill-shelf.test.ts` 「the department instruction texts follow 所属…」 — mutation-checked.
 - **App** `companySetup:myAffiliation(companyId)` → `MyAffiliationAnswer` (`known` + the answer, or `unreadable`:
   offline, an error, an older server, a malformed answer — `myAffiliationOf`, `services/my-affiliation.ts`); the screen adds `loading` itself. One
-  request instead of `companySetup:myDepartments`' one per department (kept for the released screen).
+  request instead of `companySetup:myDepartments`' one per department (that one is still used by the company folder's setup, `features/company/folderSetup.ts`).
 - Tests: `server/tests/unit/affiliation-core.test.ts`, `tests/integration/affiliation.test.ts` (company order, none →
   no home also for an owner, another company never counts, a removal moves it), permission-matrix row,
   `client/tests/affiliation-read.test.ts` (strict read) — mutation-checked.

@@ -61,9 +61,6 @@ export type CreatePrivateFolderResult =
       status?: number
       code?: string
       error: string
-      /** OUTDATED_CLIENTS: who still runs an app that cannot handle private folders. */
-      outdatedMembers?: string[]
-      canForce?: boolean
     }
 
 const FULL_ACCESS = new Set(['owner', 'admin'])

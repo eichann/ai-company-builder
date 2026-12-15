@@ -257,9 +257,8 @@ fine), `color-opacity` (`bg-warning/10`).
   (P1a). A new primary button uses `Button variant="primary"` or `PRIMARY_ACTION`, never a colour
   of its own.
 - **Proceed anyway is not danger**: 「バックアップに保存して進める」 (`DownloadFoldersSection`, the
-  confirm's main action: nothing is lost) is primary; 「それでも作成する」 (`NewFolderDialog`, inside
-  the warning callout, beside the dialog's own primary 「非公開フォルダを作成」) is an ordinary
-  (secondary) button — one primary per dialog. Red stays for delete / remove (P1a).
+  confirm's main action: nothing is lost) is primary; a proceed-anyway button beside a dialog's own
+  primary is an ordinary (secondary) button — one primary per dialog. Red stays for delete / remove (P1a).
 - **Admin**: shadcn `--primary` / `--primary-foreground` are the tokens (`ADMIN_SHADCN` keeps
   dropped; `TODAY` marks them), so everything reading them turned blue: `Button` default (now
   `hover:bg-primary-hover active:bg-primary-active`, and every variant `rounded-control` 8px; height

@@ -134,15 +134,6 @@ test('a job\'s notice opens 「定期の仕事」 only for the acceptance ask; a
   assert.equal(jobNoticeTarget('morning_summary'), null)
 })
 
-test('an older server that does not say who the member is to a job is reported as such, never as 「ありません」', async () => {
-  const old = { ...view(J1, WAITS) } as Record<string, unknown>
-  delete old.you
-  const { jobs } = api([old as ReturnType<typeof view>])
-  const r = await jobs.mine('c1')
-  assert.equal(r.success === false && r.code, 'SERVER_TOO_OLD')
-  assert.match(r.success === false ? r.error : '', /サーバーの更新が必要です/)
-})
-
 // Stage 4a ① (jobs.md "Event-triggered jobs"): the next watched やること of a stopped event job is one of the member's
 // own open ones (by the server's reader), and 「これを見張る」 sends exactly the version shown and the record chosen.
 test('a stopped chain: the member\'s own open やること are offered by name, and the choice goes to the job\'s watch', async () => {

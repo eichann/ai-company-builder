@@ -847,9 +847,7 @@ sentences the admin approved.
   受け取る sends the version and fingerprint shown; its message is chosen from the job as re-read
   (`client/src/features/jobs/model.ts` `acceptedText`: 「次の回から動きます」 only when it now runs — not paused or
   stopped; a PC job 「次の回から、このアプリが開いていて「自動で進める」が入っているときに動きます」). 止める for a job they run, 再開する for their own pause (`BY_RESPONSIBLE`; the server
-  checks it was theirs). Renderer values never change the server path (`isJobId`, `sha256:<hex>`). A server
-  that answers jobs without `you` (before PR 4) is said as such (`SERVER_TOO_OLD`, 「サーバーの更新が必要です」),
-  never as 「ありません」. In the
+  checks it was theirs). Renderer values never change the server path (`isJobId`, `sha256:<hex>`). In the
   inbox (`jobNoticeTarget`, `client/shared/jobs.ts`): `job_accept_needed` opens this section; an occurrence's
   notice and `job_paused` open nothing (they also reach the creator / admins, who have nothing here).
 

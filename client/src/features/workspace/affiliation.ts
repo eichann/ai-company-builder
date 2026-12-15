@@ -1,7 +1,7 @@
 // What followed the department tab, answered without it (design memo 2026-12-11 §3, tasks.md "Each member's
 // affiliation"): the member's 所属 read in three states, and the department the current work gives as a clue.
 // Pure: the reads are handed in.
-import { affiliatedInOrder, affiliationFromAnswer, homeDepartment, type Affiliation } from '../../../../shared/core/affiliation'
+import { affiliationFromAnswer, type Affiliation } from '../../../../shared/core/affiliation'
 import { pathKey } from '../../../../shared/core/paths'
 import type { BundleKind } from '../../../../shared/types/records'
 import type { MyAffiliation, MyAffiliationAnswer } from '../../../../shared/types/task-settings'
@@ -9,29 +9,26 @@ import type { WhereWorkGoes } from '../../types'
 
 export interface AffiliationRead {
   affiliation: Affiliation
-  /** The server's whole answer (`home`, `bundleKind`); null when 所属 came the older way or was not read. */
+  /** The server's whole answer (`home`, `bundleKind`); null while loading or when it could not be read. */
   answer: MyAffiliation | null
 }
 
 export const AFFILIATION_LOADING: AffiliationRead = { affiliation: { state: 'loading' }, answer: null }
 
 /**
- * 所属 from the server's `GET …/me/affiliation`; when that cannot be read (an older server has none), the older way —
- * each department's members — so a member there keeps their own departments. Neither readable → `unreadable`, never
- * 全社 and never "belongs nowhere".
+ * 所属 from the server's `GET …/me/affiliation` (every server an app of MIN_APP_VERSION reaches has it). Not readable →
+ * `unreadable`, never 全社 and never "belongs nowhere".
  */
 export async function readAffiliation(companyId: string, reads: {
   myAffiliation: (companyId: string) => Promise<MyAffiliationAnswer | undefined>
-  myDepartments: (companyId: string) => Promise<{ success: boolean; departmentIds?: string[] } | undefined>
 }): Promise<AffiliationRead> {
-  // An answer that is no answer (an older main resolving nothing) is not readable, like a failure.
+  // An answer that is no answer is not readable, like a failure.
   const answer = await Promise.resolve().then(() => reads.myAffiliation(companyId)).catch((): MyAffiliationAnswer => ({ state: 'unreadable' }))
   if (answer?.state === 'known') {
     const rest: MyAffiliation = { departmentIds: answer.departmentIds, departments: answer.departments, home: answer.home, bundleKind: answer.bundleKind }
     return { affiliation: affiliationFromAnswer(rest), answer: rest }
   }
-  const older = await Promise.resolve().then(() => reads.myDepartments(companyId)).catch(() => null)
-  return { affiliation: older?.success ? affiliationFromAnswer({ departmentIds: older.departmentIds }) : { state: 'unreadable' }, answer: null }
+  return { affiliation: { state: 'unreadable' }, answer: null }
 }
 
 export interface ClueDepartment { id: string; name: string; folder: string }
@@ -70,26 +67,24 @@ export interface AffiliationPlaces {
 /**
  * Every 所属-based place the screen needs, worked out once (design memo §3). The server's answer decides the member's
  * departments, the home one and its 案件・プロジェクト kind (`/me/affiliation`: `departments`, `home`, `bundleKind`);
- * only for an older server without it (`read.answer` null) are they worked out here — the home as the first of 所属 in
- * the company's order, its kind by `olderBundleKind` (the task list's kinds). The company's departments are what may be
- * chosen.
+ * while it is not readable the member has none of them here and the kind is the company's own (`unreadBundleKind`, the
+ * task list's kinds). The company's departments are what may be chosen.
  */
 export function affiliationPlaces(input: {
   read: AffiliationRead
   departments: ReadonlyArray<WorkPlace & { folder: string }>
   departmentsRead: 'loading' | 'failed' | 'ready'
   isDownloaded: (folder: string) => boolean
-  /** An older server only: what a department makes (null folder = the company's own kind). */
-  olderBundleKind: (folder: string | null) => BundleKind | null
+  /** 所属 not readable: the company's own 案件・プロジェクト kind (null when not known). */
+  unreadBundleKind: () => BundleKind | null
 }): AffiliationPlaces {
   const { read, departmentsRead, isDownloaded } = input
   const listed: WorkPlace[] = input.departments.filter(d => d.folder)
   const placeOf = (d: { id: string; folder: string; name: string }): WorkPlace => listed.find(l => l.id === d.id) ?? { id: d.id, folder: d.folder, name: d.name }
   const answer = read.answer
-  const mine = answer ? answer.departments.map(placeOf) : affiliatedInOrder(read.affiliation, listed) ?? []
-  const older = answer ? null : homeDepartment(read.affiliation, listed)
-  const homePlace = answer ? (answer.home ? placeOf(answer.home) : undefined) : older?.kind === 'department' ? older.department : undefined
-  const bundleKind = answer ? answer.bundleKind : read.affiliation.state === 'loading' ? null : input.olderBundleKind(homePlace?.folder ?? null)
+  const mine = answer ? answer.departments.map(placeOf) : []
+  const homePlace = answer?.home ? placeOf(answer.home) : undefined
+  const bundleKind = answer ? answer.bundleKind : read.affiliation.state === 'unreadable' ? input.unreadBundleKind() : null
   const base = { read, mine, homeFolder: homePlace?.folder ?? null, bundleKind }
   if (listed.length === 0) {
     const state: WhereWorkGoes<WorkPlace> = departmentsRead === 'ready' && read.affiliation.state !== 'loading' ? { state: 'company' } : { state: 'loading' }

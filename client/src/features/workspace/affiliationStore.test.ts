@@ -13,7 +13,6 @@ test('所属 is read per account × company, and a sign-out or another account k
   let reads = 0
   const store = createAffiliationStore({
     myAffiliation: async () => { reads++; return known(answers[who]) },
-    myDepartments: async () => ({ success: false }),
   })
   store.ensure('u1', 'c1')
   await tick()
@@ -34,7 +33,6 @@ test('an answer to a read begun before a sign-out is dropped', async () => {
   let release: (() => void) | undefined
   const store = createAffiliationStore({
     myAffiliation: () => new Promise(r => { release = () => r(known(['sales'])) }),
-    myDepartments: async () => ({ success: false }),
   })
   store.ensure('u1', 'c1')
   await tick()
@@ -52,7 +50,6 @@ test('looking never reads; the first read is asked for, and what is held is read
   let reads = 0
   const store = createAffiliationStore({
     myAffiliation: async () => { reads++; if (fail) throw new Error('offline'); return known(ids) },
-    myDepartments: async () => { throw new Error('offline') },
   })
   store.read('u1', 'c1')
   await tick()
@@ -80,7 +77,6 @@ test('asked again while a read is on its way: its answer lands, then one more re
   const pending: Array<(ids: string[]) => void> = []
   const store = createAffiliationStore({
     myAffiliation: () => new Promise(r => { pending.push(ids => r(known(ids))) }),
-    myDepartments: async () => ({ success: false }),
   })
   store.ensure('u1', 'c1')
   await tick()

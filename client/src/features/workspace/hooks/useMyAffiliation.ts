@@ -5,7 +5,7 @@ import { affiliationStore } from '../affiliationStore'
 
 /**
  * The signed-in member's 所属 in this company (tasks.md "Each member's affiliation"): `loading` until main answers,
- * `unreadable` when neither the server's answer nor the older way could be read — never 全社 — and `known` otherwise.
+ * `unreadable` when the server's answer could not be read — never 全社 — and `known` otherwise.
  * One read per window, account and company (`affiliationStore`), forgotten at a sign-out; the first read starts from the
  * subscription, never while drawing.
  */
