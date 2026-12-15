@@ -1113,7 +1113,7 @@ changes nothing more).
   (`migrateRecordContents`); tests import every migration from `src/db`.
 - Paths: `lib/config.ts` is the one place reading `DATA_DIR` (default `<cwd>/data`), `REPOS_DIR`
   (`<DATA_DIR>/repos`), the key broker's `BROKER_KEK_FILE` (outside `DATA_DIR`,
-  `key-broker.md`), the plugin shelf's `PLUGINS_DIR` (outside `DATA_DIR`, `plugins.md`), `COMPANY_CREATION_POLICY` and `OPERATOR_USER_IDS` (read per call), the holding place's `HOLDING_DIR` (default `<DATA_DIR>/holding`, `private-folders.md`). `<DATA_DIR>/workdirs` (the old working clones) is no longer used; a
+  `key-broker.md`), the plugin shelf's `PLUGINS_DIR` (outside `DATA_DIR`, `plugins.md`), `COMPANY_CREATION_POLICY` and `OPERATOR_USER_IDS` (read per call), the holding place's `HOLDING_DIR` (default `<DATA_DIR>/holding`, `private-folders.md`), the limits on receiving a push `PUSH_MAX_SIZE` / `PUSH_MIN_FREE_DISK` (`pushLimits`, read per call; `push-check.md` "Limits on receiving"). `<DATA_DIR>/workdirs` (the old working clones) is no longer used; a
   leftover one can be deleted.
 - Imports from `shared/` go through the `server/shared` symlink (`/app/shared` in the image):
   `import … from '../../shared/types'`, `'../../shared/core/permissions'`.

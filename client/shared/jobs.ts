@@ -105,6 +105,8 @@ export function jobNoticeTarget(kind: string): 'jobs' | 'none' | null {
   if (kind === 'job_expired' || kind === 'job_skipped' || kind === 'job_failed' || kind === 'job_paused' || kind === 'company_restored') return 'none'
   // A browser operation's site changed shape (agent-browser.md "The strict read's notice"): its text says what to check.
   if (kind === 'browser_shape_changed') return 'none'
+  // The server refused a sync by its limits (push-check.md "Limits on receiving"): its text says who to ask.
+  if (kind === 'push_refused') return 'none'
   return null
 }
 

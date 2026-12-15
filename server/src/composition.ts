@@ -40,7 +40,9 @@ import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
 import { diskPluginShelf } from './adapters/plugin-shelf'
-import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, operatorUserIds, publicUrl, type PracticeUpstreams } from './lib/config'
+import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams } from './lib/config'
+import { statfsDiskSpace } from './adapters/disk-space'
+import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
 import type { UpstreamClient } from './ports/upstream'
 import { createAccessPolicy, type Member } from './services/access'
@@ -541,6 +543,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
+    // A refused push's notice says the limits in force (push-check.md "Limits on receiving").
+    pushLimits: () => pushLimits(),
   })
   /** The engine's notify: the notices of the people an entry concerns (the push signal is `recordChanged`'s). */
   const notifyRecords = (companyId: string, userIds: string[], change?: RecordChange) => {
@@ -964,6 +968,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
   })
 
+  // The limits on receiving a push (push-check.md "Limits on receiving"): git-http asks before it starts git.
+  const pushLimitsService = createPushLimits({
+    ...repos, ...shared,
+    disk: statfsDiskSpace(REPOS_DIR),
+    limits: () => pushLimits(),
+    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+  })
+
   // 「気になる動き」 (security-alerts.md): the clock's sweep, git-http's download counter, sign-in (app.ts).
   const securityAlerts = createSecurityAlertService({
     ...repos, ...shared,
@@ -983,6 +996,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     access,
     outboundMail,
     restorePause,
+    pushLimits: pushLimitsService,
     googleClient,
     googleConnector,
     googleDrive,

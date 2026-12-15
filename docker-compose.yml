@@ -57,6 +57,9 @@ services:
       - APP_DOWNLOAD_URL=${APP_DOWNLOAD_URL:-}
       # The oldest desktop app answered (major.minor.patch, e.g. 0.8.0); empty = every app.
       - MIN_APP_VERSION=${MIN_APP_VERSION:-}
+      # Limits on receiving members' syncs: most one sync sends, least free disk (default 20GB / 10GB).
+      - PUSH_MAX_SIZE=${PUSH_MAX_SIZE:-}
+      - PUSH_MIN_FREE_DISK=${PUSH_MIN_FREE_DISK:-}
     # The code is the image's (server/Dockerfile): no source mount, no watch.
     # Server changes need a rebuild (`docker compose up -d --build api`); for
     # hot reload run `pnpm dev:server` on the host instead (README "Develop").

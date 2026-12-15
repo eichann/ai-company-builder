@@ -1470,7 +1470,7 @@ contract.type SparseUncommittedChangesResult.files = files: string[]
 contract.type SparseUncommittedChangesResult.success = success: boolean
 contract.type SyncArgs = export type SyncArgs<C extends SyncChannel> = IpcSyncChannels[C]['args']
 contract.type SyncChannel = export type SyncChannel = keyof IpcSyncChannels
-contract.type SyncErrorType = export type SyncErrorType = | 'network' | 'auth' | 'conflict' | 'locked' | 'push_failed' | 'protected_config' | 'write_denied' | 'personal_path' | 'local_only_path' | 'reserved_path' | 'needs_member' | 'file_open' | 'unknown' | (string & Record<never, never>)
+contract.type SyncErrorType = export type SyncErrorType = | 'network' | 'auth' | 'conflict' | 'locked' | 'push_failed' | 'protected_config' | 'write_denied' | 'personal_path' | 'local_only_path' | 'reserved_path' | 'needs_member' | 'file_open' | 'unknown' | 'push_too_large' | (string & Record<never, never>)
 contract.type SyncResult = export type SyncResult<C extends SyncChannel> = IpcSyncChannels[C]['result']
 contract.type ToolApprovalRequest = export interface ToolApprovalRequest { }
 contract.type ToolApprovalRequest.appSessionId = appSessionId?: string

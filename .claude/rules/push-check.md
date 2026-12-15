@@ -243,6 +243,49 @@ Deletions are always allowed except where noted (they are how something gets uns
   repository stops nobody, a new file inside a folder of one included; two spellings of one NFC path
   (a Mac's NFD) are not a collision. The app names the file (`winPathMessage`, `path_name`).
 
+## Limits on receiving (owner decision 2026-12-14, audit 2026-12-05 中4)
+
+Two limits git-http applies to every push it receives, company and scope repositories alike, before
+the push checker runs. Settings: `PUSH_MAX_SIZE` (20GB) and `PUSH_MIN_FREE_DISK` (10GB), `lib/config.ts`
+`pushLimits` (read per request; a bad value or 0 stops the start, `index.ts`; `deployment.md`).
+
+- **One push's size**: `receive.maxInputSize` is set on every receive-pack (`GIT_CONFIG_COUNT`, `routes/git-http.ts`
+  `gitConfigs`). git counts what it reads, chunked uploads included, and dies with `pack exceeds maximum allowed size`
+  while the pack streams: nothing lands (quarantine), the hook never runs. git-http
+  runs git under `LC_ALL=C` (and without `LANGUAGE`), so those words are never translated: the unpacker fails before
+  the hook, which pins its own locale. `GIT_CONFIG_COUNT` needs git 2.31 or later on the server (the image's is newer;
+  the pack-memory settings beside it relied on it already).
+- **Free disk**: before git starts — on `info/refs?service=git-receive-pack` and on the POST — the free space of the
+  disk holding `REPOS_DIR` (`ports/disk-space.ts`, `adapters/disk-space.ts`: `statfs`, bytes available to the server)
+  is compared with the floor. Under it → 507 with a plain sentence (`SERVER_DISK_LOW_TEXT`); a free space that cannot be
+  read refuses too (fail closed, logged, nobody told). Fetches are never stopped. A push already in flight is not
+  measured again: the floor is "no new push", the size limit bounds what one push can still take.
+- **Who is told** (`services/push-limits.ts`): the company's owners / admins, a recordless `push_refused` notice
+  (`notifications.md`), at most once a company and day for the disk (`push_refused:disk_low:<company day>`) and once a
+  member and day for a push too large (`push_refused:too_large:<day>:<member>`, actor the member) — the unique
+  `dedupe_key` does the throttling, so a restart or a second server process changes nothing. Text built when read, with
+  the limits in force. An app built before the kind drops the notice (owners / admins see it once updated); the
+  member's words never promise anyone was told (the notice can be off).
+- **The app** recognises both from git's words with one rule, `shared/core/push-limits.ts` `pushRefusalOf` (git's
+  `fatal: pack exceeds maximum allowed size` at a line's start — after `remote: ` or the side-band byte —, so a path
+  in another refusal's list is not taken for it; HTTP 507): no second push to `master`, plain words (`PUSH_TOO_LARGE_MESSAGE` /
+  `SERVER_DISK_LOW_MESSAGE`, `client/shared/sync-notice-text.ts`), and after a push too large the next sync sends the
+  unpushed work as one commit (`sync.md` "Push results"). An older app shows its generic push failure, keeps the work
+  (`PENDING_PUSH`) and tries again at its next sync (a push too large is uploaded again each time until it is updated).
+- Not limited: the server's own pushes from the bare repository to itself (department edits, `bare-commit.ts`;
+  `internalGitEnv()` with no git-http in between) — small, made by the server, and refusing them would fail an
+  owner's rename half-way; making a private folder public (the server's own content moved); and taking a held item into
+  a private folder (`private-folders.md` "Holding: review": bounded by the holding place's own caps, 500 MB an item, and
+  the holding place's 2 GB per company — not by `PUSH_MAX_SIZE` nor by the disk floor yet).
+- Tests: `server/tests/integration/push-limits.test.ts` (real git-http: a chunked push over the limit refused with the
+  repository unchanged, the disk floor at the advertisement and the upload, the setting honoured, an unreadable disk
+  refused, exactly the floor received, a private folder's repository refused, fetches still served, owners / admins told
+  once and only while they are — each mutation-checked), `server/tests/unit/push-limits-config.test.ts`,
+  `server/tests/unit/disk-space.test.ts` (the adapter against `df`); the app: `client/tests/sync/scenarios.test.ts`
+  「a push over the server's size limit…」 (the harness's `refusePushesCarrying`: a persistent limit), 「a pending push
+  refused as too large…」, 「…combining the unpushed commits fails…」, 「…a retry left pending lands…」, 「…out of
+  disk…」, `private-folders.test.ts` 「a private folder refused as too large while…」 (each mutation-checked).
+
 ## Bare repositories (`lib/git-server/index.ts`, `repo-config.ts`)
 
 - `configureBareRepo` (re-exported by `routes/git.ts`) sets `receive.denyNonFastForwards`,

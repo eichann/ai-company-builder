@@ -43,6 +43,9 @@ services:
       - OPERATOR_USER_IDS=
       - COMPANY_CREATION_POLICY=operator
       - APP_DOWNLOAD_URL=
+      # Limits on receiving members' syncs: empty = the defaults (20GB per sync, 10GB free disk).
+      - PUSH_MAX_SIZE=
+      - PUSH_MIN_FREE_DISK=
       # Staging only (deployment.md): every HubSpot / Google / Slack / portal request goes to the practice copy.
       - ACB_ALLOW_FAKE_UPSTREAMS=1
       - ACB_FAKE_HUBSPOT_URL=http://host.docker.internal:${FAKE_HUBSPOT_PORT}

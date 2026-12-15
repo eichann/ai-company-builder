@@ -214,12 +214,29 @@ one sync keeps local. Tests: `client/tests/sync/large-files.test.ts`.
     move into a denied folder is moved back), commit, push once. Cancel / no window →
     `errorType` `protected_config` / `write_denied` with the file list, offered again next sync.
   - `[HOOK_ERROR]` — the server could not run its checks; nothing was accepted; retry later.
+  - The server's limits on receiving (`push-check.md` "Limits on receiving", `pushRefusalOf`): no second push to
+    `master` (the same data again). Too large → `errorType: 'push_too_large'`, `PUSH_TOO_LARGE_MESSAGE`, no
+    PENDING_PUSH (a retry is refused the same way), `.git/ACB_PUSH_TOO_LARGE` written, and automatic sync waits for
+    the member (`NEEDS_MEMBER_TYPES`). While that file is there, step 13 first squashes the unpushed commits
+    (`squashUnpushedCommits`, origin/main an ancestor), so a large file the member moved out of the folder is no longer
+    sent. A squash that fails puts the commits back (`reset --soft` to the HEAD before it) and stops with
+    `push_failed`, the file kept: never a push of less reported as done. Every push that lands — step 13, a
+    PENDING_PUSH retry, a rejection's recovery — removes it with PENDING_PUSH (`delivered`). A PENDING_PUSH retry
+    (step 2) refused as too large ends the sync there (one upload per press, PENDING_PUSH removed, the file written).
+    Server disk low → `push_failed` with `SERVER_DISK_LOW_MESSAGE` and PENDING_PUSH. Neither promises the admins were
+    told. A private folder refused as too large makes the combined result `push_too_large` whenever the result would
+    otherwise carry a type automatic sync just retries (`RETRIED_ERROR_TYPES`), so it never re-uploads at every run.
+    Not yet classified: a push after a rejection's recovery (protected config, write denied, secret) refused by a
+    limit is the generic failure. Scenarios 「a push over the server's size limit…」, 「a pending push refused as too
+    large…」, 「…combining the unpushed commits fails…」, 「…a retry left pending lands…」, 「…out of disk…」
+    (`scenarios.test.ts`), 「a private folder refused as too large while the company folder fails…」
+    (`private-folders.test.ts`).
 - Recovery rewrites the unpushed commits (`reset --soft origin/main`, refused unless
   `origin/main` is an ancestor of `HEAD`) because the server checks every commit in the range: a
   retry or a revert on top would fail forever. Push is attempted whenever commits are unpushed.
 - Result fields: `errorType` is one of `network`, `auth`, `conflict`, `locked`, `push_failed`,
   `protected_config`, `write_denied`, `personal_path`, `local_only_path`, `reserved_path`,
-  `needs_member` (automatic send), `file_open` (with `openFiles`; not a stop of automatic sync), `unknown` (`SyncErrorType` in the IPC contract names them all
+  `needs_member` (automatic send), `file_open` (with `openFiles`; not a stop of automatic sync), `push_too_large`, `unknown` (`SyncErrorType` in the IPC contract names them all
   and still accepts another string from an older or newer app). Private folders add
   `privateFolders` (per folder), `newPrivateFolders`, `lostPrivateFolders`, `madePublicFolders`;
   a failed private folder makes the whole result `success: false` with

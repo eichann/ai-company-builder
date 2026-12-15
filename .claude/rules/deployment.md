@@ -148,6 +148,11 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
 - `OPERATOR_USER_IDS` (comma-separated user ids; a signed-in operator sees theirs at
   `/api/me`) and `COMPANY_CREATION_POLICY` (`operator`) decide who creates companies after the
   first one (`server.md` "Accounts and roles"); passed through by both compose files.
+- `PUSH_MAX_SIZE` (20GB) and `PUSH_MIN_FREE_DISK` (10GB): the most one push may send and the least free space on
+  the disk holding `REPOS_DIR` below which pushes are refused (`push-check.md` "Limits on receiving"; `lib/config.ts`
+  `pushLimits`, sizes with KB / MB / GB / TB, 1024-based). An unreadable value or 0 stops the api at start (0 would be
+  "no limit" to git). Both compose files and `staging/compose.yml` pass them through (empty = the defaults). Watch
+  the disk anyway: the floor only refuses new pushes; one in flight can still use up to `PUSH_MAX_SIZE` below it.
 - `TRUSTED_PROXIES` (peers whose `X-Forwarded-For` names the client; the webhook intake's and Slack events'
   address limits, `webhooks.md` "The address limit", and sign-in's per-address limit, `server.md` "Sign-in"): both compose files and `staging/compose.yml` set
   `127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16`, because behind Docker's published port the api's peer is the

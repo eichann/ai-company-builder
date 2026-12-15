@@ -91,7 +91,8 @@ import { isOfficeLockFile, OFFICE_LOCK_EXCLUDE_PATTERNS } from '../../shared/off
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import { isSkillLeftover, skillExcludeLines, SKILL_LEFTOVER_PATTERNS } from '../../shared/skill-leftovers'
 import { NEEDS_MEMBER_ERROR, type ReceiveResult } from '../../shared/auto-sync'
-import { PUSH_FAILED_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
+import { pushRefusalOf } from '../../../shared/core/push-limits'
+import { PUSH_FAILED_MESSAGE, PUSH_TOO_LARGE_MESSAGE, SERVER_DISK_LOW_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
 import type { BackupReason } from '../../shared/backup-reasons'
 import { receiveIntoRepo, type RepoReceiveOutcome } from './receive'
 import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
@@ -117,6 +118,9 @@ async function upstreamNotMerged(git: SimpleGit): Promise<boolean> {
 }
 
 /** This computer's ignore rule for what running a skill leaves in its folder (.git/info/exclude). */
+/** Failures the next automatic sync simply tries again (autoSyncSchedule.ts: not a stop). */
+const RETRIED_ERROR_TYPES = new Set(['network', 'auth', 'locked', 'push_failed', 'pull_failed', 'file_open', 'unknown'])
+
 const SKILL_LEFTOVER_EXCLUDES: ExcludeBlock = {
   begin: '# >>> ACB skill leftovers (managed by the app, local only) >>>',
   end: '# <<< ACB skill leftovers <<<',
@@ -355,13 +359,27 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
 
     // Retry pending push from previous failed sync
     const pendingPushFile = path.join(gitDir, 'PENDING_PUSH')
+    // The server refused the last push as too large (push-check.md "Limits on receiving"): until a push lands, the
+    // unpushed commits go as one (step 13), so a large file the member moved away is no longer sent.
+    const tooLargeFile = path.join(gitDir, 'ACB_PUSH_TOO_LARGE')
+    /** The server has this repository's work: no retry pending, no size refusal standing. */
+    const delivered = () => {
+      for (const marker of [pendingPushFile, tooLargeFile]) if (fs.existsSync(marker)) fs.unlinkSync(marker)
+    }
     if (fs.existsSync(pendingPushFile)) {
       log.log('Git sync: Found pending push, retrying...')
       try {
         await pushToServer()
-        fs.unlinkSync(pendingPushFile)
+        delivered()
         log.log('Git sync: Pending push succeeded')
       } catch (retryError) {
+        if (pushRefusalOf(retryError instanceof Error ? retryError.message : String(retryError)) === 'push_too_large') {
+          // Pushing the same commits again changes nothing: stop here, every change kept, one upload per press.
+          log.warn('Git sync: Pending push refused by the server\'s size limit')
+          fs.unlinkSync(pendingPushFile)
+          fs.writeFileSync(tooLargeFile, deps.now().toISOString())
+          return { success: false, error: PUSH_TOO_LARGE_MESSAGE, errorType: 'push_too_large' as const, pushFailed: true }
+        }
         log.warn('Git sync: Pending push retry failed, will try again later:', retryError)
         // Continue with normal sync flow — push will be attempted again at the end
       }
@@ -1251,6 +1269,20 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       : '')
 
     try {
+      if (fs.existsSync(tooLargeFile)) {
+        // The commits the server refused as too large still hold what the member has moved away since: send the
+        // unpushed work as one commit of how it is now (the same squash as the rejections below; origin/main an ancestor).
+        // It fails → the commits go back where they were and the sync stops, the marker kept: never a push of less.
+        const before = (await git.revparse(['HEAD'])).trim()
+        try {
+          const squash = await squashUnpushedCommits({ git })
+          if (squash.squashed) log.log('Git sync: Unpushed commits combined after a push too large')
+        } catch (squashError) {
+          log.warn('Git sync: Could not combine the unpushed commits after a push too large:', squashError)
+          await git.raw(['reset', '--soft', before]).catch(resetError => log.error('Git sync: Could not put the unpushed commits back:', resetError))
+          return { success: false, error: PUSH_FAILED_MESSAGE, errorType: 'push_failed' as const, pushFailed: true }
+        }
+      }
       log.log('Git sync: Pushing to origin...')
       try {
         await pushToServer()
@@ -1419,7 +1451,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           const squash = await squashUnpushedCommits({ git })
           if (squash.squashed) {
             if (squash.committed) await pushToServer()
-            if (fs.existsSync(pendingPushFile)) fs.unlinkSync(pendingPushFile)
+            delivered()
             const parts = [`同期完了。${refusedWhat}内容は最新の版には残っていなかったため、ファイルは戻さずにそのまま共有しました。`]
             if (hadConflicts) parts.push(sameFileChangedMessage(conflictFiles.length - deletedConflictFiles.length, deletedConflictFiles.length))
             parts.push(personalNote())
@@ -1549,7 +1581,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             }
           }
         }
-        if (fs.existsSync(pendingPushFile)) fs.unlinkSync(pendingPushFile)
+        delivered()
 
         const parts = ['同期完了。']
         if (hasProtected) parts.push(`${onlySkillFiles(revertedProtected) ? '変更できないスキルの' : '管理者だけが変更できる'}ファイル（${revertedProtected.length}件）はサーバーの状態に戻しました。`)
@@ -1656,6 +1688,32 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         // PENDING_PUSH, and the member is told which file.
         log.warn('Git sync: Push rejected — a name other computers cannot hold')
         return { success: false, errorType: 'path_name', error: winPathMessage(parseWinPathFiles(pushErrorMsg)) }
+      } else if (pushRefusalOf(pushErrorMsg)) {
+        // The server's limits on receiving (push-check.md "Limits on receiving", shared/core/push-limits.ts): nothing
+        // landed (the owners / admins get a notice). No second push to master (it would send the same data again).
+        // Too large: sending it again changes nothing, so no PENDING_PUSH and automatic sync waits for the member.
+        // Disk low: the next sync tries again (PENDING_PUSH), once the server has room.
+        const tooLarge = pushRefusalOf(pushErrorMsg) === 'push_too_large'
+        log.warn(`Git sync: Push refused by the server's limits (${tooLarge ? 'too large' : 'server disk low'})`)
+        if (tooLarge) {
+          if (fs.existsSync(pendingPushFile)) fs.unlinkSync(pendingPushFile)
+          fs.writeFileSync(tooLargeFile, deps.now().toISOString())
+        } else {
+          fs.writeFileSync(pendingPushFile, deps.now().toISOString())
+        }
+        return {
+          success: false,
+          error: tooLarge ? PUSH_TOO_LARGE_MESSAGE : SERVER_DISK_LOW_MESSAGE,
+          errorType: tooLarge ? 'push_too_large' as const : 'push_failed' as const,
+          pushFailed: true,
+          hadConflicts,
+          conflictFiles,
+          deletedConflictFiles,
+          backupPath: hadConflicts ? backupPath : undefined,
+          restoredFolders,
+          ignoredLargeFiles,
+          excludedNestedRepos: newlyExcludedNestedRepos
+        }
       } else {
         log.error('Git sync: Push to main failed:', pushErrorMsg)
         // Try master branch if main fails
@@ -1687,9 +1745,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     }
 
     // Push succeeded — clean up pending push marker if exists
-    if (fs.existsSync(pendingPushFile)) {
-      fs.unlinkSync(pendingPushFile)
-    }
+    delivered()
 
     // Success
     if (hadConflicts) {
@@ -2071,14 +2127,20 @@ export function createGitSync(deps: SyncDeps): GitSync {
       const failed = reports.filter(r => !r.success)
       if (failed.length === 0) return withNotes(company, notes, fields)
       const failures = failed.map(r => `非公開フォルダ『${r.path}』を同期できませんでした。\n${r.error ?? ''}`.trim())
-      if (!company.success) return withNotes(company, [...failures, ...notes], fields)
+      // A repository refused as too large stops automatic sync (it would upload the same data again) even when the
+      // result names another repository's failure that would just be retried (push-check.md "Limits on receiving").
+      const sizeStop = (r: GitSyncResult): GitSyncResult => {
+        const type = 'errorType' in r && typeof r.errorType === 'string' ? r.errorType : 'unknown'
+        return failed.some(f => f.errorType === 'push_too_large') && RETRIED_ERROR_TYPES.has(type) ? { ...r, errorType: 'push_too_large' } as GitSyncResult : r
+      }
+      if (!company.success) return withNotes(sizeStop(company), [...failures, ...notes], fields)
       const companyMessage = 'message' in company && typeof company.message === 'string' ? company.message : '同期が完了しました'
-      return withNotes({
+      return withNotes(sizeStop({
         ...company,
         success: false,
         errorType: failed[0].errorType ?? 'unknown',
         error: `${failures.join('\n\n')}\n\nその他のフォルダは同期しました（${companyMessage}）`,
-      } as GitSyncResult, notes, fields)
+      } as GitSyncResult), notes, fields)
     })
 
   // 「自動で送る」: the same sync with a template message and no questions answered for the member.
