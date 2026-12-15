@@ -4,6 +4,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspec } from '../../shared/git-pathspec'
 import { normalizeExclusions, parseSparsePatterns, pathKey, sparsePatterns } from '../../shared/sparse-paths'
 import { ensurePromisorConfig } from './remote'
 
@@ -314,7 +315,7 @@ async function keepIgnoredInExcluded<T>(git: SimpleGit, repoPath: string, exclud
   restoreKept(repoPath) // a crash between moving out and back
   const present = excluded.filter(d => fs.existsSync(path.join(repoPath, d)))
   if (present.length === 0) return fn()
-  const args = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', ...present.map(d => `:(literal)${d}/`)]
+  const args = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', ...present.map(d => literalPathspec(`${d}/`))]
   let raw: string
   try {
     raw = await git.raw([...args.slice(0, 5), '--directory', ...args.slice(5)])

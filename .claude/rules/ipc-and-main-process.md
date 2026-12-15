@@ -527,9 +527,10 @@ the `local-file` protocol; a fake server sits behind global `fetch` (`main-harne
   scheme, no other shape of the declared one), which the shell opens only when an app on this computer takes it
   (`electron-adapter.ts` `openExternal`: `app.getApplicationNameForProtocol`, else refused so the screen opens the web
   page) (`electron/external-url.ts`; test `ipc-app.test.ts` 「…a connector's app link in its exact shape only…」).
-- A file the renderer names reaches a git pathspec as `:(literal)<path>` where git would match patterns
+- A file the renderer names reaches a git pathspec as `:(literal)<path>`, built only by `literalPathspec`
+  (`client/shared/git-pathspec.ts`, the same rule sync follows: `sync-guards.md` "Paths reach git literally")
   (`git:revertFile`: 「元に戻す」 of `a*.md` or `note[1].md` put back look-alikes without keeping them, audit 2026-12-05
-  中18; test `ipc-git.test.ts` 「…whose name reads as a pattern…」).
+  中18; test `ipc-git.test.ts` 「…whose name reads as a pattern…」; `git:fileDiff` too).
 - A commit the renderer names reaches git only as a hex object id (`commitIdArg`,
   `/^[0-9a-f]{4,64}$/i`, `git-search.ts`; `showCommitArgs` / `commitFileDiffArgs`), and paths
   always follow `--`. Other renderer-supplied git arguments are after `--`, behind `-e`, or

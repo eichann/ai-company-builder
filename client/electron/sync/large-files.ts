@@ -136,7 +136,8 @@ export async function findLargeFiles(git: SimpleGit, repoPath: string, opts: Lar
  */
 async function isIgnored(git: SimpleGit, rel: string): Promise<boolean> {
   try {
-    return (await git.raw(['check-ignore', '--no-index', '--', rel])).trim().length > 0
+    // `./`: check-ignore takes plain paths (`:(literal)` is refused) but still reads a leading `:` as magic.
+    return (await git.raw(['check-ignore', '--no-index', '--', `./${rel}`])).trim().length > 0
   } catch {
     return false
   }

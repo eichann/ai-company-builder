@@ -864,6 +864,35 @@ describe('git:sync multi-member scenarios', { concurrency: CONCURRENCY }, () => 
     await settleAndCheck(world)
   })
 
+  // Guard: every path a member named reaches git as a literal pathspec
+  // (client/shared/git-pathspec.ts): `note[1].md` is that one file, not a pattern
+  // that also matches `note1.md` (audit 2026-12-05 中18 follow-up).
+  test('a deleted file named like a pattern is restored alone: the look-alike file\'s unsynced edit survives', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { '営業部/note[1].md': 'n0\n', '営業部/note1.md': 'v0\n' } })
+    const [a] = world.members
+    a.remove('営業部/note[1].md').write('営業部/note1.md', 'member edit\n')
+    a.willAnswer('deletedFiles', 'restore')
+    const out = ok(await a.sync(), 'a')
+    assert.deepEqual(out.dialogs.map(d => d.kind), ['deletedFiles'])
+    assert.equal(a.readText('営業部/note[1].md'), 'n0\n')
+    assert.equal(a.readText('営業部/note1.md'), 'member edit\n', 'restoring note[1].md must not check note1.md out over the member\'s edit')
+    assert.equal(world.serverFile('営業部/note1.md')?.toString(), 'member edit\n')
+    await settleAndCheck(world)
+  })
+
+  test('a server deletion of a file named like a pattern is followed for that file only: the look-alike stays shared', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { '営業部/note[1].md': 'n0\n', '営業部/note1.md': 'keep\n' } })
+    const [a, b] = world.members
+    b.remove('営業部/note[1].md')
+    ok(await b.sync(), 'b')
+    a.write('営業部/note[1].md', 'n0\nmember edit\n')
+    const out = ok(await a.sync(), 'a')
+    assert.deepEqual(out.result.deletedConflictFiles, ['営業部/note[1].md'])
+    assert.equal(a.readText('営業部/note1.md'), 'keep\n', 'following the deletion of note[1].md must not delete note1.md')
+    assert.equal(world.serverFile('営業部/note1.md')?.toString(), 'keep\n')
+    await settleAndCheck(world)
+  })
+
   // Guard: .gitignore files merge with the union driver (.git/info/attributes).
   test('concurrent .gitignore changes keep both sides\' lines, at any depth, without a conflict', async t => {
     const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { '営業部/.gitignore': 'base.tmp\n' } })

@@ -23,6 +23,7 @@ import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspecs } from '../../shared/git-pathspec'
 import { isOfficeLockFile, lockNameKey, lockNamesFor } from '../../shared/office-lock-files'
 import type { SyncLogger } from './types'
 
@@ -94,11 +95,11 @@ function lockFilesIn(dir: string): Map<string, string> {
 /** Lock files git has, unchanged: someone else's, shared by an older app. */
 async function sharedUnchanged(git: SimpleGit, locks: string[]): Promise<Set<string>> {
   if (locks.length === 0) return new Set()
-  const specs = locks.map(l => `:(literal)${l}`)
+  const specs = literalPathspecs(locks)
   // A failed answer counts every lock as this computer's (the safe side: the update waits).
   const tracked = (await git.raw(['ls-files', '-z', '--', ...specs]).catch(() => '')).split('\0').filter(Boolean)
   if (tracked.length === 0) return new Set()
-  const changed = (await git.raw(['diff', '--name-only', '-z', '--no-renames', 'HEAD', '--', ...tracked.map(l => `:(literal)${l}`)]).catch(() => null))
+  const changed = (await git.raw(['diff', '--name-only', '-z', '--no-renames', 'HEAD', '--', ...literalPathspecs(tracked)]).catch(() => null))
   if (changed === null) return new Set()
   const changedSet = new Set(changed.split('\0').filter(Boolean))
   return new Set(tracked.filter(l => !changedSet.has(l)))

@@ -8,6 +8,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspec } from '../../../shared/git-pathspec'
 import { commitFileDiffArgs, companySearchScope, gitLogArgs, grepCompany, listCompanyFiles, normalizeSearchFolder, parseGitLog } from '../../git-search'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { AppGit } from '../../services/app-git'
@@ -98,7 +99,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
       if (fileStatus === 'added') {
         // New file: drop it from the index if it is there (preview no longer
         // stages, so it usually is not) and delete it
-        await git.raw(['rm', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', `:(literal)${filePath}`])
+        await git.raw(['rm', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', literalPathspec(filePath)])
         const fullPath = paths.validate(path.join(safePath, filePath), { followFinal: false })
         if (fs.existsSync(fullPath)) {
           fs.unlinkSync(fullPath)
@@ -106,7 +107,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
       } else {
         // Modified or deleted: restore from HEAD — this one file only (a name with `*`, `?` or `[` is not a pattern
         // that would also put back other files, without keeping them first: audit 2026-12-05 中18)
-        await git.raw(['checkout', 'HEAD', '--', `:(literal)${filePath}`])
+        await git.raw(['checkout', 'HEAD', '--', literalPathspec(filePath)])
       }
 
       return { success: true }
@@ -133,7 +134,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
         return { success: true, diff: content, isDeletedFile: true }
       } else {
         // Modified: show unified diff
-        const diff = await git.diff(['HEAD', '-U3', '--', filePath])
+        const diff = await git.diff(['HEAD', '-U3', '--', literalPathspec(filePath)])
         return { success: true, diff }
       }
     } catch (err) {

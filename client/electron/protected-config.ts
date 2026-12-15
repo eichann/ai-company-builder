@@ -30,6 +30,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspec } from '../shared/git-pathspec'
 import { isSkillFile } from '../../shared/core/skill-files'
 import { isLocalOnlyPath, isPersonalFolderPath } from '../../shared/core/local-folders'
 import type { BackupReason } from '../shared/backup-reasons'
@@ -204,7 +205,7 @@ interface TreeEntry { type: EntryType; oid: string | null; mode: string | null }
 async function entryAt(git: SimpleGit, rev: string, file: string): Promise<TreeEntry> {
   try {
     // ls-tree on the exact path: one line "<mode> <type> <oid>\t<path>", or nothing.
-    const out = (await git.raw(['ls-tree', '-z', rev, '--', file])).split('\0')[0]
+    const out = (await git.raw(['ls-tree', '-z', rev, '--', literalPathspec(file)])).split('\0')[0]
     if (!out) return { type: null, oid: null, mode: null }
     const [meta] = out.split('\t')
     const [mode, type, oid] = meta.split(' ')
@@ -327,11 +328,11 @@ export async function restoreProtectedPaths(options: {
   for (const { file, local, server } of plan) {
     if (local.type === 'tree' || sameEntry(local, server)) continue
     if (local.type === 'blob') {
-      await git.raw(['rm', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', file])
+      await git.raw(['rm', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', literalPathspec(file)])
       fs.rmSync(fullPaths.get(file)!, { force: true }) // a symlink is removed, not followed
     }
     if (server.type !== null) {
-      await git.raw(['checkout', upstreamHash, '--', file])
+      await git.raw(['checkout', upstreamHash, '--', literalPathspec(file)])
     }
   }
 
@@ -349,7 +350,7 @@ export async function restoreProtectedPaths(options: {
         if (paths.includes(file)) continue
         const server = await entryAt(git, upstreamHash, file)
         if (server.type === 'blob' && server.oid && movedOids.has(server.oid)) {
-          await git.raw(['checkout', upstreamHash, '--', file])
+          await git.raw(['checkout', upstreamHash, '--', literalPathspec(file)])
           movedOids.delete(server.oid)
           restored.push(file)
         }
@@ -458,9 +459,9 @@ async function untrackPaths(options: {
   await git.raw(['reset', '--soft', upstreamHash])
   const untracked: string[] = []
   for (const file of paths) {
-    const inIndex = (await git.raw(['ls-files', '-z', '--', file])).replace(/\0/g, '')
+    const inIndex = (await git.raw(['ls-files', '-z', '--', literalPathspec(file)])).replace(/\0/g, '')
     if (!inIndex) continue
-    await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', file])
+    await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', literalPathspec(file)])
     untracked.push(file)
   }
 

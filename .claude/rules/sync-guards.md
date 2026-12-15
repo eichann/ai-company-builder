@@ -382,6 +382,28 @@ what git actually sees through the app's `createGit`.
 - `[WINPATH_DETECTED]` ends the sync with `path_name` and a sentence naming the file (`winPathMessage`),
   no `PENDING_PUSH`: a retry could only be refused the same way. The member's other work waits for the
   rename; nothing is moved. Scenario: 「a name the server refuses…」 in `skill-files.test.ts`.
+- **Paths reach git literally.** Every file or folder path sync hands to a git command that takes
+  pathspecs (restore, conflict `checkout --ours` / `add` / `rm`, untracking, the rejection
+  recoveries' `rm` / `checkout` / `ls-tree`, `ls-files`, `diff`) goes after `--` through
+  `literalPathspec(s)` (`client/shared/git-pathspec.ts`, the one place the `:(literal)` prefix is
+  written; `git-search.ts`, `git:revertFile` / `git:fileDiff`, the skill-use reporter and a job's
+  `new_files` check use it too). Plain git
+  read `note[1].md` as a pattern that also matches `note1.md`: restoring a deleted file checked
+  the look-alike out over the member's unsynced edit, following a server deletion removed the
+  look-alike for everyone, and an undone move put the look-alike back over the member's edit
+  (audit 2026-12-05 中18 follow-up). `*`, `?` and `:` are refused by the server
+  (`[WINPATH_DETECTED]`) but can still sit in a local, unpushed path. Left as they are, on
+  purpose: commands that take plain file names (`update-index`, `hash-object`: the prefix would
+  become part of the name), `check-ignore` (refuses the prefix, yet reads a leading `:` as magic,
+  so its paths go as `./<path>`: `large-files.ts`, `nested-repos.ts`), the batch under `--literal-pathspecs`
+  (`nested-repos.ts`), case-insensitive folder specs `:(literal,icase)<folder>/` and exclusion
+  specs (`:(exclude,…)`), the sparse-checkout and `.git/info/exclude` patterns (patterns by
+  design; large-file lines escape their glob characters), the fixed `.gitignore` and `.`.
+  Scenarios: 「a deleted file named like a pattern is restored alone…」, 「a server deletion of a
+  file named like a pattern…」 (`scenarios.test.ts`), 「a move undone for a file named like a
+  pattern…」 (`write-denied.test.ts`); each fails with its call unquoted. Defence, not caught by a
+  test: the job check's literal folder (a `[…]` folder never matches a look-alike's files; `*` and
+  `?` are refused by the server) and `check-ignore`'s `./` (a `:` name is refused by the server too).
 
 ## Remote, sparse checkout and not-downloaded folders
 

@@ -94,6 +94,7 @@ import { NEEDS_MEMBER_ERROR, type ReceiveResult } from '../../shared/auto-sync'
 import { PUSH_FAILED_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
 import type { BackupReason } from '../../shared/backup-reasons'
 import { receiveIntoRepo, type RepoReceiveOutcome } from './receive'
+import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
 import { stagedAutoCommitMessage } from './auto-message'
 import { clearStaleLocks, isDiskFull, lockFailureMessage, pruneRecoveryRefs, recoverInterruptedState, recoveryNote, REPOSITORY_BUSY_MESSAGE, type KeptBeforeRecovery } from './interrupted'
 
@@ -254,7 +255,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       if (stray.length > 0) {
         log.warn('Git sync: Unstaging local-only paths that reached the index:', stray.length)
         for (let i = 0; i < stray.length; i += 200) {
-          await git.raw(['rm', '-r', '--cached', '-f', '--quiet', '--ignore-unmatch', '--sparse', '--', ...stray.slice(i, i + 200)])
+          await git.raw(['rm', '-r', '--cached', '-f', '--quiet', '--ignore-unmatch', '--sparse', '--', ...literalPathspecs(stray.slice(i, i + 200))])
         }
       }
     }
@@ -500,7 +501,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
 
           // A folder that is already shared (tracked files in HEAD) most
           // likely picked up a stray .git from a copied clone.
-          const isShared = (await git.raw(['ls-files', '--', repo])).trim().length > 0
+          const isShared = (await git.raw(['ls-files', '--', literalPathspec(repo)])).trim().length > 0
 
           if (isShared) {
             const choice = await deps.dialog.confirmSharedNestedRepo(repo)
@@ -530,7 +531,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         for (const repo of excludedRepos) {
           const gitlinks = await gitlinksUnder(git, repo)
           if (gitlinks.length === 0) continue
-          await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...gitlinks])
+          await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...literalPathspecs(gitlinks)])
           untrackedGitlinks.push(...gitlinks)
           log.log(`Git sync: Removed gitlink for nested repo "${repo}"`)
         }
@@ -586,7 +587,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       // like .backups/ (a tracked one stays tracked, as it always did).
       log.warn('Git sync: Could not write .git/info/exclude (large files):', excludeError)
       for (const rel of ignoredLargeFiles) {
-        const tracked = (await git.raw(['ls-files', '--', `:(literal)${rel}`]).catch(() => 'unknown')).trim() !== ''
+        const tracked = (await git.raw(['ls-files', '--', literalPathspec(rel)]).catch(() => 'unknown')).trim() !== ''
         if (!tracked) localOnly.push(rel)
       }
     }
@@ -614,7 +615,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       const segments = privatePath.split('/')
       for (let i = 1; i <= segments.length; i++) {
         const prefix = segments.slice(0, i).join('/')
-        const entry = (await git.raw(['ls-tree', '-z', 'origin/main', '--', prefix]).catch(() => '')).split('\0')[0]
+        const entry = (await git.raw(['ls-tree', '-z', 'origin/main', '--', literalPathspec(prefix)]).catch(() => '')).split('\0')[0]
         if (!entry) break
         const type = entry.slice(0, entry.indexOf('\t')).split(' ')[1]
         if (type !== 'tree') {
@@ -759,7 +760,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       if (choice === 'restore') {
         // Restore deleted files from HEAD
         log.log(`Git sync: Restoring ${deletedFiles.length} deleted files`)
-        await git.checkout(['HEAD', '--', ...deletedFiles])
+        await git.checkout(['HEAD', '--', ...literalPathspecs(deletedFiles)])
       }
     }
 
@@ -1029,7 +1030,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
                 // --ours during a rebase means upstream / server, the inverse
                 // of its meaning during a merge. Do not "fix" this to --theirs.
                 log.log(`Git sync: Taking the server version of ${take.length} file(s)...`)
-                await git.checkout(['--ours', '--', ...take])
+                await git.checkout(['--ours', '--', ...literalPathspecs(take)])
                 // -f: the member's side may have just excluded the folder
                 // (a shared folder with a stray .git, answered "exclude"), and
                 // a plain add refuses ignored paths — the same pick then fails
@@ -1040,13 +1041,13 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
                 // the cone was last set); without it git refuses to update the
                 // index and the pick fails on every sync (found by the partial-
                 // clone soak). No effect on a full checkout.
-                await git.add(['-f', '--sparse', '--', ...take])
+                await git.add(['-f', '--sparse', '--', ...literalPathspecs(take)])
               }
               if (drop.length > 0) {
                 // The server deleted these; following the deletion is the same
                 // "server wins" policy applied to a file that no longer exists.
                 log.log(`Git sync: Following the server deletion of ${drop.length} file(s)...`)
-                await git.raw(['rm', '--force', '--quiet', '--sparse', '--', ...drop])
+                await git.raw(['rm', '--force', '--quiet', '--sparse', '--', ...literalPathspecs(drop)])
                 for (const file of drop) {
                   if (!deletedConflictFiles.includes(file)) deletedConflictFiles.push(file)
                 }
@@ -1130,7 +1131,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         const retracked: string[] = []
         for (const repo of excludedNestedRepoPaths) retracked.push(...await gitlinksUnder(git, repo))
         if (retracked.length > 0) {
-          await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...retracked])
+          await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...literalPathspecs(retracked)])
           await git.commit(`Stop sharing nested Git repositories: ${retracked.join(', ')}`)
           log.log('Git sync: Untracked excluded nested repos again after merging:', retracked)
         }
@@ -1166,7 +1167,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               if (exclusionsInside(notDownloaded, dept.folder).length > 0) continue
               log.log(`Git sync: Restoring deleted department folder: ${dept.folder}`)
               try {
-                await git.checkout(['origin/main', '--', dept.folder])
+                await git.checkout(['origin/main', '--', literalPathspec(dept.folder)])
                 restoredFolders.push(dept.folder)
               } catch (restoreError) {
                 log.warn(`Git sync: Could not restore ${dept.folder}, creating empty:`, restoreError)

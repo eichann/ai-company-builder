@@ -28,6 +28,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { literalPathspec } from '../shared/git-pathspec'
 import { notDownloadedFolders } from './sync/not-downloaded'
 import { readPrivateScopesCache, safeScopeDir } from './sync/private-folders'
 
@@ -133,7 +134,7 @@ export function excludePathspecs(folders: readonly string[]): string[] {
 
 /** The pathspec for a (normalized) folder: everything when ''. */
 function folderPathspec(folder: string): string {
-  return folder === '' ? '.' : `:(literal)${folder}`
+  return folder === '' ? '.' : literalPathspec(folder)
 }
 
 function isAtOrUnder(ancestor: string, p: string): boolean {
@@ -424,7 +425,7 @@ export function commitIdArg(value: unknown): string {
 /** `git show` of one file in one commit; the path always after `--`. */
 export function commitFileDiffArgs(commit: unknown, filePath: unknown): string[] {
   if (typeof filePath !== 'string' || !filePath) throw new Error('Invalid file path')
-  return ['show', commitIdArg(commit), '--', `:(literal)${filePath}`]
+  return ['show', commitIdArg(commit), '--', literalPathspec(filePath)]
 }
 
 /**
@@ -437,7 +438,7 @@ export function gitLogArgs(folder: string, limit: number): string[] {
   const n = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 1000) : 50
   const args = ['log', `--max-count=${n}`, `--format=%H${FIELD}%aI${FIELD}%aN${FIELD}%s${FIELD}%b${RECORD}`]
   const f = normalizeSearchFolder(folder)
-  if (f) args.push('--', `:(literal)${f}`)
+  if (f) args.push('--', literalPathspec(f))
   return args
 }
 
