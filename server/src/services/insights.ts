@@ -29,12 +29,13 @@
 import { insightWords } from '../../shared/core/insight-words'
 import { fromEnoughMembers, SMALL_GROUP_FLOOR } from '../../shared/core/small-group-floor'
 import {
-  defaultInsightTuning, findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_KINDS, INSIGHT_LIMITS, INSIGHT_TUNING_MAX_LENGTH, insightReadsOn, isInsightActedAction,
+  defaultInsightTuning, findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_KINDS, INSIGHT_LIMITS, INSIGHT_READ_STATES, INSIGHT_TUNING_MAX_LENGTH, insightReadsOn, isInsightActedAction,
   isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey, parseInsightMuteKey, readInsightTuning, reviewDecision, snoozeUntil,
   type Insight, type InsightKind, type InsightReads, type InsightReview, type InsightTuning,
 } from '../../shared/core/insights'
 import { companyNow } from '../../shared/core/calendar'
 import { WAIT_OVER } from '../../shared/core/core-types'
+import { implementsInterface } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { TaskSettings } from '../../shared/core/task-settings'
 import type { InsightCountRow, InsightCountsAnswer, InsightItem, InsightMarkAnswer, InsightMuteAnswer, InsightsAnswer } from '../../shared/types/insights'
@@ -67,8 +68,10 @@ const SCAN_MAX = 5000
 export const MARKS_PER_MEMBER = 2000
 /** The member's newest notices read for the evidence 「〇〇にお知らせ済み」. */
 const NOTICES_READ = 500
-/** The types the stage-1 rules look at: the reply kinds' (`WAIT_OVER`) and the asked kinds' (`task`). */
+/** The types the rules look at: the reply kinds' (`WAIT_OVER`), the asked kinds' and a meeting's tasks (`task`). */
 const ASKED_TYPE = 'task'
+/** The origin links the rules ask about (only their names, and only when the member reads the record they point to). */
+const ORIGINS_READ: readonly string[] = ['meeting', 'interaction']
 
 export interface InsightServiceDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
@@ -115,6 +118,10 @@ export function createInsightService(deps: InsightServiceDeps) {
     const types = currentTypes(records)
     const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const visible = (rows: RecordAccessRow[]): Gathered => ({ rows: rows.filter(r => reader.record(r) && !deps.typeOff(member.companyId, r.type)), scanned: rows.length })
+    /** The records of one type in the states the rules read, where `field` names the member. */
+    const byState = (of: { type: string; states: readonly string[] }, field: string): Gathered => !types.has(of.type) ? NONE
+      : visible(records.candidates({ types: [of.type], states: [...of.states], fields: [{ name: field, values: [member.userId] }] }, SCAN_MAX))
+    const bundleTypesOf = () => [...types.entries()].filter(([, t]) => implementsInterface(t.definition, 'bundle')).map(([name]) => name)
     const openStates = (type: string) => {
       const def = types.get(type)?.definition
       return def ? def.states.filter(s => !def.final.includes(s)) : []
@@ -137,6 +144,20 @@ export function createInsightService(deps: InsightServiceDeps) {
           types: [ASKED_TYPE], states, fields: [{ name: 'requested_by', values: [member.userId] }],
         }, SCAN_MAX))
       },
+      // The pending 承認のお願い waiting on the member (the server put the approver in `next_actor` and `assignee`).
+      approvals: () => byState(INSIGHT_READ_STATES.approval, 'next_actor'),
+      // The 返事のお願い the member owes (their turn, or their AI preparing the reply).
+      unanswered: () => byState(INSIGHT_READ_STATES.replyOwed, 'assignee'),
+      // The open やること assigned to the member (the rules keep those with a meeting origin).
+      meeting_tasks: () => byState(INSIGHT_READ_STATES.taskUntouched, 'assignee'),
+      // The open まとまり (any type implementing `bundle`) the member is 責任者 of.
+      bundles: () => {
+        const bundleTypes = bundleTypesOf()
+        const states = [...new Set(bundleTypes.flatMap(openStates))]
+        return bundleTypes.length === 0 || states.length === 0 ? NONE : visible(records.candidates({
+          types: bundleTypes, states, fields: [{ name: 'owner', values: [member.userId] }],
+        }, SCAN_MAX))
+      },
     }
     const gathered = insightReadsOn(tuning).map(r => READERS[r]())
     // A query that filled its scan may have left readable records unread: said as `record_cap`, never how many.
@@ -148,8 +169,12 @@ export function createInsightService(deps: InsightServiceDeps) {
     const ids = rows.map(r => r.id)
     const states = new Map(records.states(ids).map(s => [s.recordId, s]))
 
-    // The AI's drafts each record links (`prepared`), only those the member reads.
-    const preparedLinks = records.linksFrom(ids).filter(l => l.name === 'prepared' && l.targetId !== null)
+    // The AI's drafts each record links (`prepared`), only those the member reads; the origins the rules ask about, only
+    // when the member reads what they point to (a meeting they do not read is never said to be there).
+    const outLinks = records.linksFrom(ids)
+    const preparedLinks = outLinks.filter(l => l.name === 'prepared' && l.targetId !== null)
+    const originLinks = outLinks.filter(l => ORIGINS_READ.includes(l.name) && l.targetId !== null)
+    const originsRead = new Set(records.byIds([...new Set(originLinks.map(l => l.targetId as string))]).filter(r => reader.record(r)).map(r => r.id))
     const targets = new Map(records.byIds([...new Set(preparedLinks.map(l => l.targetId as string))]).filter(r => reader.record(r)).map(r => [r.id, r]))
     const targetStates = new Map(records.states([...targets.keys()]).map(s => [s.recordId, s]))
 
@@ -165,6 +190,8 @@ export function createInsightService(deps: InsightServiceDeps) {
         fields: parseFields(state?.fields),
         ledger: records.ledger(r.id).map(e => ({ version: e.version, action: e.action, actorId: e.actorId, at: e.at, fromState: e.fromState, toState: e.toState })),
         prepared,
+        origins: [...new Set(originLinks.filter(l => l.sourceId === r.id && originsRead.has(l.targetId as string)).map(l => l.name))],
+        bundle: !!def && implementsInterface(def, 'bundle'),
       }
     }) }
   }

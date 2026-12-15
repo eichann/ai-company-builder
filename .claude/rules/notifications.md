@@ -769,6 +769,25 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   At most `recordsPerRead` (500) records a read; more — or a candidate scan (5000 rows) filled before the reader
   filtered it — → `coverage: ['record_cap']` (never how many). A rule failing on a record → `partial` and one
   `[insights]` warning with the company and member ids only.
+- **The kinds' table** (`INSIGHT_KIND_TABLE`, `shared/core/insights.ts`): a kind is one row (what it reads, its unit,
+  default threshold, bounds, on by default) plus its detector (`DETECTORS`, one per thing read) and its words
+  (`insightWords`, `INSIGHT_KIND_NAMES`); the server has one reader per thing read (`READERS`), each through the member's
+  `visible` (their `recordReader` and the 見るだけ check), and only the readers of kinds on run (`insightReadsOn`). **The
+  kinds of 2026-12-15, each off until the member turns it on** (their tuning; the types and states one copy,
+  `INSIGHT_READ_STATES`): `approval_waiting` — a pending 承認のお願い whose `next_actor` (else `assignee`) is the member, asked
+  by someone else, waiting N working hours (4) since it entered `pending`; `message_unanswered` — a 返事のお願い in `open` /
+  `preparing` assigned to the member, with an `interaction` origin the member reads, never once 返事待ち and not given back
+  by the clock (that is `reply_overdue`), N business days (2) since it was made; `meeting_task_untouched` — a `task` in
+  `todo` / `awaiting_acceptance` assigned to the member with a `meeting` origin **the member reads** (a meeting they do not
+  read never makes a task "from a meeting"), no entry for N business days (3); `bundle_stalled` — an open record of any
+  type implementing `bundle` whose `owner` is the member, no entry for N days (14). The origins reach the rules as link
+  names only (`InsightRecord.origins`), and only for a target the member reads; the bundle flag from the type in force.
+  Material: the entry's version the wait began at (approval, reply) or the last entry (task, まとまり) — a move is a new
+  insight. Tests: `server/tests/unit/insights-kinds.test.ts` (each off by default, its threshold, owner-only / members-only /
+  private-folder records and an unreadable meeting give no item and no count, a key of one is a missing one; the rules
+  alone; the inventory `PERMISSION_TESTS`: every kind names its permission test — mutation-checked).
+  **Not built** (detectable only with data ACB does not keep): mail or Slack the member answered outside ACB is not
+  known, so `message_unanswered` reads the 返事のお願い's own state (「もう返した」 closes it).
 - **A GET writes nothing** (coordinator review of #987: another site can make a browser send a GET with the
   SameSite=Lax session cookie): the watch writes nothing on `GET /me/insights` — not the marks, not the reviews, not
   the 90-day forgetting (the app-wide `client_activity` middleware still notes the app's build on every API request,

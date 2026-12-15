@@ -94,13 +94,14 @@ function evidenceOf(v: unknown): InsightItem['evidence'] | null {
     if (x === null) out[k] = null
     else if (typeof x === 'string' && DAY_OR_LOCAL.test(x)) out[k] = x
   }
-  for (const k of ['overAt', 'draftAt', 'askedAt', 'due', 'lastMovedAt'] as const) {
+  for (const k of ['overAt', 'draftAt', 'askedAt', 'due', 'lastMovedAt', 'waitingSince'] as const) {
     const x = v[k]
     if (typeof x === 'string' && DAY_OR_LOCAL.test(x)) out[k] = x
   }
   if (typeof v.draftId === 'string' && RECORD_ID_RE.test(v.draftId)) out.draftId = v.draftId
   if (typeof v.assignee === 'string' && MEMBER.test(v.assignee)) out.assignee = v.assignee
   if (count(v.businessDays)) out.businessDays = v.businessDays
+  if (count(v.days)) out.days = v.days
   return out
 }
 

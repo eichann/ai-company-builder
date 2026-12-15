@@ -33,7 +33,11 @@ import { acceptanceOf, CLOCK_ACTOR, proposalOf, WAIT_OVER, WAIT_OVER_ACTION, wai
 import { RECORD_ID_RE } from './records'
 
 /** The kinds, strongest first: one record shows only the first that applies. A closed list (stored as codes). */
-export const INSIGHT_KINDS = ['nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted'] as const
+export const INSIGHT_KINDS = [
+  'nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted',
+  // Added 2026-12-15 (owner): each off until the member turns it on.
+  'approval_waiting', 'message_unanswered', 'meeting_task_untouched', 'bundle_stalled',
+] as const
 export type InsightKind = typeof INSIGHT_KINDS[number]
 
 export function isInsightKind(value: unknown): value is InsightKind {
@@ -43,9 +47,12 @@ export function isInsightKind(value: unknown): value is InsightKind {
 /**
  * What the server gathers for a kind (`services/insights.ts` has one reader per entry, each through the member's own
  * `recordReader`): `given_back` — the clock's given-back turns where the member is `assignee`; `asked` — the open
- * `task`s where the member is `requested_by`.
+ * `task`s where the member is `requested_by`; `approvals` — pending 承認のお願い waiting on the member (`next_actor`, else
+ * `assignee`); `unanswered` — the 返事のお願い in the member's (or their AI's) turn, with their `interaction` origin;
+ * `meeting_tasks` — the open `task`s assigned to the member, with their `meeting` origin; `bundles` — the open records of
+ * a type implementing `bundle` whose `owner` is the member.
  */
-export const INSIGHT_READS = ['given_back', 'asked'] as const
+export const INSIGHT_READS = ['given_back', 'asked', 'approvals', 'unanswered', 'meeting_tasks', 'bundles'] as const
 export type InsightReads = typeof INSIGHT_READS[number]
 
 /** How a kind's threshold is counted: working hours (09:00–18:00 of business days), business days, or days. */
@@ -77,6 +84,14 @@ export const INSIGHT_KIND_TABLE: Readonly<Record<InsightKind, Readonly<InsightKi
   asked_overdue: { reads: 'asked', unit: 'business_days', threshold: 1, min: 1, max: 10, on: true },
   /** What the member asked of someone else is still in 引き受け待ち. */
   asked_not_accepted: { reads: 'asked', unit: 'business_days', threshold: 3, min: 1, max: 10, on: true },
+  /** A 承認のお願い has waited on the member since it was asked. */
+  approval_waiting: { reads: 'approvals', unit: 'working_hours', threshold: 4, min: 1, max: 90, on: false },
+  /** A message that came in needs the member's reply (its 返事のお願い) and has none yet. */
+  message_unanswered: { reads: 'unanswered', unit: 'business_days', threshold: 2, min: 1, max: 10, on: false },
+  /** A やること from a meeting's minutes, the member's, untouched since it became theirs. */
+  meeting_task_untouched: { reads: 'meeting_tasks', unit: 'business_days', threshold: 3, min: 1, max: 10, on: false },
+  /** A 案件・プロジェクト the member is 責任者 of has had no entry in its history. */
+  bundle_stalled: { reads: 'bundles', unit: 'days', threshold: 14, min: 1, max: 90, on: false },
 })
 
 /** The numbers of the rules (design §2-5, §3-2, D3). The thresholds are the table's. */
@@ -253,6 +268,10 @@ export interface InsightRecord {
   /** Oldest first (sorted by version here anyway). */
   ledger: readonly InsightLedgerEntry[]
   prepared?: readonly InsightPrepared[]
+  /** The names of the origin links it has to a record the member reads (`meeting`, `interaction`): never the target. */
+  origins?: readonly string[]
+  /** Its type implements `bundle` (まとまり: 案件・プロジェクト), as the definition in force says. */
+  bundle?: boolean
 }
 
 /** A notice written to the member: kind, record, when (ISO). No text. */
@@ -296,8 +315,12 @@ export interface InsightEvidence {
   due?: string
   /** The record's last entry. */
   lastMovedAt?: string
-  /** Business days counted for the words (past the 見込み, in 引き受け待ち). */
+  /** Business days counted for the words (past the 見込み, in 引き受け待ち, unanswered, untouched). */
   businessDays?: number
+  /** Calendar days counted for the words (`bundle_stalled`). */
+  days?: number
+  /** `approval_waiting`: when it began to wait on the member; `message_unanswered`: when the reply was asked for. */
+  waitingSince?: string
   /** When the notice this insight follows was written (null: none found). */
   noticedAt?: string | null
 }
@@ -380,7 +403,7 @@ function readPrepared(v: unknown): InsightPrepared | null {
  */
 function readRecord(v: unknown): InsightRecord | 'broken' | null {
   if (!isObject(v)) return null
-  const { id, type, state, final, fields, ledger, prepared } = v
+  const { id, type, state, final, fields, ledger, prepared, origins, bundle } = v
   if (typeof id !== 'string' || !RECORD_ID_RE.test(id) || typeof type !== 'string' || typeof state !== 'string') return null
   if (typeof final !== 'boolean' || !isObject(fields) || !Array.isArray(ledger)) return null
   const read = ledger.map(readEntry)
@@ -388,7 +411,8 @@ function readRecord(v: unknown): InsightRecord | 'broken' | null {
   const entries = (read as InsightLedgerEntry[]).sort((a, b) => a.version - b.version)
   if (entries.length === 0) return null
   const preps = Array.isArray(prepared) ? prepared.map(readPrepared).filter((p): p is InsightPrepared => p !== null) : []
-  return { id, type, state, final, fields, ledger: entries, prepared: preps }
+  const names = Array.isArray(origins) ? origins.filter((o): o is string => typeof o === 'string') : []
+  return { id, type, state, final, fields, ledger: entries, prepared: preps, origins: names, bundle: bundle === true }
 }
 
 function readNotice(v: unknown): InsightNoticeFact | null {
@@ -542,10 +566,93 @@ function asked(rec: InsightRecord, c: Ctx): RuleHit[] {
   return out
 }
 
+/**
+ * The types and states the newer kinds read — the one copy, which the server's readers ask too (a type of another name is
+ * never one of them): a pending 承認のお願い; a 返事のお願い in the member's turn or their AI's preparation of it; a やること
+ * not started (todo, 引き受け待ち — never a proposal, the AI's preparation, in progress or 受けられない).
+ */
+export const INSIGHT_READ_STATES = Object.freeze({
+  approval: Object.freeze({ type: 'approval', states: Object.freeze(['pending']) }),
+  replyOwed: Object.freeze({ type: 'reply_request', states: Object.freeze(['open', 'preparing']) }),
+  taskUntouched: Object.freeze({ type: 'task', states: Object.freeze(['todo', 'awaiting_acceptance']) }),
+})
+const APPROVAL = INSIGHT_READ_STATES.approval
+const REPLY_REQUEST = INSIGHT_READ_STATES.replyOwed
+const TASK_WORK_STATES: readonly string[] = INSIGHT_READ_STATES.taskUntouched.states
+
+const lastEntry = (rec: InsightRecord) => rec.ledger[rec.ledger.length - 1]
+/** The newest entry that brought the record into its current state (else its first). */
+const enteredState = (rec: InsightRecord) =>
+  [...rec.ledger].reverse().find(e => e.toState === rec.state && e.fromState !== rec.state) ?? rec.ledger[0]
+
+/** `approval_waiting`: a pending 承認のお願い that waits on the member (its approver), asked by someone else. */
+function approvalWaiting(rec: InsightRecord, c: Ctx): RuleHit | null {
+  if (rec.type !== APPROVAL.type || rec.final || !APPROVAL.states.includes(rec.state)) return null
+  const approver = nameOf(rec.fields.next_actor) ?? nameOf(rec.fields.assignee)
+  if (approver !== c.memberId || nameOf(rec.fields.requested_by) === c.memberId) return null
+  const began = enteredState(rec)
+  const since = c.local(began.at)
+  if (!reached('approval_waiting', since, c)) return null
+  const requester = nameOf(rec.fields.requested_by)
+  return {
+    kind: 'approval_waiting', recordId: rec.id, recordType: rec.type, material: `v${began.version}`, since,
+    evidence: { waitingSince: since, lastMovedAt: c.local(lastEntry(rec).at), ...(requester ? { assignee: requester } : {}) },
+  }
+}
+
+/**
+ * `message_unanswered`: a 返事のお願い made from a message that came in (its `interaction` origin), in the member's turn
+ * (or their AI's preparation of the reply) — not one the clock gave back after a wait (that is `reply_overdue`).
+ */
+function messageUnanswered(rec: InsightRecord, c: Ctx): RuleHit | null {
+  if (rec.type !== REPLY_REQUEST.type || rec.final || !REPLY_REQUEST.states.includes(rec.state)) return null
+  if (nameOf(rec.fields.assignee) !== c.memberId || !(rec.origins ?? []).includes('interaction')) return null
+  // Waited on their side once already (返事待ち): no longer a reply the member owes.
+  if (rec.ledger.some(e => e.toState === 'waiting_reply') || waitCameBack(rec.type, rec.ledger)) return null
+  const made = rec.ledger[0]
+  const since = c.local(made.at)
+  if (!reached('message_unanswered', since, c)) return null
+  return {
+    kind: 'message_unanswered', recordId: rec.id, recordType: rec.type, material: `v${made.version}`, since,
+    evidence: { waitingSince: since, lastMovedAt: c.local(lastEntry(rec).at), businessDays: businessDaysBetween(since.slice(0, 10), c.today, c.holidays) },
+  }
+}
+
+/** `meeting_task_untouched`: the member's やること from a meeting (its `meeting` origin) with no entry since it became theirs. */
+function meetingTaskUntouched(rec: InsightRecord, c: Ctx): RuleHit | null {
+  if (rec.type !== INSIGHT_READ_STATES.taskUntouched.type || rec.final || !TASK_WORK_STATES.includes(rec.state)) return null
+  if (nameOf(rec.fields.assignee) !== c.memberId || !(rec.origins ?? []).includes('meeting')) return null
+  const last = lastEntry(rec)
+  const since = c.local(last.at)
+  if (!reached('meeting_task_untouched', since, c)) return null
+  return {
+    kind: 'meeting_task_untouched', recordId: rec.id, recordType: rec.type, material: `v${last.version}`, since,
+    evidence: { lastMovedAt: since, businessDays: businessDaysBetween(since.slice(0, 10), c.today, c.holidays) },
+  }
+}
+
+/** `bundle_stalled`: an open まとまり the member is 責任者 of, with no entry in its history for N days. */
+function bundleStalled(rec: InsightRecord, c: Ctx): RuleHit | null {
+  if (!rec.bundle || rec.final || nameOf(rec.fields.owner) !== c.memberId) return null
+  const last = lastEntry(rec)
+  const since = c.local(last.at)
+  if (!reached('bundle_stalled', since, c)) return null
+  return {
+    kind: 'bundle_stalled', recordId: rec.id, recordType: rec.type, material: `v${last.version}`, since,
+    evidence: { lastMovedAt: since, days: daysBetween(since.slice(0, 10), c.today) },
+  }
+}
+
+const daysBetween = (from: string, to: string) => Math.max(0, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000))
+
 /** One detector per thing read (`INSIGHT_READS`): each finds the kinds of its rows in `INSIGHT_KIND_TABLE`. */
 const DETECTORS: Readonly<Record<InsightReads, (rec: InsightRecord, c: Ctx) => RuleHit | RuleHit[] | null>> = {
   given_back: followUp,
   asked,
+  approvals: approvalWaiting,
+  unanswered: messageUnanswered,
+  meeting_tasks: meetingTaskUntouched,
+  bundles: bundleStalled,
 }
 const strength = (k: InsightKind) => INSIGHT_KINDS.indexOf(k)
 
