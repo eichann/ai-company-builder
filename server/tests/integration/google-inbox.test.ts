@@ -392,7 +392,8 @@ describe('the server clock reads Gmail into the inbox', () => {
       vi.setSystemTime(new Date('2026-11-07T00:15:00.000Z'))
       expect(await services.serverClock.runOnce()).toMatchObject({ ran: true })
       const state = db.prepare('SELECT state FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, rr) as Json
-      expect(state.state).toBe('checking')
+      // His own reply, after the message, while he owes it: ended as his 「もう返した」 (inbox.md "Was it answered").
+      expect(state.state).toBe('closed')
       const rows = db.prepare('SELECT message_id, direction FROM inbox_messages WHERE company_id = ? AND interaction_id = ?').all(CO, row.id)
       expect(rows).toContainEqual({ message_id: '<phone-0110@div.example>', direction: 'out' })
       // His Sent label was listed; every message read as metadata, never a body.

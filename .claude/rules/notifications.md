@@ -789,8 +789,9 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   insight. Tests: `server/tests/unit/insights-kinds.test.ts` (each off by default, its threshold, owner-only / members-only /
   private-folder records and an unreadable meeting give no item and no count, a key of one is a missing one; the rules
   alone; the inventory `PERMISSION_TESTS`: every kind names its permission test — mutation-checked).
-  **Not built** (detectable only with data ACB does not keep): mail or Slack the member answered outside ACB is not
-  known, so `message_unanswered` reads the 返事のお願い's own state (「もう返した」 closes it).
+  The member's reply sent straight from Gmail or Slack ends the 返事のお願い when the inbox sees it (`inbox.md` "Was it
+  answered", 2026-12-16): closed, so `message_unanswered` (which reads only `REPLY_OWED_STATES`) no longer finds it.
+  A reply ACB cannot see (the phone, a Slack channel message outside the thread) still needs 「もう返した」.
 - **A GET writes nothing** (coordinator review of #987: another site can make a browser send a GET with the
   SameSite=Lax session cookie): the watch writes nothing on `GET /me/insights` — not the marks, not the reviews, not
   the 90-day forgetting (the app-wide `client_activity` middleware still notes the app's build on every API request,

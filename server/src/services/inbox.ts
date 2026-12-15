@@ -39,6 +39,7 @@ import { findPrivateScope } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { isDateValue } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { answersThread, inOwnThread, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
 import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
 import {
   INBOX_AI_TITLE_MAX, INBOX_CHANNELS, INBOX_NO_SUBJECT, type IncomingMessage, type IncomingParty, type InboxChannel, type InboxItemView, type InboxJudgementResult,
@@ -97,6 +98,17 @@ export const INBOX_LIMITS = {
 const SUBJECT_NONE = INBOX_NO_SUBJECT
 /** The ledger's note when the member's own reply was seen in the thread. */
 const REPLIED_THERE: Record<InboxChannel, string> = { email: 'メールで返信済み', chat: 'チャット（Slack）で返信済み' }
+/** Added to that note when her own reply, seen there, ended her 返事のお願い (`shared/core/reply-seen.ts`). */
+const SEEN_AND_CLOSED = '（返信を見たので終わりにしました）'
+/** How many records sharing a thread pointer are looked at: as many found → the search was cut, nothing is sure. */
+const THREAD_MATCH_MAX = 5
+/** How a message of hers was matched to the 来た連絡 it continues (`shared/core/reply-seen.ts` `matched`). */
+interface ThreadMatch {
+  /** How many records its references or its pointer named: one, or nothing is sure. */
+  matched: number
+  /** By its thread pointer alone: it changes nothing unless it is her answer, and a chat message is not kept on it. */
+  pointerOnly: boolean
+}
 /** A task the member's reply may have finished (owner FB #19): open, theirs to work on — not 準備中 (the AI's), not waiting for acceptance or a check. */
 const REPLY_CHECK_TASK_STATES = ['todo', 'in_progress', 'waiting']
 /** The note on a task the member's reply did not finish (owner FB #19). */
@@ -132,6 +144,12 @@ const DM_REPLY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
 export interface InboxDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
   concerned?: ConcernedReading
+  /**
+   * The member's own message is (or may be) one ACB sent for her — a send of hers by its provider id, or in flight in
+   * that place (`acb-sends.ts` `sentByAcb`, read from pointers): the connector's copy can come before ACB's own report,
+   * and such a reply keeps the AI's check (`shared/core/reply-seen.ts`). Absent → only the flag on ACB's own report.
+   */
+  sentByAcb?: (companyId: string, userId: string, msg: IncomingMessage) => boolean
   companyData: CompanyDataSource
   /**
    * 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). Off: nothing comes in
@@ -277,6 +295,7 @@ function readMessage(m: unknown): IncomingMessage | null {
     to: list(m.to),
     cc: list(m.cc),
     outgoing: m.outgoing === true,
+    sentFromAcb: m.sentFromAcb === true,
     bulk: m.bulk === true,
     automated: m.automated === true,
     spam: m.spam === true,
@@ -547,33 +566,80 @@ export function createInboxService(deps: InboxDeps) {
     if (!r.ok) console.warn(`[inbox] ${what} not written: ${r.reason}`)
   }
 
-  /** The thread went on: a message answering one the interaction already has. */
-  function continueThread(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, outgoing: boolean, reporterId: string, reached: string[]): void {
+  /**
+   * What is known around her own message in this 来た連絡 (`shared/core/reply-seen.ts`): the sources report; this
+   * gathers. ACB's own send — flagged, or a send of hers in flight there (`InboxDeps.sentByAcb`) —, the mail's
+   * recipients against the sender, and her own mailbox's conversation pointer against the record's.
+   */
+  function ownMessageSeen(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, reporterId: string, how: ThreadMatch): OwnMessageSeen {
+    const cur = fieldsOf(handle, interaction.id)
+    let reachesSender: boolean | null = null
+    let threadAgrees: boolean | null = null
+    if (msg.channel === 'email') {
+      // Who wrote is kept for the first message only: with more than one in, the newest one's writer is not known.
+      const sender = incomingOf(handle, interaction.id).length === 1 ? normalizeEmail(str(cur.fields.from_address) ?? '') : null
+      reachesSender = !!sender && [...msg.to, ...(msg.cc ?? [])].some(p => normalizeEmail(p.address) === sender)
+      // A conversation id is its mailbox's: compared only when her own connector read the record's first message.
+      const first = handle.inbox.messagesOf(interaction.id).find(m => m.sourceRef !== null && m.sourceRef === cur.fields.source_ref)
+      const recordThread = str(cur.fields.thread_ref)
+      if (first?.reporterId === reporterId && recordThread && msg.threadRef) threadAgrees = recordThread === msg.threadRef
+    }
+    return {
+      replierId: reporterId, occurredAt: msg.occurredAt,
+      sentFromAcb: msg.sentFromAcb === true || (deps.sentByAcb?.(companyId, reporterId, msg) ?? false),
+      automated: msg.automated === true, matched: how.matched, reachesSender, threadAgrees,
+    }
+  }
+
+  /** The messages of a 来た連絡 that came in (their times are what her own message must come after). */
+  const incomingOf = (handle: CompanyData, interactionId: string) => handle.inbox.messagesOf(interactionId).filter(m => m.direction === 'in')
+
+  /** When she last put this 返事のお願い back in her turn herself (`REPLY_BACK_TO_HER`), or null. */
+  const backToHerAt = (handle: CompanyData, replyRequestId: string) =>
+    handle.records.ledger(replyRequestId).filter(e => REPLY_BACK_TO_HER.includes(e.action)).at(-1)?.at ?? null
+
+  /** The thread went on: a message answering one the interaction already has. false: matched by pointer alone, nothing done. */
+  function continueThread(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, outgoing: boolean, reporterId: string, reached: string[], how: ThreadMatch = { matched: 1, pointerOnly: false }): boolean {
     const at = clock.now()
-    handle.inbox.insertMessage({
+    // Her own message: what is known about it, before it is kept (it must come after everything that came in).
+    const own = outgoing ? ownMessageSeen(companyId, handle, interaction, msg, reporterId, how) : null
+    const answered = own !== null && answersThread(own, incomingOf(handle, interaction.id))
+    const replies = replyRequestsOf(handle, interaction.id)
+    // Who replied is named only when they can read the record (someone's own record never names another reader).
+    const replier = outgoing ? memberOf(companyId, reporterId) : null
+    const mayName = (id: string) => {
+      const row = handle.records.byIds([id])[0]
+      return !!replier && !!row && recordReader(replier, handle.scopes.listWithRules(), deps.concerned).record(row)
+    }
+    const ends = (r: ReturnType<typeof replyRequestsOf>[number]) => answered && own !== null
+      && ownReplyEnds(own, { state: r.state, assignee: r.fields.assignee, readable: mayName(r.id), backToHerAt: backToHerAt(handle, r.id) })
+    // Matched by its pointer alone: only her answer ending a 返事のお願い of hers does anything; else nothing is written or kept.
+    if (how.pointerOnly && !replies.some(ends)) return false
+    // A chat message matched by its pointer alone is not kept on the record: its id may still be another member's
+    // mention in the same message (Slack lists the sender's own signal first), which must come in as theirs.
+    if (!(how.pointerOnly && msg.channel === 'chat')) handle.inbox.insertMessage({
       channel: msg.channel, messageId: msg.messageId, interactionId: interaction.id, direction: outgoing ? 'out' : 'in', occurredAt: msg.occurredAt, seenAt: at,
       sourceRef: msg.sourceRef, reporterId,
     })
     // Who their message reached reads it, also on a sent mail's 「やりとり」 the company's setting keeps from others
     // (outbound-mail.md "Who reads a sent mail": received mail is never narrowed by it).
     if (!outgoing) handle.inbox.addReached(interaction.id, reached)
-    const replies = replyRequestsOf(handle, interaction.id)
     if (outgoing) {
       // Someone of the company replied in the thread (spec §7-3: 返事と終わりは別 — the AI checks, or the setting ends it).
       const close = settingsOf(companyId).memberReply === 'close'
-      // Who replied is named only when they can read the record (someone's own record never names another reader).
-      const replier = memberOf(companyId, reporterId)
-      const mayName = (id: string) => {
-        const row = handle.records.byIds([id])[0]
-        return !!replier && !!row && recordReader(replier, handle.scopes.listWithRules(), deps.concerned).record(row)
-      }
       for (const r of replies) {
-        const to = close ? 'closed' : (r.state === 'preparing' || r.state === 'open' ? 'checking' : null)
+        // Hers, owed by her, answered (shared/core/reply-seen.ts): ended as her 「もう返した」 would (owner request
+        // 2026-12-16), whatever the company's 「社内の誰かが返信したとき」 — that rule is for a colleague's reply and for what is
+        // not known; never for a message matched by its pointer alone, nor one plainly no answer (`plainlyNoAnswer`).
+        const end = ends(r)
+        const owed = r.state === 'preparing' || r.state === 'open'
+        const closes = close && !(own !== null && plainlyNoAnswer(own, backToHerAt(handle, r.id)))
+        const to = end ? 'closed' : how.pointerOnly ? null : closes ? 'closed' : owed ? 'checking' : null
         if (to === null) continue
         const moved = deps.writer.transition(companyId, {
           recordId: r.id, action: INBOX_ACTIONS.memberReplied, expectedVersion: r.version, to,
           fields: { trigger_kind: 'our_reply', trigger_ref: msg.sourceRef, ...(replier && mayName(r.id) ? { replied_by: replier.userId } : {}) },
-          actor: INBOX_ACTOR, note: REPLIED_THERE[msg.channel], quiet: to === 'checking',
+          actor: INBOX_ACTOR, note: end ? `${REPLIED_THERE[msg.channel]}${SEEN_AND_CLOSED}` : REPLIED_THERE[msg.channel], quiet: to === 'checking',
         })
         logFailure('member reply', moved)
         // The reply went out there: a draft made for it is never offered to send.
@@ -589,10 +655,10 @@ export function createInboxService(deps: InboxDeps) {
       }
       // Tasks made from the message: did the reply finish them? (Their AI checks; owner FB #19.)
       afterOwnReply(companyId, handle, interaction.id, reporterId, msg.channel)
-      return
+      return true
     }
     // An automatic reply is no reply (spec §7-3).
-    if (msg.automated || msg.bulk) return
+    if (msg.automated || msg.bulk) return true
     // 返事待ち, or a nudge being drafted or handed over after 返事の見込み passed (B5): the reply came.
     const waiting = replies.filter(r => r.state === 'waiting_reply' || ((r.state === 'preparing' || r.state === 'open') && followingUp(handle, r.id)))
     for (const r of waiting) {
@@ -607,7 +673,7 @@ export function createInboxService(deps: InboxDeps) {
       // A nudge drafted for it is no longer wanted: never offered to send.
       if (moved.ok && r.state !== 'waiting_reply') discardDrafts(companyId, handle, r.id, '相手から返事が来ました')
     }
-    if (replies.length > 0) return
+    if (replies.length > 0) return true
     // Nothing open about it: a handled interaction is the AI's to judge again — and no longer the
     // member's 「済んだ」 (`settled_by`, interaction 6: what 今日終わったこと lists).
     const cur = fieldsOf(handle, interaction.id)
@@ -617,6 +683,31 @@ export function createInboxService(deps: InboxDeps) {
         ...(cur.fields.settled_by ? { fields: { settled_by: null } } : {}),
       }))
     }
+    return true
+  }
+
+  /**
+   * The member's own 来た連絡 in the thread her own message names by pointer (`inOwnThread`). Only her own records whose
+   * first message her own connector read: never another member's, a department's, or one read from someone else's
+   * mailbox. More than one is not sure (`answersThread` wants one).
+   */
+  function ownThreadOf(handle: CompanyData, msg: IncomingMessage, reporterId: string): RecordRow[] {
+    const own = { replierId: reporterId, channel: msg.channel, threadRef: msg.threadRef ?? null }
+    const found = handle.records.candidates({
+      types: ['interaction'], fields: [{ name: 'thread_ref', values: [own.threadRef] }, { name: 'assignee', values: [reporterId] }],
+      notOwnerOnlyOfOthers: reporterId,
+    }, THREAD_MATCH_MAX)
+    // Cut at the limit: another one of hers may lie past it, so which one it answers is not known.
+    if (found.length >= THREAD_MATCH_MAX) return []
+    return handle.records.byIds(found.map(r => r.id)).filter(row => {
+      if (row.type !== 'interaction' || row.removedAt !== null) return false
+      const cur = fieldsOf(handle, row.id)
+      const first = handle.inbox.messagesOf(row.id).find(m => m.sourceRef !== null && m.sourceRef === cur.fields.source_ref)
+      return inOwnThread(own, {
+        personalOwner: row.personalOwner, assignee: cur.fields.assignee, channel: cur.fields.channel, threadRef: cur.fields.thread_ref,
+        firstReporterId: first?.reporterId ?? null,
+      })
+    })
   }
 
   /** One message (inbox.md "Receiving"): never throws; the outcome is a word, nothing of the message. */
@@ -654,6 +745,7 @@ export function createInboxService(deps: InboxDeps) {
     const reporter = memberOf(companyId, reporterId)
     const inRowsAudience = (row: RecordRow, userId: string) => { const m = memberOf(companyId, userId); return m !== null && inAudience(row.audience, m) }
     const reporterReads = (row: RecordRow) => !!reporter && recordReader(reporter, handle.scopes.listWithRules(), deps.concerned).record(row)
+    const eligible: RecordRow[] = []
     for (const id of handle.inbox.interactionsOf(msg.channel, msg.references ?? [])) {
       const row = handle.records.byIds([id])[0]
       if (!row || row.removedAt !== null || row.type !== 'interaction') continue
@@ -671,7 +763,12 @@ export function createInboxService(deps: InboxDeps) {
       // One exception: a member's own sent reply that went to the record's owner (To / CC of their
       // Sent mail — they did send it to her) counts in her own thread (owner FB #19).
       if (outgoing && !reporterReads(row) && !(row.personalOwner !== null && recipients.has(row.personalOwner))) continue
-      continueThread(companyId, handle, row, msg, outgoing, reporterId, [...reporterAndRecipients])
+      eligible.push(row)
+    }
+    // Its references may name more than one 来た連絡 it may join (a thread that split): then none is sure to be the one it
+    // answers. Only those counted: one it may not join is as unknown (its existence never changes the outcome).
+    if (eligible.length > 0) {
+      continueThread(companyId, handle, eligible[0], msg, outgoing, reporterId, [...reporterAndRecipients], { matched: eligible.length, pointerOnly: false })
       return 'continued'
     }
     // A member's plain (unthreaded) message in a chat DM answers the latest message they got there
@@ -686,6 +783,12 @@ export function createInboxService(deps: InboxDeps) {
         continueThread(companyId, handle, row, msg, outgoing, reporterId, [...reporterAndRecipients])
         return 'continued'
       }
+    }
+    // Her own message with no reference ACB knows, in the thread of a 来た連絡 of her own (a Slack thread whose root
+    // never came in, a new mail in the same Gmail conversation): matched by its thread pointer, only after what came in.
+    if (outgoing && !departmentOnly && msg.threadRef) {
+      const rows = ownThreadOf(handle, msg, reporterId)
+      if (rows.length === 1 && continueThread(companyId, handle, rows[0], msg, outgoing, reporterId, [...reporterAndRecipients], { matched: 1, pointerOnly: true })) return 'continued'
     }
     // What the company sends is not intake (a sent mail's receipt is the mail service's).
     if (outgoing) return 'skipped'
