@@ -369,7 +369,7 @@ const api: Partial<ElectronAPI> = {
   // 所属 as the server answers it: the departments in the company's order, the first one the home.
   getMyAffiliation: async () => {
     const departments = DEPARTMENTS.filter(d => MY_DEPARTMENT_IDS.includes(d.id)).map(({ id, name, folder }) => ({ id, name, folder }))
-    return { state: 'known' as const, departmentIds: MY_DEPARTMENT_IDS, departments, home: departments[0] ?? null, bundleKind: { type: 'project', name: 'プロジェクト', source: 'core' as const } }
+    return { state: 'known' as const, departmentIds: departments.map(d => d.id), departments, home: departments[0] ?? null, bundleKind: { type: 'project', name: 'プロジェクト', source: 'core' as const } }
   },
   createDirectory: async (path: string) => {
     record('createDirectory', [path])

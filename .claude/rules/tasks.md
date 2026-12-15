@@ -296,8 +296,7 @@ What followed the department tab is answered from 所属 instead; the tab went i
   a request's default place is `home` — with `home: null` or `unreadable`, ask (or owner-only), never 全社.
   `defaultBundleFolder` (`bundle-place.ts`) is the server's (the AI's create); the app no longer calls it.
 - **The app's reading** (`features/workspace/affiliation.ts` `readAffiliation`, `hooks/useMyAffiliation.ts`): the
-  server's answer, else `unreadable` (no older per-department read: every server a MIN_APP_VERSION app reaches has
-  `/me/affiliation`); `loading` until main answers. While `unreadable` the screen has no departments of the member and
+  server's answer, else `unreadable` (no older per-department read: a server the app works with has `/me/affiliation`); `loading` until main answers. While `unreadable` the screen has no departments of the member and
   the company's own 案件・プロジェクト kind (`affiliationPlaces` `unreadBundleKind`). **Main's one reader**
   (`electron/services/my-affiliation.ts`, made in `main.ts` for the IPC and the chat's instruction texts): the company id
   is checked before it goes into the URL, no redirect is followed, a server out of reach answers the 所属 read a moment

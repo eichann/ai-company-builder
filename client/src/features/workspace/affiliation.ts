@@ -16,7 +16,7 @@ export interface AffiliationRead {
 export const AFFILIATION_LOADING: AffiliationRead = { affiliation: { state: 'loading' }, answer: null }
 
 /**
- * 所属 from the server's `GET …/me/affiliation` (every server an app of MIN_APP_VERSION reaches has it). Not readable →
+ * 所属 from the server's `GET …/me/affiliation` (a server this app works with has it). Not readable →
  * `unreadable`, never 全社 and never "belongs nowhere".
  */
 export async function readAffiliation(companyId: string, reads: {
