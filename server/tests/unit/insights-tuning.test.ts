@@ -49,6 +49,9 @@ describe('the kinds\' table (inventory: every kind is one row with all it needs)
     expect(t.kinds).toEqual({
       nudge_draft_waiting: { on: true, threshold: 4 }, reply_overdue: { on: true, threshold: 1 },
       asked_overdue: { on: true, threshold: 1 }, asked_not_accepted: { on: true, threshold: 3 },
+      // The kinds of 2026-12-15: off until the member turns them on.
+      approval_waiting: { on: false, threshold: 4 }, message_unanswered: { on: false, threshold: 2 },
+      meeting_task_untouched: { on: false, threshold: 3 }, bundle_stalled: { on: false, threshold: 14 },
     })
     expect([t.freshPerDay, t.desktopPerDay]).toEqual([9, 2])
   })

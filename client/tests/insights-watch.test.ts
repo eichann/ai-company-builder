@@ -226,13 +226,13 @@ test('an answer not of the contract\'s shape is dropped and the last one stays; 
       item({ key: 'reply_overdue:task-qqq111:v3', recordId: 'task-other1' }), // record ≠ the key's
       item({ key: 'reply_overdue:task-www222:v3', recordId: 'task-www222', words: { line: '' } }),
       item({ key: 'reply_overdue:task-eee333:v3', recordId: 'task-eee333', head: 'yes' }),
-      item({ key: 'reply_overdue:task-rrr444:v3', recordId: 'task-rrr444', evidence: { draftId: '../x', assignee: 'u 1', due: 'soon', note: '指示', businessDays: 2 }, words: { line: 'あ'.repeat(400), evidence: 'b' } }),
+      item({ key: 'reply_overdue:task-rrr444:v3', recordId: 'task-rrr444', evidence: { draftId: '../x', assignee: 'u 1', due: 'soon', note: '指示', businessDays: 2, days: 15, waitingSince: '2026-11-20T10:00' }, words: { line: 'あ'.repeat(400), evidence: 'b' } }),
     ],
     coverage: ['record_cap', 'everything'],
     mutedKinds: ['reply_overdue', 'future_kind'],
   }))!
   assert.deepEqual(parsed.state.items.map(i => i.key), [KEY, 'reply_overdue:task-rrr444:v3'])
-  assert.deepEqual(parsed.state.items[1].evidence, { businessDays: 2 })
+  assert.deepEqual(parsed.state.items[1].evidence, { businessDays: 2, days: 15, waitingSince: '2026-11-20T10:00' })
   assert.equal(parsed.state.items[1].words.line.length, 300)
   assert.deepEqual(parsed.state.coverage, ['record_cap'])
   assert.deepEqual(parsed.state.mutedKinds, ['reply_overdue'])

@@ -122,6 +122,15 @@ test('each card: one blue button for the next step, by kind; every one only open
   assert.deepEqual(asked.others.map(b => b.label), ['中村さんにひとこと…'])
   // A name not known: no id in its place.
   assert.deepEqual(insightButtons(item('asked_overdue')).others.map(b => b.label), ['ひとこと伝える文を作る…'])
+
+  // The kinds of 2026-12-15: an approval opens its card (approving is the card's), the rest the record's card.
+  const approval = insightButtons(item('approval_waiting', { recordId: 'approval-abc001' }))
+  assert.deepEqual(approval.primary.press, { kind: 'openCard', card: 'approval', id: 'approval-abc001' })
+  assert.equal(approval.primary.acted, 'openApprovalCard')
+  for (const kind of ['message_unanswered', 'meeting_task_untouched', 'bundle_stalled'] as const) {
+    const b = insightButtons(item(kind, { recordId: 'project-abc001' }))
+    assert.deepEqual([b.primary.press, b.primary.acted, b.others], [{ kind: 'openRecord', recordId: 'project-abc001' }, 'openRecord', []])
+  }
 })
 
 test('plain Japanese on the panel: the server\'s words, the check time, never an id or a kind code', () => {

@@ -16,7 +16,7 @@ export interface InsightWordsData {
   title: string
   /**
    * reply kinds: who the reply is awaited from (a 相手's name) — optional; asked kinds: the
-   * assignee's name. Null / empty → the sentence names nobody.
+   * assignee's name; `approval_waiting`: who asked for it. Null / empty → the sentence names nobody.
    */
   person?: string | null
 }
@@ -83,6 +83,26 @@ export function insightWords(insight: Insight, data: InsightWordsData): InsightW
         evidence: `期限は ${e.due ? insightDate(e.due) : ''} でした。${moved}${noticed(e.noticedAt)}。`,
       }
     }
+    case 'approval_waiting':
+      return {
+        line: `${person ? `${person}さんからの` : ''}承認のお願い${title}が、あなたを待っています`,
+        evidence: `${e.waitingSince ? `${insightDate(e.waitingSince)} から` : ''}承認か差し戻しを待っています。`,
+      }
+    case 'message_unanswered':
+      return {
+        line: `${title}に、まだ返事をしていません`,
+        evidence: `${e.waitingSince ? `${dayOnly(e.waitingSince)} に返事のお願いができてから、` : ''}${e.businessDays ?? 0}営業日、そのままです。`,
+      }
+    case 'meeting_task_untouched':
+      return {
+        line: `会議から出たやること${title}が、手つかずです`,
+        evidence: `${e.lastMovedAt ? `最後に動いたのは ${dayOnly(e.lastMovedAt)} で、` : ''}${e.businessDays ?? 0}営業日、始まっていません。`,
+      }
+    case 'bundle_stalled':
+      return {
+        line: `${title}に、しばらく動きがありません`,
+        evidence: `最後に動いたのは ${e.lastMovedAt ? dayOnly(e.lastMovedAt) : ''} で、${e.days ?? 0}日たっています。`,
+      }
   }
 }
 
@@ -90,6 +110,10 @@ export function insightWords(insight: Insight, data: InsightWordsData): InsightW
 export const INSIGHT_READS_WORDS: Readonly<Record<InsightReads, string>> = {
   given_back: '返事のお願いと、返事待ちのやること',
   asked: '頼んだやること',
+  approvals: 'あなたを待っている承認のお願い',
+  unanswered: '来た連絡への返事のお願い',
+  meeting_tasks: '会議から出たあなたのやること',
+  bundles: 'あなたが責任者の案件・プロジェクト',
 }
 
 /** 「見張っているもの」's lines for the kinds watched now (the member's tuning, without the muted ones); none → []. */
@@ -130,7 +154,6 @@ export const INSIGHT_COVERAGE_WORDS: Readonly<Record<InsightCoverage, string>> =
   partial: '一部の確かめができませんでした',
 }
 
-/** Each kind's name for the admin's figures (「気づきの数」): what it is about, never who. */
 /**
  * How a kind's threshold reads in the member's settings (「気づきを出す」 → 細かい設定): 「[4] 時間（営業時間）たったら」. The unit is
  * the table's (`INSIGHT_KIND_TABLE`).
@@ -141,9 +164,14 @@ export const INSIGHT_UNIT_WORDS: Readonly<Record<InsightUnit, string>> = {
   days: '日',
 }
 
+/** Each kind's name for the admin's figures (「気づきの数」) and the member's settings: what it is about, never who. */
 export const INSIGHT_KIND_NAMES: Readonly<Record<InsightKind, string>> = {
   nudge_draft_waiting: '催促の下書きが送られていない',
   reply_overdue: '返事が来ていない',
   asked_overdue: '頼んだことの期限が過ぎた',
   asked_not_accepted: '頼んだことが引き受けられていない',
+  approval_waiting: '承認のお願いが待っている',
+  message_unanswered: '来た連絡に返事をしていない',
+  meeting_task_untouched: '会議から出たやることが手つかず',
+  bundle_stalled: '案件・プロジェクトに動きがない',
 }

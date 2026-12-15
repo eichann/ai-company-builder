@@ -19,7 +19,7 @@ export const INSIGHT_HEAD_MAX = 3
 export type InsightPress =
   | { kind: 'consult'; recordId: string; purpose: 'nudge' | 'talk' }
   | { kind: 'openRecord'; recordId: string }
-  | { kind: 'openCard'; card: 'mail'; id: string }
+  | { kind: 'openCard'; card: 'mail' | 'approval'; id: string }
 
 export interface InsightButton {
   label: string
@@ -112,6 +112,15 @@ export function insightButtons(item: InsightItem, nameOf: (memberId: string) => 
         others: [{ label: name ? `${name}さんにひとこと…` : 'ひとこと伝える文を作る…', press: { kind: 'consult', recordId: item.recordId, purpose: 'talk' }, acted: 'openConsultation' }],
       }
     }
+    // The card decides (承認・差し戻し on the approval card): the panel only opens it.
+    case 'approval_waiting':
+      return { primary: { label: '承認のお願いを開く…', press: { kind: 'openCard', card: 'approval', id: item.recordId }, acted: 'openApprovalCard' }, others: [] }
+    case 'message_unanswered':
+      return { primary: { label: '返事のお願いを開く', press: { kind: 'openRecord', recordId: item.recordId }, acted: 'openRecord' }, others: [] }
+    case 'meeting_task_untouched':
+      return { primary: open, others: [] }
+    case 'bundle_stalled':
+      return { primary: { label: '開く', press: { kind: 'openRecord', recordId: item.recordId }, acted: 'openRecord' }, others: [] }
   }
 }
 
