@@ -16,7 +16,6 @@
  *
  * Pure: imports nothing outside shared/core.
  */
-import { normalizeEmail } from './mail'
 
 export const GOOGLE_FEATURES = ['minutes', 'mail', 'drive', 'inbox', 'sheets', 'inbox_archive', 'documents'] as const
 /**
@@ -455,10 +454,4 @@ export function normalizeGoogleDomain(v: unknown): { value: string } | { error: 
     return { error: '社内のドメインの形が正しくありません（例: example.co.jp。https:// や @ は付けません）。' }
   }
   return { value: s }
-}
-
-/** Emails compared as ACB stores them (`normalizeEmail`: trimmed, lower case); an unreadable one matches nothing. */
-export function sameEmail(a: string, b: string): boolean {
-  const x = normalizeEmail(a)
-  return x !== null && x === normalizeEmail(b)
 }

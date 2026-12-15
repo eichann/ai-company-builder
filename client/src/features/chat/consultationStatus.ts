@@ -4,7 +4,7 @@ import { isRunningState, SUBAGENT_TOOL_NAMES, toolRowOf } from './toolRows'
 import type { buildConversationRows } from './conversationRows'
 import { pendingReviewOf } from './reviewRequest'
 import { REVIEW_TOOL_ID } from '../../../shared/review-request'
-import { toolLineOf, type ToolLine } from '../../../shared/tool-display'
+import { parsedInput, toolLineOf, type ToolLine } from '../../../shared/tool-display'
 import { approvalWordsOf } from '../../../shared/tool-approval-words'
 
 /**
@@ -56,13 +56,6 @@ export function shortPath(value: string, rootPath?: string): string {
   if (root && value.startsWith(`${root}/`)) return value.slice(root.length + 1)
   const parts = value.split('/').filter(Boolean)
   return parts.length > 2 ? parts.slice(-2).join('/') : value
-}
-
-function parsedInput(input: unknown): Record<string, unknown> {
-  if (typeof input === 'string') {
-    try { const value = JSON.parse(input); return value && typeof value === 'object' ? value : {} } catch { return {} }
-  }
-  return input && typeof input === 'object' ? input as Record<string, unknown> : {}
 }
 
 function text(value: unknown): string {

@@ -59,18 +59,13 @@ import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
 import { aiActor, holderAgain, keyedWrite, noteEffect } from './record-ai-auth'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
-import { refusal } from './respond'
+import { answer, refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
 import { aiActs, aiReads, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const recordsAiRoute = new Hono()
 const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames } = services
-
-function answer<T>(c: Context, result: Outcome<T>, status: 200 | 201 | 202 = 200) {
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value }, status)
-}
 
 /** A look-up's answer with `people` (id → name) for the company members it names (services/people-names.ts). */
 function named<T>(c: Context, member: Member, result: Outcome<T>) {

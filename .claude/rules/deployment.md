@@ -317,132 +317,36 @@ admin console); lifting the jobs stop holds the slot that passed meanwhile, so n
   occurrence held, its run ended), `company-archive.test.ts` 「the restore command…」 (the CLI's restore and
   `pause-after-restore --all`; without the api's settings nothing is written) — each mutation-checked.
 
-## Rolling back production (stage 4b-0.5 is the oldest version to go back to, once shipped)
+## Rolling back production: never (owner decision 2026-12-15)
 
-**Once 4b-0.5 (the rollback floor of event jobs run by the PC's AI, branch `feat/stage4b-05-rollback-floor`, owner memo
-「段4b 設計メモ」 第4版 §5, decision D8) is in production, never roll production back below it** — not to 4a, 4-0.1 or
-4-0 (the floor is the pinned release that includes 4b-0.2's fix of who sees a stopped chain). Why: 4b-1 writes job
-versions of `schema: 3` (an event job the responsible person's PC AI runs), their occurrences, PC runs with Drive puts or
-drafts in flight, and watch generations. Only 4b-0.5 and later (a) **freeze** an occurrence of a shape they do not know
-— not shown, counted, told, expired, run, claimed, retried or reconciled, left out in SQL before every limit, and only a
-pause / the company's stop / a restore holds it and ends its run, telling nobody (`jobs.md` "Shapes this build does not
-know"); 4a would expire such an occurrence and tell people about it without 4b's checks, and its clock and runner limits
-could be filled by frozen rows; (b) let a held occurrence's unknown outside result be reconciled without resuming
-anything (`jobs.md` "「もう一度」" "Reconcile") — a build before leaves a run that a stop ended mid-put with no way to
-record what happened; (c) keep **watch generations** (`jobs.md` "Event-triggered jobs"): a build before them lets an
-earlier watch's occurrence stop or move a watch chosen again on the same record; (d) announce, in the admin console and
-the app, only the shapes their screens show (`ADMIN_JOB_SCHEMAS` / `APP_JOB_SCHEMAS`), so a newer core never hands an old
-screen a definition to approve or accept. Rolling back between 4b-0.5 and 4b-1, or forward, works: 4b-0.5 changes
-nothing 4b-1 needs except holding what a stop holds (F11: `server/tests/integration/job-rollback-floor.test.ts` on
-`server/tests/fixtures/stage4b1-shaped-jobs.sql`); the watch-generation migration only reads cursors that have no
-generation, so a cursor 4b-1 wrote is never re-judged. Rolling back the desktop app below 4b-2 is the app's own matter
-(memo §7: it never claims an event occurrence and stops renewing; the server's deadline ends the run). Everything below
-was the previous floor's reasoning and still holds for builds older than 4b-0.5.
+**Production is never rolled back to an older server build.** A bad deploy is recovered by **restoring the pre-deploy
+backup** (the whole server's `data/` — databases and `data/repos/` from the same snapshot — taken right before the deploy,
+"After a restore" above) **together with** the previous image tag (`:prod-<sha>`, the build that wrote that backup). The
+previous tag is started only on its own backup, never on a database a newer build has written; anything written between the
+backup and the restore is lost, and the restore procedure above (`pause-after-restore --all`) keeps automatic work stopped
+until the owners / admins have checked.
 
-**Audiences** (`records.md` "Audiences"): a build before `records.audience_id` ignores it and would read such a record by its
-place alone (wider). Harmless while no record has one (`SELECT COUNT(*) FROM records WHERE audience_id IS NOT NULL` = 0: a company
-must choose 「見られる人」 of a business plugin first, `plugins.md` "Who sees its records"). Once one has, never roll back below the build
-that writes it (a build in between imports without it). **Before production's first choice**, the operator writes down that floor —
-`94b451f93` (#1181) — in the rollback notes and drops the older `:prod-*` image tags from what may be rolled back to; before any
-rollback, that count. The pinned file below is **not** it: it is the event jobs' check, which needs a build that freezes schema 3
-(tried 2026-12-11: the check fails on `94b451f93`).
+So no build has to read what a newer one wrote: there is no rollback floor, no cross-build check and no pinned older
+commit, and a change needs no "older build" story for the server. What stays:
 
-**The floor is pinned and checked across builds** (stage 4b-1, coordinator decision 2026-11-22): `.github/rollback-floor-commit`
-holds the floor's merge commit (`6760eef3…`, #720) — the one place it is named; **move it when the floor moves** (the
-oldest version production may go back to), in the same PR that says so here. `.github/scripts/rollback-floor-check.sh`,
-a step of CI's "Server tests" job (and runnable locally from the repository root), passes one SQLite file through three
-steps (`server/tests/cross-build/`, skipped in ordinary runs without `ACB_CROSS_BUILD_DB`): **1-make** — this build writes
-what production would hold (schema-3 event jobs, a running PC run with a Drive put done and one in flight and its receipt,
-an occurrence with an unknown outside result whose chain stopped and whose notices were written, a watch moved to the
-やること a run made and a waiting occurrence of it); **2-floor** — the floor's code (a `git worktree` of the pinned commit,
-using this checkout's `node_modules` while the lockfile is the same, else its own install of the server) on that file:
-nothing listed, worded, claimed, run or expired (also with the clock two days later), a pause / the company's stop / a
-restore hold what waits or runs and end the run (its put in flight unknown), a resume refused there
-(`JOB_SCHEMA_UNKNOWN`), nobody told, everything 4b-1 needs unchanged (`snapshot.ts`); **3-return** — this build again:
-nothing lost, nothing made twice by the clock, held stays held, the stopped chain worded again, and the unknown results
-reconciled on the occurrences by their responsible person without resuming anything. `2-floor.test.ts` is copied into the
-floor's worktree, so it uses only what the floor build has (its routes and services); keep it so when the floor moves.
-It fails on a build that does not freeze schema 3 (checked: step 2 run with 4b-1's own code fails at the first listing).
-Since member proposals (PR A, jobs.md "Member proposals") the three steps also carry **schema-4 jobs** (a proposal waiting,
-one withdrawn — its job retired —, one approved; their `job_proposal` notices): the floor (which knows `[1, 2]`) shows only
-their names (versions without definition or fingerprints), refuses approve / edit / accept (`JOB_SCHEMA_UNKNOWN`), makes no
-occurrence of them and shows no `job_proposal` / `job_proposal_returned` notice (unknown kinds; a returned proposal's notice
-to its proposer is checked); `snapshot.ts` keeps `ai_job_proposals` and the
-proposals' `ai_jobs` rows as written; back here the withdrawn one stays withdrawn and unapprovable, a resend of the waiting
-one answers its first result and adds no job or notice, and it is still approved once.
-The older fixture test (`job-rollback-floor.test.ts` F11 on `stage4b1-shaped-jobs.sql`) stays as the floor's own.
-Since the set watch's second line (4b-4 A3, `jobs.md` "The set watch (schema 5)" "The second line") the script runs a **second
-chain** on a copy of step 1's database: **2-before-line** — the code of `.github/set-watch-line-before-commit` (a build that
-knows schema 5 but not that line; the one place it is named — move it only to another build without the line) — reads and runs
-nothing of S2 (bob's job of that line), ends its waiting occurrence untold (`SET_WATCH_NOT_OPENED`), refuses its approval and
-leaves every mark as written; **3-return-line** — this build again: the ended occurrence stays ended, the meeting read in
-between never runs late or gets a mark, and a meeting read now runs once. The floor chain carries S2 too (frozen as S1).
+- **Migrations** build the schema forward (additive, idempotent, every startup: `server.md` "Database and data").
+- **Fail closed on what a build cannot read** where it is a plain check on stored or sent input, not machinery for an older
+  build: a stored job version of an unknown schema is never run, approved, accepted or resumed (`storedJobDefinition`,
+  `jobs.md` "Shapes this build does not know"); a browser plan of an unknown shape is refused (`BROWSER_LINE_PLAN_SHAPES`);
+  a frames run of an unknown source ends on its first touch (`browser-frames.ts` `KNOWN_SOURCES`).
+- **Older apps and admin tabs** (clients, not the server) keep their own compatibility rules in each area's rule file.
 
-### Browser operation's plans of writes (generalization PR 4)
+### Order of deploys (still true)
 
-**Before the first build that makes plans of opened lines with writes (PR 5 or later, once a write line is approved),
-the build of `feat/browser-gen-4-server` must be in production; after such a build has run, never roll production back
-below it** (owner decision on #813, design memo §15 C13). Why: that build leaves write executions (`running`, `unknown`,
-`partial`), one row per write, their reports and the new path's locks (`agent-browser.md` "Plans of opened lines on the
-server"). A build before PR 4 knows none of these tables: its old-path claim would not see the new path's locks (two
-writes on one object), and nobody could report, confirm or settle those executions. PR 4 serves every such row (no
-permit without its line, reports and confirms settle them, locks held until final) and freezes a plan shape it does not
-know (`BROWSER_LINE_PLAN_SHAPES`). Guard: `server/tests/unit/browser-lines.test.ts` 「the rollback floor」 (rows a writing
-build leaves, served by a build without its line; a frozen shape). The jobs' cross-build check above pins its own floor
-commit; the writing PR adds its rows to `server/tests/cross-build/` against this build when it moves that pin (owner's
-call). Rolling back to a build between PR 4 and the writing one is fine; before PR 4 is fine only while no plan of
-writes was ever made (the new tables are additive and unread there). **PR 5c** (`feat/browser-gen-5c-write-executor`)
-is the first build whose server makes plans of writes — but only of an approved line, and none is approved until the
-owner's test write (PR 7): deploy it only on top of PR 4 in production, and from the first plan of writes on, never below
-PR 4.
-
-### Browser operation: a Skill's draft and its trial runs (design memo 「記録からSkillの下書き」 §6)
-
-**The build of PR 2 (`feat/browser-skill-drafts`) must be in production before PR 3's (a draft's trial run, frames run
-`source = 'draft'`); once PR 3's build has run, never roll production back below PR 2.** Why: a build before PR 2 reads
-a frames run's `source` without checking it and re-reads the declaration only for `skill`, so a `draft` run left behind
-would be permitted as if it were an ad-hoc plan already approved on the card (Codex point 8 on the memo). PR 2 ends an `open` or `waiting` run
-of any source it does not know on its first touch (a `locked` one keeps the domain to its hour, as for every source) (`services/browser-frames.ts` `KNOWN_SOURCES`, end reason
-`unknown-source`): nothing more is permitted and the domain is free. Guard: `server/tests/unit/browser-frames.test.ts`
-「a run of a source this build does not know」. PR 2's own table (`browser_skill_drafts`) is additive and unread before it:
-rolling back below PR 2 before PR 3 ever ran is fine (the drafts are then unreachable until it is back).
-
-### Browser operation: the server before the app (writes the site refused)
-
-Since "Recovering from a failed write" (`agent-browser.md`) the app reports a write the site refused (`refused`) and the
-run log's step `site-refused`, and the person's answer about a write in doubt has its own route. **Deploy the server
-before handing out the app.** An app ahead of its server stays safe but loses something: the server refuses the report
-`refused` (the app then keeps the write `unknown` and locks the run — the old behaviour), refuses a run log naming
-`site-refused` (the app sends it once more with those steps `unknown`), and has no answer route (the card's buttons say
-they could not send). Guards: `client/tests/browser-frame-writes.test.ts` 「an older server (no `refused`)…」.
-
-### The previous floor (stage 4-0.1)
-
-**Once event-triggered jobs (stage 4a) are in production, never roll production back to a version older than
-stage 4-0.1** (`fix/stage4-0-1-hide-event-occurrences`, on top of 4-0 `feat/stage4-0-ledger-seq`; owner decision ⑩,
-memo 「出来事で動く定期の仕事」 §10-7). 4-0 alone is no longer enough: it would show 4a's event occurrences (readable only
-by people who read their source record) to owners and admins — in the occurrence list, as a job's last occurrence,
-with `ev:<n>` printed as the slot — and tell the responsible person and the creator when one expires, without the
-reader check. 4-0.1 treats every event occurrence as nonexistent (`jobs.md` "Event occurrences do not exist on this
-build"). The rest of this section is why 4-0 itself was needed. Why: 4a writes job
-versions of `schema: 2`, event occurrences (`ev:` slots) and reads the ledger by delivery number. 4-0 is the first
-build that (a) never runs, claims, retries, approves or edits a definition of a shape it does not know
-(`jobs.md` "Shapes this build does not know"), (b) numbers every ledger row in its transaction, and (c) keeps those
-numbers through an archive. A build before 4-0 reads a `schema: 2` definition as if it were schema 1 (its clock
-treats an unknown trigger as monthly, its admin console fails on `trigger.at`), and writes ledger rows without
-numbers that 4a then never sees as events. The admin console is deployed with the server (same compose, same
-commit); an admin tab left open from before 4-0 only gets definitions it can read (no header = schema 1). Rolling
-back between 4-0.1 and 4a, or forward, works. 4-0.1 does not keep 4a's paused stretches (`ai_job_event_gaps`): a
-pause, the company's stop or a restore there holds the event occurrences already waiting (`holdEventOccurrences`) but
-records no stretch. 4a finds such a pause or stop when rolled forward (a resume or a lift that closes no gap, or a job /
-stop row another build wrote — the cursor's stamps, `jobs.md` "Event-triggered jobs") and treats the event jobs it touched
-as having seen everything up to then: nothing from that stretch runs, and a watched やること completed in it shows the
-job's chain as stopped (the responsible person chooses the next one). An event occurrence left `due` and not paused
-stays as it was on 4-0.1 and 4a settles it (with its reader check) when rolled forward. Rolling back the desktop app is
-fine (it claims time occurrences only unless it names `event`; an app before 4a cannot accept an event job and is told
-to update itself). 4a's tables (`ai_job_event_cursors`, `ai_job_event_gaps`, the event columns of `ai_job_occurrences`)
-are additive and travel in a company archive like every `company_id` table; the stop a restore sets
-(`pauseAfterRestore`) opens the company's event gap, so nothing that happens until an owner lifts it runs afterwards.
+- **Browser operation: the server before the app** (writes the site refused). Since "Recovering from a failed write"
+  (`agent-browser.md`) the app reports a write the site refused (`refused`) and the run log's step `site-refused`, and the
+  person's answer about a write in doubt has its own route. **Deploy the server before handing out the app.** An app ahead
+  of its server stays safe but loses something: the server refuses the report `refused` (the app then keeps the write
+  `unknown` and locks the run — the old behaviour), refuses a run log naming `site-refused` (the app sends it once more
+  with those steps `unknown`), and has no answer route (the card's buttons say they could not send). Guards:
+  `client/tests/browser-frame-writes.test.ts` 「an older server (no `refused`)…」.
+- **Record type definitions**: deploy the server first, then sync a `.acb/types/` file using a new key (`records.md`
+  "State names").
 
 ## CI
 

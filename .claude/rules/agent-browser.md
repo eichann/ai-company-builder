@@ -1657,7 +1657,7 @@ refuses a date value that is not one).
 ## Plans of opened lines on the server (generalization PR 4: built; the app calls it since PR 5b / 5c)
 
 Design memo 「ブラウザ操作の汎用化」 §3-5, §8, §15 C11–C13, §15-2 (PR 4), §16-1, §16-4, §16-5 with Q14 / Q15 (§18), §17; the
-owner's decisions on #813 (the state table lands here; a rollback floor before the first build that writes; a late
+owner's decisions on #813 (the state table lands here; a late
 "done" for a write in doubt ends the execution; a void execution's writes stay `pending`) and #818. Every shape is
 **provisional** until a second site fits it (§18). **The old path is unchanged** (`lstep@0.6.x`, "Plans, executions,
 permits and locks": its tables, routes, gate and tests), except one added check: its claim is also busy when the new
@@ -1722,7 +1722,7 @@ path holds the same lock key (below).
   (an inspection's row, or a write plan a database holds for another line, is `BROWSER_LINE_NOT_APPROVED`). Without
   `account` it stays an inspection, and an inspection of a line that writes is still refused
   (`BROWSER_LINE_WRITES_NOT_YET`); a write plan of a line that writes nothing is `BROWSER_BAD_PLAN`. Both writing lines
-  are `pending`, so today the gate refuses them before anything. PR 4's build is the rollback floor (below, deployment.md).
+  are `pending`, so today the gate refuses them before anything.
 - **The write state table** (`browser-line-steps.ts`, "Executions with several writes" row by row; tables
   `browser_line_executions`, **`browser_execution_steps`** — one row per write, a trigger allows exactly the table's
   moves (a write's state never moves backwards; its permit time and created id never change once set) —,
@@ -1747,12 +1747,11 @@ path holds the same lock key (below).
   object's id (and its parent's) as the fields — byte-equal to the old path's key for the same object (tested with
   `lstep.reminder_step`). The new path's claim is busy when either table holds a key; **the old path's claim is busy when
   `browser_line_locks` holds its key** (the one change to the old path; no such row can exist until a write line does).
-- **The rollback floor** (C13, owner decision on #813): this build knows every row the first writing build leaves
-  (executions running, unknown, partial; reports; locks) and serves them without that build's line: no permit (the
-  gate), reports and confirms still settle them, locks held until final. A plan whose `shape` this build does not know
-  (`BROWSER_LINE_PLAN_SHAPES` = [2]) is **frozen**: get, cancel, claim, permit, confirm → 409 `BROWSER_PLAN_FROZEN`; its
-  report kept (`conflict`) and answered 409; its locks kept; leaving leaves it. deployment.md "Rolling back production"
-  says never to roll back below this build once a writing build has run.
+- **Rows of a line that writes, without that line** (C13): executions running, unknown, partial, their reports and locks
+  are served without the line: no permit (the gate), reports and confirms still settle them, locks held until final. A
+  plan whose `shape` this build does not know (`BROWSER_LINE_PLAN_SHAPES` = [2]) is **frozen** (fail closed): get, cancel,
+  claim, permit, confirm → 409 `BROWSER_PLAN_FROZEN`; its report kept (`conflict`) and answered 409; its locks kept;
+  leaving leaves it. Production is never rolled back (deployment.md "Rolling back production: never").
 - **The strict read's notice** (§16-1 with Codex round 2 R1 / R2): `POST /browser-shape-notices { site, mapVersion,
   thing, change: unknown_keys | missing_keys | unreadable, count 1..2000 }` (exactly these keys: **no key name can be
   sent**) — a map an approved line uses and a thing it has (`BROWSER_BAD_NOTICE`), from a member whose setting allows the
@@ -1779,7 +1778,7 @@ or company's, cancel, leaving, the triggers; a write plan never approved or clai
 admins, no key name sendable, only a granted member, the daily limit; the state table: claim's locks on both paths, the
 order of permits, `createdTarget`, not_sent, unknown and its late done, reports naming their write and conflicts, the
 trigger, the gate refusing, every time-out with the window per write and both clocks, confirm, giving back; the lock key
-side by side; the rollback floor — running / unknown rows served by a build without the line, a frozen shape —;
+side by side; running / unknown rows served by a build without the line, a frozen shape;
 leaving), `browser-plans.test.ts` (the old claim busy on a new-path key; every old test unchanged), permission matrix
 rows + `CROSS`, `company-scoped-sql.test.ts`, `jobs-schema.test.ts`, `client/tests/browser-lstep-map.test.ts` (map
 1.0.1). Each guard mutation-checked (27 mutations, all caught).
@@ -2234,8 +2233,8 @@ every start stay. 6b connects every path but ships **off**; 6c turns it on for t
   over 4 MB or a line that is not JSON → `bad-answer`; an error result → `not-signed-in` (login words) or
   `bad-answer`; no answer in time → `timeout`. A managed hook's own system message is not a reason to
   stop (trusted). Memory is not in init: cut by `--safe-mode` and the variable, checked once on a real
-  machine (§33 1-6). Failures are fixed words (`BROWSER_OPERATOR_FAILURES`) and one sentence
-  (`browserOperatorFailureSentence`); the CLI's text is never shown or logged.
+  machine (§33 1-6). Failures are fixed words (`BROWSER_OPERATOR_FAILURES`);
+  the CLI's text is never shown or logged.
 - **The step loop** (`electron/features/browser/preview.ts` `runBrowserPreview`, no Electron): the switch
   → the type (an operation that writes, every `explore` read with its handed-in reader, and previewable:
   `previewProblem` — a read without a `{name}` to start from, and every id field of the target and change
@@ -4244,7 +4243,7 @@ writes:
 - **The match** (`shared/core/browser-frame-match.ts`, the one rule): `browserFrameMismatch(frame, request, made?)` — a
   `{made:<n>}` segment fits only one of `made.get(n)`, the ids the n-th frame's own done writes returned **in this run**,
   and is still one plain segment (never a dot segment or an encoded `/`); without `made` nothing fits. A path that fits but
-  for that id → the fixed reason `made` (`BROWSER_FRAME_MISMATCHES`), otherwise `path` as before.
+  for that id → the fixed reason `made` (`BrowserFrameMismatch`), otherwise `path` as before.
 - **The server decides** (`services/browser-frames.ts`): the id comes with the maker write's **`done` report**
   (`{ write, result: done, created }`) — like every sure report only from **the run's own PC** —, only while that write
   moves `permitted` → `done`, only a plain token (`^[A-Za-z0-9_-]{1,64}$`); anything else 400 and nothing moves. **Since "The
@@ -4543,11 +4542,10 @@ yet (PR 3) and nothing requests it for the company (PR 4).
   taught — what it does, what to ask for, **the preview: read only, type nothing, press no saving button (named), no search
   box, browse by folder**, the steps, when to stop, what never to do, the test values — and only narrow `browser.yaml`.
   The tool row: 「Skill の下書きを読み書きしました」 (`acb-tool-displays.ts`).
-- **The rollback floor for PR 3** (Codex point 8 on the memo): a frames run whose `source` this build does not know ends on
+- **An unknown source fails closed** (Codex point 8 on the memo): a frames run whose `source` this build does not know ends on
   its first touch when `open` or `waiting` (`services/browser-frames.ts` `settle`, `KNOWN_SOURCES` `skill` / `adhoc`, end
-  reason `unknown-source`): a later build's `draft` run left behind is never permitted as an ad-hoc plan; a `locked` one (a
-  write in doubt) keeps the domain to its hour, as for every source (review of #889). `deployment.md` "a Skill's draft and its
-  trial runs".
+  reason `unknown-source`): it is never permitted as an ad-hoc plan; a `locked` one (a write in doubt) keeps the domain to
+  its hour, as for every source (review of #889).
 - **Remaining limits** (said): `SKILL.md` goes back to the AI as written, so a label the AI copied into it from a recording
   is no longer marked as page text (it is the member's draft, read by the member's own AI); a label may name a customer the
   member saw (as before, hidden before sending is the member's choice); a modified app could forge a recording (out of

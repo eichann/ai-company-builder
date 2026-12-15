@@ -227,7 +227,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     const version = handle.jobs.version(job.id, job.approvedVersion)
     if (!version || version.approvedAt === null) return null
     const definition = definitionOf(version)
-    // A shape this build does not know (a newer build approved it, then the server was rolled back): no occurrence.
+    // A stored version this build cannot read (fail closed): no occurrence.
     if (definition === null || (definition.placement !== 'e' && definition.placement !== 'a')) return null
     // An event-triggered job has no slots: its occurrences come from the ledger (`events.scan`).
     if (!isTimeTrigger(definition.trigger)) return null
@@ -307,8 +307,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       const run = occ.runId ? handle.aiRuns.byId(occ.runId) : null
       const version = handle.jobs.version(occ.jobId, occ.jobVersion)
       const pinned = version ? definitionOf(version) : null
-      // A shape this build does not know never comes here (stage 4b-0.5: frozen, left out by the repository before the
-      // limit — never expired, ended or told by this build); `pinned` null is a defence only.
+      // `pinned` null (a stored version this build cannot read: never written by it) is a defence only.
       const overdue = run !== null && pinned !== null && nowMs >= pcRunDeadlineMs(run, pinned)
       const expired = nowMs >= Date.parse(occ.expiresAt)
       const job = handle.jobs.find(occ.jobId)
@@ -349,8 +348,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     }
     // A waiting event occurrence of the PC whose conditions failed (stage 4b-1) ends now rather than at its expiry.
     changed += endFailedEvents(companyId, handle, handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT).filter(o => nowMs < Date.parse(o.expiresAt)), told)
-    // A `due` occurrence whose time ran out (the runner, or a PC, could not take it): expired, and said so. Never a frozen
-    // one (stage 4b-0.5: the repository does not answer it) — its own build decides when it comes back.
+    // A `due` occurrence whose time ran out (the runner, or a PC, could not take it): expired, and said so.
     for (const occ of handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT)) {
       if (nowMs < Date.parse(occ.expiresAt)) continue
       transactions.run(() => {
@@ -410,7 +408,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
         if (clock.nowMs() >= Date.parse(occ.expiresAt)) return end('expired', 'EXPIRED', 'job_expired', job, acting)
         if (!job || !version) return end('held', 'JOB_VERSION_CHANGED', null, job, acting)
         const definition = definitionOf(version)
-        // Not run, not changed: a shape this build does not know is left as it is (its own build runs it).
+        // Not run, not changed: a stored version this build cannot read is left as it is (fail closed).
         if (definition === null || definition.placement !== 'e' || definition.run.kind !== 'operation') return null
         // Stopped after it was made: held, nothing made (D8; a pause holds it too, also on resume).
         if (handle.jobs.stopped()) return end('held', 'COMPANY_STOPPED', null, job, acting)
@@ -499,8 +497,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
    * the job (null: of every job of the company) still `due` is `held` — it never runs, also not after resuming.
    * One a PC is running (B PR 5a) is `held` too and its run ended (`endPcRun`): its token, renew and finish are
    * refused from now on, and resuming or lifting the stop brings neither back. A waiting event occurrence (stage 4a) is
-   * held like any other and its chain stops (owner decision ①). Every one, without a limit (stage 4b-0.5), and a frozen
-   * one (a later build's shape) too — held, its run ended, nothing told (`holdFrozen`).
+   * held like any other and its chain stops (owner decision ①). Every one, without a limit (stage 4b-0.5).
    */
   function holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED'): void {
     const handle = companyData.forCompany(companyId)
@@ -533,9 +530,6 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       }
       if (moved === 0) break
     }
-    // Frozen ones (stage 4b-0.5: a later build's shape) are held as well, all of them, and their runs ended — nothing else:
-    // no notice, no chain stopped (a later build reads them again, as held).
-    for (const runId of handle.jobs.holdFrozen(jobId, code, at)) endPcRun(handle, runId, code, at)
     tell(companyId, told)
   }
 
@@ -575,9 +569,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       }
       return placement.get(key)
     }
-    // A version gone (never: versions are append-only) is left to runOccurrence, which holds it. A shape this build
-    // does not know never takes a place in the batch: the repository leaves it out before the limit (stage 4b-0.5,
-    // frozen); the `unknown` filter here is a defence only.
+    // A version gone (never: versions are append-only) is left to runOccurrence, which holds it. A stored version this
+    // build cannot read (`unknown`, fail closed) is never run here.
     return handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT).filter(o => placementOf(o) !== 'a' && placementOf(o) !== 'unknown').slice(0, limit)
   }
 

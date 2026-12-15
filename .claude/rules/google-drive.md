@@ -269,7 +269,7 @@ pick, its storage and the function the streaming route calls** (the route: "Stre
   kept anywhere (the ticket's result says why, as for any pick). **The honest limit**: by then Google has granted ACB's
   `drive.file` access to whatever the member pressed 選択 on, and ACB cannot revoke one file's grant; ACB only keeps nothing
   usable of it. That is why the filter is applied before the click (view filter + selectable types + one file), and why no
-  route keeps a pick without a ticket's own Picker press (`POST …/picks` fails closed, "Picks" below): such a file becomes
+  route keeps a pick without a ticket's own Picker press (the old `POST …/picks` is gone, "Picks" below): such a file becomes
   usable only if the member picks it again, knowingly, in a ticket of another purpose. **Residual**: that later knowing
   pick is the member's; and a build before this one (rollback) still has the old `POST …/picks`.
 - **The account** (`pageResult`): the member's grant is read **before** Google is asked (active with `drive.file`, else
@@ -312,7 +312,7 @@ pick, its storage and the function the streaming route calls** (the route: "Stre
   other purposes unchanged; the page: the selectable types, the title, the one view, no multi-select, nothing opened
   without its file, another id not sent; after the review: the company's Drive switch, a grant revoked / stopped / without
   `drive.file`, a stored non-video row, a re-pick never shortening, the result with no usable grant (Google not asked) and
-  with the account changed while Google was asked, `POST …/picks` failing closed for a file a view ticket refused), `server/tests/unit/google-drive-core.test.ts` (the list, exact match,
+  with the account changed while Google was asked, `POST …/picks` answering 404 for a file a view ticket refused), `server/tests/unit/google-drive-core.test.ts` (the list, exact match,
   `drivePickableFor`) — mutation-checked; the account, member and expiry conditions are in both `viewPick` and
   `touchViewPick`'s SQL, so each alone survives and both removed fail.
 
@@ -989,7 +989,7 @@ other schemes, folders, bad ids refused); `client/tests/google-drive-tools.test.
 permission, stored as its sha256, the config once, expiry (page and app), another company's or a forged
 ticket, a member who left, another member cannot read / close it and the picks are the ticket member's,
 a pick only after the config, the ticket's mode, at most its maximum, Drive ids only, checked and
-counted by `checkPicks`, closed after the result, the app's cancel, a released app's route fails closed,
+counted by `checkPicks`, closed after the result, the app's cancel, a released app's old route is gone (404),
 the fragment taken off the address, `connect-src 'self'`, the page end to end and with staging's
 stand-in; in the app (`google-drive-tools.test.ts`): only the server's page with a ticket of the right
 shape is opened, the ticket in no AI output / record-token request / log, the session to start and wait,

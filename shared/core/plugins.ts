@@ -75,7 +75,7 @@
  */
 export {
   CREATE_CONTENT_SLOTS, FIELD_POLICIES, asksFirst, moneyField, writeAsksFirst, PLUGIN_ACTORS, PLUGIN_CONTRACT, PLUGIN_CONTRACTS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_ENDPOINTS, ROLE_WHO_PREFIX, roleOfWho, PLUGIN_ID_RE, PLUGIN_VERSION_RE, CLOSING_FIELDS,
-  comparePluginVersions, connectorName, pluginAvailableTo,
+  comparePluginVersions, pluginAvailableTo,
   type ConnectorUse, type CreateContentSlot, type FieldPolicy, type OperationKind, type OperationReach, type OperationUse, type PluginEndpoint,
   type PluginEndpointName, type PluginKind, type PluginManifest, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
   PLUGIN_SETTING_KINDS, PLUGIN_STEP_STARTS, SIMILAR_BY, noFlow,

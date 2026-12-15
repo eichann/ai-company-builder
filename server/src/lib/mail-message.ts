@@ -132,11 +132,6 @@ export function buildMailMessage(m: MailMessageInput): string {
     + parts.map(p => `--${boundary}\r\n${p}\r\n`).join('') + `--${boundary}--\r\n`
 }
 
-/** The message as the bytes Gmail's upload endpoint takes (`message/rfc822`; the builder writes ASCII only). */
-export function mailBytes(message: string): Uint8Array {
-  return new Uint8Array(Buffer.from(message, 'utf8'))
-}
-
 /** The `raw` field: base64url of the message. */
 export function gmailRaw(message: string): string {
   return Buffer.from(message, 'utf8').toString('base64url')

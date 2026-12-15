@@ -637,8 +637,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     /**
-     * Whether a run of an occurrence is a missing run for the member (`ai-runs.ts` `ownRun`): a frozen occurrence's (a later
-     * build's shape), and an event occurrence's unless it is a PC's of schema 3 whose record the member reads now (⑥;
+     * Whether a run of an occurrence is a missing run for the member (`ai-runs.ts` `ownRun`): an event occurrence's unless it is a PC's of schema 3 whose record the member reads now (⑥;
      * stage 4-0.1 / 4a hid every one: none had a PC run).
      */
     hides(member, run) {

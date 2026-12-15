@@ -17,9 +17,7 @@ const SRC = resolve(__dirname, '../../src')
 const SERVICES = join(SRC, 'services')
 
 /** Services outside the google-* files that may import a Google module, with the reason. */
-const GOOGLE_BOUNDARY: Record<string, string> = {
-  'services/slack-connector.ts': 'another connector\'s own module, not a core service: it uses only the email comparison (sameEmail)',
-}
+const GOOGLE_BOUNDARY: Record<string, string> = {}
 
 function importsOf(file: string): string[] {
   const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')

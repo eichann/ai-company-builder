@@ -751,9 +751,6 @@ export function priorFieldWriters(manifest: Pick<PluginManifest, 'operations'>, 
     .map(([n]) => n)
 }
 
-/** `<id> >= <version>` of the connector a business plugin uses (null when it uses none). */
-export const connectorName = (m: Pick<PluginManifest, 'uses'>): string | null => m.uses ? `${m.uses.connector.id} >= ${m.uses.connector.minVersion}` : null
-
 /** Whether the package may be used by `companyId` (§8-4): no list = every company. The shelf filters with it (P4). */
 export function pluginAvailableTo(manifest: Pick<PluginManifest, 'availableTo'>, companyId: string): boolean {
   return manifest.availableTo === null || manifest.availableTo.includes(companyId)

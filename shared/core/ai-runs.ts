@@ -93,21 +93,6 @@ export function retryDelayMs(attempt: number): number {
   return Math.min(60 * 60_000, 5 * 60_000 * 2 ** (n - 1))
 }
 
-/**
- * The class of a failed HTTP answer (ACB's own API or what it reports of an
- * outside system): null when it did not fail. A lost answer (`status` 0) and a
- * 5xx of a write are `unknown-result` — the effect may have happened.
- */
-export function classifyFailure(answer: { status: number; code?: string | null; write?: boolean }): AiRunFailureClass | null {
-  const { status, code } = answer
-  if (status >= 200 && status < 300) return null
-  if (status === 0) return answer.write === false ? 'temporary' : 'unknown-result'
-  if (status === 429 || code === 'GOOGLE_UNAVAILABLE' || code === 'VERSION_CONFLICT' || code === 'RUN_CLAIMED') return 'temporary'
-  if (status === 401 || status === 403 || code === 'GOOGLE_CONSENT_NEEDED' || code === 'MISSING_SCOPES') return 'permission'
-  if (status >= 500) return answer.write === false || status === 503 ? 'temporary' : 'unknown-result'
-  return 'bad-input'
-}
-
 /** An idempotency key: chosen by the caller, unique within its run (e.g. `log-meeting-1`). */
 export const OPERATION_KEY_RE = /^[A-Za-z0-9._:-]{1,100}$/
 /** A failure's reason as a short code (never free text: a reason could carry a customer's name). */

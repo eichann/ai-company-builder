@@ -98,7 +98,8 @@ export function builtinToolDisplay(toolName: string): ToolDisplay | undefined {
   return Object.prototype.hasOwnProperty.call(BUILTIN, toolName) ? BUILTIN[toolName] : undefined
 }
 
-function parsedInput(input: unknown): Record<string, unknown> {
+/** A tool call's input as an object: parsed when it came as JSON text, `{}` when it is not an object. */
+export function parsedInput(input: unknown): Record<string, unknown> {
   if (typeof input === 'string') {
     try { const value = JSON.parse(input); return value && typeof value === 'object' ? value : {} } catch { return {} }
   }

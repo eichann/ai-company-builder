@@ -7,13 +7,7 @@ import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import type { AiDoneItemView } from '../../../../../shared/types/decide-list'
 import { AI_DONE_PUT_BACK_LABELS, AI_DONE_WORDS, needsReplyMadeWords, type AiDoneState } from '../../../../shared/decide-inbox'
 import type { PutBackDone } from '../api'
-
-/** 「9:08」 today, else 「12/1」 (this PC's clock: it only says when). */
-function shortWhen(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toDateString() === new Date().toDateString() ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : `${d.getMonth() + 1}/${d.getDate()}`
-}
+import { shortWhen } from '../../../shared/lib/shortWhen'
 
 /**
  * What the last press said, on one line above the rows (the row itself leaves the list once 決めること is read again):

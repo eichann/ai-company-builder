@@ -34,107 +34,99 @@
  * key-encryption key.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const keyBrokerRoute = new Hono()
 const { keyBroker, brokerTokens, ownBrokerKeys } = services
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  if (!result.ok) return refusal(c, result)
-  c.header('Cache-Control', 'no-store')
-  return c.json({ success: true, data: result.value })
-}
-
 keyBrokerRoute.get('/broker', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.get(member))
+  return answerNoStore(c, keyBroker.get(member))
 })
 
 keyBrokerRoute.post('/broker/keys', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await keyBroker.create(member, c.var.body))
+  return answerNoStore(c, await keyBroker.create(member, c.var.body))
 })
 
 keyBrokerRoute.put('/broker/keys/:keyId/secret', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await keyBroker.replaceSecret(member, c.req.param('keyId'), c.var.body))
+  return answerNoStore(c, await keyBroker.replaceSecret(member, c.req.param('keyId'), c.var.body))
 })
 
 keyBrokerRoute.patch('/broker/keys/:keyId', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.update(member, c.req.param('keyId'), c.var.body))
+  return answerNoStore(c, keyBroker.update(member, c.req.param('keyId'), c.var.body))
 })
 
 keyBrokerRoute.delete('/broker/keys/:keyId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.delete(member, c.req.param('keyId')))
+  return answerNoStore(c, keyBroker.delete(member, c.req.param('keyId')))
 })
 
 keyBrokerRoute.put('/broker/services/:service', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.setService(member, c.req.param('service'), c.var.body))
+  return answerNoStore(c, keyBroker.setService(member, c.req.param('service'), c.var.body))
 })
 
 keyBrokerRoute.put('/broker/services/:service/own-keys', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.setOwnKeys(member, c.req.param('service'), c.var.body))
+  return answerNoStore(c, keyBroker.setOwnKeys(member, c.req.param('service'), c.var.body))
 })
 
 keyBrokerRoute.put('/broker/services/:service/read-only', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.setReadOnly(member, c.req.param('service'), c.var.body))
+  return answerNoStore(c, keyBroker.setReadOnly(member, c.req.param('service'), c.var.body))
 })
 
 keyBrokerRoute.put('/broker/services/:service/default-key', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.setDefaultKey(member, c.req.param('service'), c.var.body))
+  return answerNoStore(c, keyBroker.setDefaultKey(member, c.req.param('service'), c.var.body))
 })
 
 keyBrokerRoute.put('/broker/relay-services/:service', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.setRelayService(member, c.req.param('service'), c.var.body))
+  return answerNoStore(c, keyBroker.setRelayService(member, c.req.param('service'), c.var.body))
 })
 
 keyBrokerRoute.delete('/broker/relay-services/:service', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.deleteRelayService(member, c.req.param('service')))
+  return answerNoStore(c, keyBroker.deleteRelayService(member, c.req.param('service')))
 })
 
 keyBrokerRoute.put('/broker/settings', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.setSettings(member, c.var.body))
+  return answerNoStore(c, keyBroker.setSettings(member, c.var.body))
 })
 
 keyBrokerRoute.post('/broker/stop-all', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, keyBroker.stopAll(member))
+  return answerNoStore(c, keyBroker.stopAll(member))
 })
 
 keyBrokerRoute.post('/me/broker-tokens', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, brokerTokens.issue(member, c.var.body))
+  return answerNoStore(c, brokerTokens.issue(member, c.var.body))
 })
 
 keyBrokerRoute.delete('/me/broker-tokens/:tokenId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, brokerTokens.revoke(member, c.req.param('tokenId')))
+  return answerNoStore(c, brokerTokens.revoke(member, c.req.param('tokenId')))
 })
 
 keyBrokerRoute.get('/me/broker-keys', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, ownBrokerKeys.list(member))
+  return answerNoStore(c, ownBrokerKeys.list(member))
 })
 
 keyBrokerRoute.put('/me/broker-keys/:service', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await ownBrokerKeys.save(member, c.req.param('service'), c.var.body))
+  return answerNoStore(c, await ownBrokerKeys.save(member, c.req.param('service'), c.var.body))
 })
 
 keyBrokerRoute.delete('/me/broker-keys/:service', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, ownBrokerKeys.remove(member, c.req.param('service')))
+  return answerNoStore(c, ownBrokerKeys.remove(member, c.req.param('service')))
 })

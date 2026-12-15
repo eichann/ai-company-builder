@@ -1063,9 +1063,6 @@ export function recordsInstructions(features: CompanyFeatures = DEFAULT_FEATURES
   return RECORDS_INSTRUCTIONS_BASE + (features.decisions ? RECORDS_DECISION_INSTRUCTIONS : RECORDS_DECISIONS_OFF)
 }
 
-/** The instructions with every feature on (today's companies). */
-export const RECORDS_INSTRUCTIONS = recordsInstructions(DEFAULT_FEATURES)
-
 /**
  * The kinds the member turned off (`onlyWhenAsked` of the types' answer; an older server sends none): the AI makes them
  * only when asked. Words only in a consultation — nobody can tell there what was asked; a run is refused by the server.

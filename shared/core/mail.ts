@@ -71,6 +71,12 @@ export function normalizeEmail(raw: unknown): string | null {
   return e
 }
 
+/** Emails compared as ACB stores them (`normalizeEmail`: trimmed, lower case); an unreadable one matches nothing. */
+export function sameEmail(a: string, b: string): boolean {
+  const x = normalizeEmail(a)
+  return x !== null && x === normalizeEmail(b)
+}
+
 export function emailDomain(email: string): string {
   return email.slice(email.lastIndexOf('@') + 1).toLowerCase()
 }
@@ -118,7 +124,6 @@ export const ATTACHMENT_LIMITS = {
   totalBytes: 10 * 1024 * 1024,
   name: 120,
 } as const
-export const ATTACHMENT_CONTENT_TYPE = 'application/pdf'
 /** The first bytes of every PDF file. */
 export const PDF_MAGIC = '%PDF-'
 export const SHA256_HEX_RE = /^[0-9a-f]{64}$/

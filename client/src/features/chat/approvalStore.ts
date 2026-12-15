@@ -47,9 +47,3 @@ export function subscribeApproval(key: string, load: () => Promise<ApprovalResul
     if (set!.size === 0) listeners.delete(key)
   }
 }
-
-/** Forget a request (tests). */
-export function clearApprovals(): void {
-  entries.clear()
-  loading.clear()
-}

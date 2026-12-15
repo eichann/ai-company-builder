@@ -7,7 +7,6 @@ import {
   type FileTreeIO,
   type RawDirEntry,
 } from './fileTreeModel'
-import { clearKnownFolders, folderExistsFor, rememberFolderExists } from '../../shared/lib/folderExists'
 
 const R = '/co/営業部'
 
@@ -215,17 +214,4 @@ test('view: sorted folders first, hidden names filtered, memoised per listing', 
   assert.deepEqual(withDots.map(e => e.name), ['.claude', 'a', 'b.md'])
   assert.deepEqual(viewOfListing(raw, false, sidecar).map(e => e.name), ['a', 'b.md'])
   assert.equal(viewOfListing(raw, true, sidecar), withDots, 'same listing → same entry objects')
-})
-
-test('folder existence is keyed by folder: another department\'s answer never applies', () => {
-  clearKnownFolders()
-  const a = '/co/営業部'
-  const b = '/co/経理部'
-  assert.equal(folderExistsFor(null, null), true)
-  assert.equal(folderExistsFor({ path: a, exists: false }, a), false)
-  // switched to b; the check for b has not answered yet → not "missing"
-  assert.equal(folderExistsFor({ path: a, exists: false }, b), true)
-  rememberFolderExists(b, false)
-  assert.equal(folderExistsFor({ path: a, exists: true }, b), false, 'remembered per folder')
-  assert.equal(folderExistsFor({ path: b, exists: true }, b), true, 'the latest check wins')
 })

@@ -11,7 +11,7 @@
  * person's value confirmed); an inspection's result once, fixed words, consistent; plans of writes only of an approved
  * line that writes (the writes and locks derived by the server); the
  * strict read's notice (names of the map only, a member who may use the site, limits, one per key, owners / admins told
- * once); the write state table row by row (the steps module), one lock key on both paths, and the rollback floor (rows a
+ * once); the write state table row by row (the steps module), one lock key on both paths, and rows a
  * writing build leaves, read by a build that does not know its line; a shape this build does not know frozen).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -688,7 +688,7 @@ describe('one lock key on both paths (C11)', () => {
   })
 })
 
-describe('the rollback floor (deployment.md): rows a writing build leaves, read by a build that does not know its line', () => {
+describe('rows of a line that writes, served by a build whose line does not write yet', () => {
   it('running, unknown and partial executions: no permit, reports still kept and settling, confirm works, locks held until final', () => {
     policy = { mode: 'on', sites: [{ host: HOST, level: 'write', assetHosts: [] }] }
     // A "later build" left: one running between writes, one unknown, one partial.

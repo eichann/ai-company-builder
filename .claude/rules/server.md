@@ -67,7 +67,9 @@ src/cli/           operator commands (generate-broker-kek.ts, rotate-broker-kek.
   signatures into Promises at this one seam.
 - Services return `Outcome<T>` (`services/outcome.ts`): a value or a refusal (`bad-request` /
   `forbidden` / `not-found` / `conflict` / `gone` / `unavailable`) carrying the exact API error
-  body; `routes/respond.ts` maps it to the status code. Keep each endpoint's check order
+  body; `routes/respond.ts` maps it to the status code (`refusal`), and a route answers an outcome with its
+  `answer` (`{ success: true, data }`, 200 / 201 / 202) or `answerNoStore` (200 with `Cache-Control: no-store`,
+  set before the refusal too) — not a copy of its own. Keep each endpoint's check order
   (who → body → rules) when moving code, so the same request keeps the same status.
 - Moving SQL into a repository: copy the statement unchanged (columns, `ORDER BY` tie-breaks,
   transaction boundaries). Statements are prepared per call, so building repositories before

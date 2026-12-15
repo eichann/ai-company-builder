@@ -10,7 +10,6 @@
  * player plays (an id it read itself from the document it served, or a link the member pressed); the
  * page and the renderer only ever name a view and an index.
  */
-import { driveAddressVideoId } from './doc-drive-videos'
 import type { DocViewBounds } from './doc-frame'
 
 export const DRIVE_PLAYER_SCHEME = 'acb-drive-video'
@@ -66,14 +65,6 @@ export function parseDrivePlayerUrl(url: unknown): DrivePlayerTarget | null {
   const position = /^at\/(\d{1,9})$/.exec(path)
   if (position) return { token, kind: 'position', at: Number(position[1]) / 1000 }
   return (DRIVE_PLAYER_ACTIONS as readonly string[]).includes(path) ? { token, kind: 'action', action: path as DrivePlayerAction } : null
-}
-
-/**
- * The Drive file id of a web link the member pressed in a document, when it may play in ACB's player:
- * the band's own narrowing (`https://drive.google.com` exactly, then the core's file-link rule).
- */
-export function driveLinkVideoId(url: unknown): string | null {
-  return driveAddressVideoId(url)
 }
 
 /** Where a player goes on screen (window DIP) and where its video sits inside it (player-local DIP). */
