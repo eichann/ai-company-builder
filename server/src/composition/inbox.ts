@@ -19,6 +19,8 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { Transactions } from '../ports/transactions'
 import { createIdentityService } from '../services/identities'
 import { createInboxService, type InboxDeps } from '../services/inbox'
+import { createAcbSends, sentByAcb, ACB_SEND_WINDOW_AFTER_MS, ACB_SEND_WINDOW_BEFORE_MS } from '../services/acb-sends'
+import type { IncomingMessage } from '../../shared/types/inbox'
 import { createPluginBridge, type PluginBridgeDeps } from '../services/plugin-bridge'
 import type { PluginShelf } from '../services/plugin-shelf'
 import type { SlackSignal } from '../services/slack-events'
@@ -111,6 +113,30 @@ export function slackSignalMessage(s: SlackSignal) {
   }
 }
 
+/**
+ * Whether a member's own message the inbox got is (or may be) one ACB sent for her (`InboxDeps.sentByAcb`): Gmail's
+ * message and conversation ids and Slack's channel and ts, from the inbox's pointers (`gmail:<id>`, `gmail:<thread>`,
+ * `slack:<channel>:<ts>`), against her sends (`acb-sends.ts`). A Message-ID ACB wrote (`<acb.…`) is ACB's too. A pointer
+ * of another shape → not known to be ACB's (the reply rule still asks the rest).
+ */
+export function acbSentFor(companyData: CompanyDataSource, nowMs: () => number) {
+  const sends = createAcbSends({ companyData })
+  return (companyId: string, userId: string, msg: IncomingMessage): boolean => {
+    if (msg.channel === 'email' && /^<acb\./i.test(msg.messageId)) return true
+    const atMs = Date.parse(msg.occurredAt)
+    const since = Math.min(Number.isFinite(atMs) ? atMs : nowMs(), nowMs()) - ACB_SEND_WINDOW_AFTER_MS - ACB_SEND_WINDOW_BEFORE_MS
+    if (msg.channel === 'email') {
+      const id = /^gmail:([A-Za-z0-9_-]{1,200})$/.exec(msg.sourceRef)?.[1]
+      const place = /^gmail:([A-Za-z0-9_-]{1,200})$/.exec(msg.threadRef ?? '')?.[1] ?? null
+      if (!id) return false
+      return sentByAcb(sends('mail')(companyId, userId, since), { id, place, atMs: Number.isFinite(atMs) ? atMs : null })
+    }
+    const m = /^slack:([A-Za-z0-9_-]{1,100}):(\d{1,20}\.\d{1,10})$/.exec(msg.sourceRef)
+    if (!m) return false
+    return sentByAcb(sends('chat')(companyId, userId, since), { id: m[2], place: m[1], atMs: Number.isFinite(atMs) ? atMs : null })
+  }
+}
+
 export function wireInboxLane(deps: InboxLaneDeps) {
   // Matching people and companies (名寄せ, identity.md).
   const identities = createIdentityService(deps)
@@ -143,6 +169,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     pluginNotifiers: deps.pluginShelf ? pluginNotifiersOf(deps.companyData, deps.pluginShelf) : undefined,
     threadUnreadable: deps.threadUnreadable,
     stoppedRun: deps.stoppedRun,
+    sentByAcb: acbSentFor(deps.companyData, () => deps.clock.nowMs()),
   })
   for (const [connectorId, source] of Object.entries(deps.inboxSources ?? {})) inbox.registerSource(connectorId, source)
   // Slack's events (A3): each signal is one incoming chat message for that member.

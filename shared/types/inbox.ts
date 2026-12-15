@@ -54,6 +54,12 @@ export interface IncomingMessage {
   cc?: IncomingParty[]
   /** The reporting member sent it (their Sent folder / their own chat message). */
   outgoing?: boolean
+  /**
+   * ACB itself sent it (a reply from the card, `outbound-mail.md` "Replies"): it has its own way on — the AI checks
+   * what it says, or 「返事を待つ」 — so it never ends a 返事のお願い as a reply seen elsewhere does
+   * (`shared/core/reply-seen.ts`). Set only by the server's own send, never by a connector.
+   */
+  sentFromAcb?: boolean
   /** Newsletter or mass mailing (List-Unsubscribe, Precedence: bulk). */
   bulk?: boolean
   /** Automatic (Auto-Submitted, an out-of-office reply, a no-reply sender). */

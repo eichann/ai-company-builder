@@ -119,13 +119,49 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
   threaded: an outgoing chat message with no reference in a DM channel (`D…`) answers the newest
   incoming message of that DM within `DM_REPLY_WINDOW_MS` (3 days; `latestIncoming`), never
   another DM's or older, and only when the member reads it (owner-only: theirs; members-only: they
-  are on the list). When the member's reply is seen: each open reply request moves as below
+  are on the list). **Her own message with no reference ACB knows** (a Slack reply in a thread whose root never came
+  in — a mention inside a thread —, a new mail in the same Gmail conversation): matched by its thread pointer
+  (`threadRef` = the interaction's `thread_ref`: `slack:<channel>:<root>`, `gmail:<thread id>`) to her own 来た連絡 only
+  (`shared/core/reply-seen.ts` `inOwnThread`: personal_owner and assignee her, its first message read by her own
+  connector — a mailbox's conversation ids are that mailbox's —, same channel; `notOwnerOnlyOfOthers`), **exactly one**
+  (two mentions of her in one such thread: not sure which, nothing; a search that reached `THREAD_MATCH_MAX` (5)
+  records with that pointer is cut, nothing), and only when her answer ends a 返事のお願い of hers (below); else `skipped`
+  as before, nothing written or kept. Such a match changes nothing but what her answer closes (never the company's
+  `memberReply` moves), and a chat message matched so is not kept in `inbox_messages` (its id may still be another
+  member's mention in the same Slack message, which Slack lists after the sender's own signal: it must come in as theirs).
+  **Was it answered** (owner request 2026-12-16: 「来た連絡に返事をしていない」 and 「あなたの番」 kept showing after a reply
+  sent straight from Gmail or Slack): one rule, `shared/core/reply-seen.ts`; the service only gathers the evidence
+  (`ownMessageSeen`). `answersThread` — not `automated`; its references (or pointer) name exactly one 来た連絡 it may join (a
+  thread that split: not sure; one it may not join — another member's own, a list she is not on — is not counted, so
+  its existence never changes the outcome); a mail goes To / CC to the address the message came from (`from_address`),
+  and only while one message came in (who wrote a later one is not kept: then not known, no close); her own
+  mailbox's conversation id does not contradict the record's; strictly after the newest message that came in there
+  (none seen or a time that does not read → no). `ownReplyEnds` — not ACB's own send (`sentFromAcb`, set by
+  `replyAsIncoming`, **or** the connector's copy of a send of hers in flight / just made there: `InboxDeps.sentByAcb`
+  = `composition/inbox.ts` `acbSentFor` over `acb-sends.ts`, and a Message-ID `<acb.…`; such a reply keeps the AI's
+  check of what it says, or 「返事を待つ」), the 返事のお願い still owed (`REPLY_OWED_STATES` open / preparing: never
+  返事待ち / 確かめ中), its assignee the replier who reads it, and sent after it was last given back to her
+  (`REPLY_BACK_TO_HER` reopen / resume / undo / wait_over: a reply that only arrives late never undoes her 「やり直す」,
+  an undo, or the clock's follow-up). Both → **closed** as
+  her 「もう返した」 would, whatever `memberReply` says (ledger `member_replied`, actor `INBOX_ACTOR`, `replied_by` her,
+  `trigger_ref` the message's pointer — the entry's time is when ACB saw it; the pointer, and for mail its
+  `inbox_messages` row, say when it was sent —, never a body; note 「…で返信済み（返信を見たので終わりにしました）」; not
+  quiet; her 「やり直す」 (`reopen`) brings it back). Anything else follows the company's rule below — except
+  what is plainly no answer (`plainlyNoAnswer`: automatic, a mail not to the one who wrote, another conversation, sent
+  before it was given back), which `close` never ends either (at most `checking`). The sources only
+  report (`outgoing` from the connector, time, pointers, recipients) — Gmail's Sent label (`gmail.readonly`, already
+  read), Slack's `own` signal; no new read or scope. Not handled (as before): a busy Slack thread where her message
+  answers someone else counts (same thread); a mail Gmail files into the same conversation counts when it goes to the
+  sender. Tests: `inbox.test.ts` 「her own reply seen in Gmail or Slack…」, `reply-seen.test.ts` (each condition,
+  mutation-checked).
+  When the member's reply is seen: each open reply request moves as below
   with the note 「メールで返信済み」/「チャット（Slack）で返信済み」 and its reply drafts still in
   `draft` — the prepared ones and the card's own replies to that 連絡 (`interaction` link) — are
   **discarded** (never offered to send); an
   interaction not judged yet (`received`, or `unsure`) becomes `handled` (`needs_reply: false`).
   A judgement `reply` on a thread whose newest message is ours makes no reply request
-  (`alreadyReplied: true`, handled). A reply ACB cannot see (the phone, another channel): the
+  (`alreadyReplied: true`, handled). A reply ACB cannot see (the phone, another channel, a Slack channel message
+  not in the thread): the
   assignee's 「もう返した」 (`replied_elsewhere`, reply_request v2; v3 marks `interaction` /
   `prepared` as origin links, `records.md` "Linking records later"), which discards the same drafts
   (the engine's `afterAct` hook → `inbox.afterAct`, note 「ほかの経路で返信済み（もう返した）」), so
@@ -133,7 +169,8 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
 - **The thread went on**: their reply (not `automated` / `bulk`: an automatic reply is no reply)
   moves each 返事待ち reply request to `checking` (ledger `reply_arrived`, the assignee told:
   notice `reply_arrived`); with no open reply request a `handled` interaction goes back to
-  `received` (the AI judges again). A reply of the company (`outgoing` only, see above) moves
+  `received` (the AI judges again). A reply of the company (`outgoing` only, see above) that is not her own answer
+  ("Was it answered" above) moves
   open / preparing reply requests to `checking` (`member_replied`, `memberReply: ai_checks`,
   default — spec §7-3: the reply's content decides) or ends them (`close`); `replied_by` is named
   only when that member can read the record. A 返事のお願い with a `task` link (a mail we sent
@@ -829,7 +866,8 @@ matrix rows (lane B) + `CROSS`, `company-scoped-sql.test.ts`, `admin-contract.te
   read each one's metadata as today, decide by its labels (not SPAM / TRASH; a filter's label, not
   only INBOX) instead of `labelIds=INBOX`, and keep `checked_until` only as the fallback when the
   cursor is too old (404) — a wider intake, so not done without the owner (2026-11-05). A Sent mail with neither In-Reply-To
-  nor References (a new mail in the same Gmail thread) is not matched by thread. Each Gmail call of the poll is one
+  nor References (a new mail in the same Gmail thread) is matched by thread only to the member's own 来た連絡 ("Was it
+  answered"). Each Gmail call of the poll is one
   AI-action-log line (`google:gmail.messages.*`), like the member's AI reading mail.
 - 「今後も無視」 per sender, 引き受ける notices to the department, handing an unsure message to
   another To member (moves `personal_owner`), the app's screens (A4) beyond the card's ［済んだ］ /

@@ -31,6 +31,7 @@ import { addBusinessDays, addDays, businessDaysBetween, isBusinessDay, isCalenda
 import { companyNow, companyTimeMs, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from './calendar'
 import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, proposalOf, WAIT_OVER, WAIT_OVER_ACTION, waitCameBack } from './core-types'
 import { RECORD_ID_RE } from './records'
+import { REPLY_OWED_STATES } from './reply-seen'
 
 /** The kinds, strongest first: one record shows only the first that applies. A closed list (stored as codes). */
 export const INSIGHT_KINDS = [
@@ -573,7 +574,7 @@ function asked(rec: InsightRecord, c: Ctx): RuleHit[] {
  */
 export const INSIGHT_READ_STATES = Object.freeze({
   approval: Object.freeze({ type: 'approval', states: Object.freeze(['pending']) }),
-  replyOwed: Object.freeze({ type: 'reply_request', states: Object.freeze(['open', 'preparing']) }),
+  replyOwed: Object.freeze({ type: 'reply_request', states: REPLY_OWED_STATES }),
   taskUntouched: Object.freeze({ type: 'task', states: Object.freeze(['todo', 'awaiting_acceptance']) }),
 })
 /** The states a task has been in while nobody started it (a task once in any other — in progress, waiting… — was touched). */

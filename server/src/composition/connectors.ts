@@ -71,6 +71,7 @@ export function replyAsIncoming(r: ReplySent) {
     from: { address: r.from, memberId: r.userId },
     to: [],
     outgoing: true,
+    sentFromAcb: true,
   }
 }
 
