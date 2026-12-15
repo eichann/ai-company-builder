@@ -30,6 +30,9 @@
  * recording, the throttle and the build check are services/client-activity.ts,
  * the table is adapters/sqlite/client-activity.ts.
  */
+
+import { pktLines } from './pkt-lines'
+
 export const CLIENT_VERSION_HEADER = 'X-ACB-Client-Version'
 export const CLIENT_PLATFORM_HEADER = 'X-ACB-Client-Platform'
 
@@ -53,22 +56,6 @@ export function clientIdentityFromHeaders(header: (name: string) => string | und
 // ----------------------------------------------------------------------------
 // receive-pack result
 // ----------------------------------------------------------------------------
-
-/** Split a pkt-line stream into payloads (flush/delim packets skipped). */
-function pktLines(buf: Buffer): Buffer[] {
-  const out: Buffer[] = []
-  let pos = 0
-  while (pos + 4 <= buf.length) {
-    const hex = buf.subarray(pos, pos + 4).toString('latin1')
-    if (!/^[0-9a-fA-F]{4}$/.test(hex)) break
-    const len = parseInt(hex, 16)
-    if (len < 4) { pos += 4; continue } // 0000 flush, 0001 delim, 0002 response-end
-    if (pos + len > buf.length) break
-    out.push(buf.subarray(pos + 4, pos + len))
-    pos += len
-  }
-  return out
-}
 
 /**
  * Did a receive-pack response report every ref as accepted?

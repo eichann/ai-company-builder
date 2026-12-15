@@ -18,48 +18,40 @@
  * (409 SKILL_ASK_NEEDS_APP): it is approved and placed through routes/skill-asks.ts.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const approvalsRoute = new Hono()
 const { approvals } = services
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  if (!result.ok) return refusal(c, result)
-  c.header('Cache-Control', 'no-store')
-  return c.json({ success: true, data: result.value })
-}
-
 approvalsRoute.get('/approvals', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await approvals.list(member, { scope: c.req.query('scope'), state: c.req.query('state') }, approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER))))
+  return answerNoStore(c, await approvals.list(member, { scope: c.req.query('scope'), state: c.req.query('state') }, approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER))))
 })
 
 approvalsRoute.get('/approvals/:approvalId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await approvals.get(member, c.req.param('approvalId'), approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER))))
+  return answerNoStore(c, await approvals.get(member, c.req.param('approvalId'), approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER))))
 })
 
 approvalsRoute.post('/approvals/:approvalId/approve', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await approvals.approve(member, c.req.param('approvalId'), c.var.body))
+  return answerNoStore(c, await approvals.approve(member, c.req.param('approvalId'), c.var.body))
 })
 
 approvalsRoute.post('/approvals/:approvalId/send-back', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await approvals.sendBack(member, c.req.param('approvalId'), c.var.body))
+  return answerNoStore(c, await approvals.sendBack(member, c.req.param('approvalId'), c.var.body))
 })
 
 approvalsRoute.post('/approvals/:approvalId/withdraw', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await approvals.withdraw(member, c.req.param('approvalId')))
+  return answerNoStore(c, await approvals.withdraw(member, c.req.param('approvalId')))
 })
 
 approvalsRoute.post('/approvals/:approvalId/same-as', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await approvals.sameAs(member, c.req.param('approvalId'), c.var.body))
+  return answerNoStore(c, await approvals.sameAs(member, c.req.param('approvalId'), c.var.body))
 })

@@ -10,6 +10,7 @@ import type { ThingKind } from '../../../../shared/thing-words'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
 import { commandArea } from '../../../shared/commands/commands'
 import { workListRef } from '../../../shared/lib/workThrough'
+import { shortWhen } from '../../../shared/lib/shortWhen'
 
 export type DecideTab = 'decide' | 'notices'
 
@@ -19,13 +20,6 @@ const THING: Record<DecideItemView['kind'], ThingKind> = {
 
 const CHIP = 'inline-flex h-control-sm items-center gap-1 rounded-full border px-control-sm-x text-small'
 const chipLook = (on: boolean) => (on ? 'border-selected-border bg-selected-bg text-selected-text' : 'border-border-control text-text-muted hover:bg-surface-sunken hover:text-text')
-
-/** 「9:08」 today, else 「12/1」 (this PC's clock: it only says when). */
-function shortWhen(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toDateString() === new Date().toDateString() ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : `${d.getMonth() + 1}/${d.getDate()}`
-}
 
 interface Props {
   title: string

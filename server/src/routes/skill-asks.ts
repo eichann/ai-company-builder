@@ -17,10 +17,8 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { SHELF_LIMITS } from '../../shared/core/skill-shelf'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const skillAsksRoute = new Hono()
@@ -32,22 +30,16 @@ const askBodyLimit = bodyLimit({
   onError: c => c.json({ error: `Skill 全体が大きすぎます（${SHELF_LIMITS.skillBytes / 1024 / 1024} MB まで）。`, code: 'SHELF_TOO_LARGE' }, 413),
 })
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  if (!result.ok) return refusal(c, result)
-  c.header('Cache-Control', 'no-store')
-  return c.json({ success: true, data: result.value })
-}
+skillAsksRoute.get('/skill-asks', companyMember, (c) => answerNoStore(c, skillAsks.mine(c.var.member)))
 
-skillAsksRoute.get('/skill-asks', companyMember, (c) => answer(c, skillAsks.mine(c.var.member)))
+skillAsksRoute.post('/skill-asks', companyMember, askBodyLimit, serviceBody, async (c) => answerNoStore(c, await skillAsks.ask(c.var.member, c.var.body)))
 
-skillAsksRoute.post('/skill-asks', companyMember, askBodyLimit, serviceBody, async (c) => answer(c, await skillAsks.ask(c.var.member, c.var.body)))
-
-skillAsksRoute.get('/skill-asks/:approvalId/files', companyMember, (c) => answer(c, skillAsks.files(c.var.member, c.req.param('approvalId'))))
+skillAsksRoute.get('/skill-asks/:approvalId/files', companyMember, (c) => answerNoStore(c, skillAsks.files(c.var.member, c.req.param('approvalId'))))
 
 skillAsksRoute.post('/skill-asks/:approvalId/approve', companyMember, serviceBody, async (c) =>
-  answer(c, await skillAsks.approve(c.var.member, c.req.param('approvalId'), c.var.body)))
+  answerNoStore(c, await skillAsks.approve(c.var.member, c.req.param('approvalId'), c.var.body)))
 
-skillAsksRoute.get('/skill-asks/:approvalId/may-place', companyMember, (c) => answer(c, skillAsks.mayPlace(c.var.member, c.req.param('approvalId'))))
+skillAsksRoute.get('/skill-asks/:approvalId/may-place', companyMember, (c) => answerNoStore(c, skillAsks.mayPlace(c.var.member, c.req.param('approvalId'))))
 
 skillAsksRoute.post('/skill-asks/:approvalId/placed', companyMember, serviceBody, (c) =>
-  answer(c, skillAsks.placed(c.var.member, c.req.param('approvalId'), c.var.body)))
+  answerNoStore(c, skillAsks.placed(c.var.member, c.req.param('approvalId'), c.var.body)))

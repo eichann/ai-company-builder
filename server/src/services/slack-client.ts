@@ -39,6 +39,7 @@ import type { HmacSigner, SlackDataSource } from '../ports/slack'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import { grantSealContext, slackAppSealContext, type BrokerVault } from './broker-vault'
 import { isPracticeSlackSecret, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
+import { readLimited } from '../lib/read-limited'
 
 export { isSlackFeature, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
 export const SLACK_AUTHORIZE_PATH = '/oauth/v2/authorize'
@@ -176,20 +177,6 @@ const METHOD_RE = /^[a-z]+(\.[a-zA-Z]+)+$/
 const SLACK_ID_RE = /^[A-Z0-9]{2,32}$/
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-async function readBody(body: AsyncIterable<Uint8Array>): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > MAX_ANSWER_BYTES) return null
-    chunks.push(chunk)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
-}
-
 function slackErrorOf(json: unknown): string | undefined {
   const e = isObj(json) ? json.error : undefined
   return typeof e === 'string' && /^[a-z_]{1,60}$/.test(e) ? e : undefined
@@ -237,7 +224,7 @@ export function createSlackClient(deps: SlackClientDeps) {
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
     if (!sent.ok) return { failure: sent.reason }
-    const bytes = await readBody(sent.response.body).catch(() => null)
+    const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
     if (!bytes) return { failure: 'answer-too-large' }
     let json: unknown = null
     try { json = bytes.byteLength ? JSON.parse(new TextDecoder().decode(bytes)) as unknown : null } catch { json = null }

@@ -52,11 +52,10 @@
  * Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
 import type { Outcome } from '../services/outcome'
 import { selfReportedProvenance } from '../services/record-engine'
-import { refusal } from './respond'
+import { answer, refusal } from './respond'
 import { companyMember, serviceBody, sessionMemberNow } from './guards'
 
 export const recordsRoute = new Hono()
@@ -65,11 +64,6 @@ const HUMAN = { kind: 'human' } as const
 /** A person's action, with the provenance their app reports (informational only, never authorizes: record-engine.ts). */
 const humanWith = (body: unknown) => ({ ...HUMAN, ...selfReportedProvenance(body) })
 const { records, recordEngine, recordAiTokens, decisions, meetingOutputs, bundleKinds, recordFind } = services
-
-function answer<T>(c: Context, result: Outcome<T>) {
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
 
 recordsRoute.get('/records/settings', companyMember, async (c) => {
   const member = c.var.member

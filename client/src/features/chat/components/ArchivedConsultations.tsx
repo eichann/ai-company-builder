@@ -3,6 +3,7 @@ import { ArrowCounterClockwise, CaretLeft, MagnifyingGlass, X } from '@phosphor-
 import type { ChatSessionSummary } from '../../../../shared/chat-history'
 import { normalizeSearchText } from '../../../../shared/chat-history-summary'
 import { StatusBadge } from '../../../shared/ui/primitives'
+import { consultationWhen } from '../../../shared/ui/consultationLinks'
 import { restoreChatSession, restorePreviousChatVersion } from '../api'
 import { useArchivedList, useArchivedSearch, usePreviousVersions } from '../hooks/useArchivedConsultations'
 import { conversationLine } from '../conversationRows'
@@ -14,11 +15,6 @@ import { conversationLine } from '../conversationRows'
 
 const PAGE = 50
 const SEARCH_DELAY_MS = 200
-
-function when(at: string): string {
-  const d = new Date(at)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-}
 
 interface Props {
   companyId: string
@@ -73,7 +69,7 @@ export function ArchivedConsultations({ companyId, onOpenSession, onBack }: Prop
         className="min-w-0 flex-1 rounded-control p-1 text-left focus-visible:outline-focus-ring">
         <span className="block truncate text-body font-medium" title={session.title}>{session.title}</span>
         {conversationLine(session) && <span className="mt-0.5 block truncate text-small text-text-muted">{conversationLine(session)}</span>}
-        <span className="mt-0.5 block text-caption text-text-subtle">{when(session.updatedAt)}</span>
+        <span className="mt-0.5 block text-caption text-text-subtle">{consultationWhen(session.updatedAt)}</span>
       </button>
       <button type="button" aria-label={`「${session.title}」を一覧に戻す`} title="一覧に戻す（開きません）" disabled={restoring === session.id}
         onClick={() => void restore(session)}
@@ -119,7 +115,7 @@ export function ArchivedConsultations({ companyId, onOpenSession, onBack }: Prop
         {shownPrevious.map(p => <button key={p.key} type="button" data-previous-version={p.key} onClick={() => void openPrevious(p.key)}
           title="別の相談として一覧に戻して開きます" className="mb-1 block w-full rounded-control p-2 text-left hover:bg-surface-sunken focus-visible:outline-focus-ring">
           <span className="flex items-center gap-1.5 text-body font-medium"><span className="min-w-0 truncate">{p.summary.title}（前の版）</span><StatusBadge variant="neutral" compact icon={null}>前の版</StatusBadge></span>
-          <span className="mt-0.5 block text-caption text-text-subtle">{when(p.summary.updatedAt)}</span>
+          <span className="mt-0.5 block text-caption text-text-subtle">{consultationWhen(p.summary.updatedAt)}</span>
         </button>)}
       </section>}
     </div>
