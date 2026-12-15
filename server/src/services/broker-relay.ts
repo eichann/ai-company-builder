@@ -52,6 +52,7 @@ import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { BrokerGrant, BrokerTokenHolder, BrokerTokenRefusal, BrokerTokenService } from './broker-tokens'
 import type { BrokerVault } from './broker-vault'
 import type { KeyBrokerService } from './key-broker'
+import { readLimited } from '../lib/read-limited'
 
 export interface BrokerRelayDeps {
   brokerTokens: BrokerTokenService
@@ -344,20 +345,6 @@ function askingStreamUsage(text: string, json: unknown): { asked: string } | 'un
   if ('stream_options' in body) return 'cannot'
   const at = text.indexOf('{')
   return { asked: `${text.slice(0, at + 1)}"stream_options":{"include_usage":true},${text.slice(at + 1)}` }
-}
-
-async function readAll(body: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > limit) return null
-    chunks.push(chunk)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
 }
 
 /** Counts bytes on the way and stops past the limit (the relay then answers 413). */
@@ -675,7 +662,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         readAsJson = peeked.json
       }
       if (body && readAsJson) {
-        const bytes = await readAll(body, Math.min(JSON_BUFFER_LIMIT, deps.maxRequestBytes))
+        const bytes = await readLimited(body, Math.min(JSON_BUFFER_LIMIT, deps.maxRequestBytes))
         if (!bytes) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
         const text = new TextDecoder().decode(bytes)
         // An empty body (a POST or DELETE without one: the server hands a stream of nothing) names no model.
@@ -785,7 +772,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       if (redirectRefused) return jsonError(502, 'ACB_REDIRECT_REFUSED', '送り先が、許可されていない場所への転送を返したため止めました。', grant)
 
       if (res.status >= 400) {
-        const bytes = await readAll(res.body, ERROR_BODY_LIMIT).catch(() => null)
+        const bytes = await readLimited(res.body, ERROR_BODY_LIMIT).catch(() => null)
         const text = replaceAll(bytes ? new TextDecoder().decode(bytes) : '', [secret, token])
         return { status: res.status, headers: out.filter(([n]) => n !== 'content-length'), body: new TextEncoder().encode(text), grant }
       }

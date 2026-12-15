@@ -19,19 +19,12 @@
  * makes Hono change routers (records.md).
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answer } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const aiRunsRoute = new Hono()
 const { aiRuns } = services
-
-function answer<T>(c: Context, result: Outcome<T>, status: 200 | 201 = 200) {
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value }, status)
-}
 
 aiRunsRoute.get('/ai-runs', companyMember, async (c) => {
   const m = c.var.member

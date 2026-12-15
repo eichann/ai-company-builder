@@ -41,6 +41,7 @@ import type { Clock } from '../ports/clock'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import { googleClientSealContext, grantSealContext, type BrokerVault } from './broker-vault'
 import { logError } from '../lib/error-log'
+import { readLimited } from '../lib/read-limited'
 
 const HEADERS_TIMEOUT_MS = 30_000
 /** A video range's whole answer (headers and body) must arrive within this; then the call is aborted. */
@@ -228,20 +229,6 @@ export interface GoogleClientDeps {
   readIncoming: { allowed(companyId: string): boolean; on(companyId: string, userId: string): boolean }
 }
 
-async function readBody(body: AsyncIterable<Uint8Array>): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > MAX_ANSWER_BYTES) return null
-    chunks.push(chunk)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
-}
-
 /** The first `limit` bytes of an answer (the rest is not read). */
 async function readSome(body: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array> {
   const out = new Uint8Array(limit)
@@ -303,7 +290,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
     if (!sent.ok) return { failure: sent.reason }
-    const bytes = await readBody(sent.response.body).catch(() => null)
+    const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
     if (!bytes) return { failure: 'answer-too-large' }
     return { status: sent.response.status, json: parseJson(bytes) ?? null }
   }
@@ -472,7 +459,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
         body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
       })
       if (!sent.ok || sent.response.status !== 200) return null
-      const bytes = await readBody(sent.response.body).catch(() => null)
+      const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
       const json = bytes ? parseJson(bytes) : null
       if (!json || typeof json !== 'object') return null
       const j = json as Record<string, unknown>
@@ -690,7 +677,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           if (!isRead || before) return failure
         } else {
           const { status } = sent.response
-          const bytes = await readBody(sent.response.body).catch(() => null)
+          const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
           if (!req.recordedByCaller) deps.record(companyId, userId, { operation: req.operation, api: req.api, host, status, ok: status >= 200 && status < 300 })
           if (!bytes && req.signal?.aborted) return { ok: false, kind: isRead ? 'not-sent' : 'unknown', reason: 'aborted', status }
           if (!bytes) return { ok: false, kind: isRead ? 'server-error' : 'unknown', reason: 'answer-too-large', status }

@@ -19,22 +19,15 @@
  *                                             (inbox.md "One contact"; services/contact-threads.ts)
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
 import { selfReportedProvenance } from '../services/record-engine'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answer } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const inboxRoute = new Hono()
 const { inbox, contactThreads } = services
 /** A person on their own screen (the session): actor kind human; provenance as the app reports it, never authorizing. */
 const person = (body: unknown) => ({ kind: 'human' as const, ...selfReportedProvenance(body) })
-
-function answer<T>(c: Context, r: Outcome<T>) {
-  if (!r.ok) return refusal(c, r)
-  return c.json({ success: true, data: r.value }, 200)
-}
 
 inboxRoute.get('/inbox-settings', companyMember, async (c) => {
   const m = c.var.member

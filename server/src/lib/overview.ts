@@ -35,7 +35,8 @@ export interface OverviewAttention {
   notSyncedRecently: OverviewMember[]
 }
 
-function latest(...values: Array<string | null>): string | null {
+/** The latest of these ISO times (null when none is set). */
+export function latest(...values: Array<string | null>): string | null {
   let best: string | null = null
   for (const v of values) if (v && (!best || v > best)) best = v
   return best

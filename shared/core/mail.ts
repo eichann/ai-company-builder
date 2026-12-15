@@ -71,6 +71,12 @@ export function normalizeEmail(raw: unknown): string | null {
   return e
 }
 
+/** Emails compared as ACB stores them (`normalizeEmail`: trimmed, lower case); an unreadable one matches nothing. */
+export function sameEmail(a: string, b: string): boolean {
+  const x = normalizeEmail(a)
+  return x !== null && x === normalizeEmail(b)
+}
+
 export function emailDomain(email: string): string {
   return email.slice(email.lastIndexOf('@') + 1).toLowerCase()
 }

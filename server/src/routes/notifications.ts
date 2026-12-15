@@ -14,37 +14,29 @@
  * Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const notificationsRoute = new Hono()
 const { notifications } = services
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  c.header('Cache-Control', 'no-store')
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
-
 notificationsRoute.get('/me/notifications', companyMember, (c) => {
-  return answer(c, notifications.list(c.var.member))
+  return answerNoStore(c, notifications.list(c.var.member))
 })
 
 notificationsRoute.post('/me/notifications/read', companyMember, serviceBody, (c) => {
-  return answer(c, notifications.markRead(c.var.member, c.var.body))
+  return answerNoStore(c, notifications.markRead(c.var.member, c.var.body))
 })
 
 notificationsRoute.get('/me/notifications/settings', companyMember, (c) => {
-  return answer(c, notifications.settings(c.var.member))
+  return answerNoStore(c, notifications.settings(c.var.member))
 })
 
 notificationsRoute.put('/me/notifications/settings', companyMember, serviceBody, (c) => {
-  return answer(c, notifications.setSettings(c.var.member, c.var.body))
+  return answerNoStore(c, notifications.setSettings(c.var.member, c.var.body))
 })
 
 notificationsRoute.post('/nudges', companyMember, serviceBody, (c) => {
-  return answer(c, notifications.nudge(c.var.member, c.var.body))
+  return answerNoStore(c, notifications.nudge(c.var.member, c.var.body))
 })

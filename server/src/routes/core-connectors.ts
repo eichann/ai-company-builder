@@ -10,32 +10,24 @@
  *   PUT /connectors/:connectorId/enabled     { enabled } — the connector's own on / off
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const coreConnectorsRoute = new Hono()
 const { coreConnectors } = services
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  c.header('Cache-Control', 'no-store')
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
-
 coreConnectorsRoute.get('/connectors', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await coreConnectors.view(member))
+  return answerNoStore(c, await coreConnectors.view(member))
 })
 
 coreConnectorsRoute.put('/connector-roles/:role', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await coreConnectors.chooseRole(member, c.req.param('role'), c.var.body))
+  return answerNoStore(c, await coreConnectors.chooseRole(member, c.req.param('role'), c.var.body))
 })
 
 coreConnectorsRoute.put('/connectors/:connectorId/enabled', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await coreConnectors.setEnabled(member, c.req.param('connectorId'), c.var.body))
+  return answerNoStore(c, await coreConnectors.setEnabled(member, c.req.param('connectorId'), c.var.body))
 })
