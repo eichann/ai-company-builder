@@ -30,7 +30,6 @@ const IMPLICIT_FIELD_RE = /^(?:_?token|authenticity_token|__requestverificationt
 export const browserPromiseImplicitField = (name: string): boolean => name === '_method' || IMPLICIT_FIELD_RE.test(name)
 
 export type BrowserPromiseSource = 'person' | 'preview' | 'asked'
-export const BROWSER_PROMISE_SOURCES: readonly BrowserPromiseSource[] = ['person', 'preview', 'asked']
 /** The fixed answers of a stopped card a new run may carry (agent-browser.md "The stopped card's answer"). */
 export type BrowserPromiseDecision = 'proceed'
 export const BROWSER_PROMISE_DECISIONS: readonly BrowserPromiseDecision[] = ['proceed']

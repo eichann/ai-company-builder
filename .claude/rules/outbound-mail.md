@@ -632,7 +632,7 @@ changes after the person looked).
   `%PDF-`, ≤ 10 MB; one that cannot be read stops the tool before anything reaches the server. Then
   the draft is made or changed and the files uploaded with the turn's record token
   (`access.call`, 120 s); for an update the list is the draft's list (files no longer named are
-  taken off; `[]` takes all off). The tools and `RECORDS_INSTRUCTIONS` say: PDFs only, the draft is
+  taken off; `[]` takes all off). The tools and `recordsInstructions` say: PDFs only, the draft is
   not sent, the member checks them. The AI is told names and sizes, never a path.
   The card (`MailDraftCard`, so also `PreparedMailCard`) lists each file (name, size) with
   「開いて確かめる」 — IPC `outboundMail:openAttachment` (main downloads with the session, checks
@@ -699,11 +699,11 @@ Hono change routers (`records.md`). Permission matrix rows + `CROSS` for every `
 - Tools on `acb_records` (where the type `outbound_message` exists): `mail_recipients` and
   `mail_draft_show` (read, Codex too) and, with an act token, `mail_draft_create` /
   `mail_draft_update`; there is no send tool. The AI is told the draft is NOT sent
-  (`aiMailSummary`, `RECORDS_INSTRUCTIONS`).
+  (`aiMailSummary`, `recordsInstructions`).
 - `mail_draft_show { id }` changes nothing: it reads the member's own draft (the same 404 for
   anyone else's) and adds a **new** card with its current version and state at this point of the
   consultation — a sent / discarded mail shows in that state, without 「確かめて送る」. Earlier cards
-  stay as they were. The tool descriptions and `RECORDS_INSTRUCTIONS` tell the AI to use it to
+  stay as they were. The tool descriptions and `recordsInstructions` tell the AI to use it to
   point the member at an earlier draft and never to edit content just to get a new card (seen in
   verification: the AI changed a subject only to re-show a draft far up a long consultation);
   `mail_draft_update` is for changes the member asked for.

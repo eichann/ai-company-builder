@@ -13,7 +13,6 @@ paths:
   - "client/electron/local-file-protocol.ts"
   - "client/src/shared/lib/fileEvents.ts"
   - "client/src/shared/lib/fileVersions.ts"
-  - "client/src/shared/lib/folderExists.ts"
   - "client/src/features/doc-review/line-diff.ts"
   - "client/src/shared/ui/DiffViewer.tsx"
   - "client/src/app/AppShell.tsx"
@@ -123,8 +122,8 @@ freeze the window on a 15k-file company. Measurements and the dropped chokidar d
   (`tasks-ui.md` "Linking files"). The tree's drag data (`src/shared/lib/dragTypes.ts`,
   `application/x-file-paths`) also links a file dropped on a task row or the task card. The
   plugin insertion point for this menu (milestone 5) stays for other plugins.
-- The "folder exists" check is keyed per folder (`src/shared/lib/folderExists.ts`); left tabs stay mounted once opened.
-  (The not-downloaded department prompt went with the department tab, 2026-12-12: `download-choices.md`.)
+- Left tabs stay mounted once opened. (The per-folder "folder exists" check and the not-downloaded department
+  prompt went with the department tab, 2026-12-12: `download-choices.md`.)
 - The screen may ask the tree to show a folder (`FileTreePanel` `controls.reveal(absPath)`: each level re-read
   and opened, the folder selected and scrolled to; dot files shown) — 「今日のフォルダを開く」, `tasks-ui.md`.
 - Not-downloaded folders and read-only badges: `download-choices.md`, `chat-write-guard.md`.

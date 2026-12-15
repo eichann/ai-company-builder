@@ -19,8 +19,6 @@ import { AUTOMATIC_NO_SHELL_RULE } from './plugin'
 
 /** The files a draft is made of (§5-1), in the order the Skill writes them: the last one says the folder is whole. */
 export const SET_WATCH_DRAFT_FILES = ['voices.md', '骨子（仮）.md', 'proposal.html', '確認してほしいこと.md'] as const
-/** The file whose images the app copies (`assets/<name>`). */
-export const SET_WATCH_DRAFT_HTML = 'proposal.html'
 /** At most this many update proposals a run may count (PR3b's `updates`, an integer 0–20). */
 export const SET_WATCH_UPDATES_MAX = 20
 /** At most this many quotes a report keeps on the PC. */

@@ -118,7 +118,6 @@ export const ATTACHMENT_LIMITS = {
   totalBytes: 10 * 1024 * 1024,
   name: 120,
 } as const
-export const ATTACHMENT_CONTENT_TYPE = 'application/pdf'
 /** The first bytes of every PDF file. */
 export const PDF_MAGIC = '%PDF-'
 export const SHA256_HEX_RE = /^[0-9a-f]{64}$/

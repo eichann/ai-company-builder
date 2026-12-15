@@ -52,7 +52,6 @@ export interface RelayMark {
 
 /** Most relays one turn of the AI may start, and to one target (design §5-5 「1つの番で伝える回数」). */
 export const RELAY_PER_TURN = 3
-export const RELAY_PER_TARGET_PER_TURN = 1
 /** Longest words passed on (a relay is a short instruction; a document goes as a file, not as words). */
 export const RELAY_MAX_CHARS = 2_000
 /** Longest text quoted from other consultations' results or questions, sent along as data. */

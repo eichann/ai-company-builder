@@ -38,7 +38,6 @@ export interface BrowserFrameRequest {
 
 /** Why a request does not fit a frame: fixed words, never a piece of the request. */
 export type BrowserFrameMismatch = 'method' | 'path' | 'made' | 'query' | 'method-override' | 'fields'
-export const BROWSER_FRAME_MISMATCHES: readonly BrowserFrameMismatch[] = ['method', 'path', 'made', 'query', 'method-override', 'fields']
 
 /** What this run made, by the frame that made it (1-based): the ids its done writes returned. Absent: nothing made. */
 export type BrowserMadeIds = ReadonlyMap<number, ReadonlySet<string>>
