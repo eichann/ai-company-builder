@@ -31,8 +31,7 @@ import { RECORD_ID_RE } from './records'
  * D2) — a record's event run by the responsible person's PC AI (a procedure, placement `a`, the check
  * `source_record`); `4` (member proposals, owner memo 「AIへの相談から定期の仕事」 第4版 §10-3) — schema 1's content (a time of day,
  * a Skill run by the responsible person's PC AI) with the mark `origin: 'member_proposal'`: a job a member proposed from the AI
- * chat. Every version of such a job stays schema 4 and only the proposal entrance makes one (jobs.md "Member proposals"), so the
- * rollback floor, which does not know 4, freezes it; `5` (4b-4 PR1, owner memo 「4b-4 商談から提案書」 第6版 §2-1) — the set
+ * chat. Every version of such a job stays schema 4 and only the proposal entrance makes one (jobs.md "Member proposals"); `5` (4b-4 PR1, owner memo 「4b-4 商談から提案書」 第6版 §2-1) — the set
  * watch 「これから来る、条件に合うもの全部」 (`JobSetTrigger`): a combination of fixed words that must be one of
  * `JOB_SET_WATCH_OPENED`, a department Skill run by the responsible person's PC AI. A version of a schema is made only by a client
  * that announced it reads that schema (`JOB_SCHEMAS_HEADER`): the screens announce what they can show (`ADMIN_JOB_SCHEMAS` /

@@ -6,8 +6,7 @@
  * or a late sure "done" settles it; `partial` holds no unknown write.
  *
  * **Reached only through an approved line that writes** (since PR 5c, `browser-lines.ts` makes such plans; both writing
- * lines stay `pending` until the owner's test write). PR 4's build, where this table first landed (owner decision on
- * #813), is the **rollback floor** of every build that writes: it knows every row such a build leaves (deployment.md).
+ * lines stay `pending` until the owner's test write).
  *
  * Every function runs in the caller's transaction (synchronous), on the company's handle; time-outs are judged on every
  * touch (`settle`), never by a timer.

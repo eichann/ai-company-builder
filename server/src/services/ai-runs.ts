@@ -212,9 +212,9 @@ export function createAiRunService(deps: AiRunDeps) {
     const r = repo(member.companyId)
     const run = typeof runId === 'string' && runId.length <= 100 ? r.byId(runId) : null
     if (!run || run.userId !== member.userId) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
-    // A job occurrence's run the subject does not show the member (a frozen occurrence; an event occurrence unless a PC's of
+    // A job occurrence's run the subject does not show the member (an event occurrence unless a PC's of
     // schema 3 whose record they read now — stage 4b-1, ⑥) is a missing run too: no get, renew, finish or token binding.
-    // Without the subject's say (an older composition), every event or frozen occurrence's run stays hidden (4-0.1's rule).
+    // Without the subject's say (an older composition), every event occurrence's run stays hidden (4-0.1's rule).
     if (run.subject.kind === 'occurrence') {
       const hidden = subjects.hides ? subjects.hides(member, liveRun(run)) : companyData.forCompany(member.companyId).jobs.isHiddenOccurrence(run.subject.id)
       if (hidden) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
