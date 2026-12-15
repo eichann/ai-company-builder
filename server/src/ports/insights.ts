@@ -27,13 +27,15 @@ export interface InsightSurfaceRow {
   desktopToday: number
 }
 
-/** What the member pressed: 後回し, 要らない, or a card's action (counted only). */
+/** What the member pressed: 後回し, 要らない, 確認した, or a card's action (counted only). */
 export type InsightMarkChange =
   | { state: 'snoozed'; snoozeUntil: string }
   | { state: 'dismissed'; reason: string | null }
   | { state: 'acted'; action: string }
+  /** 確認した: put away as `dismissed` with the reason `INSIGHT_CHECKED_REASON`, counted as `checked`. */
+  | { state: 'checked' }
 
-export type InsightCountEvent = 'surfaced' | 'acted' | 'snoozed' | 'dismissed'
+export type InsightCountEvent = 'surfaced' | 'acted' | 'snoozed' | 'dismissed' | 'checked'
 
 /** One company day's figure of one kind and event (`insight_daily_counts`): no member in it, only how many count in it. */
 export interface InsightDailyCountRow {

@@ -796,7 +796,9 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   (compare-and-set: two PCs reading at once make one review), the company day, reviews and Mac notifications that
   day. A member leaving the company loses both (`removeMember`).
 - **The admin's figures** (「気づきの数」, stage 0 PR 0-3, design §8 / D9 「種類ごとの合計だけ」):
-  `insight_daily_counts (company_id, day, kind, event)` — event `surfaced` / `acted` / `snoozed` / `dismissed`,
+  `insight_daily_counts (company_id, day, kind, event)` — event `surfaced` / `acted` / `snoozed` / `dismissed` / `checked`
+  (確認した; the CHECK widened once by `migrateInsightCheckedEvent`, a rebuild keeping every row, idempotent; the answer's
+  `checked` is present only when it has a figure, the admin's column 「確認した」),
   `count`, `members` — has **no user column**. Counted only inside the writes' own transactions (never by a GET): a
   review that happened adds its fresh keys per kind to `surfaced`; a press counts only as an answer to an insight put
   at the head (acted: its first press on a mark that was put at the head; 後回し / 要らない: from `surfaced` or
@@ -818,7 +820,11 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   `POST /me/insights/:key/snooze { until: 'tomorrow' | 'next_week' }` (until 09:00 of the next business day / next
   Monday, `snoozeUntil`), `…/dismiss { reason?: 'done_already' | 'waiting_on_purpose' | 'not_mine' }`, `…/acted {
   action }` (`INSIGHT_ACTED_ACTIONS`: what opens something — never an approve, send or complete; counted only, the
-  first press kept; it never undoes a 後回し or 要らない pressed meanwhile), `POST /me/insights-mute { kind, on }` (`insights-review` and `insights-mute` have their own
+  first press kept; it never undoes a 後回し or 要らない pressed meanwhile), `…/checked` (no body or `{}`; anything else 400
+  `BAD_INSIGHT_CHECKED`) — **確認した** (owner decision 2026-12-15): seen and handled, put away exactly as 要らない (state
+  `dismissed`, so `reviewDecision`'s one rule hides it until its material changes) with the reason code
+  `INSIGHT_CHECKED_REASON` (`checked`, which `…/dismiss` never takes), asking no reason and counted as its own event
+  `checked`, never as 要らない (not negative feedback); `POST /me/insights-mute { kind, on }` (`insights-review` and `insights-mute` have their own
   segments: a static one beside `:key` would break the router, `server.md`). A key must parse (`parseInsightKey`: kind, record id, material — ids and digits
   only) else 400 `BAD_INSIGHT_KEY`; it is accepted only for a record the member reads now — another company's,
   someone's owner-only record and a missing one get one 404 `INSIGHT_NOT_FOUND`. A 「見るだけ」 type's record is not
@@ -952,7 +958,7 @@ the server's; the app draws the answer.
   is dropped; evidence keeps only known fields of their form (dates, ids, a count); words cut at 300; unknown coverage
   and kinds dropped; at most 500 items.
 - **Marks** (`insights:mark(companyId, key, input)`): `input` a closed union — `{ mark: 'snooze', until }`,
-  `{ mark: 'dismiss', reason? }`, `{ mark: 'acted', action }` (`INSIGHT_ACTED_ACTIONS`: opening only) — and the key
+  `{ mark: 'dismiss', reason? }`, `{ mark: 'checked' }`, `{ mark: 'acted', action }` (`INSIGHT_ACTED_ACTIONS`: opening only) — and the key
   must parse; anything else answers `BAD_REQUEST` with no request. 後回し / 要らない read again at once and answer the
   new state; `acted` does not. The server's refusal words are passed on (≤ 300 characters).
 - **The panel** (stage 1 PR 1-2, design §2-1–§2-4): `src/features/insights` — `model.ts` (`insightsPanelView`,
@@ -967,12 +973,13 @@ the server's; the app draws the answer.
   coverage) → `stale`, which stands still (owner decision 「確かめられていない」はじっと止まる), insights → `noticed`, none →
   `idle`; reduced motion moves nothing (the watch's CSS). The region's name is 「気づき」 (`INSIGHTS_NAME`, D12). 「気になることが N
   件あります」 (`insightsHeadline`), 「14:30 に確かめました」 (the server's `checkedAt`, `insightsCheckedLine`), ［見張っているもの］
-  (what is watched, 「サーバーで … に確かめました」, 確かめられていないもの plus the fixed 「ACB の外…で送ったメールの返事待ちは見ていません」).
+  (what the kinds on look at — `view.watched`, below "The member's tuning" —, 「サーバーで … に確かめました」, 確かめられていないもの plus the fixed 「ACB の外…で送ったメールの返事待ちは見ていません」).
   Then 「確かめられていないもの」 lines (`insightsUncheckedLines`: off line since `checkedAt`, the server's coverage) and,
   always and small, 「ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません」 (`INSIGHTS_NEVER_SEEN`). A card
   each for the server's `head` items, **3 at most** (`INSIGHT_HEAD_MAX`); the rest — and what the server keeps quiet —
   under 「ほかに N 件」, folded at first (open, the toggle reads 「たたむ」). A card: the server's two lines (`words`: titles and names were put in by the server with the
-  member's reader — the app adds no title or id), **one blue button** and the others, and 「…」 with 後回し（明日の朝まで /
+  member's reader — the app adds no title or id), **one blue button** and the others, a visible ［確認した］ on the card itself
+  (put away at once, no reason asked: 「確認済みにしました」), and 「…」 with 後回し（明日の朝まで /
   来週の月曜まで）and 要らない (`insights:mark`; after 要らない an optional reason, kept on screen even when that was the
   last card). Off line (`unreached`) only opening is offered.
 - **A press only opens** (design D5; `InsightPress` has no approving, sending or changing kind — `model.test.ts` fails to
@@ -1029,6 +1036,28 @@ the server's; the app draws the answer.
   them, so never a title, a person's or customer's name, a folder, an id or the cards' `words`. A click focuses the window
   and sends `notifications:openTasks` for that company (the inbox opens; its top is 「気づき」); another company on screen
   meanwhile → it only focuses.
+- **The member's tuning** (owner decision 2026-12-15; 設定 → AI に任せること, under 「気づきを出す」 while it is on,
+  `InsightTuningCard`): each kind on / off and its threshold, new insights a day (`freshPerDay`) and Mac notifications a day
+  (`desktopPerDay`). **Kept on this PC only**, per account × company (`config.json` `insightTuning[<userId>][<companyId>]`,
+  `features/insights/tuning.ts`; IPC `insights:tuning` / `insights:setTuning`), and only what differs from the defaults
+  (`insightTuningInput`); nothing kept = today's values. The server stores none of it: main sends it with every read
+  (`GET /me/insights?tuning=<JSON>`) and the review (`POST /me/insights-review { tuning }`), read again at each request.
+  **One rule for the bounds**: `readInsightTuning` (`shared/core/insights.ts`, `INSIGHT_KIND_TABLE`'s min / max,
+  `INSIGHT_TUNING_LIMITS`) — the app never keeps or sends a value it refuses, and the server answers 400 `BAD_INSIGHT_TUNING`
+  (nothing read, nothing written) for one out of bounds, another key, not JSON or over 2000 characters. A kind turned off is
+  not read at all (its reader does not run: `insightReadsOn`). The desktop's own day limit takes `desktopPerDay` too (0: none).
+  **The bodies** (Codex reviews 1–2): the review and 「確認した」 take `optionalServiceBody` (`routes/guards.ts`): zero length
+  → left out; not JSON (whitespace too), JSON `null` or longer than the tuning may be → 400, nothing written (never read as left out, which would review with the
+  defaults or put an insight away; `tests/integration/insights-bodies.test.ts`). **A tuning saved while a read is on its way**:
+  neither its GET's nor its review's answer is kept or told (`watch.ts` `tuningMoved`, asked after each request), and no
+  review follows the GET; the read the change asked for reads and reviews with the new one. A save the disk refused leaves the kept tuning as it was (a new config object to `save`). **［見張っているもの］
+  follows the tuning**: the answer's additive `watching` (the kinds this read looked for; an older server's answer without
+  it → the kinds on by default) less the muted kinds gives the lines (`insightsWatchedLines`, one per thing read,
+  `INSIGHT_READS_WORDS`); none → 「見張っている種類がありません」 and 「いまは、どの種類もオフです…」 (silence never reads as
+  「何も止まっていない」).
+  Tests: `server/tests/unit/insights-tuning.test.ts`, `client/tests/insights-tuning.test.ts`, `insights-desktop.test.ts`
+  「the member's own day limit…」, `tests/ui/my-switches.spec.ts` — mutation-checked. 確認した: `server/tests/unit/insights-checked.test.ts`,
+  `insights-watch.test.ts`, `tests/ui/insights-panel.spec.ts` 「「確認した」 on the card itself…」, `admin/tests/insight-counts.test.tsx`.
 - Not yet: the 「閉じていた間」 line, the character's 「動いている」 /
   「済んだ」 states (after a press; design §9), the mute question after three 要らない (design §2-3).
 - Tests: `client/tests/insights-watch.test.ts` (the switch off and 404 / 403: nothing more asked; the review only when

@@ -48,6 +48,7 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 import type { TomariSettingsChange } from '../shared/tomari-settings'
 import type { ContactFinishRequest, ContactUndoRequest } from '../shared/contact-card'
 import type { InsightMarkInput } from '../shared/insights'
+import type { InsightTuning } from '../../shared/core/insights'
 // lane B ▲
 // lane C ▼
 import type { BrowserConfirmResult } from '../shared/browser-plans'
@@ -580,6 +581,8 @@ const api: ElectronAPI = {
   getInsightsState: (companyId: string) => invoke('insights:state', companyId),
   refreshInsights: (companyId: string) => invoke('insights:refresh', companyId),
   markInsight: (companyId: string, key: string, input: InsightMarkInput) => invoke('insights:mark', companyId, key, input),
+  getInsightTuning: (companyId: string) => invoke('insights:tuning', companyId),
+  setInsightTuning: (companyId: string, tuning: InsightTuning) => invoke('insights:setTuning', companyId, tuning),
   onInsightsChanged: callback => subscribe('insights:changed', callback),
   isTomariShown: (companyId: string) => invoke('tomari:shown', companyId),
   openTomari: (companyId: string) => invoke('tomari:open', companyId),

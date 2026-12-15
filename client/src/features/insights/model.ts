@@ -1,8 +1,8 @@
 // 気づき's panel at the top of the inbox (orchestrator design §2-1–§2-4, stage 1 PR 1-2): what it shows of main's answer,
 // and each card's buttons. Pure. The rules and the words are the server's (`shared/core/insights.ts`, `insight-words.ts`):
 // this only picks the cards, hides what the member has open now, and says which button opens what.
-import { insightsCheckedLine, insightsHeadline } from '../../../../shared/core/insight-words'
-import { insightsQuietHeadline, insightsUncheckedLines, type InsightActedAction, type InsightItem, type InsightsState } from '../../../shared/insights'
+import { INSIGHTS_NOTHING_WATCHED, insightsCheckedLine, insightsHeadline, insightsWatchedLines } from '../../../../shared/core/insight-words'
+import { insightsQuietHeadline, insightsUncheckedLines, insightsWatching, type InsightActedAction, type InsightItem, type InsightsState } from '../../../shared/insights'
 import type { WatchState } from '../../../shared/watch-character'
 
 /** The panel's name (design D12: the mechanism is 「気づき」). The character beside it is named only by `WATCH_NAME`. */
@@ -52,6 +52,8 @@ export interface InsightsPanelView {
   unreached: boolean
   /** The character's state (watch.md, design §9): motion only, the words above say what it means. */
   character: WatchState
+  /** 「見張っているもの」: what the kinds on now look at (`insightsWatchedLines`); none on → one line saying so. */
+  watched: string[]
 }
 
 /**
@@ -67,8 +69,6 @@ export function insightsCharacterState(unchecked: readonly string[], shown: numb
 /** Shown always, under 「見張っているもの」 (design §2-4): what the watch cannot see by its nature. */
 export const INSIGHTS_NEVER_SEEN = 'ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません'
 
-/** What the watch looks at in stage 1 (design §2-4). */
-export const INSIGHTS_WATCHED = ['返事のお願いと、返事待ちのやること', '頼んだやること'] as const
 
 /**
  * Where the AI consultations' state is (とまり design D15, §9 段2-2, piece U6): never in 気づき — the stage-2 「このパソコンの相談
@@ -141,6 +141,7 @@ export function insightsPanelView(state: InsightsState, openIds: ReadonlySet<str
     quiet: shown.length === 0,
     unreached: state.unreached,
     character: insightsCharacterState(unchecked, shown.length),
+    watched: (() => { const lines = insightsWatchedLines(insightsWatching(state)); return lines.length > 0 ? lines : [INSIGHTS_NOTHING_WATCHED] })(),
   }
 }
 

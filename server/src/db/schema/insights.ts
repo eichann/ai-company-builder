@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3'
 /**
  * 気づき, the watch (orchestrator design 2026-11-28 §3-5; stage 0 PR 0-2). Part of the one schema run by
  * db/index.ts initDatabase (tables before every migration). Additive only: two new tables, nothing else
@@ -56,7 +57,7 @@ export const insightSchema = `
 
     -- The admin's figures (design §8, D9 「種類ごとの合計だけ」): one row per company day, kind and event, **no user column**.
     --   day      the company day (YYYY-MM-DD, company time)
-    --   event    surfaced (put at the head by a review) / acted / snoozed / dismissed (a press answering an insight
+    --   event    surfaced (put at the head by a review) / acted / snoozed / dismissed (要らない) / checked (確認した) (a press answering an insight
     --            that was put at the head: the first answer to that time at the head, so a retry or the same press
     --            again counts nothing)
     --   count    how many
@@ -66,7 +67,7 @@ export const insightSchema = `
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       day TEXT NOT NULL,
       kind TEXT NOT NULL,
-      event TEXT NOT NULL CHECK (event IN ('surfaced', 'acted', 'snoozed', 'dismissed')),
+      event TEXT NOT NULL CHECK (event IN ('surfaced', 'acted', 'snoozed', 'dismissed', 'checked')),
       count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
       members INTEGER NOT NULL DEFAULT 0 CHECK (members >= 0),
       PRIMARY KEY (company_id, day, kind, event)
@@ -83,3 +84,31 @@ export const insightSchema = `
       PRIMARY KEY (company_id, day, kind, event, user_id)
     );
 `
+
+/**
+ * 「確認した」 (owner decision 2026-12-15) is counted as its own event: `insight_daily_counts`' CHECK listed four events,
+ * which SQLite cannot alter, so a table made before is rebuilt once with the fifth (rows kept as they are, in one
+ * transaction). Idempotent: a table that already allows `checked` is left alone. An older build reading the table
+ * after it sees one more event it never writes.
+ */
+export function migrateInsightCheckedEvent(conn: Database.Database): void {
+  const table = conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'insight_daily_counts'").get() as { sql: string } | undefined
+  if (!table || table.sql.includes("'checked'")) return
+  conn.transaction(() => {
+    conn.exec(`
+      CREATE TABLE insight_daily_counts_next (
+        company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        event TEXT NOT NULL CHECK (event IN ('surfaced', 'acted', 'snoozed', 'dismissed', 'checked')),
+        count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+        members INTEGER NOT NULL DEFAULT 0 CHECK (members >= 0),
+        PRIMARY KEY (company_id, day, kind, event)
+      );
+      INSERT INTO insight_daily_counts_next (company_id, day, kind, event, count, members)
+        SELECT company_id, day, kind, event, count, members FROM insight_daily_counts;
+      DROP TABLE insight_daily_counts;
+      ALTER TABLE insight_daily_counts_next RENAME TO insight_daily_counts;
+    `)
+  })()
+}

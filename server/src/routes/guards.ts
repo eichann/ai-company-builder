@@ -308,6 +308,26 @@ export function query<S extends z.ZodType>(schema: S, error = 'Invalid query') {
   })
 }
 
+/**
+ * A body that may be left out: none (zero length) → `undefined`; JSON of at most `maxChars` characters → its value; anything
+ * else (not JSON, too long) → 400 `{ error }` here, so a broken body is never read as an absent one (Codex review of
+ * 気づき's tuning: a malformed review POST ran a default review).
+ */
+export function optionalServiceBody(maxChars: number, error = INVALID_BODY) {
+  return createMiddleware<{ Variables: { body: unknown } }>(async (c, next) => {
+    let text: string | null
+    try { text = await c.req.text() } catch { text = null }
+    const gone = await standingAfterAwait(c)
+    if (gone) return gone
+    if (text === null || text.length > maxChars) return c.json({ error }, 400)
+    if (text === '') c.set('body', undefined)
+    else {
+      try { c.set('body', JSON.parse(text) as unknown) } catch { return c.json({ error }, 400) }
+    }
+    await next()
+  })
+}
+
 /** The JSON body as `unknown` (null when it is not JSON), for a service that validates its own input. */
 export const serviceBody = createMiddleware<{ Variables: { body: unknown } }>(async (c, next) => {
   const parsed = await jsonOrNull(c.req)

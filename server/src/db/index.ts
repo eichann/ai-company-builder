@@ -20,7 +20,7 @@ import { migratePluginInstallKeyReference, migratePluginOperationCreates, migrat
 import { migrateAiAskedColumns, migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
-import { insightSchema } from './schema/insights'
+import { insightSchema, migrateInsightCheckedEvent } from './schema/insights'
 import { tomariSchema } from './schema/tomari'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
@@ -67,6 +67,7 @@ export { migrateShelfHistoryRequester } from './schema/skill-shelf'
 export { migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 export { migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 export { migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+export { migrateInsightCheckedEvent } from './schema/insights'
 
 // Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
@@ -179,6 +180,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migratePluginTables(conn)
   // After migratePluginTables (which may rebuild plugin_operations).
   migrateAiRunColumns(conn)
+  migrateInsightCheckedEvent(conn)
   migrateAiRunSubjects(conn)
   // Which Skill a consultation used, copied onto the AI's ledger entries and Drive puts (records.md "Which Skill").
   migrateSkillUseColumns(conn)

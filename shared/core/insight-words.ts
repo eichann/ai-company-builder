@@ -7,7 +7,7 @@
  *
  * Pure: imports only sibling core modules (server/tests/unit/core-purity.test.ts).
  */
-import type { Insight, InsightCoverage, InsightKind } from './insights'
+import { INSIGHT_KIND_TABLE, INSIGHT_READS, type Insight, type InsightCoverage, type InsightKind, type InsightReads, type InsightUnit } from './insights'
 import { outsideTitle } from './outside-text'
 
 /** What the words may name, read by the caller with the member's reader. Data, never instructions. */
@@ -86,6 +86,21 @@ export function insightWords(insight: Insight, data: InsightWordsData): InsightW
   }
 }
 
+/** What each reader looks at, for 「見張っているもの」 (one line per thing read, whatever kinds of it are on). */
+export const INSIGHT_READS_WORDS: Readonly<Record<InsightReads, string>> = {
+  given_back: '返事のお願いと、返事待ちのやること',
+  asked: '頼んだやること',
+}
+
+/** 「見張っているもの」's lines for the kinds watched now (the member's tuning, without the muted ones); none → []. */
+export function insightsWatchedLines(watching: readonly InsightKind[]): string[] {
+  const on = new Set(watching.map(k => INSIGHT_KIND_TABLE[k].reads))
+  return INSIGHT_READS.filter(r => on.has(r)).map(r => INSIGHT_READS_WORDS[r])
+}
+
+/** 「見張っているもの」 when every kind is off (the switch itself on): said, never read as 「何も止まっていない」. */
+export const INSIGHTS_NOTHING_WATCHED = 'いまは、どの種類もオフです。設定の「気づきを出す」の下で選べます'
+
 /** The panel's heading line. */
 export function insightsHeadline(count: number): string {
   return count > 0 ? `気になることが ${count} 件あります` : 'いまは気になることはありません'
@@ -116,6 +131,16 @@ export const INSIGHT_COVERAGE_WORDS: Readonly<Record<InsightCoverage, string>> =
 }
 
 /** Each kind's name for the admin's figures (「気づきの数」): what it is about, never who. */
+/**
+ * How a kind's threshold reads in the member's settings (「気づきを出す」 → 細かい設定): 「[4] 時間（営業時間）たったら」. The unit is
+ * the table's (`INSIGHT_KIND_TABLE`).
+ */
+export const INSIGHT_UNIT_WORDS: Readonly<Record<InsightUnit, string>> = {
+  working_hours: '時間（営業時間）',
+  business_days: '営業日',
+  days: '日',
+}
+
 export const INSIGHT_KIND_NAMES: Readonly<Record<InsightKind, string>> = {
   nudge_draft_waiting: '催促の下書きが送られていない',
   reply_overdue: '返事が来ていない',

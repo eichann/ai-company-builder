@@ -32,6 +32,7 @@
 //          would answer; the lines sent land in window.recordingSent
 //   closed 1 = start with the settings closed: a 「設定を開く」 button (always there) opens them (Esc closes, focus returns)
 import { useState } from 'react'
+import { defaultInsightTuning, readInsightTuning, type InsightTuning } from '../../shared/core/insights'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
@@ -62,6 +63,7 @@ const policy = { readIncoming: params.get('company') !== 'off' && params.get('co
 let stoppedLater = params.get('company') === 'later'
 let autoRead = { mode: 'off' as 'outside' | 'all' | 'off', chosen: false }
 const autoReadSet: string[] = []
+let insightTuning: InsightTuning = defaultInsightTuning()
 const chosen: Record<string, boolean | null> = { readIncoming: null, autoRun: null, aiCompletes: null, insights: null }
 const switchState = (k: 'readIncoming' | 'autoRun' | 'aiCompletes' | 'insights', def: boolean) => ({ on: policy[k] && (chosen[k] ?? def), allowed: policy[k] || (k === 'readIncoming' && stoppedLater), companyDefault: def, chosen: chosen[k] })
 const mySwitches = () => ({ readIncoming: { ...switchState('readIncoming', false), connected: { mail: params.get('mail') !== 'no', chat: false } }, autoRun: switchState('autoRun', true),
@@ -292,6 +294,15 @@ Object.assign(window, {
     // `?tomarienabled=no`: 「とまりを使う」 starts off (the gate then says not shown either).
     isTomariShown: async () => params.get('tomarishown') !== 'no' && tomari.enabled,
     getTomariSettings: async () => tomariView(),
+    // 気づき's tuning on this PC: kept as main would (the one rule first); what was kept is on the window (`__insightTuningSaved`).
+    getInsightTuning: async () => insightTuning,
+    setInsightTuning: async (_companyId: string, next: InsightTuning) => {
+      const read = readInsightTuning(next)
+      if (!read) return null
+      insightTuning = read
+      ;((window as unknown as { __insightTuningSaved: unknown[] }).__insightTuningSaved ??= []).push(read)
+      return read
+    },
     setTomariSettings: async (change: { enabled?: boolean; compaction?: TomariStep; callKey?: TomariKey | null }) => {
       ;((window as unknown as { __tomariSaved: unknown[] }).__tomariSaved ??= []).push(change)
       tomari = { ...tomari, ...change }

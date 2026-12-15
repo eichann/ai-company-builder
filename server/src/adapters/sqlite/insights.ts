@@ -3,7 +3,7 @@
  * company: every statement binds `company_id = ?` and the member's `user_id`.
  */
 import type Database from 'better-sqlite3'
-import { insightMuteKey } from '../../../shared/core/insights'
+import { INSIGHT_CHECKED_REASON, insightMuteKey } from '../../../shared/core/insights'
 import type { InsightCountEvent, InsightDailyCountRow, InsightMarkRow, InsightRepository, InsightSurfaceRow } from '../../ports/insights'
 
 type MarkRow = {
@@ -85,15 +85,16 @@ export function sqliteInsightRepository(conn: Database.Database, companyId: stri
         const enters = change.state === 'acted' ? shown && before!.acted_at === null : shown && (before!.state === 'surfaced' || before!.state === 'acted')
         if (enters) count(userId, day, kind, change.state)
         conn.prepare(`INSERT INTO insight_marks (company_id, user_id, insight_key, kind, state, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(company_id, user_id, insight_key) DO NOTHING`).run(companyId, userId, key, kind, change.state, at)
+            ON CONFLICT(company_id, user_id, insight_key) DO NOTHING`).run(companyId, userId, key, kind, change.state === 'checked' ? 'dismissed' : change.state, at)
         if (change.state === 'snoozed') {
           conn.prepare(`UPDATE insight_marks SET state = 'snoozed', snooze_until = ?, updated_at = ?
               WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
             .run(change.snoozeUntil, at, companyId, userId, key)
-        } else if (change.state === 'dismissed') {
+        } else if (change.state === 'dismissed' || change.state === 'checked') {
+          // 確認した is put away as 要らない is (one rule hides both: `reviewDecision`), its own code as the reason.
           conn.prepare(`UPDATE insight_marks SET state = 'dismissed', dismiss_reason = ?, snooze_until = NULL, updated_at = ?
               WHERE company_id = ? AND user_id = ? AND insight_key = ?`)
-            .run(change.reason, at, companyId, userId, key)
+            .run(change.state === 'checked' ? INSIGHT_CHECKED_REASON : change.reason, at, companyId, userId, key)
         } else {
           // Counted only: a 後回し or 要らない pressed meanwhile (another PC) stays as it is. Pressing again is the
           // same press: the first time and action stay.
