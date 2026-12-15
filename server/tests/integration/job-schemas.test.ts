@@ -1,7 +1,7 @@
 /**
  * Shapes this build does not know (jobs.md "Shapes this build does not know", stage 4-0 of event-triggered jobs;
- * owner memo 「出来事で動く定期の仕事」 §3-11, §10-7, §11). Event-triggered jobs (4a) store `schema: 2`, which this build knows; the tests stand in a later `schema: 6` for what a newer build may store (since stage 4b-1 this build knows schema 3, schema 4 — a member's proposal — since PR A of member proposals, and schema 5 — the set watch — since 4b-4 PR1). Production
- * may be rolled back to 4-0 after that, and an admin tab or an app from before stays open. None of them may run,
+ * owner memo 「出来事で動く定期の仕事」 §3-11, §10-7, §11). Event-triggered jobs (4a) store `schema: 2`, which this build knows; the tests stand in a later `schema: 6` for what a newer build may store (since stage 4b-1 this build knows schema 3, schema 4 — a member's proposal — since PR A of member proposals, and schema 5 — the set watch — since 4b-4 PR1). A stored
+ * version this build cannot read (fail closed), or an admin tab or an app from before that stays open: none of them may run,
  * retry, claim, approve, accept or edit what it does not understand, and none may crash on it.
  *
  * Guards (each mutation-checked):
@@ -204,7 +204,7 @@ describe('a stored version of a shape this server does not know', () => {
     expect(occOf(occ)).toMatchObject({ state: 'due', run_id: null })
   })
 
-  it('「もう一度」 answers exactly as for an occurrence that does not exist (stage 4b-0.5: frozen)', async () => {
+  it('「もう一度」 is refused and changes nothing (fail closed)', async () => {
     const job = await approvedJob(serverJob())
     storeSchema2(job, asSchema2(serverJob()))
     const occ = dueOccurrence(job, 2)
@@ -213,8 +213,7 @@ describe('a stored version of a shape this server does not know', () => {
       companyData, transactions: sqliteTransactions(db), clock, jobs: services.jobs, roleOf, aiStops: () => ({ all: false, tools: [] }),
       reconcileFor: () => { throw new Error('unused') },
     })
-    expect(retry.retry(owner(), job, occ)).toEqual(retry.retry(owner(), job, 'occ.ffffffffffffffffffffffffffffffff'))
-    expect(retry.retry(owner(), job, occ)).toMatchObject({ ok: false, body: { code: 'JOB_NOT_FOUND' } })
+    expect(retry.retry(owner(), job, occ)).toMatchObject({ ok: false, body: { code: 'JOB_SCHEMA_UNKNOWN' } })
     expect(occOf(occ)).toMatchObject({ state: 'needs_person' })
   })
 
@@ -331,7 +330,7 @@ describe('a PC claims only the kinds of occurrence its app runs', () => {
 
 /**
  * Stage 4-0.1 left every event occurrence (`ev:<delivery number>` slot) out of the job repository: it cannot check who reads
- * its source record. 4a (jobs.md "Event occurrences on the rollback floor") reads them there and applies its own reader
+ * its source record. 4a (jobs.md "Event occurrences (stage 4-0.1)") reads them there and applies its own reader
  * check wherever an answer reaches a person: a reader of the record sees one, anyone else — owners and admins included —
  * does not; an `ev:` slot that names no record is seen by nobody (fails closed).
  */

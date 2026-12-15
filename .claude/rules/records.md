@@ -1690,8 +1690,8 @@ everyone / departments / groups / people; `records.audience_id`, null = none). W
   it; its meeting is not named in a step move's note; an approval's approver must be in it and a meeting of another rule is not linked.
 - A record's ledger and old versions hold the ids of its links; 経緯 and a version show only those the reader reads now ("Links in
   経緯 and versions").
-- **Rolling back**: an older build ignores the column and would read such a record **by its place alone (wider)**. Harmless
-  until a company chooses an audience; from then on production never goes back before the migration (`deployment.md`).
+- **Rolling back**: production is never rolled back to an older build (`deployment.md` "Rolling back production: never");
+  a build before the column would read such a record by its place alone (wider).
 - Tests: `server/tests/unit/record-audiences.test.ts` (a frozen copy of the reader before × every kind of place × role; an audience of everyone
   changes no read path; every guard above mutation-checked), `layering.test.ts`, `approvals.test.ts`, `inbox.test.ts`, `plugin-steps.test.ts`.
 
