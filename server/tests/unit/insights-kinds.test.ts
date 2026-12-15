@@ -6,7 +6,7 @@
  * meeting they do not read make a task "from a meeting".
  *
  * The inventory: every kind names where its permission test is (`PERMISSION_TESTS`, typed over every kind), so a kind
- * added without one fails to compile, and one whose test went away fails here.
+ * added without one fails to compile, and one whose test (its `it(` call) went away fails here.
  */
 import { describe, it, expect, beforeEach } from 'vitest'
 import { readFileSync } from 'fs'
@@ -32,7 +32,8 @@ describe('the inventory', () => {
   it('every kind has a permission test that is there', () => {
     for (const kind of INSIGHT_KINDS) {
       const { file, title } = PERMISSION_TESTS[kind]
-      expect(readFileSync(resolve(__dirname, file), 'utf8'), `${kind}: ${title}`).toContain(title)
+      // A test of that name (its `it(` call), not the name alone — this file names them above too.
+      expect(readFileSync(resolve(__dirname, file), 'utf8'), `${kind}: ${title}`).toContain(`it('${title}'`)
     }
   })
 
@@ -107,7 +108,7 @@ describe('the new kinds', () => {
     ledger: [['create', null, 'pending', '2026-11-09T09:30']], ...extra,
   })
 
-  it('approval_waiting: off by default; found after 4 working hours of waiting on the member, never for the requester', () => {
+  it('approval_waiting: off by default; found after 4 working hours of waiting on the member, never for the requester', async () => {
     const id = approval()
     w.setNow('2026-11-09T13:00')
     expect(found('u-alice', on('approval_waiting')).pending).toBe(0)
@@ -119,6 +120,10 @@ describe('the new kinds', () => {
     expect(items[0].words.line).toContain('承認のお願い')
     // Carol asked: nothing waits on her.
     expect(found('u-carol', on('approval_waiting')).pending).toBe(0)
+    // No next actor named: the person asked (`assignee`) — the rule's own order, read the same way.
+    approval({ fields: { requested_by: 'u-carol', assignee: 'u-bob' } })
+    await w.turnOn('u-bob')
+    expect(found('u-bob', on('approval_waiting')).pending).toBe(1)
   })
 
   it('approval_waiting: only what the member reads', async () => {
@@ -143,6 +148,8 @@ describe('the new kinds', () => {
     const id = message()
     const plain = put({ type: 'reply_request', state: 'open', fields: { assignee: 'u-alice' }, ledger: [['create', null, 'open', '2026-11-09T09:05']] })
     const waited = message({ request: { ledger: [['create', null, 'open', '2026-11-09T09:05'], ['await_reply', 'open', 'waiting_reply', '2026-11-09T10:00'], ['resume', 'waiting_reply', 'open', '2026-11-09T11:00']] } })
+    // Someone replied in the thread (the inbox's member_replied), then the AI handed it back: replied, not unanswered.
+    const repliedThere = message({ request: { ledger: [['create', null, 'open', '2026-11-09T09:05'], ['member_replied', 'open', 'checking', '2026-11-09T10:00'], ['hand_over', 'checking', 'open', '2026-11-09T10:30']] } })
     w.setNow('2026-11-11T09:00')
     expect(found('u-alice', on('message_unanswered')).pending).toBe(0)
     w.setNow('2026-11-11T09:10')
@@ -151,6 +158,7 @@ describe('the new kinds', () => {
     expect(items.map(i => [i.kind, i.recordId])).toEqual([['message_unanswered', id]])
     expect(items.map(i => i.recordId)).not.toContain(plain)
     expect(items.map(i => i.recordId)).not.toContain(waited)
+    expect(items.map(i => i.recordId)).not.toContain(repliedThere)
   })
 
   it('message_unanswered: only what the member reads', () => {
@@ -176,6 +184,8 @@ describe('the new kinds', () => {
     const id = meetingTask()
     const plain = w.ask('会議と関係ない', 'u-carol', 'u-alice')
     const started = meetingTask({ task: { state: 'in_progress', ledger: [['create', null, 'todo', '2026-11-09T10:00'], ['start', 'todo', 'in_progress', '2026-11-09T10:05']] } })
+    // Started, waited, and given back by the clock: touched once, never 手つかず.
+    const back = meetingTask({ task: { ledger: [['create', null, 'todo', '2026-11-09T09:00'], ['start', 'todo', 'in_progress', '2026-11-09T09:05'], ['wait', 'in_progress', 'waiting', '2026-11-09T09:06'], ['wait_over', 'waiting', 'todo', '2026-11-09T09:07']] } })
     w.setNow('2026-11-12T09:59')
     expect(found('u-alice', on('meeting_task_untouched')).items.filter(i => i.kind === 'meeting_task_untouched')).toEqual([])
     expect(found('u-alice', on('meeting_task_untouched')).pending).toBe(0)
@@ -184,6 +194,7 @@ describe('the new kinds', () => {
     expect(items.map(i => i.recordId)).toEqual([id])
     expect(items.map(i => i.recordId)).not.toContain(plain)
     expect(items.map(i => i.recordId)).not.toContain(started)
+    expect(items.map(i => i.recordId)).not.toContain(back)
   })
 
   it('meeting_task_untouched: only what the member reads', () => {
@@ -205,6 +216,9 @@ describe('the new kinds', () => {
   it('bundle_stalled: off by default; after 14 days with no entry, only for its 責任者 and never once done', () => {
     const id = project()
     project({ fields: { owner: 'u-bob' } })
+    // A record of a connection that was replaced (plugins.md "Old connection"): no 案件 of today's.
+    const old = project()
+    w.conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'crm', 'conn-old', 'acc', 'deal', '1', ?, ?)").run(old, TS)
     project({ state: 'done', ledger: [['create', null, 'active', '2026-11-09T10:00'], ['finish', 'active', 'done', '2026-11-09T11:00']] })
     w.setNow('2026-11-23T09:59')
     expect(found('u-alice', on('bundle_stalled')).pending).toBe(0)

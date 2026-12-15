@@ -91,12 +91,12 @@ export function insightWords(insight: Insight, data: InsightWordsData): InsightW
     case 'message_unanswered':
       return {
         line: `${title}に、まだ返事をしていません`,
-        evidence: `${e.waitingSince ? `${dayOnly(e.waitingSince)} に届きました。` : ''}${e.businessDays ?? 0}営業日、返事のお願いがそのままです。`,
+        evidence: `${e.waitingSince ? `${dayOnly(e.waitingSince)} に返事のお願いができてから、` : ''}${e.businessDays ?? 0}営業日、そのままです。`,
       }
     case 'meeting_task_untouched':
       return {
         line: `会議から出たやること${title}が、手つかずです`,
-        evidence: `${e.lastMovedAt ? `${dayOnly(e.lastMovedAt)} にあなたの担当になってから、` : ''}${e.businessDays ?? 0}営業日、動きがありません。`,
+        evidence: `${e.lastMovedAt ? `最後に動いたのは ${dayOnly(e.lastMovedAt)} で、` : ''}${e.businessDays ?? 0}営業日、始まっていません。`,
       }
     case 'bundle_stalled':
       return {

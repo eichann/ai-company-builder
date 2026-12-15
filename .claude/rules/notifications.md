@@ -774,13 +774,16 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   (`insightWords`, `INSIGHT_KIND_NAMES`); the server has one reader per thing read (`READERS`), each through the member's
   `visible` (their `recordReader` and the 見るだけ check), and only the readers of kinds on run (`insightReadsOn`). **The
   kinds of 2026-12-15, each off until the member turns it on** (their tuning; the types and states one copy,
-  `INSIGHT_READ_STATES`): `approval_waiting` — a pending 承認のお願い whose `next_actor` (else `assignee`) is the member, asked
+  `INSIGHT_READ_STATES`, the origin names `INSIGHT_ORIGINS`): `approval_waiting` — a pending 承認のお願い whose `next_actor` (else, none set, `assignee`: the server reads both the same way) is the member, asked
   by someone else, waiting N working hours (4) since it entered `pending`; `message_unanswered` — a 返事のお願い in `open` /
-  `preparing` assigned to the member, with an `interaction` origin the member reads, never once 返事待ち and not given back
-  by the clock (that is `reply_overdue`), N business days (2) since it was made; `meeting_task_untouched` — a `task` in
-  `todo` / `awaiting_acceptance` assigned to the member with a `meeting` origin **the member reads** (a meeting they do not
-  read never makes a task "from a meeting"), no entry for N business days (3); `bundle_stalled` — an open record of any
-  type implementing `bundle` whose `owner` is the member, no entry for N days (14). The origins reach the rules as link
+  `preparing` assigned to the member, with an `interaction` origin the member reads, never once 返事待ち, never replied in
+  the thread (the inbox's `member_replied`, even when the AI handed it back) and not given back by the clock (that is
+  `reply_overdue`), N business days (2) since it was made; `meeting_task_untouched` — a `task` in `todo` /
+  `awaiting_acceptance` assigned to the member with a `meeting` origin **the member reads** (a meeting they do not read
+  never makes a task "from a meeting"), never started (no entry ever took it to another state: a wait given back is
+  touched), no entry for N business days (3); `bundle_stalled` — an open record of any type implementing `bundle` whose
+  `owner` is the member, not of a replaced connection (`oldConnectionRecordIds`), no entry for N days (14). An absent
+  approver's delegate is not raised (decided: the absence notices and 決めること tell them). The origins reach the rules as link
   names only (`InsightRecord.origins`), and only for a target the member reads; the bundle flag from the type in force.
   Material: the entry's version the wait began at (approval, reply) or the last entry (task, まとまり) — a move is a new
   insight. Tests: `server/tests/unit/insights-kinds.test.ts` (each off by default, its threshold, owner-only / members-only /

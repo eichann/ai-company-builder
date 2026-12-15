@@ -29,7 +29,7 @@
  */
 import { addBusinessDays, addDays, businessDaysBetween, isBusinessDay, isCalendarDate, nextBusinessDay } from './business-days'
 import { companyNow, companyTimeMs, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from './calendar'
-import { acceptanceOf, CLOCK_ACTOR, proposalOf, WAIT_OVER, WAIT_OVER_ACTION, waitCameBack } from './core-types'
+import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, proposalOf, WAIT_OVER, WAIT_OVER_ACTION, waitCameBack } from './core-types'
 import { RECORD_ID_RE } from './records'
 
 /** The kinds, strongest first: one record shows only the first that applies. A closed list (stored as codes). */
@@ -576,6 +576,10 @@ export const INSIGHT_READ_STATES = Object.freeze({
   replyOwed: Object.freeze({ type: 'reply_request', states: Object.freeze(['open', 'preparing']) }),
   taskUntouched: Object.freeze({ type: 'task', states: Object.freeze(['todo', 'awaiting_acceptance']) }),
 })
+/** The states a task has been in while nobody started it (a task once in any other — in progress, waiting… — was touched). */
+const TASK_NOT_STARTED: readonly string[] = ['todo', 'awaiting_acceptance', 'preparing', 'proposed']
+/** The origin links the rules ask about (`InsightRecord.origins`): the server hands only these names, only for a target the member reads. */
+export const INSIGHT_ORIGINS: readonly string[] = Object.freeze(['meeting', 'interaction'])
 const APPROVAL = INSIGHT_READ_STATES.approval
 const REPLY_REQUEST = INSIGHT_READ_STATES.replyOwed
 const TASK_WORK_STATES: readonly string[] = INSIGHT_READ_STATES.taskUntouched.states
@@ -607,8 +611,9 @@ function approvalWaiting(rec: InsightRecord, c: Ctx): RuleHit | null {
 function messageUnanswered(rec: InsightRecord, c: Ctx): RuleHit | null {
   if (rec.type !== REPLY_REQUEST.type || rec.final || !REPLY_REQUEST.states.includes(rec.state)) return null
   if (nameOf(rec.fields.assignee) !== c.memberId || !(rec.origins ?? []).includes('interaction')) return null
-  // Waited on their side once already (返事待ち): no longer a reply the member owes.
-  if (rec.ledger.some(e => e.toState === 'waiting_reply') || waitCameBack(rec.type, rec.ledger)) return null
+  // Waited on their side once already (返事待ち), or someone of the company replied in the thread (the inbox's
+  // `member_replied`, even when the AI handed it back afterwards): no longer a reply the member owes.
+  if (rec.ledger.some(e => e.toState === 'waiting_reply' || e.action === INBOX_ACTIONS.memberReplied) || waitCameBack(rec.type, rec.ledger)) return null
   const made = rec.ledger[0]
   const since = c.local(made.at)
   if (!reached('message_unanswered', since, c)) return null
@@ -622,6 +627,8 @@ function messageUnanswered(rec: InsightRecord, c: Ctx): RuleHit | null {
 function meetingTaskUntouched(rec: InsightRecord, c: Ctx): RuleHit | null {
   if (rec.type !== INSIGHT_READ_STATES.taskUntouched.type || rec.final || !TASK_WORK_STATES.includes(rec.state)) return null
   if (nameOf(rec.fields.assignee) !== c.memberId || !(rec.origins ?? []).includes('meeting')) return null
+  // Started once (in progress, then a wait the clock gave back…): touched, never 手つかず.
+  if (rec.ledger.some(e => e.toState !== null && !TASK_NOT_STARTED.includes(e.toState))) return null
   const last = lastEntry(rec)
   const since = c.local(last.at)
   if (!reached('meeting_task_untouched', since, c)) return null

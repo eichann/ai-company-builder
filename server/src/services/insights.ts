@@ -29,7 +29,7 @@
 import { insightWords } from '../../shared/core/insight-words'
 import { fromEnoughMembers, SMALL_GROUP_FLOOR } from '../../shared/core/small-group-floor'
 import {
-  defaultInsightTuning, findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_KINDS, INSIGHT_LIMITS, INSIGHT_READ_STATES, INSIGHT_TUNING_MAX_LENGTH, insightReadsOn, isInsightActedAction,
+  defaultInsightTuning, findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_KINDS, INSIGHT_LIMITS, INSIGHT_ORIGINS, INSIGHT_READ_STATES, INSIGHT_TUNING_MAX_LENGTH, insightReadsOn, isInsightActedAction,
   isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey, parseInsightMuteKey, readInsightTuning, reviewDecision, snoozeUntil,
   type Insight, type InsightKind, type InsightReads, type InsightReview, type InsightTuning,
 } from '../../shared/core/insights'
@@ -70,8 +70,6 @@ export const MARKS_PER_MEMBER = 2000
 const NOTICES_READ = 500
 /** The types the rules look at: the reply kinds' (`WAIT_OVER`), the asked kinds' and a meeting's tasks (`task`). */
 const ASKED_TYPE = 'task'
-/** The origin links the rules ask about (only their names, and only when the member reads the record they point to). */
-const ORIGINS_READ: readonly string[] = ['meeting', 'interaction']
 
 export interface InsightServiceDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
@@ -144,8 +142,16 @@ export function createInsightService(deps: InsightServiceDeps) {
           types: [ASKED_TYPE], states, fields: [{ name: 'requested_by', values: [member.userId] }],
         }, SCAN_MAX))
       },
-      // The pending 承認のお願い waiting on the member (the server put the approver in `next_actor` and `assignee`).
-      approvals: () => byState(INSIGHT_READ_STATES.approval, 'next_actor'),
+      // The pending 承認のお願い waiting on the member: their `next_actor`, else (none set) their `assignee` — the rule's
+      // own order (`approvalWaiting`), so the two never disagree.
+      approvals: () => {
+        const of = INSIGHT_READ_STATES.approval
+        if (!types.has(of.type)) return NONE
+        const actor = records.candidates({ types: [of.type], states: [...of.states], fields: [{ name: 'next_actor', values: [member.userId] }] }, SCAN_MAX)
+        const assigned = records.candidates({ types: [of.type], states: [...of.states], fields: [{ name: 'assignee', values: [member.userId] }, { name: 'next_actor', values: [null] }] }, SCAN_MAX)
+        const got = visible([...actor, ...assigned])
+        return { rows: got.rows, scanned: Math.max(actor.length, assigned.length) }
+      },
       // The 返事のお願い the member owes (their turn, or their AI preparing the reply).
       unanswered: () => byState(INSIGHT_READ_STATES.replyOwed, 'assignee'),
       // The open やること assigned to the member (the rules keep those with a meeting origin).
@@ -154,9 +160,11 @@ export function createInsightService(deps: InsightServiceDeps) {
       bundles: () => {
         const bundleTypes = bundleTypesOf()
         const states = [...new Set(bundleTypes.flatMap(openStates))]
-        return bundleTypes.length === 0 || states.length === 0 ? NONE : visible(records.candidates({
-          types: bundleTypes, states, fields: [{ name: 'owner', values: [member.userId] }],
-        }, SCAN_MAX))
+        if (bundleTypes.length === 0 || states.length === 0) return NONE
+        // A deal of a connection that was replaced is no 案件 of today's (plugins.md "Old connection"): never stalled.
+        const old = new Set(handle.plugins.oldConnectionRecordIds())
+        const got = visible(records.candidates({ types: bundleTypes, states, fields: [{ name: 'owner', values: [member.userId] }] }, SCAN_MAX))
+        return { rows: got.rows.filter(r => !old.has(r.id)), scanned: got.scanned }
       },
     }
     const gathered = insightReadsOn(tuning).map(r => READERS[r]())
@@ -173,7 +181,7 @@ export function createInsightService(deps: InsightServiceDeps) {
     // when the member reads what they point to (a meeting they do not read is never said to be there).
     const outLinks = records.linksFrom(ids)
     const preparedLinks = outLinks.filter(l => l.name === 'prepared' && l.targetId !== null)
-    const originLinks = outLinks.filter(l => ORIGINS_READ.includes(l.name) && l.targetId !== null)
+    const originLinks = outLinks.filter(l => INSIGHT_ORIGINS.includes(l.name) && l.targetId !== null)
     const originsRead = new Set(records.byIds([...new Set(originLinks.map(l => l.targetId as string))]).filter(r => reader.record(r)).map(r => r.id))
     const targets = new Map(records.byIds([...new Set(preparedLinks.map(l => l.targetId as string))]).filter(r => reader.record(r)).map(r => [r.id, r]))
     const targetStates = new Map(records.states([...targets.keys()]).map(s => [s.recordId, s]))
