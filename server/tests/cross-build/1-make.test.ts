@@ -72,7 +72,7 @@ describe.skipIf(!CROSS_DB)('cross-build 1/3: a database as 4b-1 leaves it', () =
     const alice = { companyId: CO, userId: 'xb-alice', role: 'member' }
     const as = (user: string, method: string, path: string, body?: unknown) => call(user, method, `/api/companies/${CO}${path}`, body)
     const item = ok(services.skillShelf.publish(owner, { kind: 'skill', departmentId: null, name: 'interview-report', files: [{ path: 'SKILL.md', base64: Buffer.from('# 面談報告書\n下書きを作る。').toString('base64') }], expectedVersion: null })).item.id
-    const task = (title: string) => ok(services.recordEngine.create(alice, HUMAN, { type: 'task', title, fields: { assignee: 'xb-alice' } })).record.id
+    const task = (title: string) => ok(services.recordEngine.create(alice, HUMAN, { type: 'task', title, place: 'company', fields: { assignee: 'xb-alice' } })).record.id
     const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
     const complete = async (id: string) => ok(await services.recordEngine.act(alice, HUMAN, id, 'complete', { expectedVersion: versionOf(id) }))
     const reopen = async (id: string) => ok(await services.recordEngine.act(alice, HUMAN, id, 'reopen', { expectedVersion: versionOf(id) }))
