@@ -207,6 +207,10 @@ describe('the meeting check (B PR 5a-2)', () => {
     expect(jobRunRouteAllowed(grant, 'GET /minutes/:recordId/text', () => false)).toBe(false)
     expect(jobRunRouteAllowed(grant, 'GET /minutes/:recordId/text')).toBe(false)
     expect(jobRunRouteAllowed({ ...grant, routes: ['GET /item/:recordId'] }, 'GET /minutes/:recordId/text', () => true)).toBe(false)
+    // A grant saved with a retired route name still parses (the job keeps running); the name reaches nothing.
+    const saved = edit(meetingJob(), 'grant.routes', ['GET /item/:recordId', 'GET /minutes/:recordId/text', 'POST /minutes/:recordId/bundle'])
+    expect(problems(saved)).toEqual([])
+    expect(jobRunRouteAllowed(parsed(saved).grant, 'POST /minutes/:recordId/bundle', () => true)).toBe(false)
   })
 })
 
