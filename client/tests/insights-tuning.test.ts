@@ -156,3 +156,41 @@ test('the kinds the server looked for are kept; an older server that says none �
   assert.deepEqual(watch.state('co').watching, ['nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted'])
   watch.stop()
 })
+
+test('a tuning saved while the review is on its way: its answer is neither kept nor told; the new read is', async () => {
+  const checkedAt = companyNow(Date.parse('2026-11-30T01:00:00Z'), DEFAULT_COMPANY_TIME_ZONE)
+  const item = (n: number) => ({
+    key: `asked_overdue:task-abc00${n}:d20261126`, kind: 'asked_overdue', recordId: `task-abc00${n}`, recordType: 'task', since: '2026-11-26T09:00',
+    head: true, evidence: {}, words: { line: `件${n}`, evidence: '根拠' },
+  })
+  let release: (() => void) | null = null
+  let posts = 0
+  const fetchImpl = (async (_url: string, init: RequestInit) => {
+    if (init.method === 'POST') {
+      posts += 1
+      if (posts === 1) await new Promise<void>(r => { release = r })
+      return Response.json({ success: true, data: { available: true, checkedAt, coverage: [], items: [item(posts)], pending: 0, review: { due: false, fresh: [item(posts).key], desktop: true }, mutedKinds: [] } })
+    }
+    return Response.json({ success: true, data: { available: true, checkedAt, coverage: [], items: [], pending: 1, review: { due: true, fresh: [], desktop: false }, mutedKinds: [] } })
+  }) as unknown as typeof fetch
+  let sent: InsightTuningInput | null = null
+  const told: string[][] = []
+  const watch = createInsightsWatch({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {}, fetch: fetchImpl,
+    log: { warn: () => {} }, now: () => Date.parse('2026-11-30T01:00:00Z'), random: () => 0,
+    setTimeout: () => ({}), clearTimeout: () => {},
+    tuningOf: () => sent,
+    onReviewed: (_co, r) => { told.push(r.fresh) },
+  })
+  watch.watch('co')
+  const first = watch.refreshNow('co')
+  while (!release) await new Promise(r => setImmediate(r))
+  sent = { kinds: { asked_overdue: { on: false } } }
+  const changed = watch.tuningChanged('co')
+  ;(release as unknown as () => void)()
+  await first
+  await changed
+  assert.deepEqual(told, [[item(2).key]])
+  assert.deepEqual(watch.state('co').items.map(i => i.key), [item(2).key])
+  watch.stop()
+})

@@ -21,11 +21,14 @@ import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
 import { insightsRoute } from '../../src/routes/insights'
 import { taskSettingsRoute } from '../../src/routes/task-settings'
+import { recordsRoute } from '../../src/routes/records'
+import { services } from '../../src/composition'
 import { INSIGHT_TUNING_MAX_LENGTH } from '../../../shared/core/insights'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', insightsRoute)
 app.route('/api/companies/:companyId', taskSettingsRoute)
+app.route('/api/companies/:companyId', recordsRoute)
 
 const CO = 'insight-bodies-co'
 const ts = () => new Date().toISOString()
@@ -47,6 +50,12 @@ beforeAll(async () => {
   }
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
   ensureCompanyScope(db, CO)
+  // A Monday inside working hours, company time: a review is due.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-09T10:00:00+09:00'))
+  currentUser.id = 'u-owner'
+  await app.request(`/api/companies/${CO}/records/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) })
+  await services.records.refreshIndex({ companyId: CO, userId: 'u-owner', role: 'owner' })
   currentUser.id = 'u-alice'
   const on = await app.request(`/api/companies/${CO}/me/work-switches`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ switch: 'insights', on: true }),
@@ -58,14 +67,20 @@ describe('a body that may be left out is never read as left out when it is broke
   it('the review: not JSON or too long → 400 and no review written; none or a JSON body → the review', async () => {
     expect(await post('/me/insights-review', '{"tuning":')).toMatchObject({ status: 400 })
     expect(await post('/me/insights-review', JSON.stringify({ tuning: {} }).padEnd(INSIGHT_TUNING_MAX_LENGTH + 64, ' '))).toMatchObject({ status: 400 })
+    expect(await post('/me/insights-review', 'null')).toMatchObject({ status: 400 })
     expect(surfaces().n).toBe(0)
+    // A body left out is a review that happens (a row written); so is a JSON body.
     expect((await post('/me/insights-review')).status).toBe(200)
+    expect(surfaces().n).toBe(1)
+    vi.setSystemTime(new Date('2026-11-09T11:00:00+09:00'))
     expect((await post('/me/insights-review', JSON.stringify({ tuning: { freshPerDay: 1 } }))).status).toBe(200)
   })
 
   it('「確認した」: not JSON → 400 before the key is even looked up; nothing or {} reaches the record check', async () => {
     const key = '/me/insights/asked_not_accepted:task-nosuch01:v1/checked'
     expect(await post(key, 'not json')).toMatchObject({ status: 400 })
+    expect(await post(key, '   ')).toMatchObject({ status: 400 })
+    expect(await post(key, 'null')).toMatchObject({ status: 400 })
     expect(await post(key)).toMatchObject({ status: 404, body: { code: 'INSIGHT_NOT_FOUND' } })
     expect(await post(key, '{}')).toMatchObject({ status: 404, body: { code: 'INSIGHT_NOT_FOUND' } })
   })
