@@ -358,6 +358,18 @@ what git actually sees through the app's `createGit`.
   The recovery compares mode as well as blob id (`sameEntry`): a `chmod +x` alone is refused by the
   server, and a path taken for unchanged was refused at every sync, holding the member's other work
   back (also for `[WRITE_DENIED]`).
+  Every recovery that replaces or removes files (`[PROTECTED_CONFIG]`, `[WRITE_DENIED]`,
+  `[RESERVED_PATH]`) reads a path in a commit through one lookup, `treeEntryAt`
+  (`protected-config.ts`), and does all its lookups (the exact move put back included) before
+  `reset --soft`: only an empty answer is "not there"; a lookup that fails (a lock, a missing object)
+  stops the recovery before it changes anything (`ProtectedConfigRecoveryError`, 「…自動で直すのを止めました。このファイルには手を付けていません。…」; with both `[PROTECTED_CONFIG]` and `[WRITE_DENIED]` the first section may already be restored, so the sentence speaks only of that file).
+  Read as "not there", it replaced or deleted the member's file without a backup, or shared the
+  deletion of a moved file's old path. `[RESERVED_PATH]` removes from disk only what it just backed
+  up, and stops (「…自動で外せない形で…」) when the listed path is a folder or nested repository in the
+  member's commit (it was a file only in an earlier one): `rm -rf` once took that folder unbacked.
+  Tests: 「[RESERVED_PATH] at a path that is a folder now…」, 「[WRITE_DENIED]: a lookup of where a
+  moved file came from…」 and 「a lookup that fails on the member's / server's
+  version…」 in `client/tests/protected-config.test.ts` (each fails on the code before the fix).
 - A pull that fails without a rebase, while origin/main holds commits HEAD lacks, ends the sync with
   `pull_failed` (「サーバーの最新の内容を受け取れなかった…」), nothing moved. It used to go on and report
   「同期が完了しました」, with the member missing the server's changes for good (a look-alike path on a

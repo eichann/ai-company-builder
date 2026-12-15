@@ -213,6 +213,9 @@ one sync keeps local. Tests: `client/tests/sync/large-files.test.ts`.
     origin/main`, put the listed paths back to the server's version (protected first; an exact
     move into a denied folder is moved back), commit, push once. Cancel / no window →
     `errorType` `protected_config` / `write_denied` with the file list, offered again next sync.
+  - Both recoveries above that remove or replace files look every path up before anything
+    changes, through one lookup (`treeEntryAt`): a lookup that fails is not "not there", it stops
+    the recovery with every file in place (`sync-guards.md` "Rejection recovery").
   - `[HOOK_ERROR]` — the server could not run its checks; nothing was accepted; retry later.
   - The server's limits on receiving (`push-check.md` "Limits on receiving", `pushRefusalOf`): no second push to
     `master` (the same data again). Too large → `errorType: 'push_too_large'`, `PUSH_TOO_LARGE_MESSAGE`, no

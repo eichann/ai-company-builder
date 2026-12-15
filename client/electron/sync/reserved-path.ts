@@ -31,7 +31,7 @@ import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
 import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
-import { ProtectedConfigRecoveryError } from '../protected-config'
+import { ProtectedConfigRecoveryError, treeEntryAt } from '../protected-config'
 import { reservedPathMessage } from '../../../shared/types/private-folders'
 import { moveInto, pruneEmptyUp } from './private-folders'
 import { pathPrefixes } from './path-check'
@@ -231,14 +231,38 @@ export async function untrackReservedPaths(options: {
     throw new ProtectedConfigRecoveryError('サーバーの最新状態を取り込めていないため、自動で外せませんでした。もう一度同期してください。')
   }
 
+  // Look everything up before changing anything: a lookup that fails stops
+  // here (treeEntryAt), with every file still in place.
+  const blobs: Array<{ file: string; mode: string; oid: string }> = []
+  for (const file of paths) {
+    const entry = await treeEntryAt(git, localHead, file)
+    // None: only an intermediate commit had it, the squash drops it.
+    if (!entry) continue
+    // A folder (or a nested repository) there now holds work that cannot be
+    // backed up as one file: removing it would lose it.
+    if (entry.type !== 'blob') {
+      throw new ProtectedConfigRecoveryError(`「${file}」は自動で外せない形で変更されています。管理者に相談してください。`)
+    }
+    blobs.push({ file, mode: entry.mode, oid: entry.oid })
+  }
+  // An exact move into the folder: the path it came from, which the server
+  // still has with the same content and the index lacks (the squash keeps the index).
+  const moveBacks: Array<{ file: string; oid: string }> = []
+  if (blobs.length > 0) {
+    const oids = new Set(blobs.map(b => b.oid))
+    const deleted = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', upstreamHash]))
+      .split('\0').filter(Boolean)
+    for (const file of deleted) {
+      if (paths.includes(file)) continue
+      const entry = await treeEntryAt(git, upstreamHash, file)
+      if (entry && oids.has(entry.oid)) moveBacks.push({ file, oid: entry.oid })
+    }
+  }
+
   // 1. Back up the member's version (binary-safe, from the commit).
   const backedUp: string[] = []
   const movedOids = new Set<string>()
-  for (const file of paths) {
-    const entry = (await git.raw(['ls-tree', '-z', localHead, '--', literalPathspec(file)]).catch(() => '')).split('\0')[0]
-    if (!entry) continue // only an intermediate commit had it: the squash drops it
-    const [mode, type, oid] = entry.slice(0, entry.indexOf('\t')).split(' ')
-    if (type !== 'blob') continue
+  for (const { file, mode, oid } of blobs) {
     const dest = path.join(backupPath, file)
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     const content: Buffer = await git.binaryCatFile(['-p', oid])
@@ -265,27 +289,23 @@ export async function untrackReservedPaths(options: {
   await git.raw(['reset', '--soft', upstreamHash])
   for (const file of paths) {
     await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', literalPathspec(file)])
-    if (keepOnDisk(file)) continue
+    // Only what was just backed up leaves the disk: a file (or link), never a
+    // folder made there since.
+    if (keepOnDisk(file) || !backedUp.includes(file)) continue
     const full = path.join(repoPath, file)
-    fs.rmSync(full, { recursive: true, force: true })
+    if (fs.lstatSync(full, { throwIfNoEntry: false })?.isDirectory()) continue
+    fs.rmSync(full, { force: true })
     pruneEmptyUp(path.dirname(full), repoPath)
   }
 
-  // 4. An exact move into the folder: put the file back where it was.
+  // 4. An exact move into the folder: put the file back where it was (decided
+  //    in moveBacks before anything changed).
   const restoredMoves: string[] = []
-  if (movedOids.size > 0) {
-    const deleted = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', upstreamHash]))
-      .split('\0').filter(Boolean)
-    for (const file of deleted) {
-      if (paths.includes(file)) continue
-      const entry = (await git.raw(['ls-tree', '-z', upstreamHash, '--', literalPathspec(file)]).catch(() => '')).split('\0')[0]
-      const oid = entry ? entry.slice(0, entry.indexOf('\t')).split(' ')[2] : ''
-      if (oid && movedOids.has(oid) && !fs.existsSync(path.join(repoPath, file))) {
-        await git.raw(['checkout', upstreamHash, '--', literalPathspec(file)])
-        movedOids.delete(oid)
-        restoredMoves.push(file)
-      }
-    }
+  for (const { file, oid } of moveBacks) {
+    if (!movedOids.has(oid) || fs.existsSync(path.join(repoPath, file))) continue
+    await git.raw(['checkout', upstreamHash, '--', literalPathspec(file)])
+    movedOids.delete(oid)
+    restoredMoves.push(file)
   }
 
   // 5. Commit what is left.
