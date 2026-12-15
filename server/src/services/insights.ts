@@ -29,7 +29,7 @@
 import { insightWords } from '../../shared/core/insight-words'
 import { fromEnoughMembers, SMALL_GROUP_FLOOR } from '../../shared/core/small-group-floor'
 import {
-  defaultInsightTuning, findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_LIMITS, INSIGHT_TUNING_MAX_LENGTH, insightReadsOn, isInsightActedAction,
+  defaultInsightTuning, findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_KINDS, INSIGHT_LIMITS, INSIGHT_TUNING_MAX_LENGTH, insightReadsOn, isInsightActedAction,
   isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey, parseInsightMuteKey, readInsightTuning, reviewDecision, snoozeUntil,
   type Insight, type InsightKind, type InsightReads, type InsightReview, type InsightTuning,
 } from '../../shared/core/insights'
@@ -291,6 +291,7 @@ export function createInsightService(deps: InsightServiceDeps) {
       pending: decision.pending,
       review: { due: dueNow, fresh: reviewed ? decision.fresh : [], desktop: reviewed && decision.desktop },
       mutedKinds,
+      watching: INSIGHT_KINDS.filter(k => tuning.kinds[k].on),
     }
   }
 

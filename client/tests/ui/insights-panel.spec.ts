@@ -224,6 +224,17 @@ test(`the switch on with nothing to show — the compact head row: とまり at 
   expectNoPageErrors(state)
 })
 
+test('every kind turned off: the head row and 見張っているもの say so — nothing reads as 「何も止まっていない」', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', insights: 'empty-none-watched' })
+  await inboxButton(page).click()
+  await expect(panel(page).getByRole('heading')).toHaveText('見張っている種類がありません')
+  await panel(page).getByRole('button', { name: '見張っているもの' }).click()
+  const watched = page.getByRole('dialog', { name: '見張っているもの' })
+  await expect(watched).toContainText('どの種類もオフです')
+  await expect(watched).not.toContainText('頼んだやること')
+  expectNoPageErrors(state)
+})
+
 test('the switch on, off line with nothing to show: the head row says so honestly and とまり stands still', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { inbox: '1', insights: 'empty-offline' })
   await inboxButton(page).click()

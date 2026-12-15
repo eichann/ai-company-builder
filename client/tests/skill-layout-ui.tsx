@@ -802,7 +802,7 @@ if (params.get('insights')) {
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const insightsState = (): InsightsState => mode === 'off'
     ? NO_INSIGHTS
-    : { available: true, checkedAt: mode === 'unchecked' ? '' : `${today}T${mode === 'offline' || mode === 'empty-offline' ? '14:05' : '14:30'}`, coverage: [], items, pending: 0, mutedKinds: [], unreached: mode === 'offline' || mode === 'empty-offline' || mode === 'unchecked' }
+    : { available: true, checkedAt: mode === 'unchecked' ? '' : `${today}T${mode === 'offline' || mode === 'empty-offline' ? '14:05' : '14:30'}`, coverage: [], items, pending: 0, mutedKinds: [], watching: mode === 'empty-none-watched' ? [] : ['nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted'], unreached: mode === 'offline' || mode === 'empty-offline' || mode === 'unchecked' }
   Object.assign(api, {
     getInsightsState: async (companyId: string) => { record('getInsightsState', [companyId]); return insightsState() },
     refreshInsights: async (companyId: string) => { record('refreshInsights', [companyId]); return insightsState() },

@@ -21,10 +21,13 @@
 import { Hono } from 'hono'
 import { services } from '../composition'
 import { refusal } from './respond'
-import { companyMember, serviceBody } from './guards'
+import { INSIGHT_TUNING_MAX_LENGTH } from '../../shared/core/insights'
+import { companyMember, optionalServiceBody, serviceBody } from './guards'
 
 export const insightsRoute = new Hono()
 const { insights } = services
+/** A review's `{ tuning }` (the tuning as long as the query may carry it) or 確認した's `{}`: nothing longer is read. */
+const INSIGHT_BODY_MAX_CHARS = INSIGHT_TUNING_MAX_LENGTH + 32
 
 // The member's tuning comes with each read (kept in their app, never on the server): `?tuning=<JSON>`.
 insightsRoute.get('/me/insights', companyMember, (c) => {
@@ -35,7 +38,7 @@ insightsRoute.get('/me/insights', companyMember, (c) => {
 
 // A POST, not part of the GET: a GET is never a write (another site can make a browser send one). The session
 // cookie is SameSite=Lax, so a cross-site POST arrives without it (401); the app sends it from its main process.
-insightsRoute.post('/me/insights-review', companyMember, serviceBody, (c) => {
+insightsRoute.post('/me/insights-review', companyMember, optionalServiceBody(INSIGHT_BODY_MAX_CHARS), (c) => {
   const tuning = insights.tuningOf({ body: c.var.body })
   if (!tuning.ok) return refusal(c, tuning)
   return c.json({ success: true, data: insights.review(c.var.member, tuning.value) }, 200)
@@ -51,7 +54,7 @@ insightsRoute.post('/me/insights/:key/dismiss', companyMember, serviceBody, (c) 
   return r.ok ? c.json({ success: true, data: r.value }, 200) : refusal(c, r)
 })
 
-insightsRoute.post('/me/insights/:key/checked', companyMember, serviceBody, (c) => {
+insightsRoute.post('/me/insights/:key/checked', companyMember, optionalServiceBody(INSIGHT_BODY_MAX_CHARS), (c) => {
   const r = insights.checked(c.var.member, c.req.param('key'), c.var.body)
   return r.ok ? c.json({ success: true, data: r.value }, 200) : refusal(c, r)
 })

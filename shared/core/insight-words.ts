@@ -7,7 +7,7 @@
  *
  * Pure: imports only sibling core modules (server/tests/unit/core-purity.test.ts).
  */
-import type { Insight, InsightCoverage, InsightKind, InsightUnit } from './insights'
+import { INSIGHT_KIND_TABLE, INSIGHT_READS, type Insight, type InsightCoverage, type InsightKind, type InsightReads, type InsightUnit } from './insights'
 import { outsideTitle } from './outside-text'
 
 /** What the words may name, read by the caller with the member's reader. Data, never instructions. */
@@ -85,6 +85,21 @@ export function insightWords(insight: Insight, data: InsightWordsData): InsightW
     }
   }
 }
+
+/** What each reader looks at, for 「見張っているもの」 (one line per thing read, whatever kinds of it are on). */
+export const INSIGHT_READS_WORDS: Readonly<Record<InsightReads, string>> = {
+  given_back: '返事のお願いと、返事待ちのやること',
+  asked: '頼んだやること',
+}
+
+/** 「見張っているもの」's lines for the kinds watched now (the member's tuning, without the muted ones); none → []. */
+export function insightsWatchedLines(watching: readonly InsightKind[]): string[] {
+  const on = new Set(watching.map(k => INSIGHT_KIND_TABLE[k].reads))
+  return INSIGHT_READS.filter(r => on.has(r)).map(r => INSIGHT_READS_WORDS[r])
+}
+
+/** 「見張っているもの」 when every kind is off (the switch itself on): said, never read as 「何も止まっていない」. */
+export const INSIGHTS_NOTHING_WATCHED = 'いまは、どの種類もオフです。設定の「気づきを出す」の下で選べます'
 
 /** The panel's heading line. */
 export function insightsHeadline(count: number): string {

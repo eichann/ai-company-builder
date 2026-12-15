@@ -191,6 +191,9 @@ describe('the server takes the tuning from the read (never stored)', () => {
     const before = JSON.stringify(conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all())
     expect(insights.list(m('u-alice')).pending).toBe(2)
     expect(insights.list(m('u-alice'), tuned(t => { t.kinds.asked_not_accepted.on = false })).pending).toBe(0)
+    // The answer says which kinds this read looked for (the panel's 「見張っているもの」).
+    expect(insights.list(m('u-alice'), tuned(t => { t.kinds.asked_not_accepted.on = false })).watching).not.toContain('asked_not_accepted')
+    expect(insights.list(m('u-alice')).watching).toEqual(['nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted'])
     expect(insights.list(m('u-alice'), tuned(t => { t.kinds.asked_not_accepted.threshold = 10 })).pending).toBe(0)
     const reviewed = insights.review(m('u-alice'), tuned(t => { t.freshPerDay = 1; t.desktopPerDay = 0 }))
     expect(reviewed.review.fresh).toHaveLength(1)

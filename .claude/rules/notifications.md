@@ -973,7 +973,7 @@ the server's; the app draws the answer.
   coverage) → `stale`, which stands still (owner decision 「確かめられていない」はじっと止まる), insights → `noticed`, none →
   `idle`; reduced motion moves nothing (the watch's CSS). The region's name is 「気づき」 (`INSIGHTS_NAME`, D12). 「気になることが N
   件あります」 (`insightsHeadline`), 「14:30 に確かめました」 (the server's `checkedAt`, `insightsCheckedLine`), ［見張っているもの］
-  (what is watched, 「サーバーで … に確かめました」, 確かめられていないもの plus the fixed 「ACB の外…で送ったメールの返事待ちは見ていません」).
+  (what the kinds on look at — `view.watched`, below "The member's tuning" —, 「サーバーで … に確かめました」, 確かめられていないもの plus the fixed 「ACB の外…で送ったメールの返事待ちは見ていません」).
   Then 「確かめられていないもの」 lines (`insightsUncheckedLines`: off line since `checkedAt`, the server's coverage) and,
   always and small, 「ACB の外（Gmail から直接など）で送ったメールの返事待ちは見ていません」 (`INSIGHTS_NEVER_SEEN`). A card
   each for the server's `head` items, **3 at most** (`INSIGHT_HEAD_MAX`); the rest — and what the server keeps quiet —
@@ -1046,6 +1046,15 @@ the server's; the app draws the answer.
   `INSIGHT_TUNING_LIMITS`) — the app never keeps or sends a value it refuses, and the server answers 400 `BAD_INSIGHT_TUNING`
   (nothing read, nothing written) for one out of bounds, another key, not JSON or over 2000 characters. A kind turned off is
   not read at all (its reader does not run: `insightReadsOn`). The desktop's own day limit takes `desktopPerDay` too (0: none).
+  **The bodies** (Codex review 1): the review and 「確認した」 take `optionalServiceBody` (`routes/guards.ts`): nothing → left
+  out; not JSON or longer than the tuning may be → 400, nothing written (never read as left out, which would review with the
+  defaults or put an insight away; `tests/integration/insights-bodies.test.ts`). **A tuning saved while a read is on its way**:
+  the read does not review with the old one (`watch.ts` compares the tuning again after GET; the read the change asked for
+  reviews). A save the disk refused leaves the kept tuning as it was (a new config object to `save`). **［見張っているもの］
+  follows the tuning**: the answer's additive `watching` (the kinds this read looked for; an older server's answer without
+  it → the kinds on by default) less the muted kinds gives the lines (`insightsWatchedLines`, one per thing read,
+  `INSIGHT_READS_WORDS`); none → 「見張っている種類がありません」 and 「いまは、どの種類もオフです…」 (silence never reads as
+  「何も止まっていない」).
   Tests: `server/tests/unit/insights-tuning.test.ts`, `client/tests/insights-tuning.test.ts`, `insights-desktop.test.ts`
   「the member's own day limit…」, `tests/ui/my-switches.spec.ts` — mutation-checked. 確認した: `server/tests/unit/insights-checked.test.ts`,
   `insights-watch.test.ts`, `tests/ui/insights-panel.spec.ts` 「「確認した」 on the card itself…」, `admin/tests/insight-counts.test.tsx`.

@@ -54,6 +54,11 @@ export interface InsightsAnswer {
   review: { due: boolean; fresh: string[]; desktop: boolean }
   /** Kinds the member turned off (「この種類は出さない」). */
   mutedKinds: InsightKind[]
+  /**
+   * The kinds this read looked for (the member's tuning: those on). Additive: an older server answers none — the app
+   * then reads the kinds on by default.
+   */
+  watching?: InsightKind[]
 }
 
 export interface InsightMarkAnswer {

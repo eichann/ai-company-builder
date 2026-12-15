@@ -4,7 +4,7 @@ import { Button } from '../../../shared/ui/primitives'
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
 import { useDismiss } from '../../../shared/hooks/useDismiss'
 import type { WatchState } from '../../../../shared/watch-character'
-import { DISMISS_REASONS, INSIGHTS_NAME, INSIGHTS_NEVER_SEEN, INSIGHTS_WATCHED, insightsConsultationsLine, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
+import { DISMISS_REASONS, INSIGHTS_NAME, INSIGHTS_NEVER_SEEN, insightsConsultationsLine, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
 import type { InsightDismissReason, InsightSnooze } from '../../../../shared/insights'
 
 export interface InsightsPanelProps {
@@ -141,7 +141,7 @@ function Watched({ view, tomariShown }: { view: InsightsPanelView; tomariShown: 
         <div role="dialog" aria-label="見張っているもの" data-insights-watched
           className="absolute right-0 top-full z-menu mt-1 w-72 rounded-card border border-[color:var(--color-border)] bg-surface-raised p-3 text-small text-text shadow-pop">
           <p className="font-strong">見張っているもの</p>
-          <ul className="mt-1 list-disc pl-4 text-text-muted">{INSIGHTS_WATCHED.map(w => <li key={w}>{w}</li>)}</ul>
+          <ul className="mt-1 list-disc pl-4 text-text-muted">{view.watched.map(w => <li key={w}>{w}</li>)}</ul>
           <p data-insights-consultations className="mt-1 text-text-muted">{insightsConsultationsLine(tomariShown)}</p>
           {view.checked && <p className="mt-2 text-text-muted">サーバーで {view.checked}</p>}
           <p className="mt-2 font-strong">確かめられていないもの</p>

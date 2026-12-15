@@ -23,7 +23,7 @@
 
 import { companyNow, companyTimeMs, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import {
-  INSIGHT_LIMITS, inWorkingHours, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey, type InsightTuningInput,
+  INSIGHT_KIND_TABLE, INSIGHT_KINDS, INSIGHT_LIMITS, inWorkingHours, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey, type InsightTuningInput,
 } from '../../../../shared/core/insights'
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { InsightCoverage, InsightItem, InsightKind } from '../../../../shared/types/insights'
@@ -136,8 +136,12 @@ export function insightsAnswerOf(data: unknown): Parsed | null {
   }
   const coverage = COVERAGE.filter(c => (data.coverage as unknown[]).includes(c))
   const mutedKinds = Array.isArray(data.mutedKinds) ? [...new Set(data.mutedKinds.filter(isInsightKind))] as InsightKind[] : []
+  // An older server says nothing: it looked for the kinds on by default.
+  const watching = Array.isArray(data.watching)
+    ? [...new Set(data.watching.filter(isInsightKind))] as InsightKind[]
+    : INSIGHT_KINDS.filter(k => INSIGHT_KIND_TABLE[k].on)
   return {
-    state: { available: true, checkedAt: data.checkedAt, coverage, items, pending: data.pending, mutedKinds, unreached: false },
+    state: { available: true, checkedAt: data.checkedAt, coverage, items, pending: data.pending, mutedKinds, watching, unreached: false },
     due: review.due,
     // Only keys among the kept items (a key the answer does not show is no notification).
     fresh: Array.isArray(review.fresh) ? [...new Set(review.fresh.filter((k): k is string => typeof k === 'string' && seen.has(k)))] : [],
@@ -254,7 +258,11 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
     let outcome = settle(companyId, s, first)
     if (outcome === ENDED) return
     let reviewedNow = false
-    if (outcome && outcome.due && outcome.state.pending > 0) {
+    // The tuning changed while GET was on its way (the member saved another): no review with the old one — the read
+    // the change asked for reviews with the new one.
+    const tuningNow = deps.tuningOf?.(companyId) ?? null
+    const sameTuning = JSON.stringify(tuningNow) === JSON.stringify(tuning)
+    if (outcome && outcome.due && outcome.state.pending > 0 && sameTuning) {
       const reviewed = await call(companyId, 'POST', '/me/insights-review', tuning ? { tuning } : undefined)
       if (stale()) return
       // The review's answer is the newer state; if it failed, GET's answer stands (the next read reviews) — unless

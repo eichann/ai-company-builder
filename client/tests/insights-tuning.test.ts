@@ -97,3 +97,62 @@ test('the watch sends the tuning with the read and the review, read again at eac
   assert.deepEqual(calls[1].body, { tuning: sent })
   watch.stop()
 })
+
+test('a tuning saved while a read is on its way: no review with the old one; the next read reviews with the new one', async () => {
+  const posts: unknown[] = []
+  const checkedAt = companyNow(Date.parse('2026-11-30T01:00:00Z'), DEFAULT_COMPANY_TIME_ZONE)
+  const data = { available: true, checkedAt, coverage: [], items: [], pending: 1, review: { due: true, fresh: [], desktop: false }, mutedKinds: [] }
+  let release: (() => void) | null = null
+  let holdNext = true
+  const fetchImpl = (async (_url: string, init: RequestInit) => {
+    if (init.method === 'POST') { posts.push(JSON.parse(String(init.body ?? 'null'))); return Response.json({ success: true, data: { ...data, pending: 0, review: { due: false, fresh: [], desktop: false } } }) }
+    if (holdNext) { holdNext = false; await new Promise<void>(r => { release = r }) }
+    return Response.json({ success: true, data })
+  }) as unknown as typeof fetch
+  let sent: InsightTuningInput | null = { freshPerDay: 3 }
+  const watch = createInsightsWatch({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {}, fetch: fetchImpl,
+    log: { warn: () => {} }, now: () => Date.parse('2026-11-30T01:00:00Z'), random: () => 0,
+    setTimeout: () => ({}), clearTimeout: () => {},
+    tuningOf: () => sent,
+  })
+  watch.watch('co')
+  const first = watch.refreshNow('co')
+  while (!release) await new Promise(r => setImmediate(r))
+  sent = { freshPerDay: 5 }
+  const changed = watch.tuningChanged('co')
+  ;(release as unknown as () => void)()
+  await first
+  await changed
+  assert.deepEqual(posts, [{ tuning: { freshPerDay: 5 } }])
+  watch.stop()
+})
+
+test('a save the disk refused leaves the kept tuning as it was', () => {
+  const config = memoryConfig()
+  const failing = { ...config, save: () => { throw new Error('disk full') } } as unknown as ConfigStore
+  const store = createInsightTuning({ config: failing, userId: () => 'u-alice' })
+  assert.throws(() => store.set('co-a', tuned(t => { t.freshPerDay = 1 })))
+  assert.equal(store.input('co-a'), null)
+})
+
+test('the kinds the server looked for are kept; an older server that says none → the kinds on by default', async () => {
+  const checkedAt = companyNow(Date.parse('2026-11-30T01:00:00Z'), DEFAULT_COMPANY_TIME_ZONE)
+  let watching: unknown = ['asked_overdue', 'no_such_kind']
+  const fetchImpl = (async () => Response.json({ success: true, data: {
+    available: true, checkedAt, coverage: [], items: [], pending: 0, review: { due: false, fresh: [], desktop: false }, mutedKinds: [],
+    ...(watching === undefined ? {} : { watching }),
+  } })) as unknown as typeof fetch
+  const watch = createInsightsWatch({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {}, fetch: fetchImpl,
+    log: { warn: () => {} }, now: () => Date.parse('2026-11-30T01:00:00Z'), random: () => 0,
+    setTimeout: () => ({}), clearTimeout: () => {},
+  })
+  watch.watch('co')
+  await watch.refreshNow('co')
+  assert.deepEqual(watch.state('co').watching, ['asked_overdue'])
+  watching = undefined
+  await watch.tuningChanged('co')
+  assert.deepEqual(watch.state('co').watching, ['nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted'])
+  watch.stop()
+})

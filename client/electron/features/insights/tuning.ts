@@ -56,8 +56,8 @@ export function createInsightTuning(deps: InsightTuningDeps): InsightTuningStore
       const next: Record<string, unknown> = { ...mine }
       if (kept) next[companyId] = kept
       else delete next[companyId]
-      config.insightTuning = { ...all, [userId]: next }
-      deps.config.save(config)
+      // A new object: the store's cached one stays as it was if the write fails.
+      deps.config.save({ ...config, insightTuning: { ...all, [userId]: next } })
       return read
     },
     input(companyId) {
