@@ -257,18 +257,19 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
     if (stale()) return
     let outcome = settle(companyId, s, first)
     if (outcome === ENDED) return
+    // The tuning changed while a request was on its way (the member saved another): its answer — read, or reviewed,
+    // with the old one — is neither kept nor told, and no review follows it; the read the change asked for
+    // (`tuningChanged`, queued behind this one) reads and reviews with the new one.
+    const tuningMoved = () => JSON.stringify(deps.tuningOf?.(companyId) ?? null) !== JSON.stringify(tuning)
+    if (tuningMoved()) return
     let reviewedNow = false
-    // The tuning changed while GET was on its way (the member saved another): no review with the old one — the read
-    // the change asked for reviews with the new one.
-    const tuningNow = deps.tuningOf?.(companyId) ?? null
-    const sameTuning = JSON.stringify(tuningNow) === JSON.stringify(tuning)
-    if (outcome && outcome.due && outcome.state.pending > 0 && sameTuning) {
+    if (outcome && outcome.due && outcome.state.pending > 0) {
       const reviewed = await call(companyId, 'POST', '/me/insights-review', tuning ? { tuning } : undefined)
       if (stale()) return
       // The review's answer is the newer state; if it failed, GET's answer stands (the next read reviews) — unless
       // the session ended or the watch turned off meanwhile.
       const after = settle(companyId, s, reviewed)
-      if (after === ENDED || stale() || off) return
+      if (after === ENDED || stale() || off || tuningMoved()) return
       if (after) { outcome = after; reviewedNow = true }
     }
     if (outcome) {

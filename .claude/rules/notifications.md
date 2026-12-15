@@ -1046,11 +1046,11 @@ the server's; the app draws the answer.
   `INSIGHT_TUNING_LIMITS`) — the app never keeps or sends a value it refuses, and the server answers 400 `BAD_INSIGHT_TUNING`
   (nothing read, nothing written) for one out of bounds, another key, not JSON or over 2000 characters. A kind turned off is
   not read at all (its reader does not run: `insightReadsOn`). The desktop's own day limit takes `desktopPerDay` too (0: none).
-  **The bodies** (Codex review 1): the review and 「確認した」 take `optionalServiceBody` (`routes/guards.ts`): nothing → left
-  out; not JSON or longer than the tuning may be → 400, nothing written (never read as left out, which would review with the
+  **The bodies** (Codex reviews 1–2): the review and 「確認した」 take `optionalServiceBody` (`routes/guards.ts`): zero length
+  → left out; not JSON (whitespace too), JSON `null` or longer than the tuning may be → 400, nothing written (never read as left out, which would review with the
   defaults or put an insight away; `tests/integration/insights-bodies.test.ts`). **A tuning saved while a read is on its way**:
-  the read does not review with the old one (`watch.ts` compares the tuning again after GET; the read the change asked for
-  reviews). A save the disk refused leaves the kept tuning as it was (a new config object to `save`). **［見張っているもの］
+  neither its GET's nor its review's answer is kept or told (`watch.ts` `tuningMoved`, asked after each request), and no
+  review follows the GET; the read the change asked for reads and reviews with the new one. A save the disk refused leaves the kept tuning as it was (a new config object to `save`). **［見張っているもの］
   follows the tuning**: the answer's additive `watching` (the kinds this read looked for; an older server's answer without
   it → the kinds on by default) less the muted kinds gives the lines (`insightsWatchedLines`, one per thing read,
   `INSIGHT_READS_WORDS`); none → 「見張っている種類がありません」 and 「いまは、どの種類もオフです…」 (silence never reads as

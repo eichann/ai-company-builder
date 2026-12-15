@@ -35,7 +35,7 @@ describe('確認した', () => {
     world.insights.review(world.m('u-alice'))
     const [first, second] = keys()
     expect(first && second).toBeTruthy()
-    expect(code(world.insights.checked(world.m('u-alice'), first, null))).toBe('ok')
+    expect(code(world.insights.checked(world.m('u-alice'), first, undefined))).toBe('ok')
     expect(keys()).toEqual([second])
     expect(figures()).toEqual(['checked:1'])
     // The same press again (another PC): nothing more counted.
@@ -68,8 +68,8 @@ describe('確認した', () => {
   it('a record the member does not read is not found (someone\'s owner-only record); a bad key is refused', () => {
     const id = world.ask('鈴木さんだけ', 'u-alice', 'u-bob')
     world.source.forCompany('a').records.setPlace(id, { folder: null, personalOwner: 'u-bob' }, '2026-11-01T00:00:00.000Z')
-    expect(code(world.insights.checked(world.m('u-alice'), `asked_not_accepted:${id}:v1`, null))).toBe(INSIGHT_NOT_FOUND.code)
-    expect(code(world.insights.checked(world.m('u-alice'), 'not a key', null))).toBe('BAD_INSIGHT_KEY')
+    expect(code(world.insights.checked(world.m('u-alice'), `asked_not_accepted:${id}:v1`, undefined))).toBe(INSIGHT_NOT_FOUND.code)
+    expect(code(world.insights.checked(world.m('u-alice'), 'not a key', undefined))).toBe('BAD_INSIGHT_KEY')
   })
 })
 
@@ -82,7 +82,7 @@ describe('the admin\'s figures', () => {
     for (const u of people) {
       w.insights.review(w.m(u))
       const [key] = w.insights.list(w.m(u)).items.map(i => i.key)
-      expect(code(w.insights.checked(w.m(u), key, null))).toBe('ok')
+      expect(code(w.insights.checked(w.m(u), key, undefined))).toBe('ok')
     }
     w.setNow('2026-11-10T10:00')
     const answer = w.insights.counts(w.m('u-owner'))

@@ -309,7 +309,7 @@ export function query<S extends z.ZodType>(schema: S, error = 'Invalid query') {
 }
 
 /**
- * A body that may be left out: none (empty) → `undefined`; JSON of at most `maxChars` characters → its value; anything
+ * A body that may be left out: none (zero length) → `undefined`; JSON of at most `maxChars` characters → its value; anything
  * else (not JSON, too long) → 400 `{ error }` here, so a broken body is never read as an absent one (Codex review of
  * 気づき's tuning: a malformed review POST ran a default review).
  */
@@ -320,7 +320,7 @@ export function optionalServiceBody(maxChars: number, error = INVALID_BODY) {
     const gone = await standingAfterAwait(c)
     if (gone) return gone
     if (text === null || text.length > maxChars) return c.json({ error }, 400)
-    if (text.trim() === '') c.set('body', undefined)
+    if (text === '') c.set('body', undefined)
     else {
       try { c.set('body', JSON.parse(text) as unknown) } catch { return c.json({ error }, 400) }
     }

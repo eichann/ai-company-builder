@@ -315,7 +315,7 @@ export function createInsightService(deps: InsightServiceDeps) {
       if (raw.query !== undefined) {
         if (raw.query.length > INSIGHT_TUNING_MAX_LENGTH) return bad
         try { value = JSON.parse(raw.query) as unknown } catch { return bad }
-      } else if (raw.body !== undefined && raw.body !== null) {
+      } else if (raw.body !== undefined) {
         if (!isObject(raw.body) || Object.keys(raw.body).some(k => k !== 'tuning')) return bad
         value = raw.body.tuning
       }
@@ -357,7 +357,7 @@ export function createInsightService(deps: InsightServiceDeps) {
      */
     checked(member: Member, key: unknown, body: unknown): Outcome<InsightMarkAnswer> {
       return mark(member, key, () => {
-        if (body !== null && body !== undefined && !(isObject(body) && Object.keys(body).length === 0)) {
+        if (body !== undefined && !(isObject(body) && Object.keys(body).length === 0)) {
           return refuse('bad-request', BAD_INSIGHT_BODY.checked.error, { code: BAD_INSIGHT_BODY.checked.code })
         }
         return ok({ state: 'checked' })

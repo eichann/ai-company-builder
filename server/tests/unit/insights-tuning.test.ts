@@ -170,7 +170,6 @@ describe('the server takes the tuning from the read (never stored)', () => {
 
   it('left out → the defaults; a query or a body within the bounds → that tuning', () => {
     expect(tuningOf({})).toEqual(defaultInsightTuning())
-    expect(tuningOf({ body: null })).toEqual(defaultInsightTuning())
     expect(tuningOf({ body: {} })).toEqual(defaultInsightTuning())
     const off = { kinds: { asked_not_accepted: { on: false } } }
     expect((tuningOf({ query: JSON.stringify(off) }) as InsightTuning).kinds.asked_not_accepted.on).toBe(false)
@@ -185,6 +184,7 @@ describe('the server takes the tuning from the read (never stored)', () => {
     expect(tuningOf({ query: JSON.stringify({ kinds: {} }).padEnd(INSIGHT_TUNING_MAX_LENGTH + 1, ' ') })).toBe(bad)
     expect(tuningOf({ body: { tuning: {}, other: 1 } })).toBe(bad)
     expect(tuningOf({ body: [] })).toBe(bad)
+    expect(tuningOf({ body: null })).toBe(bad)
   })
 
   it('a kind off reads none of it; a day limit of 1 puts one new at the head; nothing of the tuning is stored', () => {
