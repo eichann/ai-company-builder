@@ -61,7 +61,7 @@ the notice 「受け取りが要ります」. PR 5a: the PC's (a) claim and the 
 server, and a Skill pinned from the Skill shelf. PR 5a-2: the clock makes PC occurrences, the app runs them ("The app's
 runner"), the meeting check ("The meeting check"), and the admin form makes PC jobs. PR 5a-3: a deliverable place
 outside ("A deliverable place outside": a Drive folder the responsible person picks). PR 5b: 「もう一度」 ("「もう一度」"
-below). Event-triggered jobs: 4a (server only), 4b-0.5 (the rollback floor), 4b-1 (the server side of the PC's AI on events,
+below). Event-triggered jobs: 4a (server only), 4b-0.5 (holds, reconcile, watch generations), 4b-1 (the server side of the PC's AI on events,
 "Event jobs on the PC"), 4b-2 (the app runs them, fails closed, and shows 「もう一度」 / 「後始末」: "The app's runner"), 4b-3 (the admin
 console makes, approves and presses them: "Event jobs on the PC" "The admin console (4b-3)").**
 
@@ -194,7 +194,7 @@ PUT  /jobs-stop { stopped }         owner/admin
   (`fingerprintShown`, stage 4b-0.5, independent review): a shape this server does not know answers
   `JOB_SCHEMA_UNKNOWN` **before** the comparison, and a version hidden from the caller (a place or start record they
   cannot read) never compares it — its other refusal comes whatever was sent, so a guess never tells the hidden sha256
-  (approve and accept alike; `job-rollback-floor.test.ts` F1). **Acceptance and every resume of an approved job run the
+  (approve and accept alike; `job-guards.test.ts`). **Acceptance and every resume of an approved job run the
   same rights and Skill checks.**
 - **Approving is not accepting — two presses, also for the same person** (owner decision 2026-11-18, memo 「AI が自動化を
   提案する」 ⑦): an owner/admin who approves a job they are themselves the responsible person of has approved it as an
@@ -297,7 +297,7 @@ and starting the runner. It reads no content and calls nothing outside.
   token (fenced: 409 `RUN_SUPERSEDED`), renew and finish are refused at once and a resume or lifting the stop
   brings nothing back (the occurrence stays `held`; a 「もう一度」 of the ended run claims nothing). **Every one**
   (stage 4b-0.5): batch after batch of the job's own (`dueOccurrences` / `runningOccurrences` with the job), until none
-  is left — before, the first 10,000 only — and the frozen ones too ("Shapes this build does not know").
+  is left — before, the first 10,000 only (`job-guards.test.ts`).
 - **When it ends** — a resume (only of the pause it read: "Resume checks again"), `PUT /jobs-stop { stopped: false }` (only when it was on): the newest slot
   at or before now, if not made yet (no clock ran meanwhile), is written `held`, so the clock never makes
   it `due`. A slot from before the pause that no clock had reached yet is held too (the safe side).
@@ -379,12 +379,6 @@ check, the compare-and-set to `done`, the task id from the occurrence — the la
 exists** — and the record runs' paths never see one: `GET /ai-runs` lists record runs only (PR 2), a
 claim naming an occurrence id is 400 (`recordId is a record id`), and the open-runs reads of a build
 before `subject_kind` (PR 1) find nothing open.
-
-**Rolling back** (to PR 3a or PR 2): nothing reads `ai_job_occurrences` there; the occurrence runs are
-closed rows (an older `GET /ai-runs/:runId` would show one only to its responsible person, its
-`recordId` the occurrence id, which no record has: `RECORD_ID_RE` has no `.`); the occurrence notices
-are recordless rows of kinds that build does not know, which its bell drops (`isNotificationKind`).
-Rolling forward again: a `due` one left behind expires (told) at the next clock run.
 
 ## Notices (3b)
 
@@ -702,7 +696,7 @@ consultation, claim / hold / renew / finish (`claims.ts`), the same unattended C
   the time limit (`stopTurn` → the chat turns' `abort`, reason `job-ended`; never an ad-hoc kill). Renewed every minute, so
   two renews may fail in a row; well inside the server's 5-minute lease (after which it refuses the token anyway); a run
   lost so is listed again and re-claimed once the server answers (D12: 「あとで」, tried again). **Stop at once** on a renew
-  answered 401 / 403 / 404 / 409 (`jobRunGoneOnRenew`; 404 = the rollback floor, which freezes schema 3, or a record the
+  answered 401 / 403 / 404 / 409 (`jobRunGoneOnRenew`; 404 = a run the server no longer shows, or a record the
   member no longer reads), also when that answer came late; and on a call of the run's token refused for a reason that ends
   the run (`jobRunGoneOnCall`: any 401; 403 / 404 / 409 / 503 only with `NOT_IN_STEP`, `RUN_SUPERSEDED`, `RUN_NOT_FOUND`,
   `JOB_EVENT_ENDED`, `JOB_NOT_FOUND`, `RECORD_TOKEN_INVALID`, `AI_STOPPED`, `ACB_STOPPED`) — the records API reports every
@@ -740,8 +734,7 @@ consultation, claim / hold / renew / finish (`claims.ts`), the same unattended C
   of the listed kind (else given back `TURN_NOT_READABLE`). No check runs on the PC: the server checked the record at the
   claim and does at every call and renew; the first message starts from the record (`found.kind: 'record'`, its id;
   `records_get` named only when the grant lets it read it). Never `nothing` (the server refuses it for an event).
-  Compatibility (§7): against the floor server (4b-0.5) no event turn is listed and a claim is refused; a run held across a
-  rollback gets 404 on its next renew and stops. An older app is never handed one (it names neither lock).
+  An older app is never handed one (it names neither lock).
 - **「もう一度」 and 「後始末」 in the app** (stage 4b-2, D11, owner memo §4-3; `features/jobs/components/JobOccurrences.tsx`,
   IPC `jobs:occurrences` / `jobs:retryOccurrence` / `jobs:reconcileOccurrence`): Settings → 「定期の仕事」 lists 「AI が動いた回で、
   確かめが要るもの」 from `GET /me/job-occurrences` (the event occurrences pinned to a version naming the member, also after a
@@ -964,8 +957,7 @@ GET  /me/job-occurrences                                                   any m
   back to `open` only while its occurrence is `running` (`ai-runs.ts` `mayGoOn`, also on the run's own
   `…/reconcile`); otherwise it stays `waiting_reconcile` (stopped: its token fenced, renew refused), a held occurrence
   stays held (a resume runs nothing; 「もう一度」 stays `NOT_RETRYABLE`), and a `needs_person` / `expired` one runs again
-  only by 「もう一度」. A frozen occurrence (a later build's shape) is the one 404 here; back on its build it can be
-  reconciled the same way. Who: owner / admin, and since 4b-1 for an event PC occurrence its pinned responsible person
+  only by 「もう一度」. Who: owner / admin, and since 4b-1 for an event PC occurrence its pinned responsible person
   ("Event jobs on the PC" "Who reconciles and presses"). The admin
   console asks them to have the responsible person look first (an owner / admin cannot see the person's drafts). The
   in-flight mark and the answer are one transaction. Test: `job-runs.test.ts` "a held occurrence whose run waits for
@@ -994,34 +986,18 @@ GET  /me/job-occurrences                                                   any m
 
 ## Shapes this build does not know (stage 4-0 of event-triggered jobs, owner memo §3-11 / §10-7 / §11)
 
-Event-triggered jobs (4a) store `schema: 2`. Production may run 4-0 again after 4a wrote such versions (a rollback,
-`deployment.md` "Rolling back production"), and an admin tab or an app from before stays open. So:
+Production is never rolled back (`deployment.md` "Rolling back production: never"), so the server never reads versions a
+newer build wrote; what stays is failing closed on a stored version it cannot read, and the clients' own gate (an admin tab or
+an app from before stays open):
 
 - **Every read of a stored version is schema-checked** (`storedJobDefinition`, `shared/core/jobs.ts`): its
-  definition only when its `schema` column is one this build knows (`JOB_SCHEMAS`, `[1, 2]` since 4a) and the stored text
-  says the same schema; else null. A null definition is **never** made into an occurrence by the clock, approved,
-  accepted or resumed (409 `JOB_SCHEMA_UNKNOWN`), and a job whose newest version is one is not edited (a new version over
-  it: 409 `JOB_SCHEMA_UNKNOWN`, whatever the screen reads); a role change does not pause it for a reason this build
-  cannot judge. Its occurrences are **frozen** (next bullet). Schema 1 is read exactly as stored.
-- **Frozen occurrences** (stage 4b-0.5, the rollback floor: owner memo 「段4b 設計メモ」 第4版 §5-1 / §5-2): an occurrence
-  pinned to a version of a shape this build does not know (a later build — 4b-1's PC AI on events, `schema: 3` — made
-  it) does not exist for this build. The job repository leaves it out **in SQL, before every limit** (`KNOWN` in
-  `adapters/sqlite/jobs.ts`: the pinned version's `schema` in `JOB_SCHEMAS` and its text saying the same schema —
-  `occurrence`, `occurrences`, `dueOccurrences`, `runningOccurrences`, `occurrencesOf`, `eventRecordsOf`,
-  `moveOccurrence`, `retryOccurrence`), so it is not listed or counted (`GET …/occurrences`, `lastOccurrence`), no notice
-  of it is shown — also one written before (the notice list's `occurrenceNotice` finds no occurrence) — or written, the clock
-  neither expires nor ends it (**changed from 4-0**: its expiry no longer applies here; its own build decides when it
-  comes back), the server's runner and the PC's list never see it (no batch place taken: 10,000 frozen ones ahead of a
-  known one hold nothing up), a claim, 「もう一度」 and reconcile answer the one 404 `JOB_NOT_FOUND`, and a PC run on one
-  is a missing run (`isHiddenOccurrence` → `ai-runs.ts` `ownRun`). A version of such a shape is answered with
-  `fingerprint` / `consentFingerprint` null to everyone, owners and admins included (`view`), and its
-  `job_accept_needed` is not shown (`acceptNotice`). **Only stopping reaches it**: a pause, the company's stop and a
-  restore (`holdDue`) hold every frozen `due` / `running` one of the job (company) — `holdFrozen`, **no limit** — and end
-  its run (`endPcRun`: an operation in flight becomes unknown and the run waits for reconciliation); nothing is told and
-  no chain is stopped (the later build reads them as held). Test: `job-rollback-floor.test.ts` (F1–F4; F10 the screens
-  of a later server; F11 a database as 4b-1 leaves it, `tests/fixtures/stage4b1-shaped-jobs.sql`: nothing leaks or runs,
-  the stop holds, what 4b-1 reads on return — versions, watch, receipts, notices, known outcomes, its own column —
-  unchanged). Mutation check: 18 guards of this bullet, each fails a test.
+  definition only when its `schema` column is one this build knows (`JOB_SCHEMAS`) and the stored text says the same schema;
+  else null. A null definition is **never** made into an occurrence by the clock, run by the runner, listed or claimed by a
+  PC, sent back by 「もう一度」 (409 `JOB_SCHEMA_UNKNOWN`), approved, accepted or resumed (409 `JOB_SCHEMA_UNKNOWN`), and a
+  job whose newest version is one is not edited (409 `JOB_SCHEMA_UNKNOWN`, whatever the screen reads); a role change does
+  not pause it for a reason this build cannot judge; its `fingerprint` / `consentFingerprint` are null to everyone and its
+  `job_accept_needed` is not shown. Schema 1 is read exactly as stored. (Until 2026-12-15 such a version's occurrences were
+  also **frozen** in SQL for a rollback to 4b-0.5 — `holdFrozen`, the cross-build check; removed with the rollback floor.)
 - **A client gets a definition only in a shape it announced**: header `X-ACB-Job-Schemas` (`JOB_SCHEMAS_HEADER`,
   `parseJobSchemasHeader`: schema 1 always, the rest as named; none = schema 1 — every admin console and app before
   4-0, and a tab left open). A version of another shape (or one this server does not know) is answered without its
@@ -1042,8 +1018,7 @@ Event-triggered jobs (4a) store `schema: 2`. Production may run 4-0 again after 
   as any: "Member proposals" "The app (PR C)"). The core reads `schema: 3` since 4b-1 (`JOB_SCHEMAS` `[1, 2, 3]`) and `schema: 4` since member proposals (`[1, 2, 3, 4]`; the
   screens announce 4 since their PRs B / C) and `schema: 5` since 4b-4 PR1 (`[1, 2, 3, 4, 5]`, "The set watch (schema 5)";
   the admin console announces it since 4b-4 PR7, the app since PR6b — merged together). The server's tests of "a shape this build does not know" stand in `schema: 6`
-  since then (`schema: 5` before 4b-4 PR1, `schema: 4` before that) (`job-schemas.test.ts`, `job-rollback-floor.test.ts` reads the frozen 4b-1 fixture's version one shape later;
-  the floor build runs it as written). Tests
+  since then (`schema: 5` before 4b-4 PR1, `schema: 4` before that) (`job-schemas.test.ts`, `job-guards.test.ts`). Tests
   `admin/tests/job-screen-schemas.test.ts` (the core stood in by one reading `schema: 6` since 4b-4 PR1 — `schema: 5` since PR B, `schema: 4` since 4b-3,
   `schema: 3` before; every announced schema round-trips through the form: for 3 the smallest grant and one with every choice,
   both done marks, a shelf Skill, a kept `from`; for 4 a proposal as `proposalDefinition` builds it, the smallest and one with
@@ -1060,7 +1035,7 @@ Event-triggered jobs (4a) store `schema: 2`. Production may run 4-0 again after 
   Kinds this build does not know are left out; a list naming none it knows (or an empty one) is 400.
   The app sends neither, also after 4a: every event occurrence of 4a is the server's (placement `e`); the PC's AI for
   events (4b) names `event`.
-- **Event occurrences on the rollback floor (stage 4-0.1)**. 4-0.1 (deployment.md "Rolling back production") cannot
+- **Event occurrences (stage 4-0.1)**. 4-0.1 cannot
   check who reads an event occurrence's source record, so its job repository leaves every one out (`occurrence`,
   `occurrences`, `dueOccurrences`, `runningOccurrences`, `moveOccurrence`, `retryOccurrence`, `insertOccurrence`;
   `NOT_EVENT`, `isEventOccurrenceSlot`), except `holdEventOccurrences` (a pause holds the waiting ones) and
@@ -1199,8 +1174,7 @@ acts), `jobs.ts` (save, approve, accept, what each viewer sees).
   「見張っていたやることの都合で止まりました」 whatever the cause (`jobChainStopText` with no title). For anyone else
   (an owner / admin who does not read an owner-only やること included) nothing differs before and after: no notice row, no
   unread count, no push signal, `chainStopped: null` in the list and the detail — the job looks as if it goes on, as an
-  event occurrence they cannot see. Nothing of the record is stored in a notice. Rolling back to a build before 4b-0.2
-  brings the old reach back (known). The chain goes on again when the
+  event occurrence they cannot see. Nothing of the record is stored in a notice. The chain goes on again when the
   watch moves (the runner) or when a 「もう一度」 makes its やること; else **the responsible person chooses the next watched
   やること**: `POST /me/jobs/:jobId/watch { version, recordId }` (the approved version's responsible person only; the
   version shown; not while a newer draft waits; **only on top of content they have accepted** — an approved version
@@ -1220,8 +1194,7 @@ acts), `jobs.ts` (save, approve, accept, what each viewer sees).
   after the stop, the responsible person's **own stop notice comes back** — unread again, dated now (on top), its
   `action` set to `reminded` (`CHAIN_STOP_REMINDED`), worded 「定期の仕事「…」は11月18日から止まったままです（cause）。次に見張るやることを選び直してください」
   (the cause as `chainOf` words it when read: no title once they no longer read the record). **Nothing new is written**
-  — no row, kind or key — so a build that does not know the reminder (the rollback floor 4b-0.5 included) shows and
-  hides that row exactly as the stop notice it always was (its key's `<at>` still the standing stop). **Only while they
+  — no row, kind or key — so the row is shown and hidden exactly as the stop notice it always was (its key's `<at>` still the standing stop). **Only while they
   can act on it and nothing changed since the stop**: the job `active` (not paused, retired or under the company's
   stop), **not written since the stop** (`ai_jobs.updated_at` ≤ the stop's time: no approval — also an older version
   approved again, which leaves that version's `approved_at` as it was, so the versions cannot say who was responsible at
@@ -1247,9 +1220,7 @@ acts), `jobs.ts` (save, approve, accept, what each viewer sees).
   creator; an older version approved again around the stop (v1 Alice, v2 the owner, v1 again, the stop, v2 again): no
   reminder to the owner's creator row; not when the record is no longer hers to read, or she left — once reminded, a
   record lost since worded plainly; a stop ended by another server before the write; a job that throws; a reminder
-  failing while the scan fails, logged after the scan recovers), and the cross-build check (`server/tests/cross-build/`:
-  a schema-2 job reminded by this build is shown by the floor as the plain stop notice, to alice only, and is not
-  reminded again on return). Mutation check: 18 guards removed or inverted one at a time (the age, active, the
+  failing while the scan fails, logged after the scan recovers). Mutation check: 18 guards removed or inverted one at a time (the age, active, the
   company's stop, records off, accepted, written since the stop, reading the record, the compare-and-set, unread, on
   top, the push, the words, the per-job catch, its log once, quiet while the scan's failure is logged, not marked while
   quiet, the stop read again in the write, the clock's call); each fails a test.
@@ -1271,11 +1242,6 @@ acts), `jobs.ts` (save, approve, accept, what each viewer sees).
 - **Screens**: the admin form's 「いつ動くか」 → 「見張っているやることが終わったときなどに」: 見張るやること (a list searched by name and paged, `JOB_START_PAGE` 50 at a time), きっかけ (a state),
   「作ったやることも続けて見張る」, 1日の上限; the words are `job-words.ts` (`jobRecordTriggerText` — never the record's title
   —, `JOB_EVENT_NOTE`, the grant's day-limit line, the expiry line). The app shows the same sentences in 「受け取る」.
-- **Rolling back**: once 4b-0.5 is in production, never below it (`deployment.md` "Rolling back production", owner D8):
-  4b-0.5 freezes 4b-1's shapes ("Shapes this build does not know"), reconciles held occurrences without resuming them and
-  keeps watch generations. Between 4-0.1 and 4a (before 4b-0.5 shipped): 4-0 reads schema 2 as nothing; a `due` event
-  occurrence left behind expires there and 4-0 tells its responsible person and the creator without this section's reader
-  check (known; event occurrences are due for minutes only — the runner takes them right after the clock).
 - Test: `server/tests/integration/job-events.test.ts` (the memo's 4a tests 1–9 and the narrowing: unrelated task,
   duplicate, someone's tag, rename, undo and complete again, a missing target refused, the start record's readers, ⑧, ⑤,
   a new consent not accepted, the consent), `jobs-definition.test.ts` "an event trigger", `job-schemas.test.ts` (now with a
@@ -1348,8 +1314,8 @@ since 4b-3 ("The admin console (4b-3)" below); it and the app announce `1,2,3`.
 - **Never side by side**: a `due` event occurrence waits (409 `JOB_EARLIER_RUNNING`, nothing written, nothing told) while
   **any other** occurrence of the job is `running` — `otherRunning`, one `EXISTS` without a limit or a slot comparison
   (time occurrences keep 5b's earlier-slot rule). The occurrence itself is never counted.
-- **A run on it** (`ai-runs.ts` `ownRun` asks the subject's new `hides`): a frozen occurrence's run and an event
-  occurrence's run are missing runs, except a schema-3 one whose record the member reads now (⑥) — get, renew, finish,
+- **A run on it** (`ai-runs.ts` `ownRun` asks the subject's new `hides`): an event
+  occurrence's run is a missing run, except a schema-3 one whose record the member reads now (⑥) — get, renew, finish,
   token binding. When the member's own running event run is hidden for that reason (C3), `hides` **ends it there**
   (`EVENT_RECORD_GONE`): a renew or a finish answered 404 never reaches the conditions, so without it the run would stay
   unfenced until the next call or clock pass (independent review of 4b-1). A claim of an event occurrence the claimer
@@ -1382,11 +1348,6 @@ since 4b-3 ("The admin console (4b-3)" below); it and the app announce `1,2,3`.
   responsible person, not retired, the version shown and no draft waiting, the record a start record both read, for
   schema 3 its assignee them — else `trigger.startRecord.NOT_FOUND`, one code —; then membership and rights, the consent
   accepted, a place outside still theirs and usable → `JOB_PLACE_NOT_USABLE`).
-- **Rolling back** to 4b-0.5 (the floor, D8): schema-3 versions and their occurrences are frozen there (not shown, run,
-  told or expired; a stop holds them and ends their runs; reconciled again here). F11 across builds — this build writes the
-  database, the floor's code (the commit pinned in `.github/rollback-floor-commit`) runs on it, this build again — is
-  `.github/scripts/rollback-floor-check.sh` (`server/tests/cross-build/`, a step of the "Server tests" job;
-  `deployment.md` "Rolling back production").
 - Test: `server/tests/integration/job-event-runs.test.ts` (S1–S10 of §8, the compatibility rows of §7, D5),
   `jobs-definition.test.ts` "an event run by the PC AI (schema 3)", `job-words.test.ts` (every new code has words),
   `job-runs.test.ts` / `job-retry.test.ts` (the closed run-level routes), permission matrix row `GET /me/job-occurrences`.
@@ -1435,7 +1396,7 @@ since 4b-3 ("The admin console (4b-3)" below); it and the app announce `1,2,3`.
     server would not compare it either, `fingerprintShown`). Decision on the safe side: an owner / admin cannot write a new
     version over a version hidden from them here, though the server would take one.
   - **Refusals in plain Japanese** (`describeJobError`, `admin/src/lib/errors.ts`): `BAD_JOB_DEFINITION` by its problem codes
-    (`jobProblemText`: also `schema.UNKNOWN` — the rollback floor refusing schema 3 — 「…いまのサーバーではまだ作れません（サーバー
+    (`jobProblemText`: also `schema.UNKNOWN` — a server that does not know the schema — 「…いまのサーバーではまだ作れません（サーバー
     の更新が必要です）」, `EVENT_NEEDS_TASK`, the schema-3 pairing codes, `doneMark`), the job codes whose server sentence is
     fixed Japanese (`JOB_SENTENCE_CODES`) as the server wrote them, a 「もう一度」 refusal by its code (`jobRetryBlockText`), any
     other as `describeError`'s sentence for its status (401, 403, 404, 409, 5xx) — and an unknown code or none on any other
@@ -1446,9 +1407,7 @@ since 4b-3 ("The admin console (4b-3)" below); it and the app announce `1,2,3`.
     `…/operations/:key/reconcile`), never `/ai-runs`.
   - **Compatibility**: a tab left open from before (announcing `1,2`) gets schema 3 without its definition, says
     「画面を新しくしてください」 and offers no 直す / 承認する (the server refuses them too: `job-event-runs.test.ts` 「a screen that
-    announces 1,2 …」). This console on the rollback floor (6760eef3, which knows `[1, 2]`): a schema-3 version is
-    `needsUpdate` there (said as 「画面を新しくしてください」 — safe, though the cause is the server), and creating one is refused
-    `BAD_JOB_DEFINITION` `schema.UNKNOWN`, said as above.
+    announces 1,2 …」).
   - Test: `admin/tests/jobs.test.tsx` "an event run by the responsible person’s PC AI (schema 3)" and
     `admin/tests/job-screen-schemas.test.ts`. Mutation check: 22 guards removed or inverted one at a time (the announced `3`, the done
     mark read back, `creates: ['task']`, the event grant ignoring a left-over check — place, minutes route, the flag —, the
@@ -1589,7 +1548,7 @@ not make jobs members' apps cannot run).
     is what the admin form offers a new one, PR7); beyond it `day_limit` and the notice `job_day_limit` to the responsible person only,
     once per job and day (`job_day_limit:<job>:<day>`, built when read by `jobs.dayLimitNotice`: the job's name and the day from
     its key — never 「今日」, it may be read later —, no meeting's name, no count, shown only while they are the approved version's responsible person). The job is never paused for it.
-  - **The occurrence**: `ev:<seq>` (an event occurrence: the pause, the stop, the floor's freezing, the expiry and its notices
+  - **The occurrence**: `ev:<seq>` (an event occurrence: the pause, the stop, the expiry and its notices
     all apply as for any), `event_record_id` the record, `event_meeting_id` the meeting, no watch generation, due at the event,
     expiring `missed.expiresAfterMinutes` from now.
   - **Who sees it** (§2-5, I8; `eventShown` → `setOccurrenceShown`): someone who reads the record **and** reads the meeting and is
@@ -1608,8 +1567,6 @@ not make jobs members' apps cannot run).
     only with `?checks=matched_record` (an app of 4b-2 lists `event` turns and would drop one it cannot parse). The turn's
     `source` names the record and `meetingId`. **The minutes it reads**: `JOB_MINUTES_ROUTE` only for `recordId` = the pinned
     meeting (`routeRefusal`'s `meetingFound`), checked after the conditions; any other meeting → 403 `NOT_IN_STEP`.
-  - **The rollback floor** (4b-0.5) knows no schema 5: the occurrence is frozen there (not listed, told, claimed, run or expired;
-    a stop holds it), the mark untouched — `server/tests/cross-build/` S1.
 - **How a run ends: the judgement, its やること or notice, and corrections** (4b-4 PR3; owner memo §5 / §5-0 / §5-1 / §5-2,
   I6 / I8, T12 / T15 / T17; `job-runs.ts` `finishSet`, `job-set-watch.ts` `setWatchTaskInput` / `ownSetOccurrence` /
   `setDeclinedNotice`, `job-retry.ts` `feedback`):
@@ -1652,9 +1609,7 @@ not make jobs members' apps cannot run).
     `setWatchMakesTask` in `finishTask` is defence — removing it alone fails no test). Stored as `ai_job_set_reports.updates` (additive in
     `migrateJobSetWatch`, `INTEGER NOT NULL DEFAULT 0`, CHECK 0–20 and 0 with `gate_failed`): a row from before reads 0. On the
     responsible person's own view `report.updates`. **Compatibility**: the build before (PR3) refuses the key (`JOB_SET_REPORT_BAD`,
-    the run stays running and goes to a person — the app sends it from PR5 on, counted from `更新案.json`: `set-watch-tools.ts`, "The app runs it"); the rollback floor freezes
-    the occurrence, so a report with or without a count is a missing run's 404 there, nothing made
-    (`server/tests/cross-build/` 2-floor, on a run step 1 claimed).
+    the run stays running and goes to a person — the app sends it from PR5 on, counted from `更新案.json`: `set-watch-tools.ts`, "The app runs it").
   - **Corrections** (§5-2): `POST /me/job-occurrences/:occurrenceId/feedback { kind }` — `made_anyway` (［作ってもらう］ after
     見送る), `too_early` (［まだ早かった］ after 進める / 人に聞く), `went_ahead` (仕上げた after 人に聞く); `jobSetFeedbackFits`, else 409
     `JOB_FEEDBACK_NOT_FOR_DECISION`; no judgement yet → 409 `JOB_FEEDBACK_NO_REPORT`; another kind → 400 `BAD_FEEDBACK`. **Only
@@ -1801,11 +1756,9 @@ not make jobs members' apps cannot run).
     admin console says 「責任者が」), `setWatchConditionLines` (`FIRST_READ_GUARD_WORDS` where they differ), `setWatchSummaryLines`
     and `setWatchMissedText(…, trigger)` per line; the app's first message of such a run says an attendee's AI finished reading
     the meeting and it need not be read again (`setWatchFirstMessage`: the record is the meeting).
-  - **A build that knows schema 5 but not this line** (the build before A3, and the rollback floor): such a version is a line taken
-    out there — never approved, accepted or resumed (`JOB_SET_WATCH_NOT_OPENED`), its scan reads nothing and its cursor follows
-    now, a waiting or running occurrence ends at its next look (`SET_WATCH_NOT_OPENED`, untold), and nothing read meanwhile runs
-    late when this build is back; the floor freezes it as any schema 5. Checked across builds: `server/tests/cross-build/` (S2 in
-    1-make; 2-floor / 3-return; 2-before-line on `.github/set-watch-line-before-commit` and 3-return-line).
+  - **A line taken out** (`jobSetWatchOpened` no longer lists it): such a version is never approved, accepted or resumed
+    (`JOB_SET_WATCH_NOT_OPENED`), its scan reads nothing and its cursor follows now, a waiting or running occurrence ends at
+    its next look (`SET_WATCH_NOT_OPENED`, untold).
   - **Not alone in a test** (defence): `setWatchKindKnown`'s meeting check (the meeting type is a core type no company replaces),
     `meetingFirstReadEvent`'s type check (`ledgerInto` reads meetings only).
   - Tests: `server/tests/integration/job-set-watch-first-read.test.ts`, `server/tests/unit/job-set-watch-definition.test.ts` "the
@@ -1813,9 +1766,8 @@ not make jobs members' apps cannot run).
     at a time, each fails a test (see the PR).
 - **Telling the record by its kind** (§2-2): `task_kind` is written by the minutes service only — a person's or an AI's
   create naming it is 400 `BAD_VALUE` (`record-engine/create.ts`), and no action takes it as an argument.
-- **Compatibility** (T11): an older server (the floor, 4b-0.5, and every build before this) does not know schema 5 and
-  freezes such a version ("Shapes this build does not know"); the server's tests of an unknown shape stand in `schema: 6` since
-  this PR (`job-schemas.test.ts`, `job-rollback-floor.test.ts`, `admin/tests/job-screen-schemas.test.ts`,
+- **Compatibility** (T11): the server's tests of an unknown shape stand in `schema: 6` since
+  this PR (`job-schemas.test.ts`, `job-guards.test.ts`, `admin/tests/job-screen-schemas.test.ts`,
   `client/tests/job-screen-schemas.test.ts`). An older app parses a turn in schema 1 / 3 frames, which refuse a department
   Skill (none is listed anyway). An admin tab left open from before PR7 (announcing `1,2,3,4`) gets such a version without its
   definition and says 「画面を新しくしてください」 (the server refuses its edit, approval and acceptance, as above).
@@ -1894,8 +1846,7 @@ not make jobs members' apps cannot run).
   occurrence nor last one, an attendee taken off the list neither (also in 「AI が動いた回」), nor one who still reads the
   meeting through a group but is not one of its people, expiry told to the responsible person only; 「もう一度」 and `GET /me/job-occurrences`; the two locks and the
   list's `checks`, the turn's meeting, one meeting's minutes only, the conditions ending it; an older build's change moving
-  the boundary; a line taken out, and nothing from meanwhile run once it is back),
-  `server/tests/cross-build/` (S1: the floor freezes it, back here unchanged). Mutation check: see the PR.
+  the boundary; a line taken out, and nothing from meanwhile run once it is back). Mutation check: see the PR.
 - Tests (PR3): the same file, "the judgement reaches the server as fixed kinds only" (an undeclared reason, `evidence` / a title /
   a summary, the unconfirmed words and 見送る, confidence 0–1, `nothing`, the hundredths), "進める / 人に聞く / 判断できなかった" (owner-only,
   the meeting linked, the date-only name, nothing of the judgement — also after she leaves the meeting; `gate_failed`'s one shape),
@@ -1907,8 +1858,7 @@ not make jobs members' apps cannot run).
   やること, its date-only 更新案 name and fixed description, no 見送る notice, nothing of the reason — also off the meeting; 見送る
   with 0: the notice only; 進める with a count: the description and `report.updates`; records off — one やること per occurrence
   is PR3's: the task id from the occurrence, the report's primary key and the run's own end, no new test);
-  `server/tests/unit/jobs-schema.test.ts` "a set watch’s report count" (a row from before reads 0; the CHECK); and
-  `server/tests/cross-build/` (2-floor: the floor answers a report with a count 404 on a run step 1 claimed, nothing made).
+  `server/tests/unit/jobs-schema.test.ts` "a set watch’s report count" (a row from before reads 0; the CHECK).
   Mutation check: 17 mutations (the parser's key, integer, bounds and `gate_failed`; `setWatchMakesTask` both ways and in
   `finishSet`; the description, the name, owner-only; the stored and viewed count; the CHECK, its `gate_failed` half, the
   default) — each fails a test except `finishTask`'s pre-check (defence, above).
@@ -2121,8 +2071,7 @@ Code: `shared/core/job-proposals.ts` (ids `jc.` / `jp.` + 32 hex, limits, states
   transaction: a candidate already submitted → 409 `JOB_CANDIDATE_SUBMITTED` (its proposal unchanged: 「取り下げる」 ends it);
   the creator's live candidate (another member's, another company's, a missing or an expired one: the one 404) is marked
   discarded — **no schema change**: its row stays until its 24 hours with the mark `discarded` in place of its fingerprint
-  (`adapters/sqlite/jobs.ts` `DISCARDED_MARK`, never a `sha256:` value, so no fingerprint sent matches it; the floor build
-  has no such table, PR A's build would refuse every submit of it) — and answers `{ discarded: true }`, again the same. Then
+  (`adapters/sqlite/jobs.ts` `DISCARDED_MARK`, never a `sha256:` value, so no fingerprint sent matches it) — and answers `{ discarded: true }`, again the same. Then
   the candidate's view answers 410 `JOB_CANDIDATE_DISCARDED` (naming nothing it held) and the submit the same, also when
   「やめる」 lands while a submit awaits the Skill (checked again inside the submit's write); after its 24 hours it is gone as
   any (the one 404). Still counted among the member's 20 live candidates until then (the safe side).
@@ -2179,7 +2128,7 @@ Code: `shared/core/job-proposals.ts` (ids `jc.` / `jp.` + 32 hex, limits, states
 - **Its states** (§8-4): `submitted` → `approved` (its first approval) / `withdrawn` (the proposer) / `returned` (an owner /
   admin, a fixed reason code, never text) — one wins: every move is a compare-and-set from `submitted` (`decideProposal`) inside
   its transaction; a loser is told 409 `JOB_PROPOSAL_DECIDED` (with the state) or, for an approval, `JOB_PROPOSAL_CLOSED`.
-  Withdraw / return also set the job `retired` (so no build — the floor included — edits, accepts, pauses or runs it). Who: withdraw
+  Withdraw / return also set the job `retired` (so nobody edits, accepts, pauses or runs it). Who: withdraw
   the proposer only (anyone else, another company's id: the one 404 `JOB_PROPOSAL_NOT_FOUND`), return owner / admin (403
   `JOBS_FORBIDDEN` before the body). **The proposer leaving the company** (`companies.removeMember`'s `onMemberLeft`, in its
   transaction, before the jobs' own pause) withdraws their waiting proposals (by the remover) and retires those jobs — nobody could
@@ -2250,8 +2199,7 @@ Code: `shared/core/job-proposals.ts` (ids `jc.` / `jp.` + 32 hex, limits, states
     `JOB_PROPOSAL_RESPONSIBLE_FIXED`, `JOB_VERSION_NOT_LATEST`, `JOB_PROPOSAL_NOT_FOUND`, `JOB_PROPOSAL_DECIDED`) are in
     `JOB_SENTENCE_CODES` (fixed Japanese, no name or place); a malformed return body is `JOB_REFUSED_GENERAL`.
   - **Compatibility**: a server without #751 ignores the header's `4`, answers no `proposal` and 404 for `/job-proposals` (no
-    card); edits send `{ definition }` as before. On the rollback floor (6760eef3) a schema-4 version is `needsUpdate` (said as
-    「画面を新しくしてください」, no 直す / 承認する) and there is no card.
+    card); edits send `{ definition }` as before.
   - Test: `admin/tests/job-proposals.test.tsx`, `admin/tests/job-screen-schemas.test.ts` (schema 4, header `1,2,3,4`),
     `server/tests/integration/admin-contract.test.ts` (the list, a return's route, an edit with `baseVersion` and a stale one).
     Mutation check: 30 guards removed or inverted one at a time (the announced `4`, schema 4's round-trip check, the reads'
@@ -2396,8 +2344,7 @@ Code: `shared/core/job-proposals.ts` (ids `jc.` / `jp.` + 32 hex, limits, states
     `company_restored` only to owners / admins (`ADMIN_ONLY_NOTICE_KINDS`, `company_restored` by owner decision 2026-11-22, `noticeKindsForRole`; the role from `api:getCompanies`, not known →
     not offered; `notifications.md`).
   - **Compatibility**: a server without #751 — the tools answer 「まだ作れません」, no card, no 「出した案」; the header's `4` is
-    ignored. The rollback floor (6760eef3): the same (no proposal routes), and a schema-4 job there is `needsUpdate` — the
-    app's list says it cannot show it, as for any shape a server withholds.
+    ignored.
   - Test: `client/tests/job-proposal-tools.test.ts` (offered / not offered: the flag, a read token, a run-bound token; the
     chat server's flag for a consultation, a job run, a built-in 「AI の番」 step and a step consultation, and failing closed; the card's id from the server; a 404; no file
     but the session module names the submit route or registers its IPC, only the card calls it), `job-proposals-ipc.test.ts`,
@@ -2513,21 +2460,15 @@ Code: `shared/core/job-proposals.ts` (ids `jc.` / `jp.` + 32 hex, limits, states
     shown, `jobProposals:submit`) and 「やめる」. 「出した案」 then lists it as any proposal.
   - **Compatibility**: a server before PR6b answers the list 404 (`NOT_FOUND`, or no code before 2026-11-02) → nothing offered
     (「サーバーの更新が必要です」); its candidate
-    view never reads a schema-5 candidate (it reads the text as schema 4: the one 404). The rollback floor has no proposals and
-    freezes schema 5 (`server/tests/cross-build/` P5: name only, never approved; back here the candidate reads back and a resend adds
-    nothing).
-  - Tests: `server/tests/integration/job-set-watch-proposals.test.ts`, permission matrix rows, the cross-build P5,
+    view never reads a schema-5 candidate (it reads the text as schema 4: the one 404).
+  - Tests: `server/tests/integration/job-set-watch-proposals.test.ts`, permission matrix rows,
     `client/tests/job-set-watch-add.test.ts`, `client/tests/job-screen-schemas.test.ts` (schema 5's words, header `1,2,3,4,5`),
     `client/tests/ui/set-watch-add.spec.ts`. Mutation check: see the PR.
-- **The rollback floor** (6760eef3, knows `[1, 2]`): a schema-4 job is listed by name only, its versions without definition or
-  fingerprints, approve / edit / accept refused (`JOB_SCHEMA_UNKNOWN`), no occurrence made, no `job_proposal` /
-  `job_proposal_returned` shown (unknown kinds); it never reads the new tables. Coming back: nothing revived (a withdrawn proposal stays so, its job retired), nothing
-  duplicated (the cross-build check, `deployment.md`).
 - Test: `server/tests/integration/job-proposals.test.ts` (§9 / §11 / 第5版: another person as responsible, another company's ids,
   rights removed before the submit, unreadable / missing places, a free name / folder / title words, an old fingerprint / version,
   6 submits at once, the three-way race, a run-bound token, a non-session token submitting, candidates absent from admin lists, an
   old admin tab, the first approval and later versions, withdrawn / returned edits, a resend after expiry, 2 admins with their own
-  read state), `jobs-definition.test.ts` "a member's proposal (schema 4)", permission matrix + `CROSS`, the cross-build check.
+  read state), `jobs-definition.test.ts` "a member's proposal (schema 4)", permission matrix + `CROSS`.
   Also (owner decisions and reviews of PR A): the proposer's return notice, the fixed responsible person, a candidate read again
   when read (a place / the shelf Skill's place lost), hidden segments refused, an owner / admin proposer not told, a leaver's
   proposals withdrawn (through the route), an older app's 「AI の番」 token refused at the route.

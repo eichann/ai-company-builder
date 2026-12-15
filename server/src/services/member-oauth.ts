@@ -18,7 +18,7 @@
  * Secrets (the refresh token, the verifier, codes, access tokens) are never
  * answered, logged or stored in plain text.
  */
-import { normalizeEmail } from '../../shared/core/mail'
+import { sameEmail } from '../../shared/core/mail'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -27,12 +27,6 @@ import type { TokenDigest } from '../ports/key-broker'
 import { logError } from '../lib/error-log'
 import type { Member } from './access'
 import { grantSealContext, type BrokerVault } from './broker-vault'
-
-/** Emails compared as ACB stores them (`normalizeEmail`); an unreadable one matches nothing. Provider-neutral. */
-function sameEmail(a: string, b: string): boolean {
-  const x = normalizeEmail(a)
-  return x !== null && x === normalizeEmail(b)
-}
 
 export const PENDING_MINUTES = 10
 

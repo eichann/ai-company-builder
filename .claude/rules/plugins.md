@@ -1520,7 +1520,7 @@ plugin's switch:
   unless `includeOldConnection: true`, never in 「あなたの番」, and nothing runs on them: every
   operation, `refresh_deal` included, is 409 `NOT_LINKED` with nothing asked outside. Old = no
   link of the record is on a current connection of the company's installs (`oldConnectionRecordIds`). The AI's
-  tools say so (`records_query` / `records_get` descriptions, `RECORDS_INSTRUCTIONS`). Test:
+  tools say so (`records_query` / `records_get` descriptions, `recordsInstructions`). Test:
   `tests/integration/plugin-import.test.ts` 「records of the earlier connection…」 (each filter
   and the company condition mutation-checked).
 - **A real secret never reaches the fake**: while a service goes to its practice copy

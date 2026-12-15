@@ -741,7 +741,7 @@ export function createJobService(deps: JobServiceDeps) {
       const { handle } = found
       if (!reads.includes(definition.schema)) return NEEDS_NEWER_SCREEN()
       // Every version of a proposal's job keeps the shape it was proposed in (schema 4 from the chat, schema 5 from the app:
-      // 4b-4 PR6b), and no other job becomes schema 4 (the rollback floor freezes both).
+      // 4b-4 PR6b), and no other job becomes schema 4.
       const proposedSchema = proposal ? handle.jobs.version(jobId, proposal.submittedVersion)?.schema ?? JOB_PROPOSAL_SCHEMA : null
       if (proposal ? definition.schema !== proposedSchema : definition.schema === JOB_PROPOSAL_SCHEMA) return PROPOSAL_SCHEMA()
       const problems = triggerProblems(handle, definition, member)
@@ -1199,8 +1199,7 @@ export function createJobService(deps: JobServiceDeps) {
       if (!found || found.job.approvedVersion !== version || found.job.state === 'retired') return null
       const v = found.handle.jobs.version(jobId, version)
       if (!v || v.actingUserId !== member.userId || consentAccepted(found.handle, found.job)) return null
-      // A shape this server does not know (stage 4b-0.5, a later build asked it): not shown, also when written before —
-      // its own build shows it again (nothing here could be accepted anyway).
+      // A stored version this server cannot read (fail closed): not shown (nothing here could be accepted anyway).
       if (definitionOf(v) === null) return null
       // They had accepted an earlier version as its responsible person: what changed is the content, not who.
       const before = found.job.acceptedVersion === null ? null : found.handle.jobs.version(jobId, found.job.acceptedVersion)

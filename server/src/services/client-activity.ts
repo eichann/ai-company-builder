@@ -10,6 +10,7 @@ import type { ActivityKind, ClientActivityRepository } from '../ports/client-act
 import type { MembershipRepository } from '../ports/memberships'
 import { compareClientVersions, parseClientVersion, type ParsedClientVersion } from '../lib/client-version'
 import { logError } from '../lib/error-log'
+import { latest } from '../lib/overview'
 
 export const THROTTLE_MS = 60_000
 
@@ -21,12 +22,6 @@ export interface ActivityInput {
   platform: string | null
   /** The instant to record (tests); the clock's otherwise. */
   nowMs?: number
-}
-
-function latest(...values: Array<string | null>): string | null {
-  let best: string | null = null
-  for (const v of values) if (v && (!best || v > best)) best = v
-  return best
 }
 
 export interface MemberBuildStatus {

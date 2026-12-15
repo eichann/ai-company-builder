@@ -26,13 +26,6 @@ export const ROLE_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
 /** At most this many members hold one role (company or one bundle). */
 export const ROLE_HOLDERS_MAX = 20
 
-/** The core roles, built in (not assigned per company here). */
-export const CORE_ROLE_LABELS: Readonly<Record<'self' | 'dept_manager' | 'admin', string>> = {
-  self: '本人',
-  dept_manager: '部署の管理役',
-  admin: '管理者',
-}
-
 /** `role:<name>` → `<name>` when the name is well formed, else null. */
 export function roleRefName(who: string): string | null {
   if (typeof who !== 'string' || !who.startsWith(ROLE_WHO_PREFIX)) return null

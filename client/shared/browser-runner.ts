@@ -675,7 +675,3 @@ export const BROWSER_RUN_WORDS = {
   stopped: '送りませんでした。もう一度やるときは、相談で頼み直してください。',
   refused: 'この操作は、いまは実行できません。サイトには何も送っていません。',
 } as const
-
-export function browserRunSentence(result: BrowserRunResult): string {
-  return BROWSER_RUN_WORDS[result.outcome]
-}

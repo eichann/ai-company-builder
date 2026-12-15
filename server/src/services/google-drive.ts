@@ -20,7 +20,7 @@
  * - Picks (a pick ticket's result, `pageResult`): every id is opened with Google first (drive.file
  *   answers only for files picked through the Picker for this app); a folder
  *   must be a folder the member can add to, a file one ACB can read. A view pick
- *   (one video to play) is kept apart from them. `POST …/picks` fails closed.
+ *   (one video to play) is kept apart from them. There is no other way to keep a pick (the old `POST …/picks` is gone).
  * - Reading (`read`, record token): a picked file only; Docs / Slides / Sheets
  *   exported as text, a text file as is, a PDF as bytes (the app saves it
  *   under `.personal/`). Marked as outside text; never stored or logged.

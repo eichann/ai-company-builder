@@ -429,7 +429,7 @@ nothing to anyone else. It links a Drive file or a file of the member's own PC i
 - No existence check: a path not synced yet links and reads `broken` until it arrives.
 - **What the AI is told about moves** (gap report 2026-11-27 Bug B: the AI said a move to another
   department could break a link and that `.personal/` files cannot be linked — both wrong):
-  `RECORDS_INSTRUCTIONS` (`FILE_MOVES_INSTRUCTIONS`, `client/electron/records/tools.ts`) says a move or
+  `recordsInstructions` (`FILE_MOVES_INSTRUCTIONS`, `client/electron/records/tools.ts`) says a move or
   rename inside the company folder (a folder too) follows after the member syncs (shown at the old
   place until then; a move together with a big edit may not be recognised), that a move into or out
   of `.personal/` or a private folder does not follow (unlink the old place, link the new one), that
@@ -450,7 +450,7 @@ nothing to anyone else. It links a Drive file or a file of the member's own PC i
   on the task") gets the files the AI newly creates linked as the AI (`RecordTools.linkNewFile`:
   `file-links` with the turn's act token at the version read, note 「AI が相談の中で作ったファイル」,
   once more on `VERSION_CONFLICT`; a read token links nothing). `records_get` returns the file links (`path`,
-  `broken`) and its description and `RECORDS_INSTRUCTIONS` tell the AI to check a task's linked
+  `broken`) and its description and `recordsInstructions` tell the AI to check a task's linked
   files there (except when a record the member dropped on the input came with its one-time summary:
   answer from that first, `RecordTools.readDroppedRecord`, `chat-ui-and-history.md` "A record dropped
   on the input") and read the ones it needs with its normal file tools — names only, never contents,
@@ -1690,8 +1690,8 @@ everyone / departments / groups / people; `records.audience_id`, null = none). W
   it; its meeting is not named in a step move's note; an approval's approver must be in it and a meeting of another rule is not linked.
 - A record's ledger and old versions hold the ids of its links; 経緯 and a version show only those the reader reads now ("Links in
   経緯 and versions").
-- **Rolling back**: an older build ignores the column and would read such a record **by its place alone (wider)**. Harmless
-  until a company chooses an audience; from then on production never goes back before the migration (`deployment.md`).
+- **Rolling back**: production is never rolled back to an older build (`deployment.md` "Rolling back production: never");
+  a build before the column would read such a record by its place alone (wider).
 - Tests: `server/tests/unit/record-audiences.test.ts` (a frozen copy of the reader before × every kind of place × role; an audience of everyone
   changes no read path; every guard above mutation-checked), `layering.test.ts`, `approvals.test.ts`, `inbox.test.ts`, `plugin-steps.test.ts`.
 
@@ -2521,8 +2521,7 @@ Tests: `ai-runs.test.ts` 「…a query, an action, an undo and a file link answe
   `REPEATED_TEMPORARY`); permission → `waiting_setup`; bad input → `waiting_person`; unknown
   result → `waiting_reconcile`. None goes back to 「AI の番」 by itself except temporary after its
   wait: the others wait for a person's 「もう一度」 (`retry`). A failure carries a short code
-  (`FAILURE_CODE_RE`), never free text (a reason could name a customer). `classifyFailure` maps
-  an HTTP answer to a class for the app.
+  (`FAILURE_CODE_RE`), never free text (a reason could name a customer).
 - **Who caused a change**: ledger column `run_id` (also `plugin_operations.run_id`; the actor's
   `runId` comes from the token, never a body; or, for the server's own run of a scheduled job, from
   the runner — the service writer keeps `runId` only for an AI actor or an `acb:` actor, `jobs.md` "The
@@ -2891,7 +2890,7 @@ complete and idempotent; the immutability trigger — mutation-checked).
   `expectedVersion`, `note` — required where the type says —, the action's arguments, and
   `links` for an action with record links — `task__finish_prep`, `task__set_bundle`);
   `records_create` takes `state` (a `create_states` one) and `records_query` the ranges, `sort`,
-  `finishedSince` and `link`. `RECORDS_INSTRUCTIONS` says how to prepare a task (create in
+  `finishedSince` and `link`. `recordsInstructions` says how to prepare a task (create in
   `preparing`, then `task__finish_prep` with what was checked and the drafts) and that completing
   and declining are the member's. Wired like
   the company-files tools: Claude in-process (in `allowedTools`: the type's `who` and the server
@@ -2900,7 +2899,7 @@ complete and idempotent; the immutability trigger — mutation-checked).
   never make a record file; content people write is an ordinary file the record links to — and
   person fields take member ids, while replies to the member call a record by its title and
   distinguishing details (担当, 金額, dates) and show internal ids (record ids, outside ids,
-  operation ids) only when asked — the tools keep the ids (`RECORDS_INSTRUCTIONS`).
+  operation ids) only when asked — the tools keep the ids (`recordsInstructions`).
 - **Tool search** (incident 2026-11-03: asked to add a やること, the AI searched with ToolSearch,
   got five read look-ups and told the member `records_create` was not provided). Claude Code
   defers MCP tools behind ToolSearch when there are many (the member's claude.ai connectors and
@@ -2919,7 +2918,7 @@ complete and idempotent; the immutability trigger — mutation-checked).
   keeps it) for every string in the answer that is a member id of the **caller's company**
   (`services/people-names.ts`, `withPeople`). Anyone else — another company's account, a removed
   member, an account without a name — gets no entry; no email or other account field is added.
-  The ids stay where they were and the tools still take ids; `RECORDS_INSTRUCTIONS` and the
+  The ids stay where they were and the tools still take ids; `recordsInstructions` and the
   `records_get` / `records_history` descriptions tell the AI to call people by name and never guess
   a missing one. Test: `server/tests/integration/record-ai-people.test.ts` (membership check
   mutation-checked).
@@ -2943,7 +2942,7 @@ complete and idempotent; the immutability trigger — mutation-checked).
   pushing an action's attached files before calling it (0.18-1 — the tools send no
   `attachments` yet); the app assigning ids to new record files and repairing duplicates.
 - **What has no AI tool** (gap report 2026-11-27 Bug A #2: asked to do something it has no tool for,
-  the AI said 「つながっていません」): `RECORDS_INSTRUCTIONS` lists the screen-only operations with
+  the AI said 「つながっていません」): `recordsInstructions` lists the screen-only operations with
   where the member does them (`SCREEN_ONLY_OPERATIONS`, `tools.ts`: 部署に出す (its 「あなただけ」 case also as the AI's
   proposal card, "Owner-only records"), someone else's or an older change's
   取り消す, 受けられない, アーカイブから戻す / やり直す, 差し戻す, つながりを外す (other than the 案件), a 案件's
@@ -3061,7 +3060,7 @@ Main only reshapes the server's answers — nothing is filtered or added on the 
 first ("State names"), and every state of every core
 type has a word (来た連絡: 届いた・対応済み・確認待ち・部署の番・やることにしなかった; a task's AI の案;
 test: no raw state of a core type); `CALM` for waiting, empty and
-  failing; `NEXT_STEP`, `turnWords`, `TURN_ASKS`) and `src/shared/ui/ThingIcon.tsx` (`ThingIcon`,
+  failing; `NEXT_STEP`, `TURN_ASKS`) and `src/shared/ui/ThingIcon.tsx` (`ThingIcon`,
   `RecordIcon`, `SourceIcon`, `SeenBy`). No 「型」, category word (やりとり, まとまり) or machine name on a
   member's screen (`tests/thing-words.test.ts`). 「確かめる」 is only a task's checker's word: a
   承認のお願い says 承認待ち・承認する・断る (owner 2026-11-02; 「阿部さんの承認待ち」). `typeLabel` / `stateLabel` in the views and the task list
@@ -3243,7 +3242,7 @@ existing one: `minutes.md` "Outputs made once"; a person's key with a meeting li
   Set at creation (person or AI) or changed later with `set_exception` by those who may confirm /
   retract (the AI cannot). Every summary of such a decision (`recordSummaries`: get, query, the
   turn lists — what the AI reads) carries `exceptionNotice` (`DECISION_EXCEPTION_NOTICE`,
-  `shared/types/records.ts`), and `RECORDS_INSTRUCTIONS` / the tool description tell the AI never
+  `shared/types/records.ts`), and `recordsInstructions` / the tool description tell the AI never
   to apply it as a precedent to other cases and to mark one-off judgements it records
   (`server/tests/integration/records.test.ts` 「例外（この件だけ）」).
 - `key` (e.g. `meeting-…:decision:2`): the id is derived from it (sha256) and it is stored in
@@ -3274,7 +3273,7 @@ Production had 0 decisions; once members-only meetings could record theirs (#643
   naming anyone else → 400 `BAD_VALUE`); null at creation, for a person's decision too.
 - **While unconfirmed it is not a decision**: every summary the AI reads (`recordSummaries`: get, query,
   the turn lists) carries `proposalNotice` (`DECISION_PROPOSAL_NOTICE`, 「まだ確かめていない案…前例や根拠と
-  して使わないでください」), and `RECORDS_INSTRUCTIONS` says never to use one as a precedent. The app names
+  して使わないでください」), and `recordsInstructions` says never to use one as a precedent. The app names
   it 「決めたことの案」 (`thingName`, `DECISION_PROPOSAL_NAME`) apart from confirmed ones (`tasks-ui.md`
   "The minutes review card").
 - **Never widened** (members-only meetings, "Members-only records"): who reads the decision is
@@ -3297,7 +3296,7 @@ Production had 0 decisions; once members-only meetings could record theirs (#643
   a members-only meeting's 責任者 not on the list cannot, the attendees decide, nothing widened, the card
   told — the 責任者 named only to a reader of the まとまり; `proposalNotice`; `said_by` / `objection`; the
   parser's rules; the migration once) — each guard mutation-checked; `record-service-types.test.ts`,
-  `client/tests/records-tools.test.ts` (the tool's fields and words, `RECORDS_INSTRUCTIONS`, the first
+  `client/tests/records-tools.test.ts` (the tool's fields and words, `recordsInstructions`, the first
   message), `client/tests/task-card.test.ts`, `meetings-app.test.ts`, `thing-words.test.ts`,
   `tests/ui/task-card.spec.ts`.
 

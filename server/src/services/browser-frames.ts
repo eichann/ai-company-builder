@@ -167,9 +167,8 @@ export const BROWSER_FRAME_WORDS = {
 const W = BROWSER_FRAME_WORDS
 
 /**
- * The sources this build reads a run's frames from. A row naming any other (written by a later build that knows more, then
- * rolled back) ends on its first touch with `UNKNOWN_SOURCE` — the rollback floor of PR 3's draft runs (design memo
- * 「記録からSkillの下書き」 §6, Codex point 8): without it a `draft` run would read here as an ad-hoc plan's, already approved.
+ * The sources this build reads a run's frames from. A row naming any other ends on its first touch with `UNKNOWN_SOURCE`
+ * (fail closed; design memo 「記録からSkillの下書き」 §6, Codex point 8): never read as an ad-hoc plan's, already approved.
  */
 const KNOWN_SOURCES: readonly string[] = ['skill', 'adhoc']
 export const UNKNOWN_SOURCE = 'unknown-source'
@@ -285,7 +284,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       r.setRunState(found.id, 'open', 'locked', {})
     }
     const run = r.run(found.id) as FrameRunRow
-    // A run of a source this build does not know (a later build's, after a rollback: design memo 「記録からSkillの下書き」 §6)
+    // A run of a source this build does not know (fail closed: design memo 「記録からSkillの下書き」 §6)
     // ends on its first touch: its frames were never read the way this build reads them, so nothing more is permitted.
     // A `locked` one (a write in doubt) keeps the domain to its hour, as for every source (review of #889).
     if ((run.state === 'open' || run.state === 'waiting') && !KNOWN_SOURCES.includes(run.source)) endRun(companyId, run, UNKNOWN_SOURCE, now)

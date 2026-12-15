@@ -41,6 +41,7 @@ import { EXTERNAL_ID_RE, type PluginEndpoint, type PluginEndpointName } from '..
 import type { PluginInstallRow } from '../ports/plugins'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { ActivePlugin } from './plugins'
+import { readLimited } from '../lib/read-limited'
 
 /** One outside id as it may appear in a path (a plain id: `EXTERNAL_ID_RE`). */
 export { EXTERNAL_ID_RE }
@@ -152,20 +153,6 @@ const RETRY_AFTER_CAP_MS = 10_000
 const PER_TEN_SECONDS = 80
 const SEARCH_PER_SECOND = 4
 const ERROR_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/
-
-async function readBody(body: AsyncIterable<Uint8Array>): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > MAX_ANSWER_BYTES) return null
-    chunks.push(chunk)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
-}
 
 /**
  * Failures of the way out that certainly happen before the request leaves
@@ -284,7 +271,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
         if (!isRead || sent.reason === 'stopped') return failure
       } else {
         const { status } = sent.response
-        const bytes = await readBody(sent.response.body).catch(() => null)
+        const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
         if (status >= 200 && status < 300) {
           if (status === 204) return { ok: true, status, body: null }
           if (!bytes) return isRead ? { ok: false, kind: 'server-error', status, reason: 'unreadable-answer' } : { ok: false, kind: 'unknown', status, reason: 'unreadable-answer' }

@@ -151,6 +151,3 @@ export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> 
   for (const [key, value] of Object.entries(a)) if (!shape.checks[key](value)) return { ok: false, error: key }
   return { ok: true, value: { op: op as PluginBridgeOp, args: a } }
 }
-
-/** True for an op the core screen handles itself. */
-export const isLocalBridgeOp = (op: string): op is BridgeLocalOp => (BRIDGE_LOCAL_OPS as readonly string[]).includes(op)

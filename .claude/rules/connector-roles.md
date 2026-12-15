@@ -100,9 +100,8 @@ answers `stopped`, mail reading `stopped`, a send `not-sent` `no-connector` (and
 
 **Boundary** (`tests/unit/connector-boundary.test.ts`): no service outside the `google-*.ts`
 files imports a Google module (`services/google-*`, `shared/core/google*`,
-`shared/types/google*`); a core service takes the role's port. (Provider-neutral member OAuth
-compares emails with `normalizeEmail` itself; another connector's own module is listed in the
-test with its reason.) Tests: `tests/unit/connector-role-providers.test.ts`
+`shared/types/google*`); a core service takes the role's port. (Member OAuth and Slack compare
+emails with `sameEmail` from `shared/core/mail.ts`; the test's list of exceptions is empty today.) Tests: `tests/unit/connector-role-providers.test.ts`
 (the one usable connector, none → nothing called, the admin's choice between two),
 `tests/integration/google-inbox.test.ts` (「つないでいるサービス」, off serves no role from the
 next call).

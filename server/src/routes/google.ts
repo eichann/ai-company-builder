@@ -29,84 +29,76 @@
  * Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const googleRoute = new Hono()
 const { googleConnector, googleRelay } = services
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  c.header('Cache-Control', 'no-store')
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
-
 googleRoute.get('/google', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.adminView(member))
+  return answerNoStore(c, await googleConnector.adminView(member))
 })
 
 googleRoute.put('/google/client', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.saveClient(member, c.var.body))
+  return answerNoStore(c, await googleConnector.saveClient(member, c.var.body))
 })
 
 googleRoute.put('/google/enabled', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.setEnabled(member, c.var.body))
+  return answerNoStore(c, await googleConnector.setEnabled(member, c.var.body))
 })
 
 // The role is checked in the service before the body (who → body → rules).
 googleRoute.put('/google/features', companyMember, serviceBody, async (c) =>
-  answer(c, await googleConnector.setCompanyFeature(c.var.member, c.var.body)))
+  answerNoStore(c, await googleConnector.setCompanyFeature(c.var.member, c.var.body)))
 
 googleRoute.put('/google/picker', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.savePicker(member, c.var.body))
+  return answerNoStore(c, await googleConnector.savePicker(member, c.var.body))
 })
 
 googleRoute.delete('/google/grants/:userId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.stopGrant(member, c.req.param('userId')))
+  return answerNoStore(c, await googleConnector.stopGrant(member, c.req.param('userId')))
 })
 
 googleRoute.get('/me/google', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.my(member))
+  return answerNoStore(c, await googleConnector.my(member))
 })
 
 googleRoute.post('/me/google/connect', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.connect(member, c.var.body))
+  return answerNoStore(c, await googleConnector.connect(member, c.var.body))
 })
 
 googleRoute.put('/me/google/features', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.setFeature(member, c.var.body))
+  return answerNoStore(c, await googleConnector.setFeature(member, c.var.body))
 })
 
-googleRoute.put('/me/google/seen', companyMember, async (c) => answer(c, await googleConnector.markSeen(c.var.member)))
+googleRoute.put('/me/google/seen', companyMember, async (c) => answerNoStore(c, await googleConnector.markSeen(c.var.member)))
 
 googleRoute.delete('/me/google', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await googleConnector.disconnect(member))
+  return answerNoStore(c, await googleConnector.disconnect(member))
 })
 
 // The relay with the member's own permission (google-connector.md "The relay"); the role is checked first.
-googleRoute.get('/google/relay', companyMember, async (c) => answer(c, await googleRelay.adminView(c.var.member)))
+googleRoute.get('/google/relay', companyMember, async (c) => answerNoStore(c, await googleRelay.adminView(c.var.member)))
 
-googleRoute.put('/google/relay', companyMember, serviceBody, async (c) => answer(c, await googleRelay.save(c.var.member, c.var.body)))
+googleRoute.put('/google/relay', companyMember, serviceBody, async (c) => answerNoStore(c, await googleRelay.save(c.var.member, c.var.body)))
 
 googleRoute.put('/google/relay/members/:userId', companyMember, serviceBody, async (c) =>
-  answer(c, await googleRelay.setMemberStopped(c.var.member, c.req.param('userId'), c.var.body)))
+  answerNoStore(c, await googleRelay.setMemberStopped(c.var.member, c.req.param('userId'), c.var.body)))
 
 googleRoute.post('/google/relay/shared-drives', companyMember, serviceBody, async (c) =>
-  answer(c, await googleRelay.addSharedDrive(c.var.member, c.var.body)))
+  answerNoStore(c, await googleRelay.addSharedDrive(c.var.member, c.var.body)))
 
 googleRoute.delete('/google/relay/shared-drives/:driveId', companyMember, async (c) =>
-  answer(c, await googleRelay.removeSharedDrive(c.var.member, c.req.param('driveId'))))
+  answerNoStore(c, await googleRelay.removeSharedDrive(c.var.member, c.req.param('driveId'))))
 
-googleRoute.get('/me/google/relay', companyMember, async (c) => answer(c, await googleRelay.my(c.var.member)))
+googleRoute.get('/me/google/relay', companyMember, async (c) => answerNoStore(c, await googleRelay.my(c.var.member)))

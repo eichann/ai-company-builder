@@ -396,11 +396,3 @@ export function migrateOutsideTimes(conn: Database.Database): void {
     if (moved > 0 && conn === sqlite) console.log(`[records] outside time: ${moved} meeting(s) carried over in company ${id}`)
   }
 }
-
-export function generateId(): string {
-  return crypto.randomUUID()
-}
-
-export function now(): string {
-  return new Date().toISOString()
-}
