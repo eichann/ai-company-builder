@@ -9,7 +9,6 @@ import type { BrowserSkillStepsSeal } from '../core/browser-skill-steps'
 /** A run: `waiting` its plan's approval, `open` (permits may be given), `locked` (a write was unknown: nothing more is
  *  sent in this run), `ended` (its unused frames are gone). */
 export type BrowserFrameRunState = 'waiting' | 'open' | 'locked' | 'ended'
-export const BROWSER_FRAME_RUN_STATES: readonly BrowserFrameRunState[] = ['waiting', 'open', 'locked', 'ended']
 
 /** Why a run ended: asked to (`ended`), its time (`expired`), the member left (`left`), the Skill changed while its card
  *  was up (`changed`), or a permit's check refused it (the refusal's code). */
@@ -23,7 +22,6 @@ export type BrowserFrameEndReason = string
  * is a new write with its own permit and unit).
  */
 export type BrowserFrameWriteState = 'permitted' | 'done' | 'verified' | 'not_sent' | 'unknown' | 'refused'
-export const BROWSER_FRAME_WRITE_STATES: readonly BrowserFrameWriteState[] = ['permitted', 'done', 'verified', 'not_sent', 'unknown', 'refused']
 
 /** What the app reports for one write (never `verified`: that is the server's, for a safe pattern). */
 export type BrowserFrameWriteResult = 'done' | 'not_sent' | 'unknown' | 'refused'

@@ -82,14 +82,6 @@ export function sectionToOpen(asked: SettingsSectionId | undefined, ctx: Setting
   return asked && shownSectionIds(ctx).includes(asked) ? asked : 'mine'
 }
 
-export function sectionLabel(id: SettingsSectionId): string {
-  for (const group of SETTINGS_GROUPS) {
-    const item = group.items.find(x => x.id === id)
-    if (item) return item.label
-  }
-  return id
-}
-
 export function groupOf(id: SettingsSectionId): SettingsGroupId | null {
   return SETTINGS_GROUPS.find(group => group.items.some(item => item.id === id))?.id ?? null
 }

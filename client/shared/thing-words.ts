@@ -197,16 +197,6 @@ export const NEXT_STEP = {
  */
 export const CONTACT_NAME = '連絡'
 
-/** Whose turn it is, for a row's small line: 「あなたの番」「田中さんの番」「相手の番」「AI の番」. */
-export function turnWords(turn: { kind: 'me' } | { kind: 'ai' } | { kind: 'outside' } | { kind: 'person'; name: string }): string {
-  switch (turn.kind) {
-    case 'me': return 'あなたの番'
-    case 'ai': return 'AI の番'
-    case 'outside': return '相手の番'
-    case 'person': return `${turn.name}さんの番`
-  }
-}
-
 /** 「あなたの番」 groups by kind with one line on what to do (4.). */
 export const TURN_ASKS: Readonly<Partial<Record<ThingKind, string>>> = {
   minutes_check: '確かめてください',

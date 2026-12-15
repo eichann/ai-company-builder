@@ -416,8 +416,6 @@ export interface JobDecisionReason { code: string; label: string }
 export interface JobDecision { reasons: JobDecisionReason[] }
 export const JOB_DECISION_REASONS_MAX = 20
 export const JOB_DECISION_LABEL_MAX = 40
-/** The file a set watch's procedure Skill declares its reasons in (`<skill folder>/decision.json`). */
-export const JOB_DECISION_FILE = 'decision.json'
 const DECISION_CODE_RE = /^[a-z][a-z0-9_]{0,39}$/
 
 /**
@@ -790,11 +788,6 @@ export function jobDeliveryUpdateHowTo(place: { connector: string; kind: string 
 /** Whether a value is a file id of this kind of place (the connector's own rule); false for a place this build does not know. */
 export function jobDeliveryFileId(place: { connector: string; kind: string }, v: unknown): v is string {
   return typeof v === 'string' && deliveryKind(place.connector, place.kind)?.isFileId(v) === true
-}
-
-/** How long a chosen place of this kind lasts (the connector's sentence), or null for one this build does not know. */
-export function jobDeliveryLapseNote(place: { connector: string; kind: string }): string | null {
-  return deliveryKind(place.connector, place.kind)?.lapseNote ?? null
 }
 
 /** The words of a deliverable place's kind (「Google Drive のフォルダ」), or null for one this build does not know. */

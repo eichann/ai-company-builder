@@ -68,13 +68,6 @@ export function isJobProposalReturnReason(v: unknown): v is JobProposalReturnRea
   return typeof v === 'string' && (JOB_PROPOSAL_RETURN_REASONS as readonly string[]).includes(v)
 }
 
-const STATE_WORDS: Record<JobProposalState, string> = {
-  submitted: '管理者の確認待ち', approved: '承認されました', withdrawn: '取り下げました', returned: '差し戻されました',
-}
-export function jobProposalStateText(state: string): string {
-  return (STATE_WORDS as Record<string, string>)[state] ?? '表示できない状態です'
-}
-
 /** The record read routes 「やることや記録を読む」 grants (the admin form's same four). */
 export const JOB_PROPOSAL_RECORD_ROUTES: readonly string[] = ['GET /my-turn', 'POST /query', 'GET /item/:recordId', 'GET /item/:recordId/history']
 

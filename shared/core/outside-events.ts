@@ -28,8 +28,6 @@ export const OUTSIDE_EVENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
 export const OUTSIDE_EVENT_VERSIONS: readonly number[] = [1]
 /** A signed event of this type is a test: kept and shown, never routed to any work, needs no declaration. */
 export const OUTSIDE_TEST_EVENT_TYPE = 'acb.test'
-/** The longest value an `id` or `code` field may carry. */
-export const OUTSIDE_FIELD_TEXT_MAX = 128
 export const WEBHOOK_SECRET_PREFIX = 'whsec_'
 /** At most this many signatures in one header are looked at (a rotation needs two). */
 export const WEBHOOK_SIGNATURES_MAX = 5

@@ -440,14 +440,8 @@ export function sqlitePrivateFolderRepository(conn: Database.Database, companyId
   }
 }
 
-/** Local plumbing and the push (which runs the checker) of a commit into a private folder. Tests may shorten them. */
+/** Local plumbing and the push (which runs the checker) of a commit into a private folder. */
 const FOLDER_GIT_TIMEOUT_MS = { local: 60_000, push: 300_000 }
-
-export function setFolderGitTimeoutsForTests(timeouts: { local: number; push: number }): () => void {
-  const before = { ...FOLDER_GIT_TIMEOUT_MS }
-  Object.assign(FOLDER_GIT_TIMEOUT_MS, timeouts)
-  return () => { Object.assign(FOLDER_GIT_TIMEOUT_MS, before) }
-}
 
 const SERVER_IDENTITY = { name: SERVER_GIT_IDENTITY.GIT_AUTHOR_NAME, email: SERVER_GIT_IDENTITY.GIT_AUTHOR_EMAIL }
 

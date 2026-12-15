@@ -2234,8 +2234,8 @@ every start stay. 6b connects every path but ships **off**; 6c turns it on for t
   over 4 MB or a line that is not JSON → `bad-answer`; an error result → `not-signed-in` (login words) or
   `bad-answer`; no answer in time → `timeout`. A managed hook's own system message is not a reason to
   stop (trusted). Memory is not in init: cut by `--safe-mode` and the variable, checked once on a real
-  machine (§33 1-6). Failures are fixed words (`BROWSER_OPERATOR_FAILURES`) and one sentence
-  (`browserOperatorFailureSentence`); the CLI's text is never shown or logged.
+  machine (§33 1-6). Failures are fixed words (`BROWSER_OPERATOR_FAILURES`);
+  the CLI's text is never shown or logged.
 - **The step loop** (`electron/features/browser/preview.ts` `runBrowserPreview`, no Electron): the switch
   → the type (an operation that writes, every `explore` read with its handed-in reader, and previewable:
   `previewProblem` — a read without a `{name}` to start from, and every id field of the target and change
@@ -4244,7 +4244,7 @@ writes:
 - **The match** (`shared/core/browser-frame-match.ts`, the one rule): `browserFrameMismatch(frame, request, made?)` — a
   `{made:<n>}` segment fits only one of `made.get(n)`, the ids the n-th frame's own done writes returned **in this run**,
   and is still one plain segment (never a dot segment or an encoded `/`); without `made` nothing fits. A path that fits but
-  for that id → the fixed reason `made` (`BROWSER_FRAME_MISMATCHES`), otherwise `path` as before.
+  for that id → the fixed reason `made` (`BrowserFrameMismatch`), otherwise `path` as before.
 - **The server decides** (`services/browser-frames.ts`): the id comes with the maker write's **`done` report**
   (`{ write, result: done, created }`) — like every sure report only from **the run's own PC** —, only while that write
   moves `permitted` → `done`, only a plain token (`^[A-Za-z0-9_-]{1,64}$`); anything else 400 and nothing moves. **Since "The

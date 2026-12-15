@@ -137,13 +137,6 @@ export function pluginStepToolAccess(declared: { pluginId: string; tools: readon
   }
 }
 
-/** The record's type from its id (`deal-…` → `deal`). */
-export function recordTypeOf(recordId: string): string | null {
-  const at = recordId.lastIndexOf('-')
-  const type = at > 0 ? recordId.slice(0, at) : ''
-  return STEP_NAME_RE.test(type) ? type : null
-}
-
 /** The queue's entry for a turn. */
 export function pluginTurnCandidate(turn: QueuedPluginStep): AiTurnCandidate {
   return { id: turn.recordId, title: turn.label, version: turn.version, pluginStep: turn.runStep }

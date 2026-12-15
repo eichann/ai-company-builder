@@ -95,7 +95,6 @@ export function meetingBanner(item: MeetingArrivalView, ctx: { closed: boolean; 
 
 /** The server looks 3 days back for meetings (minutes.md): one still waiting says so from its second day on. */
 export const MEETING_EXPIRES_SOON_MS = 2 * 24 * 60 * 60 * 1000
-export const MEETING_EXPIRES_SOON_WORDS = 'あと1日で読めなくなります'
 
 /**
  * One meeting of the last days as the inbox's row (owner decision 2026-11-26: the banner on やること is gone, its rows

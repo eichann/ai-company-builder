@@ -50,7 +50,6 @@ export const BROWSER_LINE_TIMES = {
 } as const
 
 export const BROWSER_LINE_FINAL: readonly BrowserLineExecutionState[] = ['succeeded', 'partial', 'failed', 'void', 'confirmed_done', 'confirmed_not_done']
-export const isFinalLineExecution = (s: BrowserLineExecutionState) => BROWSER_LINE_FINAL.includes(s)
 const OPEN_STEP: readonly BrowserWriteState[] = ['permitted', 'unknown']
 
 export const BROWSER_STEP_WORDS = {

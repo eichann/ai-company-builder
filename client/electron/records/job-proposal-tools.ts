@@ -13,7 +13,6 @@ import type { ToolDisplay } from '../../shared/tool-display'
 
 export const JOB_PROPOSAL_PLACES_TOOL = 'job_proposal_places'
 export const JOB_PROPOSAL_CREATE_TOOL = 'job_proposal_create'
-export const JOB_PROPOSAL_TOOL_NAMES: readonly string[] = [JOB_PROPOSAL_PLACES_TOOL, JOB_PROPOSAL_CREATE_TOOL]
 
 /** The record-token routes (relative to `/api/records-ai`): the server's places and candidate, nothing else. */
 const BASE = '/job-proposals-ai'

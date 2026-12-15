@@ -84,11 +84,6 @@ export function startupMarkAfterPaint(name: StartupMarkName, count?: number): vo
   requestAnimationFrame(() => setTimeout(() => startupMark(name, count), 0))
 }
 
-/** Time one awaited startup call by name (marked when it answers, whether it succeeded or not). */
-export function startupTimed<T>(name: StartupMarkName, call: Promise<T>): Promise<T> {
-  return call.finally(() => startupMark(name))
-}
-
 /** The main window only (main.tsx): where the report goes, the long-task count and the cap. */
 export function startStartupTimeline(report: Reporter): void {
   if (reporter) return

@@ -27,7 +27,7 @@ import type { SimpleGit } from 'simple-git'
 import type { MyPrivateScope, MyScopesResponse } from '../../../shared/types/private-folders'
 import { pathKey } from '../../shared/sparse-paths'
 import { diskKey } from '../../../shared/core/paths'
-import { folderExcludeLines, readExcludeBlock, writeExcludeBlock, type ExcludeBlock } from './local-excludes'
+import { readExcludeBlock, writeExcludeBlock, type ExcludeBlock } from './local-excludes'
 
 export type { MyPrivateScope, MyScopesResponse }
 
@@ -187,17 +187,6 @@ export function companyFileOf(absPath: string): { root: string; companyId: strin
   return cache ? { root, companyId: cache.companyId, rel } : null
 }
 
-/** The readable private folder an absolute path lies in, with its company root — or null. */
-export function privateFolderFor(absPath: string): { root: string; scope: MyPrivateScope } | null {
-  const root = privateCheckoutRootOf(path.dirname(path.resolve(absPath)))
-  if (!root) return null
-  const rel = path.relative(root, path.resolve(absPath)).split(path.sep).join('/')
-  if (!rel || rel.startsWith('..')) return null
-  const cache = readPrivateScopesCache(root)
-  const scope = cache ? readableScopeOf(cache.scopes, rel) : null
-  return scope ? { root, scope } : null
-}
-
 // ---------------------------------------------------------------------------
 // .git/info/exclude
 // ---------------------------------------------------------------------------
@@ -206,9 +195,6 @@ const PRIVATE_EXCLUDES: ExcludeBlock = {
   begin: '# >>> ACB private folders (managed by the app, local only) >>>',
   end: '# <<< ACB private folders <<<',
 }
-
-/** The exclude lines for these folders: each anchored, in NFC and NFD (git matches the bytes it reads from disk). */
-export const privateExcludeLines = folderExcludeLines
 
 /**
  * Write the managed block of the company repository's .git/info/exclude so

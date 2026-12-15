@@ -9,7 +9,6 @@ import Link from 'next/link'
 import { ArrowRight } from '@phosphor-icons/react'
 
 import { Button } from '@/components/ui/button'
-import { useCompany } from '@/lib/company-context'
 import { nextStep, progressOf, type SetupRow } from '@/lib/setup-path'
 
 /** Where a row is filled in: a tab of this page or of the connector's. */
@@ -111,10 +110,4 @@ function Fold({ title, rows, aside, hrefOf }: { title: string; rows: SetupRow[];
       </ul>
     </details>
   )
-}
-
-/** Hidden rows stay findable by tests and screen readers: each row also carries its state. */
-export function useSetupHref(businessId: string, connectorId: string | null) {
-  const { companyId } = useCompany()
-  return (row: SetupRow) => setupHref(companyId, row, businessId, connectorId)
 }
