@@ -272,8 +272,8 @@ fine), `color-opacity` (`bg-warning/10`).
   (it read `--primary` only to be the inverse surface). Filter toggles that used `variant="default"`
   for "picked" are `variant="selected"` since P2b.
 - **Guarded by** `client/tests/ui/primary-actions.spec.ts` (light and dark: the shared Button with
-  hover, an ordinary confirm, the task card's main action, the mail card, and the two proceed
-  buttons not danger; computed colours against the `--color-*-rgb` tokens on `<html>`; preview
+  hover, an ordinary confirm, the task card's main action, the mail card, and the proceed
+  button not danger; computed colours against the `--color-*-rgb` tokens on `<html>`; preview
   pages `confirm-dialog-ui`, `task-card-ui` and `mail-draft-card-ui` read `?theme=dark`) and
   `admin/tests/primary-action.test.tsx` (the CSS Tailwind 4 generates for the rendered Button /
   confirm, resolved through the token files in light and dark).

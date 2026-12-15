@@ -218,6 +218,7 @@ const DEPARTMENTS = (MANUAL ? [
   { id: 'd_ga', name: '総務', folder: '総務', color: '#f59e0b' },
 ]).map((d, i) => ({ ...d, companyId: COMPANY, parentId: null, nameEn: null, icon: 'folder', description: null, sortOrder: i, isActive: true, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' }))
 
+const MY_DEPARTMENT_IDS = MANUAL ? ['d_sales'] : ['d_dev', 'd_sales']
 let excluded = [MANUAL ? '総務部' : '開発部']
 const LIST_DEPARTMENT_IDS = params.get('listdepts') === null ? null : params.get('listdepts') === 'none' ? [] : params.get('listdepts')!.split(',')
 /** The file a department brings when it is downloaded (sparseSetExclusions). */
@@ -364,7 +365,12 @@ const api: Partial<ElectronAPI> = {
     const info = (id: string) => ({ id, name: COMPANIES[id].name, role: 'member', slug: id, ownerId: 'u_owner', repoPath: null, createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z', ...(COMPANIES[id].folderKind ? { folderKind: COMPANIES[id].folderKind } : {}) })
     return { success: true, data: [COMPANY, 'other'].slice(0, count).map(info) }
   },
-  getMyDepartments: async () => ({ success: true, departmentIds: MANUAL ? ['d_sales'] : ['d_dev', 'd_sales'] }),
+  getMyDepartments: async () => ({ success: true, departmentIds: MY_DEPARTMENT_IDS }),
+  // 所属 as the server answers it: the departments in the company's order, the first one the home.
+  getMyAffiliation: async () => {
+    const departments = DEPARTMENTS.filter(d => MY_DEPARTMENT_IDS.includes(d.id)).map(({ id, name, folder }) => ({ id, name, folder }))
+    return { state: 'known' as const, departmentIds: MY_DEPARTMENT_IDS, departments, home: departments[0] ?? null, bundleKind: { type: 'project', name: 'プロジェクト', source: 'core' as const } }
+  },
   createDirectory: async (path: string) => {
     record('createDirectory', [path])
     // mkdir -p: every missing level appears in its parent.

@@ -50,7 +50,6 @@ export interface CreatePrivateFolderRequest {
   name: string
   viewers?: string[]
   editors?: string[]
-  force?: boolean
 }
 
 export type CreatePrivateFolderResult =

@@ -1,7 +1,7 @@
 // One primary colour (design-system.md "Primary actions (P2a, done)"): the shared Button's primary
 // variant, a confirm's main action, the task card's main action and the mail card's buttons paint
 // with the `primary` token set in light and dark — the old accent blue, indigo, blue-600 and black
-// are gone. The two "proceed anyway" buttons that turned red in P1a are not danger-coloured.
+// are gone. The "proceed anyway" button that turned red in P1a is not danger-coloured.
 // Computed colours compared with the token's own value on <html>, not class names.
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'

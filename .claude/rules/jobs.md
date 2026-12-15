@@ -2685,7 +2685,7 @@ membership can fail).
   otherwise; reconcile sends the answer chosen), permission matrix rows + `CROSS`, `admin-contract.test.ts`. Mutation
   check: 43 server, 13 client and 5 admin guards (all review rounds), each removed or inverted alone, fail their test file — except the
   state check in `blockOf`, which the write's compare-and-set also stops (each alone suffices).
-- `client/tests/jobs-ipc.test.ts` — an older server without `you` reported as such; only the member's jobs (by the server's `you`), never dropped behind 80
+- `client/tests/jobs-ipc.test.ts` — only the member's jobs (by the server's `you`), never dropped behind 80
   other jobs, a hidden approved definition still waiting for them, the approved version's name, the version
   and fingerprint sent, renderer values never change the path, which notices open the section.
 - `server/tests/integration/admin-contract.test.ts` — the admin's calls and requests.

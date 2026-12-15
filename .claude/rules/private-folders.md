@@ -448,7 +448,7 @@ below, is its caller). Code: `routes/holding-review.ts` → `services/holding-re
 
 ## API (`server/src/routes/private-folders.ts`, under `/api/companies/:companyId`)
 
-- `POST /private-folders` `{ parentPath, name, viewers?, editors?, force? }` → 201
+- `POST /private-folders` `{ parentPath, name, viewers?, editors? }` → 201
   `PrivateFolderDetail`. Owner/admin anywhere; a department manager only inside their department;
   others 403. Name: the department folder-name rule. Default viewers: creator + the department's
   managers (creator always added; owners/admins implicit). A taken path (anything in the company

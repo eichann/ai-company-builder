@@ -16,7 +16,7 @@ function input(reads?: Reads): AccountCompanyReadsInput<AffiliationRead, Affilia
   return { read: companyId => readAffiliation(companyId, reads ?? affiliationReads()), apply: (_, read) => read, failed: UNREADABLE }
 }
 
-/** `reads`: the two calls; absent = the window's (through api.ts), taken when first needed. */
+/** `reads`: the call; absent = the window's (through api.ts), taken when first needed. */
 export function createAffiliationStore(reads?: Reads) {
   return wrap(createAccountCompanyReads(input(reads)))
 }

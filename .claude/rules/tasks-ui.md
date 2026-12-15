@@ -875,7 +875,7 @@ The list and the card are complete without Gmail / Slack; following mail and cha
 - **Which department** (`todayFolderDepartment`): the member's choice in 設定 →「AI に任せること」 「今日のフォルダ」
   (`TodayFolderSetting.tsx`, per company on this PC: localStorage `acb.todayFolder:<company id>`,
   `src/shared/lib/todayFolderSetting.ts`) while that department is downloaded here; otherwise
-  おまかせ = the first department the member belongs to (所属, `getMyDepartments`, in the tabs' order)
+  おまかせ = the first department the member belongs to (所属, `getMyAffiliation`, in the company's order)
   that is downloaded, else the first downloaded one (所属 unknown offline). A choice not downloaded
   now is said in the row and おまかせ is used meanwhile. `useTodayFolder` (`features/workspace`)
   composes it for AppShell; the settings row is AppShell's (`SettingsPanel` `todayFolder` slot).

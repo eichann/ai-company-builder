@@ -311,9 +311,8 @@ What followed the department tab is answered from 所属 instead; the tab went i
   `affiliationStore.test.ts`). 今日のフォルダ reads the same copy
   (`useTodayFolder`; it had a read of its own). **Every place taken from it is worked out in one pure function**
   (`affiliationPlaces`, through `hooks/useAffiliationPlaces.ts`; AppShell only receives it). The server's answer decides
-  the member's departments, the home one and its 案件・プロジェクト kind (`departments`, `home`, `bundleKind`); only for an
-  older server without it are they worked out there (the first of 所属 in the company's order; the kind from the task
-  list's kinds, `olderBundleKind`). From it: `request` (every department,
+  the member's departments, the home one and its 案件・プロジェクト kind (`departments`, `home`, `bundleKind`); while 所属 is not
+  readable the member has none and the kind is the company's own (the task list's kinds, `unreadBundleKind`). From it: `request` (every department,
   the home one chosen) and `onThisPc` (the member's departments downloaded here, else every department here; the home, or
   the one there is) — `loading` while 所属 or the departments are read (a failed department read waits too), `company`
   only in a company **known** to have no department at all. The Skill tab lists 全社 plus every `onThisPc` choice and the
