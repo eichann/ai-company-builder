@@ -24,6 +24,7 @@ import { createRecordEngine, type ActorInput, type RecordEngine } from '../../sr
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { concernedOver } from '../helpers/concerned'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-10-31T00:00:00.000Z'
 let conn: Database.Database
@@ -55,7 +56,7 @@ function company(id: string) {
 
 /** A task requested by alice, assigned to bob. */
 const newTask = (co = 'a', extra: Record<string, unknown> = {}) =>
-  ok(engine.create(m('u-alice', co), HUMAN, { type: 'task', title: '提案書を作る', fields: { assignee: 'u-bob' }, ...extra })).record
+  ok(engine.create(m('u-alice', co), HUMAN, companyUnlessSaid({ type: 'task', title: '提案書を作る', fields: { assignee: 'u-bob' }, ...extra }, HUMAN))).record
 
 const link = (member: Member, id: string, body: Record<string, unknown>, actor = HUMAN) => engine.fileLink(member, actor, id, 'link', body)
 const unlink = (member: Member, id: string, body: Record<string, unknown>, actor = HUMAN) => engine.fileLink(member, actor, id, 'unlink', body)
@@ -149,9 +150,9 @@ describe('linking a file to a record later', () => {
     expect(source.forCompany('a').records.linksFrom([t.id])).toEqual([])
 
     // The same rule when the task is made with its files.
-    expect(engine.create(m('u-carol'), HUMAN, { type: 'task', title: 'x', links: { files: ['営業部/評価/山田.md'] } }))
+    expect(engine.create(m('u-carol'), HUMAN, { type: 'task', title: 'x', links: { files: ['営業部/評価/山田.md'] }, place: 'company' }))
       .toMatchObject({ ok: false, body: { code: 'FILE_NOT_LINKABLE' } })
-    expect(engine.create(m('u-mallory'), HUMAN, { type: 'task', title: 'x', links: { files: ['経理/給与.md'] } }))
+    expect(engine.create(m('u-mallory'), HUMAN, { type: 'task', title: 'x', links: { files: ['経理/給与.md'] }, place: 'company' }))
       .toMatchObject({ ok: false, body: { code: 'FILE_NOT_LINKABLE' } })
   })
 
@@ -160,11 +161,11 @@ describe('linking a file to a record later', () => {
     sqliteTransactions(conn).run(() => applyRecordChanges(source.forCompany('a').records, {
       repoKey: 'company', scopeId: null, prefix: '', full: false, tip: 'a'.repeat(40), at: at(), scopes: [], changes: [{ path: '.acb/types/memo.md', text: memo }],
     }))
-    const note = ok(engine.create(m('u-bob'), HUMAN, { type: 'memo', title: '覚え書き' })).record
+    const note = ok(engine.create(m('u-bob'), HUMAN, { type: 'memo', title: '覚え書き', place: 'company' })).record
     expect(link(m('u-bob'), note.id, { path: '営業部/a.md', expectedVersion: 1 }, AI)).toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'NOT_ALLOWED' } })
     expect(ok(link(m('u-bob'), note.id, { path: '営業部/a.md', expectedVersion: 1 })).changed).toBe(true)
 
-    const contact = ok(engine.create(m('u-bob'), HUMAN, { type: 'interaction', title: '電話' })).record
+    const contact = ok(engine.create(m('u-bob'), HUMAN, { type: 'interaction', title: '電話', place: 'company' })).record
     expect(link(m('u-bob'), contact.id, { path: '営業部/a.md', expectedVersion: 1 })).toMatchObject({ ok: false, body: { code: 'NO_FILE_LINK' } })
   })
 

@@ -29,6 +29,7 @@ import { createRecordEngine, type RecordEngine } from '../../src/services/record
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { replayRecordState } from '../../../shared/core/record-ledger'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-10-31T00:00:00.000Z'
 const COMMIT = 'c'.repeat(40)
@@ -65,7 +66,7 @@ function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
 type Body = Record<string, unknown>
 const actorOf = (body: unknown) => ((body as Body | null)?.actor as { kind: 'human' | 'ai'; source?: string } | undefined) ?? { kind: 'human' as const }
 const act = (member: Member, id: string, action: string, body: Body) => engine.act(member, actorOf(body), id, action, body)
-const create = (member: Member, body: Body) => engine.create(member, actorOf(body), body)
+const create = (member: Member, body: Body) => engine.create(member, actorOf(body), companyUnlessSaid(body, actorOf(body)))
 const undo = (member: Member, id: string, body: Body) => engine.undo(member, actorOf(body), id, body)
 
 /** A replayed version without its origin (the entry that made it). */

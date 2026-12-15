@@ -68,7 +68,7 @@ beforeAll(async () => {
   await request('PUT', `/api/companies/${CO}/records/settings`, { user: 'u-owner', body: { enabled: true } })
   await services.records.refreshIndex({ companyId: CO, userId: 'u-owner', role: 'owner' })
   // The summary names someone of another company by id: never named.
-  const made = await request('POST', `/api/companies/${CO}/records/item`, { user: 'u-owner', body: { type: 'task', title: '見積を作る', summary: 'u-carol', fields: { assignee: 'u-bob' } } })
+  const made = await request('POST', `/api/companies/${CO}/records/item`, { user: 'u-owner', body: { type: 'task', title: '見積を作る', summary: 'u-carol', fields: { assignee: 'u-bob' }, place: 'company' } })
   expect(made.status).toBe(201)
   taskId = (made.body.data?.record as { id: string }).id
   const issued = await request('POST', `/api/companies/${CO}/me/record-tokens`, { user: 'u-bob', body: { conversationId: 'conv-1', agent: 'claude-code', scope: 'read' } })

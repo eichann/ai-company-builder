@@ -36,6 +36,7 @@ import type { Member } from '../../src/services/access'
 import { DECISION_VERSION } from '../../../shared/core/core-types'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { DECISION_PROPOSAL_NOTICE } from '../../../shared/types/records'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-07T00:00:00.000Z'
 let conn: Database.Database
@@ -95,7 +96,7 @@ beforeEach(() => {
  * 責任者 is taken off as in one made before that — owner FB #34). Seen by the whole company.
  */
 function deal(owner?: string) {
-  const r = ok(engine.create(admin(), HUMAN, { type: 'deal', title: 'サンプル物産 導入案件', ...(owner ? { fields: { owner } } : {}) })).record
+  const r = ok(engine.create(admin(), HUMAN, companyUnlessSaid({ type: 'deal', title: 'サンプル物産 導入案件', ...(owner ? { fields: { owner } } : {}) }, HUMAN))).record
   if (!owner) conn.prepare("UPDATE record_state SET fields = json_remove(fields, '$.owner') WHERE record_id = ?").run(r.id)
   return r
 }
@@ -154,7 +155,7 @@ describe('who says 「そうです」', () => {
   // Owner FB #34 (owner decision 2026-11-13): a 案件 made without a 責任者 now gets its creator, so its
   // decisions are the creator's to confirm (no longer any reader of the meeting).
   it('a new 案件 made without a 責任者: its creator is the 責任者 and confirms; another reader of the meeting cannot', async () => {
-    const made = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: '新しい案件' })).record
+    const made = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: '新しい案件', place: 'company' })).record
     expect(made.fields.owner).toBe('u-alice')
     const d = await aiDecision({ bundle: made.id, meeting: meeting().id })
     expect(await act(m('u-carol'), HUMAN, d.id, 'confirm')).toMatchObject({ ok: false, kind: 'forbidden' })
@@ -303,7 +304,7 @@ describe('the AI\'s 「取り消して」 reaches only what the AI may do itself
     const t = parseTypeFile('memo', MEMO_TYPE)
     if (!t.ok) throw new Error(t.errors.join())
     source.forCompany('a').records.insertTypeVersion({ name: 'memo', version: 1, definition: canonicalTypeJson(t.definition), source: 'file', commitSha: null, createdAt: TS })
-    return () => ok(engine.create(m('u-alice'), HUMAN, { type: 'memo', title: 'メモ' })).record.id
+    return () => ok(engine.create(m('u-alice'), HUMAN, { type: 'memo', title: 'メモ', place: 'company' })).record.id
   }
 
   it('never a decision\'s 「そうです」 the member pressed themselves', async () => {

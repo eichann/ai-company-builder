@@ -113,7 +113,6 @@ function activity(p: Person, build: ClientActivity['build'], seen = '2026-11-20T
     build, clientPlatform: 'darwin-arm64', lastSeenAt: seen,
     lastFetchAt: build ? '2026-11-20T00:45:00.000Z' : null,
     lastPushAt: build ? '2026-11-19T08:10:00.000Z' : null,
-    supportsAgentEvents: build === NEW_BUILD,
   }
 }
 

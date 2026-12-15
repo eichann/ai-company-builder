@@ -44,7 +44,7 @@ function target(file: string, spec: string): string {
 }
 
 /** Pure lib modules a service may use (no I/O, no database). */
-const PURE_LIB = new Set(['lib/client-version', 'lib/write-loss', 'lib/overview', 'lib/push-rejections',
+const PURE_LIB = new Set(['lib/client-version', 'lib/overview', 'lib/push-rejections',
   // sha256 of fixed content (node crypto, no I/O): the one hashing helper (approvals.md).
   'lib/content-hash',
   // Not pure (prints to stderr, reads the request id), but the one allowed way to log an error:

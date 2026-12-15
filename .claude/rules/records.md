@@ -1713,7 +1713,7 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   `person`: 担当・確かめる人・頼んだ人・責任者, a company's or a plugin's too) holds a member other than the token's member is
   refused **before the engine checks or writes anything** (only the route's folder check `checkPlace` comes first, with
   its one answer for any folder that cannot be used) — 403 `AI_ASKS_BY_CARD` (`refusals.ts`; one sentence, naming no
-  one and no place, not even whether the id is a member), whatever the type, the place, the gate or the token (a
+  one and no place, not even whether the id is a member), whatever the type, the place or the token (a
   member's turn, a run). Such a record would reach that person at once with nobody having pressed anything; the member
   asks through the 「頼む案」 card (`chat-and-agents.md`) or the task list's ［頼む］ — a person's create (session) is
   untouched. **One exception: a meeting's homework** — a type with a proposal rule (`proposalOf`: task), its origin link
@@ -1803,18 +1803,13 @@ server build reads every new row the same way. What changes is what a **create**
   - **the AI** (`createByAi`), when the type may be owner-only (not a business plugin's), `personal` is not
     `false` and no person field names anyone but the member → **owner-only (本人だけ)**, the answer's `placed`
     says so and `tellMember` tells the member (owner decision 2026-11-23). Otherwise (a plugin's type, a meeting's
-    output for someone else, `personal: false`) → 400 `PLACE_REQUIRED`, whatever the gate: the next section.
-  - **a person**: the whole company, as every released app means it (its 全社 sends nothing), **until the
-    gate**; then 400 `PLACE_REQUIRED` 「見せる範囲が決まっていません。部署を選ぶか、会社全体にするかを選んでください。」,
-    nothing written.
+    output for someone else, `personal: false`) → 400 `PLACE_REQUIRED`.
+  - **a person**: 400 `PLACE_REQUIRED` 「見せる範囲が決まっていません。部署を選ぶか、会社全体にするかを選んでください。」,
+    nothing written. Every app at the minimum version (0.8.2, `MIN_APP_VERSION`) sends `place: 'company'` for 全社, so
+    the build gate that kept older apps' "nothing" meaning 全社 (`EXPLICIT_PLACE_CLIENT_COMMIT_DATE`) was removed
+    2026-12-15.
   - Neither refusal names a place or a title.
-- **The gate** (`RecordEngineDeps.placeRequired`, composition): `EXPLICIT_PLACE_CLIENT_COMMIT_DATE`
-  (`lib/client-version.ts`) is **null** until the commit that makes the app send the marker is on main —
-  then nothing is ever refused. Once it is set (a one-line PR with that merge commit's date, like the other
-  build gates), a company's creates must say where once **every member active in the last 14 days runs a
-  build at or after it** (`clientActivity.activeMembersSupport` + `sendsExplicitPlace`: by commit date; an
-  active member on an unknown build keeps the gate shut — fails toward today's behaviour; members not heard
-  from in 14 days do not count). The app now always sends a place: 「頼む」 on the 全社 tab and 「新しい〇〇にする」
+- The app always sends a place: 「頼む」 on the 全社 tab and 「新しい〇〇にする」
   without a department send `place: 'company'` (`tasks:create`, `tasks:createBundle`); a 「頼む」 for a まとまり
   or from a meeting still sends nothing (it inherits). Step 2 (not here): make "nothing given" refused
   everywhere and the stored NULL mean "inherit".
@@ -1829,12 +1824,12 @@ server build reads every new row the same way. What changes is what a **create**
   answers the same, `forChecking`). A mapping in force without it,
   a restored version and the package's recommended mapping keep working as before (imports and creates still
   read its absence as the whole company).
-- Tests: `server/tests/unit/record-company-place.test.ts` (the marker and its refusals, a person before / after
-  the gate, inheritance not being "nothing given", a department meeting's task, an owner-only meeting's, the
+- Tests: `server/tests/unit/record-company-place.test.ts` (the marker and its refusals, a person's nothing-given
+  create refused, inheritance not being "nothing given", a department meeting's task, an owner-only meeting's, the
   service writer and a copied empty folder), `record-ai-placement.test.ts` (the AI's owner-only default for any kind, a plugin's type
-  refused, `place` / `defaultPlace`, a released app's 全社 tab, no name in the refusal),
-  `server/tests/integration/company-place-gate.test.ts` (the gate through the routes and the composition:
-  cutoff unset, older / unknown / inactive members, the AI), `plugins.test.ts` (unit and integration: a mapping
+  refused, `place` / `defaultPlace`, no name in the refusal),
+  `server/tests/integration/company-place-gate.test.ts` (through the routes and the composition: a person's
+  nothing-given create refused, `place: 'company'` read by the company, the AI), `plugins.test.ts` (unit and integration: a mapping
   without `visible_to_folder`), `plugin-mapping-check.test.ts`, `client/tests/tasks-list.test.ts`, `bundle-create.test.ts`,
   `records-tools.test.ts` — each guard mutation-checked.
 
@@ -1846,7 +1841,7 @@ decides: **what the member's AI creates is never read by the whole company unles
 - **One check**, on the place the record ends up in (`create.ts`, actor `ai` — from the record token, never from the
   body), after every default, hint and inheritance: `aiMayPlace` (`shared/core/bundle-place.ts`). Company-wide = no
   folder, not owner-only, no list (an audience does not count: it may be taken off later). It covers `place: "company"`,
-  `defaultPlace`, nothing said, every type, whatever the gate, also an unattended run.
+  `defaultPlace`, nothing said, every type, also an unattended run.
 - **The exceptions**, where a person already chose the whole company: a record made for a parent it follows
   (`place_follows`: a task's 案件), or else for a meeting made before members-only meetings, that **is** company-wide stays
   with it (any other link is none); and a business plugin's record when an owner / admin set that plugin's 「見られる人」 to
@@ -2068,8 +2063,7 @@ new permission. Its 参加者 are that folder's readers (owners / admins always 
 
 - **Made** from 「新しい〇〇にする」 (`tasks-ui.md`): the app first creates the private folder through the
   existing `POST /private-folders` (inside the 案件's department, named after it by the department
-  folder-name rule, `-2`… when taken; default readers the creator + the department's managers; the first
-  private folder's outdated-app gate as always), then the まとまり with `folder` = that folder. The
+  folder-name rule, `-2`… when taken; default readers the creator + the department's managers), then the まとまり with `folder` = that folder. The
   engine places a まとまり there only for **a person** (session) who **may manage that private folder**
   (owner / admin, or a manager of the department holding it — who may create a private folder there),
   **exactly at the folder** and **only a type implementing `bundle`** (`create.ts` `ownPrivate`); anyone

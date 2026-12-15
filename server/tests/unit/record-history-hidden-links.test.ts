@@ -22,6 +22,7 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, type ActorInput, type RecordEngine } from '../../src/services/record-engine'
 import type { Member } from '../../src/services/access'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-12-13T00:00:00.000Z'
 const PEOPLE = ['u-owner', 'u-alice', 'u-mallory']
@@ -86,9 +87,9 @@ beforeEach(() => {
 })
 
 const task = (title: string, assignee: string, folder?: string) =>
-  ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title, ...(folder ? { folder } : {}), fields: { assignee } })).record
+  ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'task', title, ...(folder ? { folder } : {}), fields: { assignee } }, HUMAN))).record
 const effort = (title: string, folder?: string) =>
-  ok(engine.create(m('u-alice'), HUMAN, { type: 'effort', title, ...(folder ? { folder } : {}), fields: { owner: 'u-alice' } })).record
+  ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'effort', title, ...(folder ? { folder } : {}), fields: { owner: 'u-alice' } }, HUMAN))).record
 
 /** A task u-mallory reads, linked by u-alice to a task and a file in 営業 (hidden from u-mallory afterwards). */
 function linkedTask() {

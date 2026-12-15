@@ -46,6 +46,7 @@ import type { Member } from '../../src/services/access'
 import type { PushEvent } from '../../../shared/types/agent-stop'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { concernedOver } from '../helpers/concerned'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-04T00:00:00.000Z'
 const TODAY = '2026-11-04'
@@ -116,7 +117,7 @@ function meeting(members = ['u-alice', 'u-bob'], co = 'a') {
 
 /** A task only u-alice and u-bob see, started once so it has a later entry. */
 async function listedTask(extra: Record<string, unknown> = {}) {
-  const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '面談のふりかえり', members: ['u-bob'], fields: { assignee: 'u-bob', due: '2026-11-06' }, ...extra })).record
+  const t = ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'task', title: '面談のふりかえり', members: ['u-bob'], fields: { assignee: 'u-bob', due: '2026-11-06' }, ...extra }, HUMAN))).record
   return ok(await engine.act(m('u-bob'), HUMAN, t.id, 'start', { expectedVersion: 1 }))
 }
 
@@ -209,7 +210,7 @@ describe('a members-only record is its members’ alone', () => {
     const { record } = await listedTask({ links: { files: ['営業部/メモ.md'] } })
     ok(await engine.act(m('u-bob'), HUMAN, record.id, 'complete', { expectedVersion: 2 }))
     const preparing = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '面談の準備', members: [], state: 'preparing', fields: { assignee: 'u-alice' } })).record
-    const shared = ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '面談室の予約', fields: { assignee: 'u-carol' } })).record
+    const shared = ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '面談室の予約', fields: { assignee: 'u-carol' }, place: 'company' })).record
     const queries = [
       { type: 'task' }, { type: 'task', countOnly: true }, { text: '面談' }, { finishedSince: '2026-01-01T00:00:00.000Z' },
       { type: 'task', sort: { field: 'due' }, fields: { due: { gte: '2026-11-01' } } }, { linkedToFile: '営業部/メモ.md' },
@@ -228,12 +229,12 @@ describe('a members-only record is its members’ alone', () => {
 
   it('links: nobody else can link to it, and links from it reach nobody else', async () => {
     const { record } = await listedTask()
-    const toIt = engine.create(m('u-carol'), HUMAN, { type: 'task', title: '関係', links: { related: [record.id] } })
+    const toIt = engine.create(m('u-carol'), HUMAN, { type: 'task', title: '関係', links: { related: [record.id] }, place: 'company' })
     expect(toIt).toMatchObject({ ok: false, body: { code: 'LINK_TARGET_NOT_FOUND' } })
-    expect(toIt).toEqual(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '関係', links: { related: [MISSING] } }))
-    expect(engine.create(m('u-owner'), HUMAN, { type: 'task', title: '関係', links: { related: [record.id] } })).toEqual(toIt)
+    expect(toIt).toEqual(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '関係', links: { related: [MISSING] }, place: 'company' }))
+    expect(engine.create(m('u-owner'), HUMAN, { type: 'task', title: '関係', links: { related: [record.id] }, place: 'company' })).toEqual(toIt)
 
-    const shared = ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '会社のタスク' })).record
+    const shared = ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '会社のタスク', place: 'company' })).record
     const mine = ok(engine.create(m('u-alice'), AI, { type: 'task', title: '面談メモ', members: ['u-bob'], links: { related: [shared.id] } })).record
     expect(mine).toMatchObject({ membersOnly: true })
     for (const who of OUTSIDERS) {
@@ -247,7 +248,7 @@ describe('a members-only record is its members’ alone', () => {
     const bundle = ok(engine.create(m('u-alice'), HUMAN, { type: 'effort', title: '採用の取り組み', members: ['u-bob'] })).record
     const missingBundle = 'effort-0000000000000000'
     for (const who of ['u-carol', 'u-owner']) {
-      const t = ok(engine.create(m(who), HUMAN, { type: 'task', title: `${who} のタスク` })).record
+      const t = ok(engine.create(m(who), HUMAN, { type: 'task', title: `${who} のタスク`, place: 'company' })).record
       const into = await engine.act(m(who), HUMAN, t.id, 'set_bundle', { expectedVersion: 1, links: { bundle: bundle.id } })
       expect(into).toMatchObject({ ok: false, body: { code: 'BAD_LINK' } })
       expect(into).toEqual(await engine.act(m(who), HUMAN, t.id, 'set_bundle', { expectedVersion: 1, links: { bundle: missingBundle } }))
@@ -281,7 +282,7 @@ describe('creating one', () => {
     const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', members: ['u-bob', 'u-bob'] }))
     expect(t.placed).toEqual({ personal: false, folder: null, membersOnly: true })
     expect(source.forCompany('a').records.find(t.record.id)?.members).toEqual(['u-alice', 'u-bob'])
-    const refused = (body: Record<string, unknown>) => engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', ...body })
+    const refused = (body: Record<string, unknown>) => engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'task', title: 'x', ...body }, HUMAN))
     expect(refused({ members: ['u-bob'], personal: true })).toMatchObject({ ok: false, body: { code: 'MEMBERS_WITH_PLACE' } })
     expect(refused({ members: ['u-bob'], folder: '営業部' })).toMatchObject({ ok: false, body: { code: 'MEMBERS_WITH_PLACE' } })
     expect(refused({ type: 'deal', members: ['u-bob'] })).toMatchObject({ ok: false, body: { code: 'MEMBERS_NOT_FOR_TYPE' } })
@@ -525,7 +526,7 @@ describe('inviting (「招待する」)', () => {
   })
 
   it('only for a members-only record', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '全員の' })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '全員の', place: 'company' })).record
     expect(engine.invite(m('u-alice'), HUMAN, t.id, { add: ['u-bob'], expectedVersion: 1 })).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'NOT_MEMBERS_ONLY' } })
     const own = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '自分用', personal: true })).record
     expect(engine.invite(m('u-alice'), HUMAN, own.id, { add: ['u-bob'], expectedVersion: 1 })).toMatchObject({ ok: false, body: { code: 'NOT_MEMBERS_ONLY' } })

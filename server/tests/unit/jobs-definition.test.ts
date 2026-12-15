@@ -207,8 +207,6 @@ describe('the meeting check (B PR 5a-2)', () => {
     expect(jobRunRouteAllowed(grant, 'GET /minutes/:recordId/text', () => false)).toBe(false)
     expect(jobRunRouteAllowed(grant, 'GET /minutes/:recordId/text')).toBe(false)
     expect(jobRunRouteAllowed({ ...grant, routes: ['GET /item/:recordId'] }, 'GET /minutes/:recordId/text', () => true)).toBe(false)
-    // Never the meeting's other routes.
-    expect(jobRunRouteAllowed({ ...grant, routes: [...grant.routes, 'POST /minutes/:recordId/bundle'] }, 'POST /minutes/:recordId/bundle', () => true)).toBe(false)
   })
 })
 

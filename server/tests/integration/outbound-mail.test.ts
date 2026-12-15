@@ -820,7 +820,7 @@ describe('返事を待つ: a new mail we send first waits for their answer (outb
   })
 
   it('ticked: a 返事のお願い in 返事待ち until that morning, the sender\'s, linked to the mail\'s やりとり and the task; their reply moves it to the AI\'s check', async () => {
-    const task = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '見積を送って返事をもらう', fields: { assignee: 'm-sato' } })
+    const task = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '見積を送って返事をもらう', fields: { assignee: 'm-sato' }, place: 'company' })
     expect(task.status, task.text).toBe(201)
     const taskId = task.body.data.record.id as string
     const d = await draft({ expectsReply: true, taskId })

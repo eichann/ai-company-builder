@@ -50,7 +50,6 @@ import { createCompanyService } from './services/companies'
 import { parseCompanyCreationPolicy, type CompanyCreationPolicy } from './services/company-creation-policy'
 import { createInvitationService } from './services/invitations'
 import { createClientActivityService } from './services/client-activity'
-import { explicitPlaceClientCutoff, sendsExplicitPlace } from './lib/client-version'
 import { createPushRejectionRecorder } from './services/push-rejections'
 import { createCompanyFolders } from './services/company-folder'
 import { createDepartmentService } from './services/departments'
@@ -402,9 +401,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const access = createAccessPolicy(repos.memberships)
   // The state engine (4-3): the only writer of record_state / record_ledger.
   // Notices (知らせ, notifications.md): written at the engine's notify points, pushed as a bare version.
-  // Who belongs to a department may decide who writes there (department rules): membership changes take the rule editor's outdated-app guard.
   const taskSettings = createTaskSettingsService({
-    ...repos, ...shared, guardWrite: permissionEditor.guardWrite,
+    ...repos, ...shared,
     departmentGivesKeys: (companyId, departmentId) => keyBroker.departmentGivesKeys(companyId, departmentId),
   })
   // 「使う機能」 (records.md "Features on and off"): one switch per feature, all on by default. A change
@@ -602,9 +600,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiAskedOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'aiCompletes'),
     // The execution run's fence at the write (records.md "Execution runs"; built below, called only after construction).
     runFence: (member, run) => aiRuns.writeFence(member, run),
-    // 全社 is a choice: nothing given is refused once every active member's app names 全社 explicitly (records.md);
-    // never while no released app does (the cutoff unset), whoever is active.
-    placeRequired: companyId => explicitPlaceClientCutoff() !== null && clientActivity.activeMembersSupport(companyId, v => sendsExplicitPlace(v)),
   })
 
   // The engine's entry for the core services of milestone 4 (minutes, approvals, outbound mail,

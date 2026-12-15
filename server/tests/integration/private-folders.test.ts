@@ -6,8 +6,7 @@
  * session.
  *
  * - creation: owner/admin anywhere, a manager only inside their department,
- *   members never; the company's first private folder waits for every app
- *   (409 OUTDATED_CLIENTS, force for owner/admin only);
+ *   members never;
  * - taken names answer the same for a public folder and a private one, and
  *   an unreadable private parent answers like a missing one;
  * - scope repositories: clone/fetch need READ, push needs WRITE; every push
@@ -214,37 +213,8 @@ let evalId: string
 let secretId: string
 
 describe('creating private folders', () => {
-  it('is closed (even with force) while no released app syncs private folders', async () => {
-    const cv = await import('../../src/lib/client-version')
-    // Stage 3b merged as b8c5a8e (#137): its committer date (UTC).
-    expect(cv.PRIVATE_FOLDERS_CLIENT_COMMIT_DATE).toBe('20261022085300')
-    // As before 3b shipped: no cutoff.
-    cv.setPrivateFoldersClientCutoffForTests(null)
-    for (const force of [false, true]) {
-      const r = await create('owner', { parentPath: '人事', name: '評価', force })
-      expect(r.status).toBe(409)
-      expect(r.body).toEqual({ error: '非公開フォルダは、全員のアプリが対応版になってから作成できます', code: 'PRIVATE_FOLDERS_UNAVAILABLE' })
-    }
-    expect(db.prepare(`SELECT COUNT(*) AS n FROM scope_repos`).get()).toEqual({ n: 0 })
-    // From here on: as if stage 3b had shipped (nobody here runs that app yet).
-    cv.setPrivateFoldersClientCutoffForTests('20260101000000')
-  })
-
-  it('the first one waits for every member\'s app (409 OUTDATED_CLIENTS); a manager cannot force', async () => {
-    const r = await create('owner', { parentPath: '人事', name: '評価', viewers: ['u-viewer', 'u-editor'], editors: ['u-editor'] })
-    expect(r.status).toBe(409)
-    expect(r.body.code).toBe('OUTDATED_CLIENTS')
-    expect(r.body.canForce).toBe(true)
-    expect(r.body.members.map((m: Loose) => m.userId)).toContain('u-other')
-    expect(db.prepare(`SELECT COUNT(*) AS n FROM scope_repos`).get()).toEqual({ n: 0 })
-
-    const m = await create('hrmgr', { parentPath: '人事', name: '評価', force: true })
-    expect(m.status).toBe(403)
-    expect(m.body.code).toBe('FORCE_NOT_ALLOWED')
-  })
-
-  it('an owner creates one with force: repository, scope, rules', async () => {
-    const r = await create('owner', { parentPath: '人事', name: '評価', viewers: ['u-viewer', 'u-editor', 'u-admin'], editors: ['u-editor'], force: true })
+  it('an owner creates one: repository, scope, rules', async () => {
+    const r = await create('owner', { parentPath: '人事', name: '評価', viewers: ['u-viewer', 'u-editor', 'u-admin'], editors: ['u-editor'] })
     expect(r.status).toBe(201)
     const d = r.body.data
     evalId = d.scopeId
@@ -256,7 +226,7 @@ describe('creating private folders', () => {
     expect(d.members.find((x: Loose) => x.userId === 'u-viewer')).toMatchObject({ canWrite: false, via: 'rule' })
     expect(d.members.find((x: Loose) => x.userId === 'u-admin')).toMatchObject({ canWrite: true, via: 'role' })
     expect(d.members.some((x: Loose) => x.userId === 'u-other')).toBe(false)
-    // Its first readers are recorded like a later change of who reads (PR #650 decision 4); the refused tries left nothing.
+    // Its first readers are recorded like a later change of who reads (PR #650 decision 4).
     const made = (db.prepare("SELECT by_user, detail FROM permission_history WHERE company_id = ? AND action = 'private-folder-create'").all(CO) as Array<{ by_user: string; detail: string }>)
       .map(e => ({ by: e.by_user, ...JSON.parse(e.detail) }))
     expect(made).toEqual([{ by: 'u-owner', scopeId: evalId, path: '人事/評価', after: { viewers: expect.arrayContaining(['u-viewer']), editors: ['u-editor'] } }])
@@ -267,7 +237,7 @@ describe('creating private folders', () => {
     expect(cfg).toBe('true')
   })
 
-  it('a department manager creates one inside their department without force (not the first); defaults to creator + managers', async () => {
+  it('a department manager creates one inside their department; defaults to creator + managers', async () => {
     const r = await create('hrmgr', { parentPath: '人事', name: '面談' })
     expect(r.status).toBe(201)
     expect(r.body.data.members.map((x: Loose) => x.userId).sort()).toEqual(['u-admin', 'u-hrmgr', 'u-owner'])
@@ -679,11 +649,11 @@ describe('a department manager who is not a reader of a private folder in their 
     await same('DELETE', `${base}/permissions/scopes/${hiddenId}/rules`, `${base}/permissions/scopes/${NO_ID}/rules`)
     await same('POST', `${base}/permissions/scopes/${hiddenId}/move`, `${base}/permissions/scopes/${NO_ID}/move`, { toPath: '人事/評定' }, { toPath: '人事/評定' })
     // Moving their own rules there, or below it, answers as for a folder that does not exist.
-    const made = await as('owner', 'POST', `${base}/permissions/rules`, { path: '人事/評定', subjectType: 'user', subjectId: 'u-other', canRead: true, canWrite: true, force: true })
+    const made = await as('owner', 'POST', `${base}/permissions/rules`, { path: '人事/評定', subjectType: 'user', subjectId: 'u-other', canRead: true, canWrite: true })
     expect(made.status).toBeLessThan(300)
     const source = made.body.data.scope.id as string
     for (const [hidden, missing] of [['人事/査定', MISSING], ['人事/査定/中', `${MISSING}/中`]]) {
-      await same('POST', `${base}/permissions/scopes/${source}/move`, `${base}/permissions/scopes/${source}/move`, { toPath: hidden, force: true }, { toPath: missing, force: true })
+      await same('POST', `${base}/permissions/scopes/${source}/move`, `${base}/permissions/scopes/${source}/move`, { toPath: hidden }, { toPath: missing })
     }
     // nothing changed
     expect((await as('hrmgr', 'GET', `${base}/me/scopes`)).body.data.scopes.map((s: Loose) => s.path)).not.toContain('人事/査定')

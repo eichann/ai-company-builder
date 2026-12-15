@@ -524,7 +524,7 @@ describe('the finish', () => {
   })
 
   it('a record run’s finish takes no jobResult', async () => {
-    const t = await as('jr-alice', 'POST', '/records/item', { type: 'task', title: '準備', state: 'preparing', fields: { assignee: 'jr-alice' } })
+    const t = await as('jr-alice', 'POST', '/records/item', { type: 'task', title: '準備', state: 'preparing', fields: { assignee: 'jr-alice' }, place: 'company' })
     const run = (await as('jr-alice', 'POST', '/ai-run-claims', { recordId: t.body.data.record.id, step: 'task-prep', deviceId: 'device-rec-1', conversationId: 'c-rec' })).body.data.run
     expect((await finish(run, { outcome: 'done', jobResult: 'nothing' })).status).toBe(400)
   })
@@ -883,8 +883,6 @@ describe('a meeting check: the meetings the responsible person attended, and the
       for (const other of [before, otherWords, notHers, later]) {
         expect(await ai(token, 'GET', `/minutes/${other}/text`), other).toMatchObject({ status: 403, body: { code: 'NOT_IN_STEP' } })
       }
-      // Never the meeting's other routes.
-      expect(await ai(token, 'POST', `/minutes/${found}/bundle`, { bundleId: 'deal-000000' })).toMatchObject({ status: 403, body: { code: 'NOT_IN_STEP' } })
     })
   })
 

@@ -25,6 +25,7 @@ import { createRecordEngine, type ActorInput, type RecordEngine } from '../../sr
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-13T00:00:00.000Z'
 const CO = 'a'
@@ -91,9 +92,9 @@ beforeEach(() => {
 })
 
 const project = (folder: string | null = '営業部', title = '新製品の立ち上げ') =>
-  ok(engine.create(m('u-alice'), HUMAN, { type: 'project', title, fields: { owner: 'u-alice' }, ...(folder !== null ? { folder } : {}) })).record
+  ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'project', title, fields: { owner: 'u-alice' }, ...(folder !== null ? { folder } : {}) }, HUMAN))).record
 const task = (bundle: string, extra: Record<string, unknown> = {}, who = 'u-alice') =>
-  ok(engine.create(m(who), HUMAN, { type: 'task', title: '試作の手配', fields: { assignee: who }, folder: '営業部', links: { bundle }, ...extra })).record
+  ok(engine.create(m(who), HUMAN, companyUnlessSaid({ type: 'task', title: '試作の手配', fields: { assignee: who }, folder: '営業部', links: { bundle }, ...extra }, HUMAN))).record
 const versionOf = (id: string) => source.forCompany(CO).records.states([id])[0]?.version ?? 0
 const move = (who: string, id: string, folder = NEW, actor = HUMAN, expectedVersion = versionOf(id)) =>
   engine.makePrivate(m(who), actor, id, { folder, expectedVersion })

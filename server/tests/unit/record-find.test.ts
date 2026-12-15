@@ -23,6 +23,7 @@ import { createIdentityService } from '../../src/services/identities'
 import { concernedOver } from '../helpers/concerned'
 import type { Member } from '../../src/services/access'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const TODAY = '2026-11-03'
@@ -38,7 +39,7 @@ function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
   if (!r.ok) throw new Error(JSON.stringify(r.body))
   return r.value
 }
-const create = (who: string, body: Record<string, unknown>) => ok(engine.create(m(who), HUMAN, body)).record
+const create = (who: string, body: Record<string, unknown>) => ok(engine.create(m(who), HUMAN, companyUnlessSaid(body, HUMAN))).record
 
 /** A meeting as the minutes service would leave it (service-owned: written straight into the map). */
 function meeting(id: string, title: string, at: string, fields: Record<string, unknown>, opts: { bundle?: string; scopeId?: string; path?: string } = {}) {

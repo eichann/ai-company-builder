@@ -4,11 +4,9 @@
  * whole): rules in services/google-drive.ts, shapes in shared/types/google-drive.ts.
  *
  * The member's app (session), mounted at /api/companies/:companyId:
- *   POST   /me/google/drive/picker                  { mode }  released apps' Picker window: fails closed (update the app)
  *   POST   /me/google/drive/pick-tickets            { mode, fileIds?, purpose? }  a one-time pick ticket for the page in the browser
  *   GET    /me/google/drive/pick-tickets/:ticketId  the member's own ticket: waiting (saving), or its result until acknowledged
  *   DELETE /me/google/drive/pick-tickets/:ticketId  the app read the result (acknowledged) or stopped waiting
- *   POST   /me/google/drive/picks                   { mode, ids }  fails closed: update the app (picks come only through a ticket)
  *   GET  /me/google/drive/files                   the member's own picked / put files, with names (「つなぐ」's list)
  *   POST   /me/google/drive/overwrite-confirmations/:id  { action: confirm | decline }  the member's press on the card that
  *                                                  asks before the AI's text replaces a Google document someone else edited,
@@ -61,11 +59,6 @@ function answer<T>(c: Context, result: Outcome<T>) {
 
 export const googleDriveRoute = new Hono()
 
-googleDriveRoute.post('/me/google/drive/picker', companyMember, serviceBody, async (c) => {
-  const member = c.var.member
-  return answer(c, await googleDrive.pickerSession(member, c.var.body))
-})
-
 googleDriveRoute.post('/me/google/drive/pick-tickets', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   return answer(c, await googleDrive.startPick(member, c.var.body))
@@ -79,12 +72,6 @@ googleDriveRoute.get('/me/google/drive/pick-tickets/:ticketId', companyMember, (
 googleDriveRoute.delete('/me/google/drive/pick-tickets/:ticketId', companyMember, (c) => {
   const member = c.var.member
   return answer(c, googleDrive.cancelPick(member, c.req.param('ticketId')))
-})
-
-// Fails closed (google-drive.md "Viewing a video"): a pick is made only through a ticket's Picker press.
-googleDriveRoute.post('/me/google/drive/picks', companyMember, serviceBody, (c) => {
-  const member = c.var.member
-  return answer(c, googleDrive.savePicks(member, c.var.body))
 })
 
 googleDriveRoute.get('/me/google/drive/files', companyMember, async (c) => {

@@ -23,6 +23,7 @@ import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-i
 import { createRecordEngine, type ActorInput, type RecordEngine } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-10-31T00:00:00.000Z'
 let conn: Database.Database
@@ -96,7 +97,7 @@ function company(id: string) {
   }))
 }
 
-const create = (member: Member, body: Record<string, unknown>) => engine.create(member, HUMAN, { title: 'メモ', ...body })
+const create = (member: Member, body: Record<string, unknown>) => engine.create(member, HUMAN, companyUnlessSaid({ title: 'メモ', ...body }, HUMAN))
 const note = (tags: unknown, extra: Record<string, unknown> = {}, member = m('u-alice')) => create(member, { type: 'note', fields: { tags }, ...extra })
 const query = (member: Member, body: Record<string, unknown>) => service.query(member, body)
 

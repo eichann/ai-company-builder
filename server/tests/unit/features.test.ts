@@ -197,7 +197,7 @@ describe('「見るだけ」 and turning back on', () => {
     expect(refusedCode(engine.create(m('u-alice'), HUMAN, { type: 'project', title: '新製品', folder: '営業部', fields: { owner: 'u-alice' } }))).toBe('FEATURE_OFF')
     expect(refusedCode(engine.createByAi(m('u-alice'), AI, { type: 'project', title: '新製品', folder: '営業部', fields: { owner: 'u-alice' } }))).toBe('FEATURE_OFF')
     // A task is the core's: still made.
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積を作る' }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積を作る', place: 'company' }))
     turnOn('projects')
     ok(engine.create(m('u-alice'), HUMAN, { type: 'project', title: '新製品', folder: '営業部', fields: { owner: 'u-alice' } }))
   })

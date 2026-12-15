@@ -255,7 +255,7 @@ describe('the view result', () => {
     expect(read.body.code).toBe('DRIVE_NOT_PICKED')
     const files = (await person('m-sato', 'GET', '/me/google/drive/files')).body.data.files as Json[]
     expect(files.map(f => f.id)).not.toContain(VIDEO)
-    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '動画をつなぐ', fields: { assignee: 'm-sato' } })
+    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '動画をつなぐ', fields: { assignee: 'm-sato' }, place: 'company' })
     const linked = await person('m-sato', 'POST', `/records/item/${made.body.data.record.id}/file-links`, { target: { kind: 'drive', fileId: VIDEO }, expectedVersion: 1 })
     expect(linked.status).toBe(403)
     expect(linked.body.code).toBe('DRIVE_NOT_PICKED')
@@ -435,17 +435,15 @@ describe('review of the view pick (2026-11-26)', () => {
     expect(viewRows()).toEqual([])
   })
 
-  it('POST …/me/google/drive/picks fails closed: a file Google granted through a view ticket never becomes a pick', async () => {
+  it('a file Google granted through a view ticket never becomes a pick (there is no route that saves picks)', async () => {
     clearViews()
     // The member pressed 選択 on a PDF in a view ticket (Google ignored the filters): refused there as not-video …
     const viewed = await viewOf('m-sato', GOOGLE_SEED.handNotesPdf)
     expect(viewed.state.refusedWhy).toEqual({ 'not-video': 1 })
-    // … and the old route cannot keep it: only through a ticket's own Picker press.
+    // … and the old route is gone: picks come only through a ticket's own Picker press.
     for (const mode of ['files', 'folder']) {
-      const r = await person('m-sato', 'POST', '/me/google/drive/picks', { mode, ids: [GOOGLE_SEED.handNotesPdf] })
-      expect([r.status, r.body.code]).toEqual([409, 'DRIVE_PICKER_APP_UPDATE_NEEDED'])
+      expect((await person('m-sato', 'POST', '/me/google/drive/picks', { mode, ids: [GOOGLE_SEED.handNotesPdf] })).status).toBe(404)
     }
-    expect((await person('m-sato', 'POST', '/me/google/drive/picks', { mode: 'all' })).status).toBe(400)
     expect(pickRows(GOOGLE_SEED.handNotesPdf)).toEqual([])
     const token = await tokenFor('m-sato', 'read')
     expect((await ai(token, 'POST', '/read', { fileId: GOOGLE_SEED.handNotesPdf })).body.code).toBe('DRIVE_NOT_PICKED')

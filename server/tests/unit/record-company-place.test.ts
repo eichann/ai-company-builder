@@ -6,12 +6,11 @@
  * - `place: 'company'` is the whole company; with a folder, owner-only or a list it is refused
  *   (`PLACE_CONFLICT`), any other value `BAD_PLACE`; with a members-only meeting it is not used to widen
  *   (`MEMBERS_WITH_PLACE`), and with a まとまり it must be within it (`WIDER_THAN_BUNDLE`);
- * - a person's create with nothing given: the whole company before the gate, 400 `PLACE_REQUIRED` with
- *   nothing written once `placeRequired` says so;
+ * - a person's create with nothing given: 400 `PLACE_REQUIRED` with nothing written;
  * - a record made from a meeting placed in a department folder (made before members-only meetings) with no
  *   place of its own takes the meeting's folder — not the whole company — for a person and the AI; one
- *   from a company-wide meeting stays company-wide, one from an owner-only meeting its owner's (also after the gate:
- *   inherited, not "nothing given");
+ *   from a company-wide meeting stays company-wide, one from an owner-only meeting its owner's (inherited, not
+ *   "nothing given");
  * - the service writer refuses a create that names no place (a caller typed loosely) and `folder: ''`
  *   (it would read as the company root); `folder: null` is the whole company, said on purpose.
  */
@@ -115,16 +114,14 @@ describe('`place: company` on a person’s create', () => {
 })
 
 describe('a person’s create with nothing given', () => {
-  it('the whole company before the gate; refused with nothing written after it', () => {
-    const body = { type: 'task', title: '棚卸し', fields: { assignee: 'u-bob' } }
-    expect(ok(engineWith().create(m('u-alice'), HUMAN, body)).placed).toEqual({ personal: false, folder: null })
-    const r = engineWith({ placeRequired: () => true }).create(m('u-alice'), HUMAN, { ...body, title: '二つ目' })
+  it('is refused with nothing written', () => {
+    const r = engineWith().create(m('u-alice'), HUMAN, { type: 'task', title: '棚卸し', fields: { assignee: 'u-bob' } })
     expect(r).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'PLACE_REQUIRED' } })
-    expect(ok(service.query(m('u-owner'), { type: 'task' })).records.map(x => x.title)).toEqual(['棚卸し'])
+    expect(ok(service.query(m('u-owner'), { type: 'task' })).records).toEqual([])
   })
 
-  it('what it inherits is not "nothing given": a まとまり’s place passes the gate', () => {
-    const e = engineWith({ placeRequired: () => true })
+  it('what it inherits is not "nothing given": a まとまり’s place is enough', () => {
+    const e = engineWith()
     const bundle = ok(e.create(m('u-alice'), HUMAN, { type: 'project', title: '全社の取り組み', place: 'company' })).record.id
     expect(ok(e.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-bob' }, links: { bundle } })).placed).toEqual({ personal: false, folder: null })
   })
@@ -146,15 +143,15 @@ describe('made from a meeting placed by a folder (before members-only meetings)'
     expect(seen('u-mallory', made.record.id)).toBe(false)
   })
 
-  it('an owner-only meeting’s task is its owner’s alone (inherited, also after the gate); someone else as assignee cannot read it', () => {
-    const e = engineWith({ placeRequired: () => true })
+  it('an owner-only meeting’s task is its owner’s alone (inherited); someone else as assignee cannot read it', () => {
+    const e = engineWith()
     const mine = meeting({ personalOwner: 'u-alice' })
     expect(ok(e.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-alice' }, links: { meeting: mine } })).placed).toEqual({ personal: true, folder: null })
     expect(e.create(m('u-alice'), HUMAN, { type: 'task', title: 'y', fields: { assignee: 'u-bob' }, links: { meeting: mine } })).toMatchObject({ ok: false, body: { code: 'ASSIGNEE_CANNOT_READ' } })
   })
 
-  it('a company-wide meeting’s task stays company-wide (inherited, also after the gate)', () => {
-    const e = engineWith({ placeRequired: () => true })
+  it('a company-wide meeting’s task stays company-wide (inherited)', () => {
+    const e = engineWith()
     const wide = meeting({ folder: null })
     expect(ok(e.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-bob' }, links: { meeting: wide } })).placed).toEqual({ personal: false, folder: null })
   })

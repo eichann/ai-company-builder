@@ -29,6 +29,7 @@ import type { Member } from '../../src/services/access'
 import { CORE_TYPE_FILES } from '../../../shared/core/core-types'
 import { compareTypeDefinitions, parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 import { TASK_V4_TEXT } from '../helpers/task-v4'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const MEMBERS: Record<string, string[]> = {
@@ -64,7 +65,7 @@ function company(id: string) {
  * (version 2), in `folder`.
  */
 async function startedTask(folder?: string) {
-  const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書を作る', ...(folder ? { folder } : {}), fields: { assignee: 'u-bob', when_done: 'check' } })).record
+  const t = ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'task', title: '提案書を作る', ...(folder ? { folder } : {}), fields: { assignee: 'u-bob', when_done: 'check' } }, HUMAN))).record
   ok(await engine.act(m('u-bob'), HUMAN, t.id, 'start', { expectedVersion: 1 }))
   notified = []
   return t

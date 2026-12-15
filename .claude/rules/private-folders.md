@@ -46,8 +46,7 @@ database: paths, company-repository lookups, archive files, pushes in flight, th
 `private-folders-client.md`. Full text and history: `docs/architecture/private-folders.md`.
 
 A company without the shared folder (`server.md` "Companies without a shared folder") has none:
-`POST /private-folders` answers 409 `NO_COMPANY_FOLDER` (after the `PRIVATE_FOLDERS_UNAVAILABLE`
-check), git-http 404 for its scope repositories; the admin console hides 「フォルダ」. Its read
+`POST /private-folders` answers 409 `NO_COMPANY_FOLDER`, git-http 404 for its scope repositories; the admin console hides 「フォルダ」. Its read
 restriction is a **read-restricted place** instead (a department or a place inside one whose rules
 deny `everyone` read; no repository): the same gate in `resolveAccess` (`isGate`) and the same
 name rule below, in `server.md` "Groups and read-restricted places". A company with the shared
@@ -140,7 +139,7 @@ or who can see it. So:
   /permissions/rules/:id`) requires `read: false, write: false` for `everyone` / role rules on
   the folder itself (400 `PRIVATE_FOLDER_RULE`); only user rules grant access, and an editor must
   also read — so a manager cannot open their private folder to the company. Edits inside one go
-  against its scope repository, skip the outdated-app guard, and moving rules into/out of one is
+  against its scope repository, and moving rules into/out of one is
   refused. `GET /permissions/folders` lists private folders only to those who may edit them.
 
 ## Access removed: holding tickets (owner decision 2026-11-23 「B」, stage S1)
@@ -456,12 +455,6 @@ below, is its caller). Code: `routes/holding-review.ts` → `services/holding-re
   repo, any case/NFC, or a private folder at, above or below it) → 409 `FOLDER_NAME_UNAVAILABLE`
   with the sentence above. A parent inside an unreadable private folder answers like a missing
   parent (`PARENT_NOT_FOUND`); a readable one `ALREADY_PRIVATE`. Runs under the company lock.
-- Version gate: the company's **first** private folder is refused with 409 `OUTDATED_CLIENTS`
-  (`members`, `canForce`) while any member's app is not known to support private folders
-  (`supportsPrivateFolders`, build commit date ≥ `PRIVATE_FOLDERS_CLIENT_COMMIT_DATE` =
-  `20261022085300`, the 3b merge; unknown = not ready). Owner/admin `force: true` overrides; a
-  manager's `force` → 403 `FORCE_NOT_ALLOWED`. Why: older apps never receive the folder and retry
-  the `[RESERVED_PATH]` rejection forever. Tests use `setPrivateFoldersClientCutoffForTests`.
 - `GET /private-folders` (owner/admin: all; managers: their departments' that they read),
   `GET /private-folders/:scopeId`, `PUT /private-folders/:scopeId/members` `{ viewers, editors? }`
   (owner/admin and the department's managers who read it — `canManagePrivateFolder`; anyone else

@@ -10,22 +10,6 @@ export interface ClientActivityRow {
   updated_at: string
 }
 
-/**
- * A member listed in a 409 OUTDATED_CLIENTS answer (the permission editor's
- * outdated-app guard, the first private folder): their app cannot handle the
- * change yet.
- */
-export interface OutdatedMember {
-  userId: string
-  name: string | null
-  email: string | null
-  role: string
-  clientVersion: string | null
-  /** clientVersion, or 不明 when unknown. */
-  version: string
-  lastSeenAt: string | null
-}
-
 /** seen: any identified request; fetch: upload-pack completed; push: push accepted. */
 export type ActivityKind = 'seen' | 'fetch' | 'push'
 

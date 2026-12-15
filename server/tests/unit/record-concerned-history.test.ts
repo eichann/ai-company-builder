@@ -87,7 +87,7 @@ function raw(type: string, folder: string | null, state: string, fields: Record<
 
 describe('records read by their people, in 経緯 and in a cut query', () => {
   it('history of a readable task names no approval / draft its reader does not read', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積を出す', state: 'preparing', fields: { assignee: 'u-mallory' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積を出す', state: 'preparing', fields: { assignee: 'u-mallory' }, place: 'company' })).record
     const draft = raw('outbound_message', null, 'draft', { requested_by: 'u-alice' })
     const approval = raw('approval', null, 'pending', { requested_by: 'u-alice', assignee: 'u-owner', operation: 'x.y', approver_rule: 'admin' })
     ok(await engine.act(m('u-alice'), { kind: 'ai', source: 'claude-code', conversationId: 'c' }, t.id, 'finish_prep', { args: { prep_summary: '用意しました' }, links: { prepared: [draft, approval] }, expectedVersion: version(t.id) }))

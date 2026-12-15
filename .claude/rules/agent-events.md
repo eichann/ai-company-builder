@@ -126,9 +126,7 @@ events through it), the read shapes and the limits. The admin re-exports the rea
 
 `prune()` deletes events older than each company's retention in chunks of 500, yielding to the
 event loop between chunks; `lib/agent-event-retention.ts` runs it 5 s after start and daily
-(`index.ts`). Version gate: `AGENT_EVENTS_CLIENT_COMMIT_DATE` in `lib/client-version.ts` is
-the committer date (UTC) of #206's merge commit, `20261024181341`; the admin log page lists the
-members whose app is older.
+(`index.ts`).
 
 ## Admin console (「AI の操作の記録」, `admin/src/app/companies/[id]/advanced/ai-safety/events/page.tsx`)
 
@@ -153,11 +151,7 @@ manager the viewer setting allows opens it from the home (the menu shows them �
   `conversation`) so a view can be shared; periods are whole local days. Rows newest first,
   「もっと見る」 follows `nextCursor`. 「この会話の流れ」 sets `conversation`: only that filter is
   sent (no period), shown oldest first. Summary strip from `/summary` with the browser's
-  `tzOffsetMinutes`. 「記録を送っていないアプリ」 (owner/admin): members whose
-  `GET /client-activity` row has `supportsAgentEvents: false` (`lib/client-version.ts`
-  `supportsAgentEvents`: build older than `AGENT_EVENTS_CLIENT_COMMIT_DATE`, or unknown) —
-  one line with the count, the names behind 「一覧を表示」/「閉じる」 (closed by default,
-  `aria-expanded` / `aria-controls`), each with its build or 「版は不明」.
+  `tzOffsetMinutes`.
 - **Decision labels** say who decided: `policy-default` = 「AI の設定に任せた」 (the app did not
   decide; the AI's own permission setting did — ask or allow), `guard-denied` =
   「アプリの守りで拒否」; no 「ガード」/「設定どおり」 (pinned in the tests).

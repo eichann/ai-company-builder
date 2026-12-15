@@ -59,7 +59,7 @@ const claim = (recordId: string, deviceId: string, step = 'task-prep') =>
   session('u-bob', 'POST', '/ai-run-claims', { recordId, step, deviceId, conversationId: `conv-${deviceId}` })
 
 async function preparingTask(title: string): Promise<string> {
-  const r = await session('u-bob', 'POST', '/records/item', { type: 'task', title, state: 'preparing', fields: { assignee: 'u-bob' } })
+  const r = await session('u-bob', 'POST', '/records/item', { type: 'task', title, state: 'preparing', fields: { assignee: 'u-bob' }, place: 'company' })
   if (r.status !== 201) throw new Error(JSON.stringify(r.body))
   return r.body.data.record.id
 }

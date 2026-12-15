@@ -31,6 +31,7 @@ import { createDecisionService, type DecisionService } from '../../src/services/
 import { createRecordContentErasure, type RecordContentErasure } from '../../src/services/record-contents'
 import type { Member } from '../../src/services/access'
 import { concernedOver } from '../helpers/concerned'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 let conn: Database.Database
@@ -104,7 +105,7 @@ beforeEach(() => {
 
 /** A task with a title, a long_text purpose, then cancelled with a note (version 2). */
 async function cancelledTask(folder: string | null = null) {
-  const created = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: TITLE, ...(folder ? { folder } : {}), fields: { purpose: PURPOSE, assignee: 'u-bob' } }))
+  const created = ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'task', title: TITLE, ...(folder ? { folder } : {}), fields: { purpose: PURPOSE, assignee: 'u-bob' } }, HUMAN)))
   ok(await engine.act(m('u-alice'), HUMAN, created.record.id, 'cancel', { expectedVersion: 1, note: NOTE, decision: {} }))
   return created.record.id
 }
@@ -175,7 +176,7 @@ describe('the content store', () => {
 
   it('a record the member cannot read keeps its content unreadable; search finds titles only among readable, unerased records', async () => {
     const hidden = await cancelledTask('秘書室')
-    const open = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '佐藤さんの引っ越し見積', summary: '見積の下書き' })).record.id
+    const open = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '佐藤さんの引っ越し見積', summary: '見積の下書き', place: 'company' })).record.id
     expect(ok(service.query(m('u-alice'), { text: '引っ越し' })).records.map(r => r.id).sort()).toEqual([hidden, open].sort())
     expect(ok(service.query(m('u-mallory'), { text: '引っ越し' })).records.map(r => r.id)).toEqual([open])
     expect(ok(service.query(m('u-mallory'), { text: '山田花子', countOnly: true })).total).toBe(0)
@@ -199,10 +200,10 @@ describe('the content store', () => {
 
   it('an interaction summary expires after 3 years, and a copy of it with it', async () => {
     const SUMMARY = '田中様より、来月の訪問日程を変更したいとのご連絡がありました'
-    const interaction = ok(engine.create(m('u-alice'), HUMAN, { type: 'interaction', title: '田中様からのメール', summary: SUMMARY })).record.id
+    const interaction = ok(engine.create(m('u-alice'), HUMAN, { type: 'interaction', title: '田中様からのメール', summary: SUMMARY, place: 'company' })).record.id
     now = '2027-01-01T00:00:00.000Z'
-    const task = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '訪問日程の調整', fields: { purpose: SUMMARY } })).record.id
-    const other = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '別件の調整' })).record.id
+    const task = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '訪問日程の調整', fields: { purpose: SUMMARY }, place: 'company' })).record.id
+    const other = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '別件の調整', place: 'company' })).record.id
     expect(erasure.list('a', interaction).every(c => c.retention === 'incoming_3y' && c.expiresAt === '2029-11-01T01:00:00.000Z')).toBe(true)
 
     now = '2029-10-31T00:00:00.000Z'

@@ -36,7 +36,7 @@ import {
 import type { AgentEventRecord, AgentEventSettings, AgentEventViewers, Capabilities } from '@/lib/api'
 import { AGENT_EVENT_VIEWER_MODES } from '../../shared/types/agent-events'
 import { base, companyRoutes, renderInCompany } from './company-harness'
-import { COMPANY_ID, clientActivity, homeOf, managerCapabilities, ok, ownerCapabilities, quietOverview } from './fixtures'
+import { COMPANY_ID, homeOf, managerCapabilities, ok, ownerCapabilities, quietOverview } from './fixtures'
 import type { Call } from './mock-api'
 
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), pathname: '' }))
@@ -128,9 +128,6 @@ const logRoutes = (over: Record<string, Route> = {}): Record<string, Route> => (
       days: [{ day: periodDays({ period: '7d' }).at(-1)!, userId: 'u_member', total: 4, denied: 2, byCategory: { read: 2, write: 1, command: 1 } }],
       members: [{ userId: 'u_member', name: '田中 太郎', email: 'tanaka@example.com' }],
     }),
-  },
-  [`GET ${base}/client-activity`]: {
-    body: ok(clientActivity.map((a) => ({ ...a, supportsAgentEvents: a.userId === 'u_owner' }))),
   },
   [`GET ${ae}/settings`]: { body: ok(settings) },
   [`GET ${ae}/viewers?mode=admins`]: { body: ok(viewersAdmins) },
@@ -297,36 +294,8 @@ describe('the log page', () => {
     expect(screen.getByText('秘密の置き場所: SSH の鍵（~/.ssh）')).toBeInTheDocument()
     expect(screen.getByText('AI の停止中のため拒否')).toBeInTheDocument()
     expect(screen.getAllByText('Claude Code（claude-opus-5-5）').length).toBeGreaterThan(0)
-    // The summary and the apps that do not send the log.
+    // The summary.
     expect(await screen.findByText('4件')).toBeInTheDocument()
-    expect(await screen.findByRole('region', { name: /記録を送っていないアプリ（2人）/ })).toBeInTheDocument()
-  })
-
-  it('the apps that do not send the log: one line, the list behind a toggle', async () => {
-    setUrl('')
-    stubApi(ownerCaps, logRoutes())
-    renderInCompany(<AgentEventsPage />)
-    const notice = await screen.findByRole('region', { name: /記録を送っていないアプリ（2人）/ })
-    const toggle = within(notice).getByRole('button', { name: '一覧を表示' })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    const list = document.getElementById(toggle.getAttribute('aria-controls')!)!
-    expect(list).not.toBeVisible()
-    expect(within(notice).queryByRole('listitem')).not.toBeInTheDocument()
-
-    await userEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(toggle).toHaveAccessibleName('閉じる')
-    expect(list).toBeVisible()
-    expect(within(notice).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(list).getByText('鈴木 一郎')).toBeInTheDocument()
-    // The version when known, else a short 「版は不明」.
-    expect(within(list).getByText(/^0\.0\.1（2026\/10\/0?1 版）$/)).toBeInTheDocument()
-    expect(within(list).getByText('版は不明')).toBeInTheDocument()
-    expect(within(notice).queryByText('アプリの版がわかりません')).not.toBeInTheDocument()
-
-    await userEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(list).not.toBeVisible()
   })
 
   it('filters go into the URL; a conversation opens in time order', async () => {

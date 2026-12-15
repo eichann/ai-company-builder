@@ -384,7 +384,7 @@ describe('a Skill the responsible person cannot read tells them nothing about it
 
 describe('nobody but the minutes service makes a やること of the 「議事録を確認する」 kind (§2-2)', () => {
   it('a person’s and an AI’s create naming task_kind is refused, nothing written', () => {
-    const human = services.recordEngine.create(alice(), { kind: 'human' }, { type: 'task', title: '議事録を確認する', fields: { assignee: 'sw-alice', task_kind: 'minutes_review' } })
+    const human = services.recordEngine.create(alice(), { kind: 'human' }, { type: 'task', title: '議事録を確認する', fields: { assignee: 'sw-alice', task_kind: 'minutes_review' }, place: 'company' })
     expect(human).toMatchObject({ ok: false, body: { code: 'BAD_VALUE' } })
     const byAi = services.recordEngine.create(alice(), { kind: 'ai' }, { type: 'task', title: '議事録を確認する', fields: { assignee: 'sw-alice', task_kind: 'minutes_review' } })
     expect(byAi).toMatchObject({ ok: false, body: { code: 'BAD_VALUE' } })

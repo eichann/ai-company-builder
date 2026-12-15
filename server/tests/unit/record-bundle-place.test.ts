@@ -26,6 +26,7 @@ import { createRecordEngine, type ActorInput, type RecordEngine } from '../../sr
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { aiMayPlace, defaultBundleFolder } from '../../shared/core/bundle-place'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-06T00:00:00.000Z'
 const CO = 'a'
@@ -92,7 +93,7 @@ beforeEach(() => {
 })
 
 const project = (title: string, folder: string | null, who = 'u-alice') =>
-  ok(engine.create(m(who), HUMAN, { type: 'project', title, fields: { owner: who }, ...(folder ? { folder } : {}) })).record
+  ok(engine.create(m(who), HUMAN, companyUnlessSaid({ type: 'project', title, fields: { owner: who }, ...(folder ? { folder } : {}) }, HUMAN))).record
 /** A まとまり in the private folder (made in a department, then placed there as part B's create does). */
 function privateProject(title = '新製品の立ち上げ') {
   const p = project(title, '営業部')
@@ -189,7 +190,7 @@ describe('a task made for a まとまり takes its 見える範囲', () => {
 })
 
 describe('linking a task to a まとまり', () => {
-  const companyTask = (assignee = 'u-alice') => ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積', fields: { assignee } })).record
+  const companyTask = (assignee = 'u-alice') => ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積', fields: { assignee }, place: 'company' })).record
 
   it('a company-wide task and a private まとまり: refused, nothing written', () => {
     const p = privateProject()
@@ -387,7 +388,7 @@ describe('「部署に出す」 and 「招待する」 keep a linked task within
 describe('nothing names a private まとまり to someone who cannot read it', () => {
   it('linking to it or making a task for it answers like a missing record, with no name or place', () => {
     const p = privateProject('極秘の新製品')
-    const t = ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-carol' } })).record
+    const t = ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-carol' }, place: 'company' })).record
     const linked = engine.recordLink(m('u-carol'), HUMAN, t.id, 'link', { link: 'bundle', target: p.id, expectedVersion: 1 })
     const missing = engine.recordLink(m('u-carol'), HUMAN, t.id, 'link', { link: 'bundle', target: 'project-0000000000000000', expectedVersion: 1 })
     expect(linked).toEqual(missing)

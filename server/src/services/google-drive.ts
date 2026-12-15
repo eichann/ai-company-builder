@@ -160,7 +160,6 @@ const BUSY_DRIVE = refuse('conflict', 'Google が混み合っていて、Google 
 function googleBusy(r: GoogleResult | DrivePermissionLike[] | null): boolean {
   return r !== null && !Array.isArray(r) && !r.ok && (r.kind === 'rate-limited' || r.kind === 'server-error')
 }
-const APP_UPDATE_NEEDED = 'Google Drive のファイル選びは、新しいアプリで使えます（ブラウザで選ぶ形になりました）。アプリを新しくしてから、もう一度お試しください。'
 /** A ticket a page can no longer use (unknown, another company's, expired, used, closed): one answer for all. */
 const TICKET_GONE = refuse('gone', 'この画面は、もう使えません。アプリに戻って、もう一度 Google Drive から選び始めてください。', { code: 'PICK_TICKET_GONE' })
 const TICKET_NOT_FOUND = refuse('not-found', 'この Google Drive の選び直しは見つかりません。', { code: 'PICK_TICKET_NOT_FOUND' })
@@ -748,16 +747,6 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     }
   }
 
-  /**
-   * POST …/me/google/drive/picks { mode, ids }: fails closed (google-drive.md "Viewing a video", review 2026-11-26). It kept
-   * any id the member's `drive.file` token opens, with no Picker press of its own — so a file Google granted through a view
-   * ticket (refused there as `not-video`) could have become a pick the AI reads. No app calls it: the current app picks
-   * through a ticket, and the released apps that did (≤ release-20261109) can no longer get a Picker token (`pickerSession`).
-   */
-  function savePicks(_member: Member, body: unknown): Outcome<never> {
-    if (!isObj(body) || !isDrivePickMode(body.mode)) return refuse('bad-request', 'mode must be folder or files')
-    return refuse('conflict', APP_UPDATE_NEEDED, { code: 'DRIVE_PICKER_APP_UPDATE_NEEDED' })
-  }
 
   /** The Picker is registered and the member has the Drive permission (else the app asks Google first). */
   function pickReady(member: Member): Refusal | null {
@@ -844,16 +833,6 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       })
     },
 
-    /**
-     * POST …/me/google/drive/picker { mode } (session): the old Picker window's token (released apps up to
-     * release-20261109). Fails closed: Google Picker does not work inside the app's own window (Google needs a
-     * signed-in browser and blocks signing in inside embedded browsers), and the token is now handed out only
-     * through a one-time pick ticket to the page in the member's browser (`startPick`).
-     */
-    async pickerSession(_member: Member, body: unknown): Promise<Outcome<never>> {
-      if (!isObj(body) || !isDrivePickMode(body.mode)) return refuse('bad-request', 'mode must be folder or files')
-      return refuse('conflict', APP_UPDATE_NEEDED, { code: 'DRIVE_PICKER_APP_UPDATE_NEEDED' })
-    },
 
     /**
      * POST …/me/google/drive/pick-tickets { mode, fileIds? } (session): a one-time pick ticket for the Picker
@@ -1047,8 +1026,6 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       return ok({ state: 'picked', kept: rows.length, refused, message })
     },
 
-    /** POST …/me/google/drive/picks { mode, ids } (session): fails closed — picks come only through a ticket. */
-    savePicks,
 
     /**
      * A file the member picked, checked for linking it to a record (session only; the records route

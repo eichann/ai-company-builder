@@ -9,7 +9,6 @@
  * theirs to see answers exactly as if nothing were there.
  */
 import type { AccountDirectory } from '../ports/accounts'
-import type { ClientActivityRepository, OutdatedMember } from '../ports/client-activity'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
 import type { PrivateFolderRecord, PrivateRuleSet } from '../ports/private-folders'
@@ -17,7 +16,6 @@ import type { RepoStore } from '../ports/repo-store'
 import type { CompanyLock } from '../ports/transactions'
 import type { Clock } from '../ports/clock'
 import type { TrackReaderChange } from './holding-tickets'
-import { supportsPrivateFolders } from '../lib/client-version'
 import {
   canReadPrivateScope,
   canWriteInPrivateFolder,
@@ -41,9 +39,6 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 
 const MAX_MEMBERS = 500
 
-export const PRIVATE_FOLDERS_OUTDATED_ERROR =
-  'Some members use a desktop app that cannot handle private folders yet; ask them to update the app first'
-
 interface DepartmentFolder { id: string; folder: string }
 
 /** Who reads a private folder, as permission_history keeps it: its viewers and its editors (ids). */
@@ -55,7 +50,6 @@ function readersOf(scope: PrivateFolderRecord['scope'] | undefined): { viewers: 
 export interface PrivateFolderServiceDeps {
   companyData: CompanyDataSource
   memberships: MembershipRepository
-  clientActivity: ClientActivityRepository
   accounts: AccountDirectory
   repoStore: RepoStore
   companyLock: CompanyLock
@@ -65,7 +59,7 @@ export interface PrivateFolderServiceDeps {
 }
 
 export function createPrivateFolderService(deps: PrivateFolderServiceDeps) {
-  const { companyData, memberships, clientActivity, accounts, repoStore, companyLock, clock, trackReaderChange } = deps
+  const { companyData, memberships, accounts, repoStore, companyLock, clock, trackReaderChange } = deps
   // Company handles (ports/company-data.ts): the company is always the member's / the one just checked.
   const scopesOf = (companyId: string) => companyData.forCompany(companyId).scopes
   const privateFoldersOf = (companyId: string) => companyData.forCompany(companyId).privateFolders
@@ -136,27 +130,6 @@ export function createPrivateFolderService(deps: PrivateFolderServiceDeps) {
         via: FULL_ACCESS_ROLES.has(a.role) ? 'role' as const : 'rule' as const,
       })),
     }
-  }
-
-  /** Members whose app cannot handle private folders (for the first one). */
-  function notReadyMembers(companyId: string): OutdatedMember[] {
-    const rows = memberships.listByCompany(companyId)
-    const activity = clientActivity.forCompany(companyId)
-    const blocked = rows.filter(m => !supportsPrivateFolders(activity.get(m.user_id)?.client_version))
-    const users = accounts.byIds(blocked.map(m => m.user_id))
-    return blocked.map(m => {
-      const a = activity.get(m.user_id)
-      const seen = [a?.last_seen_at, a?.last_fetch_at, a?.last_push_at].filter((v): v is string => !!v).sort().pop() ?? null
-      return {
-        userId: m.user_id,
-        name: users.get(m.user_id)?.name ?? null,
-        email: users.get(m.user_id)?.email ?? null,
-        role: m.role,
-        clientVersion: a?.client_version ?? null,
-        version: a?.client_version ?? '不明',
-        lastSeenAt: seen,
-      }
-    })
   }
 
   const notFound = () => refuse('not-found', 'Not found')
@@ -231,22 +204,10 @@ export function createPrivateFolderService(deps: PrivateFolderServiceDeps) {
       return dept ? scopesOf(companyId).departmentManagerIds(dept.id) : []
     },
 
-    /**
-     * Create it under the company lock. The company's first private folder
-     * is refused while any member's app cannot handle private folders, unless
-     * `force`. Other errors propagate (the route answers 500).
-     */
-    async create(actor: Member, path: string, rules: PrivateRuleSet, force: boolean): Promise<Outcome<PrivateFolderDetail>> {
-      const created = await companyLock.run(actor.companyId, async () => {
-        if (privateFoldersOf(actor.companyId).list().length === 0 && !force) {
-          const blocked = notReadyMembers(actor.companyId)
-          if (blocked.length > 0) return { blocked }
-        }
-        return privateFoldersOf(actor.companyId).create({ path, rules, createdBy: actor.userId })
-      })
-      if ('blocked' in created) {
-        return refuse('conflict', PRIVATE_FOLDERS_OUTDATED_ERROR, { code: 'OUTDATED_CLIENTS', members: created.blocked, canForce: hasFullAccess(actor.role) })
-      }
+    /** Create it under the company lock. Other errors propagate (the route answers 500). */
+    async create(actor: Member, path: string, rules: PrivateRuleSet): Promise<Outcome<PrivateFolderDetail>> {
+      const created = await companyLock.run(actor.companyId, async () =>
+        privateFoldersOf(actor.companyId).create({ path, rules, createdBy: actor.userId }))
       if (!created.ok) {
         return created.reason === 'unavailable'
           ? refuse('conflict', reservedPathMessage(path), { code: 'FOLDER_NAME_UNAVAILABLE' })

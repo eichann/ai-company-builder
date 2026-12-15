@@ -243,11 +243,9 @@ company and a member that set nothing see no change.
 - `department_members` (behind the handle; a trigger refuses a row whose company is not its
   department's; `ON DELETE CASCADE` with the department). Any member reads; owner/admin and
   **that department's** managers replace the set (`{ userIds }`, members of the company only,
-  ≤ 1000, `force?`). Check order: who → department exists → body. The change runs under the
-  permission editor's outdated-app guard over the whole company (`guardWrite`, roots `['']`:
-  a department rule may sit on any folder), so taking someone out of a department where only
-  its people write answers 409 `OUTDATED_CLIENTS` while their app cannot recover from
-  `[WRITE_DENIED]`; `force: true` is owner/admin only (a manager's → 403 `FORCE_NOT_ALLOWED`).
+  ≤ 1000). Check order: who → department exists → body. The change runs in one transaction
+  (who belongs decides who writes under a department rule; every released app at the minimum
+  version recovers from `[WRITE_DENIED]`).
   A member removed from the company is removed from every department of it
   (`services/companies.ts` `removeMember`).
   Every change of who belongs (this route, an invitation's 所属, a member leaving) is recorded in
@@ -274,9 +272,9 @@ company and a member that set nothing see no change.
   `admin_setup_marks`, `WITHOUT_DEPARTMENT_OK`; changes nobody's access). The admin home lists them too (`attention.withoutDepartment`).
   The console asks on the home and 「部署」 and shows 「所属」 in the members table (`components/departments/belonging.tsx`).
   Its dialog sends **only the departments changed in it**: `PUT /department-memberships/:userId { add, remove, force? }`
-  (owner/admin; a manager for the departments they manage, adding only where `addHeldBack` lets them, never `force`)
+  (owner/admin; a manager for the departments they manage, adding only where `addHeldBack` lets them)
   puts that person in / takes them out of each named department against its list as it is then, all in one transaction
-  under the outdated-app guard (one refused department writes none); departments not named are left alone, so a dialog left open never
+  (one refused department writes none); departments not named are left alone, so a dialog left open never
   undoes another admin's change (which could give back a folder's access; review of the admin-departments PR, P1).
   Tests: `server/tests/integration/admin-home.test.ts`, `task-settings.test.ts` 「one person's 所属…」,
   `admin/tests/belonging.test.tsx`.
@@ -362,8 +360,7 @@ due date from `replyTarget`); everyone on the page sees who belongs to each depa
 「不在・代わりの人」 (their absences, the delegate, add / remove; `/absences` with `userId`). Managers set membership here rather than in
 the desktop app: the admin console already serves managers (permissions, private folders), so it
 was the smaller change. The card and the dialog say that in a new department only the people
-who belong edit; a 409 `OUTDATED_CLIENTS` opens the outdated-app dialog (「それでも保存する」 for
-owners/admins). Creating a department (「部署を追加」, `department-form-dialog.tsx`
+who belong edit. Creating a department (「部署を追加」, `department-form-dialog.tsx`
 `NEW_DEPARTMENT_ACCESS_TEXT`) says in one line who reads, who edits, that nobody belongs yet,
 and that secrets go into a private folder inside the department; right after creating, the
 page opens 「所属する人を変える」 for it. Tests: `admin/tests/task-list.test.tsx`,
@@ -374,7 +371,7 @@ page opens 「所属する人を変える」 for it. Tests: `admin/tests/task-li
 `server/tests/integration/task-settings.test.ts` (roles, manager only in their own department,
 cross-company, leaver), `department-member-writing.test.ts` (a new department: who belongs
 writes, anyone else is refused at push and by `/me/write-access`, everyone reads; adding /
-removing changes it behind the outdated-app guard; an older department is unchanged; another
+removing changes it; an older department is unchanged; another
 company's department or membership never counts), `tests/unit/task-settings-core.test.ts` (holidays 2026–2030, every
 `replyTarget` case), `tests/unit/company-data.test.ts` (handle isolation), permission-matrix rows
 and `CROSS` rows for both member routes, admin contract.

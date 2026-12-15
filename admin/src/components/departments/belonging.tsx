@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Check } from '@phosphor-icons/react'
 
-import { OutdatedClientsDialog, useOutdatedClients } from '@/components/permissions/outdated-clients-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -145,10 +144,6 @@ export function BelongingDialog({
   )
 }
 
-/** 409 OUTDATED_CLIENTS: taking someone out of a department where only its people edit. */
-const OUTDATED_MESSAGE =
-  '次のメンバーは古いアプリを使っています。所属から外すと、その部署のフォルダに変更を送れなくなり、同期が止まってしまいます。先にアプリを更新してもらってください。'
-
 function BelongingForm({
   companyId,
   person,
@@ -168,7 +163,6 @@ function BelongingForm({
 }) {
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(current))
   const [busy, setBusy] = useState(false)
-  const { catchOutdated, dialogProps: outdatedDialog } = useOutdatedClients()
   // Why a department cannot be changed here, or null: not the viewer's to change, or (for a person not in it yet)
   // adding held back by the server's rule. Taking someone out stays possible where it is theirs.
   const lockedWhy = (id: string): string | null => {
@@ -186,20 +180,18 @@ function BelongingForm({
       return next
     })
 
-  const save = async (force = false) => {
+  const save = async () => {
     setBusy(true)
     try {
       // Only what was changed in this dialog, applied by the server to each department as it is then (one
       // transaction): a department merely shown here is never written back as it was when the dialog opened.
       const add = departments.filter((d) => chosen.has(d.id) && !current.includes(d.id)).map((d) => d.id)
       const remove = departments.filter((d) => !chosen.has(d.id) && current.includes(d.id)).map((d) => d.id)
-      if (add.length > 0 || remove.length > 0) await departmentsApi.setBelonging(companyId, person.userId, { add, remove }, { force })
+      if (add.length > 0 || remove.length > 0) await departmentsApi.setBelonging(companyId, person.userId, { add, remove })
       toast.success(`${nameOf(person)}さんの所属を変えました`)
       onSaved()
     } catch (err) {
-      if (!force && catchOutdated(err, () => save(true))) return
       toast.error('所属を変えられませんでした', { description: describeError(err) })
-      if (force) throw err
     } finally {
       setBusy(false)
     }
@@ -263,7 +255,6 @@ function BelongingForm({
           {busy ? '保存しています…' : '保存'}
         </Button>
       </DialogFooter>
-      <OutdatedClientsDialog {...outdatedDialog} description={OUTDATED_MESSAGE} />
     </>
   )
 }

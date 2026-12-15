@@ -66,9 +66,9 @@ beforeEach(() => {
 
 describe('a money field in the record engine', () => {
   it('a create cannot fill it; the other fields are filled as before', () => {
-    const withAmount = engine.create(owner, { kind: 'human' }, { type: 'deal', title: '案件A', fields: { next_step: '見積', amount: 1000000 } })
+    const withAmount = engine.create(owner, { kind: 'human' }, { type: 'deal', title: '案件A', fields: { next_step: '見積', amount: 1000000 }, place: 'company' })
     expect(withAmount).toMatchObject({ ok: false, body: { code: 'MONEY_NEEDS_APPROVAL' } })
-    const without = engine.create(owner, { kind: 'human' }, { type: 'deal', title: '案件A', fields: { next_step: '見積' } })
+    const without = engine.create(owner, { kind: 'human' }, { type: 'deal', title: '案件A', fields: { next_step: '見積' }, place: 'company' })
     expect(without.ok, JSON.stringify(without)).toBe(true)
   })
 })

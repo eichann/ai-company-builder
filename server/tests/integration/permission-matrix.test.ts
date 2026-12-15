@@ -315,8 +315,6 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/departments/:id/members', w => ({ path: `${C(w)}/departments/${w.sales}/members` }), MEMBERS),
   r('PUT /api/companies/:companyId/departments/:id/members', w => ({ path: `${C(w)}/departments/${w.sales}/members`, body: {} }), [400, 400, 403, 400, 404, 401], 'the manager\'s department'),
   r('PUT /api/companies/:companyId/departments/:id/members', w => ({ path: `${C(w)}/departments/${w.accounting}/members`, body: {} }), [400, 400, 403, 403, 404, 401], 'outside the manager\'s department'),
-  r('PUT /api/companies/:companyId/departments/:id/members', w => ({ path: `${C(w)}/departments/${w.sales}/members`, body: { userIds: [], force: true } }), [200, 200, 403, 403, 404, 401],
-    'saving despite outdated apps (who belongs decides who writes in a new department): owners and admins only; nobody belongs, so nothing changes'),
 
   // Files (read-only views)
   r('GET /api/companies/:companyId/folder-sizes', w => ({ path: `${C(w)}/folder-sizes`, query: `path=${encodeURIComponent('営業部')}` }), MEMBERS),
@@ -360,7 +358,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/private-folders/:scopeId/members', w => ({ path: `${C(w)}/private-folders/${w.privateScope}/members`, body: {} }), [400, 400, 404, 400, 404, 401]),
   r('GET /api/companies/:companyId/private-folders/:scopeId', w => ({ path: `${C(w)}/private-folders/${w.hiddenScope}` }), [200, 200, 404, 404, 404, 401], 'one the manager does not read'),
   r('PUT /api/companies/:companyId/private-folders/:scopeId/members', w => ({ path: `${C(w)}/private-folders/${w.hiddenScope}/members`, body: { viewers: 'x' } }), [400, 400, 404, 404, 404, 401], 'one the manager does not read (owners: a bad body, nothing changes)'),
-  r('POST /api/companies/:companyId/permissions/rules', w => ({ path: `${C(w)}/permissions/rules`, body: { path: '営業部/人事面談', subjectType: 'user', subjectId: USER.manager, canRead: false, canWrite: true, force: true } }), [400, 400, 403, 403, 404, 401], 'a rule on one the manager does not read: as for a folder that is not there (managers: force is owners\' and admins\'; owners: a write-only reader is refused)'),
+  r('POST /api/companies/:companyId/permissions/rules', w => ({ path: `${C(w)}/permissions/rules`, body: { path: '営業部/人事面談', subjectType: 'user', subjectId: USER.manager, canRead: false, canWrite: true } }), [400, 400, 403, 400, 404, 401], 'a rule on one the manager does not read: as for a folder that is not there (a write-only reader: 400 for everyone)'),
   r('POST /api/companies/:companyId/private-folders/:scopeId/make-public', w => ({ path: `${C(w)}/private-folders/no-such-scope/make-public` }), [404, 404, 403, 403, 404, 401]),
   r('DELETE /api/companies/:companyId/private-folders/:scopeId', w => ({ path: `${C(w)}/private-folders/${w.privateScope}` }), [400, 400, 403, 403, 404, 401], 'no typed confirmation'),
   r('GET /api/companies/:companyId/me/private-folders', w => ({ path: `${C(w)}/me/private-folders` }), MEMBERS),
@@ -675,7 +673,6 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/me/minutes/auto-read', w => ({ path: `${C(w)}/me/minutes/auto-read`, body: { mode: 'sometimes' } }), [400, 400, 400, 400, 404, 401], 'the caller\'s own setting; a bad mode is refused before anything is written'),
   r('GET /api/companies/:companyId/me/minutes/bundle-questions', w => ({ path: `${C(w)}/me/minutes/bundle-questions` }), MEMBERS, 'only the member\'s own meetings are answered'),
   r('GET /api/records-ai/minutes/:recordId/text', () => ({ path: '/api/records-ai/minutes/minutes-nosuch01/text' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
-  r('POST /api/records-ai/minutes/:recordId/bundle', () => ({ path: '/api/records-ai/minutes/meeting-nosuch01/bundle', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // The member's own notices (notifications.md): any member, their own only (no user id in the path).
   r('GET /api/companies/:companyId/me/notifications', w => ({ path: `${C(w)}/me/notifications` }), MEMBERS),
   r('POST /api/companies/:companyId/me/notifications/read', w => ({ path: `${C(w)}/me/notifications/read`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -684,11 +681,9 @@ const MATRIX: Row[] = [
   // A colleague's nudge (催促, notifications.md "A colleague's nudge"): any member's own press, a session only.
   r('POST /api/companies/:companyId/nudges', w => ({ path: `${C(w)}/nudges`, body: {} }), [400, 400, 400, 400, 404, 401], 'any member; who it reaches is the record\'s rule'),
   // Google Drive (google-drive.md): the member's own pick tickets and picks (any member); the AI's routes need a record token.
-  r('POST /api/companies/:companyId/me/google/drive/picker', w => ({ path: `${C(w)}/me/google/drive/picker`, body: {} }), [400, 400, 400, 400, 404, 401], 'released apps\' Picker window: fails closed for everyone with a body'),
   r('POST /api/companies/:companyId/me/google/drive/pick-tickets', w => ({ path: `${C(w)}/me/google/drive/pick-tickets`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/me/google/drive/pick-tickets/:ticketId', w => ({ path: `${C(w)}/me/google/drive/pick-tickets/ticket-nosuch` }), [404, 404, 404, 404, 404, 401], 'the member\'s own ticket only'),
   r('DELETE /api/companies/:companyId/me/google/drive/pick-tickets/:ticketId', w => ({ path: `${C(w)}/me/google/drive/pick-tickets/ticket-nosuch` }), [404, 404, 404, 404, 404, 401], 'the member\'s own ticket only'),
-  r('POST /api/companies/:companyId/me/google/drive/picks', w => ({ path: `${C(w)}/me/google/drive/picks`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/me/google/drive/files', w => ({ path: `${C(w)}/me/google/drive/files` }), MEMBERS, 'only the caller\'s own picks and puts (google-drive.test.ts)'),
   r('POST /api/companies/:companyId/me/google/drive/overwrite-confirmations/:confirmationId', w => ({ path: `${C(w)}/me/google/drive/overwrite-confirmations/drive-confirm-nosuch`, body: { action: 'confirm' } }), [404, 404, 404, 404, 404, 401], 'the member\'s own confirmation only (google-drive-continue.test.ts)'),
   r('GET /api/companies/:companyId/me/google/drive/trusted-folders', w => ({ path: `${C(w)}/me/google/drive/trusted-folders` }), MEMBERS, 'only the caller\'s own trusted folders (google-drive-audience.test.ts)'),
@@ -940,10 +935,10 @@ const CROSS: CrossRow[] = [
   x('PUT /api/companies/:companyId/departments/:id/members', (w, id) => ({ path: `${D(w, id)}/members`, body: { userIds: [] } }), w => w.other.department),
   xBody('PUT /api/companies/:companyId/department-memberships/:userId', (w, id) => ({ path: `${C(w)}/department-memberships/${USER.member}`, body: { add: [id], remove: [] } }), w => w.other.department),
 
-  x('PATCH /api/companies/:companyId/permissions/rules/:ruleId', (w, id) => ({ path: `${C(w)}/permissions/rules/${id}`, body: { canRead: true, canWrite: false, force: true } }), w => w.other.rule),
-  x('DELETE /api/companies/:companyId/permissions/rules/:ruleId', (w, id) => ({ path: `${C(w)}/permissions/rules/${id}`, query: 'force=true' }), w => w.other.rule),
-  x('DELETE /api/companies/:companyId/permissions/scopes/:scopeId/rules', (w, id) => ({ path: `${C(w)}/permissions/scopes/${id}/rules`, query: 'force=true' }), w => w.other.scope),
-  x('POST /api/companies/:companyId/permissions/scopes/:scopeId/move', (w, id) => ({ path: `${C(w)}/permissions/scopes/${id}/move`, body: { toPath: '経理部', force: true } }), w => w.other.scope),
+  x('PATCH /api/companies/:companyId/permissions/rules/:ruleId', (w, id) => ({ path: `${C(w)}/permissions/rules/${id}`, body: { canRead: true, canWrite: false } }), w => w.other.rule),
+  x('DELETE /api/companies/:companyId/permissions/rules/:ruleId', (w, id) => ({ path: `${C(w)}/permissions/rules/${id}` }), w => w.other.rule),
+  x('DELETE /api/companies/:companyId/permissions/scopes/:scopeId/rules', (w, id) => ({ path: `${C(w)}/permissions/scopes/${id}/rules` }), w => w.other.scope),
+  x('POST /api/companies/:companyId/permissions/scopes/:scopeId/move', (w, id) => ({ path: `${C(w)}/permissions/scopes/${id}/move`, body: { toPath: '経理部' } }), w => w.other.scope),
 
   x('GET /api/companies/:companyId/private-folders/:scopeId', (w, id) => ({ path: `${C(w)}/private-folders/${id}` }), w => w.other.privateScope),
   x('PUT /api/companies/:companyId/private-folders/:scopeId/members', (w, id) => ({ path: `${C(w)}/private-folders/${id}/members`, body: { viewers: [], editors: [] } }), w => w.other.privateScope),
@@ -1220,7 +1215,6 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   'GET /api/records-ai/approvals/:approvalId': 'the AI\'s routes: the company comes from the record token, never from the URL (approvals.test.ts)',
   'GET /api/records-ai/google/drive/puts/:putId': 'the AI\'s routes: the company comes from the record token, never from the URL (another member\'s put: tests/integration/google-drive.test.ts)',
   'GET /api/records-ai/minutes/:recordId/text': 'the AI\'s routes: the company comes from the record token, never from the URL (another company\'s minutes: tests/integration/minutes.test.ts)',
-  'POST /api/records-ai/minutes/:recordId/bundle': 'the AI\'s routes: the company comes from the record token, never from the URL',
 
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
@@ -1333,18 +1327,16 @@ async function seed(): Promise<World> {
     return json.data
   }
 
-  const { setPrivateFoldersClientCutoffForTests } = await import('../../src/lib/client-version')
-  setPrivateFoldersClientCutoffForTests('20260101000000')
   const pf = await call('owner', 'POST', `/api/companies/${co}/private-folders`, {
-    parentPath: '営業部', name: '評価', viewers: [USER.manager], editors: [], force: true,
+    parentPath: '営業部', name: '評価', viewers: [USER.manager], editors: [],
   })
   const hiddenPf = await call('owner', 'POST', `/api/companies/${co}/private-folders`, {
-    parentPath: '営業部', name: '人事面談', viewers: [], editors: [], force: true,
+    parentPath: '営業部', name: '人事面談', viewers: [], editors: [],
   })
 
   const ruleOn = async (folder: string) => {
     const made = await call('owner', 'POST', `/api/companies/${co}/permissions/rules`, {
-      path: folder, subjectType: 'user', subjectId: USER.member, canWrite: true, force: true,
+      path: folder, subjectType: 'user', subjectId: USER.member, canWrite: true,
     })
     const rules = made.rules as Array<{ id: string; subjectType: string; subjectId: string | null }>
     return {
@@ -1375,10 +1367,10 @@ async function seed(): Promise<World> {
   // Someone belongs to it (所属する部署): a cross-company PUT …/members must not empty it.
   await call('outsider', 'PUT', `${O}/departments/${otherDept}/members`, { userIds: [otherMember] })
   const otherRule = await call('outsider', 'POST', `${O}/permissions/rules`, {
-    path: '営業部', subjectType: 'user', subjectId: otherMember, canWrite: true, force: true,
+    path: '営業部', subjectType: 'user', subjectId: otherMember, canWrite: true,
   })
   const otherPf = await call('outsider', 'POST', `${O}/private-folders`, {
-    parentPath: '経理部', name: '機密', viewers: [otherMember], editors: [], force: true,
+    parentPath: '経理部', name: '機密', viewers: [otherMember], editors: [],
   })
   const otherStop = await call('outsider', 'POST', `${O}/agent-stops`, { userId: otherMember, tool: 'web' })
   const otherKey = await services.keyBroker.create({ companyId: other, userId: USER.outsider, role: 'owner' }, {

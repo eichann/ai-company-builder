@@ -585,7 +585,7 @@ before; the app's place line shows the date). The
   titles. Empty → the app finishes `nothing` without the AI.
 - **The run reads those minutes only**: `GET /minutes/:recordId/text` (`JOB_MINUTES_ROUTE`) only when the grant
   names it **and** the meeting is among what the check finds at that call; any other meeting (not hers, before the
-  previous occurrence, another title, not held yet) and every other minutes route (`…/bundle`) → 403 `NOT_IN_STEP`.
+  previous occurrence, another title, not held yet) and every other minutes route → 403 `NOT_IN_STEP`.
   The text route keeps its own rules on top (the reader's own Google, `MINUTES_NOT_YOURS`): the job widens nothing a
   person could not do. Meeting titles are outside text: the app quotes them with `outsideTitle`.
 

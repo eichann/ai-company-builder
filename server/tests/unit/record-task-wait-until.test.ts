@@ -83,7 +83,7 @@ beforeEach(() => {
   ensureCoreTypes(r, TS)
 })
 
-const task = () => ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積の返事', fields: { assignee: 'u-bob' } })).record.id
+const task = () => ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積の返事', fields: { assignee: 'u-bob' }, place: 'company' })).record.id
 const stateOf = (id: string) => source.forCompany('a').records.states([id])[0]
 const fieldsOf = (id: string) => JSON.parse(stateOf(id).fields) as Record<string, unknown>
 const ledger = (id: string) => source.forCompany('a').records.ledger(id)

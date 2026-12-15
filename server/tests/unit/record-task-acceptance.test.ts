@@ -99,6 +99,8 @@ let asked = 0
 function ask(by: string, assignee: string, opts: { co?: string; actor?: typeof HUMAN | typeof AI; links?: Record<string, string>; personal?: boolean; folder?: string } = {}) {
   return ok(engine.create(m(by, opts.co ?? 'a'), opts.actor ?? HUMAN, {
     type: 'task', title: `請求書を確かめる ${++asked}`, fields: { assignee }, ...(opts.links ? { links: opts.links } : {}), ...(opts.personal ? { personal: true } : {}), ...(opts.folder ? { folder: opts.folder } : {}),
+    // 全社 is said on purpose (records.md "全社 is a choice").
+    ...((opts.actor ?? HUMAN) === HUMAN && !opts.links && !opts.personal && !opts.folder ? { place: 'company' } : {}),
   })).record
 }
 
@@ -122,7 +124,7 @@ function wire() {
   const roleOf = (co: string, userId: string) => ((MEMBERS[co] ?? []).includes(userId) ? (userId === 'u-owner' ? 'owner' : 'member') : null)
   const isMember = (co: string, userId: string) => (MEMBERS[co] ?? []).includes(userId)
   const accounts = { byIds: (ids: string[]) => new Map(ids.map(id => [id, { email: `${id}@example.com`, name: id }])) }
-  const taskSettings = createTaskSettingsService({ ...shared, accounts: accounts as never, memberships: { listByCompany: () => [] } as never, guardWrite: (_a, _f, _r, mutate) => ({ ok: true as const, value: mutate() }) })
+  const taskSettings = createTaskSettingsService({ ...shared, accounts: accounts as never, memberships: { listByCompany: () => [] } as never })
   absences = createAbsenceService({ ...shared, accounts, memberships: { roleOf }, timeZoneOf: () => 'Asia/Tokyo' })
   const actsFor = (co: string, userId: string) => absences.actsFor(co, userId)
   notices = createNotificationService({
@@ -317,10 +319,10 @@ describe('when it is accepted by itself (the company\'s setting)', () => {
   })
 
   it('nobody skips it by writing who accepted on create', () => {
-    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-dan', accepted_by: 'u-dan' } }))
+    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-dan', accepted_by: 'u-dan' }, place: 'company' }))
       .toMatchObject({ ok: false, body: { code: 'BAD_VALUE' } })
     // …nor by naming the assignee as the requester.
-    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-dan', requested_by: 'u-dan' } }))
+    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', fields: { assignee: 'u-dan', requested_by: 'u-dan' }, place: 'company' }))
       .toMatchObject({ ok: true, value: { record: { state: 'awaiting_acceptance' } } })
   })
 

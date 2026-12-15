@@ -27,6 +27,7 @@ import type { Member } from '../../src/services/access'
 import { CORE_TYPE_FILES, coreTypeDefinitions } from '../../shared/core/core-types'
 import { INTERFACE_ALIASES, INTERFACES, isInterfaceName } from '../../shared/core/record-types'
 import { validatePluginPackage } from '../../shared/core/plugins'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 let conn: Database.Database
@@ -93,7 +94,7 @@ beforeEach(() => {
 })
 
 const make = (type: string, title: string, extra: Record<string, unknown> = {}, member = m('u-alice')) =>
-  ok(engine.create(member, HUMAN, { type, title, ...extra })).record
+  ok(engine.create(member, HUMAN, companyUnlessSaid({ type, title, ...extra }, HUMAN))).record
 
 describe('the core names no business type', () => {
   it('every link of a core type targets a core type, a file or an interface', () => {
@@ -167,21 +168,21 @@ describe('links to an interface take any type implementing it, and nothing else'
     const guest = make('guest', '出演者さん')
     expect(make('task', 'A', { links: { counterpart: customer.id } })).toBeTruthy()
     expect(make('interaction', 'メール', { links: { counterpart: guest.id, bundle: make('plan', '企画').id } })).toBeTruthy()
-    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'B', links: { counterpart: make('deal', '案件').id } })).toMatchObject({ ok: false, body: { code: 'BAD_LINK' } })
+    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'B', links: { counterpart: make('deal', '案件').id }, place: 'company' })).toMatchObject({ ok: false, body: { code: 'BAD_LINK' } })
   })
 
   it('an unreadable, another company’s and a missing record get the same answer', () => {
     const hidden = make('customer', '経理の相手', { folder: '経理' }, m('u-owner'))
     const theirs = make('customer', 'よその相手', {}, m('u-alice', 'b'))
-    const missing = engine.create(m('u-mallory'), HUMAN, { type: 'task', title: 'X', links: { counterpart: 'customer-zzzzzzzz' } })
+    const missing = engine.create(m('u-mallory'), HUMAN, { type: 'task', title: 'X', links: { counterpart: 'customer-zzzzzzzz' }, place: 'company' })
     expect(missing).toMatchObject({ ok: false, body: { code: 'BAD_LINK' } })
-    expect(engine.create(m('u-mallory'), HUMAN, { type: 'task', title: 'X', links: { counterpart: hidden.id } })).toEqual(missing)
-    expect(engine.create(m('u-mallory'), HUMAN, { type: 'task', title: 'X', links: { counterpart: theirs.id } })).toEqual(missing)
+    expect(engine.create(m('u-mallory'), HUMAN, { type: 'task', title: 'X', links: { counterpart: hidden.id }, place: 'company' })).toEqual(missing)
+    expect(engine.create(m('u-mallory'), HUMAN, { type: 'task', title: 'X', links: { counterpart: theirs.id }, place: 'company' })).toEqual(missing)
   })
 
   it('the task no longer has a customer link', () => {
     const customer = make('customer', '物産')
-    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'X', links: { customer: customer.id } })).toMatchObject({ ok: false })
+    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'X', links: { customer: customer.id }, place: 'company' })).toMatchObject({ ok: false })
   })
 })
 

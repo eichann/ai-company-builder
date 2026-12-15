@@ -22,7 +22,7 @@ export const AI_ROUTES = [
   'GET /item/:recordId', 'GET /item/:recordId/history', 'POST /item', 'POST /item/:recordId/actions/:action', 'POST /item/:recordId/undo',
   'POST /item/:recordId/file-links', 'POST /item/:recordId/file-links/remove',
   'POST /decisions',
-  'GET /minutes/:recordId/text', 'POST /minutes/:recordId/bundle',
+  'GET /minutes/:recordId/text',
   'GET /plugins', 'POST /plugins/:pluginId/records/:recordId/operations/:operation', 'POST /plugins/:pluginId/calls/:call',
   'POST /plugins/:pluginId/create/:operation', 'GET /plugins/:pluginId/operations/:operationId',
   'GET /approvals', 'GET /approvals/:approvalId',

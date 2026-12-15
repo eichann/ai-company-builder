@@ -5,7 +5,6 @@ import { toast } from 'sonner'
 import { Check, Trash } from '@phosphor-icons/react'
 
 import { ErrorState, ListSkeleton } from '@/components/app/states'
-import { OutdatedClientsDialog, useOutdatedClients } from '@/components/permissions/outdated-clients-dialog'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -28,10 +27,6 @@ import { roleLabel } from '@/lib/format'
 import { formatDay } from '@/lib/task-settings'
 import { useQuery } from '@/lib/use-query'
 import { cn } from '@/lib/utils'
-
-/** 409 OUTDATED_CLIENTS when someone taken out of a department would lose edit access there. */
-const MEMBERS_OUTDATED_MESSAGE =
-  '次のメンバーは古いアプリを使っています。所属から外すと、その部署のフォルダに変更を送れなくなり、同期が止まってしまいます。先にアプリを更新してもらってください。'
 
 /** Multi-select of company members who belong to one department (所属する部署). */
 /**
@@ -112,20 +107,14 @@ function MembersForm({
       return next
     })
 
-  // 409 OUTDATED_CLIENTS: in a department where only the people who belong edit,
-  // someone taken off would lose edit access on an app that cannot recover from it.
-  const { catchOutdated, dialogProps: outdatedDialog } = useOutdatedClients()
-
-  const save = async (force = false) => {
+  const save = async () => {
     setBusy(true)
     try {
-      const view = await departmentsApi.setMembers(companyId, department.id, [...selected], { force })
+      const view = await departmentsApi.setMembers(companyId, department.id, [...selected])
       toast.success(`「${department.name}」に所属する人を更新しました`)
       onSaved(view)
     } catch (err) {
-      if (!force && catchOutdated(err, () => save(true))) return
       toast.error('所属する人を更新できませんでした', { description: describeError(err) })
-      if (force) throw err
     } finally {
       setBusy(false)
     }
@@ -190,7 +179,6 @@ function MembersForm({
           </Button>
         </div>
       </DialogFooter>
-      <OutdatedClientsDialog {...outdatedDialog} description={MEMBERS_OUTDATED_MESSAGE} />
     </>
   )
 }

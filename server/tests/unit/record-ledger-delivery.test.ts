@@ -100,12 +100,12 @@ describe('one writer of the ledger', () => {
 
 describe('every write path numbers its row', () => {
   it('the engine, the service writer and the external writer: one growing number per row, per company, in insert order', async () => {
-    const t = ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     ok(await engine.act(m('u-bob'), { kind: 'human' }, t.id, 'start', { expectedVersion: 1 }))
     ok(await engine.act(m('u-bob'), { kind: 'ai', source: 'claude' }, t.id, 'set_due', { expectedVersion: 2, args: { due: '2026-12-01' } }))
     ok(await engine.undo(m('u-bob'), { kind: 'human' }, t.id, { version: 2, expectedVersion: 3 }))
     // Another company's numbers are its own.
-    ok(engine.create(m('u-alice', 'b'), { kind: 'human' }, { type: 'task', title: 'B社', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice', 'b'), { kind: 'human' }, { type: 'task', title: 'B社', fields: { assignee: 'u-bob' }, place: 'company' }))
     const writer = createServiceRecordWriter(base())
     const made = writer.create('a', {
       type: 'task', title: '定期のやること', personalOwner: 'u-alice', fields: { assignee: 'u-alice' }, actor: { ...JOB_ACTOR, runId: 'run-1' }, quiet: true,
@@ -144,7 +144,7 @@ describe('every write path numbers its row', () => {
   })
 
   it('rows from before (or an older build) stay NULL and are never renumbered; the counter carries on', async () => {
-    const t = ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     // An older build (rolled back) inserts without the new columns.
     conn.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at)
       VALUES ('a', ?, 2, 'start', 'todo', 'in_progress', 'u-bob', 'human', ?)`).run(t.id, TS)
@@ -155,7 +155,7 @@ describe('every write path numbers its row', () => {
   })
 
   it('a number is never given twice in a company (the unique index refuses it)', () => {
-    ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' }, place: 'company' }))
     expect(() => conn.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, actor_id, actor_kind, at, delivery_seq)
       VALUES ('a', 'task-x', 1, 'create', 'u-bob', 'human', ?, 1)`).run(TS)).toThrow(/UNIQUE/)
   })
@@ -163,7 +163,7 @@ describe('every write path numbers its row', () => {
 
 describe('a company archive keeps the numbers as they were', () => {
   async function exported(): Promise<Record<string, Array<Record<string, unknown>>>> {
-    const t = ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     ok(await engine.act(m('u-bob'), { kind: 'human' }, t.id, 'start', { expectedVersion: 1 }))
     ok(await engine.act(m('u-bob'), { kind: 'human' }, t.id, 'set_due', { expectedVersion: 2, args: { due: '2026-12-01' } }))
     return JSON.parse(JSON.stringify(source.forCompany('a').archive.exportRows()))

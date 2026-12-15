@@ -138,7 +138,7 @@ export class ApiError extends Error {
   readonly status: number
   /** The machine-readable `code` of the error body, when the API sent one. */
   readonly code: string | undefined
-  /** The whole JSON error body (for errors that carry details, e.g. OUTDATED_CLIENTS). */
+  /** The whole JSON error body (for errors that carry details). */
   readonly body: Record<string, unknown> | null
   constructor(status: number, message: string, body: Record<string, unknown> | null = null) {
     super(message)
@@ -463,8 +463,6 @@ export interface ClientActivity {
   lastSeenAt: string | null
   lastFetchAt: string | null
   lastPushAt: string | null
-  /** Does this build send the AI action log (server cutoff AGENT_EVENTS_CLIENT_COMMIT_DATE)? false for unknown builds. */
-  supportsAgentEvents: boolean
 }
 
 export const clientActivityApi = {
@@ -575,37 +573,6 @@ export interface OrphanedScope {
   since: string
 }
 
-/**
- * A member who would lose edit access but runs a desktop app that cannot
- * recover from it (409 OUTDATED_CLIENTS from any rule change).
- */
-export interface OutdatedMember {
-  userId: string
-  name: string | null
-  email: string | null
-  role: Role
-  clientVersion: string | null
-  /** clientVersion, or 不明. */
-  version: string
-  lastSeenAt: string | null
-}
-
-export interface OutdatedClients {
-  members: OutdatedMember[]
-  /** Owners/admins may save anyway (force); managers may not. */
-  canForce: boolean
-}
-
-/** The details of a 409 OUTDATED_CLIENTS, or null for any other error. */
-export function outdatedClientsOf(err: unknown): OutdatedClients | null {
-  if (!(err instanceof ApiError) || err.status !== 409 || err.code !== 'OUTDATED_CLIENTS') return null
-  const members = Array.isArray(err.body?.members) ? (err.body.members as OutdatedMember[]) : []
-  return { members, canForce: err.body?.canForce === true }
-}
-
-/** Save anyway although some members' apps are outdated (owner/admin only). */
-export type ForceOption = { force?: boolean }
-
 const permBase = (companyId: string) => `/api/companies/${enc(companyId)}/permissions`
 
 export const permissionsApi = {
@@ -616,17 +583,17 @@ export const permissionsApi = {
    * Replace a place's whole rule set in one step (what the 権限 screen saves).
    * [] = 上の階層と同じ (not allowed for the company root).
    */
-  replaceScope: (companyId: string, path: string, rules: RuleInput[], { force = false }: ForceOption = {}) =>
+  replaceScope: (companyId: string, path: string, rules: RuleInput[]) =>
     getData(`${permBase(companyId)}/scopes/by-path`, scopeRulesResultSchema, {
       method: 'PUT',
-      body: force ? { path, rules, force } : { path, rules },
+      body: { path, rules },
     }),
 
   /** Move the rules of a place (and of the places inside it) to another existing folder. */
-  moveScope: (companyId: string, scopeId: string, toPath: string, { force = false }: ForceOption = {}) =>
+  moveScope: (companyId: string, scopeId: string, toPath: string) =>
     getData(`${permBase(companyId)}/scopes/${enc(scopeId)}/move`, scopeMoveSchema, {
       method: 'POST',
-      body: force ? { toPath, force } : { toPath },
+      body: { toPath },
     }),
 
   /** Set (create or update) a subject's rule on a folder; the folder stops inheriting. */
@@ -643,8 +610,8 @@ export const permissionsApi = {
     getData(`${permBase(companyId)}/rules/${enc(ruleId)}`, scopeRulesResultSchema, { method: 'DELETE' }),
 
   /** Remove every rule of the scope so it inherits from its parent again. */
-  resetScope: (companyId: string, scopeId: string, { force = false }: ForceOption = {}) =>
-    getData(`${permBase(companyId)}/scopes/${enc(scopeId)}/rules${force ? '?force=true' : ''}`, scopeResetSchema, { method: 'DELETE' }),
+  resetScope: (companyId: string, scopeId: string) =>
+    getData(`${permBase(companyId)}/scopes/${enc(scopeId)}/rules`, scopeResetSchema, { method: 'DELETE' }),
 
   effective: (companyId: string, path: string) =>
     getData(`${permBase(companyId)}/effective?path=${enc(path)}`, effectiveAccessSchema),
@@ -703,9 +670,9 @@ export const privateFoldersApi = {
 
   get: (companyId: string, scopeId: string) => getData(`${privBase(companyId)}/${enc(scopeId)}`, privateFolderSchema),
 
-  /** 409 FOLDER_NAME_UNAVAILABLE / OUTDATED_CLIENTS, 400 PARENT_NOT_FOUND / ALREADY_PRIVATE / INVALID_MEMBERS. */
-  create: (companyId: string, input: CreatePrivateFolderInput, { force = false }: ForceOption = {}) =>
-    getData(privBase(companyId), privateFolderSchema, { method: 'POST', body: force ? { ...input, force } : input }),
+  /** 409 FOLDER_NAME_UNAVAILABLE, 400 PARENT_NOT_FOUND / ALREADY_PRIVATE / INVALID_MEMBERS. */
+  create: (companyId: string, input: CreatePrivateFolderInput) =>
+    getData(privBase(companyId), privateFolderSchema, { method: 'POST', body: input }),
 
   updateMembers: (companyId: string, scopeId: string, viewers: string[], editors?: string[]) =>
     getData(`${privBase(companyId)}/${enc(scopeId)}/members`, privateFolderSchema, {
@@ -1410,15 +1377,11 @@ export const departmentsApi = {
   getMembers: (companyId: string, departmentId: string) =>
     getData(`${deptBase(companyId)}/${enc(departmentId)}/members`, departmentMembersSchema),
 
-  /**
-   * Owner/admin, or a manager of this department; replaces the set. Someone
-   * losing edit access on an outdated app → 409 OUTDATED_CLIENTS
-   * (outdatedClientsOf); `force` is for owners/admins.
-   */
-  setMembers: (companyId: string, departmentId: string, userIds: string[], { force = false }: ForceOption = {}) =>
+  /** Owner/admin, or a manager of this department; replaces the set. */
+  setMembers: (companyId: string, departmentId: string, userIds: string[]) =>
     getData(`${deptBase(companyId)}/${enc(departmentId)}/members`, departmentMembersSchema, {
       method: 'PUT',
-      body: force ? { userIds, force: true } : { userIds },
+      body: { userIds },
     }),
 
   /** Every member's departments at once (所属), and 所属なし for owner/admin. */
@@ -1431,12 +1394,12 @@ export const departmentsApi = {
 
   /**
    * Owner/admin: one person put in `add` and taken out of `remove`, each department as it is now on the server (the
-   * 所属 dialog; departments not named are left alone). 409 OUTDATED_CLIENTS as `setMembers`; `force` for the same.
+   * 所属 dialog; departments not named are left alone).
    */
-  setBelonging: (companyId: string, userId: string, change: { add: string[]; remove: string[] }, { force = false }: ForceOption = {}) =>
+  setBelonging: (companyId: string, userId: string, change: { add: string[]; remove: string[] }) =>
     getData(`/api/companies/${enc(companyId)}/department-memberships/${enc(userId)}`, departmentBelongingSchema, {
       method: 'PUT',
-      body: force ? { ...change, force: true } : change,
+      body: change,
     }),
 }
 

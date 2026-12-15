@@ -206,7 +206,7 @@ describe('the service writer', () => {
     expect(writer.transition('a', { recordId: a.id, action: 'x', expectedVersion: 2, to: 'pending', actor: bob })).toEqual({ ok: false, reason: 'transition-not-allowed' })
     // Only service-owned records — a task only along its listed moves (the server clock's, the inbox's
     // reply check), never a field change; a note alone that changes nothing is allowed (「返事は済み」).
-    const task = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 't' })).record
+    const task = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 't', place: 'company' })).record
     expect(writer.transition('a', { recordId: task.id, action: 'x', expectedVersion: 1, to: 'cancelled', actor: bob })).toEqual({ ok: false, reason: 'transition-not-allowed' })
     expect(writer.transition('a', { recordId: task.id, action: 'x', expectedVersion: 1, to: null, fields: { purpose: 'x' }, actor: bob })).toEqual({ ok: false, reason: 'not-service-owned' })
     expect(writer.transition('a', { recordId: task.id, action: 'x', expectedVersion: 1, to: null, actor: bob })).toEqual({ ok: false, reason: 'not-service-owned' })
@@ -246,8 +246,8 @@ describe('「AI の番」', () => {
 
 describe('decisions', () => {
   function deal(co = 'a') {
-    const customer = ok(engine.create(owner(co), HUMAN, { type: 'customer', title: '株式会社サンプル物産' })).record
-    const d = ok(engine.create(owner(co), HUMAN, { type: 'deal', title: 'サンプル物産 導入案件', links: { customer: customer.id } })).record
+    const customer = ok(engine.create(owner(co), HUMAN, { type: 'customer', title: '株式会社サンプル物産', place: 'company' })).record
+    const d = ok(engine.create(owner(co), HUMAN, { type: 'deal', title: 'サンプル物産 導入案件', links: { customer: customer.id }, place: 'company' })).record
     // A 案件 without a 責任者 (as made before a create named its creator, owner FB #34).
     conn.prepare("UPDATE record_state SET fields = json_remove(fields, '$.owner') WHERE record_id = ?").run(d.id)
     return d
@@ -316,8 +316,8 @@ describe('decisions', () => {
 
   it('a bundle link takes any まとまり — a 案件 or a 企画 — and nothing else', async () => {
     const d = deal()
-    const plan = ok(engine.create(owner(), HUMAN, { type: 'plan', title: '秋の特番' })).record
-    const customer = ok(engine.create(owner(), HUMAN, { type: 'customer', title: '株式会社サンプル物産' })).record
+    const plan = ok(engine.create(owner(), HUMAN, { type: 'plan', title: '秋の特番', place: 'company' })).record
+    const customer = ok(engine.create(owner(), HUMAN, { type: 'customer', title: '株式会社サンプル物産', place: 'company' })).record
     const toDeal = ok(await decisions.record(owner(), HUMAN, body({ title: '案件で決めた', links: { bundle: d.id } })))
     const toPlan = ok(await decisions.record(owner(), HUMAN, body({ title: '企画で決めた', links: { bundle: plan.id } })))
     expect(source.forCompany('a').records.linksFrom([toDeal.record.id])).toMatchObject([{ name: 'bundle', targetId: d.id }])

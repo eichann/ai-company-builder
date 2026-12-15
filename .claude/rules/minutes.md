@@ -103,7 +103,7 @@ access itself: `google-connector.md` (G3).
    design §2/§5); the outside participants' company (名寄せ, with the finder's reading) is still its
    `counterpart`. `candidates` (with each one's `typeLabel`) in the text answer; a person chooses with
    `POST …/minutes/…/bundle { bundleId, expectedVersion? }` (assignee or owner/admin; **never their AI**: the
-   AI's route answers 403 `AI_LINKS_BY_CARD`, "The card in a consultation"; only a
+   AI has no route that links, "The card in a consultation"; only a
    まとまり the member reads — anything else, missing or unreadable, one 400 `BAD_LINK`; the service
    writer's `links`, ledger `link_bundle`). The まとまり's 相手 is linked too (and answered as
    `counterpartId`) only when the member reads it — else none, as if it had none. Nothing is written to the outside system by this.
@@ -917,13 +917,11 @@ Records off → 404 `RECORDS_DISABLED`. The AI's emergency stop ends record toke
     → nothing is sent either; else it links at that `version` (`expectedVersion`), so a change in between
     answers `VERSION_CONFLICT`. Without the option (the meeting card's field, which may change a linked
     まとまり on purpose; `BundleChooser`) it links as before.
-  - **The AI's token never links** (server, `linkBundle`): the AI's `POST /records-ai/minutes/:id/bundle` → 403
-    `AI_LINKS_BY_CARD` (`services/minutes.ts`), for every meeting alike and before anything is read, nothing written; a
-    read token or a run outside its step is refused earlier by the token guard (`READ_ONLY_TOKEN`, `NOT_IN_STEP`). The
-    route stays for released apps, whose `minutes_link_bundle` now gets that sentence (「…メンバーに、相談のカードか会議の
-    カードの…から選んでもらってください」); their cards (0 / ≥ 2) and あなたの番 / the meeting card still link by a press, and
-    their 4b-4 ask's 「つなげなかったときは、理由を私に伝えてから書いてください」 keeps the write going. Like `share` (session
-    only) and `AI_HANDS_BY_CARD`: a press is the session; no token carries "the member pressed".
+  - **The AI's token never links**: there is no AI route for it (the released apps' `POST /records-ai/minutes/:id/bundle`,
+    which only answered 403, was removed 2026-12-15 — no app at the minimum version calls it), and `linkBundle`
+    (`services/minutes.ts`) still refuses an AI actor with 403 `AI_LINKS_BY_CARD` before anything is read. Cards (0 / ≥ 2)
+    and あなたの番 / the meeting card link by a press. Like `share` (session only) and `AI_HANDS_BY_CARD`: a press is the
+    session; no token carries "the member pressed".
   - **What a name on a stored card means** (Codex design review): a card shows the titles read when it was drawn, as
     every card of a consultation does; a member who lost access since still sees them in their own history, and the
     press is refused by the server (`BAD_LINK` / not choosable).

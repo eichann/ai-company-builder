@@ -95,7 +95,7 @@ beforeEach(() => {
 })
 
 /** A task alice asked of bob (both read it, and so does the company owner). */
-const task = (company = NONE) => ok(engine.create(m('u-alice', company), HUMAN, { type: 'task', title: '提案書を作る', fields: { assignee: 'u-bob' } })).record
+const task = (company = NONE) => ok(engine.create(m('u-alice', company), HUMAN, { type: 'task', title: '提案書を作る', fields: { assignee: 'u-bob' }, place: 'company' })).record
 
 describe('a file of the member’s PC is theirs alone', () => {
   it('the owner sees it on the card; nobody else gets the row, the path, 経緯 or a replay of it', async () => {
@@ -309,7 +309,7 @@ describe('a company with the shared folder (owner decision 2026-11-13: Drive lin
   })
 
   it('a プロジェクト (the core type\'s `files`) links a Drive file the same way: every reader the row, only the linker its name', async () => {
-    const made = engine.create(m('u-alice', GIT), HUMAN, { type: 'project', title: '新人研修の見直し', fields: { owner: 'u-alice' } })
+    const made = engine.create(m('u-alice', GIT), HUMAN, { type: 'project', title: '新人研修の見直し', fields: { owner: 'u-alice' }, place: 'company' })
     const p = ok(made).record
     ok(linkDrive('u-alice', p.id, 1, DRIVE, GIT))
     expect((await detail('u-alice', p.id, GIT)).links.map(l => l.drive)).toEqual([expect.objectContaining({ fileId: FILE_ID, mine: true, name: DRIVE.name })])

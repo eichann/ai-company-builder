@@ -76,7 +76,7 @@ beforeAll(async () => {
     await app.request(`/api/companies/${co}/records/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) })
     await services.records.refreshIndex({ companyId: co, userId: 'u-owner', role: 'owner' })
   }
-  const made = await session('u-owner', 'POST', '/records/item', { type: 'task', title: '見積を作る', fields: { assignee: 'u-bob' } })
+  const made = await session('u-owner', 'POST', '/records/item', { type: 'task', title: '見積を作る', fields: { assignee: 'u-bob' }, place: 'company' })
   taskId = (made.body.data?.record as { id: string }).id
   // Asked across departments: bob accepts first (records.md "Acceptance"); the tests below start at version 2.
   expect((await session('u-bob', 'POST', `/records/item/${taskId}/actions/accept`, { expectedVersion: 1 })).status).toBe(200)
@@ -138,7 +138,7 @@ describe('what a record token can reach', () => {
   })
 
   it('linking a file later: a read token (Codex) cannot, an act token is recorded as ai; another company’s record is missing', async () => {
-    const made = await session('u-owner', 'POST', '/records/item', { type: 'task', title: '計画を立てる', fields: { assignee: 'u-bob' } })
+    const made = await session('u-owner', 'POST', '/records/item', { type: 'task', title: '計画を立てる', fields: { assignee: 'u-bob' }, place: 'company' })
     const id = (made.body.data?.record as { id: string }).id
     const codex = await tokenFor('u-bob', 'act', CO, 'codex')
     expect(await ai(codex.token, 'POST', `/item/${id}/file-links`, { path: '営業部/計画.md', expectedVersion: 1 })).toMatchObject({ status: 403, body: { code: 'READ_ONLY_TOKEN' } })
@@ -147,7 +147,7 @@ describe('what a record token can reach', () => {
     expect(r).toMatchObject({ status: 200, body: { data: { changed: true, entry: { action: 'link_file', actorKind: 'ai', actorSource: 'claude-code' } } } })
     const detail = await session('u-bob', 'GET', `/records/item/${id}`)
     expect(detail.body.data).toMatchObject({ links: [{ name: 'files', direction: 'out', path: '営業部/計画.md' }] })
-    const theirs = await call({ user: 'u-owner', method: 'POST', path: `/api/companies/${OTHER}/records/item`, body: { type: 'task', title: '他社', fields: { assignee: 'u-bob' } } })
+    const theirs = await call({ user: 'u-owner', method: 'POST', path: `/api/companies/${OTHER}/records/item`, body: { type: 'task', title: '他社', fields: { assignee: 'u-bob' }, place: 'company' } })
     const theirId = (theirs.body.data?.record as { id: string }).id
     expect(await ai(token, 'POST', `/item/${theirId}/file-links`, { path: '営業部/計画.md', expectedVersion: 1 }))
       .toEqual(await ai(token, 'POST', '/item/task-zzzzzzzz/file-links', { path: '営業部/計画.md', expectedVersion: 1 }))
@@ -157,7 +157,7 @@ describe('what a record token can reach', () => {
     const { token } = await tokenFor('u-bob', 'act')
     const forged = token.replace(`acb_rec_${CO}.`, `acb_rec_${OTHER}.`)
     expect((await ai(forged, 'GET', '/my-turn')).status).toBe(401)
-    const theirs = await call({ user: 'u-owner', method: 'POST', path: `/api/companies/${OTHER}/records/item`, body: { type: 'task', title: '他社', fields: { assignee: 'u-bob' } } })
+    const theirs = await call({ user: 'u-owner', method: 'POST', path: `/api/companies/${OTHER}/records/item`, body: { type: 'task', title: '他社', fields: { assignee: 'u-bob' }, place: 'company' } })
     const theirId = (theirs.body.data?.record as { id: string }).id
     expect(await ai(token, 'GET', `/item/${theirId}`)).toEqual(await ai(token, 'GET', '/item/task-zzzzzzzz'))
     expect(await ai(token, 'POST', `/item/${theirId}/actions/start`, { expectedVersion: 1 })).toMatchObject({ status: 404 })
@@ -206,7 +206,7 @@ describe('what a record token can reach', () => {
 
 describe('provenance in the ledger (informational, never authorizes)', () => {
   it('a person confirming their AI\'s suggestion is recorded as human with proposed_by ai and the consultation; the AI\'s conversation comes from its token', async () => {
-    const made = await session('u-owner', 'POST', '/records/item', { type: 'task', title: '提案のお礼状', fields: { assignee: 'u-owner' } })
+    const made = await session('u-owner', 'POST', '/records/item', { type: 'task', title: '提案のお礼状', fields: { assignee: 'u-owner' }, place: 'company' })
     const id = (made.body.data?.record as { id: string }).id
     const { token } = await tokenFor('u-owner', 'act')
     // The AI's call: whatever its body says, the conversation is its token's and proposed_by stays empty.

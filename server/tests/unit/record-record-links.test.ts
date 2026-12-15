@@ -24,6 +24,7 @@ import { createRecordService, type RecordService } from '../../src/services/reco
 import type { Member } from '../../src/services/access'
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import { parseTypeFile } from '../../../shared/core/record-types'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-02T00:00:00.000Z'
 let conn: Database.Database
@@ -74,14 +75,14 @@ function company(id: string) {
 }
 
 const effort = (title: string, member = m('u-alice'), folder?: string) =>
-  ok(engine.create(member, HUMAN, { type: 'effort', title, ...(folder ? { folder } : {}), fields: { owner: member.userId } })).record
+  ok(engine.create(member, HUMAN, companyUnlessSaid({ type: 'effort', title, ...(folder ? { folder } : {}), fields: { owner: member.userId } }, HUMAN))).record
 function meeting(co = 'a') {
   const r = writer.create(co, { type: 'meeting', title: '定例', folder: null, fields: { assignee: 'u-alice' }, links: {}, actor: { id: 'u-alice', kind: 'human' } })
   if (!r.ok) throw new Error(r.reason)
   return r.record
 }
 const task = (links: Record<string, unknown> = {}, member = m('u-alice')) =>
-  ok(engine.create(member, HUMAN, { type: 'task', title: '見積を直す', fields: { assignee: member.userId }, links })).record
+  ok(engine.create(member, HUMAN, companyUnlessSaid({ type: 'task', title: '見積を直す', fields: { assignee: member.userId }, links }, HUMAN))).record
 const link = (member: Member, id: string, body: Record<string, unknown>) => engine.recordLink(member, HUMAN, id, 'link', body)
 const unlink = (member: Member, id: string, body: Record<string, unknown>) => engine.recordLink(member, HUMAN, id, 'unlink', body)
 const ledger = (id: string) => source.forCompany('a').records.ledger(id)

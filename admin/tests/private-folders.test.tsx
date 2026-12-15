@@ -199,37 +199,6 @@ describe('非公開フォルダ: create', () => {
     expect(posted(api.calls, '/private-folders')).toHaveLength(0)
   })
 
-  it('explains outdated apps for the first private folder and lets an owner create anyway', async () => {
-    const calls: unknown[] = []
-    const api = mockApi(
-      routes({
-        [`POST ${base}/private-folders`]: () => {
-          calls.push(1)
-          return calls.length === 1
-            ? {
-                status: 409,
-                body: {
-                  error: 'Some members use a desktop app that cannot handle private folders yet; ask them to update the app first',
-                  code: 'OUTDATED_CLIENTS',
-                  canForce: true,
-                  members: [{ userId: 'u_member', name: '田中 太郎', email: 'tanaka@example.com', role: 'member', clientVersion: null, version: '不明', lastSeenAt: null }],
-                },
-              }
-            : { status: 201, body: ok(evaluationDetail) }
-        },
-      })
-    )
-    renderInCompany(<PrivateFoldersPage />)
-    const dialog = await openCreateAndPickSales()
-    await userEvent.type(within(dialog).getByLabelText('名前'), '顧客対応')
-    await userEvent.click(within(dialog).getByRole('button', { name: '作成' }))
-    const outdated = await screen.findByRole('dialog', { name: /アプリの更新が必要なメンバーがいます/ })
-    expect(outdated).toHaveTextContent('非公開フォルダを扱えません')
-    await userEvent.click(within(outdated).getByRole('button', { name: 'それでも作成する' }))
-    await waitFor(() => expect(posted(api.calls, '/private-folders')).toHaveLength(2))
-    expect(posted(api.calls, '/private-folders')[1].body).toMatchObject({ force: true, name: '顧客対応' })
-  })
-
   it('a manager starts in their own department and cannot make folders public', async () => {
     mockApi(routes({}, companyRoutes(managerCapabilities)))
     renderInCompany(<PrivateFoldersPage />)

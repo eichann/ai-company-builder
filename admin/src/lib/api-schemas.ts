@@ -269,7 +269,6 @@ const clientActivitySchema: z.ZodMiniType<ClientActivity> = z.looseObject({
   lastSeenAt: nullableStr,
   lastFetchAt: nullableStr,
   lastPushAt: nullableStr,
-  supportsAgentEvents: z.boolean(),
 })
 
 export const clientActivitiesSchema = z.array(clientActivitySchema)

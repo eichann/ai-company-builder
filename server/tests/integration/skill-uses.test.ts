@@ -111,7 +111,7 @@ describe('a report', () => {
 
 describe('the AI\'s ledger entries', () => {
   it('copy the Skills the consultation had used when written; a later Skill never rewrites an earlier entry; only the member\'s own consultation counts', async () => {
-    const made = await session('u-owner', 'POST', '/records/item', { type: 'task', title: '提案書を作る', fields: { assignee: 'u-owner' } })
+    const made = await session('u-owner', 'POST', '/records/item', { type: 'task', title: '提案書を作る', fields: { assignee: 'u-owner' }, place: 'company' })
     const id = (made.body.data?.record as { id: string }).id
     expect((await report('u-owner', use('c-sales', V1))).status).toBe(200)
     // Not this consultation's: another member's report under the same id, and another consultation.

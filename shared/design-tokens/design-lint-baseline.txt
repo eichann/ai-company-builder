@@ -28,7 +28,7 @@ admin/src/components/advanced/crumb.tsx arbitrary-value=1 color-opacity=1 type-s
 admin/src/components/advanced/intake-settings.tsx radius-scale=2 type-scale=8
 admin/src/components/advanced/meeting-duplicates.tsx radius-scale=1 type-scale=5
 admin/src/components/advanced/task-settings-page.tsx shadow-scale=1 type-scale=17 z-index=1
-admin/src/components/agent-events/log-view.tsx arbitrary-value=7 color-opacity=5 palette-color=2 radius-scale=2 shadow-scale=2 type-scale=29
+admin/src/components/agent-events/log-view.tsx arbitrary-value=6 color-opacity=5 palette-color=2 radius-scale=2 shadow-scale=2 type-scale=25
 admin/src/components/agent-events/settings-view.tsx arbitrary-value=5 color-opacity=3 shadow-scale=1 type-scale=13 z-index=1
 admin/src/components/agent-sandbox/impact-card.tsx type-scale=8
 admin/src/components/agent-stop/stop-bar.tsx type-scale=2
@@ -59,7 +59,6 @@ admin/src/components/key-broker/relay-services.tsx arbitrary-value=2 radius-scal
 admin/src/components/permissions/editor-picker.tsx arbitrary-value=3 type-scale=4
 admin/src/components/permissions/effective-preview.tsx arbitrary-value=1 color-opacity=2 type-scale=6
 admin/src/components/permissions/orphaned-scopes.tsx arbitrary-value=1 color-opacity=2 opacity-scale=1 type-scale=10
-admin/src/components/permissions/outdated-clients-dialog.tsx arbitrary-value=1 color-opacity=1 type-scale=4
 admin/src/components/permissions/scope-editor.tsx arbitrary-value=3 color-opacity=5 type-scale=15 z-index=1
 admin/src/components/permissions/subfolder-picker.tsx arbitrary-value=1 type-scale=3
 admin/src/components/private-folders/audience-fields.tsx arbitrary-value=7 color-opacity=3 radius-scale=1 type-scale=12

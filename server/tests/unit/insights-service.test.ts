@@ -129,7 +129,7 @@ beforeEach(() => {
 const turnOn = async (userId: string, co = 'a') => ok(await switches.set(m(userId, co), { switch: 'insights', on: true }))
 /** Alice asks Bob (another department's way: it waits for 引き受ける). */
 const ask = (title: string, by = 'u-alice', to = 'u-bob', co = 'a') =>
-  ok(engine.create(m(by, co), HUMAN, { type: 'task', title, fields: { assignee: to } })).record.id
+  ok(engine.create(m(by, co), HUMAN, { type: 'task', title, fields: { assignee: to }, place: 'company' })).record.id
 /** Three business days later (11-03 is a holiday): the asked kind 「まだ引き受けられていません」 is due. */
 const later = () => { nowMs = jst('2026-11-09T10:00') }
 /** What the app does: the review (POST …/insights-review), which answers what GET would plus what it added. */

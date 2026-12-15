@@ -319,7 +319,7 @@ describe('runs, stops and connections', () => {
 
     // 「あなたの番」 leaves out a request of the old connection.
     await services.records.refreshIndex(owner)
-    const task = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: 'old connection task', fields: { assignee: 'im-member' } })
+    const task = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: 'old connection task', fields: { assignee: 'im-member' }, place: 'company' })
     expect(task.ok).toBe(true)
     const taskId = task.value.record.id as string
     expect(services.records.myTurn(member).value.records.map((r: Json) => r.id)).toContain(taskId)

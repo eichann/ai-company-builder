@@ -127,13 +127,6 @@ export interface RecordEngineDeps {
    * is not told who; null = none. Asked in the write itself. Absent → none.
    */
   typeAudience?: (companyId: string, type: string) => RecordAudience | null
-  /**
-   * 全社 is a choice (records.md "全社 is a choice"): must a create now say where it goes? True once
-   * every active member's app names 全社 explicitly (`place: 'company'`, lib/client-version.ts
-   * `EXPLICIT_PLACE_CLIENT_COMMIT_DATE`); then nothing given is refused (400 `PLACE_REQUIRED`) instead
-   * of read as the whole company, as released apps mean it. Absent → false (the transition's start).
-   */
-  placeRequired?: (companyId: string) => boolean
 }
 
 /**

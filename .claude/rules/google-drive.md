@@ -164,11 +164,6 @@ never matches).
   off — the ticket is usable only once (the config), only for 10 minutes, and a result is taken only
   after the config; someone who read it from the history after that could at most cancel the pick or
   send Drive ids the member's own `drive.file` token opens, kept as that member's picks.
-- **Released apps** (≤ release-20261109, the Electron Picker window): `POST /me/google/drive/picker
-  { mode }` **fails closed** — 409 `DRIVE_PICKER_APP_UPDATE_NEEDED` 「Google Drive のファイル選びは、
-  新しいアプリで使えます（ブラウザで選ぶ形になりました）。アプリを新しくしてから、もう一度お試しください。」
-  (a bad body still 400). Their window could not sign in to Google anyway; no token goes out on it.
-  The app's Picker window and `picker-preload.ts` were removed.
 - Unverified against real Google (no real accounts in tests): that Google honours the narrowed
   refresh (if not, Drive picking is refused — safe).
 - **Tabs** (owner report 2026-11-12: a single `FOLDERS` view with `setEnableDrives(true)` opened under 「共有アイテム」 or a
@@ -209,10 +204,8 @@ A pick is made **only through a pick ticket's result** ("Picker and its token"; 
 opened with Google first (`drive.file` answers only for files picked for this app); a folder
 must be a folder the member can add to, a file a type its purpose keeps (`drivePickableFor`); anything else
 is counted `refused`, not kept. Kept 90 days (folders) / 7 days (files) **since last used** ("How long a pick
-lasts", below); a re-pick renews. `POST /me/google/drive/picks { mode, ids }` **fails closed** (review 2026-11-26, "Viewing
-a video"): a bad body 400, else 409 `DRIVE_PICKER_APP_UPDATE_NEEDED` (the released apps' sentence, as `POST …/picker`). It
-kept any id the member's `drive.file` token opens with no Picker press of its own; no app calls it — the current app picks
-through a ticket, and the apps that did (≤ release-20261109) can no longer get a Picker token. Tests keep picks through a
+lasts", below); a re-pick renews. Picks come only through a ticket (the old `POST /me/google/drive/picker` and `…/picks` routes were
+removed 2026-12-15: no app at or above the minimum version calls them). Tests keep picks through a
 ticket (`server/tests/helpers/drive-picks.ts` `keepDrivePicks`).
 The AI reads and writes **only** the member's own live picks — and the files the member's **own** puts made
 (reading them back and overwriting them: `putOfFile`, below) and the files the member **linked to a record** themselves
@@ -287,7 +280,7 @@ pick, its storage and the function the streaming route calls** (the route: "Stre
   as Google gave them; `picked_at`, `last_viewed_at`, `expires_at`. A separate table, read by nothing else, so a view pick is
   **never** in `drive_picked` / the AI's `/status`, `drive_read` (`DRIVE_NOT_PICKED`), 「つなぐ」's `GET …/drive/files`, a
   record link (`linkable`: `DRIVE_NOT_PICKED`) or anything another member sees; and an ordinary pick of a video is never a
-  view pick. `POST …/me/google/drive/picks` makes nothing (it fails closed).
+  view pick.
 - **Using it** (`googleDrive.useViewPick(member, fileId)`, called by the streaming route at every range: "Streaming a picked video"): the company's Google
   on (operator, client, switch, vault — the Picker's registration is not needed to play) else `GOOGLE_STOPPED`; the member's
   grant active with `drive.file` (`GOOGLE_CONSENT_NEEDED`) and `drive` not off by the member (`GOOGLE_FEATURE_OFF`); the

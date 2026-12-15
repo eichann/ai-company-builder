@@ -118,8 +118,7 @@ snapshot has no field that turns a rule off — an unknown field is ignored. An 
 2026-11-05 04:48 UTC (`20261105044800`, the default-deny's leftover handling) is refused with the
 ordinary `[PROTECTED_CONFIG]` for what running a skill leaves (`__pycache__`, a `chmod +x`) and
 restores the server's version like any such refusal; updating the app ends it. The build may still
-decide what is **offered** or **warned about** (the outdated-app guard of the permission editor,
-the first private folder), never what a push may do. Tests: `write-permission-hook.test.ts`
+decide what is **offered** or **warned about**, never what a push may do. Tests: `write-permission-hook.test.ts`
 (through git-http with an old and a forged build), `skill-files-hook.test.ts`,
 `agent-config-hook.test.ts` (a snapshot carrying the old flags is still checked).
 

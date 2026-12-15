@@ -9,7 +9,6 @@ import {
   FileArrowDown,
   LockSimple,
   MagnifyingGlass,
-  Warning,
 } from '@phosphor-icons/react'
 
 import { EmptyState, ErrorState, ListSkeleton } from '@/components/app/states'
@@ -22,7 +21,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   agentEventsApi,
-  clientActivityApi,
   companiesApi,
   type AgentEventQuery,
   type AgentEventRecord,
@@ -52,7 +50,7 @@ import {
 } from '@/lib/agent-events'
 import { useCompany } from '@/lib/company-context'
 import { describeError } from '@/lib/errors'
-import { formatBuild, formatDateTime } from '@/lib/format'
+import { formatDateTime } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
 import { cn } from '@/lib/utils'
 
@@ -61,12 +59,10 @@ const CONVERSATION_PAGE_SIZE = 200
 const ALL = '__all__'
 
 export function LogView({ filters, onChange }: { filters: LogFilters; onChange: (next: LogFilters) => void }) {
-  const { isAdmin } = useCompany()
   const conversation = filters.conversationId
 
   return (
     <div className="space-y-6">
-      {isAdmin && !conversation && <NotSendingNotice />}
       {conversation ? (
         <ConversationHeader onBack={() => onChange({ ...filters, conversationId: undefined })} />
       ) : (
@@ -226,60 +222,6 @@ function ConversationHeader({ onBack }: { onBack: () => void }) {
         一覧に戻る
       </Button>
     </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Apps that do not send the log (owner/admin)
-// ---------------------------------------------------------------------------
-
-function NotSendingNotice() {
-  const { companyId } = useCompany()
-  const activity = useQuery(`client-activity:${companyId}`, () => clientActivityApi.list(companyId))
-  const [open, setOpen] = useState(false)
-  const behind = (activity.data ?? []).filter((m) => !m.supportsAgentEvents)
-  if (behind.length === 0) return null
-
-  return (
-    <section aria-labelledby="not-sending-heading" className="rounded-control border border-warning-border bg-warning-bg px-4 py-2.5">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <Warning size={16} className="shrink-0 text-warning-icon" />
-        <h2 id="not-sending-heading" className="text-sm font-medium">
-          記録を送っていないアプリ（{behind.length}人）
-        </h2>
-        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
-          古いアプリ（または版が不明なアプリ）からは AI の操作が届きません。最新にしてもらうと届くようになります。
-        </p>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-expanded={open}
-          aria-controls="not-sending-list"
-          onClick={() => setOpen((v) => !v)}
-        >
-          {open ? '閉じる' : '一覧を表示'}
-        </Button>
-      </div>
-      <ul
-        id="not-sending-list"
-        hidden={!open}
-        className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 border-t border-warning-border pt-2 text-sm"
-      >
-        {behind.map((m) => {
-          const name = m.name || m.email || '名前未設定'
-          return (
-            <li key={m.userId} className="flex items-center gap-1.5">
-              <Avatar name={name} seed={m.userId} className="size-5 text-[10px]" />
-              <span>{name}</span>
-              <span className="text-xs text-muted-foreground">
-                {m.clientVersion ? formatBuild(m.build, m.clientVersion) : '版は不明'}
-              </span>
-            </li>
-          )
-        })}
-      </ul>
-    </section>
   )
 }
 

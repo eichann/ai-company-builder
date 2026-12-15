@@ -51,8 +51,7 @@ src/cli/           operator commands (generate-broker-kek.ts, rotate-broker-kek.
   the step gate's one answer (`NOT_IN_STEP` / `notInStep`) to the leaf `services/not-in-step.ts`.
   A new one fails: inject the function or move the shared piece to a module both may import.
 - Client activity (`client_activity`): `services/client-activity.ts` records it (throttled,
-  never throws) from `routes/client-activity-middleware.ts` (API) and git-http, and holds the
-  active-members build check; table in `adapters/sqlite/client-activity.ts`.
+  never throws) from `routes/client-activity-middleware.ts` (API) and git-http; table in `adapters/sqlite/client-activity.ts`.
 - Repository ports are synchronous on purpose (better-sqlite3): a check followed by a write in
   one handler cannot interleave with another request. Keep check-then-write sequences inside one
   synchronous stretch or a `transactions.run(...)`. **A transaction body is synchronous**
@@ -478,7 +477,7 @@ GET  /api/config                                  setup state (no auth)
 /api/records-ai               GET /types, /my-turn, /item/:recordId(/history), POST /query,
                               POST /item, POST /item/:recordId/actions/:action,
                               POST /item/:recordId/file-links (+ /remove),
-                              GET /minutes/:recordId/text, POST /minutes/:recordId/bundle,
+                              GET /minutes/:recordId/text,
                               POST /plugins/:pluginId/records/:recordId/operations/:operation,
                               GET /plugins/:pluginId/operations/:operationId,
                               POST /outbound-recipients, POST /outbound, GET|PUT /outbound/:messageId,
@@ -622,10 +621,7 @@ The admin console's calls are pinned by `server/tests/integration/admin-contract
   `shared/core/permissions.ts` (moved from `server/src/lib/permissions.ts` in R2); storage in
   `adapters/sqlite/permission-store.ts` behind `ScopeRepository`. Reads: `services/permission-views.ts`
   (`/overview`, `/permissions`, `/me/capabilities`, `/me/write-access`, `managedFolders` for
-  git-http's snapshot). Editor: `services/permission-editor.ts` (`canEditPath`, subjects, the
-  outdated-app guard `guardWrite` — mutation + write-loss check in one `transactions.run`,
-  rolled back by throwing, 409 `OUTDATED_CLIENTS`; also run by `PUT …/departments/:id/members`,
-  since who belongs decides who writes under a department rule). With the default seed
+  git-http's snapshot). Editor: `services/permission-editor.ts` (`canEditPath`, subjects). With the default seed
   (`everyone: read + write` on the company scope) nothing is restricted. Rule subjects:
   `everyone`, `role`, `department` (the people who belong to it, 所属; `parseSubject` takes only
   a department of the actor's company — another company's id answers 400 `Unknown department`
@@ -794,7 +790,7 @@ restriction there stays private folders; groups cannot be named in their rules).
   private folder, such a place **gates** everything inside it (`isGate`, resolveAccess step 5: a
   deeper rule narrows, never widens); owners/admins always read. Records placed there are read by
   its readers only — through `recordReader`, so every listing applies it (`records.md` "No
-  leaks"). The outdated-app guard does not run for a `none` company (nobody pushes).
+  leaks").
 - **Only owners/admins change who reads** (owner decision 3): a manager's rule set that denies read
   anywhere, and any edit at or inside a read-restricted place (`canEditPath` refuses it), → 403
   `READERS_OWNER_ONLY`; a manager may take people off a department whose rule lets them read a

@@ -272,7 +272,7 @@ describe('a picked file linked to a record (records.md "Drive and PC file links"
   it('the linker’s own pick, checked with their permission: revision and the sha256 of what ACB read kept; the name for the linker only', async () => {
     db.prepare("UPDATE companies SET folder_kind = 'none' WHERE id = ?").run(CO)
     try {
-      const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '提案書を作る', fields: { assignee: 'm-tanaka' } })
+      const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '提案書を作る', fields: { assignee: 'm-tanaka' }, place: 'company' })
       expect(made.status, made.text).toBe(201)
       const id = made.body.data.record.id as string
 
@@ -308,7 +308,7 @@ describe('a picked file linked to a record (records.md "Drive and PC file links"
       // Tanaka's own task (owner-only): Sato cannot read it — the same answer as a record that does not exist.
       const hidden = await person('m-tanaka', 'POST', '/records/item', { type: 'task', title: '田中さんのメモ', personal: true, fields: { assignee: 'm-tanaka' } })
       expect(hidden.status, hidden.text).toBe(201)
-      const mine = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '佐藤さんの件', fields: { assignee: 'm-sato' } })
+      const mine = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '佐藤さんの件', fields: { assignee: 'm-sato' }, place: 'company' })
       const id = mine.body.data.record.id as string
       expect((await linkDrive('m-sato', id, GOOGLE_SEED.handNotesPdf, 1)).status).toBe(200)
 
@@ -328,7 +328,7 @@ describe('a picked file linked to a record (records.md "Drive and PC file links"
   })
 
   it('a company with the shared folder links it too (owner decision 2026-11-13): the same pick check, the name for the linker only; a PC file refused without asking Google', async () => {
-    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '別の件', fields: { assignee: 'm-tanaka' } })
+    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '別の件', fields: { assignee: 'm-tanaka' }, place: 'company' })
     const id = made.body.data.record.id as string
     const calls = google.requests.length
     const pc = await person('m-sato', 'POST', `/records/item/${id}/file-links`, { target: { kind: 'local', path: '営業部/メモ.md' }, expectedVersion: 1 })
@@ -607,7 +607,7 @@ describe('a put in a consultation about a task: its file is linked to the task (
     try { await fn() } finally { db.prepare("UPDATE companies SET folder_kind = 'git' WHERE id = ?").run(CO) }
   }
   const task = async (user: string, title: string, extra: Record<string, unknown> = {}) => {
-    const made = await person(user, 'POST', '/records/item', { type: 'task', title, fields: { assignee: 'm-tanaka' }, ...extra })
+    const made = await person(user, 'POST', '/records/item', { type: 'task', title, fields: { assignee: 'm-tanaka' }, ...(extra.personal || extra.folder ? {} : { place: 'company' }), ...extra })
     expect(made.status, made.text).toBe(201)
     return made.body.data.record.id as string
   }
@@ -838,7 +838,7 @@ describe('Google documents and overwriting a file ACB made (google-drive.md "Goo
   it('a consultation\'s task: the link follows the newest revision (one link, its revision and sha256 replaced, said in 経緯)', async () => {
     db.prepare("UPDATE companies SET folder_kind = 'none' WHERE id = ?").run(CO)
     try {
-      const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '報告書を直す', fields: { assignee: 'm-sato' } })
+      const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '報告書を直す', fields: { assignee: 'm-sato' }, place: 'company' })
       const id = made.body.data.record.id as string
       const token = await tokenFor('m-sato', 'act')
       const first = await ai(token, 'POST', '/put', { ...docBody({ name: 'つながる報告書.md' }), recordId: id })
@@ -1637,7 +1637,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
   it('another member\'s link to the same Drive file is never rewritten by this member\'s overwrite', async () => {
     db.prepare("UPDATE companies SET folder_kind = 'none' WHERE id = ?").run(CO)
     try {
-      const made = await person('m-tanaka', 'POST', '/records/item', { type: 'task', title: '田中さんのつながり', fields: { assignee: 'm-sato' } })
+      const made = await person('m-tanaka', 'POST', '/records/item', { type: 'task', title: '田中さんのつながり', fields: { assignee: 'm-sato' }, place: 'company' })
       const id = made.body.data.record.id as string
       const token = await tokenFor('m-sato', 'act')
       const doc = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 一版\n'), { name: 'ふたりの.md' }))).body.data.drivePut
@@ -1927,11 +1927,10 @@ describe('the Picker in the member\'s browser: a one-time pick ticket', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM google_drive_picks WHERE company_id = ? AND file_id = ?').get(CO, GOOGLE_SEED.handNotesPdf).n).toBe(0)
   })
 
-  it('a released app\'s Picker window (the old route): fails closed with a plain sentence; no token', async () => {
+  it('the old Picker window route is gone: no token', async () => {
     const before = tokenCalls()
     const r = await person('m-sato', 'POST', '/me/google/drive/picker', { mode: 'folder' })
-    expect([r.status, r.body.code]).toEqual([409, 'DRIVE_PICKER_APP_UPDATE_NEEDED'])
-    expect(r.body.error).toContain('アプリを新しく')
+    expect(r.status).toBe(404)
     expect(r.text).not.toContain('ya29')
     expect(tokenCalls()).toBe(before)
   })

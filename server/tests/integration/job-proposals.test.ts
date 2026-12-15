@@ -979,7 +979,7 @@ describe('the routes: the AI’s token makes a candidate, never a run’s; the s
     // A token bound to a record's 「AI の番」 run claimed by an older app (no build: the step's route scope does not apply, as for
     // a business plugin's step) — only the service's own check stands: refused, nothing kept.
     expect((await as('jq-owner', 'PUT', '/records/settings', { enabled: true })).status).toBe(200)
-    const task = await as('jq-alice', 'POST', '/records/item', { type: 'task', title: '下ごしらえ', state: 'preparing', fields: { assignee: 'jq-alice' } })
+    const task = await as('jq-alice', 'POST', '/records/item', { type: 'task', title: '下ごしらえ', state: 'preparing', fields: { assignee: 'jq-alice' }, place: 'company' })
     expect(task.status).toBe(201)
     const turn = await as('jq-alice', 'POST', '/ai-run-claims', { recordId: task.body.data.record.id, step: 'task-prep', deviceId: 'device-jq-2', conversationId: 'conv-jq-2' })
     expect(turn.status).toBe(201)

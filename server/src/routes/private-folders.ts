@@ -31,24 +31,14 @@
  *
  * Only humans create private folders, through the admin panel or the desktop
  * app's dialog; there is deliberately no MCP/tool for the chat AI.
- *
- * Version gate: the company's FIRST private folder is refused (409
- * OUTDATED_CLIENTS, same shape as the write-restriction guard) while any
- * member's app cannot handle private folders (lib/client-version.ts
- * supportsPrivateFolders; unknown = not ready). An owner/admin may pass
- * `force: true`; a manager gets 403 FORCE_NOT_ALLOWED. While no released app
- * handles them at all (PRIVATE_FOLDERS_CLIENT_COMMIT_DATE null), creation is
- * refused outright — 409 PRIVATE_FOLDERS_UNAVAILABLE, force or not.
  */
 import { createHash } from 'crypto'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import { privateFoldersClientCutoff } from '../lib/client-version'
 import { isValidFolderName, parseScopePath } from '../../shared/core/names'
 import {
   PATHS_CHECK_MAX_PATHS,
   PATHS_CHECK_PATHS_PER_MINUTE,
-  PRIVATE_FOLDERS_UNAVAILABLE_MESSAGE,
   normalizeReservedPath,
   type DeletePrivateFolderResult,
   type PathCheckResponse,
@@ -56,12 +46,9 @@ import {
 } from '../../shared/types/private-folders'
 import { services } from '../composition'
 import { hasFullAccess, requireFullAccess } from '../services/access'
-import { PRIVATE_FOLDERS_OUTDATED_ERROR } from '../services/private-folders'
 import { refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 import { logError } from '../lib/error-log'
-
-export { PRIVATE_FOLDERS_OUTDATED_ERROR }
 
 export const privateFoldersRoute = new Hono()
 const { privateFolders } = services
@@ -73,13 +60,9 @@ function objectBody(body: unknown): Record<string, unknown> | null {
   return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
 }
 
-// POST /private-folders  { parentPath, name, viewers?, editors?, force? }
+// POST /private-folders  { parentPath, name, viewers?, editors? }
 privateFoldersRoute.post('/private-folders', companyMember, serviceBody, async (c) => {
   const actor = c.var.member
-  // No released app syncs private folders yet: refuse outright, force or not.
-  if (privateFoldersClientCutoff() === null) {
-    return c.json({ error: PRIVATE_FOLDERS_UNAVAILABLE_MESSAGE, code: 'PRIVATE_FOLDERS_UNAVAILABLE' }, 409)
-  }
   // A private folder is a repository inside the company folder: none without one (409 NO_COMPANY_FOLDER).
   const withFolder = services.companyFolders.require(actor)
   if (!withFolder.ok) return refusal(c, withFolder)
@@ -104,10 +87,6 @@ privateFoldersRoute.post('/private-folders', companyMember, serviceBody, async (
       return c.json({ error: 'Department managers can create private folders only inside their own department' }, 403)
     }
   }
-  const force = body.force === true
-  if (force && !isFull) {
-    return c.json({ error: 'Only owners and admins can save despite outdated apps', code: 'FORCE_NOT_ALLOWED' }, 403)
-  }
 
   const parentOk = await privateFolders.checkParent(actor, parent.path)
   if (!parentOk.ok) return refusal(c, parentOk)
@@ -117,7 +96,7 @@ privateFoldersRoute.post('/private-folders', companyMember, serviceBody, async (
   if ('error' in members) return c.json({ error: members.error, code: 'INVALID_MEMBERS' }, 400)
 
   try {
-    const created = await privateFolders.create(actor, path, members, force)
+    const created = await privateFolders.create(actor, path, members)
     if (!created.ok) return refusal(c, created)
     return c.json({ success: true, data: created.value }, 201)
   } catch (err) {

@@ -412,7 +412,7 @@ describe('changing the list', () => {
   })
 
   it('only on a members-only record', () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '全員の' })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '全員の', place: 'company' })).record
     expect(engine.removeMembers(m('u-alice'), HUMAN, t.id, { remove: ['u-alice'], expectedVersion: 1 })).toMatchObject({ ok: false, body: { code: 'NOT_MEMBERS_ONLY' } })
     expect(engine.listChoices(m('u-alice'), t.id)).toMatchObject({ ok: false, body: { code: 'NOT_MEMBERS_ONLY' } })
   })

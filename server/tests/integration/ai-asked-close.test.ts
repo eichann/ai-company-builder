@@ -66,7 +66,7 @@ async function token(user: string, extra: Record<string, unknown> = { memberTurn
   return r.body.data as { token: string; tokenId: string; memberTurn: boolean }
 }
 async function task(user: string, title: string, fields: Record<string, unknown>, state?: string): Promise<string> {
-  const r = await session(user, 'POST', '/records/item', { type: 'task', title, fields, ...(state ? { state } : {}) })
+  const r = await session(user, 'POST', '/records/item', { type: 'task', title, fields, place: 'company', ...(state ? { state } : {}) })
   if (r.status !== 201) throw new Error(JSON.stringify(r.body))
   return r.body.data.record.id
 }

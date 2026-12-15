@@ -9,10 +9,9 @@
  *   and that department's managers change it. Belonging is also a rule
  *   subject (shared/core/permissions.ts 'department'): a department created
  *   since 2026-11-06 lets only the people who belong to it write, so changing
- *   who belongs changes who writes there. The change therefore runs under the
- *   permission editor's outdated-app guard (409 OUTDATED_CLIENTS, `force`
- *   for owners/admins), like a rule change. In departments without such a
- *   rule (older ones) belonging changes nobody's folder access.
+ *   who belongs changes who writes there; the change and its history entry are
+ *   one transaction. In departments without such a rule (older ones) belonging
+ *   changes nobody's folder access.
  */
 import { defaultTaskSettings, DEPARTMENT_ADD_HELD_BACK_WORDS, parseTaskSettings, type TaskSettings } from '../../shared/core/task-settings'
 import type { DepartmentAddHeldBack, DepartmentBelonging, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../shared/types/task-settings'
@@ -20,6 +19,7 @@ import type { AccountDirectory } from '../ports/accounts'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
+import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 
@@ -32,21 +32,13 @@ export const MAX_DEPARTMENT_MEMBERS = 1000
  */
 export const WITHOUT_DEPARTMENT_OK = 'without-department-ok:'
 export const WITHOUT_DEPARTMENT_FORBIDDEN = 'Only owners and admins can do this'
-/** The permission editor's answer to a manager's `force` (routes/permission-rules.ts parseForce). */
-export const FORCE_NOT_ALLOWED_ERROR = 'Only owners and admins can save despite outdated apps'
 
 export interface TaskSettingsDeps {
   companyData: CompanyDataSource
   memberships: MembershipRepository
   accounts: AccountDirectory
   clock: Clock
-  /**
-   * The permission editor's outdated-app guard (services/permission-editor.ts
-   * guardWrite): runs `mutate` in a transaction and refuses with 409
-   * OUTDATED_CLIENTS when someone losing write access under `roots` is on an
-   * app that cannot recover from [WRITE_DENIED].
-   */
-  guardWrite<T>(actor: Member, force: boolean, roots: string[], mutate: () => T): Outcome<T>
+  transactions: Transactions
   /**
    * Belonging to the department makes someone a person of a company key (key-broker.md "Who may use a company key"):
    * only who manages keys (owner / admin) may then add people to it. Absent = no key names a department.
@@ -55,7 +47,7 @@ export interface TaskSettingsDeps {
 }
 
 export function createTaskSettingsService(deps: TaskSettingsDeps) {
-  const { companyData, memberships, accounts, clock, guardWrite } = deps
+  const { companyData, memberships, accounts, clock, transactions } = deps
   const handle = (companyId: string) => companyData.forCompany(companyId)
 
   /**
@@ -232,19 +224,18 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
     },
 
     /**
-     * PUT …/department-memberships/:userId `{ add, remove, force? }` (owner/admin, or a manager for the departments
-     * they manage — adding only where `addHeldBack` lets them; `force` owner/admin only): the admin console's 所属 dialog.
+     * PUT …/department-memberships/:userId `{ add, remove }` (owner/admin, or a manager for the departments
+     * they manage — adding only where `addHeldBack` lets them): the admin console's 所属 dialog.
      * Puts one person in the departments named in `add` and takes them out of those in `remove`, each against the
      * department's list as it is now, in one transaction — departments not named stay as they are, so a dialog left
-     * open never undoes another admin's change (nor gives back the access a department's rules gave). Runs under the
-     * outdated-app guard like a department's list. Check order: who → body → person → departments → each department's
-     * rules → force.
+     * open never undoes another admin's change (nor gives back the access a department's rules gave). Check order:
+     * who → body → person → departments → each department's rules.
      */
     setBelonging(member: Member, userId: string, body: unknown): Outcome<DepartmentBelonging> {
       if (!hasFullAccess(member.role) && handle(member.companyId).scopes.managedDepartmentIds(member.userId).length === 0) {
         return refuse('forbidden', DEPARTMENT_MEMBERS_FORBIDDEN)
       }
-      const b = body as { add?: unknown; remove?: unknown; force?: unknown } | null
+      const b = body as { add?: unknown; remove?: unknown } | null
       const ids = (v: unknown) => Array.isArray(v) && v.every(id => typeof id === 'string' && id.length > 0) ? [...new Set(v as string[])] : null
       const add = ids(b?.add)
       const remove = ids(b?.remove)
@@ -260,8 +251,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
         const held = addHeldBack(member, departmentId)
         if (held) return refuse('forbidden', DEPARTMENT_ADD_HELD_BACK_WORDS[held], { code: held })
       }
-      if (b?.force === true && !hasFullAccess(member.role)) return refuse('forbidden', FORCE_NOT_ALLOWED_ERROR, { code: 'FORCE_NOT_ALLOWED' })
-      const done = guardWrite(member, b?.force === true, [''], () => {
+      const done = transactions.run((): Outcome<undefined> => {
         const tasks = handle(member.companyId).tasks
         const at = clock.now()
         const changes = [...add, ...remove].flatMap(departmentId => {
@@ -281,18 +271,13 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
         return ok(undefined)
       })
       if (!done.ok) return done
-      if (!done.value.ok) return done.value
       return ok(belongings(member.companyId).find(m => m.userId === userId) ?? { userId, departmentIds: [] })
     },
 
     /**
-     * PUT …/departments/:id/members `{ userIds, force? }` (owner/admin, or a
+     * PUT …/departments/:id/members `{ userIds }` (owner/admin, or a
      * manager of this department): replaces who belongs. Every one must be a
-     * member. Who belongs may decide who writes (department rules), so the
-     * change runs under the outdated-app guard over the whole company (a
-     * department rule may sit on any folder); `force: true` is for
-     * owners/admins only (403 FORCE_NOT_ALLOWED otherwise).
-     * Check order: who → department → body → rules.
+     * member. Check order: who → department → body → rules.
      */
     setDepartmentMembers(member: Member, departmentId: string, body: unknown): Outcome<DepartmentMembersView> {
       if (!mayEditMembers(member, departmentId)) return refuse('forbidden', DEPARTMENT_MEMBERS_FORBIDDEN)
@@ -309,9 +294,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
         const held = addHeldBack(member, departmentId)
         if (held) return refuse('forbidden', DEPARTMENT_ADD_HELD_BACK_WORDS[held], { code: held })
       }
-      const force = (body as { force?: unknown }).force === true
-      if (force && !hasFullAccess(member.role)) return refuse('forbidden', FORCE_NOT_ALLOWED_ERROR, { code: 'FORCE_NOT_ALLOWED' })
-      const done = guardWrite(member, force, [''], () => {
+      transactions.run(() => {
         const tasks = handle(member.companyId).tasks
         const before = tasks.departmentMemberIds(departmentId)
         const at = clock.now()
@@ -323,7 +306,6 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
           handle(member.companyId).permissionHistory.append({ action: 'department-members', detail: { departmentId, before, after }, at, byUser: member.userId })
         }
       })
-      if (!done.ok) return done
       return ok(membersView(member, departmentId))
     },
   }

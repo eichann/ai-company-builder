@@ -296,7 +296,7 @@ ${labels ? `state_labels: ${labels}\n` : ''}final: [held, cancelled]
   })
 
   it('a task through the engine: attached version checked against the repository; a file type’s milestone line committed through the push checker', async () => {
-    const created = await api('u-owner', 'POST', '/item', { type: 'task', title: '提案書の見直し', fields: { assignee: 'u-member' }, links: { files: ['営業部/商談/提案書.md'] } })
+    const created = await api('u-owner', 'POST', '/item', { type: 'task', title: '提案書の見直し', fields: { assignee: 'u-member' }, links: { files: ['営業部/商談/提案書.md'] }, place: 'company' })
     expect(created.status).toBe(201)
     const id = (created.body.data?.record as { id: string }).id
     expect(created.body.data?.record).toMatchObject({ path: null })

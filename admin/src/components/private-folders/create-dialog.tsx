@@ -6,11 +6,6 @@ import { toast } from 'sonner'
 import { AudienceFields } from '@/components/private-folders/audience-fields'
 import { PrivateFolderHelpButton } from '@/components/private-folders/help-dialog'
 import { PlacePicker, type PlaceRoot } from '@/components/private-folders/place-picker'
-import {
-  OutdatedClientsDialog,
-  PRIVATE_FOLDER_OUTDATED_MESSAGE,
-  useOutdatedClients,
-} from '@/components/permissions/outdated-clients-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -110,31 +105,27 @@ function CreateForm({
   const [edited, setEdited] = useState<Audience | null>(null)
   const audience = edited ?? defaultAudience(user?.id, managerIds, members)
 
-  const { catchOutdated, dialogProps: outdatedDialog } = useOutdatedClients()
-
   const trimmed = name.trim()
   const fullPath = parent === null || !trimmed ? null : parent ? `${parent}/${trimmed}` : trimmed
   const nameInvalid = trimmed !== '' && !isValidFolderName(trimmed)
   const canSubmit = parent !== null && trimmed !== '' && !nameInvalid && !busy
 
-  const create = async (force = false) => {
+  const create = async () => {
     if (parent === null) return
     setBusy(true)
     setNameError(null)
     try {
-      const folder = await privateFoldersApi.create(companyId, { parentPath: parent, name: trimmed, ...audienceRequest(audience) }, { force })
+      const folder = await privateFoldersApi.create(companyId, { parentPath: parent, name: trimmed, ...audienceRequest(audience) })
       toast.success(`「${trimmed}」を非公開フォルダとして作成しました`, {
         description: '見られる人のアプリで、次に同期したときに届きます。',
       })
       onCreated(folder)
     } catch (err) {
-      if (!force && catchOutdated(err, () => create(true))) return
       if (err instanceof ApiError && err.code === 'FOLDER_NAME_UNAVAILABLE') {
         setNameError(err.message)
       } else {
         toast.error('非公開フォルダを作成できませんでした', { description: describeError(err) })
       }
-      if (force) throw err
     } finally {
       setBusy(false)
     }
@@ -207,13 +198,6 @@ function CreateForm({
           {busy ? '作成しています…' : '作成'}
         </Button>
       </DialogFooter>
-
-      <OutdatedClientsDialog
-        {...outdatedDialog}
-        description={PRIVATE_FOLDER_OUTDATED_MESSAGE}
-        forceLabel="それでも作成する"
-        backLabel="作成せずに戻る"
-      />
     </form>
   )
 }

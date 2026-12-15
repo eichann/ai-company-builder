@@ -86,7 +86,7 @@ let folderCount = 0
 async function ticketsFor(lose: string[], keep: string[] = ['keeper']): Promise<{ scopeId: string; tickets: Record<string, string> }> {
   const name = folderCount++ === 0 ? FOLDER_NAME : `${FOLDER_NAME}${folderCount}`
   const made = await as('owner', 'POST', `/api/companies/${CO}/private-folders`, {
-    parentPath: DEPT, name, viewers: [...lose, ...keep].map(u => `u-${u}`), force: true,
+    parentPath: DEPT, name, viewers: [...lose, ...keep].map(u => `u-${u}`),
   })
   if (made.status !== 201) throw new Error(`create failed: ${made.status} ${made.text}`)
   const scopeId = made.body.data.scopeId
@@ -201,8 +201,6 @@ beforeAll(async () => {
   git(['commit', '-q', '--no-verify', '-m', 'seed'], seed)
   git(['push', '-q', bare, 'HEAD:main'], seed)
 
-  const cv = await import('../../src/lib/client-version')
-  cv.setPrivateFoldersClientCutoffForTests('20260101000000')
   services = (await import('../../src/composition')).services
   app = (await import('../../src/app')).app
 })
