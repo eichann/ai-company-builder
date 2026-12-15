@@ -22,7 +22,9 @@
 // dropped; an item that does not, alone.
 
 import { companyNow, companyTimeMs, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
-import { INSIGHT_LIMITS, inWorkingHours, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey } from '../../../../shared/core/insights'
+import {
+  INSIGHT_LIMITS, inWorkingHours, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey, type InsightTuningInput,
+} from '../../../../shared/core/insights'
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { InsightCoverage, InsightItem, InsightKind } from '../../../../shared/types/insights'
 import { INSIGHTS_OFFLINE_TEXT, NO_INSIGHTS, type InsightMarkResult, type InsightsState } from '../../../shared/insights'
@@ -38,6 +40,11 @@ export interface InsightsWatchDeps {
    * failed review or one whose answer came for an older era, company or session.
    */
   onReviewed?: (companyId: string, reviewed: { state: InsightsState; fresh: string[]; desktop: boolean }) => void
+  /**
+   * The member's tuning of this company, as it is sent (`tuning.ts` `input`: only what differs from the defaults; null =
+   * nothing to send). Read at each request, so a change applies to the next read.
+   */
+  tuningOf?: (companyId: string) => InsightTuningInput | null
   fetch?: typeof fetch
   log?: Pick<Console, 'warn'>
   /** This PC's clock: only for how long ago main read (never for what is shown) and the working-hours gate. */
@@ -139,12 +146,13 @@ export function insightsAnswerOf(data: unknown): Parsed | null {
 }
 
 /** A press as the server takes it: its path segment and body, or null when it is not one. */
-function markRequest(input: unknown): { segment: 'snooze' | 'dismiss' | 'acted'; body: Record<string, string> } | null {
+function markRequest(input: unknown): { segment: 'snooze' | 'dismiss' | 'checked' | 'acted'; body: Record<string, string> } | null {
   if (!isObject(input)) return null
   if (input.mark === 'snooze' && isInsightSnooze(input.until)) return { segment: 'snooze', body: { until: input.until } }
   if (input.mark === 'dismiss' && (input.reason === undefined || isInsightDismissReason(input.reason))) {
     return { segment: 'dismiss', body: input.reason === undefined ? {} : { reason: input.reason } }
   }
+  if (input.mark === 'checked') return { segment: 'checked', body: {} }
   if (input.mark === 'acted' && isInsightActedAction(input.action)) return { segment: 'acted', body: { action: input.action } }
   return null
 }
@@ -239,13 +247,15 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
     const stale = () => era !== myEra || current !== companyId || scope() !== s
 
     const startedAt = lastReadAt
-    const first = await call(companyId, 'GET', '/me/insights')
+    // The member's tuning goes with both requests (kept on this PC only; nothing when they chose nothing).
+    const tuning = deps.tuningOf?.(companyId) ?? null
+    const first = await call(companyId, 'GET', tuning ? `/me/insights?tuning=${encodeURIComponent(JSON.stringify(tuning))}` : '/me/insights')
     if (stale()) return
     let outcome = settle(companyId, s, first)
     if (outcome === ENDED) return
     let reviewedNow = false
     if (outcome && outcome.due && outcome.state.pending > 0) {
-      const reviewed = await call(companyId, 'POST', '/me/insights-review')
+      const reviewed = await call(companyId, 'POST', '/me/insights-review', tuning ? { tuning } : undefined)
       if (stale()) return
       // The review's answer is the newer state; if it failed, GET's answer stands (the next read reviews) — unless
       // the session ended or the watch turned off meanwhile.
@@ -352,6 +362,14 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
       era++
       scheduleReview(Math.floor(random() * INSIGHTS_TIMING.firstReviewSpreadMs))
       void read()
+    },
+
+    /** The member changed their tuning of this company (`insights:setTuning`): read again now, with it. */
+    async tuningChanged(companyId: string): Promise<InsightsState> {
+      if (companyId !== current || off) return this.state(companyId)
+      lastReadAt = 0
+      await read()
+      return this.state(companyId)
     },
 
     /** A card's press (the member's own): sent with the session; the server checks the key against what they read. */

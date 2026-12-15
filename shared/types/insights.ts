@@ -3,10 +3,14 @@
  * screen yet). Session only, the member's own; a record token or a run token is never one (401).
  * The rules are `shared/core/insights.ts`, the words `shared/core/insight-words.ts`.
  *
- *   GET  /api/companies/:id/me/insights                 → InsightsAnswer (writes nothing)
- *   POST /api/companies/:id/me/insights-review          → InsightsAnswer (the review: puts the new ones at the head)
+ *   GET  /api/companies/:id/me/insights?tuning=<JSON>   → InsightsAnswer (writes nothing)
+ *   POST /api/companies/:id/me/insights-review { tuning? } → InsightsAnswer (the review: puts the new ones at the head)
+ *       `tuning`: the member's own `InsightTuningInput` from their app (never stored here); 400 `BAD_INSIGHT_TUNING`
+ *       when `readInsightTuning` refuses it (out of bounds, unknown keys).
  *   POST /api/companies/:id/me/insights/:key/snooze    { until: 'tomorrow' | 'next_week' } → InsightMarkAnswer
  *   POST /api/companies/:id/me/insights/:key/dismiss   { reason?: InsightDismissReason }   → InsightMarkAnswer
+ *   POST /api/companies/:id/me/insights/:key/checked   (no body)                           → InsightMarkAnswer
+ *       確認した: put away as 要らない is, no reason, counted apart (`INSIGHT_CHECKED_REASON`)
  *   POST /api/companies/:id/me/insights/:key/acted     { action: InsightActedAction }      → InsightMarkAnswer
  *   POST /api/companies/:id/me/insights-mute           { kind, on }                        → InsightMuteAnswer
  *       400 a bad body or key; 404 `INSIGHT_NOT_FOUND` a key whose record the member does not read
@@ -80,6 +84,8 @@ export interface InsightCountRow {
   snoozed: number | null
   /** 要らない. */
   dismissed: number | null
+  /** 確認した (seen and handled; not negative feedback). Additive: an older server answers none. */
+  checked?: number | null
 }
 
 export interface InsightCountsAnswer {

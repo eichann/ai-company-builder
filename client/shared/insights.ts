@@ -42,6 +42,8 @@ export const NO_INSIGHTS: InsightsState = Object.freeze({
 export type InsightMarkInput =
   | { mark: 'snooze'; until: InsightSnooze }
   | { mark: 'dismiss'; reason?: InsightDismissReason }
+  /** 確認した: put away as 要らない is, no reason, counted apart (server `…/checked`). */
+  | { mark: 'checked' }
   | { mark: 'acted'; action: InsightActedAction }
 
 export type InsightMarkResult =
@@ -54,7 +56,8 @@ export type InsightMarkResult =
  */
 export const INSIGHTS_SWITCH_TEXT =
   '返事が来ていない・頼んだことが引き受けられていないなど、止まったままのものを、受け箱のいちばん上の「気づき」で知らせます。' +
-  '見るのはあなたが見られる記録だけで、何かを変えることはありません。新しく見つかると Mac の通知が出ます（1日2回まで、営業日の 9:00〜18:00）。' +
+  '見るのはあなたが見られる記録だけで、何かを変えることはありません。新しく見つかると Mac の通知が出ます（初めは1日2回まで、営業日の 9:00〜18:00）。' +
+  'オンにすると、出す種類・何日たったら出すか・1日の数を下で変えられます（このパソコンだけに残ります）。' +
   'この設定はあなただけのものです。'
 
 export const INSIGHTS_OFFLINE_TEXT = 'サーバーにつながらないため、いまは気づきの印を付けられません。'

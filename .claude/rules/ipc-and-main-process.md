@@ -74,7 +74,7 @@ Full text: `docs/architecture/main-process-and-ipc.md` (internal).
   `notifications` (notifications:watch / state / refresh / markRead / settings / setSetting, notifications:nudge (「知らせる案」's ［知らせる］, `POST /nudges` with the session) and the event
   `notifications:changed`: the inbox and the title bar's ［受け箱］, `notifications.md`; and `inbox/decide-ipc.ts` inbox:decideWatch (main window
   only: the switch is the main window's) / decideAiDone / decide and the event `inbox:decideChanged`: the new 受け箱's 決めること, `notifications.md` "The new 受け箱"), `insights`
-  (insights:state / refresh / mark and the event `insights:changed`: 気づき read with the session for the company the
+  (insights:state / refresh / mark / tuning / setTuning and the event `insights:changed`: 気づき read with the session for the company the
   title bar watches, `notifications.md` "気づき in the app"), `absences`
   (absences:get / add / remove: the member's own absences and delegate, with the session;
   `records.md` "Absence and the delegate"), `browser` (browser:sites / open / clearLogin and the event

@@ -403,7 +403,7 @@ GET  /api/config                                  setup state (no auth)
                               POST /nudges (a colleague's nudge, session only)  notifications.ts
                                                                 (知らせ: notifications.md)
                               GET /me/insights (writes nothing), POST /me/insights-review,
-                              POST /me/insights/:key/snooze | dismiss | acted,
+                              POST /me/insights/:key/snooze | dismiss | checked | acted,
                               POST /me/insights-mute (session only, the member's own),
                               GET /insight-counts (owner/admin: per-kind day totals, days and kinds
                               with 5 members or more only, each figure)       insights.ts

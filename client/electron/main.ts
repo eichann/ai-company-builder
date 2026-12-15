@@ -143,6 +143,7 @@ import { registerContactIpc } from './features/inbox/contact-ipc'
 import { registerDecideIpc } from './features/inbox/decide-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
+import { createInsightTuning } from './features/insights/tuning'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
 import { createTomariStore, type TomariMemberStore } from './features/tomari/store'
 import { createTomariSession, tomariConversationId } from './features/tomari/session'
@@ -512,12 +513,15 @@ registerMinutesIpc(ipc, minutes, createMeetingsApi({
 // bar's look found a change — never on every look; nothing while the member's switch is off.
 // 気づき's Mac notification (features/insights/desktop.ts): ≤ 2 a day, once per insight on this PC, no title or name
 // (the lock screen shows it); a click opens 受け箱, whose top is 「気づき」.
+// The member's own tuning of 気づき per company, kept on this PC only (features/insights/tuning.ts): sent with each read.
+const insightTuning = createInsightTuning({ config, userId: session.userId })
 const insightsDesktop = createInsightsDesktop({
   notify: (title, body, companyId) => desktopShell.notify(title, body, () => {
     mainWindowHost.focus()
     appWindow.send('notifications:openTasks', { companyId })
   }),
   store: fileInsightsNotifiedStore(path.join(userDataDir(), 'insights-notified.json')),
+  perDay: companyId => insightTuning.get(companyId)?.desktopPerDay,
 })
 const insights = createInsightsWatch({
   baseUrl: getServerApiUrl,
@@ -525,6 +529,7 @@ const insights = createInsightsWatch({
   onChanged: companyId => appWindow.send('insights:changed', { companyId }),
   // A review's new ones: one Mac notification when the server allows it (insightsDesktop above).
   onReviewed: (companyId, reviewed) => insightsDesktop.reviewed(companyId, reviewed),
+  tuningOf: companyId => insightTuning.input(companyId),
 })
 onMainWindowFocus = () => insights.focus()
 lifecycle.beforeQuit(() => insights.stop())
@@ -878,7 +883,7 @@ const tomariSettings = createTomariSettings({ config, userId: session.userId })
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 // The new 受け箱's 「決めること」 (features/inbox/decide-watch.ts): read on the title bar's watcher's moments, only while the switch is on.
 registerDecideIpc(ipc, decideWatch, decideReads, { isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
-registerInsightsIpc(ipc, insights)
+registerInsightsIpc(ipc, insights, insightTuning)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
 // Who sees とまり (owner decision 2026-11-30: every member of the company, with their own 「とまりを使う」 on — 「気づき」
 // is not asked): the one gate every とまり part asks (tomari:shown).

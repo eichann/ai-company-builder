@@ -221,7 +221,9 @@ contract.invoke inbox:needsReply
 contract.invoke inbox:undoContact
 contract.invoke insights:mark
 contract.invoke insights:refresh
+contract.invoke insights:setTuning
 contract.invoke insights:state
+contract.invoke insights:tuning
 contract.invoke jobProposals:candidate
 contract.invoke jobProposals:createSetWatch
 contract.invoke jobProposals:discard
@@ -624,6 +626,7 @@ contract.type ElectronAPI.getGoogleRelay = getGoogleRelay: Invoke<'google:relay'
 contract.type ElectronAPI.getGoogleStatus = getGoogleStatus: Invoke<'google:status'>
 contract.type ElectronAPI.getHandedConsultations = getHandedConsultations: Invoke<'tomari:handedConsultations'>
 contract.type ElectronAPI.getHandoff = getHandoff: Invoke<'handoff:get'>
+contract.type ElectronAPI.getInsightTuning = getInsightTuning: Invoke<'insights:tuning'>
 contract.type ElectronAPI.getInsightsState = getInsightsState: Invoke<'insights:state'>
 contract.type ElectronAPI.getInviteChoices = getInviteChoices: Invoke<'minutes:inviteChoices'>
 contract.type ElectronAPI.getJobCandidate = getJobCandidate: Invoke<'jobProposals:candidate'>
@@ -844,6 +847,7 @@ contract.type ElectronAPI.setDocViewZoom = setDocViewZoom: Invoke<'docView:setZo
 contract.type ElectronAPI.setGoogleArchive = setGoogleArchive: Invoke<'google:setArchive'>
 contract.type ElectronAPI.setGoogleDrive = setGoogleDrive: Invoke<'google:setDrive'>
 contract.type ElectronAPI.setGoogleRelay = setGoogleRelay: Invoke<'google:setRelay'>
+contract.type ElectronAPI.setInsightTuning = setInsightTuning: Invoke<'insights:setTuning'>
 contract.type ElectronAPI.setJobRepeatAsk = setJobRepeatAsk: Invoke<'jobRepeatAsks:set'>
 contract.type ElectronAPI.setMeetingAutoRead = setMeetingAutoRead: Invoke<'minutes:setAutoRead'>
 contract.type ElectronAPI.setMeetingAutoSeries = setMeetingAutoSeries: Invoke<'minutes:autoSeries'>
@@ -1232,7 +1236,9 @@ contract.type IpcInvokeChannels.'inbox:needsReply' = 'inbox:needsReply': { args:
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
 contract.type IpcInvokeChannels.'insights:mark' = 'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
 contract.type IpcInvokeChannels.'insights:refresh' = 'insights:refresh': { args: [companyId: string]; result: InsightsState }
+contract.type IpcInvokeChannels.'insights:setTuning' = 'insights:setTuning': { args: [companyId: string, tuning: InsightTuning]; result: InsightTuning | null }
 contract.type IpcInvokeChannels.'insights:state' = 'insights:state': { args: [companyId: string]; result: InsightsState }
+contract.type IpcInvokeChannels.'insights:tuning' = 'insights:tuning': { args: [companyId: string]; result: InsightTuning | null }
 contract.type IpcInvokeChannels.'jobProposals:candidate' = 'jobProposals:candidate': { args: [companyId: string, candidateId: string]; result: JobCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:createSetWatch' = 'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:discard' = 'jobProposals:discard': { args: [companyId: string, candidateId: string]; result: JobCandidateDiscardResult }
@@ -1676,7 +1682,9 @@ main.handle inbox:needsReply @ features/inbox/contact-ipc.ts (companyId, interac
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle insights:mark @ features/insights/ipc.ts (companyId, key, input)
 main.handle insights:refresh @ features/insights/ipc.ts (companyId)
+main.handle insights:setTuning @ features/insights/ipc.ts (companyId, next)
 main.handle insights:state @ features/insights/ipc.ts (companyId)
+main.handle insights:tuning @ features/insights/ipc.ts (companyId)
 main.handle jobProposals:candidate @ features/jobs/proposals.ts (companyId, candidateId)
 main.handle jobProposals:createSetWatch @ features/jobs/proposals.ts (companyId, choice)
 main.handle jobProposals:discard @ features/jobs/proposals.ts (companyId, candidateId)
@@ -2136,6 +2144,8 @@ preload getHandedConsultations -> invoke tomari:handedConsultations($0)
 preload getHandedConsultations : (companyId: string) => Promise<string[]>
 preload getHandoff -> invoke handoff:get($0, $1)
 preload getHandoff : (company: string, id: string) => Promise<HandoffView>
+preload getInsightTuning -> invoke insights:tuning($0)
+preload getInsightTuning : (companyId: string) => Promise<InsightTuning | null>
 preload getInsightsState -> invoke insights:state($0)
 preload getInsightsState : (companyId: string) => Promise<InsightsState>
 preload getInviteChoices -> invoke minutes:inviteChoices($0, $1)
@@ -2576,6 +2586,8 @@ preload setGoogleDrive -> invoke google:setDrive($0, $1)
 preload setGoogleDrive : (companyId: string, on: boolean) => Promise<GoogleStatusResult>
 preload setGoogleRelay -> invoke google:setRelay($0, $1, $2)
 preload setGoogleRelay : (companyId: string, on: boolean, service?: "sheets" | "docs" | undefined) => Promise<GoogleRelayResult>
+preload setInsightTuning -> invoke insights:setTuning($0, $1)
+preload setInsightTuning : (companyId: string, tuning: InsightTuning) => Promise<InsightTuning | null>
 preload setJobRepeatAsk -> invoke jobRepeatAsks:set($0, $1)
 preload setJobRepeatAsk : (companyId: string, on: boolean) => Promise<JobRepeatAskSetting>
 preload setMeetingAutoRead -> invoke minutes:setAutoRead($0, $1)

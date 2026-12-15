@@ -93,6 +93,7 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings'
 import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
+import type { InsightTuning } from '../../shared/core/insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView, TomariFinishPressResult, TomariSummaryAsk } from './tomari-asked'
 import type { TomariMadeOpenResult, TomariMadeShown } from './tomari-made'
@@ -1054,6 +1055,10 @@ export interface IpcInvokeChannels {
   /** The panel asks: read now when the answer is older than a minute, then answer it (another company: nothing). */
   'insights:refresh': { args: [companyId: string]; result: InsightsState }
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
+  /** The member's own tuning of 気づき for this company on this PC (the defaults when none); null = nobody signed in. */
+  'insights:tuning': { args: [companyId: string]; result: InsightTuning | null }
+  /** Keep a whole tuning (`readInsightTuning` decides; refused → null, nothing kept), then 気づき is read again with it. */
+  'insights:setTuning': { args: [companyId: string, tuning: InsightTuning]; result: InsightTuning | null }
   // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
   // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
   /** Whether anything of とまり shows for the member in this company (a member of it with 「とまりを使う」 on). */
@@ -1672,6 +1677,8 @@ export interface ElectronAPI {
   getInsightsState: Invoke<'insights:state'>
   refreshInsights: Invoke<'insights:refresh'>
   markInsight: Invoke<'insights:mark'>
+  getInsightTuning: Invoke<'insights:tuning'>
+  setInsightTuning: Invoke<'insights:setTuning'>
   onInsightsChanged: Subscribe<'insights:changed'>
   isTomariShown: Invoke<'tomari:shown'>
   openTomari: Invoke<'tomari:open'>

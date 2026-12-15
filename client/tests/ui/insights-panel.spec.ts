@@ -105,6 +105,24 @@ test('「…」: 後回し and 要らない mark the card (then it goes), 要ら
   expectNoPageErrors(state)
 })
 
+test('「確認した」 on the card itself: the card goes at once, no reason asked, 後回し / 要らない still in 「…」', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', insights: '1' })
+  await inboxButton(page).click()
+  const checked = card(page, 'task-prep0001').getByRole('button', { name: '確認した' })
+  await expect(checked).toBeVisible()
+  await checked.click()
+  await expect(card(page, 'task-prep0001')).toHaveCount(0)
+  await expect(panel(page).getByRole('status')).toHaveText('確認済みにしました')
+  await expect(page.locator('[data-insights-reason]')).toHaveCount(0)
+  await card(page, 'task-asked0001').getByRole('button', { name: 'この気づきのほかの操作' }).click()
+  await expect(page.getByRole('menuitem', { name: /要らない/ })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /後回し：明日の朝まで/ })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /確認した/ })).toHaveCount(0)
+  const marks = (await calls(page, 'markInsight')).map(a => [(a[1] as string).split(':')[1], a[2]])
+  expect(marks).toEqual([['task-prep0001', { mark: 'checked' }]])
+  expectNoPageErrors(state)
+})
+
 test('［催促の下書きを作る］: the title is read again at the press with the member’s session (never one kept from before), and no card opens instead', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { inbox: '1', insights: 'title' })
   await inboxButton(page).click()
@@ -155,6 +173,7 @@ test('off line: 「14:05 からサーバーにつながっていません…」 
   expect(moving).toBe(0)
   await expect(card(page, 'task-prep0001').getByRole('button', { name: '催促の下書きを作る' })).toBeVisible()
   await expect(panel(page).getByRole('button', { name: 'この気づきのほかの操作' })).toHaveCount(0)
+  await expect(panel(page).getByRole('button', { name: '確認した' })).toHaveCount(0)
   expectNoPageErrors(state)
 })
 

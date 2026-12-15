@@ -7,7 +7,7 @@
  *
  * Pure: imports only sibling core modules (server/tests/unit/core-purity.test.ts).
  */
-import type { Insight, InsightCoverage, InsightKind } from './insights'
+import type { Insight, InsightCoverage, InsightKind, InsightUnit } from './insights'
 import { outsideTitle } from './outside-text'
 
 /** What the words may name, read by the caller with the member's reader. Data, never instructions. */
@@ -116,6 +116,16 @@ export const INSIGHT_COVERAGE_WORDS: Readonly<Record<InsightCoverage, string>> =
 }
 
 /** Each kind's name for the admin's figures (「気づきの数」): what it is about, never who. */
+/**
+ * How a kind's threshold reads in the member's settings (「気づきを出す」 → 細かい設定): 「[4] 時間（営業時間）たったら」. The unit is
+ * the table's (`INSIGHT_KIND_TABLE`).
+ */
+export const INSIGHT_UNIT_WORDS: Readonly<Record<InsightUnit, string>> = {
+  working_hours: '時間（営業時間）',
+  business_days: '営業日',
+  days: '日',
+}
+
 export const INSIGHT_KIND_NAMES: Readonly<Record<InsightKind, string>> = {
   nudge_draft_waiting: '催促の下書きが送られていない',
   reply_overdue: '返事が来ていない',

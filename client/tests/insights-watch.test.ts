@@ -312,6 +312,7 @@ test('marks: the closed input checked before any request, forwarded with the ses
   w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/snooze`, () => ({ json: { success: true, data: { key: KEY, state: 'snoozed', snoozeUntil: '2026-12-01T00:00:00.000Z' } } }))
   w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/dismiss`, () => ({ json: { success: true, data: { key: KEY, state: 'dismissed', snoozeUntil: null } } }))
   w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/acted`, () => ({ json: { success: true, data: { key: KEY, state: 'acted', snoozeUntil: null } } }))
+  w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/checked`, () => ({ json: { success: true, data: { key: KEY, state: 'dismissed', snoozeUntil: null } } }))
   const reads = w.reads()
   assert.equal((await w.watch.mark('co', KEY, { mark: 'acted', action: 'openRecord' })).success, true)
   assert.equal(w.reads(), reads, 'acted changes nothing shown')
@@ -320,11 +321,13 @@ test('marks: the closed input checked before any request, forwarded with the ses
   assert.equal(r.success && r.state.items.length, 0, 'the card is gone at once')
   await w.watch.mark('co', KEY, { mark: 'dismiss' })
   await w.watch.mark('co', KEY, { mark: 'dismiss', reason: 'not_mine' })
+  await w.watch.mark('co', KEY, { mark: 'checked' })
   assert.deepEqual(marked().map(c => [c.path.split('/').pop(), c.body, c.cookie]), [
     ['acted', { action: 'openRecord' }, 's=1'],
     ['snooze', { until: 'next_week' }, 's=1'],
     ['dismiss', {}, 's=1'],
     ['dismiss', { reason: 'not_mine' }, 's=1'],
+    ['checked', {}, 's=1'],
   ])
 
   // The server says the switch is off: its words, and nothing more is read.
