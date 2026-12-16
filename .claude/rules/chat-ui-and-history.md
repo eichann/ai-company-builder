@@ -34,6 +34,9 @@ paths:
   - "client/electron/records/tool-providers.ts"
   - "client/shared/record-drop.ts"
   - "client/tests/record-drop.test.ts"
+  - "client/shared/record-mentions.ts"
+  - "client/tests/record-mentions*"
+  - "client/tests/ui/record-mentions.spec.ts"
 ---
 
 # Chat panel, chat history store and chat rendering
@@ -1056,6 +1059,31 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   none outside a department's `.personal/`, through a link (to the day or as ページ/), no folder, ふつう or the API key), `tests/doc-frame-electron.test.ts` 「a page the AI made in the 今日のフォルダ…」 (real
   Electron: a planted page there loads its own folder's image but not the day's files, other personal files, the
   company's, a key file by `file:` / `local-file:`, the app, storage or the web).
+- **Records named in a reply** (owner decision 2026-12-17). The AI — とまり and every consultation with the record tools —
+  names a record as a Markdown link with its own scheme, `[件名](acb-record:<id>)`: the notation, its parser
+  (`recordMentionOf`: a `RECORD_ID_RE` id, else a mention of nothing) and the one sentence that teaches it
+  (`RECORD_MENTION_INSTRUCTIONS`, appended once to `recordsInstructions`, `client/electron/records/tools.ts`) are
+  `client/shared/record-mentions.ts`. `MarkdownMessage` keeps such an address through react-markdown's URL check
+  (`keepRecordMentions`: `href` only, every other address still `defaultUrlTransform`) and draws the link as
+  `components/RecordMention.tsx`. **The words in the brackets are never shown**: the one resolver
+  (`features/chat/recordMentions.ts`) asks the server through the existing permission-checked batch read
+  (`getConsultationTopics` → `recordViews:topics` → `POST /records/topics`, answered as `GET /records/item/:id`; no new
+  IPC or route) and shows the record's **title now** as a button that runs `record.open` (the viewer every 「見る」 opens;
+  keyboard: Tab, Enter / Space). Null from the server — another company's record, someone's 「持ち主だけ」, a list the
+  member is not on, a deleted or invented id — and an address with no record id are one answer: muted 「見られない記録」,
+  no title, not pressable, nothing that tells them apart; not answered yet (or offline) a muted 「記録」. Every mention drawn
+  in one pass is asked in one request (a microtask gathers them, ≤ `MAX_TOPIC_IDS` each); an answer is kept per company
+  and asked again only when a mention is drawn anew after `FRESH_MS` (60 s), never per re-render. Past replies are the
+  same renderer. Where nothing opens a record (a consultation's own window) the title is plain text. **A rich reply's
+  frame** (`richReplyMarkdown.tsx`, also its kept page) is static HTML that cannot ask the server: a mention there is a
+  muted 「記録」 (never the AI's words); ［コードとして見る］ shows the reply through `MarkdownMessage`, with the links.
+  Removing the feature: the shared file, the resolver, the component, the hooks in `MarkdownMessage` and
+  `richReplyMarkdown.tsx` and the one line in `tools.ts`. Tests: `client/tests/record-mentions.test.ts`
+  (the parser, the URL check through react-markdown, the instruction once, null → 「見られない記録」 through main's real
+  `recordViews:topics`, one request, the cache), `tests/ui/record-mentions.spec.ts` (`record-mentions-ui.html`: the
+  server's title not the AI's, the four unreadable cases alike, a past reply, click and Enter open the viewer, one
+  request; a rich reply's frame shows 「記録」) — mutation-checked (id check, null → unseen, batching, cache, the URL check,
+  the press, the rich frame's hook).
 - Preview `client/tests/chat-header-ui.html?history=long` (a restored 240-message conversation);
   tests `src/features/chat/chat-rendering.test.ts`. UI specs drive replies through `window.__acbChat`
   (`chat-header-ui.html?turn=manual`; see `testing.md`).

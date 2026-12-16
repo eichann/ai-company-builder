@@ -1,5 +1,5 @@
 import React, { memo, useMemo } from 'react'
-import Markdown from 'react-markdown'
+import Markdown, { defaultUrlTransform } from 'react-markdown'
 import { useAppStore } from '../../../stores/appStore'
 import { chatMarkdownSafety } from '../chatMarkdownSafety'
 import { splitMarkdownBlocks } from '../markdownBlocks'
@@ -9,6 +9,8 @@ import { diagramOf } from '../diagrams'
 import { ChatPageCard } from './ChatPageCard'
 import { pageCardOf } from '../pageCards'
 import { CHAT_MARKDOWN_CLASS } from '../richReply'
+import { keepRecordMentions, recordMentionOf } from '../../../../shared/record-mentions'
+import { RecordMention } from './RecordMention'
 
 interface MarkdownMessageProps {
   content: string
@@ -17,11 +19,15 @@ interface MarkdownMessageProps {
 type Components = Record<string, unknown>
 
 const remarkPlugins = [...chatMarkdownSafety.remarkPlugins]
+// A record the AI names (`acb-record:<id>`) keeps its address to reach RecordMention; every other one is checked as before.
+const urlTransform = keepRecordMentions(defaultUrlTransform)
 
 function makeComponents(isDark: boolean, highlight: boolean, rootPath: string | undefined): Components {
   return {
     ...chatMarkdownSafety.components,
     a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+      const mention = recordMentionOf(href)
+      if (mention) return <RecordMention recordId={mention.recordId} />
       // A link to an HTML page of the company folder is a card that shows it in the HTML viewer (pageCards.ts).
       const card = pageCardOf(href, rootPath)
       if (card) return <ChatPageCard card={card}>{children}</ChatPageCard>
@@ -72,7 +78,7 @@ function makeComponents(isDark: boolean, highlight: boolean, rootPath: string | 
 const MarkdownBlockView = memo(function MarkdownBlockView({ text, components }: { text: string; components: Components }) {
   return (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    <Markdown remarkPlugins={remarkPlugins} skipHtml={chatMarkdownSafety.skipHtml} components={components as any}>
+    <Markdown remarkPlugins={remarkPlugins} skipHtml={chatMarkdownSafety.skipHtml} urlTransform={urlTransform} components={components as any}>
       {text}
     </Markdown>
   )
