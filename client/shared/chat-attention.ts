@@ -76,9 +76,15 @@ export function chatAttentionNotice(waits: number, done: number): ChatAttentionN
   return { title: 'AI への相談', body: `AI の作業が ${done} 件終わりました。${where}` }
 }
 
-/** `today`: this PC's day (`YYYY-MM-DD`). A day before the one remembered counts as used up (the clock went back). */
+/**
+ * `today`: this PC's day (`YYYY-MM-DD`). A day before the one remembered counts as used up (the clock went back), and
+ * the remembered day and its count are kept, so going forward to it again does not start the day afresh.
+ */
 export function decideChatAttention(memory: ChatAttentionMemory, report: ChatAttentionReport, today: string): ChatAttentionDecision {
-  const count = memory.day === today ? memory.count : memory.day > today ? CHAT_ATTENTION_PER_DAY : 0
+  const wentBack = memory.day > today
+  const day = wentBack ? memory.day : today
+  const count = memory.day === today ? memory.count : wentBack ? CHAT_ATTENTION_PER_DAY : 0
+  const stored = wentBack ? memory.count : count
   // One that no longer wants the member may be told again next time; the one on screen counts as seen.
   const wanting = new Set(report.items.map(item => item.conversationId))
   const told = memory.told.filter(id => wanting.has(id) && id !== report.shown)
@@ -86,10 +92,10 @@ export function decideChatAttention(memory: ChatAttentionMemory, report: ChatAtt
   const toldSet = new Set(told)
   const fresh = report.items.filter(item => item.conversationId !== report.shown && !toldSet.has(item.conversationId))
   const badge = report.items.length
-  if (fresh.length === 0) return { memory: { day: today, count, told }, notice: null, badge }
+  if (fresh.length === 0) return { memory: { day, count: stored, told }, notice: null, badge }
   // Told or not (the day's cap), each fresh one counts as told: it is never shown later in a burst.
   const nextTold = [...told, ...fresh.map(item => item.conversationId)].slice(-TOLD_KEEP)
-  if (count >= CHAT_ATTENTION_PER_DAY) return { memory: { day: today, count, told: nextTold }, notice: null, badge }
+  if (count >= CHAT_ATTENTION_PER_DAY) return { memory: { day, count: stored, told: nextTold }, notice: null, badge }
   const waits = fresh.filter(item => item.kind === 'waits').length
-  return { memory: { day: today, count: count + 1, told: nextTold }, notice: chatAttentionNotice(waits, fresh.length - waits), badge }
+  return { memory: { day, count: count + 1, told: nextTold }, notice: chatAttentionNotice(waits, fresh.length - waits), badge }
 }

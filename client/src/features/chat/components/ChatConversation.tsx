@@ -967,11 +967,14 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
 
       {/* Input Area */}
       <div className="flex-shrink-0">
-        {longConsultation && !longHintDismissed && !kept && (
+        {/* Only where the agent keeps a hand-off memo, and carrying on only where the new one can read it (registry). */}
+        {longConsultation && !longHintDismissed && !kept && agentCan(authMode, 'handoff') && (
           <LongConsultationHint
             onShowMemo={currentCompany?.id && appSessionIdRef.current ? () => handoffRef.current?.open() : undefined}
-            onCarryOn={standalone || !onNewTab ? undefined : () => {
-              const text = carryOnText(title || t('chat.newChat'))
+            onCarryOn={standalone || !onNewTab || !agentCan(authMode, 'references') || !appSessionIdRef.current ? undefined : () => {
+              const from = appSessionIdRef.current
+              if (!from) return
+              const text = carryOnText(title || t('chat.newChat'), from)
               onNewTab()
               void runCommand('chat.insertText', { text, pane: paneId })
             }}

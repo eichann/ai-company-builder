@@ -18,7 +18,10 @@ export function isLongConsultation(messages: readonly UIMessage[]): boolean {
   return false
 }
 
-/** What the new consultation starts with (put in its input, the member sends it): read the old one's memo, then go on. */
-export function carryOnText(title: string): string {
-  return `前の相談「${title}」の続きです。その相談の引き継ぎメモを読んでから、続きを手伝ってください。`
+/**
+ * What the new consultation starts with (put in its input, the member sends it): read the old one's memo, then go on.
+ * The old one is named by its id too (`read_consultation` takes it): two consultations may share a title.
+ */
+export function carryOnText(title: string, conversationId: string): string {
+  return `前の相談「${title}」（ID: ${conversationId}）の続きです。その相談の引き継ぎメモを読んでから、続きを手伝ってください。`
 }

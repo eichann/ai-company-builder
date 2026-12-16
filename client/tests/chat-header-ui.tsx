@@ -579,6 +579,7 @@ const manual = params.get('turn') === 'manual'
 let current: ReadableStreamDefaultController<Uint8Array> | null = null
 let currentSessionId: string | null = null
 let steerCount = 0
+let steerHeld: Promise<void> | null = null
 const control = {
   /** ?archive=1: what the panes reported holding, what came back from the archive, the 「（前の版）」 brought back. */
   archive: archiveCalls,
@@ -611,6 +612,8 @@ const control = {
   /** Metadata changes the chat asked main for (the topic taken off). */
   patches: [] as Array<Record<string, unknown>>,
   steerStatus: 'delivered' as SteerStatus,
+  /** The next /api/steer answers only when the returned function is called (the answer comes back late). */
+  holdSteer() { let go!: () => void; steerHeld = new Promise<void>(r => { go = r }); return () => { steerHeld = null; go() } },
   suggestion: null as string | null,
   open: () => current !== null,
   failNextFlush: false,
@@ -726,6 +729,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (manual && path === '/api/steer') {
     const id = `s${++steerCount}`
+    if (steerHeld) await steerHeld
     if (control.steerStatus !== 'unavailable') control.send({ type: STEER_PART_TYPE, id: `steer-${id}`, data: { id, text: body?.text } })
     return json({ status: control.steerStatus, ...(control.steerStatus !== 'unavailable' ? { id } : {}) })
   }

@@ -9,13 +9,21 @@ import { atomicWrite } from '../../chat-history-store'
 import { chatAttentionMemoryOf, chatAttentionReportOf, decideChatAttention, EMPTY_CHAT_ATTENTION, type ChatAttentionMemory, type ChatAttentionNotice } from '../../../shared/chat-attention'
 
 export interface ChatAttentionStore {
+  /** What is remembered; null when nothing is yet. Throws when it cannot be read or understood. */
   load(): unknown
   save(record: Record<string, ChatAttentionMemory>): void
 }
 
 export function fileChatAttentionStore(file: string): ChatAttentionStore {
   return {
-    load() { try { return JSON.parse(fs.readFileSync(file, 'utf8')) as unknown } catch { return null } },
+    load() {
+      let text: string
+      try { text = fs.readFileSync(file, 'utf8') } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw error
+      }
+      return JSON.parse(text) as unknown
+    },
     save(record) { atomicWrite(file, JSON.stringify(record)) },
   }
 }
@@ -38,10 +46,14 @@ export function registerChatAttentionIpc(ipc: IpcRegistrar, deps: {
   const now = deps.now ?? (() => new Date())
   ipc.handle('chatAttention:report', (event, companyId, raw) => {
     if (!deps.isMainWindow(event.sender.id) || typeof companyId !== 'string' || !COMPANY.test(companyId)) return
-    const stored = deps.store.load()
+    const report = chatAttentionReportOf(raw)
+    let stored: unknown
+    // Not known what was told today: the badge still counts, but no notice (it could repeat or pass the day's cap) and
+    // the file stays as it is.
+    try { stored = deps.store.load() } catch { deps.setBadge(report.items.length); return }
     const all = (typeof stored === 'object' && stored !== null ? stored : {}) as Record<string, unknown>
     const memory = all[companyId] === undefined ? EMPTY_CHAT_ATTENTION : chatAttentionMemoryOf(all[companyId])
-    const decision = decideChatAttention(memory, chatAttentionReportOf(raw), localDay(now()))
+    const decision = decideChatAttention(memory, report, localDay(now()))
     deps.setBadge(decision.badge)
     try {
       deps.store.save({ ...Object.fromEntries(Object.entries(all).map(([id, m]) => [id, chatAttentionMemoryOf(m)])), [companyId]: decision.memory })

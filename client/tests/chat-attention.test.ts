@@ -54,6 +54,9 @@ test('at most 5 a day; past it nothing is shown later in a burst; the next day s
   assert.equal(decideChatAttention(sameDay.memory, report([waits('late')]), '2026-12-17').notice, null, 'counted as told: no burst the next morning')
   assert.ok(decideChatAttention(sameDay.memory, report([waits('new')]), '2026-12-17').notice)
   assert.equal(decideChatAttention({ ...m, day: '2026-12-18' }, report([waits('x')]), day).notice, null, 'a clock gone back counts as used up')
+  const back = decideChatAttention(m, report([waits('y')]), '2026-12-15')
+  assert.equal(back.notice, null)
+  assert.equal(decideChatAttention(back.memory, report([waits('z')]), day).notice, null, 'forward again: the day keeps its count, no sixth')
 })
 
 test('a malformed report is read as nothing', () => {
@@ -85,4 +88,20 @@ test('chatAttention:report: the main window only; written before shown, not writ
   handle({ sender: { id: 1 } }, 'co', report([waits('a')]))
   assert.equal(shown.length, 1)
   assert.deepEqual(badges, [1, 1, 1])
+})
+
+test('chatAttention:report: what was told cannot be read → the badge only, no notice, the file left as it is', () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  const shown: string[] = []
+  const badges: number[] = []
+  let saves = 0
+  registerChatAttentionIpc(ipc as never, {
+    isMainWindow: () => true,
+    store: { load: () => { throw new SyntaxError('Unexpected end of JSON input') }, save: () => { saves++ } },
+    notify: n => { shown.push(n.body) },
+    setBadge: n => { badges.push(n) },
+  })
+  handlers.get('chatAttention:report')!({ sender: { id: 1 } }, 'co', report([waits('a'), done('b')]))
+  assert.deepEqual([shown.length, saves, badges], [0, 0, [2]])
 })

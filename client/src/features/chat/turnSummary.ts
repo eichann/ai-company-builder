@@ -26,12 +26,13 @@ export interface TurnSummary {
   notes: number
 }
 
-/** Every call of the reply that did work: a subagent's inner calls instead of the subagent row (its row only when it has none). */
-function workRows(parts: readonly Part[]): ToolRow[] {
-  const rows = parts.flatMap(part => { const row = toolRowOf(part); return row ? [row] : [] })
+/** Every call of the reply: a subagent's inner calls instead of the subagent row (its row only when it has none). */
+function workRows(rows: readonly ToolRow[]): ToolRow[] {
   const parents = new Set(rows.flatMap(row => row.parentToolCallId && row.parentToolCallId !== row.toolCallId ? [row.parentToolCallId] : []))
   return rows.filter(row => !(SUBAGENT_TOOL_NAMES.has(row.toolName) && parents.has(row.toolCallId)))
 }
+
+const didNotWork = (row: ToolRow) => !!row.failure || row.state === 'output-error'
 
 /** 「ファイルを 3 件読みました」 → 「ファイルを 3 件読み」, to join the next phrase; null when it does not end that way. */
 function joinable(phrase: string): string | null {
@@ -57,13 +58,20 @@ export function workSentence(rows: readonly ToolRow[]): string {
   return `${heads.join('、')}、${shown[shown.length - 1]}`
 }
 
-/** The summary of a finished reply, or null when it has nothing to fold (an answer alone). `notes`: its work notes. */
+/**
+ * The summary of a finished reply, or null when it has nothing to fold (an answer alone). `notes`: its work notes. The
+ * line names only work that was done; every call that did not work — a subagent's own failure included, though its
+ * row gives way to its inner calls — is counted apart.
+ */
 export function turnSummaryOf(parts: readonly Part[], notes: number): TurnSummary | null {
-  const rows = workRows(parts)
-  const failed = rows.filter(row => row.failure || row.state === 'output-error').length
+  const all = parts.flatMap(part => { const row = toolRowOf(part); return row ? [row] : [] })
+  const rows = workRows(all)
+  const failed = all.filter(didNotWork).length
+  const done = rows.filter(row => !didNotWork(row))
   const thinking = parts.some(part => part.type === 'reasoning' && !!part.text.trim())
   if (rows.length === 0 && !thinking && notes === 0) return null
   const others = [thinking ? '考えたこと' : '', notes > 0 ? `作業メモ（${notes}）` : ''].filter(Boolean).join('と')
-  const base = rows.length > 0 ? workSentence(rows) : others
-  return { line: failed > 0 ? `${base}（うまくいかなかった作業が ${failed} 件あります）` : base, tools: rows.length, failed, thinking, notes }
+  const base = done.length > 0 ? workSentence(done) : failed > 0 ? '' : others
+  const line = failed === 0 ? base : base ? `${base}（うまくいかなかった作業が ${failed} 件あります）` : `うまくいかなかった作業が ${failed} 件あります`
+  return { line, tools: rows.length, failed, thinking, notes }
 }

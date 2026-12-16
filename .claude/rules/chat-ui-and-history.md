@@ -65,7 +65,8 @@ one place an added agent brings its own controls; everything else asks the regis
   conversation:
   - **A finished reply's work is one line** (`turnSummary.ts`, `MessageParts` `foldWork`): once a reply has ended, its
     tool rows, 「考えたこと」 and work notes fold into 「記録を 3 件読み、メールの下書きを 1 件作りました（開く）」 (rows counted
-    per `many`, in the AI's order, three kinds then 「ほか N 件」, a failure said); the answer, cards and questions always
+    per `many`, in the AI's order, three kinds then 「ほか N 件」; only work that was done is named as done, and every
+    call that did not work — a subagent's own failure included — is said apart); the answer, cards and questions always
     show. The last reply while its turn runs or failed stays whole. A kept conversation keeps its own 作業メモ fold.
     「作業の見え方：まとめだけ（既定）／全部見る」 in the header's 「…」 (`appStore.chatWorkView`, localStorage, this PC).
   - **「考えたこと」 starts closed**, in muted tokens.
@@ -74,25 +75,37 @@ one place an added agent brings its own controls; everything else asks the regis
     `useQueuedSendChips`); **⌘Enter** tells it to the running work (`useSteering.sendWhileRunning(item, 'now' |
     'after')`; the composer's `onSend(…, now)`), else it waits as a chip all the same. The placeholder says it in one
     line (「作業が終わったら送ります（⌘Enter で今すぐ伝える）」). Pointed at or focused, a chip shows ［今の作業に伝える］
-    (only where the agent steers and the chip is words only and not taken already: `steerable`; delivered, it leaves
-    the chips and shows in the reply as 「作業中に追加した指示」, never editable; not delivered, it comes back in its
-    place: `insertedQueue`), ［直す］ (inline; words only, images kept, the own-words mark dropped: `editedQueue`) and
-    ［消す］ (back into the input, never lost); a drag or Alt+↑/↓ moves it (`movedQueue`).
+    (only where the agent steers and the chip is words only and not taken already: `steerable`; it stays in its place,
+    「今の作業に伝えています…」, until the answer is back; delivered, it leaves the chips and shows in the reply as
+    「作業中に追加した指示」, never editable; not delivered, it waits like the others), ［直す］ (inline, several lines; words
+    only, images kept, the own-words mark dropped: `editedQueue`) and ［消す］ (back into the input, never lost; a steer
+    part the AI took but did not read leaves the reply too); a drag or Alt+↑/↓ moves it (`movedQueue`). **Every chip
+    action names the message by its id** (`QueuedSend.id`), never its place. **Nothing goes out while a chip is held**
+    (`hold`: being told to the work, or open in 直す; `queueHeld`): a turn ending meanwhile waits for the answer or for
+    決める／やめる, so a late answer never lands in another turn and an edit is never sent unsaved. Focus stays on the chip
+    after 直す, a move or 今の作業に伝える.
   - **⌘F 「この相談の中を探す」** (`ConversationSearchBar`, `conversationSearch.ts`): every message's readable words
-    (never an app instruction), newest first, NFKC + case folded; a hit in a message not drawn yet is reached through
-    `MessageList` `reveal`; the words are marked with the CSS Custom Highlight API (`::highlight(chat-search)`).
+    (never an app instruction or an automatic start), newest first, NFKC + case folded; a hit in a message not drawn yet
+    is reached through `MessageList` `reveal`; the words are marked with the CSS Custom Highlight API
+    (`::highlight(chat-search)`), at the characters the folded match came from (`matchRanges`); closing calls off a
+    highlight still waiting for its frame. Known gap: a hit in a folded work note is found but not opened.
   - **「この相談は長くなっています。引き継ぎメモを作って新しくしますか」** (`consultationLength.ts`: 120 messages or 150,000
-    characters, judged between turns): ［引き継ぎメモを見る］［新しい相談で続ける］ (a new tab, its input given the line that
-    asks the AI to read the old one's memo) ［今はこのまま］ (for this tab).
+    characters, judged between turns), only for an agent that keeps a hand-off memo (`handoff`): ［引き継ぎメモを見る］
+    ［新しい相談で続ける］ (only where the agent reads other consultations, `references`: a new tab, its input given the line
+    that asks the AI to read the old one's memo, naming it by title and id) ［今はこのまま］ (for this tab).
   - **The Mac notification and the badge** (`client/shared/chat-attention.ts`, main `features/chat-attention/ipc.ts`,
     renderer `useChatAttentionReport`): the main window's chat reports conversation ids that wait for the member
     (needs-you, failed) or whose reply came unseen, and the one on screen in the focused window. No content (how many
     and where), at most 5 a day per company on this PC, one per consultation while it keeps wanting the member (seen on
-    screen counts as told), the Dock badge = how many want the member now; written before shown.
+    screen counts as told), the Dock badge = how many want the member now; written before shown. A clock gone back keeps
+    the later day and its count (going forward again starts no new day); a store that cannot be read (not missing:
+    unreadable or not JSON) gives the badge only — no notice, the file untouched. Known gaps: "on screen" is the tab
+    shown in the focused window (a folded chat pane or the settings over it still counts as on screen), and restored
+    tabs report one by one as they load.
   Tests: `src/features/chat/turnSummary.test.ts`, `queuedSends.test.ts`, `conversationSearch.test.ts`,
   `consultationLength.test.ts`, `client/tests/chat-attention.test.ts`, `tests/ui/chat-panel.spec.ts` (the folded line;
-  the chips: button waits, ⌘Enter steers, 今の作業に伝える, 直す, Alt+↑ and a drag; ⌘F into an undrawn message; the
-  long line). Demo:
+  the chips: button waits, ⌘Enter steers, 今の作業に伝える, 直す, Alt+↑ and a drag, a late answer and an open edit hold
+  the queue, 消す takes an unread steer out of the reply; ⌘F into an undrawn message; the long line). Demo:
   `client/tests/chat-ideal-demo-ui.html`.
 - **A quiet screen** (owner FB 2026-11-27, like the Claude and ChatGPT apps): the list of
   consultations starts closed where no frame gives `consultationList` (`ChatPanel` `listOpenAtStart`, only preview pages pass it; opened

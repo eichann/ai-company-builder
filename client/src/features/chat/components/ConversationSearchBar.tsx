@@ -1,7 +1,7 @@
-import { useMemo, useState, type RefObject } from 'react'
+import { useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import type { UIMessage } from 'ai'
 import { CaretDown, CaretUp, MagnifyingGlass, X } from '@phosphor-icons/react'
-import { conversationHits } from '../conversationSearch'
+import { conversationHits, matchRanges } from '../conversationSearch'
 
 /** The highlight the hits' words get (`::highlight(chat-search)` in index.css). */
 const HIGHLIGHT = 'chat-search'
@@ -15,16 +15,14 @@ function highlightWords(container: HTMLElement | null, query: string): void {
   const HighlightCtor = (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
   if (!highlights || !HighlightCtor) return
   highlights.delete(HIGHLIGHT)
-  const needle = query.trim().toLowerCase()
-  if (!container || !needle) return
+  if (!container || !query.trim()) return
   const ranges: Range[] = []
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node && ranges.length < 500; node = walker.nextNode()) {
-    const text = (node.nodeValue ?? '').toLowerCase()
-    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+    for (const [start, end] of matchRanges(node.nodeValue ?? '', query, 500 - ranges.length)) {
       const range = document.createRange()
-      range.setStart(node, at)
-      range.setEnd(node, at + needle.length)
+      range.setStart(node, start)
+      range.setEnd(node, end)
       ranges.push(range)
     }
   }
@@ -49,18 +47,23 @@ export function ConversationSearchBar({ messages, containerRef, onReveal, onClos
   const [query, setQuery] = useState('')
   const [at, setAt] = useState(0)
   const hits = useMemo(() => conversationHits(messages, query), [messages, query])
+  // The highlight waits two frames for the list; a newer search, closing or the bar going away calls it off.
+  const frame = useRef(0)
+  const callOff = () => cancelAnimationFrame(frame.current)
+  const gone = useCallback((node: HTMLDivElement | null) => { if (!node) { cancelAnimationFrame(frame.current); clearSearchHighlight() } }, [])
   const go = (index: number, words = query) => {
+    callOff()
     const found = conversationHits(messages, words)
     if (!found.length) { highlightWords(containerRef.current, ''); return }
     const next = (index + found.length) % found.length
     setAt(next)
     onReveal(found[next])
     // After the list drew back to it (two frames: the window widens, then the message lays out).
-    requestAnimationFrame(() => requestAnimationFrame(() => highlightWords(containerRef.current, words)))
+    frame.current = requestAnimationFrame(() => { frame.current = requestAnimationFrame(() => highlightWords(containerRef.current, words)) })
   }
-  const close = () => { clearSearchHighlight(); onClose() }
+  const close = () => { callOff(); clearSearchHighlight(); onClose() }
   return (
-    <div role="search" aria-label="この相談の中を探す" className="flex flex-shrink-0 items-center gap-1 border-b border-[color:var(--color-border)] px-3 py-1.5">
+    <div ref={gone} role="search" aria-label="この相談の中を探す" className="flex flex-shrink-0 items-center gap-1 border-b border-[color:var(--color-border)] px-3 py-1.5">
       <MagnifyingGlass size={14} aria-hidden className="shrink-0 text-text-subtle" />
       <input autoFocus aria-label="この相談の中を探す" placeholder="この相談の中を探す（古いメッセージも探します）" value={query}
         onChange={e => { setQuery(e.target.value); go(0, e.target.value) }}

@@ -36,6 +36,15 @@ test('a failed call is said in the line, not folded away silently', () => {
   const summary = turnSummaryOf([call('a', 'Read'), failed], 0)!
   assert.equal(summary.failed, 1)
   assert.match(summary.line, /うまくいかなかった作業が 1 件あります/)
+  assert.match(summary.line, /^ファイルを 1 件読みました/, 'only the work that was done is named as done')
+})
+
+test('a failed subagent is said even though its row gives way to its inner calls; failures alone are not called work done', () => {
+  const agent = call('agent', 'Agent', { state: 'output-error', errorText: 'stopped' })
+  const summary = turnSummaryOf([agent, call('r1', 'Read', inside('agent'))], 0)!
+  assert.equal(summary.failed, 1)
+  assert.equal(summary.line, 'ファイルを 1 件読みました（うまくいかなかった作業が 1 件あります）')
+  assert.equal(turnSummaryOf([call('x', 'Read', { state: 'output-error', errorText: 'boom' })], 0)?.line, 'うまくいかなかった作業が 1 件あります')
 })
 
 test('thinking and work notes alone still fold; an answer alone has nothing to fold', () => {
