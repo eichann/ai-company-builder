@@ -1543,7 +1543,8 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   or unknown: no report; 済みました (`done`, the member is done with it — its cards are no longer read, so nothing could say
   one still waits): none either, the row says it; and only a consultation とまり handed on (in `tomari:handedConsultations`),
   never a card in とまり's own conversation; one whose consultation is gone from this computer (`gone`) keeps its report
-  without a link. An older app reading とまり's file drops `records` on its next write (owner:
+  without a link. The report's line, 「作ったもの」, a finishing's line and a line's 「about」 load lazily, in one chunk
+  (`components/LazyTomariResults.tsx`; the words in `client/shared/tomari-report-words.ts`): the startup bundle's budget. An older app reading とまり's file drops `records` on its next write (owner:
   no old-app branches); the reader holds files, Drive puts and records to the one cap together. Shown under the row of 「頼んだこと」 and under とまり's app line about it (needs as links that open
   the consultation, the made list with its links), and as a compact badge beside 「とまりから」 in 「AIへの相談」
   (`PinnedStarted.report`, the state word with the whole line as its name). Tests: `client/tests/tomari-report.test.ts`,

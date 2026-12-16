@@ -1,5 +1,6 @@
 import { StatusBadge, type StatusBadgeVariant } from '../../../shared/ui/primitives'
-import { TOMARI_REPORT_WORDS as W, tomariReportLine, type TomariReport, type TomariReportState } from '../../../../shared/tomari-report'
+import type { TomariReport, TomariReportState } from '../../../../shared/tomari-report'
+import { TOMARI_REPORT_WORDS as W, tomariReportLine } from '../../../../shared/tomari-report-words'
 
 const VARIANT: Readonly<Record<TomariReportState, StatusBadgeVariant>> = { finished: 'success', stopped: 'paused', needsYou: 'awaiting' }
 

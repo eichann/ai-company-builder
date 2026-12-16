@@ -10,10 +10,7 @@ import {
   answerTomariAsked, askTomariSummary, clearTomariAsked, getTomariMade, openTomariMade, getTomariHandedCards, subscribeConsultationSaves, pressTomariFinish, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
-import { TomariLineAbout } from '../components/TomariLineAbout'
-import { TomariMadeList } from '../components/TomariMadeList'
-import { TomariFinishLine } from '../components/TomariFinishLine'
-import { TomariReportLine } from '../components/TomariReport'
+import { LazyTomariFinishLine as TomariFinishLine, LazyTomariLineAbout as TomariLineAbout, LazyTomariMadeList as TomariMadeList, LazyTomariReportLine as TomariReportLine } from '../components/LazyTomariResults'
 import { tomariReportOf, type TomariReport } from '../../../../shared/tomari-report'
 import { runCommand } from '../../../shared/commands/commands'
 import { TOMARI_HANDED_CARDS_WORDS, type TomariHandedCards } from '../../../../shared/tomari-handed-cards'
@@ -279,7 +276,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   const madeExtra = useCallback((requestId: string) => {
     const m = madeNow?.[requestId]
     return m ? <TomariMadeList requestId={requestId} made={m} onOpen={onOpenMade} recordTitle={recordTitle} onOpenRecord={onOpenRecord} onExpand={onExpandMade} /> : null
-  }, [madeNow, onOpenMade, recordTitle, onOpenRecord])
+  }, [madeNow, onOpenMade, recordTitle, onOpenRecord, onExpandMade])
   // A group's finishing (stage 2a): one press at a time per group; what it did comes back as main's next view.
   const finishes = view?.finishes
   const [finishPressing, setFinishPressing] = useState<ReadonlySet<string>>(new Set())

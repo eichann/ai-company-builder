@@ -7,7 +7,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { tomariReportLine, tomariReportOf, type TomariReportFacts } from '../shared/tomari-report'
+import { tomariReportOf, type TomariReportFacts } from '../shared/tomari-report'
+import { tomariReportLine } from '../shared/tomari-report-words'
 
 const facts = (over: Partial<TomariReportFacts>): TomariReportFacts => ({ state: 'result', asks: null, cards: null, made: null, ...over })
 
