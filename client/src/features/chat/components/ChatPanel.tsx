@@ -37,6 +37,7 @@ import { useBehindRequests } from '../hooks/useBehindRequests'
 import { automaticConsultationsFor, consultationHoldOf, forgetAutomaticConsultations, rememberAutomaticConsultation } from '../automaticConsultationsStore'
 import { closesWhenRecordEnds, workConsultationStep } from '../aiTurns'
 import { AiTurnNotice } from './AiTurnNotice'
+import { ClaudeSignInContext } from '../claudeSignInContext'
 
 // The chat panel: one company's conversations as tabs (all mounted, only the
 // active one visible), the conversation list, and the agent settings overlay.
@@ -378,6 +379,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     queue: aiTurnQueue,
     authMode,
     agentReady: isReady,
+    loginRejected: auth.claudeStatus?.signIn?.state === 'rejected',
     openBackgroundTab,
     closeTab,
     deliver: behind.deliver,
@@ -394,6 +396,11 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   // The layout passes a new object on every render; only its value matters.
   const departmentName = activeDepartment?.name
   const departmentFolder = activeDepartment?.folder
+  // The sign-in for a conversation whose turn Anthropic refused for its login (ClaudeLoginRejectedCard): one recheck
+  // whose identity stays, so the card asks once on arrival.
+  const latestAuth = useLatestRef(auth)
+  const recheckAuth = useCallback(() => latestAuth.current.recheck(), [latestAuth])
+  const claudeSignIn = useMemo(() => ({ status: auth.claudeStatus, root: auth.root, recheck: recheckAuth }), [auth.claudeStatus, auth.root, recheckAuth])
   const stableDepartment = useMemo(
     () => departmentName === undefined && departmentFolder === undefined ? undefined : { name: departmentName ?? '', folder: departmentFolder ?? '' },
     [departmentName, departmentFolder],
@@ -432,6 +439,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   }
 
   return (
+    <ClaudeSignInContext.Provider value={claudeSignIn}>
     <OpenRelaySourceContext.Provider value={openRelaySource}>
     <OpenConsultationContext.Provider value={id => {
       if (!currentCompany) return
@@ -535,5 +543,6 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     </div>
     </OpenConsultationContext.Provider>
     </OpenRelaySourceContext.Provider>
+    </ClaudeSignInContext.Provider>
   )
 }

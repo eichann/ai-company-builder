@@ -154,7 +154,7 @@ export function isClaudeLoginRejectedText(message: string | undefined): boolean 
 /** 「いまのアカウント: …」 for the member, when the CLI named it. */
 export function claudeSignedInAs(signIn: ClaudeSignIn | undefined): string | undefined {
   if (!signIn?.email && !signIn?.orgName) return undefined
-  const who = [signIn.email, signIn.orgName && `（${signIn.orgName}）`].filter(Boolean).join(' ')
+  const who = `${signIn.email ?? ''}${signIn.orgName ? `（${signIn.orgName}）` : ''}`
   return `いまログインしているアカウント: ${who}`
 }
 
