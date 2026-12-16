@@ -55,38 +55,44 @@ the buttons stay inside the pane down to 280 px), `ModelMenu.tsx` (the one switc
 (`MessageList`, `MessageItem`, `UserMessageBubble`), `ChatComposer.tsx` (`ChatInput`: voice input,
 dropped files and images in `ComposerAttachments.tsx`, and the text input
 `CodeMirrorChatInput.tsx` — its editor setup in `chatInputEditor.ts` — or the debug
-`LegacyTextareaChatInput.tsx`), `ToolApprovalBanner.tsx`, `QueuedSendList.tsx`,
+`LegacyTextareaChatInput.tsx`), `ToolApprovalBanner.tsx`, `QueuedSendChips.tsx`,
 `ChatAuthGate.tsx`, `ChatAuthSettings.tsx`. Per-agent UI (sign-in cards, model pickers) is the
 one place an added agent brings its own controls; everything else asks the registry (`agentCan`).
 
-- **Only what needs the member stands out** (chat UI memo 2026-12-16, owner decisions: all eight items, no flag):
+- **Only what needs the member stands out** (chat UI memo 2026-12-16, owner decisions: items 1–7, no flag; item 8
+  「明日の朝まで隠す」 was taken out after the demo). **Each item is removable on its own** (owner: "if something feels
+  awkward I want to delete just that part"): its own module and test file, one thin hook or prop where it meets the
+  conversation:
   - **A finished reply's work is one line** (`turnSummary.ts`, `MessageParts` `foldWork`): once a reply has ended, its
     tool rows, 「考えたこと」 and work notes fold into 「記録を 3 件読み、メールの下書きを 1 件作りました（開く）」 (rows counted
     per `many`, in the AI's order, three kinds then 「ほか N 件」, a failure said); the answer, cards and questions always
     show. The last reply while its turn runs or failed stays whole. A kept conversation keeps its own 作業メモ fold.
     「作業の見え方：まとめだけ（既定）／全部見る」 in the header's 「…」 (`appStore.chatWorkView`, localStorage, this PC).
   - **「考えたこと」 starts closed**, in muted tokens.
-  - **Sending while the AI works**: 「送り方：今の作業に足す／終わってから送る」 above the input while a turn runs
-    (`SendWhileWorkingChoice`; `useSteering.sendWhileRunning(item, 'add' | 'after')`: `after` never steers); waiting
-    messages can be put right (直す — words only, images kept, the own-words mark dropped: `queuedSends.ts`
-    `editedQueue`), moved (上へ／下へ, `movedQueue`) or taken back (取り消す).
+  - **Sending while the AI works is just sending** (owner FB on the demo: no choice before sending): the send button
+    and ⇧⌘Enter make the message a small chip above the input, 「終わってから送る」 (`QueuedSendChips`,
+    `useQueuedSendChips`); **⌘Enter** tells it to the running work (`useSteering.sendWhileRunning(item, 'now' |
+    'after')`; the composer's `onSend(…, now)`), else it waits as a chip all the same. The placeholder says it in one
+    line (「作業が終わったら送ります（⌘Enter で今すぐ伝える）」). Pointed at or focused, a chip shows ［今の作業に伝える］
+    (only where the agent steers and the chip is words only and not taken already: `steerable`; delivered, it leaves
+    the chips and shows in the reply as 「作業中に追加した指示」, never editable; not delivered, it comes back in its
+    place: `insertedQueue`), ［直す］ (inline; words only, images kept, the own-words mark dropped: `editedQueue`) and
+    ［消す］ (back into the input, never lost); a drag or Alt+↑/↓ moves it (`movedQueue`).
   - **⌘F 「この相談の中を探す」** (`ConversationSearchBar`, `conversationSearch.ts`): every message's readable words
     (never an app instruction), newest first, NFKC + case folded; a hit in a message not drawn yet is reached through
     `MessageList` `reveal`; the words are marked with the CSS Custom Highlight API (`::highlight(chat-search)`).
   - **「この相談は長くなっています。引き継ぎメモを作って新しくしますか」** (`consultationLength.ts`: 120 messages or 150,000
     characters, judged between turns): ［引き継ぎメモを見る］［新しい相談で続ける］ (a new tab, its input given the line that
     asks the AI to read the old one's memo) ［今はこのまま］ (for this tab).
-  - **「明日の朝まで隠す」** on a row (`snoozedUntil`, metadata like `pinned`: only `patch` changes it, null brings it
-    back, a save keeps it; `nextMorning` 8:00): the row goes to 「後回し（明日の朝まで）」 at the bottom until then;
-    あなたの番 wins over it.
   - **The Mac notification and the badge** (`client/shared/chat-attention.ts`, main `features/chat-attention/ipc.ts`,
     renderer `useChatAttentionReport`): the main window's chat reports conversation ids that wait for the member
     (needs-you, failed) or whose reply came unseen, and the one on screen in the focused window. No content (how many
     and where), at most 5 a day per company on this PC, one per consultation while it keeps wanting the member (seen on
     screen counts as told), the Dock badge = how many want the member now; written before shown.
-  Tests: `src/features/chat/turnSummary.test.ts`, `conversationSearch.test.ts`, `consultation-status.test.ts`,
-  `client/tests/chat-attention.test.ts`, `chat-history-store.test.ts` 「明日の朝まで隠す」, `tests/ui/chat-panel.spec.ts`
-  (the folded line, 「終わってから送る」 with 直す／上へ, ⌘F into an undrawn message and the long line). Demo:
+  Tests: `src/features/chat/turnSummary.test.ts`, `queuedSends.test.ts`, `conversationSearch.test.ts`,
+  `consultationLength.test.ts`, `client/tests/chat-attention.test.ts`, `tests/ui/chat-panel.spec.ts` (the folded line;
+  the chips: button waits, ⌘Enter steers, 今の作業に伝える, 直す, Alt+↑ and a drag; ⌘F into an undrawn message; the
+  long line). Demo:
   `client/tests/chat-ideal-demo-ui.html`.
 - **A quiet screen** (owner FB 2026-11-27, like the Claude and ChatGPT apps): the list of
   consultations starts closed where no frame gives `consultationList` (`ChatPanel` `listOpenAtStart`, only preview pages pass it; opened
@@ -144,7 +150,7 @@ one place an added agent brings its own controls; everything else asks the regis
   `useLatestRef` (`src/shared/hooks/`); only editability, placeholder and suggestion are pushed in.
   `useComposerAttachments` reports the attachment count when it changes (`onAttachmentsChange`,
   read when the member leaves a tab). Tests: `tests/ui/chat-composer.spec.ts`.
-- **A message that did not go out comes back whole** (text, images, file references): 取り消す on
+- **A message that did not go out comes back whole** (text, images, file references): 消す on
   a waiting message, a stop or an error with messages waiting (`useSteering` `returnToInput`), and
   a send cut short because a new conversation started in the tab while its images were read. The
   rule is `queuedSends.ts` `returnedToInput`: what the composer holds first, then each message in

@@ -1,5 +1,5 @@
 import type { UIMessage } from 'ai'
-import { STEER_PART_TYPE } from '../../../shared/steer'
+import { STEER_PART_TYPE, canSteerText } from '../../../shared/steer'
 import { QUEUED_SENDS_SEPARATOR } from '../../../shared/own-words'
 
 // Messages the member sends while the AI works (shared/steer.ts): pushed into
@@ -18,11 +18,22 @@ export interface QueuedSend {
 }
 
 /**
- * How a message sent while the AI works goes (chosen where it is sent, chat UI memo 2026-12-16 item 4):
- * `add` 「今の作業に足す」 — into the running turn when the agent can take it, else it waits (the app's way before);
- * `after` 「終わってから送る」 — it waits for the turn to end.
+ * How a message sent while the AI works goes (chat UI memo 2026-12-16 item 4, owner FB on PR #1256): `after`
+ * 「終わってから送る」 — the send button (and ⇧⌘Enter): it waits above the input as a chip; `now` 「今の作業に伝える」 — ⌘Enter,
+ * or a chip's button: into the running turn when the agent can take it, else it waits all the same.
  */
-export type SendWhileWorking = 'add' | 'after'
+export type SendWhileWorking = 'now' | 'after'
+
+/** What can go into the running turn at all (the agent's capability aside): words only, no images or files. */
+export function steerable(item: QueuedSend): boolean {
+  return !item.files?.length && !item.filePaths?.length && canSteerText(item.text)
+}
+
+/** `item` put back at `at` (clamped to the queue): a chip whose 「今の作業に伝える」 did not reach the AI keeps its place. */
+export function insertedQueue(queue: readonly QueuedSend[], item: QueuedSend, at: number): QueuedSend[] {
+  const index = Math.max(0, Math.min(at, queue.length))
+  return [...queue.slice(0, index), item, ...queue.slice(index)]
+}
 
 /**
  * A waiting message's words changed (直す). Only the words: its images, files and steer part stay; empty words or an index
@@ -37,12 +48,11 @@ export function editedQueue(queue: readonly QueuedSend[], index: number, text: s
   return queue.map((it, i) => i === index ? { ...rest, text } : it)
 }
 
-/** A waiting message moved one place up or down (上へ／下へ); at the edge nothing moves. */
-export function movedQueue(queue: readonly QueuedSend[], index: number, by: -1 | 1): QueuedSend[] {
-  const to = index + by
-  if (!queue[index] || to < 0 || to >= queue.length) return [...queue]
-  const next = [...queue]
-  ;[next[index], next[to]] = [next[to], next[index]]
+/** A waiting message moved to place `to` (a drag, or Alt+↑/↓ on a chip); a place outside the queue moves nothing. */
+export function movedQueue(queue: readonly QueuedSend[], from: number, to: number): QueuedSend[] {
+  if (!queue[from] || to < 0 || to >= queue.length || to === from) return [...queue]
+  const next = queue.filter((_, i) => i !== from)
+  next.splice(to, 0, queue[from])
   return next
 }
 

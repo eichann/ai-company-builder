@@ -1645,7 +1645,8 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - Codex: `turn/steer { threadId, expectedTurnId, input }` while the turn is active; an error =
   `not-delivered`.
 - Fallback (an agent without `capabilities.steering` — the api-key mode —, attachments, slash commands, no attached turn yet, `unavailable` /
-  `not-delivered`): the message waits (「応答が終わったら送ります：…」, 取り消す puts it back) and
+  `not-delivered`) — and every message sent with the button or ⇧⌘Enter (only ⌘Enter steers: chat UI memo item 4,
+  `chat-ui-and-history.md`) —: the message waits as a chip above the input (`QueuedSendChips`, 消す puts it back) and
   all waiting messages go out as one when the turn ends; after a stop or error they return to the
   input. Choice prompts, approvals and both write guards work unchanged under streaming input.
 

@@ -2,9 +2,8 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import type { UIMessage } from 'ai'
 import type { AuthMode } from '../../../../shared/agent'
 import { agentCan } from '../../../../shared/agents/registry'
-import { canSteerText } from '../../../../shared/steer'
 import type { ChatServerClient } from '../chatServerClient'
-import { editedQueue, mergeQueuedSends, movedQueue, returnedToInput, steerPartId, unreadSteerParts, withoutSteerParts, type QueuedSend, type SendWhileWorking } from '../queuedSends'
+import { insertedQueue, mergeQueuedSends, returnedToInput, steerable, steerPartId, unreadSteerParts, withoutSteerParts, type QueuedSend, type SendWhileWorking } from '../queuedSends'
 import type { ChatInputApi } from './useChatDraft'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 
@@ -40,22 +39,27 @@ export function useSteering({ chatServer, authModeRef, appSessionIdRef, inputApi
   const lastTurnAbortedRef = useRef(false)
 
   /**
-   * A message sent during a running turn: 「今の作業に足す」 steers it into the turn when the agent can take it (else it
-   * waits, as before); 「終わってから送る」 waits for the turn to end whatever the agent can do.
+   * Into the running turn when the agent can take it (true), else false and nothing is done. One the agent did not
+   * read in time waits after all — at `at` when given (a chip keeps its place), else last.
    */
-  const sendWhileRunning = useCallback((item: QueuedSend, how: SendWhileWorking = 'add') => {
+  const steerOrWait = useCallback((item: QueuedSend, at?: number): boolean => {
     const sessionId = appSessionIdRef.current
-    if (how === 'add' && agentCan(authModeRef.current, 'steering') && sessionId && !item.files?.length && !item.filePaths?.length && canSteerText(item.text)) {
-      void chatServer.steer(sessionId, item.text).then(response => {
-        if (response.status === 'delivered') return
-        setQueuedSends(queue => [...queue, { ...item, ...(response.id ? { steerPartId: steerPartId(response.id) } : {}) }])
-      })
-    } else {
-      setQueuedSends(queue => [...queue, item])
-    }
+    if (!agentCan(authModeRef.current, 'steering') || !sessionId || !steerable(item)) return false
+    void chatServer.steer(sessionId, item.text).then(response => {
+      if (response.status === 'delivered') return
+      const back = { ...item, ...(response.id ? { steerPartId: steerPartId(response.id) } : {}) }
+      setQueuedSends(queue => insertedQueue(queue, back, at ?? queue.length))
+    })
+    return true
   }, [chatServer, authModeRef, appSessionIdRef])
 
-  /** 取り消す: the waiting message goes back into the input, its images and files too. */
+  /** A message sent during a running turn: `now` (⌘Enter) steers it when the agent can; otherwise it waits. */
+  const sendWhileRunning = useCallback((item: QueuedSend, how: SendWhileWorking) => {
+    if (how === 'now' && steerOrWait(item)) return
+    setQueuedSends(queue => [...queue, item])
+  }, [steerOrWait])
+
+  /** 消す: the waiting message is not sent; it goes back into the input, its images and files too (never lost). */
   const cancelQueuedSend = useCallback((index: number) => {
     const item = queuedSends[index]
     if (!item) return
@@ -64,17 +68,7 @@ export function useSteering({ chatServer, authModeRef, appSessionIdRef, inputApi
     inputApiRef.current?.focus()
   }, [queuedSends, inputApiRef])
 
-  /** 直す: a waiting message's words replaced (its images and files stay); empty words are refused (取り消す is for that). */
-  const editQueuedSend = useCallback((index: number, text: string) => {
-    setQueuedSends(queue => editedQueue(queue, index, text))
-  }, [])
-
-  /** 上へ／下へ: the order the waiting messages go out in (they go as one message, in this order). */
-  const moveQueuedSend = useCallback((index: number, by: -1 | 1) => {
-    setQueuedSends(queue => movedQueue(queue, index, by))
-  }, [])
-
-  return { queuedSends, setQueuedSends, lastTurnAbortedRef, sendWhileRunning, cancelQueuedSend, editQueuedSend, moveQueuedSend }
+  return { queuedSends, setQueuedSends, lastTurnAbortedRef, sendWhileRunning, steerOrWait, cancelQueuedSend }
 }
 
 export type Steering = ReturnType<typeof useSteering>

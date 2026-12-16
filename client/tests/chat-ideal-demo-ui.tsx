@@ -1,11 +1,11 @@
-// A clickable demo of the chat UI memo of 2026-12-16 (「チャットUIのあるべき姿」, all eight items of section 5), on the
+// A clickable demo of the chat UI memo of 2026-12-16 (「チャットUIのあるべき姿」, items 1–7 of section 5; item 8 was taken out after the demo), on the
 // real ChatPanel with the preload faked (tests/ui/fixtures/electron-api.ts) and the chat server faked (window.fetch),
 // as chat-header-ui.tsx does. No server, no AI. Fictional company and people only (株式会社みなと文具, 青葉商事, 北斗物産).
 // Over 300 lines on purpose: one page is the whole demo (its data, its fake server and its guide).
 //
-// At start the page restores a long consultation and the list (a snoozed one among them), then starts four live
-// consultations through the real commands: one fails, one waits for an approval, one keeps working with two messages
-// queued 「終わってから送る」, and the last finishes with records read, a mail draft, thinking and work notes — shown.
+// At start the page restores a long consultation and the list, then starts four live consultations through the real
+// commands: one fails, one waits for an approval, one keeps working with three messages sent with the button (chips,
+// 「終わってから送る」), and the last finishes with records read, a mail draft, thinking and work notes — shown.
 // The Mac notification and the Dock badge are drawn in the page (main's rule, client/shared/chat-attention.ts).
 import { createRoot } from 'react-dom/client'
 import { useSyncExternalStore } from 'react'
@@ -16,7 +16,7 @@ import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import { markAgentLogNoticeSeen } from '../src/shared/lib/agentLogNotice'
 import { runCommand } from '../src/shared/commands/commands'
-import { nextMorning } from '../src/features/chat/consultationStatus'
+import { STEER_PART_TYPE } from '../shared/steer'
 import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { ToolApprovalRequest } from '../shared/ipc-contract'
 import { decideChatAttention, EMPTY_CHAT_ATTENTION, type ChatAttentionMemory, type ChatAttentionNotice } from '../shared/chat-attention'
@@ -47,11 +47,9 @@ function longSession(): ChatSession {
 }
 const LONG = longSession()
 
-// --- The list: closed ones, one snoozed until tomorrow morning ------------------------------------------------------------
-const snoozedUntil = nextMorning().toISOString()
+// --- The list: closed ones -----------------------------------------------------------------------------------------------
 const STORED: Array<Record<string, unknown>> = [
   { id: 'demo-long', companyId: COMPANY, title: LONG.title, messageCount: 240, sent: true, preview: '先月の条件のままで進めて問題ありません。', createdAt: LONG.createdAt, updatedAt: LONG.updatedAt },
-  { id: 'demo-snoozed', companyId: COMPANY, title: '展示会の備品リスト', messageCount: 6, sent: true, preview: 'のぼりは 2 本で足ります。', createdAt: at(600), updatedAt: at(90), snoozedUntil },
   { id: 'demo-closed-1', companyId: COMPANY, title: '社内報の原稿（12月号）', messageCount: 8, sent: true, preview: '見出しを直しました。', createdAt: at(3000), updatedAt: at(2900) },
   { id: 'demo-closed-2', companyId: COMPANY, title: '年末の発送スケジュール', messageCount: 4, sent: true, preview: '最終便は 12 月 26 日です。', createdAt: at(5000), updatedAt: at(4800) },
 ]
@@ -97,7 +95,6 @@ installElectronAPI({
   flushChatSession: () => ({ status: 'saved', revision: 1 }) as ChatSaveReceipt,
   patchChatSession: async (_c: string, sessionId: string, patch) => {
     const row = STORED.find(r => r.id === sessionId) ?? saved.get(sessionId)
-    if (row && 'snoozedUntil' in patch) { if (patch.snoozedUntil) row.snoozedUntil = patch.snoozedUntil; else delete row.snoozedUntil }
     if (row && typeof patch.pinned === 'boolean') row.pinned = patch.pinned
     historyChanged.emit({ companyId: COMPANY, sessionId, kind: 'patch' })
     return null
@@ -183,8 +180,12 @@ function approvalTurn(appSessionId: string, signal?: AbortSignal | null) {
     // Stays open: the AI waits for the member's answer.
   }, signal)
 }
+// The working turn's stream: 「今の作業に伝える」 (⌘Enter or a chip) shows in it as the chat server puts it.
+let workingSend: ((chunk: unknown) => void) | null = null
+let steerCount = 0
 function workingTurn(signal?: AbortSignal | null) {
   return stream(async send => {
+    workingSend = send
     say(send, 'n1', '11 月の売上と問い合わせの記録を集めて、月次報告のまとめを作ります。')
     for (let i = 1; i <= 4; i++) { tool(send, `c${i}`, records('records_get'), { id: `report-1100${i}` }); await sleep(150) }
     send({ type: 'tool-input-available', toolCallId: 'c-run', toolName: records('records_get'), dynamic: true, providerExecuted: true, input: { id: 'report-11005' } })
@@ -218,7 +219,11 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (text.startsWith('青葉商事')) return finishedReply(init?.signal)
     return quickReply('承知しました。続きはこの相談で進めます。', init?.signal)
   }
-  if (path === '/api/steer') return json({ status: 'delivered', id: 's1' })
+  if (path === '/api/steer') {
+    const id = `s${++steerCount}`
+    workingSend?.({ type: STEER_PART_TYPE, id: `steer-${id}`, data: { id, text: body?.text } })
+    return json({ status: 'delivered', id })
+  }
   if (path === '/api/rate-limits') return json({ rateLimits: null })
   if (path === '/api/generate-title') return json({ title: '相談' })
   if (path.startsWith('/api/prompt-suggestion/')) return json({ suggestion: null })
@@ -231,11 +236,8 @@ useAppStore.setState({ currentCompany: { id: COMPANY, name: '株式会社みな�
 // --- Starting the live consultations ---------------------------------------------------------------------------------------
 // The shown tab's element (the other tabs stay mounted, hidden).
 const shown = <E extends Element>(selector: string) => [...document.querySelectorAll<E>(selector)].find(el => el.checkVisibility({ visibilityProperty: true }))
-async function pressSend() {
-  const editor = shown<HTMLElement>('.cm-content')
-  editor?.focus()
-  editor?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
-}
+// The send button (not ⌘Enter): while the AI works the message waits as a chip.
+const pressSendButton = () => shown<HTMLButtonElement>('button[aria-label="送る"]')?.click()
 // A consultation of its own tab (＋), as the member would start it.
 async function newConsultation(title: string, message: string) {
   shown<HTMLButtonElement>('button[aria-label="新しい相談"]')?.click()
@@ -250,11 +252,10 @@ async function start() {
   await sleep(1500)
   await newConsultation('11月の月次報告', '11月の月次報告のまとめを作ってください。売上と問い合わせの件数を入れて。')
   await sleep(1500)
-  shown<HTMLButtonElement>('[data-send-while-working] [role="radio"]:nth-of-type(2)')?.click()
-  for (const words of ['問い合わせは種類ごとの件数も入れてください', 'グラフは前年同月と並べてください']) {
+  for (const words of ['問い合わせは種類ごとの件数も入れてください', 'グラフは前年同月と並べてください', '最後に来月の目標を一行で']) {
     await runCommand('chat.insertText', { text: words })
     await sleep(300)
-    await pressSend()
+    pressSendButton()
     await sleep(500)
   }
   await sleep(600)
@@ -267,11 +268,10 @@ const GUIDE: Array<[string, string]> = [
   ['① 作業を1行にまとめる', '「青葉商事への提案メール」の返事の上の「記録を3件読み、メールの下書きを1件作りました（開く）」を押すと、作業が全部見えます。'],
   ['② 考えたこと', '開いた中の「考えたこと」は閉じた状態で、色も控えめです。押すと開きます。'],
   ['③ Mac の通知とバッジ', '右上の見本が Mac の通知と Dock のバッジです。中身は出さず、件数と場所だけ。1日5回まで、開くまで同じ相談は1回だけ。'],
-  ['④ 作業中に送る', '「11月の月次報告」を開くと、入力欄の上に送り方（今の作業に足す／終わってから送る）と、待っている2件（直す・上へ・下へ・取り消す）があります。'],
+  ['④ 作業中に送る', '「11月の月次報告」を開くと、送るボタンで送った3件が入力欄の上に小さな札で待っています（作業が終わったら送ります）。札にマウスを合わせると［今の作業に伝える］［直す］［消す］。札はつかんで並べ替え（Alt+↑↓ でも）。入力欄から ⌘Enter で送ると、今の作業にすぐ伝わります。'],
   ['⑤ 相談の中を探す', '「北斗物産への見積の進め方」を開いて ⌘F で「12,800」を探すと、まだ表示していない古いメッセージまで飛びます。'],
   ['⑥ 長い相談のひとこと', '同じ相談の入力欄の上に「この相談は長くなっています…」が出ます。［新しい相談で続ける］で引き継ぎの一文が入ります。'],
   ['⑦ 作業の見え方', '相談の右上「…」の「作業の見え方：まとめだけ（既定）／全部見る」で切り替えます。'],
-  ['⑧ 明日の朝まで隠す', '一覧の行の月のボタンで、その相談は「後回し（明日の朝まで）」に下がります。あなたの番になれば上に戻ります。'],
 ]
 export function MacShell() {
   const { badge, notices } = useShell()

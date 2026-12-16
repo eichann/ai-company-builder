@@ -144,7 +144,7 @@ export function sameStatus(a: ConsultationStatus, b: ConsultationStatus) {
 
 // --- The list's groups ---------------------------------------------------------
 
-export type ConversationGroupKey = 'needs-you' | 'pinned' | 'failed' | 'working' | 'open' | 'automatic' | 'done' | 'snoozed'
+export type ConversationGroupKey = 'needs-you' | 'pinned' | 'failed' | 'working' | 'open' | 'automatic' | 'done'
 export const CONVERSATION_GROUPS: ReadonlyArray<{ key: ConversationGroupKey; label: string }> = [
   { key: 'needs-you', label: 'あなたの番' },
   { key: 'pinned', label: 'ピン留め' },
@@ -153,7 +153,6 @@ export const CONVERSATION_GROUPS: ReadonlyArray<{ key: ConversationGroupKey; lab
   { key: 'open', label: '開いている相談' },
   { key: 'automatic', label: 'AI が自動で進めた相談' },
   { key: 'done', label: '終わったもの' },
-  { key: 'snoozed', label: '後回し（明日の朝まで）' },
 ]
 
 type Row = ReturnType<typeof buildConversationRows>[number]
@@ -166,37 +165,19 @@ type Row = ReturnType<typeof buildConversationRows>[number]
  * wrote in (the summary's `aiOnly`: a 来た連絡 the AI judged, a meeting it read) is not one of the member's open
  * consultations: it waits under 「AI が自動で進めた相談」, folded until the member opens it (owner FB 2026-12-01 #54).
  */
-export function conversationGroupOf(row: Row, status: ConsultationStatus | undefined, now = Date.now()): ConversationGroupKey {
+export function conversationGroupOf(row: Row, status: ConsultationStatus | undefined): ConversationGroupKey {
   const state = row.tab ? status?.state ?? 'idle' : 'idle'
   if (state === 'needs-you') return 'needs-you'
-  // 「明日の朝まで隠す」: out of the way until then, whatever its AI does — only the AI waiting for the member brings it back early.
-  if (isSnoozed(row.session, now)) return 'snoozed'
   if (row.session?.pinned) return 'pinned'
   if (state === 'failed' || state === 'working') return state
   if (!row.tab) return 'done'
   return row.session?.aiOnly ? 'automatic' : 'open'
 }
 
-/** Hidden under 「後回し」 now (its time has not come). */
-export function isSnoozed(session: { snoozedUntil?: string } | null | undefined, now = Date.now()): boolean {
-  const until = session?.snoozedUntil ? Date.parse(session.snoozedUntil) : NaN
-  return Number.isFinite(until) && until > now
-}
-
-/**
- * When 「明日の朝まで隠す」 hides until: 8:00 of the next day by this PC's clock — or of today, when it is pressed before
- * 8:00 (the morning that comes next).
- */
-export function nextMorning(now: Date = new Date(), hour = 8): Date {
-  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, 0, 0, 0)
-  if (at.getTime() <= now.getTime()) at.setDate(at.getDate() + 1)
-  return at
-}
-
 /** Rows in group order (the rows' own order kept inside a group: open tabs first, then by date; unread first in 開いている相談 and 「AI が自動で進めた相談」). */
-export function groupConversationRows(rows: Row[], statusOf: (tabId: string) => ConsultationStatus | undefined, now = Date.now()) {
+export function groupConversationRows(rows: Row[], statusOf: (tabId: string) => ConsultationStatus | undefined) {
   const grouped = new Map<ConversationGroupKey, Row[]>(CONVERSATION_GROUPS.map(g => [g.key, []]))
-  for (const row of rows) grouped.get(conversationGroupOf(row, row.tab ? statusOf(row.tab.id) : undefined, now))!.push(row)
+  for (const row of rows) grouped.get(conversationGroupOf(row, row.tab ? statusOf(row.tab.id) : undefined))!.push(row)
   const unread = (row: Row) => Number(!!row.tab && statusOf(row.tab.id)?.state === 'unseen')
   grouped.get('open')!.sort((a, b) => unread(b) - unread(a))
   grouped.get('automatic')!.sort((a, b) => unread(b) - unread(a))

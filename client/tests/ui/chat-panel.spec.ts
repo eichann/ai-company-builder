@@ -190,7 +190,7 @@ test.describe('instructions while the AI works', () => {
     await send(page, '価格表は10月版で')
     await expect(page.getByText('作業中に追加した指示')).toBeVisible()
     await expect(page.getByText('価格表は10月版で')).toBeVisible()
-    await expect(page.getByText(/応答が終わったら送ります/)).toHaveCount(0)
+    await expect(page.getByRole('listitem').filter({ hasText: '作業が終わったら送ります' }), 'nothing waits').toHaveCount(0)
     await expect(page.getByRole('button', { name: '停止' })).toBeVisible()
     expect((await chat(page, c => c.requests.filter(r => r.path === '/api/steer').map(r => r.body)))).toEqual([
       expect.objectContaining({ text: '価格表は10月版で' }),
@@ -204,7 +204,7 @@ test.describe('instructions while the AI works', () => {
       await send(page, '見積書を作って')
       await turnStarted(page)
       await send(page, '価格表は10月版で')
-      const waiting = page.getByRole('listitem').filter({ hasText: '応答が終わったら送ります' })
+      const waiting = page.getByRole('listitem').filter({ hasText: '作業が終わったら送ります' })
       await expect(waiting).toContainText('価格表は10月版で')
       await chat(page, c => c.finish())
       await expect(waiting).toHaveCount(0)
@@ -216,38 +216,74 @@ test.describe('instructions while the AI works', () => {
     })
   }
 
-  test('「終わってから送る」 waits even where the AI could take it; waiting messages are put right and reordered, and go out in that order', async ({ page }) => {
+  test('the send button makes a chip 「終わってから送る」 even where the AI could take it; chips are put right and reordered (Alt+↑ and a drag) and go out in that order', async ({ page }) => {
     await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
     await send(page, '見積書を作って')
     await turnStarted(page)
-    await page.getByRole('radio', { name: '終わってから送る' }).click()
-    await send(page, '一つ目')
-    await send(page, '二つ目')
-    const waiting = page.getByRole('listitem').filter({ hasText: '応答が終わったら送ります' })
-    await expect(waiting).toHaveCount(2)
+    await expect(composer(page).locator('.cm-placeholder')).toHaveText('作業が終わったら送ります（⌘Enter で今すぐ伝える）')
+    for (const text of ['一つ目', '二つ目', '三つ目']) {
+      await input(page).click()
+      await page.keyboard.insertText(text)
+      await composer(page).getByRole('button', { name: '送る', exact: true }).click()
+    }
+    const waiting = page.getByRole('listitem').filter({ hasText: '作業が終わったら送ります' })
+    await expect(waiting).toHaveCount(3)
     expect((await paths(page)).filter(p => p === '/api/steer'), 'nothing was steered into the running turn').toHaveLength(0)
-    await waiting.nth(1).getByRole('button', { name: '上へ' }).click()
-    await waiting.nth(1).getByRole('button', { name: '直す' }).click()
+    await waiting.nth(1).focus()
+    await page.keyboard.press('Alt+ArrowUp')
+    await expect(waiting.nth(0)).toContainText('二つ目')
+    await expect(waiting.nth(0), 'the moved chip keeps the keyboard').toBeFocused()
+    await waiting.nth(2).dragTo(waiting.nth(0))
+    await expect(waiting.nth(0)).toContainText('三つ目')
+    await waiting.nth(2).hover()
+    await waiting.nth(2).getByRole('button', { name: '直す' }).click()
     await page.getByRole('textbox', { name: '送るメッセージを直す' }).fill('一つ目（直した）')
     await page.getByRole('button', { name: '決める' }).click()
-    await expect(waiting.nth(0)).toContainText('二つ目')
-    await expect(waiting.nth(1)).toContainText('一つ目（直した）')
+    await expect(waiting.nth(2)).toContainText('一つ目（直した）')
     await chat(page, c => c.finish())
     await expect(waiting).toHaveCount(0)
     await expect.poll(async () => (await chat(page, c => c.requests.filter(r => r.path === '/api/chat').map(r => {
       const messages = (r.body?.messages ?? []) as Array<{ role: string; parts: Array<{ type: string; text?: string }> }>
       return messages.filter(m => m.role === 'user').at(-1)?.parts.find(p => p.type === 'text')?.text
-    })))).toEqual(['見積書を作って', '二つ目\n\n一つ目（直した）'])
+    })))).toEqual(['見積書を作って', '三つ目\n\n二つ目\n\n一つ目（直した）'])
   })
 
-  test('a waiting message can be taken back into the input; after a stop, waiting messages return to the input', async ({ page }) => {
+  test('［今の作業に伝える］ takes a waiting chip into the running work; one the AI did not read comes back in its place and is not offered again', async ({ page }) => {
+    await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+    await send(page, '見積書を作って')
+    await turnStarted(page)
+    for (const text of ['一つ目', '二つ目', '三つ目']) {
+      await input(page).click()
+      await page.keyboard.insertText(text)
+      await composer(page).getByRole('button', { name: '送る', exact: true }).click()
+    }
+    const waiting = page.getByRole('listitem').filter({ hasText: '作業が終わったら送ります' })
+    await expect(waiting).toHaveCount(3)
+    await waiting.nth(0).hover()
+    await waiting.nth(0).getByRole('button', { name: '今の作業に伝える' }).click()
+    await expect(page.getByText('作業中に追加した指示')).toBeVisible()
+    await expect(waiting).toHaveCount(2)
+    await expect(waiting.filter({ hasText: '一つ目' }), 'a delivered message is no chip: it cannot be edited').toHaveCount(0)
+
+    await chat(page, c => { c.steerStatus = 'not-delivered' })
+    await waiting.nth(0).hover()
+    await waiting.nth(0).getByRole('button', { name: '今の作業に伝える' }).click()
+    await expect.poll(async () => (await chat(page, c => c.requests.filter(r => r.path === '/api/steer').map(r => r.body?.text)))).toEqual(['一つ目', '二つ目'])
+    await expect(waiting).toHaveCount(2)
+    await expect(waiting.nth(0), 'back in its place, not last').toContainText('二つ目')
+    await waiting.nth(0).hover()
+    await expect(waiting.nth(0).getByRole('button', { name: '今の作業に伝える' })).toHaveCount(0)
+  })
+
+  test('消す takes a waiting message back into the input; after a stop, waiting messages return to the input', async ({ page }) => {
     await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
     await chat(page, c => { c.steerStatus = 'unavailable' })
     await send(page, '見積書を作って')
     await turnStarted(page)
     await send(page, '一つ目')
-    const waiting = page.getByRole('listitem').filter({ hasText: '応答が終わったら送ります' })
-    await waiting.getByRole('button', { name: '取り消す' }).click()
+    const waiting = page.getByRole('listitem').filter({ hasText: '作業が終わったら送ります' })
+    await waiting.hover()
+    await waiting.getByRole('button', { name: '消す' }).click()
     await expect(waiting).toHaveCount(0)
     await typed(page).toBe('一つ目')
 
@@ -259,7 +295,7 @@ test.describe('instructions while the AI works', () => {
     expect((await paths(page)).filter(p => p === '/api/chat')).toHaveLength(1)
   })
 
-  test('a waiting message comes back whole: 取り消す and a stop return its images with its text, several in order', async ({ page }) => {
+  test('a waiting message comes back whole: 消す and a stop return its images with its text, several in order', async ({ page }) => {
     // Only the text came back before: a pasted screenshot was lost.
     await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
     await chat(page, c => { c.steerStatus = 'unavailable' })
@@ -270,11 +306,12 @@ test.describe('instructions while the AI works', () => {
     await attachImage(page, 'screen.png')
     await expect.poll(() => composerImages(page)).toEqual(['screen.png'])
     await page.keyboard.press('Meta+Enter')
-    const waiting = page.getByRole('listitem').filter({ hasText: '応答が終わったら送ります' })
+    const waiting = page.getByRole('listitem').filter({ hasText: '作業が終わったら送ります' })
     await expect(waiting).toContainText('この画面も見て')
     await expect.poll(() => composerImages(page)).toEqual([])
 
-    await waiting.getByRole('button', { name: '取り消す' }).click()
+    await waiting.hover()
+    await waiting.getByRole('button', { name: '消す' }).click()
     await expect(waiting).toHaveCount(0)
     await typed(page).toBe('この画面も見て')
     await expect.poll(() => composerImages(page)).toEqual(['screen.png'])
@@ -301,7 +338,7 @@ test.describe('instructions while the AI works', () => {
     await chat(page, c => { c.steerStatus = 'unavailable' })
     await send(page, '見積書を作って')
     await turnStarted(page)
-    const waiting = page.getByRole('listitem').filter({ hasText: '応答が終わったら送ります' })
+    const waiting = page.getByRole('listitem').filter({ hasText: '作業が終わったら送ります' })
     for (const [text, names] of [['一枚目から', ['a1.png', 'a2.png', 'a3.png']], ['二通目', ['b1.png', 'b2.png', 'b3.png']]] as const) {
       await input(page).click()
       await page.keyboard.insertText(text)
