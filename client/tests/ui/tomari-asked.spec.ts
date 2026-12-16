@@ -249,8 +249,10 @@ test('how a handed consultation ended (owner 2026-12-17 B): the state, what need
   await expect(finished.locator('[data-made-hidden]')).toContainText('ほかに1件')
   await finished.locator('[data-made-item="rtask-0000bb"]').getByRole('button', { name: '［開く］' }).click()
   await expect(page.locator('#opened')).toContainText('record:task-0000bb')
-  // Access taken away: the title goes with the next reading, the record is only counted.
+  // Access taken away, with nothing telling the app: unfolding the list again reads the titles again.
   await page.evaluate(() => (window as unknown as { __acbRevoke: () => void }).__acbRevoke())
+  await finished.getByRole('button', { name: /作ったもの（3）/ }).click()
+  await finished.getByRole('button', { name: /作ったもの（3）/ }).click()
   await expect(finished.locator('[data-made-item="rtask-0000bb"]')).toHaveCount(0)
   await expect(finished.locator('[data-made-hidden]')).toContainText('ほかに2件')
   // The three shown rows are handed ones, each with its report.
@@ -262,6 +264,19 @@ test('how a handed consultation ended (owner 2026-12-17 B): the state, what need
   // More records than one reading holds: the 201st readable one is named too.
   await inbox.getByRole('button', { name: /作ったもの（201）/ }).click()
   await expect(inbox.locator('[data-made-item="rtask-m00200"]')).toContainText('会議メモ00200')
+  // An older reading coming back late never puts back what it read: held, then a newer one with one more file lands first.
+  const W = (name: string) => page.evaluate(n => (window as unknown as Record<string, () => void>)[n](), name)
+  await W('__acbHoldMade')
+  await W('__acbMoreMade')
+  await expect(finished.locator('[data-report-outputs]')).toHaveText('作ったもの4件')
+  await W('__acbReleaseMade')
+  await page.waitForTimeout(200)
+  await expect(finished.locator('[data-report-outputs]')).toHaveText('作ったもの4件')
+  // Its consultation gone from this computer: the report stays (no link), what it made still counted.
+  await W('__acbGoneMinutes')
+  const goneRow = inbox.locator('[data-tomari-report="finished"]')
+  await expect(goneRow).toHaveCount(1)
+  await expect(goneRow.locator('[data-report-outputs]')).toHaveText('作ったもの4件')
   // The list's badge on the consultation: the state word, with the whole line as its name.
   const list = page.getByRole('region', { name: 'AIへの相談' })
   await expect(list.locator('[data-tomari-report="needsYou"]').first()).toHaveAttribute('aria-label', /渡した相談の結果：あなたが要る/)

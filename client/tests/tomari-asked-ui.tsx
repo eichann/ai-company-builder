@@ -11,6 +11,7 @@ import '../src/i18n'
 import '../src/index.css'
 import type { ChatSessionSummary } from '../shared/chat-history'
 import type { TomariAskedItem, TomariAskedView, TomariLiveStatus } from '../shared/tomari-asked'
+import type { TomariMadeShown } from '../shared/tomari-made'
 import { tomariPutAwayAllowed } from '../shared/tomari-requests'
 import type { SettleProposalCardRef } from '../shared/settle-proposals'
 import { useTomariSlot } from '../src/features/tomari/hooks/useTomariSlot'
@@ -58,6 +59,15 @@ let summaries: Record<string, number> = { 'msg-g': 2 }
 let finishes: TomariAskedView['finishes'] = { 'msg-f': { status: 'partial', words: '終わったら比較表に仕上げて', count: 2, finished: ['q-minutes'] } }
 const view = (): TomariAskedView => ({ conversationId: TOMARI, items, lastClosedAt: now - 14 * 60 * MIN, summaries, finishes })
 const changed = emitter<{ companyId: string }>()
+const madeNow = (extra: boolean): Record<string, TomariMadeShown> => ({ 'q-minutes': { items: [
+    { id: 'f0', kind: 'file' as const, path: '営業部/議事録.md', opens: 'app' as const },
+    ...(extra ? [{ id: 'f1', kind: 'file' as const, path: '営業部/議事録2.md', opens: 'app' as const }] : []),
+    { id: 'rtask-0000bb', kind: 'record' as const, recordId: 'task-0000bb', opens: 'record' as const },
+    { id: 'rtask-0000ff', kind: 'record' as const, recordId: 'task-0000ff', opens: 'record' as const },
+  ], hidden: 0, more: false },
+  // 会議の準備 made more records than the record views read in one call (200): every readable one is still named.
+  'q-meeting': { items: Array.from({ length: 201 }, (_, i) => ({ id: `rtask-m${String(i).padStart(5, '0')}`, kind: 'record' as const, recordId: `task-m${String(i).padStart(5, '0')}`, opens: 'record' as const })), hidden: 0, more: false } })
+
 // Stage 2c: the handed consultation's cards, and its history's saves (a new card comes with one).
 const handedParts: Array<{ type: string; id: string; data: unknown }> = [{ type: 'data-approval', id: 'approval-a1', data: { id: 'a1' } }, { type: 'data-settle-proposal', id: 'settle-proposal-x', data: { id: 'x' } }]
 const historyChanged = emitter<{ companyId: string; sessionId?: string }>()
@@ -67,7 +77,17 @@ const historyChanged = emitter<{ companyId: string; sessionId?: string }>()
 }
 
 let revoked = false
-;(window as unknown as { __acbRevoke: () => void }).__acbRevoke = () => { revoked = true; changed.emit({ companyId: COMPANY }) }
+;(window as unknown as { __acbRevoke: () => void }).__acbRevoke = () => { revoked = true }
+// 「作ったもの」's readings: __acbHoldMade() holds the next one until __acbReleaseMade(); __acbMoreMade() adds a file and
+// tells とまり changed; __acbGoneMinutes() takes 議事録のまとめ's consultation off this computer.
+let holdNext = false
+let release: (() => void) | null = null
+let moreMade = false
+const W_ = window as unknown as Record<string, () => void>
+W_.__acbHoldMade = () => { holdNext = true; changed.emit({ companyId: COMPANY }) }
+W_.__acbReleaseMade = () => { release?.() }
+W_.__acbMoreMade = () => { moreMade = true; changed.emit({ companyId: COMPANY }) }
+W_.__acbGoneMinutes = () => { items = items.map(i => (i.id === 'q-minutes' ? { ...i, consultationFound: false } : i)); changed.emit({ companyId: COMPANY }) }
 
 const summary = (id: string, title: string): ChatSessionSummary => ({ id, companyId: COMPANY, title, createdAt: new Date(now - 60 * MIN).toISOString(), updatedAt: new Date(now - MIN).toISOString(), messageCount: 2, preview: '', sent: true })
 
@@ -78,13 +98,13 @@ installElectronAPI({
   getHandedConsultations: async () => items.flatMap(i => (i.handoff?.sessionId ? [i.handoff.sessionId] : [])),
   // Stage 2c: 会議の準備's consultation shows an approval card (mirrorable) and one other card waiting in its latest reply.
   // 「作ったもの」 (main checked them): 議事録のまとめ made a file and two records — one the member reads now, one not.
-  getTomariMade: async () => ({ 'q-minutes': { items: [
-    { id: 'f0', kind: 'file', path: '営業部/議事録.md', opens: 'app' },
-    { id: 'rtask-0000bb', kind: 'record', recordId: 'task-0000bb', opens: 'record' },
-    { id: 'rtask-0000ff', kind: 'record', recordId: 'task-0000ff', opens: 'record' },
-  ], hidden: 0, more: false },
-  // 会議の準備 made more records than the record views read in one call (200): every readable one is still named.
-  'q-meeting': { items: Array.from({ length: 201 }, (_, i) => ({ id: `rtask-m${String(i).padStart(5, '0')}`, kind: 'record' as const, recordId: `task-m${String(i).padStart(5, '0')}`, opens: 'record' as const })), hidden: 0, more: false } }),
+  getTomariMade: async () => {
+    const held = holdNext
+    holdNext = false
+    const extra = moreMade
+    if (held) await new Promise<void>(r => { release = r })
+    return madeNow(extra)
+  },
   getTomariHandedCards: async () => ({ 'q-meeting': { sessionId: 's-meeting', messageId: 'm-cards', parts: [...handedParts], others: 1 } }),
   onChatHistoryChanged: historyChanged.subscribe,
   onTomariChanged: changed.subscribe,

@@ -139,6 +139,19 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
 
   const [cards, setCards] = useState<{ scope: string; cards: Record<string, TomariHandedCards> } | null>(null)
   const [made, setMade] = useState<{ scope: string; root: string; made: Record<string, TomariMadeShown>; titles: Record<string, string | null> } | null>(null)
+  const madeSeq = useRef(0)
+  const titlesSeq = useRef(0)
+  // Made records' titles, read with the member's permission at this very reading (access may have been taken away since),
+  // in the record views' batches; until they come back, or for one not readable now, a record is counted only.
+  const readMadeTitles = useCallback(async (c: string, k: string, shownMade: Record<string, TomariMadeShown>) => {
+    const seq = ++titlesSeq.current
+    setMade(m => (m && m.scope === k && m.made === shownMade ? { ...m, titles: {} } : m))
+    const ids = [...new Set(Object.values(shownMade).flatMap(m => m.items.flatMap(i => (i.kind === 'record' ? [i.recordId] : []))))]
+    if (!ids.length) return
+    const titles: Record<string, string | null> = {}
+    for (let i = 0; i < ids.length; i += TITLE_BATCH) Object.assign(titles, await readAskedRecordTitles(c, ids.slice(i, i + TITLE_BATCH), reads) ?? {})
+    if (onScreen.current === k && titlesSeq.current === seq) setMade(m => (m && m.scope === k && m.made === shownMade ? { ...m, titles } : m))
+  }, [reads, onScreen])
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId || !shown) return undefined
     listener(undefined)
@@ -159,16 +172,12 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     // 「作ったもの」 (stage 2b): checked by main for the folder on screen, read again with each change of とまり.
     if (companyRoot) {
       const root = companyRoot
-      // Made records' titles are read again with every reading (access may have been taken away since), in the
-      // record views' batches; until they come back, or for one not readable now, a record is counted only.
-      void getTomariMade(c, root, reads).then(async made => {
-        if (onScreen.current !== k) return
+      // Only the latest reading lands (an older one coming back late never puts back what it read).
+      const seq = ++madeSeq.current
+      void getTomariMade(c, root, reads).then(made => {
+        if (onScreen.current !== k || madeSeq.current !== seq) return
         setMade({ scope: k, root, made, titles: {} })
-        const ids = [...new Set(Object.values(made).flatMap(m => m.items.flatMap(i => (i.kind === 'record' ? [i.recordId] : []))))]
-        if (!ids.length) return
-        const titles: Record<string, string | null> = {}
-        for (let i = 0; i < ids.length; i += TITLE_BATCH) Object.assign(titles, await readAskedRecordTitles(c, ids.slice(i, i + TITLE_BATCH), reads) ?? {})
-        if (onScreen.current === k) setMade(m => (m && m.scope === k && m.made === made ? { ...m, titles } : m))
+        void readMadeTitles(c, k, made)
       })
     }
     void getTomariAsked(c, reads).then(view => {
@@ -254,6 +263,10 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   }, [cardsNow, drawCard, openConsultation])
   const madeNow = made && made.scope === scope && made.root === companyRoot ? made.made : null
   const madeTitlesNow = made && made.scope === scope && made.root === companyRoot ? made.titles : null
+  // Unfolding 「作ったもの」 reads the titles again (nothing else may have told the app that access changed).
+  const onExpandMade = useCallback(() => {
+    if (companyId && made && made.scope === scope && made.root === companyRoot) void readMadeTitles(companyId, made.scope, made.made)
+  }, [companyId, made, scope, companyRoot, readMadeTitles])
   const recordTitle = useCallback((recordId: string) => madeTitlesNow?.[recordId], [madeTitlesNow])
   const onOpenRecord = useCallback((recordId: string) => { void runCommand('record.open', { recordId }).catch(() => {}) }, [])
   const onOpenMade = useCallback(async (requestId: string, itemId: string): Promise<string | null> => {
@@ -265,7 +278,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   }, [companyId, view, companyRoot, writes, openFile])
   const madeExtra = useCallback((requestId: string) => {
     const m = madeNow?.[requestId]
-    return m ? <TomariMadeList requestId={requestId} made={m} onOpen={onOpenMade} recordTitle={recordTitle} onOpenRecord={onOpenRecord} /> : null
+    return m ? <TomariMadeList requestId={requestId} made={m} onOpen={onOpenMade} recordTitle={recordTitle} onOpenRecord={onOpenRecord} onExpand={onExpandMade} /> : null
   }, [madeNow, onOpenMade, recordTitle, onOpenRecord])
   // A group's finishing (stage 2a): one press at a time per group; what it did comes back as main's next view.
   const finishes = view?.finishes
@@ -294,8 +307,9 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   // status asks, the cards still waiting, what the app recorded it made —, never a reply's words.
   const reportFor = useCallback((requestId: string): TomariReport | null => {
     const row = byId.get(requestId)
-    // Only a consultation とまり handed on (never a card in とまり's own conversation).
-    if (!row || row.group || row.open?.kind !== 'consultation' || !handedNow?.has(row.open.sessionId)) return null
+    // Only a consultation とまり handed on (never a card in とまり's own conversation); one no longer in this computer's
+    // history (`gone`, only ever a handed one) still says how it ended, without a link.
+    if (!row || row.group || !(row.open?.kind === 'gone' || (row.open?.kind === 'consultation' && handedNow?.has(row.open.sessionId)))) return null
     const m = madeNow?.[requestId]
     const found = cardsNow?.[requestId]
     return tomariReportOf({

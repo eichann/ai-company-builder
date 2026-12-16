@@ -11,13 +11,15 @@ interface Props {
   recordTitle?: (recordId: string) => string | null | undefined
   /** ［開く］ on a made record: the app's record tab (its own read decides what shows). */
   onOpenRecord?: (recordId: string) => void
+  /** The list was unfolded: records' titles are read again (access may have changed). */
+  onExpand?: () => void
 }
 
 /**
  * 「作ったもの」 under a row of 「頼んだこと」 (orchestrator design 2026-12-04 stage 2b): what main recorded and checked now
  * (I17, I18) — company paths it may name, cloud files never named, the rest counted. ［開く］ asks main by ids only.
  */
-export function TomariMadeList({ requestId, made, onOpen, recordTitle, onOpenRecord }: Props) {
+export function TomariMadeList({ requestId, made, onOpen, recordTitle, onOpenRecord, onExpand }: Props) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [said, setSaid] = useState<string | null>(null)
@@ -35,7 +37,7 @@ export function TomariMadeList({ requestId, made, onOpen, recordTitle, onOpenRec
   }
   return (
     <div data-tomari-made={requestId} className="mb-1 ml-2">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)}
+      <button type="button" aria-expanded={open} onClick={() => { if (!open) onExpand?.(); setOpen(o => !o) }}
         className="inline-flex items-center gap-1 text-caption font-normal text-link hover:text-link-hover">
         {open ? <CaretDown size={12} aria-hidden /> : <CaretRight size={12} aria-hidden />}{W.heading(count)}
       </button>
