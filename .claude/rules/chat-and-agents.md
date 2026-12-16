@@ -387,7 +387,8 @@ that run side by side, and report the merged result. Registry `capabilities.suba
   may post a review and notify, so it is not one; `approvals_show` / `minutes_read` lead to cards). Today:
   `records_my_turn`, `records_ai_turn`, `records_query`, `records_get`, `records_history`, `records_types`,
   `calendar_upcoming`, `tomari_requests_list`, `tomari_consultations_about`, `tomari_handed_results`. A tool marked so
-  is reviewed for exactly that. The hook (`readOnlySubagentRefusal`) refuses
+  is reviewed for exactly that (the app's own housekeeping — a history index brought up to date, a damaged state file
+  put back from its backup — is not a change: Codex review 2026-12-17). The hook (`readOnlySubagentRefusal`) refuses
   any other sub-agent type and any call inside a sub-agent that is not one of those tools, so a definition the CLI or
   the member's settings chose instead gains nothing. Writes, sends, cards and questions stay the parent's.
 - **A turn held to its files** (`files`, a held finishing) and an unattended step: no sub-agent (denied as before).

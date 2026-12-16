@@ -84,7 +84,8 @@ export interface RecordToolDescriptor {
   /**
    * Only reads: changes nothing anywhere (no record, no import from an outside system, no file) and shows no card, so a
    * read-only sub-agent may call it (chat-and-agents.md "Sub-agents"). `readOnly` is the MCP hint for the outside system
-   * and is not enough: a connector's 「取り込む」 is readOnly yet writes the record.
+   * and is not enough: a connector's 「取り込む」 is readOnly yet writes the record. The app's own housekeeping (an index
+   * brought up to date, a damaged file put back from its backup) is not a change.
    */
   pureRead?: true
 }
