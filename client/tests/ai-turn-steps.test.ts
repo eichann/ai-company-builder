@@ -232,8 +232,9 @@ test('a 返事のお願い (準備中 / 確かめ中) runs under follow-up with 
   assert.match(checkAiTurnSteps([step({ step: 'x', recordId: /^x-[a-z]{6}$/, claim: { action: 'start_reading', from: ['received', 'reading'] } })]) ?? '', /several from-states/)
 })
 
-// Owner report 2026-11-05: a 返事のお願い in 確かめ中 after the member's reply sat in 「AI が確かめている」.
-test('a 返事のお願い\'s due makes only its first draft urgent: checking a reply or drafting a nudge is never handed early; a task\'s due always counts', () => {
+// Owner report 2026-11-05: a 返事のお願い in 確かめ中 after the member's reply sat in 「AI が確かめている」. Owner decision
+// 2026-12-16: a first draft due soon was handed over with an empty reply box — a near deadline is a reason to draft.
+test('a 返事のお願い is never handed early for its due (its first draft, a check or a nudge: the AI drafts it); a task\'s due always counts', () => {
   const due = '2026-11-01'
   const queue = aiTurnQueue({ minutes: [], tasks: [
     item('reply_request-aaaaaaaa', 'ai', { state: 'preparing', due }),
@@ -242,7 +243,7 @@ test('a 返事のお願い\'s due makes only its first draft urgent: checking a 
     item('task-dddddddd', 'ai', { state: 'preparing', waitOver: true, due }),
   ] })
   assert.deepEqual(queue.map(q => [q.id, q.notUrgent === true]), [
-    ['reply_request-aaaaaaaa', false], ['reply_request-bbbbbbbb', true], ['reply_request-cccccccc', true], ['task-dddddddd', false],
+    ['reply_request-aaaaaaaa', true], ['reply_request-bbbbbbbb', true], ['reply_request-cccccccc', true], ['task-dddddddd', false],
   ])
 })
 

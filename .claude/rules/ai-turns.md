@@ -422,8 +422,9 @@ the server's run in `waiting_person` (a claim → `RUN_WAITING` → `taken`).
   The member's 「人に渡す」 and a hand-off without a state (an older build) stay until 「もう一度」.
 - **Due soon, but not this turn's due**: a step may say when the record's due is what its turn races
   (`dueIsTheAisTurn`; absent = always). The queue marks the others `notUrgent` and `handUrgent` never
-  hands them early. `follow-up`: only 準備中 not after a wait-over (the first draft) — a check of a reply
-  already sent, or a nudge, is past its due by nature and was handed at once.
+  hands them early. `follow-up`: never (owner decision 2026-12-16: a first draft due soon was handed over with an
+  empty reply box — a near deadline is a reason to draft, `inbox.md` "The AI's turn on the PC"; the due still orders
+  the queue); a check of a reply already sent, or a nudge, is past its due by nature and was handed at once.
 - **The words**: `FAILED_REASON` no longer says the AI judged (mostly Google refused and the app cannot
   tell); `logForToday` reads the old stored sentence as the new one.
 

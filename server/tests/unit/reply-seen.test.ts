@@ -5,7 +5,7 @@
  * itself is guarded): unreadable times, ambiguity, a pointer of another channel or record owner.
  */
 import { describe, expect, it } from 'vitest'
-import { addressedToSender, answersThread, inOwnThread, ownReplyEnds, plainlyNoAnswer, type OwnMessageSeen } from '../../../shared/core/reply-seen'
+import { addressedToSender, answersThread, inOwnThread, isReplyOfOurs, ownReplyEnds, plainlyNoAnswer, type OwnMessageSeen } from '../../../shared/core/reply-seen'
 
 const hers: OwnMessageSeen = {
   replierId: 'u-alice', occurredAt: '2026-11-02T01:30:00.000Z', sentFromAcb: false, automated: false, matched: 1, reachesSender: true, threadAgrees: true, addressed: true,
@@ -75,7 +75,9 @@ describe('reply-seen', () => {
     expect(addressedToSender({ ...mail, sender: null })).toBe(false)
     expect(addressedToSender({ ...mail, sender: '', addressees: [''] })).toBe(false)
     expect(addressedToSender({ ...mail, direct: true, addressees: ['bob@acme.example'] })).toBe(false)
-    expect(addressedToSender({ ...mail, sentFromAcb: true, addressees: [] })).toBe(true)
+    // ACB's own mail from the card still needs the sender among its recipients (it may go to another of the thread).
+    expect(addressedToSender({ ...mail, sentFromAcb: true, addressees: ['bob@acme.example'] })).toBe(false)
+    expect(addressedToSender({ ...mail, sentFromAcb: true })).toBe(true)
     const chat = { channel: 'chat' as const, direct: false, sentFromAcb: false, sender: 'slack:U0TANAKA', addressees: [] as string[], newestIsTheirs: true }
     expect(addressedToSender(chat)).toBe(true)
     expect(addressedToSender({ ...chat, newestIsTheirs: false })).toBe(false)
@@ -83,7 +85,16 @@ describe('reply-seen', () => {
     expect(addressedToSender({ ...chat, addressees: ['slack:!here'] })).toBe(false)
     expect(addressedToSender({ ...chat, addressees: ['slack:U0BOB', 'slack:U0TANAKA'], newestIsTheirs: false })).toBe(true)
     expect(addressedToSender({ ...chat, sender: null, addressees: ['slack:U0BOB'] })).toBe(false)
+    expect(addressedToSender({ ...chat, sender: null })).toBe(false)
     expect(addressedToSender({ ...chat, direct: true, addressees: ['slack:U0BOB'], newestIsTheirs: false })).toBe(true)
     expect(addressedToSender({ ...chat, sentFromAcb: true, addressees: ['slack:U0BOB'] })).toBe(true)
+  })
+
+  it('isReplyOfOurs: written to the sender, not automatic, not in another conversation — the gate of every effect', () => {
+    expect(isReplyOfOurs(hers)).toBe(true)
+    expect(isReplyOfOurs({ ...hers, threadAgrees: null })).toBe(true)
+    expect(isReplyOfOurs({ ...hers, addressed: false })).toBe(false)
+    expect(isReplyOfOurs({ ...hers, automated: true })).toBe(false)
+    expect(isReplyOfOurs({ ...hers, threadAgrees: false })).toBe(false)
   })
 })

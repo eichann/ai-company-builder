@@ -50,9 +50,10 @@ export const followUp = {
   // 準備中 and 確かめ中 have no start mark: the server's execution run alone decides which PC runs it.
   claim: { action: null, from: ['preparing', 'checking'] },
   settle: { done: ['open', 'waiting_reply', 'closed'], couldNot: [], closed: ['dropped'], working: 'preparing', putBack: null },
-  // The due is the reply's: it is what the first draft races. Checking a reply already sent, or a
-  // nudge after the wait (the due long past), is never handed early for it (owner report 2026-11-05).
-  dueIsTheAisTurn: r => r.state === 'preparing' && !r.waitOver,
+  // Never handed early for its due (owner decision 2026-12-16: a reply needed always comes with a draft — a near
+  // deadline is a reason to draft, not to hand over an empty box). Checking a reply already sent, or a nudge after the
+  // wait, never was (owner report 2026-11-05). The due still orders the queue: the nearest is drafted first.
+  dueIsTheAisTurn: () => false,
   tools: {
     recordTools: [
       'inbox_read', 'mail_recipients', 'mail_draft_create', 'reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close',

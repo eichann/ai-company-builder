@@ -1072,7 +1072,7 @@ describe('B4: the member already replied (Gmail, Slack, or somewhere ACB cannot 
   it('replied before the AI judged it: the message is handled, and the AI makes no 返事のお願い for an answered thread', () => {
     const first = mail()
     inbox.receive('a', 'u-alice', first)
-    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: null, from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
     const [row] = interactions()
     expect(stateOf(row.id).state).toBe('handled')
     expect(fieldsOf(row.id).needs_reply).toBe(false)
@@ -1122,7 +1122,7 @@ describe('B4: the member already replied (Gmail, Slack, or somewhere ACB cannot 
     const [row] = interactions()
     const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })).replyRequestId!
     // Her reply (sent from the card's draft) is seen: the AI's turn to check it.
-    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: null, from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
     expect(stateOf(rr).state).toBe('checking')
     const v = stateOf(rr).version
     const aiActor = { id: 'u-alice', kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-1' }
@@ -1854,9 +1854,11 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
   })
 
   it('not her answer: an automatic reply, a mail that did not go to the sender, or references naming two 来た連絡 end nothing', () => {
+    // An automatic message of hers, a mail not to the sender, another conversation of her mailbox: no reply of hers at
+    // all (owner decision 2026-12-16, `isReplyOfOurs`) — nothing moves.
     const a = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: a.first.threadRef, references: [a.first.messageId], automated: true }))
-    expect(stateOf(a.rr).state).toBe('checking')
+    expect(stateOf(a.rr).state).toBe('preparing')
     // A mail that did not go to the sender is no reply of hers at all (owner decision 2026-12-16): nothing moves.
     const b = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: b.first.threadRef, references: [b.first.messageId], to: [{ address: 'bob@acme.example' }] }))
@@ -1864,7 +1866,7 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
     // A conversation of her mailbox that is not the record's (its References still name it).
     const c = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: 'thread-elsewhere', references: [c.first.messageId] }))
-    expect(stateOf(c.rr).state).toBe('checking')
+    expect(stateOf(c.rr).state).toBe('preparing')
     // Two 来た連絡 named by one reply's References (a thread that split): which one it answers is not sure, even when
     // its conversation id is the first one's.
     const d = owed()
@@ -1900,7 +1902,7 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
     settings({ memberReply: 'close' })
     const a = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: a.first.threadRef, references: [a.first.messageId], automated: true }))
-    expect(stateOf(a.rr).state).toBe('checking')
+    expect(stateOf(a.rr).state).toBe('preparing')
     const b = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: b.first.threadRef, references: [b.first.messageId], to: [{ address: 'bob@acme.example' }] }))
     expect(stateOf(b.rr).state).toBe('preparing')
@@ -2323,7 +2325,7 @@ describe('返事が要る', () => {
     expect(await end()).toMatchObject({ ok: false, body: { code: 'ACTION_NOT_ALLOWED_IN_STATE' } })
     expect(stateOf(rr).state).toBe('preparing')
     // Her own reply in the thread: the AI checks it against the end condition, and may end it now.
-    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: null, from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
     expect(stateOf(rr).state).toBe('checking')
     ok(await end())
     expect(stateOf(rr).state).toBe('closed')

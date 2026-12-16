@@ -39,7 +39,7 @@ import { findPrivateScope } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { isDateValue } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
-import { addressedToSender, answersThread, inOwnThread, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
+import { addressedToSender, answersThread, inOwnThread, isReplyOfOurs, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
 import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import { parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type ScheduleReading } from '../../shared/core/reply-schedule'
@@ -723,7 +723,8 @@ export function createInboxService(deps: InboxDeps) {
     const newest = handle.inbox.messagesOf(interaction.id).filter(m => m.occurredAt <= msg.occurredAt)
       .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)).at(-1)
     const addressed = addressedToSender({
-      channel: msg.channel, direct: msg.channel === 'chat' && dmChannelOf(msg.messageId) !== null, sentFromAcb,
+      // Only ACB's own report of its send: the "may have" guess (a send in flight nearby) proves nothing of whom it went to.
+      channel: msg.channel, direct: msg.channel === 'chat' && dmChannelOf(msg.messageId) !== null, sentFromAcb: msg.sentFromAcb === true,
       sender: recordSender === null ? null : mail ? normalizeEmail(recordSender) : recordSender,
       addressees: [...msg.to, ...(msg.cc ?? [])].map(p => mail ? normalizeEmail(p.address) : p.address).filter((a): a is string => !!a),
       newestIsTheirs: newest?.direction === 'in',
@@ -746,11 +747,11 @@ export function createInboxService(deps: InboxDeps) {
     const at = clock.now()
     // Her own message: what is known about it, before it is kept (it must come after everything that came in).
     const own = outgoing ? ownMessageSeen(companyId, handle, interaction, msg, reporterId, how) : null
-    // Not written to whoever wrote what came in (a message to someone else in a thread of several people): no reply of
-    // the company at all — nothing moves, no draft is put away, nothing of it is kept (a later judgement still sees the
+    // Not written to whoever wrote what came in (a message to someone else in a thread of several people), automatic, or
+    // in another conversation of her mailbox (`isReplyOfOurs`): no reply of the company at all — nothing moves, no draft is put away, nothing of it is kept (a later judgement still sees the
     // thread waiting on her). The one rule (`addressedToSender`) for every path below: the 返事のお願い, 「返事は済み」 on
     // the tasks, thread-tidy's drafts, a message not judged yet. Matched by pointer alone: as unknown (false).
-    if (own !== null && !own.addressed) return !how.pointerOnly
+    if (own !== null && !isReplyOfOurs(own)) return !how.pointerOnly
     const answered = own !== null && answersThread(own, incomingOf(handle, interaction.id))
     const replies = replyRequestsOf(handle, interaction.id)
     // Who replied is named only when they can read the record (someone's own record never names another reader).
@@ -795,9 +796,8 @@ export function createInboxService(deps: InboxDeps) {
         if (moved.ok && answered && r.fields.assignee === reporterId) answeredHers = true
       }
       // Her reply went out there: her drafts made before it are out of date (put away, or 「古いかも」 when she touched
-      // one: thread-tidy.ts) — never offered to send as they were. An automatic message of hers, or one her own mailbox
-      // puts in another conversation (`threadAgrees` false), is no reply in this flow.
-      if (!msg.automated && own?.threadAgrees !== false) tidyDrafts(companyId, handle, interaction.id, { kind: 'our_reply', at: msg.occurredAt, by: reporterId }, msg.messageId)
+      // one: thread-tidy.ts) — never offered to send as they were. (What is no reply — `isReplyOfOurs` — never got here.)
+      tidyDrafts(companyId, handle, interaction.id, { kind: 'our_reply', at: msg.occurredAt, by: reporterId }, msg.messageId)
       // Not judged yet (or 確認待ち): the member answered it themselves — nothing is left to do.
       const cur = fieldsOf(handle, interaction.id)
       if (replies.length === 0 && (cur.state === 'received' || cur.state === 'unsure')) {
