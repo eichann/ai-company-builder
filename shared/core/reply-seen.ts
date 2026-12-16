@@ -38,6 +38,38 @@ export interface OwnMessageSeen {
   reachesSender: boolean | null
   /** Her own mailbox's conversation pointer against the record's: false when they disagree, null when not comparable. */
   threadAgrees: boolean | null
+  /** It was written to whoever wrote what came in (`addressedToSender`): false → no reply of hers at all. */
+  addressed: boolean
+}
+
+/**
+ * Who her message was written to, as the inbox knows it (owner decision 2026-12-16: in a thread of several people, a
+ * message of hers to someone else was taken as her reply — the 返事のお願い moved and its draft went away).
+ */
+export interface OwnMessageAddressing {
+  channel: 'email' | 'chat'
+  /** A one-to-one conversation (a chat DM): whatever she writes there is to the other side. */
+  direct: boolean
+  /** ACB sent it as the reply to this 来た連絡 (from its card): written to them by construction. */
+  sentFromAcb: boolean
+  /** Who wrote what came in, as the record keeps it (mail: the address, normalised; chat: the sender's id); null unknown. */
+  sender: string | null
+  /** Mail: her To and CC (normalised). Chat: everyone her message mentions (people and groups, broadcasts included). */
+  addressees: readonly string[]
+  /** The newest message ACB holds in this thread came in (is the other side's), not one of the company's. */
+  newestIsTheirs: boolean
+}
+
+/**
+ * The one rule for "her message is a reply to what came in", asked before anything moves (the 返事のお願い, its drafts,
+ * the tasks made from the message, a message not judged yet): a mail with the sender among its To / CC; a chat message
+ * in a DM, one that mentions the sender, or one that mentions nobody and follows their message; ACB's own reply from
+ * the card. A chat message that mentions only other people, a mail not to the sender, or a sender not known → no.
+ */
+export function addressedToSender(m: OwnMessageAddressing): boolean {
+  if (m.sentFromAcb || (m.channel === 'chat' && m.direct)) return true
+  if (m.sender !== null && m.sender !== '' && m.addressees.includes(m.sender)) return true
+  return m.channel === 'chat' && m.addressees.length === 0 && m.newestIsTheirs
 }
 
 /**
@@ -47,7 +79,7 @@ export interface OwnMessageSeen {
  * before (or at the same instant as) their newest one cannot be known to answer it.
  */
 export function answersThread(reply: OwnMessageSeen, incoming: ReadonlyArray<{ occurredAt: string }>): boolean {
-  if (reply.automated || reply.matched !== 1 || reply.reachesSender === false || reply.threadAgrees === false) return false
+  if (!reply.addressed || reply.automated || reply.matched !== 1 || reply.reachesSender === false || reply.threadAgrees === false) return false
   const at = Date.parse(reply.occurredAt)
   if (Number.isNaN(at) || incoming.length === 0) return false
   const times = incoming.map(m => Date.parse(m.occurredAt))
@@ -69,7 +101,7 @@ function sentAfter(reply: OwnMessageSeen, backToHerAt: string | null): boolean {
  * ends it (the company's 「すぐ終わりにする」 included); at most the AI checks.
  */
 export function plainlyNoAnswer(reply: OwnMessageSeen, backToHerAt: string | null): boolean {
-  return reply.automated || reply.reachesSender === false || reply.threadAgrees === false || !sentAfter(reply, backToHerAt)
+  return !reply.addressed || reply.automated || reply.reachesSender === false || reply.threadAgrees === false || !sentAfter(reply, backToHerAt)
 }
 
 /**

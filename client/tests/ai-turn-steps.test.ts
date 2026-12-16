@@ -320,3 +320,31 @@ test('task_wait_read answers in full only for a task the clock put in 準備中;
   assert.deepEqual(calls, ['GET /item/task-aaaaaaaa', 'GET /item/task-aaaaaaaa/history'])
   assert.match(await tools!.execute('task_wait_read', { recordId: 'interaction-bbbbbbbb' }), /入力が正しくありません/)
 })
+
+// Owner report 2026-12-16: cards judged 「返事が要る」 came with an empty reply box (12/16: 21 judgements, 7 drafts). The
+// AI was told it could hand over without a draft when information was missing or the deadline was near, and a check
+// after a reply that still needed one handed over without drafting it.
+test('a reply needed is always drafted before it is handed over: a near deadline or a gap is no reason to skip, the gap is marked', () => {
+  for (const m of [
+    inboxTriageFirstMessage({ id: 'interaction-aaaaaaaa', title: '見積のお願い' }, 3),
+    followUpFirstMessage({ id: 'reply_request-aaaaaaaa', title: '見積のお願い' }, 3),
+  ]) {
+    assert.match(m, /必ず下書きを作ってから渡す/)
+    assert.match(m, /期限が近いときこそ下書きを作る/)
+    assert.match(m, /分からないところは「〇〇はご確認ください」や（要確認：〇〇）/)
+    // The only ways to hand over without a draft: the thread unreadable, the draft refused.
+    const withoutDraft = m.split('\n').filter(l => l.includes('下書きなしで渡してよい'))
+    assert.ok(withoutDraft.length > 0, m)
+    for (const l of withoutDraft) assert.match(l, /スレッドが読めない・下書きの作成が断られたときだけ/)
+    for (const l of m.split('\n').filter(l => l.includes('hand_over'))) assert.ok(!/期限が近い|情報が足りない/.test(l), l)
+  }
+})
+
+test('a check after a reply that finds a reply still needed drafts it, then hands it over with the draft', () => {
+  const m = followUpFirstMessage({ id: 'reply_request-aaaaaaaa', title: '見積のお願い' }, 3)
+  const draftFirst = m.split('\n').find(l => l.includes('reply_request__hand_over の前に'))
+  assert.ok(draftFirst, m)
+  assert.match(draftFirst, /their_reply・our_reply とも/)
+  assert.match(draftFirst, /必ずその返事の下書きを作る/)
+  assert.match(draftFirst, /hand_over の links\.prepared に作った下書きの id/)
+})

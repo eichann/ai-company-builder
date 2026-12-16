@@ -528,6 +528,15 @@ describe('the event receiver: what becomes a signal', () => {
     expect(signals.map(s => [s.kind, s.userId, s.channelId, s.threadTs])).toEqual([['own', 'u1', 'D0ONE', null], ['own', 'u1', 'C0GENERAL', '17935.1']])
   })
 
+  // Owner decision 2026-12-16: in a thread of several people, her message to someone else is not her reply.
+  it('the member\'s own message says whom it mentions (ids and fixed words, never the text): herself left out', async () => {
+    await postEvent('c1', message('T0DIV', { user: 'U0ONE', text: 'MENTION-MARK <@U0TWO> <@U0ONE|me> <!subteam^S0SALES|@sales> <!here>', thread_ts: '17935.0' }))
+    await postEvent('c1', message('T0DIV', { user: 'U0ONE', text: '了解です', thread_ts: '17935.0' }))
+    const own = signals.filter(s => s.kind === 'own')
+    expect(own.map(s => s.mentions)).toEqual([['U0TWO', '!subteam:S0SALES', '!here'], []])
+    expect(JSON.stringify(signals)).not.toContain('MENTION-MARK')
+  })
+
   it('a Slack Connect channel is an outside message', async () => {
     await postEvent('c1', message('T0DIV', { text: '<@U0ONE> quote?', is_ext_shared_channel: true, user: 'U0EXT', user_team: 'T0EXT' }))
     expect(signals).toMatchObject([{ kind: 'mention', external: true, senderSlackUserId: 'U0EXT' }])

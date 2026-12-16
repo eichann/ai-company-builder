@@ -13,13 +13,19 @@ import type { AiTurnStepDefinition } from './types'
 
 const TITLE_MAX = 40
 
-/** The draft-then-hand-over part of a run (shared with follow-up.ts): a reply in the 連絡's own thread, never sent. */
+/**
+ * The draft-then-hand-over part of a run (shared with follow-up.ts): a reply in the 連絡's own thread, never sent.
+ * Always made when a reply is needed (owner decision 2026-12-16: cards judged 「返事が要る」 came with an empty reply
+ * box): a deadline near is a reason to draft, not to skip; what is not known is left marked in the draft for the member.
+ */
 export function replyDraftSteps(what: string): string[] {
   return [
     `   a. inbox_read の答えの item.recordId（もとの連絡）を interactionId にする。メールなら mail_recipients { interactionId } でスレッドの相手の ref を得る（アドレスは書かない）。`,
     `   b. mail_draft_create { interactionId, toRefs, subject, body } で${what}の下書きを作る（Slack の連絡なら interactionId と body だけ）。相手の文は引用しない。送られません。`,
-    '   c. 返事のお願いを reply_request__finish_prep にする：prep_summary に何を確かめて何を下書きしたかを1〜2文、links.prepared に作った下書きの id。',
-    '   下書きが作れないとき（情報が足りない・期限が近い・スレッドが読めない）は、reply_request__hand_over に理由を書いて私に渡す（できている下書きがあれば links.prepared に）。',
+    '      返事が要るときは、必ず下書きを作ってから渡す。期限が近いときこそ下書きを作る（私がすぐ送れるように）。',
+    '      分からないこと・決まっていないことがあっても下書きは作る：言えることを書き、分からないところは「〇〇はご確認ください」や（要確認：〇〇）のように、私が直す所がはっきり分かる形で残す（推測で埋めない）。',
+    '   c. 返事のお願いを reply_request__finish_prep にする：prep_summary に何を確かめて何を下書きしたかを1〜2文（要確認を残したならそれも）、links.prepared に作った下書きの id。',
+    '   下書きなしで渡してよいのは、スレッドが読めない・下書きの作成が断られたときだけ：reply_request__hand_over に理由を書いて私に渡す（できている下書きがあれば links.prepared に）。',
   ]
 }
 

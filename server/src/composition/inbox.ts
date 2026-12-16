@@ -113,7 +113,9 @@ export function slackSignalMessage(s: SlackSignal) {
     occurredAt: new Date(Math.floor(Number(s.ts) * 1000)).toISOString(),
     subject: null,
     from: own ? { address: `slack-member:${s.userId}`, memberId: s.userId } : { address: `slack:${s.senderSlackUserId ?? 'unknown'}`, name: s.senderName ?? null },
-    to: own ? [] : [{ address: `slack-member:${s.userId}`, memberId: s.userId }],
+    // Her own message: whom it mentions, in the same words as a sender's (`slack:<user>`), so the inbox can tell a reply
+    // to the one who wrote from a message to someone else (shared/core/reply-seen.ts `addressedToSender`).
+    to: own ? (s.mentions ?? []).map(u => ({ address: `slack:${u}` })) : [{ address: `slack-member:${s.userId}`, memberId: s.userId }],
     cc: [],
     outgoing: own,
   }
