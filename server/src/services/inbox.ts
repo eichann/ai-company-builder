@@ -42,7 +42,7 @@ import { RECORD_ID_RE } from '../../shared/core/records'
 import { answersThread, inOwnThread, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
 import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
 import {
-  draftFate, flowKeyOfMessage, flowKeyOfRecord, foldTarget, targetOf, tidiedAway, touchedByHand, THREAD_TIDY_WORDS, type FlowEvent, type FoldCandidate,
+  dmChannelOf, draftFate, draftOfContact, flowKeyOfMessage, flowKeyOfRecord, foldTarget, markedStale, targetOf, tidiedAway, touchedByHand, THREAD_TIDY_WORDS, type FlowEvent, type FoldCandidate,
 } from '../../shared/core/thread-tidy'
 import {
   INBOX_AI_TITLE_MAX, INBOX_CHANNELS, INBOX_NO_SUBJECT, type IncomingMessage, type IncomingParty, type InboxChannel, type InboxItemView, type InboxJudgementResult,
@@ -530,8 +530,9 @@ export function createInboxService(deps: InboxDeps) {
     if (alsoThread && interactionId) {
       for (const r of handle.records.candidates({ types: ['outbound_message'], link: { name: 'interaction', id: interactionId } }, 50)) ids.add(r.id)
     }
+    const started = new Set(handle.outbound.withStartedSend([...ids]))
     for (const row of handle.records.byIds([...ids])) {
-      if (row.type !== 'outbound_message' || row.removedAt !== null) continue
+      if (row.type !== 'outbound_message' || row.removedAt !== null || started.has(row.id)) continue
       const cur = fieldsOf(handle, row.id)
       if (cur.state !== 'draft') continue
       logFailure('draft discarded', deps.writer.transition(companyId, {
@@ -575,31 +576,45 @@ export function createInboxService(deps: InboxDeps) {
     for (const rr of handle.records.candidates({ types: ['reply_request'], link: { name: 'interaction', id: interactionId } }, 50)) {
       for (const l of handle.records.linksFrom([rr.id])) if (l.name === 'prepared' && l.targetId) ids.add(l.targetId)
     }
-    return [...ids]
+    return [...ids].filter(id => draftOfThisContact(handle, id, interactionId))
   }
+
+  /** Is the draft one of this 連絡's (`draftOfContact`): asked of the draft itself, never through a capped list. */
+  function draftOfThisContact(handle: CompanyData, draftId: string, interactionId: string): boolean {
+    const own = handle.records.linksFrom([draftId]).filter(l => l.name === 'interaction' && l.targetId).map(l => l.targetId as string)
+    if (own.length > 0) return draftOfContact(own, interactionId, false)
+    const preparedHere = handle.records.candidates({ types: ['reply_request'], link: { name: 'interaction', id: interactionId } }, 50)
+      .some(rr => handle.records.linksFrom([rr.id]).some(l => l.name === 'prepared' && l.targetId === draftId))
+    return draftOfContact(own, interactionId, preparedHere)
+  }
+
 
   /**
    * The flow moved on (`shared/core/thread-tidy.ts`): each reply draft of this 連絡 still in 下書き is judged once — put
    * away as out of date (`draft_tidied`, its author's ［戻す］ brings it back), or, a draft a person touched, kept with
    * the note 「古いかも」. Nothing with a send started is touched. Quiet: the card shows it when read.
    */
-  function tidyDrafts(companyId: string, handle: CompanyData, interactionId: string, event: FlowEvent): void {
-    const incoming = incomingOf(handle, interactionId)
-    for (const row of handle.records.byIds(draftIdsOf(handle, interactionId))) {
+  function tidyDrafts(companyId: string, handle: CompanyData, interactionId: string, event: FlowEvent, messageId: string): void {
+    // The message that moved the flow is never what an earlier draft answered.
+    const incoming = incomingOf(handle, interactionId).filter(m => m.messageId !== messageId)
+    const ids = draftIdsOf(handle, interactionId)
+    // Any send started (sending / sent / unknown), whatever the clock said when: never touched.
+    const started = new Set(handle.outbound.withStartedSend(ids))
+    for (const row of handle.records.byIds(ids)) {
       if (row.type !== 'outbound_message' || row.removedAt !== null) continue
       const cur = fieldsOf(handle, row.id)
       const ledger = handle.records.ledger(row.id)
-      const last = handle.outbound.lastSend(row.id)
+      const madeAt = ledger[0]?.at ?? ''
       const fate = draftFate({
-        state: cur.state, hasSend: last !== null && last.outcome !== 'not-sent', touchedByHand: touchedByHand(ledger),
-        targetAt: targetOf(incoming, ledger[0]?.at ?? ''),
+        state: cur.state, hasSend: started.has(row.id), touchedByHand: touchedByHand(ledger),
+        targetAt: targetOf(incoming, madeAt), madeAt, authorId: handle.outbound.mail(row.id)?.authorId ?? null,
       }, event)
       if (fate === 'retire') {
         logFailure('draft tidied', deps.writer.transition(companyId, {
           recordId: row.id, action: INBOX_ACTIONS.draftTidied, expectedVersion: cur.version, to: 'discarded',
           actor: INBOX_ACTOR, note: THREAD_TIDY_WORDS.retired, quiet: true,
         }))
-      } else if (fate === 'stale' && ledger.at(-1)?.action !== INBOX_ACTIONS.draftMaybeStale) {
+      } else if (fate === 'stale' && !markedStale(ledger, INBOX_ACTIONS.draftMaybeStale)) {
         logFailure('draft marked stale', deps.writer.transition(companyId, {
           recordId: row.id, action: INBOX_ACTIONS.draftMaybeStale, expectedVersion: cur.version, to: null,
           actor: INBOX_ACTOR, note: THREAD_TIDY_WORDS.stale, quiet: true,
@@ -616,10 +631,11 @@ export function createInboxService(deps: InboxDeps) {
     const key = flowKeyOfMessage(msg)
     if (key === null || owner !== reporterId) return null
     let ids: string[]
-    const dm = msg.channel === 'chat' ? /^(D[A-Z0-9]{1,40}):/.exec(msg.messageId) : null
+    const dm = msg.channel === 'chat' ? dmChannelOf(msg.messageId) : null
     if (dm) {
-      // A DM: the card of the newest message that came in there (a DM is one conversation).
-      const last = handle.inbox.latestIncoming('chat', `${dm[1]}:`, '', msg.occurredAt)
+      // A DM: the card of the newest message that came in there (a DM is one conversation). Any time: two Slack messages
+      // in the same millisecond, or one listed late, are judged by `foldTarget` against the card's newest.
+      const last = handle.inbox.latestIncoming('chat', `${dm}:`, '', '~')
       ids = last ? [last.interactionId] : []
     } else {
       ids = handle.records.candidates({
@@ -640,7 +656,7 @@ export function createInboxService(deps: InboxDeps) {
         lastIncomingAt: messages.filter(x => x.direction === 'in').map(x => x.occurredAt).sort().at(-1) ?? null,
       }
     })
-    const id = foldTarget(key, owner, reporterId, candidates)
+    const id = foldTarget(key, owner, reporterId, msg.occurredAt, candidates)
     return id ? rows.find(r => r.id === id) ?? null : null
   }
 
@@ -709,7 +725,6 @@ export function createInboxService(deps: InboxDeps) {
     if (outgoing) {
       // Someone of the company replied in the thread (spec §7-3: 返事と終わりは別 — the AI checks, or the setting ends it).
       const close = settingsOf(companyId).memberReply === 'close'
-      let repliedThere = false
       for (const r of replies) {
         // Hers, owed by her, answered (shared/core/reply-seen.ts): ended as her 「もう返した」 would (owner request
         // 2026-12-16), whatever the company's 「社内の誰かが返信したとき」 — that rule is for a colleague's reply and for what is
@@ -725,11 +740,10 @@ export function createInboxService(deps: InboxDeps) {
           actor: INBOX_ACTOR, note: end ? `${REPLIED_THERE[msg.channel]}${SEEN_AND_CLOSED}` : REPLIED_THERE[msg.channel], quiet: to === 'checking',
         })
         logFailure('member reply', moved)
-        if (moved.ok) repliedThere = true
       }
-      // The reply went out there: the drafts made before it are out of date (put away, or 「古いかも」 when a person
-      // touched one: thread-tidy.ts) — never offered to send as they were.
-      if (repliedThere || replies.length === 0) tidyDrafts(companyId, handle, interaction.id, { kind: 'our_reply' })
+      // Her reply went out there: her drafts made before it are out of date (put away, or 「古いかも」 when she touched
+      // one: thread-tidy.ts) — never offered to send as they were. An automatic message of hers is no reply.
+      if (!msg.automated) tidyDrafts(companyId, handle, interaction.id, { kind: 'our_reply', at: msg.occurredAt, by: reporterId }, msg.messageId)
       // Not judged yet (or 確認待ち): the member answered it themselves — nothing is left to do.
       const cur = fieldsOf(handle, interaction.id)
       if (replies.length === 0 && (cur.state === 'received' || cur.state === 'unsure')) {
@@ -756,10 +770,10 @@ export function createInboxService(deps: InboxDeps) {
       })
       logFailure('reply arrived', moved)
       // A nudge drafted for it is no longer wanted: never offered to send.
-      if (moved.ok && r.state !== 'waiting_reply') discardDrafts(companyId, handle, r.id, '相手から返事が来ました')
+      // The nudge's drafts: out of date now — put away or marked by the one rule below (never one a person touched, never one being sent).
     }
     // A newer message of theirs: a reply drafted for an earlier one is out of date (thread-tidy.ts).
-    tidyDrafts(companyId, handle, interaction.id, { kind: 'their_message', at: msg.occurredAt })
+    tidyDrafts(companyId, handle, interaction.id, { kind: 'their_message', at: msg.occurredAt }, msg.messageId)
     if (replies.length > 0) return true
     // Nothing open about it: a handled interaction is the AI's to judge again — and no longer the
     // member's 「済んだ」 (`settled_by`, interaction 6: what 今日終わったこと lists).
@@ -1749,7 +1763,7 @@ export function createInboxService(deps: InboxDeps) {
       if (!featureOn(member.companyId)) return featureOff()
       if (!readable(member, interactionId, 'interaction')) return notFound()
       const draft = readable(member, draftId, 'outbound_message')
-      if (!draft || handle.outbound.mail(draftId)?.authorId !== member.userId || !draftIdsOf(handle, interactionId).includes(draftId)) return notFound()
+      if (!draft || handle.outbound.mail(draftId)?.authorId !== member.userId || !draftOfThisContact(handle, draftId, interactionId)) return notFound()
       const expected = isObject(body) ? body.expectedVersion : undefined
       if (typeof expected !== 'number' || !Number.isInteger(expected)) return refuse('bad-request', 'expectedVersion が要ります', { code: 'BAD_REQUEST' })
       return deps.transactions.run((): Outcome<InboxDraftRestoreResult> => {

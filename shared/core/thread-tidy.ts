@@ -32,6 +32,11 @@ export interface FlowRecordFields {
 
 const DM_ID = /^(D[A-Z0-9]{1,40}):/
 
+/** The Slack DM channel a chat message id (`<channel>:<ts>`) is in, or null (a channel, a mail). */
+export function dmChannelOf(messageId: unknown): string | null {
+  return typeof messageId === 'string' ? DM_ID.exec(messageId)?.[1] ?? null : null
+}
+
 /**
  * The flow a message belongs to, or null when it has none ACB can name: a chat message in a DM → the DM; a chat
  * message inside a thread → that thread; a mail with a thread pointer → that conversation (of the mailbox that read it).
@@ -39,8 +44,8 @@ const DM_ID = /^(D[A-Z0-9]{1,40}):/
  */
 export function flowKeyOfMessage(msg: FlowMessage): string | null {
   if (msg.channel === 'chat') {
-    const dm = DM_ID.exec(msg.messageId)
-    if (dm) return `chat-dm:${dm[1]}`
+    const dm = dmChannelOf(msg.messageId)
+    if (dm) return `chat-dm:${dm}`
     return (msg.references ?? []).length > 0 && typeof msg.threadRef === 'string' && msg.threadRef !== '' ? `chat-thread:${msg.threadRef}` : null
   }
   return typeof msg.threadRef === 'string' && msg.threadRef !== '' ? `mail:${msg.threadRef}` : null
@@ -50,8 +55,8 @@ export function flowKeyOfMessage(msg: FlowMessage): string | null {
 export function flowKeyOfRecord(f: FlowRecordFields): string | null {
   const thread = typeof f.thread_ref === 'string' && f.thread_ref !== '' ? f.thread_ref : null
   if (f.channel === 'chat') {
-    const dm = typeof f.message_id === 'string' ? DM_ID.exec(f.message_id) : null
-    if (dm) return `chat-dm:${dm[1]}`
+    const dm = dmChannelOf(f.message_id)
+    if (dm) return `chat-dm:${dm}`
     return thread ? `chat-thread:${thread}` : null
   }
   if (f.channel === 'email') return thread ? `mail:${thread}` : null
@@ -80,13 +85,22 @@ const IN_FRONT_STATES: readonly string[] = ['received', 'unsure', 'replied']
  * The card a new message of the other side joins, or null (a new card, as before). Only the owner's own record
  * (持ち主だけ, theirs to handle) whose first message her own connector read, in the same flow, and still in front of her
  * — not judged yet, 確認待ち, in the reply check, or with a 返事のお願い / やること open. One that is over (対応済み with
- * nothing open, やることにしなかった) is not joined: the new message is a new card. Of several, the newest.
+ * nothing open, やることにしなかった) is not joined: the new message is a new card. A message older than the card's newest
+ * one (listed late) does not join either: it must not move the card on as if it were their latest word. Of several,
+ * the newest.
  */
-export function foldTarget(key: string | null, owner: string, reporter: string, candidates: readonly FoldCandidate[]): string | null {
+export function foldTarget(key: string | null, owner: string, reporter: string, at: string, candidates: readonly FoldCandidate[]): string | null {
   if (key === null || owner !== reporter) return null
+  const when = Date.parse(at)
+  if (!Number.isFinite(when)) return null
+  const notOlder = (c: FoldCandidate) => {
+    if (c.lastIncomingAt === null) return true
+    const last = Date.parse(c.lastIncomingAt)
+    return Number.isFinite(last) && when >= last
+  }
   const fits = candidates.filter(c => c.flowKey === key && c.personalOwner === owner && c.assignee === owner
     && c.firstReporterId === reporter && c.state !== 'excluded'
-    && (IN_FRONT_STATES.includes(c.state ?? '') || c.openWork))
+    && (IN_FRONT_STATES.includes(c.state ?? '') || c.openWork) && notOlder(c))
   if (fits.length === 0) return null
   return [...fits].sort((a, b) => (b.lastIncomingAt ?? '').localeCompare(a.lastIncomingAt ?? ''))[0].id
 }
@@ -95,8 +109,8 @@ export function foldTarget(key: string | null, owner: string, reporter: string, 
 export type FlowEvent =
   /** A message of the other side came, at `at` (its own time). */
   | { kind: 'their_message'; at: string }
-  /** Someone of the company replied in the flow (the member, from ACB or straight from Gmail / Slack). */
-  | { kind: 'our_reply' }
+  /** A member replied in the flow (from ACB or straight from Gmail / Slack): who (`by`), at `at` (the message's time). */
+  | { kind: 'our_reply'; at: string; by: string }
 
 /** A reply draft of the flow, as the service reads it. */
 export interface DraftFacts {
@@ -107,6 +121,10 @@ export interface DraftFacts {
   touchedByHand: boolean
   /** The newest message of the other side the flow had when the draft was made (ISO), or null when none. */
   targetAt: string | null
+  /** When the draft was made (its first ledger entry, ISO). */
+  madeAt: string
+  /** Whose draft it is (the mail's author), null when not known. */
+  authorId: string | null
 }
 
 export type DraftFate = 'keep' | 'retire' | 'stale'
@@ -118,13 +136,18 @@ export type DraftFate = 'keep' | 'retire' | 'stale'
  */
 export function draftFate(d: DraftFacts, event: FlowEvent): DraftFate {
   if (d.state !== 'draft' || d.hasSend) return 'keep'
+  const at = Date.parse(event.at)
+  if (!Number.isFinite(at)) return 'keep'
   if (event.kind === 'their_message') {
-    const at = Date.parse(event.at)
-    if (!Number.isFinite(at)) return 'keep'
-    if (d.targetAt !== null) {
-      const target = Date.parse(d.targetAt)
-      if (!Number.isFinite(target) || !(at > target)) return 'keep'
-    }
+    // Which message the draft answers is not known (none seen when it was made): never put away for theirs.
+    if (d.targetAt === null) return 'keep'
+    const target = Date.parse(d.targetAt)
+    if (!Number.isFinite(target) || !(at > target)) return 'keep'
+  } else {
+    // Only the draft's own author replying, after the draft was made, makes it out of date: a colleague's mail in the
+    // thread, or a reply older than the draft (listed late), leaves it as it is.
+    const made = Date.parse(d.madeAt)
+    if (d.authorId === null || event.by !== d.authorId || !Number.isFinite(made) || !(at > made)) return 'keep'
   }
   return d.touchedByHand ? 'stale' : 'retire'
 }
@@ -150,6 +173,15 @@ export function markedStale(ledger: ReadonlyArray<{ action: string; actorKind: s
 export function tidiedAway(ledger: ReadonlyArray<{ action: string; actorId: string }>, tidiedAction: string, inboxActorId: string): boolean {
   const last = ledger[ledger.length - 1]
   return !!last && last.action === tidiedAction && last.actorId === inboxActorId
+}
+
+/**
+ * Is a reply draft one of this 連絡's? A draft that names a 連絡 (its own `interaction` link) belongs to that one only; a
+ * draft that names none belongs to the 連絡 whose 返事のお願い prepared it. So a `prepared` link to another 連絡's draft
+ * never lets this flow put it away, show it or bring it back.
+ */
+export function draftOfContact(ownInteractionIds: readonly string[], interactionId: string, preparedHere: boolean): boolean {
+  return ownInteractionIds.length > 0 ? ownInteractionIds.includes(interactionId) : preparedHere
 }
 
 /** At most this many put-away drafts are offered back on one card. */

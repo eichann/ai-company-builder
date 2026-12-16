@@ -186,16 +186,23 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
     `received` (not a department's, not 確認待ち / excluded), reported by that same member, with no known reference, joins
     the newest interaction of the same flow that is **hers** (`personal_owner` and assignee), **first reported by her**
     (a conversation id is one mailbox's), and **still in front of her** (届いた / 確認待ち / 返事のあとを確かめる, or with open
-    work: `openWork`). Ledger: a quiet note `flow_joined` (「同じやりとりの新しいメッセージを、この連絡にまとめました」, actor
+    work: `openWork`), and **not newer than the message** (one listed late, older than the card's newest, is a card of its
+    own: it must not move the card on). Ledger: a quiet note `flow_joined` (「同じやりとりの新しいメッセージを、この連絡にまとめました」, actor
     `acb:inbox`), then exactly what a continuation does (`continueThread`: handled → received, 返事待ち → checking). Nothing
     is deleted: every message stays in `inbox_messages` and in the thread read. A DM 連絡 reads each joined message's own
     pointer (`dmFlowPointers`, the newest 5) and its reply goes under the newest one (`replyPointerOf`). Over cards (対応済み
     with nothing open) take nothing: the message is a new card. Piles made before the change are not merged; a join is
     not split back.
-  - **Reply drafts out of date** (`tidyDrafts` → `draftFate`, from `continueThread`): when **her reply** is seen in the
-    flow (`our_reply`), or **a newer message of theirs** arrives (`their_message`: its time after the newest incoming
-    message the draft was made after, `targetOf`; one listed late, not newer, changes nothing), each reply draft of the
-    連絡 (the `interaction` link and each 返事のお願い's `prepared`) still in `draft` with no send started is
+  - **Reply drafts out of date** (`tidyDrafts` → `draftFate`, from `continueThread`): when **her own reply** is seen in
+    the flow after the draft was made (`our_reply`: the draft's author, `outbound_mail.author_id`, is the replier and the
+    reply's time is after the draft's first entry — a colleague's mail in the thread, an automatic message or a reply
+    listed late changes nothing; whether a 返事のお願い moved does not matter), or **a newer message of theirs** arrives
+    (`their_message`: its time after the newest incoming message the draft was made after, `targetOf`, the arriving message
+    itself left out; none known → kept; one listed late, not newer, changes nothing), each reply draft **of this 連絡**
+    (`draftOfContact`: a draft naming a 連絡 by its own `interaction` link belongs to that one only; one naming none, to the
+    連絡 whose 返事のお願い prepared it — so a `prepared` link to another 連絡's draft never reaches it; asked of the draft
+    itself, never through a capped list) still in `draft` with **no send ever started** (`withStartedSend`: sending / sent /
+    unknown, whatever the clock said) is
     - **put away** (`discarded`, action `draft_tidied`, note 「古くなったので片付けました」, actor `acb:inbox`, quiet) when no
       person touched it (the AI's), or
     - **kept and marked** (`draft_maybe_stale`, a note entry, once until touched again) when a person did (an entry of
@@ -205,7 +212,13 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
     one: the same 404), only while its newest entry is that put-away (`tidiedAway`; else 409 `NOT_TIDIED`), at the version
     read (`VERSION_CONFLICT`), with its body kept (`DRAFT_GONE`). Back to `draft` as her own act (`draft_tidy_restored`),
     so it is never put away again by itself. The card lists her put-away drafts (`ContactView.tidiedDrafts`, newest 3).
+  - The nudge's drafts when their reply comes after a `wait_over` go through the same rule (before, they were all discarded,
+    a person's and one being sent included). 「もう返した」's discard (`discardDrafts`) now skips a draft with a send started.
   - 返事のお願い is unchanged (#1246 closes it on her reply); nothing sent is touched.
+  - **Limits** (Codex review, left for later): a put-away draft keeps its body until restored or the mail service's own
+    retention reaches it as for every discarded draft (the existing 「もう返した」 discard does the same); a draft kept as
+    「古いかも」 still sends where it was made to go (a DM draft under the message it answered); two Slack messages whose
+    times fall in one millisecond are ordered by id.
   - Tests: `server/tests/unit/thread-tidy.test.ts` (each flow joined, never into another's / another mailbox's / a
     department's / an over card, a channel's top level alone; put away vs 古いかも on their message and on her reply; a late
     message and a started send left alone; ［戻す］ the author's alone; the core rule) — mutation-checked;

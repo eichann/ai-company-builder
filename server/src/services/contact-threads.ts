@@ -17,7 +17,7 @@ import type { RecordRow } from '../ports/records'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { INBOX_ACTIONS, INBOX_ACTOR } from '../../shared/core/core-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
-import { CONTACT_TIDIED_MAX, markedStale, tidiedAway } from '../../shared/core/thread-tidy'
+import { CONTACT_TIDIED_MAX, draftOfContact, markedStale, tidiedAway } from '../../shared/core/thread-tidy'
 import type {
   ContactFinishResult, ContactPartResult, ContactReplyEnd, ContactReplyView, ContactUndoResult, ContactView,
 } from '../../shared/types/inbox'
@@ -179,6 +179,8 @@ export function createContactThreads(deps: ContactThreadDeps) {
       // Her own drafts the flow put away as out of date, still restorable (［戻す］): newest first.
       const tidiedDrafts = handle.records.byIds([...new Set([...threadDrafts, ...allPrepared])])
         .filter(r => r.type === 'outbound_message' && r.removedAt === null && reader.record(r) && handle.outbound.mail(r.id)?.authorId === member.userId)
+        // One of this contact's (`draftOfContact`): a prepared link to another contact's draft offers nothing here.
+        .filter(r => draftOfContact(handle.records.linksFrom([r.id]).filter(l => l.name === 'interaction' && l.targetId).map(l => l.targetId as string), asked.id, allPrepared.includes(r.id)))
         .map(r => ({ id: r.id, ...stateOf(handle, r.id), ledger: handle.records.ledger(r.id) }))
         .filter(d => d.state === 'discarded' && tidiedAway(d.ledger, INBOX_ACTIONS.draftTidied, INBOX_ACTOR.id))
         .sort((a, b) => (b.ledger.at(-1)?.at ?? '').localeCompare(a.ledger.at(-1)?.at ?? ''))

@@ -12,6 +12,7 @@
  * owner's). A record that is unreadable, missing, another company's or has no
  * 連絡 answers the same 404.
  */
+import { dmChannelOf } from '../../shared/core/thread-tidy'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { OutboundChannel, OutboundMailState } from '../../shared/types/outbound-mail'
@@ -64,7 +65,7 @@ export const DM_FLOW_READ_MAX = 5
  * a mail conversation is read through its one thread pointer.
  */
 export function dmFlowPointers(handle: ReturnType<CompanyDataSource['forCompany']>, interactionId: string, fields: Record<string, LedgerValue>): Array<Extract<ThreadPointer, { kind: 'chat' }>> {
-  if (typeof fields.message_id !== 'string' || !/^D[A-Z0-9]{1,40}:/.test(fields.message_id)) return []
+  if (dmChannelOf(fields.message_id) === null) return []
   const refs = handle.inbox.messagesOf(interactionId)
     .filter(m => m.direction === 'in' && m.sourceRef !== null)
     .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
@@ -73,9 +74,13 @@ export function dmFlowPointers(handle: ReturnType<CompanyDataSource['forCompany'
   return refs.slice(-DM_FLOW_READ_MAX)
 }
 
-/** Where a reply to the 連絡 goes: a DM flow's newest message, else the 連絡's own thread pointer. */
+/**
+ * Where a reply to the 連絡 goes: a DM flow that newer messages joined → under its newest message; else (one message, a
+ * thread, a mail) the 連絡's own thread pointer, as before.
+ */
 export function replyPointerOf(handle: ReturnType<CompanyDataSource['forCompany']>, interactionId: string, fields: Record<string, LedgerValue>): ThreadPointer | null {
-  return dmFlowPointers(handle, interactionId, fields).at(-1) ?? threadPointerOf(fields)
+  const dm = dmFlowPointers(handle, interactionId, fields)
+  return dm.length > 1 ? dm[dm.length - 1] : threadPointerOf(fields)
 }
 
 /** The mail thread's id: the pointer's own, else the one of the message it points at (read with the member's permission). */

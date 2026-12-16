@@ -26,7 +26,7 @@ import { createContactThreads, type ContactThreads } from '../../src/services/co
 import { slackSignalMessage } from '../../src/composition/inbox'
 import type { Member } from '../../src/services/access'
 import { defaultTaskSettings } from '../../../shared/core/task-settings'
-import { draftFate, flowKeyOfMessage, flowKeyOfRecord, foldTarget, markedStale, targetOf, type FoldCandidate } from '../../../shared/core/thread-tidy'
+import { draftFate, draftOfContact, flowKeyOfMessage, flowKeyOfRecord, foldTarget, markedStale, targetOf, type FoldCandidate } from '../../../shared/core/thread-tidy'
 import type { IncomingMessage } from '../../../shared/types/inbox'
 import { concernedOver } from '../helpers/concerned'
 
@@ -263,6 +263,18 @@ describe('返事の下書き: out of date in the flow', () => {
       expect(inbox.restoreDraft(m(who), contact, ai, { expectedVersion: stateOf(ai).version })).toEqual(missing)
     }
     expect(stateOf(ai).state).toBe('discarded')
+    // One she can read but did not write (another member's mail): not hers to bring back.
+    const notHers = writer.create('a', {
+      type: 'outbound_message', title: 'Re: お見積り', personalOwner: 'u-alice',
+      fields: { assignee: 'u-alice', requested_by: 'u-alice', channel: 'email' }, links: { interaction: [row.id] },
+      actor: AI('u-alice'), note: '', quiet: true,
+    })
+    if (!notHers.ok) throw new Error(notHers.reason)
+    handle().outbound.insertMail({ messageId: notHers.record.id, authorId: 'u-bob', fromEmail: EMAILS['u-bob'], meetingId: null, bundleId: null, createdAt: TS, finishedAt: null, bodyDeletedAt: null })
+    tick(20)
+    inbox.receive('a', 'u-alice', mail('t1', 20))
+    expect(stateOf(notHers.record.id).state).toBe('discarded')
+    expect(inbox.restoreDraft(m('u-alice'), row.id, notHers.record.id, { expectedVersion: stateOf(notHers.record.id).version })).toEqual(missing)
     // A stale version: nothing written.
     const stale = inbox.restoreDraft(m('u-alice'), row.id, ai, { expectedVersion: stateOf(ai).version - 1 })
     expect(stale.ok).toBe(false)
@@ -270,7 +282,61 @@ describe('返事の下書き: out of date in the flow', () => {
   })
 })
 
+describe('Codex review: never a draft she still needs', () => {
+  it('a nudge she edited is kept (古いかも) when their reply comes; one being sent is left alone', () => {
+    inbox.receive('a', 'u-alice', mail('t1', 0))
+    const [row] = interactions()
+    const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })).replyRequestId!
+    tick(2)
+    const hers = draft(row.id, { id: 'u-alice', kind: 'human', source: null })
+    const sending = draft(row.id, AI('u-alice'))
+    handle().records.replaceLinks(rr, [...handle().records.linksFrom([rr]),
+      { sourceId: rr, name: 'prepared', position: 8, targetId: hers, targetPath: null },
+      { sourceId: rr, name: 'prepared', position: 9, targetId: sending, targetPath: null }])
+    handle().outbound.startSend({ id: 'send-1', messageId: sending, version: 1, hash: `sha256:${'0'.repeat(64)}`, by: 'u-alice', startedAt: at(2), outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null })
+    // Into 返事待ち, then the clock's wait over (a nudge), then their reply.
+    const v = stateOf(rr).version
+    handle().records.writeState({ recordId: rr, state: 'waiting_reply', fields: stateOf(rr).fields, version: v + 1, updatedAt: at(3) }, v)
+    const over = writer.transition('a', { recordId: rr, action: 'wait_over', expectedVersion: v + 1, to: 'preparing', actor: { id: 'acb:clock', kind: 'external', source: null }, quiet: true })
+    if (!over.ok) throw new Error(over.reason)
+    tick(30)
+    inbox.receive('a', 'u-alice', mail('t1', 30))
+    expect(stateOf(hers).state).toBe('draft')
+    expect(ledger(hers).at(-1)?.action).toBe('draft_maybe_stale')
+    expect(stateOf(sending).state).toBe('draft')
+    expect(ledger(sending).map(e => e.action)).not.toContain('draft_tidied')
+  })
+
+  it('a colleague\'s reply in her thread (sent to her too) leaves her drafts alone; only her own reply after the draft counts', () => {
+    inbox.receive('a', 'u-alice', mail('t1', 0))
+    const [row] = interactions()
+    tick(2)
+    const ai = draft(row.id, AI('u-alice'))
+    tick(5)
+    const bobs = mail('t1', 5, { from: { address: 'bob@acme.example' }, to: [{ address: 'tanaka@client.example' }], cc: [{ address: 'alice@acme.example' }], outgoing: true })
+    inbox.receive('a', 'u-bob', bobs)
+    expect(stateOf(ai).state).toBe('draft')
+    // Hers, but written before the draft (listed late): not a reason either.
+    inbox.receive('a', 'u-alice', mail('t1', 1, { from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    expect(stateOf(ai).state).toBe('draft')
+  })
+
+  it('a prepared link to another 連絡\'s draft never lets this flow put it away or bring it back', () => {
+    inbox.receive('a', 'u-alice', mail('t1', 0))
+    inbox.receive('a', 'u-alice', mail('t9', 0))
+    const [row, other] = interactions()
+    const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })).replyRequestId!
+    tick(2)
+    const theirs = draft(other.id, AI('u-alice'))
+    handle().records.replaceLinks(rr, [...handle().records.linksFrom([rr]), { sourceId: rr, name: 'prepared', position: 9, targetId: theirs, targetPath: null }])
+    tick(10)
+    inbox.receive('a', 'u-alice', mail('t1', 10))
+    expect(stateOf(theirs).state).toBe('draft')
+  })
+})
+
 describe('the rule (shared/core/thread-tidy.ts)', () => {
+  const NOW = '2026-11-02T03:00:00.000Z'
   const base: FoldCandidate = { id: 'i1', flowKey: 'chat-dm:D1', personalOwner: 'u', assignee: 'u', firstReporterId: 'u', state: 'received', openWork: false, lastIncomingAt: '2026-11-02T01:00:00.000Z' }
 
   it('flow keys: a DM, a thread, a mail conversation; a channel\'s top-level message none', () => {
@@ -284,28 +350,40 @@ describe('the rule (shared/core/thread-tidy.ts)', () => {
   })
 
   it('fold target: hers, read first by her, same flow, still in front of her; the newest of several', () => {
-    expect(foldTarget('chat-dm:D1', 'u', 'u', [base])).toBe('i1')
-    expect(foldTarget(null, 'u', 'u', [base])).toBeNull()
-    expect(foldTarget('chat-dm:D1', 'u', 'v', [base])).toBeNull()
-    expect(foldTarget('chat-dm:D2', 'u', 'u', [base])).toBeNull()
-    expect(foldTarget('chat-dm:D1', 'u', 'u', [{ ...base, personalOwner: null }])).toBeNull()
-    expect(foldTarget('chat-dm:D1', 'u', 'u', [{ ...base, assignee: 'v' }])).toBeNull()
-    expect(foldTarget('chat-dm:D1', 'u', 'u', [{ ...base, firstReporterId: 'v' }])).toBeNull()
-    expect(foldTarget('chat-dm:D1', 'u', 'u', [{ ...base, state: 'handled' }])).toBeNull()
-    expect(foldTarget('chat-dm:D1', 'u', 'u', [{ ...base, state: 'handled', openWork: true }])).toBe('i1')
-    expect(foldTarget('chat-dm:D1', 'u', 'u', [{ ...base, state: 'excluded', openWork: true }])).toBeNull()
-    expect(foldTarget('chat-dm:D1', 'u', 'u', [base, { ...base, id: 'i2', lastIncomingAt: '2026-11-02T02:00:00.000Z' }])).toBe('i2')
+    expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [base])).toBe('i1')
+    expect(foldTarget(null, 'u', 'u', NOW, [base])).toBeNull()
+    expect(foldTarget('chat-dm:D1', 'u', 'v', NOW, [base])).toBeNull()
+    expect(foldTarget('chat-dm:D2', 'u', 'u', NOW, [base])).toBeNull()
+    expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [{ ...base, personalOwner: null }])).toBeNull()
+    expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [{ ...base, assignee: 'v' }])).toBeNull()
+    expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [{ ...base, firstReporterId: 'v' }])).toBeNull()
+    expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [{ ...base, state: 'handled' }])).toBeNull()
+    expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [{ ...base, state: 'handled', openWork: true }])).toBe('i1')
+    expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [{ ...base, state: 'excluded', openWork: true }])).toBeNull()
+    expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [base, { ...base, id: 'i2', lastIncomingAt: '2026-11-02T02:00:00.000Z' }])).toBe('i2')
+    // A message older than the card's newest (listed late) does not move it on.
+    expect(foldTarget('chat-dm:D1', 'u', 'u', '2026-11-02T00:30:00.000Z', [base])).toBeNull()
+    expect(draftOfContact(['i1'], 'i1', false)).toBe(true)
+    expect(draftOfContact(['i2'], 'i1', true)).toBe(false)
+    expect(draftOfContact([], 'i1', true)).toBe(true)
+    expect(draftOfContact([], 'i1', false)).toBe(false)
   })
 
   it('draft fate: only a draft with no send; newer than its target; a person\'s is marked, not put away', () => {
-    const d = { state: 'draft', hasSend: false, touchedByHand: false, targetAt: '2026-11-02T01:00:00.000Z' }
+    const d = { state: 'draft', hasSend: false, touchedByHand: false, targetAt: '2026-11-02T01:00:00.000Z', madeAt: '2026-11-02T01:01:00.000Z', authorId: 'u' }
+    const ours = { kind: 'our_reply' as const, at: '2026-11-02T01:05:00.000Z', by: 'u' }
     expect(draftFate(d, { kind: 'their_message', at: '2026-11-02T01:05:00.000Z' })).toBe('retire')
     expect(draftFate(d, { kind: 'their_message', at: '2026-11-02T01:00:00.000Z' })).toBe('keep')
     expect(draftFate(d, { kind: 'their_message', at: 'not a time' })).toBe('keep')
-    expect(draftFate({ ...d, targetAt: null }, { kind: 'their_message', at: '2026-11-02T01:05:00.000Z' })).toBe('retire')
-    expect(draftFate({ ...d, touchedByHand: true }, { kind: 'our_reply' })).toBe('stale')
-    expect(draftFate({ ...d, hasSend: true }, { kind: 'our_reply' })).toBe('keep')
-    expect(draftFate({ ...d, state: 'sent' }, { kind: 'our_reply' })).toBe('keep')
+    expect(draftFate({ ...d, targetAt: null }, { kind: 'their_message', at: '2026-11-02T01:05:00.000Z' })).toBe('keep')
+    expect(draftFate({ ...d, targetAt: null }, ours)).toBe('retire')
+    expect(draftFate({ ...d, touchedByHand: true }, ours)).toBe('stale')
+    expect(draftFate({ ...d, hasSend: true }, ours)).toBe('keep')
+    expect(draftFate({ ...d, state: 'sent' }, ours)).toBe('keep')
+    // Someone else's reply, or one older than the draft: not a reason.
+    expect(draftFate(d, { ...ours, by: 'v' })).toBe('keep')
+    expect(draftFate(d, { ...ours, at: '2026-11-02T01:00:30.000Z' })).toBe('keep')
+    expect(draftFate({ ...d, authorId: null }, ours)).toBe('keep')
     expect(targetOf([{ occurredAt: 'b', seenAt: '2' }, { occurredAt: 'a', seenAt: '1' }, { occurredAt: 'c', seenAt: '9' }], '5')).toBe('b')
     expect(markedStale([{ action: 'draft_maybe_stale', actorKind: 'external' }], 'draft_maybe_stale')).toBe(true)
     expect(markedStale([{ action: 'draft_maybe_stale', actorKind: 'external' }, { action: 'edit', actorKind: 'human' }], 'draft_maybe_stale')).toBe(false)
