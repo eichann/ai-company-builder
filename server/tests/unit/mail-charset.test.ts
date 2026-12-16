@@ -90,8 +90,29 @@ describe('a received mail body in a Japanese charset', () => {
   it('never hands out mostly U+FFFD when one reading explains the bytes better', () => {
     // EUC-JP bytes with one stray byte: no charset reads them cleanly; the closest reading is kept.
     const broken = Buffer.concat([Buffer.from(BYTES.eucJp, 'base64'), Buffer.from([0xff])]).toString('base64')
-    const text = mailTextOf(single(broken, 'text/plain; charset=utf-8')).text
-    expect(text.startsWith(TEXT)).toBe(true)
+    expect(mailTextOf(single(broken, 'text/plain; charset=utf-8')).text.startsWith(TEXT)).toBe(true)
+    // A US-ASCII label on those bytes is not a reading to fall back to either.
+    expect(mailTextOf(single(broken, 'text/plain; charset=US-ASCII')).text.startsWith(TEXT)).toBe(true)
+    // ISO-2022-JP cut short: the text stays, one U+FFFD at most.
+    const cut = Buffer.from(BYTES.iso2022jp, 'base64').subarray(0, -1).toString('base64')
+    expect(mailTextOf(single(cut, 'text/plain; charset=ISO-2022-JP')).text.startsWith(TEXT)).toBe(true)
+  })
+
+  it('reads CP50222 half-width katakana shifted out with SO / SI', () => {
+    // ESC $ B 「あ」 ESC ( B SO 「ｶﾀｶﾅ」 SI 「A」
+    const bytes = Buffer.from([0x1b, 0x24, 0x42, 0x24, 0x22, 0x1b, 0x28, 0x42, 0x0e, 0x36, 0x40, 0x36, 0x45, 0x0f, 0x41]).toString('base64')
+    expect(mailTextOf(single(bytes, 'text/plain; charset=cp50222')).text).toBe('あｶﾀｶﾅA')
+  })
+
+  it('never takes a charset from inside a quoted parameter of an enclosing part', () => {
+    const raw = {
+      id: 'm1', threadId: 't1',
+      payload: {
+        mimeType: 'multipart/mixed', headers: ct('multipart/mixed; name="memo; charset=iso-8859-1; x.txt"; boundary="b"'),
+        parts: [{ mimeType: 'text/plain', headers: [], body: { data: Buffer.from('café 打ち合わせ', 'utf8').toString('base64url') } }],
+      },
+    }
+    expect(mailTextOf(raw).text).toBe('café 打ち合わせ')
   })
 })
 
@@ -107,6 +128,14 @@ describe('a header in encoded words', () => {
     const a = bytes.subarray(0, 4).toString('base64')
     const b = bytes.subarray(4).toString('base64')
     expect(subjectOf(`Re: =?UTF-8?B?${a}?= =?UTF-8?B?${b}?= の件`)).toBe('Re: 打ち合わせ の件')
+  })
+
+  it('reads adjacent ISO-2022-JP words one by one (each returns to ASCII)', () => {
+    expect(subjectOf('=?ISO-2022-JP?B?GyRCJCIbKEI=?= =?ISO-2022-JP?B?GyRCJCQbKEI=?=')).toBe('あい')
+  })
+
+  it('tolerates a stray space inside Q-encoded text', () => {
+    expect(subjectOf('=?UTF-8?Q?Re: caf=C3=A9?=')).toBe('Re: café')
   })
 
   it('reads ISO-2022-JP with a language suffix and keeps plain text around it', () => {

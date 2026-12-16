@@ -10,8 +10,9 @@
  * 1. A label is mapped to one `TextDecoder` takes (`charsetAlias`), the parameter parsed robustly
  *    (`charsetParam`: quotes, spaces, other parameters).
  * 2. 7-bit bytes holding ISO-2022-JP's escapes are read as ISO-2022-JP (any label: UTF-8 and ASCII
- *    would read the escapes as text without an error). Otherwise the label is tried first,
- *    strictly (`fatal: true`); a clean decode wins.
+ *    would read the escapes as text without an error; CP5022x's SO / SI kana included), tolerantly:
+ *    one bad sequence costs one U+FFFD. Otherwise the label is tried first, strictly
+ *    (`fatal: true`); a clean decode wins.
  * 3. Otherwise (no label, an unknown one, or bytes the label does not explain) a short ordered
  *    list is tried strictly: UTF-8, then Shift_JIS (Windows-31J) and EUC-JP — the one with fewer
  *    half-width katakana between those two, since EUC-JP's kana bytes also read as valid
@@ -52,9 +53,24 @@ export function charsetAlias(label: string | null | undefined): string | null {
 /** The `charset` parameter of a Content-Type value (`text/plain; charset = "Shift_JIS"; format=flowed`), as written. */
 export function charsetParam(contentType: string | null | undefined): string | null {
   if (!contentType) return null
-  const m = /(?:^|;)\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]+))/i.exec(contentType)
-  const value = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim()
-  return value || null
+  // Split on `;` outside quotes, so a quoted value (`name="a; charset=x"`) never reads as a parameter.
+  const params: string[] = []
+  let current = ''
+  let quoted = false
+  for (let i = 0; i < contentType.length; i++) {
+    const ch = contentType[i]
+    if (quoted && ch === '\\') { current += ch + (contentType[i + 1] ?? ''); i++; continue }
+    if (ch === '"') quoted = !quoted
+    if (ch === ';' && !quoted) { params.push(current); current = ''; continue }
+    current += ch
+  }
+  params.push(current)
+  for (const p of params.slice(1)) {
+    const m = /^\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))\s*$/i.exec(p)
+    const value = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim()
+    if (value) return value
+  }
+  return null
 }
 
 function strict(bytes: Uint8Array, name: string): string | null {
@@ -65,9 +81,18 @@ function strict(bytes: Uint8Array, name: string): string | null {
   }
 }
 
-const count = (s: string, re: RegExp) => (s.match(re) ?? []).length
-const HALF_WIDTH_KANA = /[｡-ﾟ]/g
-const REPLACEMENT = /�/g
+
+/** How many characters of `s` fall in [from, to] (no allocation: bodies can be long). */
+function countRange(s: string, from: number, to: number): number {
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c >= from && c <= to) n++
+  }
+  return n
+}
+const halfWidthKana = (s: string) => countRange(s, 0xff61, 0xff9f)
+const replacements = (s: string) => countRange(s, 0xfffd, 0xfffd)
 const hasHighBytes = (bytes: Uint8Array) => bytes.some(b => b >= 0x80)
 /** ISO-2022-JP's designations (ESC $ … / ESC ( …). */
 function hasJisEscapes(bytes: Uint8Array): boolean {
@@ -77,19 +102,49 @@ function hasJisEscapes(bytes: Uint8Array): boolean {
   return false
 }
 
+/**
+ * CP50221/50222 also shift to half-width katakana with SO … SI, which TextDecoder's ISO-2022-JP does
+ * not know: SO becomes ESC ( I, SI the designation that was in force before it.
+ */
+function shiftOutToEscapes(bytes: Uint8Array): Uint8Array {
+  if (!bytes.includes(0x0e)) return bytes
+  const out: number[] = []
+  let current = [0x1b, 0x28, 0x42]
+  let saved: number[] | null = null
+  // TextDecoder refuses two designations with nothing between them: a new one replaces the last.
+  let lastEscape = -1
+  const designate = (seq: number[]) => {
+    if (lastEscape >= 0) out.length = lastEscape
+    lastEscape = out.length
+    out.push(...seq)
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]
+    if (b === 0x1b && i + 2 < bytes.length) {
+      const seq = bytes[i + 1] === 0x24 && bytes[i + 2] === 0x28 && i + 3 < bytes.length ? [b, bytes[i + 1], bytes[i + 2], bytes[i + 3]] : [b, bytes[i + 1], bytes[i + 2]]
+      current = seq
+      designate(seq)
+      i += seq.length - 1
+      continue
+    }
+    if (b === 0x0e && saved === null) { saved = current; designate([0x1b, 0x28, 0x49]); continue }
+    if (b === 0x0f && saved !== null) { designate(saved); current = saved; saved = null; continue }
+    out.push(b)
+    lastEscape = -1
+  }
+  return Uint8Array.from(out)
+}
+
 /** Mail bytes → text, by the declared charset (any spelling) when it explains them, else by what they are. */
 export function decodeMailBytes(bytes: Uint8Array, declared: string | null | undefined): string {
-  const label = charsetAlias(declared)
   const high = hasHighBytes(bytes)
   // 7-bit bytes switching to JIS X 0208 are ISO-2022-JP whatever the label says (UTF-8 and ASCII
-  // labels read the escapes as text without an error).
-  if (!high && hasJisEscapes(bytes)) {
-    const text = strict(bytes, 'iso-2022-jp')
-    if (text !== null) return text
-  }
+  // labels read the escapes as text without an error): one bad sequence costs one U+FFFD, not the text.
+  if (!high && hasJisEscapes(bytes)) return new TextDecoder('iso-2022-jp').decode(shiftOutToEscapes(bytes))
   // A 7-bit label on 8-bit bytes says nothing about them (a mailer's default): read them as they are.
   const sevenBit = /^\s*["']?(us-)?ascii["']?\s*$/i.test(declared ?? '')
-  if (label && !(sevenBit && high)) {
+  const label = sevenBit && high ? null : charsetAlias(declared)
+  if (label) {
     const text = strict(bytes, label)
     if (text !== null) return text
   }
@@ -97,15 +152,20 @@ export function decodeMailBytes(bytes: Uint8Array, declared: string | null | und
   if (utf8 !== null) return utf8
   const sjis = strict(bytes, 'shift_jis')
   const euc = strict(bytes, 'euc-jp')
-  if (sjis !== null && euc !== null) return count(euc, HALF_WIDTH_KANA) < count(sjis, HALF_WIDTH_KANA) ? euc : sjis
+  if (sjis !== null && euc !== null) return halfWidthKana(euc) < halfWidthKana(sjis) ? euc : sjis
   if (sjis !== null || euc !== null) return (sjis ?? euc)!
   // Nothing reads cleanly: the reading with the fewest replacement characters (the label's first on a tie).
-  const loose = [...new Set([...(label ? [label] : []), 'utf-8', 'shift_jis', 'euc-jp', 'iso-2022-jp'])]
-    .map(name => new TextDecoder(name).decode(bytes))
-  return loose.reduce((best, t) => (count(t, REPLACEMENT) < count(best, REPLACEMENT) ? t : best))
+  let best: { text: string; bad: number } | null = null
+  for (const name of new Set([...(label ? [label] : []), 'utf-8', 'shift_jis', 'euc-jp'])) {
+    const text = new TextDecoder(name).decode(bytes)
+    const bad = replacements(text)
+    if (best === null || bad < best.bad) best = { text, bad }
+  }
+  return best!.text
 }
 
-const ENCODED_WORD = /=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g
+/** Encoded text may hold a stray space (non-conforming mailers); the charset never does. */
+const ENCODED_WORD = /=\?([^?\s]+)\?([BbQq])\?([^?]*)\?=/g
 
 function wordBytes(enc: string, text: string): Uint8Array {
   if (enc.toUpperCase() === 'B') return new Uint8Array(Buffer.from(text, 'base64'))
@@ -114,8 +174,9 @@ function wordBytes(enc: string, text: string): Uint8Array {
 
 /**
  * RFC 2047 encoded words (`=?UTF-8?B?…?=`, `=?cp932?Q?…?=`) → text, by `decodeMailBytes`. Adjacent
- * words of one charset are joined before decoding (mailers split a multibyte character across two
- * words); the space between encoded words goes.
+ * words of one stateless charset are joined before decoding (mailers split a multibyte character
+ * across two words); ISO-2022-JP words each return to ASCII, so they are read one by one. The space
+ * between encoded words goes.
  */
 export function decodeEncodedWords(value: string): string {
   const out: string[] = []
@@ -130,7 +191,8 @@ export function decodeEncodedWords(value: string): string {
     const between = value.slice(last, start)
     const adjacent = run !== null && /^\s*$/.test(between)
     const charset = m[1].toLowerCase()
-    if (!adjacent || run!.charset !== charset) {
+    const joinable = charsetAlias(charset) !== 'iso-2022-jp'
+    if (!(adjacent && joinable && run!.charset === charset)) {
       flush()
       if (!adjacent) out.push(between)
       run = { charset, bytes: [] }
