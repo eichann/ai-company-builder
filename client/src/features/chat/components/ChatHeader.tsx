@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleNotch, Plus, SidebarSimple, X, MarkdownLogo, ArrowSquareOut, DotsThree, Note, GearSix } from '@phosphor-icons/react'
+import { CircleNotch, Plus, SidebarSimple, X, MarkdownLogo, ArrowSquareOut, DotsThree, Note, GearSix, Check, Rows } from '@phosphor-icons/react'
 import { useAppStore } from '../../../stores/appStore'
 import { ContextMenu, type ContextMenuItem } from '../../../shared/ui/ContextMenu'
 
@@ -35,6 +35,8 @@ export function ChatHeader({ title, status, onStop, onNewChat, onToggleSidebar, 
   const { t } = useTranslation()
   const chatMarkdownRender = useAppStore((state) => state.chatMarkdownRender)
   const setChatMarkdownRender = useAppStore((state) => state.setChatMarkdownRender)
+  const chatWorkView = useAppStore((state) => state.chatWorkView)
+  const setChatWorkView = useAppStore((state) => state.setChatWorkView)
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const running = status === 'submitted' || status === 'streaming'
 
@@ -45,6 +47,9 @@ export function ChatHeader({ title, status, onStop, onNewChat, onToggleSidebar, 
     icon: <MarkdownLogo size={16} weight={chatMarkdownRender ? 'fill' : 'regular'} />,
     onClick: () => setChatMarkdownRender(!chatMarkdownRender),
   })
+  // 「作業の見え方」: two choices only (the memo of 2026-12-16 item 7); the one in use carries the check.
+  menuItems.push({ label: '作業の見え方：まとめだけ（既定）', icon: chatWorkView === 'summary' ? <Check size={16} /> : <Rows size={16} />, onClick: () => setChatWorkView('summary') })
+  menuItems.push({ label: '作業の見え方：全部見る', icon: chatWorkView === 'all' ? <Check size={16} /> : <Rows size={16} />, onClick: () => setChatWorkView('all') })
   if (onOpenInWindow) menuItems.push({ label: '別ウィンドウで開く', icon: <ArrowSquareOut size={16} />, disabled: openInWindowBlocked, onClick: onOpenInWindow })
   menuItems.push({ label: '', divider: true, onClick: () => {} })
   menuItems.push({ label: '相談の設定（使う AI）', icon: <GearSix size={16} />, onClick: onShowSettings })
