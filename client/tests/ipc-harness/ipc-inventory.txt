@@ -99,6 +99,7 @@ contract.invoke chat-server:getInfo
 contract.invoke chat:hiddenClaim
 contract.invoke chat:hiddenStatus
 contract.invoke chat:markOwnWords
+contract.invoke chatAttention:report
 contract.invoke chatHistory:archive
 contract.invoke chatHistory:archivedAbout
 contract.invoke chatHistory:archivedList
@@ -801,6 +802,7 @@ contract.type ElectronAPI.removeAbsence = removeAbsence: Invoke<'absences:remove
 contract.type ElectronAPI.removeOutboundMailAttachment = removeOutboundMailAttachment: Invoke<'outboundMail:removeAttachment'>
 contract.type ElectronAPI.removeWritingStyle = removeWritingStyle: Invoke<'writingStyle:remove'>
 contract.type ElectronAPI.renameItem = renameItem: Invoke<'fs:rename'>
+contract.type ElectronAPI.reportChatAttention = reportChatAttention: Invoke<'chatAttention:report'>
 contract.type ElectronAPI.reportChatWindowStatus = reportChatWindowStatus: Invoke<'chatWindow:reportStatus'>
 contract.type ElectronAPI.reportHeldChatSessions = reportHeldChatSessions: (...args: SendArgs<'chatHistory:holding'>) => void
 contract.type ElectronAPI.reportHiddenStatus = reportHiddenStatus: Invoke<'chat:hiddenStatus'>
@@ -1116,6 +1118,7 @@ contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': {
 contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
 contract.type IpcInvokeChannels.'chat:hiddenStatus' = 'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
 contract.type IpcInvokeChannels.'chat:markOwnWords' = 'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
+contract.type IpcInvokeChannels.'chatAttention:report' = 'chatAttention:report': { args: [companyId: string, report: ChatAttentionReport]; result: void }
 contract.type IpcInvokeChannels.'chatHistory:archive' = 'chatHistory:archive': { args: [companyId: string, sessionIds: string[]]; result: string[] }
 contract.type IpcInvokeChannels.'chatHistory:archivedAbout' = 'chatHistory:archivedAbout': { args: [companyId: string, recordIds: string[]]; result: ChatSessionSummary[] }
 contract.type IpcInvokeChannels.'chatHistory:archivedList' = 'chatHistory:archivedList': { args: [companyId: string, options: { limit: number; linked?: boolean }]; result: ArchivedList }
@@ -1563,6 +1566,7 @@ main.handle chat-server:getInfo @ main.ts ()
 main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
 main.handle chat:hiddenStatus @ features/chat/hidden-starts.ts (startId: unknown, status: unknown)
 main.handle chat:markOwnWords @ features/chat/own-words-ipc.ts (companyId: unknown, conversationId: unknown, text: unknown)
+main.handle chatAttention:report @ features/chat-attention/ipc.ts (companyId, raw)
 main.handle chatHistory:archive @ features/chat-history/ipc.ts (companyId: string, sessionIds: string[])
 main.handle chatHistory:archivedAbout @ features/chat-history/ipc.ts (companyId: string, recordIds: string[])
 main.handle chatHistory:archivedList @ features/chat-history/ipc.ts (companyId: string, options: { limit?: unknown; linked?: unknown })
@@ -2496,6 +2500,8 @@ preload removeWritingStyle -> invoke writingStyle:remove($0, $1, $2)
 preload removeWritingStyle : (companyId: string, connectorId?: string | null | undefined, audience?: WritingAudience | null | undefined) => Promise<WritingStyleResult>
 preload renameItem -> invoke fs:rename($0, $1)
 preload renameItem : (oldPath: string, newPath: string) => Promise<FileOpResult & { newPath?: string | undefined; }>
+preload reportChatAttention -> invoke chatAttention:report($0, $1)
+preload reportChatAttention : (companyId: string, report: ChatAttentionReport) => Promise<void>
 preload reportChatWindowStatus -> invoke chatWindow:reportStatus($0)
 preload reportChatWindowStatus : (status: ChatWindowStatus) => Promise<boolean>
 preload reportHeldChatSessions -> send chatHistory:holding($0, $1, $2, $3)

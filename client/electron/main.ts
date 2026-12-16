@@ -147,6 +147,7 @@ import { createInsightTuning } from './features/insights/tuning'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
 import { createTomariStore, type TomariMemberStore } from './features/tomari/store'
 import { createTomariSession, tomariConversationId } from './features/tomari/session'
+import { fileChatAttentionStore, registerChatAttentionIpc } from './features/chat-attention/ipc'
 import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
 import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
@@ -979,6 +980,13 @@ const tomariSession = createTomariSession({
 })
 // 「とまりを使う」 off closes とまり's conversation in main too (no turn, read or save from a screen still holding its id).
 registerTomariIpc(ipc, tomariSettings, { switchedOff: () => tomariSession.closeAll() })
+// The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3): a click brings the main window forward.
+registerChatAttentionIpc(ipc, {
+  isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  store: fileChatAttentionStore(path.join(userDataDir(), 'chat-attention.json')),
+  notify: notice => desktopShell.notify(notice.title, notice.body, () => mainWindowHost.focus()),
+  setBadge: count => desktopShell.setBadgeCount(count),
+})
 registerTomariConversationIpc(ipc, {
   session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   onScreen: companyId => tomariOnScreen.set(companyId),

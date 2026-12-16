@@ -12,6 +12,7 @@ import { ChatAuthChecking, ChatSetupNeeded } from './ChatAuthGate'
 import { AgentLogNotice } from './AgentLogNotice'
 import { useChatServer } from '../hooks/useChatServer'
 import { useChatTabs } from '../hooks/useChatTabs'
+import { useChatAttentionReport } from '../hooks/useChatAttentionReport'
 import { useAgentAuth } from '../hooks/useAgentAuth'
 import { getArchivedChatSessionsAbout, getChatSession, getChatSessionSummaries, onRelayOffer, readSameMatter, settleRelay } from '../api'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
@@ -156,6 +157,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     if (full) setPinnedShown(true)
   }
   const showPinned = pinnedShown && !!pinned
+  // The chat's Mac notification and badge: the main window's first chat pane reports (chat-attention.ts).
+  useChatAttentionReport(currentCompany?.id, showPinned ? null : tabs.find(tab => tab.id === activeTabId)?.sessionId ?? null, paneId === 'chat')
   // Shown and really in view (not a frame that keeps the chat mounted out of sight, nor under the chat's settings): the
   // pinned conversation is told, through a mark drawn only then; its going tells false — also to a pinned one now gone.
   const pinnedShownTo = useRef<PinnedConversation['onShown']>(undefined)
