@@ -33,7 +33,7 @@
  * practice value is never sent (`practice-real-secret`).
  */
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
-import { GOOGLE_API_HOSTS, GOOGLE_AUTHORIZE_PATH, GOOGLE_SCOPE, docsCallAllowed, driveMetadataCallAllowed, gmailCallAllowed, googleCallFeature, googleCompanyFeatureOn, isPracticeGoogleSecret, type GoogleApi, type GoogleFeature } from '../../shared/core/google'
+import { GOOGLE_API_HOSTS, GOOGLE_AUTHORIZE_PATH, GOOGLE_SCOPE, calendarCallAllowed, docsCallAllowed, driveMetadataCallAllowed, gmailCallAllowed, googleCallFeature, googleCompanyFeatureOn, isPracticeGoogleSecret, type GoogleApi, type GoogleFeature } from '../../shared/core/google'
 import { isDriveId, isDrivePickerTokenScope } from '../../shared/core/google-drive'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorGrantRow, ConnectorRepository } from '../ports/connectors'
@@ -640,6 +640,8 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       if (!driveMetadataCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, query: req.query })) return notSent('call-not-allowed')
       // `documents` (the relay's Docs calls, U2') reads one Doc or sends one batchUpdate; no Docs write under another scope.
       if (!docsCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope })) return notSent('call-not-allowed')
+      // `calendar.events` (予定を入れる) creates or deletes one event of ACB's own, never a guest; no calendar write under another scope.
+      if (!calendarCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: req.rawBody ? null : req.body, query: req.query })) return notSent('call-not-allowed')
       const isRead = req.method === 'GET'
       const body = req.rawBody ? req.rawBody.bytes : req.body === undefined ? null : new TextEncoder().encode(JSON.stringify(req.body))
       const contentType = req.rawBody ? req.rawBody.contentType : 'application/json'

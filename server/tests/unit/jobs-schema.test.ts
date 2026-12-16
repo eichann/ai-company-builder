@@ -133,6 +133,8 @@ const LATER_TABLES = [
   'mail_visibility_settings',
   // outbound-mail.md "Who reads a sent mail": who a received message on a sent mail's 「やりとり」 reached.
   'inbox_message_reached',
+  // inbox.md "A meeting time settled by her reply": the calendar event a reply's time became.
+  'inbox_schedules',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

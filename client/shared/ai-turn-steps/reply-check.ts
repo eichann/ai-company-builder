@@ -5,7 +5,9 @@
  * run reads the thread (with their reply) and decides each task — the reply finished it (`done`: the
  * server completes it and tells them 「返事をしたので完了にしました」, which they can undo) or work
  * remains (`open`: a note 「返事は済み」). The server allows only their own tasks from that message,
- * never archives, never touches another's. It never sends anything.
+ * never archives, never touches another's. It never sends anything. When the server asks (`replyCheck.schedule`), it also
+ * reads whether her reply settled exactly one meeting time (inbox.md "A meeting time settled by her reply"): the server
+ * checks the slot and puts it on her own calendar.
  */
 import { AI_TURN_START_LINE } from '../automatic-start'
 import type { AiTurnStepDefinition } from './types'
@@ -25,7 +27,12 @@ export function replyCheckFirstMessage(c: { id: string; title: string }, version
     '2. タスクごとに決める：',
     '   - done：私の返事でそのタスクが済んだ（例：「X を送る」タスクで、返事で X を送った／「日程を返す」タスクで日程を返した）。',
     '   - open：まだ作業が残る（例：「経費を承認する」タスクに「今日見ます」と返しただけ）。迷ったら open。canComplete が false のタスクは open だけ。',
-    '3. inbox_reply_check で記録する（tasks に { taskId, outcome, note }。note はひとことで、返事の文は引用しない）。tasks が空なら tasks: [] で記録して終える。',
+    '3. item.replyCheck.schedule があるときだけ、私の返事で打ち合わせの日時がちょうど1つ決まったかを読む（相手が出した候補から私が1つ選んだ・相手の言う日時で私が受けた、など）。',
+    '   - one：日・始まり・終わりが私の返事（と、それが答えている相手の文）からはっきり分かる。ask は item.replyCheck.schedule.ask をそのまま。date は YYYY-MM-DD、start / end は HH:MM（item.replyCheck.schedule.timeZone の時刻）。年が書いていなければ、これから来るいちばん近いその日。曜日が書いてあれば weekday にその曜日。',
+    '   - unclear：日時の話だが、候補が2つ以上残る・終わりの時刻や長さが分からない・別の時間帯で書いてある・「来週のどこか」など。迷ったら unclear。',
+    '   - none：日時を決める返事ではない。',
+    '   決まった日時を推測で補わない（終わりが書いていなければ unclear）。返事の文は引用しない。',
+    '4. inbox_reply_check で記録する（tasks に { taskId, outcome, note }。note はひとことで、返事の文は引用しない。item.replyCheck.schedule があれば schedule も）。tasks が空なら tasks: [] で記録して終える。',
     '',
     '自動で進めるときの決まり：',
     ...(version !== null
@@ -33,7 +40,8 @@ export function replyCheckFirstMessage(c: { id: string; title: string }, version
       : ['- inbox_reply_check の expectedVersion には、inbox_read の答えの item.version を使ってください。']),
     '- 「ほかの人が先に変えました」と断られたら、その答えの version でもう一度だけ試してください。',
     '- item.replyCheck.tasks にないタスクは扱えません。アーカイブ・中止はしません。送信もしません。',
-    '- inbox_read で読めなかったとき（つながっていない・止まっている）は、全部 open にして記録してください（私が見ます）。',
+    '- inbox_read で読めなかったとき（つながっていない・止まっている）は、全部 open にして記録してください（私が見ます）。schedule は none。',
+    '- 日時は ACB が私のカレンダーにだけ入れます（招待は送りません）。ほかの人のカレンダーや招待は扱いません。',
   ].join('\n')
 }
 

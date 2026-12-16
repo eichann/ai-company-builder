@@ -217,7 +217,15 @@ export interface InboxItemView {
    * AI decides each (`POST …/reply-check`); `canComplete: false` = it waits for a check (確かめてから):
    * leave it open with a note.
    */
-  replyCheck?: { tasks: Array<{ id: string; title: string; state: string | null; version: number; canComplete: boolean }> }
+  replyCheck?: {
+    tasks: Array<{ id: string; title: string; state: string | null; version: number; canComplete: boolean }>
+    /**
+     * Present when her reply answered a 返事のお願い of hers and ACB may put a meeting time on her own calendar
+     * (inbox.md "A meeting time settled by her reply"): the AI says whether the reply settled exactly one slot
+     * (`InboxReplyCheckRequest.schedule`), read in this time zone.
+     */
+    schedule?: { timeZone: string; ask: number }
+  }
 }
 
 /**
@@ -229,12 +237,16 @@ export interface InboxItemView {
 export interface InboxReplyCheckRequest {
   expectedVersion: number
   tasks: Array<{ taskId: string; outcome: 'done' | 'open'; note?: string }>
+  /** Only when the item view asked (`replyCheck.schedule`): `shared/core/reply-schedule.ts` `ScheduleReading`. */
+  schedule?: { outcome: 'one'; ask: number; date: string; start: string; end: string; weekday?: string } | { outcome: 'none'; ask?: number } | { outcome: 'unclear'; ask?: number }
 }
 
 export interface InboxReplyCheckResult {
   interactionId: string
   state: string
   tasks: Array<{ taskId: string; outcome: 'done' | 'open'; ok: boolean; version?: number }>
+  /** The meeting time: `pending` = one slot read, being put on her calendar; `skipped` = none (or not read). */
+  schedule?: 'pending' | 'skipped'
 }
 
 /**

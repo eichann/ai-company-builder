@@ -155,6 +155,7 @@ import { createSourceSlots } from './services/source-slots'
 
 import { builtinBrokerService, relayCredentialValue } from '../shared/core/key-broker'
 import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
+import { googleCalendarWritable } from './services/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
 import { wireInboxLane } from './composition/inbox'
 import { wirePluginsLane } from './composition/plugins'
@@ -580,6 +581,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「もう返した」 drops the prepared reply drafts (inbox.md; lane B, built below; called after construction only).
     afterAct: (companyId, change) => {
       inboxLane.inbox.afterAct(companyId, change)
+      inboxLane.replySchedules?.afterAct(companyId, change)
       // A meeting just read: its 「議事録を確認する」 for the assignee (minutes.md "The review task"; built below).
       minutesReview.afterAct(companyId, change)
     },
@@ -909,6 +911,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roles: connectorsLane.connectorRoles,
     onSlackSignal: listen => connectorsLane.onSlackSignal(listen),
     inboxSources: coreConnectors.inboxSources,
+    // 予定を入れる (inbox.md "A meeting time settled by her reply"): her own calendar, her own grant's write permission.
+    calendarWriter: coreConnectors.roleProviders.calendarWriter,
+    calendarWritable: (companyId, userId) => {
+      const connectors = shared.companyData.forCompany(companyId).connectors
+      const client = connectors.client()
+      return googleCalendarWritable(client ? { ...client, readIncomingAllowed: false } : null, connectors.grant('google', userId))
+    },
     // Notification mails of connected services (inbox.md): Slack's only for a member whose grant reads.
     connectorReadsFor: (companyId, userId, connectorId) =>
       connectorId === BUILTIN_CONNECTORS.slack.id && readingConnected(companyId, userId).chat && readIncoming.on(companyId, userId),
@@ -1071,6 +1080,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // First the messages already stuck with their original gone (inbox.md "When the original is gone"): needs no mailbox.
       pollInbox: async (companyId, between) => {
         await inboxLane.inbox.settleStuck(companyId, between).catch(() => console.warn('[inbox] stuck messages: check failed'))
+        // Meeting times her reply settled: retries and the watch for the counterpart's invitation (a few per company).
+        await inboxLane.replySchedules?.sweep(companyId).catch(() => console.warn('[inbox] reply schedules: sweep failed'))
         return inboxLane.inbox.pollCompany(companyId, between)
       },
       // Meetings found on the members' calendars, seen by their attendees (minutes.md).

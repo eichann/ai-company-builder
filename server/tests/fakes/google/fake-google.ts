@@ -19,6 +19,7 @@
  *   www.googleapis.com            GET  /oauth2/v3/userinfo
  *   openidconnect.googleapis.com  GET  /v1/userinfo
  *   www.googleapis.com            GET  /calendar/v3/calendars/{calendarId}/events[/{eventId}]
+ *                                 POST /calendar/v3/calendars/{calendarId}/events, DELETE …/events/{eventId}
  *   meet.googleapis.com           GET  /v2/conferenceRecords, /v2/conferenceRecords/{id},
  *                                      /v2/conferenceRecords/{id}/smartNotes[/{noteId}],
  *                                      /v2/conferenceRecords/{id}/transcripts[/{transcriptId}],
@@ -290,6 +291,12 @@ export interface FakeGoogle {
   revokeAllFor(email: string): void
   /** Someone changes a calendar event (removes an attendee, renames it): `updated`, `sequence` and `etag` move. */
   changeEvent(id: string, change: EventChange): void
+  /** An event appears on calendars (an invitation someone sent). */
+  addEvent(event: SeedEvent): void
+  /** An event as the fake holds it (null when absent or deleted). */
+  event(id: string): { summary: string; description: string | null; start: string; end: string; organizer: string; attendees: number; visibility: string } | null
+  /** Every event insert / delete the fake was asked for, with its query's `sendUpdates`. */
+  calendarWrites: { method: 'POST' | 'DELETE'; eventId: string; sendUpdates: string | null }[]
   /** The minutes document is edited: new text (or one appended line), `version` + 1, new `modifiedTime`. */
   changeDoc(id: string, text?: string): void
   /** A Meet artifact moves on (e.g. ENDED → FILE_GENERATED). */
@@ -809,9 +816,68 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   app.get('/calendar/v3/calendars/:calendarId/events/:eventId', c => {
     const a = bearer(c, NEEDS.calendar, 'calendar-json.googleapis.com')
     const owner = calendarOwner(c, a)
-    const e = events.find(x => x.id === c.req.param('eventId'))
+    const id = c.req.param('eventId')
+    const e = events.find(x => x.id === id)
+    // An event deleted through the API is still answered, as Google does: its id and `status: cancelled`.
+    if (!e && deletedEvents.has(id)) return c.json({ kind: 'calendar#event', id, status: 'cancelled' })
     if (!e || !onCalendar(e, owner)) throw apiError(404, 'Not Found', 'notFound')
     return c.json(eventOut(e, owner))
+  })
+
+  /** Ids ever used on a calendar: Google refuses an id again, also after its event was deleted (409 duplicate). */
+  const usedEventIds = new Set(events.map(e => e.id))
+  const descriptions = new Map<string, string>()
+  const visibilities = new Map<string, string>()
+  const deletedEvents = new Set<string>()
+  const calendarWrites: FakeGoogle['calendarWrites'] = []
+  const NEEDS_CALENDAR_WRITE = [`${AUTH}calendar.events`, `${AUTH}calendar`]
+  const EVENT_ID = /^[a-v0-9]{5,1024}$/
+  /** A start / end as Google takes it: an RFC 3339 time, or a local time with its time zone (the fake knows Tokyo only). */
+  function eventTime(v: unknown): string | null {
+    if (typeof v !== 'object' || v === null) return null
+    const { dateTime, timeZone } = v as { dateTime?: unknown; timeZone?: unknown }
+    if (typeof dateTime !== 'string') return null
+    if (RFC3339.test(dateTime)) return dateTime
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(dateTime) && timeZone === 'Asia/Tokyo') return `${dateTime}+09:00`
+    return null
+  }
+
+  app.post('/calendar/v3/calendars/:calendarId/events', async c => {
+    const a = bearer(c, NEEDS_CALENDAR_WRITE, 'calendar-json.googleapis.com')
+    const owner = calendarOwner(c, a)
+    const body = await c.req.json().catch(() => null) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object') throw apiError(400, 'Bad Request', 'badRequest')
+    const id = typeof body.id === 'string' ? body.id : `fake${randomBytes(6).toString("hex")}`
+    if (!EVENT_ID.test(id)) throw apiError(400, 'Invalid resource id value.', 'invalid')
+    const start = eventTime(body.start)
+    const end = eventTime(body.end)
+    if (!start || !end) throw apiError(400, 'Missing time zone definition for start time.', 'required')
+    if (Date.parse(end) <= Date.parse(start)) throw apiError(400, 'The specified time range is empty.', 'timeRangeEmpty')
+    calendarWrites.push({ method: 'POST', eventId: id, sendUpdates: c.req.query('sendUpdates') ?? null })
+    if (usedEventIds.has(id)) throw apiError(409, 'The requested identifier already exists.', 'duplicate')
+    usedEventIds.add(id)
+    const t = now()
+    const attendees = Array.isArray(body.attendees)
+      ? body.attendees.filter((x): x is { email: string } => typeof x === 'object' && x !== null && typeof (x as { email?: unknown }).email === 'string')
+        .map(x => ({ email: x.email, responseStatus: 'needsAction' as const }))
+      : []
+    const e = { id, summary: typeof body.summary === 'string' ? body.summary : '', start, end, organizer: owner, attendees, created: t, updated: t, sequence: 0 }
+    events.push(e as LiveEvent)
+    if (typeof body.description === 'string') descriptions.set(id, body.description)
+    if (typeof body.visibility === 'string') visibilities.set(id, body.visibility)
+    return c.json(eventOut(e as LiveEvent, owner))
+  })
+
+  app.delete('/calendar/v3/calendars/:calendarId/events/:eventId', c => {
+    const a = bearer(c, NEEDS_CALENDAR_WRITE, 'calendar-json.googleapis.com')
+    const owner = calendarOwner(c, a)
+    const id = c.req.param('eventId')
+    calendarWrites.push({ method: 'DELETE', eventId: id, sendUpdates: c.req.query('sendUpdates') ?? null })
+    const at = events.findIndex(x => x.id === id && onCalendar(x, owner))
+    if (at < 0) throw apiError(usedEventIds.has(id) ? 410 : 404, usedEventIds.has(id) ? 'Resource has been deleted' : 'Not Found', usedEventIds.has(id) ? 'deleted' : 'notFound')
+    events.splice(at, 1)
+    deletedEvents.add(id)
+    return c.body(null, 204)
   })
 
   // ---- Meet REST v2 ----
@@ -2006,6 +2072,16 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     expireHistory() { historyKeptFrom = historySeq + 1 },
     revokeAllFor,
     changeEvent,
+    addEvent(e) {
+      const t = now()
+      usedEventIds.add(e.id)
+      events.push({ ...e, attendees: e.attendees.map(x => ({ ...x })), created: t, updated: t, sequence: 0 })
+    },
+    event(id) {
+      const e = events.find(x => x.id === id)
+      return e ? { summary: e.summary, description: descriptions.get(id) ?? null, start: e.start, end: e.end, organizer: e.organizer, attendees: e.attendees.length, visibility: visibilities.get(id) ?? 'default' } : null
+    },
+    calendarWrites,
     changeDoc,
     setArtifactState,
     sent,

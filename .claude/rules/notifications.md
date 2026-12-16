@@ -178,6 +178,12 @@ a plugin can never draw a notice (§2-2).
     Both rows have **［元に戻す］** like `replied_done` (`UNDOABLE_NOTIFICATION_KINDS`): the assignee may
     undo those entries (`UNDO_BY_ASSIGNEE`); undoing `archived_there` puts the mail back. On by default.
     Test: `tests/ui/title-bar-notices.spec.ts` (`?undo=mail`), `google-inbox-archive.test.ts` (the words).
+  - `calendar_added` 「カレンダーに予定を入れました（12/23 10:00–10:30）：「…」」 (owner decision 2026-12-16, `inbox.md`
+    "A meeting time settled by her reply"): a meeting time her own reply settled was put on her own calendar (actor
+    `INBOX_ACTOR`, ledger action `calendar_added`, the text uses the entry's note), told to her alone — never passed on to
+    her delegate while she is away (her own calendar; `absences.test.ts`). **［元に戻す］** like
+    `mail_archived`, hers only (`UNDO_ONLY_BY_ASSIGNEE`): its undo deletes that event. On by default. The other lines of that feature (`calendar_noted`:
+    「日程は読み取れませんでした」, the invitation won, no permission) are quiet. Test: `reply-schedules.test.ts`.
   - `ai_changed` 「AliceさんのAIが「A社 研修」を自動で変えました：確度 B（中） → A（高）、次のアクション … 。
     理由：…」 (owner decision 2026-11-06, `aiChangedOf`; on by default): an AI's plugin operation applied
     **without approval** (`receipt.kind: written` with its operation id, no `approvedBy`) on a record

@@ -770,6 +770,7 @@ export function acceptanceOf(type: string) {
  */
 const INBOX_ACTIONS_LEFT = 'left_inbox'
 const INBOX_ACTIONS_ARCHIVED = 'archived_there'
+const INBOX_ACTIONS_CALENDAR_ADDED = 'calendar_added'
 
 export const INBOX_ACTIONS = Object.freeze({
   /** A reply_request: their reply came (waiting_reply → checking). */
@@ -806,6 +807,13 @@ export const INBOX_ACTIONS = Object.freeze({
   archivedThere: INBOX_ACTIONS_ARCHIVED,
   /** An interaction: putting it back did not work (a note only). */
   unarchiveFailed: 'unarchive_failed',
+  /**
+   * An interaction: the meeting time her own reply settled was put on her calendar (a note; undo = the event deleted;
+   * inbox.md "A meeting time settled by her reply").
+   */
+  calendarAdded: INBOX_ACTIONS_CALENDAR_ADDED,
+  /** An interaction: no event was put (not read, the counterpart's own already there, not allowed) or ours removed for theirs (a note only). */
+  calendarNoted: 'calendar_noted',
 })
 
 /**
@@ -816,7 +824,22 @@ export const INBOX_ACTIONS = Object.freeze({
  * actor is a server service (an `acb:` id, kind `external`). Core rules only.
  */
 export const UNDO_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
-  interaction: [INBOX_ACTIONS_LEFT, INBOX_ACTIONS_ARCHIVED],
+  interaction: [INBOX_ACTIONS_LEFT, INBOX_ACTIONS_ARCHIVED, INBOX_ACTIONS_CALENDAR_ADDED],
+}
+
+/**
+ * Of those, the entries whose undo acts on the assignee's own account outside (the event put on her own calendar:
+ * its undo deletes it with her permission): only the assignee may undo them — not an owner or admin, who may undo
+ * other entries (inbox.md "A meeting time settled by her reply").
+ */
+export const UNDO_ONLY_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
+  interaction: [INBOX_ACTIONS_CALENDAR_ADDED],
+}
+
+/** Whether only the record's assignee may undo this entry (`UNDO_ONLY_BY_ASSIGNEE`). */
+export function undoOnlyByAssignee(type: string, action: string): boolean {
+  const actions = Object.prototype.hasOwnProperty.call(UNDO_ONLY_BY_ASSIGNEE, type) ? UNDO_ONLY_BY_ASSIGNEE[type] : undefined
+  return !!actions && actions.includes(action)
 }
 
 /** The inbox as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
