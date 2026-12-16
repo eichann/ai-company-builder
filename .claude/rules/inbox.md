@@ -487,6 +487,56 @@ the reply sends X), `open` when work remains (「経費を承認する」 answer
 unsure or the thread cannot be read. Tests: `client/tests/ai-turn-steps.test.ts` (the step, its
 tools, the tool's route).
 
+## A meeting time settled by her reply (owner decision 2026-12-16)
+
+When a 返事のお願い ends with the member's **own** reply settling a meeting time (a reply sent from the card, or seen as sent
+directly — her Sent mail, her Slack message: `continueThread`), ACB puts an event on **her own** calendar, inviting nobody.
+
+- **When her AI is asked** (`afterOwnReply`): her own reply answered a 返事のお願い of hers (`answered`, the request moved; a
+  reply sent from the card carries the recipients ACB sent it to, `ReplySent.to`, so it counts as reaching the sender),
+  her 自動で進める is on, ACB may write her calendar (`InboxDeps.calendarWritable` — `googleCalendarWritable`: the company's
+  client on with 予定と議事録を読む on,
+  `google-connector.md` "Putting a meeting time on her calendar"), and no time was read for this 来た連絡 before (one event per
+  来た連絡; a row still `reading` is asked again). Then the 来た連絡 goes to 「返事のあとを確かめる」 (`replied`) even without a
+  task, and the row `inbox_schedules` starts `reading`. Without the permission nothing is asked and nothing changes.
+- **Reading** (the `reply-check` step on her PC): `item.replyCheck.schedule { timeZone, ask }` asks it; `inbox_reply_check`'s
+  `schedule` answers `{ outcome: one, ask, date, start, end, weekday? }` / `none` / `unclear` — read from her reply in the
+  context of the incoming mail, no guessing. **A stale reading is never put**: each further reply of hers while the row is
+  `reading` (a correction: 「すみません、24日の間違いでした」) adds one to the row's `asked` (`askScheduleAgain`); a time whose
+  `ask` (echoed from the view it read) is not the row's is taken as unclear (the quiet line, nothing put). The server takes it strictly (`parseScheduleReading`, else 400, nothing
+  written) and only while the row is `reading`; a schedule sent when not asked is ignored. **Exactly one unambiguous slot in
+  the company's time zone** (`settledSlot`, `shared/core/reply-schedule.ts`: a real date and time there, the weekday she
+  wrote is the date's, 5 min – 8 h, after now, ≤ 180 days) → `pending` and the writer starts; `none` → nothing, no line;
+  anything else read (also a local time the zone has twice when clocks go back) → nothing put and the quiet line
+  「日程は読み取れませんでした」 (`calendar_noted`).
+- **The writer** (`services/reply-schedules.ts`, through the role `calendar` op `write`, `CalendarWriter`): one worker per
+  row at a time, across processes too (`leaseSchedule`: the row taken for 5 minutes by compare-and-set, and only once its
+  time has come — a lease another worker holds is never taken over). While the company's inbox is off (「使う機能」) the
+  writer does nothing (`ReplySchedulesDeps.enabled`); retries wait. One decision
+  (`scheduleAction`), asked again on every try (a retry too) — the counterpart's event over the slot (organized by or inviting the 来た連絡's sender, or anyone of
+  their company unless free mail; a chat message has no address: any event with other people counts) → none made, the
+  line 「相手からの予定がカレンダーにあるため、予定は入れませんでした（…）」. Else the row goes `creating` **before** the call
+  (compare-and-set), the event is created with ACB's id (`scheduleEventId`: company + 来た連絡 — the idempotency key; a
+  repeat is `already` when that event is there, `gone` when she deleted it since → nothing told), title 「<相手>様 <件名>」,
+  its details private (`visibility: private`), the description naming the record only (no subject, nothing of the mail);
+  right before the call the 来た連絡, its assignee and the start are checked again (the calendar read took time). Then the entry
+  「カレンダーに予定を入れました（12/23 10:00–10:30）」 (`calendar_added`, actor `INBOX_ACTOR`, told to her: notice
+  `calendar_added`) → `created` with that entry's version. No entry could be written → the event is deleted again (never
+  on her calendar without a line and an undo). A try that stopped after its entry was written and before the row moved
+  takes that entry (one `calendar_added` per 来た連絡) instead of writing a second. A `creating` row that is not to be put any more (the meeting begun, the
+  来た連絡 gone, their invitation there) first deletes what an earlier try may have made.
+- **Undo**: ［元に戻す］ of that entry — **hers only** (`UNDO_ONLY_BY_ASSIGNEE`: an owner or admin, who may undo other
+  entries, is refused: it is her calendar, deleted with her permission) → `afterAct` deletes exactly that event (`undone`; failing: the
+  quiet line 「カレンダーの予定を消せませんでした…」). The id is never used again: no second event for that 来た連絡.
+- **The invitation wins later too**: the server clock (before the mail poll, ≤ 10 rows per company) looks again every 30
+  minutes until the meeting ends; their invitation over the slot → ours deleted, the quiet line
+  「相手からの予定が届いたため、ACB が入れた予定を消しました（…）」 (`replaced`).
+- **Failures**: no permission at Google (`not-allowed`) → `refused`, the line 「カレンダーに予定を入れられませんでした（設定の
+  「Google」で許可をし直すと、次から入れられます）」, never retried; anything else → retried every 10 minutes, at most 6
+  tries, never after the start (`skipped`, logged without content). The 来た連絡 gone or no longer hers → nothing put.
+- Logs carry no content (no subject, address or time). Tests: `server/tests/unit/reply-schedule.test.ts`,
+  `reply-schedules.test.ts`, `server/tests/integration/google-reply-schedule.test.ts` — mutation-checked.
+
 ## Following up (追いかけ, B5: `follow-up`)
 
 - **The clock**: `WAIT_OVER.reply_request` (`core-types.ts`): a 返事待ち whose `wait_until` (返事の

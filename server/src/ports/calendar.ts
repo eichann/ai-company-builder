@@ -26,3 +26,38 @@ export interface CalendarReader {
    */
   eventsBetween(companyId: string, userId: string, fromMs: number, toMs: number, timeZone: string): Promise<CalendarRead>
 }
+
+/** One event ACB puts on a member's own calendar (a meeting time her reply settled, `shared/core/reply-schedule.ts`). */
+export interface CalendarEventDraft {
+  /** ACB's own id (`scheduleEventId`): the same draft twice is one event. */
+  eventId: string
+  title: string
+  description: string
+  startMs: number
+  endMs: number
+  timeZone: string
+}
+
+/** An event read around a slot: its id, and whether one of the given addresses organizes it or is on its guest list. */
+export interface CalendarNeighbour { id: string; withAddress: boolean; attendeeCount: number }
+
+/** Why a write did not happen: no permission (allow again), switched off / stopped, not reachable, or not known (an answer lost). */
+export type CalendarWriteFailure = 'not-allowed' | 'stopped' | 'unavailable' | 'unknown'
+
+export interface CalendarWriter {
+  /**
+   * Creates the event on `userId`'s **own** calendar with their own permission, inviting nobody, its details private.
+   * The id was used before (never made twice): `already` when that event is there (a retry after a lost answer),
+   * `gone` when it was deleted since. Never throws.
+   */
+  create(companyId: string, userId: string, draft: CalendarEventDraft): Promise<{ ok: true; outcome: 'created' | 'already' | 'gone' } | { ok: false; reason: CalendarWriteFailure }>
+  /** Deletes one event ACB made (by its id) from `userId`'s own calendar; `gone` when it is not there any more. Never throws. */
+  remove(companyId: string, userId: string, eventId: string): Promise<{ ok: true; outcome: 'removed' | 'gone' } | { ok: false; reason: CalendarWriteFailure }>
+  /**
+   * The events of `userId`'s own calendar overlapping [fromMs, toMs) (cancelled and declined ones left out), each with
+   * whether one of `addresses` (a whole address, or `@domain` for anyone there) organizes it or is on its guest list.
+   * The addresses never leave the implementation. Every page is read; more than a few pages answer `unavailable`
+   * (never a partial list: a missed invitation would mean two events).
+   */
+  around(companyId: string, userId: string, fromMs: number, toMs: number, addresses: readonly string[]): Promise<{ ok: true; events: CalendarNeighbour[] } | { ok: false; reason: CalendarWriteFailure }>
+}

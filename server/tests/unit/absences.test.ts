@@ -174,6 +174,23 @@ describe('the delegate acts only during the absence', () => {
     expect(ok(notices.list(m('u-bob'))).items.map(i => [i.recordId, i.forUserId, i.text]))
       .toEqual([[t.id, 'u-alice', '（Aliceさんの代わり）Ownerさんから「請求書を確かめる」を頼まれました']])
   })
+
+  it('a time put on the absentee\'s own calendar is never passed on to the delegate (hers alone)', () => {
+    ok(away('u-alice', 'u-bob'))
+    for (const u of ['u-alice', 'u-bob']) ok(notices.setSettings(m(u), { kinds: { others: true } }))
+    // Her own (shared) record: nobody asked her, so the notice is the inbox's alone.
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '打ち合わせ', fields: { assignee: 'u-alice' } })).record
+    const last = ok(engine.history(m('u-owner'), t.id)).entries.at(-1)!
+    const change = (action: string) => ({ type: 'interaction', fields: {}, entry: { ...last, version: last.version + 1, actorId: 'acb:inbox', actorKind: 'external' as const, action } }) as unknown as RecordChange
+    notices.recordChange('a', ['u-alice'], change('calendar_added'))
+    const inbox = () => conn.prepare(`SELECT user_id, kind FROM notifications WHERE record_id = ? AND kind != 'asked' ORDER BY user_id`).all(t.id)
+    expect(inbox()).toEqual([{ user_id: 'u-alice', kind: 'calendar_added' }])
+    // Another notice of the inbox on the same record still reaches the delegate (only hers is held back).
+    conn.prepare(`DELETE FROM notifications WHERE kind != 'asked'`).run()
+    notices.recordChange('a', ['u-alice'], change('archived_there'))
+    expect(inbox())
+      .toEqual([{ user_id: 'u-alice', kind: 'mail_archived' }, { user_id: 'u-bob', kind: 'mail_archived' }])
+  })
 })
 
 describe('the delegate\'s own permissions', () => {

@@ -89,7 +89,7 @@ core connector serving the roles 予定を読む / メールを読む・送る /
 ## Scopes (`shared/core/google.ts`)
 
 `minutes` (予定と議事録を読む) = `calendar.events.readonly`, `meetings.space.readonly`,
-`drive.meet.readonly`, and optionally `documents.readonly` (below); `mail` (メールを送る) = `gmail.send`; `drive` (Drive で選んだものを読む・置く)
+`drive.meet.readonly`, and optionally `documents.readonly` and `calendar.events` (below; "Putting a meeting time on her calendar"); `mail` (メールを送る) = `gmail.send`; `drive` (Drive で選んだものを読む・置く)
 = `drive.file` (`google-drive.md`); `inbox` (受信を読む) = `gmail.readonly`; `sheets`
 (スプレッドシートを中継で使う) = `spreadsheets` (the relay, below); `inbox_archive` (済んだメールを Gmail
 でもアーカイブする) = `gmail.modify` ("Archiving in Gmail"); `documents` (ドキュメントを中継で使う, U2'
@@ -115,6 +115,26 @@ lacks; `MyGoogle.renew` (offered, not turned off) drives 「許可をし直す�
 again. Members are never sent to the consent by themselves for it (no loop for one who unticks it).
 The company's Cloud project needs the Google Docs API turned on; when it is not, reading falls to the
 export. `drive.readonly` stays in `GOOGLE_NEVER_SCOPES`.
+
+## Putting a meeting time on her calendar (予定を入れる, owner decision 2026-12-16)
+
+A meeting time her own reply settled goes on the member's own calendar (`inbox.md` "A meeting time settled by her
+reply"). **Scope** `calendar.events`, an optional scope of `minutes` (`GOOGLE_FEATURE_OPTIONAL_SCOPES`): asked with
+予定と議事録を読む, a grant from before keeps everything it had and is offered 「許可をし直す」 once (`MyGoogle.renew`); the
+feature's switches (the company's, the member's own) reach it. **Writable** (`googleCalendarWritable`, asked before her
+AI is asked to read the time): the company's client on with 予定と議事録を読む on, the grant active, the scope granted,
+予定と議事録を読む not turned off by her. Google lets the scope change any event of her calendars; ACB sends exactly two calls with it
+(`calendarCallAllowed`, `shared/core/google.ts`, applied by `google-client.ts` before anything leaves, refusing as
+`call-not-allowed`): `POST /calendar/v3/calendars/primary/events?sendUpdates=none` whose body is only `id` (ACB's own,
+`acbrs` + hex: `scheduleEventId`), `summary`, `description`, `start`, `end` and `visibility` (required, exactly `private`) — no
+`attendees`, no conference, so nobody is ever invited — and `DELETE /calendar/v3/calendars/primary/events/<ACB's own id>?sendUpdates=none`. No calendar call other
+than a GET may go out under another scope (the access token carries every granted scope). Writes are never retried by the
+client; a create answered 409 (the id seen before) is never a second event: a GET of that id tells `already` (there) from
+`gone` (deleted since, or `cancelled`) (`createGoogleCalendarWriter`, `services/google-calendar.ts`). Reading around the
+slot (the counterpart's invitation) is a GET with `calendar.events.readonly`, every page (at most 4 × 250, else
+`unavailable`: a list cut short could miss their invitation; so is a page that does not read as a list). **Google Cloud**: add `https://www.googleapis.com/auth/calendar.events` to the OAuth
+consent screen's scopes (Data access). Tests: `server/tests/unit/reply-schedule.test.ts` (the guard),
+`server/tests/integration/google-reply-schedule.test.ts` (end to end, every forbidden call sent nothing) — mutation-checked.
 
 ## One consent (「仕事の道具をつなぐ」, owner decision 2026-11-02)
 

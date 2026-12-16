@@ -3,7 +3,8 @@
  * every statement binds `company_id = ?`.
  */
 import type Database from 'better-sqlite3'
-import type { InboxChannel, InboxConnectionRow, InboxGapRow, InboxMessageRow, InboxRepository } from '../../ports/inbox'
+import type { ScheduleState } from '../../../shared/core/reply-schedule'
+import type { InboxChannel, InboxConnectionRow, InboxGapRow, InboxMessageRow, InboxRepository, InboxScheduleRow } from '../../ports/inbox'
 
 type MessageRow = { channel: string; message_id: string; interaction_id: string; direction: string; occurred_at: string; seen_at: string; source_ref: string | null; reporter_id: string | null }
 type ConnectionRow = { user_id: string; channel: string; connected_at: string; checked_until: string; left_cursor: string | null }
@@ -18,6 +19,15 @@ const message = (r: MessageRow): InboxMessageRow => ({
 })
 const connection = (r: ConnectionRow): InboxConnectionRow => ({
   userId: r.user_id, channel: r.channel as InboxChannel, connectedAt: r.connected_at, checkedUntil: r.checked_until, leftCursor: r.left_cursor ?? null,
+})
+type ScheduleRow = {
+  interaction_id: string; user_id: string; state: string; event_id: string; start_ms: number | null; end_ms: number | null
+  entry_version: number | null; attempts: number; next_try_ms: number; asked: number; created_at: string; updated_at: string
+}
+const SCHEDULE_COLS = 'interaction_id, user_id, state, event_id, start_ms, end_ms, entry_version, attempts, next_try_ms, asked, created_at, updated_at'
+const schedule = (r: ScheduleRow): InboxScheduleRow => ({
+  interactionId: r.interaction_id, userId: r.user_id, state: r.state as ScheduleState, eventId: r.event_id, startMs: r.start_ms, endMs: r.end_ms,
+  entryVersion: r.entry_version, attempts: r.attempts, nextTryMs: r.next_try_ms, asked: r.asked, createdAt: r.created_at, updatedAt: r.updated_at,
 })
 const gap = (r: GapRow): InboxGapRow => ({ userId: r.user_id, channel: r.channel as InboxChannel, from: r.gap_from, to: r.gap_to, notedAt: r.noted_at })
 
@@ -123,6 +133,41 @@ export function sqliteInboxRepository(conn: Database.Database, companyId: string
     gaps(userId) {
       return (conn.prepare('SELECT user_id, channel, gap_from, gap_to, noted_at FROM inbox_gaps WHERE company_id = ? AND user_id = ? ORDER BY seq')
         .all(companyId, userId) as GapRow[]).map(gap)
+    },
+    schedule(interactionId) {
+      const r = conn.prepare(`SELECT ${SCHEDULE_COLS} FROM inbox_schedules WHERE company_id = ? AND interaction_id = ?`).get(companyId, interactionId) as ScheduleRow | undefined
+      return r ? schedule(r) : null
+    },
+    startSchedule(row) {
+      return conn.prepare(`INSERT INTO inbox_schedules (company_id, interaction_id, user_id, state, event_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(company_id, interaction_id) DO NOTHING`)
+        .run(companyId, row.interactionId, row.userId, row.state, row.eventId, row.createdAt, row.createdAt).changes === 1
+    },
+    moveSchedule(interactionId, from, change, at) {
+      if (from.length === 0) return false
+      const cols: Array<[string, unknown]> = []
+      if (change.state !== undefined) cols.push(['state', change.state])
+      if (change.startMs !== undefined) cols.push(['start_ms', change.startMs])
+      if (change.endMs !== undefined) cols.push(['end_ms', change.endMs])
+      if (change.entryVersion !== undefined) cols.push(['entry_version', change.entryVersion])
+      if (change.attempts !== undefined) cols.push(['attempts', change.attempts])
+      if (change.nextTryMs !== undefined) cols.push(['next_try_ms', change.nextTryMs])
+      const set = [...cols.map(([c]) => `${c} = ?`), 'updated_at = ?'].join(', ')
+      return conn.prepare(`UPDATE inbox_schedules SET ${set} WHERE company_id = ? AND interaction_id = ? AND state IN (${from.map(() => '?').join(', ')})`)
+        .run(...cols.map(([, v]) => v), at, companyId, interactionId, ...from).changes === 1
+    },
+    leaseSchedule(interactionId, state, seenNextTryMs, nowMs, untilMs, at) {
+      return conn.prepare(`UPDATE inbox_schedules SET next_try_ms = ?, updated_at = ? WHERE company_id = ? AND interaction_id = ? AND state = ? AND next_try_ms = ? AND next_try_ms <= ?`)
+        .run(untilMs, at, companyId, interactionId, state, seenNextTryMs, nowMs).changes === 1
+    },
+    askScheduleAgain(interactionId, at) {
+      return conn.prepare(`UPDATE inbox_schedules SET asked = asked + 1, updated_at = ? WHERE company_id = ? AND interaction_id = ? AND state = 'reading'`)
+        .run(at, companyId, interactionId).changes === 1
+    },
+    schedulesDue(states, nowMs, limit) {
+      if (states.length === 0) return []
+      return (conn.prepare(`SELECT ${SCHEDULE_COLS} FROM inbox_schedules WHERE company_id = ? AND state IN (${states.map(() => '?').join(', ')}) AND next_try_ms <= ?
+        ORDER BY next_try_ms, created_at LIMIT ?`).all(companyId, ...states, nowMs, limit) as ScheduleRow[]).map(schedule)
     },
   }
 }

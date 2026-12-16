@@ -51,6 +51,9 @@ export const NOTIFICATION_KINDS = [
   // with ［元に戻す］. An app released before it shows the server's text, without the button.
   'mail_left_inbox',
   'mail_archived',
+  // A meeting time her own reply settled, put on her own calendar (owner decision 2026-12-16, inbox.md "A meeting time
+  // settled by her reply"), with ［元に戻す］ (the event deleted). An app released before it shows the server's text.
+  'calendar_added',
   // ── lane B ▲
   // lane C ▼ (reserved: role_unassigned)
   // ── lane C ▲
@@ -150,6 +153,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   replied_done: 'あなたが返事をしたので、AI がやることを完了にした',
   mail_left_inbox: 'Gmail でアーカイブしたメールを、ACB でも閉じた',
   mail_archived: 'ACB で済んだメールを、Gmail でもアーカイブした',
+  calendar_added: '返事で決まった打ち合わせの日時を、あなたのカレンダーに入れた',
   // ── lane B ▲
   // lane C ▼
   // ── lane C ▲
@@ -197,6 +201,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   replied_done: true,
   mail_left_inbox: true,
   mail_archived: true,
+  calendar_added: true,
   // ── lane B ▲
   // lane C ▼
   // ── lane C ▲
@@ -227,9 +232,10 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
  * Notices whose row offers ［元に戻す］: the undo of exactly the entry they tell of (the server refuses
  * when something changed since). `replied_done`: the member's own AI completed their task;
  * `mail_left_inbox` / `mail_archived`: the inbox closed a mail / archived it in the mailbox (its
- * assignee may undo those: `UNDO_BY_ASSIGNEE`).
+ * assignee may undo those: `UNDO_BY_ASSIGNEE`); `calendar_added`: a meeting time her reply settled put on her calendar
+ * (its undo deletes the event).
  */
-export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived']
+export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']
 
 export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused']
 

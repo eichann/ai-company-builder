@@ -32,6 +32,10 @@ calendar, read now, nothing kept).
 The same reader also answers **the next days** for とまり's tool (N10 of the とまり design, U3;
 "The next days" below): the member's own calendar, at most 14 company days, read now, nothing kept.
 
+**Writing**: the same role's `write` puts one kind of event on the member's own calendar — a meeting time her own reply
+settled (`inbox.md` "A meeting time settled by her reply"; `CalendarWriter`, `createGoogleCalendarWriter`), never
+anything else, never inviting anyone (`google-connector.md` "Putting a meeting time on her calendar").
+
 ## Layers
 
 - `shared/core/calendar.ts`: the neutral event shape `CalendarEvent` (id, title, start / end ISO

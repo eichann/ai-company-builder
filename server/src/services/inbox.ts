@@ -41,6 +41,8 @@ import { isDateValue } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { answersThread, inOwnThread, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
 import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
+import { parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type ScheduleReading } from '../../shared/core/reply-schedule'
 import {
   dmChannelOf, draftFate, draftOfContact, flowKeyOfMessage, flowKeyOfRecord, foldTarget, markedStale, targetOf, tidiedAway, touchedByHand, THREAD_TIDY_WORDS, type FlowEvent, type FoldCandidate,
 } from '../../shared/core/thread-tidy'
@@ -214,6 +216,14 @@ export interface InboxDeps {
   threadUnreadable?: (member: Member, recordId: string) => Promise<ThreadUnavailableReason | null>
   /** Whether the AI's run of `step` on this record stopped with a failure (services/ai-runs.ts `stoppedOn`). Absent: no sweep. */
   stoppedRun?: (companyId: string, recordId: string, step: string) => boolean
+  /**
+   * Whether ACB may put an event on this member's own calendar (inbox.md "A meeting time settled by her reply"): her
+   * calendar's write permission granted and on. Asked when her reply ended or moved a 返事のお願い of hers: only then does
+   * her AI read the reply for a meeting time. Absent: never (nothing read, nothing put).
+   */
+  calendarWritable?: (companyId: string, userId: string) => boolean
+  /** Her AI read exactly one settled slot (the row is `pending`): put it on her calendar now (services/reply-schedules.ts). */
+  onScheduleRead?: (companyId: string, interactionId: string) => void
 }
 
 /**
@@ -445,18 +455,31 @@ export function createInboxService(deps: InboxDeps) {
    * each gets the note 「返事は済み」 and the member decides. Only the interaction's own assignee's
    * reply, only from 対応済み.
    */
-  function afterOwnReply(companyId: string, handle: CompanyData, interactionId: string, replierId: string, channel: InboxChannel): void {
+  function afterOwnReply(companyId: string, handle: CompanyData, interactionId: string, replierId: string, channel: InboxChannel, answeredHers = false): void {
     const cur = fieldsOf(handle, interactionId)
+    // Another reply of hers while her AI is asked for the time: what it read before this one is stale (a corrected time).
+    const asking = handle.inbox.schedule(interactionId)
+    if (asking?.state === 'reading' && asking.userId === replierId) handle.inbox.askScheduleAgain(interactionId, clock.now())
     if (cur.state !== 'handled' || cur.fields.assignee !== replierId) return
     const member = memberOf(companyId, replierId)
     if (!member) return
     const tasks = replyCheckTasks(member, handle, interactionId)
-    if (tasks.length === 0) return
-    if (deps.autoRunFor?.(companyId, replierId) ?? true) {
-      logFailure('reply check', deps.writer.transition(companyId, {
+    const autoRun = deps.autoRunFor?.(companyId, replierId) ?? true
+    // Her reply answered a 返事のお願い of hers: her AI also reads whether it settled a meeting time — only when ACB may
+    // put it on her calendar, her AI runs by itself (below), and none was read for this 来た連絡 before (one event per 来た連絡; a
+    // row still `reading` — she checked it herself, 自分で確かめる — is asked again with this reply).
+    const earlier = handle.inbox.schedule(interactionId)
+    const readTime = answeredHers && (deps.calendarWritable?.(companyId, replierId) ?? false) && (earlier === null || earlier.state === 'reading')
+    if (tasks.length === 0 && !readTime) return
+    if (autoRun) {
+      const moved = deps.writer.transition(companyId, {
         recordId: interactionId, action: INBOX_ACTIONS.replySeen, expectedVersion: cur.version, to: 'replied',
         actor: INBOX_ACTOR, note: REPLIED_THERE[channel], quiet: true,
-      }))
+      })
+      logFailure('reply check', moved)
+      if (moved.ok && readTime) {
+        handle.inbox.startSchedule({ interactionId, userId: replierId, state: 'reading', eventId: scheduleEventId(companyId, interactionId), createdAt: clock.now() })
+      }
       return
     }
     for (const t of tasks) {
@@ -494,7 +517,14 @@ export function createInboxService(deps: InboxDeps) {
       replyRequests: requests.filter(r => readableRequests.has(r.id)).map(r => ({ id: r.id, state: r.state })),
       tasks: tasks.map(t => ({ id: t.id, title: t.title })),
       counterpart: counterpart ? { id: counterpart.id, title: counterpart.title } : null,
-      ...(state === 'replied' ? { replyCheck: { tasks: replyCheckTasks(member, handle, row.id) } } : {}),
+      ...(state === 'replied' ? { replyCheck: {
+        tasks: replyCheckTasks(member, handle, row.id),
+        // Her AI is asked whether her reply settled one meeting time (the time zone the answer is read in).
+        ...(() => {
+          const asking = handle.inbox.schedule(row.id)
+          return asking?.state === 'reading' && fields.assignee === member.userId ? { schedule: { timeZone: DEFAULT_COMPANY_TIME_ZONE, ask: asking.asked } } : {}
+        })(),
+      } } : {}),
     }
   }
 
@@ -728,6 +758,8 @@ export function createInboxService(deps: InboxDeps) {
     if (outgoing) {
       // Someone of the company replied in the thread (spec §7-3: 返事と終わりは別 — the AI checks, or the setting ends it).
       const close = settingsOf(companyId).memberReply === 'close'
+      // Her own answer moved a 返事のお願い of hers (ended it, or her AI checks it): a meeting time it settled may go on her calendar.
+      let answeredHers = false
       for (const r of replies) {
         // Hers, owed by her, answered (shared/core/reply-seen.ts): ended as her 「もう返した」 would (owner request
         // 2026-12-16), whatever the company's 「社内の誰かが返信したとき」 — that rule is for a colleague's reply and for what is
@@ -743,6 +775,7 @@ export function createInboxService(deps: InboxDeps) {
           actor: INBOX_ACTOR, note: end ? `${REPLIED_THERE[msg.channel]}${SEEN_AND_CLOSED}` : REPLIED_THERE[msg.channel], quiet: to === 'checking',
         })
         logFailure('member reply', moved)
+        if (moved.ok && answered && r.fields.assignee === reporterId) answeredHers = true
       }
       // Her reply went out there: her drafts made before it are out of date (put away, or 「古いかも」 when she touched
       // one: thread-tidy.ts) — never offered to send as they were. An automatic message of hers, or one her own mailbox
@@ -757,7 +790,7 @@ export function createInboxService(deps: InboxDeps) {
         }))
       }
       // Tasks made from the message: did the reply finish them? (Their AI checks; owner FB #19.)
-      afterOwnReply(companyId, handle, interaction.id, reporterId, msg.channel)
+      afterOwnReply(companyId, handle, interaction.id, reporterId, msg.channel, answeredHers)
       return true
     }
     // An automatic reply is no reply (spec §7-3).
@@ -1816,6 +1849,14 @@ export function createInboxService(deps: InboxDeps) {
       const cur = fieldsOf(handle, recordId)
       if (cur.state !== 'replied' || cur.fields.assignee !== member.userId) return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
       if (body.expectedVersion !== cur.version) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
+      // A meeting time her reply settled: read only when asked (the row is `reading`); strict, before anything is written.
+      const reading = handle.inbox.schedule(recordId)
+      let slotRead: ScheduleReading | null = null
+      if (reading?.state === 'reading' && reading.userId === member.userId && body.schedule !== undefined) {
+        const parsed = parseScheduleReading(body.schedule)
+        if ('error' in parsed) return bad(parsed.error)
+        slotRead = parsed
+      }
       // The guard: the member's own open tasks from this very message — nothing else, checked before any write.
       const eligible = new Map(replyCheckTasks(member, handle, recordId).map(t => [t.id, t]))
       for (const d of decisions) {
@@ -1844,9 +1885,33 @@ export function createInboxService(deps: InboxDeps) {
         recordId, action: INBOX_ACTIONS.replyChecked, expectedVersion: cur.version, to: 'handled', actor, quiet: true,
       })
       logFailure('reply checked', moved)
+      // The meeting time: exactly one unambiguous slot → put on her calendar (pending, then the writer); anything else → nothing.
+      let schedule: InboxReplyCheckResult['schedule']
+      if (moved.ok && reading?.state === 'reading' && reading.userId === member.userId) {
+        const at = clock.now()
+        // A time read before another reply of hers (`ask` behind the row's): not put — she may have corrected it.
+        const stale = slotRead?.outcome === 'one' && slotRead.ask !== reading.asked
+        const settled = stale ? { ok: false as const, why: 'unclear' as const }
+          : slotRead ? settledSlot(slotRead, { timeZone: DEFAULT_COMPANY_TIME_ZONE, nowMs: Date.parse(at) }) : { ok: false as const, why: 'none' as const }
+        if (settled.ok) {
+          if (handle.inbox.moveSchedule(recordId, ['reading'], { state: 'pending', startMs: settled.slot.startMs, endMs: settled.slot.endMs, nextTryMs: 0 }, at)) {
+            schedule = 'pending'
+            deps.onScheduleRead?.(member.companyId, recordId)
+          }
+        } else if (handle.inbox.moveSchedule(recordId, ['reading'], { state: 'skipped' }, at)) {
+          schedule = 'skipped'
+          // Read but not usable (two candidates, no end, a past or impossible date): her history says so. Nothing settled: silent.
+          if (settled.why !== 'none') {
+            const now = fieldsOf(handle, recordId)
+            logFailure('schedule unread', deps.writer.transition(member.companyId, {
+              recordId, action: INBOX_ACTIONS.calendarNoted, expectedVersion: now.version, to: null, actor: INBOX_ACTOR, note: SCHEDULE_WORDS.unread, quiet: true,
+            }))
+          }
+        }
+      }
       // Not archived there: the AI completed those tasks (owner: the AI's judgement alone never archives).
       // The member's own close (自分で確かめる, a task they complete) does.
-      return ok({ interactionId: recordId, state: moved.ok ? 'handled' : 'replied', tasks: results })
+      return ok({ interactionId: recordId, state: moved.ok ? 'handled' : 'replied', tasks: results, ...(schedule ? { schedule } : {}) })
     },
 
     /** The settings view (GET /inbox-settings): every member reads them; owners and admins change them. */

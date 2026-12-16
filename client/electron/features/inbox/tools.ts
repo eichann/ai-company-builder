@@ -133,9 +133,21 @@ export async function createInboxTools(access: RecordTurnAccess, signal?: AbortS
           outcome: z.enum(['done', 'open']).describe('done＝本人の返事でこのタスクが済んだ（完了にする）／open＝まだ作業が残る（「返事は済み」と書き残す）'),
           note: z.string().max(500).optional().describe('ひとこと（返事の文は引用しない）'),
         }).strict()).max(20),
+        schedule: z.union([
+          z.object({
+            outcome: z.literal('one'),
+            ask: z.number().int().min(1).describe('item.replyCheck.schedule.ask をそのまま'),
+            date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('決まった日（YYYY-MM-DD、会社の時間帯）'),
+            start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe('始まり（HH:MM）'),
+            end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe('終わり（HH:MM）。返事に書いていなければ one にしない'),
+            weekday: z.enum(['日', '月', '火', '水', '木', '金', '土']).optional().describe('返事に曜日が書いてあれば、その曜日'),
+          }).strict(),
+          z.object({ outcome: z.literal('none'), ask: z.number().int().min(1).optional() }).strict(),
+          z.object({ outcome: z.literal('unclear'), ask: z.number().int().min(1).optional() }).strict(),
+        ]).optional().describe('item.replyCheck.schedule があるときだけ：私の返事で打ち合わせの日時がちょうど1つ決まったか。one＝1つに決まり日・始まり・終わりが分かる／none＝日時の話ではない／unclear＝候補が2つ以上・終わりが分からない・時間帯が違うなど'),
       }).strict(),
-      description: '本人が自分で返事をしたあと、その連絡から作ったタスクを確かめた結果を記録する。done は完了にして本人に知らせる（本人は取り消せる）、open は「返事は済み」と書き残す。item.replyCheck.tasks にあるタスクだけ。アーカイブはしない。何も送らない。\n' +
-        'After the member\'s own reply: complete the tasks from this message that the reply finished, note the others. Only the listed tasks; sends nothing.',
+      description: '本人が自分で返事をしたあと、その連絡から作ったタスクを確かめた結果を記録する。done は完了にして本人に知らせる（本人は取り消せる）、open は「返事は済み」と書き残す。item.replyCheck.tasks にあるタスクだけ。アーカイブはしない。何も送らない。schedule は、返事で打ち合わせの日時が1つに決まったかの読み取り（ACB が本人のカレンダーにだけ入れる。招待は送らない）。\n' +
+        'After the member\'s own reply: complete the tasks from this message that the reply finished, note the others. Only the listed tasks; sends nothing. `schedule`: whether the reply settled exactly one meeting time.',
       run: async input => {
         const { recordId, ...body } = input
         try {

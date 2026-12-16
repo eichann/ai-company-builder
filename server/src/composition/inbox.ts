@@ -26,6 +26,8 @@ import type { PluginShelf } from '../services/plugin-shelf'
 import type { SlackSignal } from '../services/slack-events'
 import type { RecordEngine, ServiceRecordWriter } from '../services/record-engine'
 import { createContactThreads } from '../services/contact-threads'
+import { createReplySchedules } from '../services/reply-schedules'
+import type { CalendarWriter } from '../ports/calendar'
 import type { ConcernedReading } from '../services/record-access'
 
 /** What 「連絡」1枚 asks of the record engine (built before this lane). */
@@ -58,6 +60,10 @@ export interface InboxLaneDeps {
   onSlackSignal?: (listen: (signal: SlackSignal) => void) => void
   /** Lane A's mail sources by connector id (Gmail): the server clock's poll reads through them. */
   inboxSources?: Record<string, InboxSource>
+  /** The core role 「予定を読む・入れる」's write (a meeting time her reply settled, on her own calendar). */
+  calendarWriter?: CalendarWriter
+  /** Whether ACB may put an event on this member's own calendar now (her grant holds the write permission). */
+  calendarWritable?: InboxDeps['calendarWritable']
   /** A plugin screen's bridge (plan 4b B6, plugin-frame.md): what it reaches, all as the member. */
   bridge: PluginBridgeDeps
   /** Whether the member's own grant of a core connector reads now (notification mails, inbox.md). */
@@ -140,6 +146,10 @@ export function acbSentFor(companyData: CompanyDataSource, nowMs: () => number) 
 export function wireInboxLane(deps: InboxLaneDeps) {
   // Matching people and companies (名寄せ, identity.md).
   const identities = createIdentityService(deps)
+  // A meeting time her reply settled, on her own calendar (inbox.md "A meeting time settled by her reply").
+  const replySchedules = deps.calendarWriter
+    ? createReplySchedules({ companyData: deps.companyData, writer: deps.serviceRecords, calendar: deps.calendarWriter, clock: deps.clock, enabled: deps.inboxOn })
+    : null
   // Messages that came in (来た連絡, inbox.md): connectors call `receive` / register a source.
   const inbox = createInboxService({
     companyData: deps.companyData,
@@ -170,6 +180,8 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     threadUnreadable: deps.threadUnreadable,
     stoppedRun: deps.stoppedRun,
     sentByAcb: acbSentFor(deps.companyData, () => deps.clock.nowMs()),
+    calendarWritable: replySchedules ? deps.calendarWritable : undefined,
+    onScheduleRead: replySchedules ? (companyId, interactionId) => replySchedules.onScheduleRead(companyId, interactionId) : undefined,
   })
   for (const [connectorId, source] of Object.entries(deps.inboxSources ?? {})) inbox.registerSource(connectorId, source)
   // Slack's events (A3): each signal is one incoming chat message for that member.
@@ -180,5 +192,5 @@ export function wireInboxLane(deps: InboxLaneDeps) {
   const pluginBridge = createPluginBridge(deps.bridge)
   // 「連絡」1枚 (inbox.md "One contact"): the contact and its 返事のお願い read, finished and taken back together.
   const contactThreads = createContactThreads({ companyData: deps.companyData, engine: deps.contactEngine, concerned: deps.concerned })
-  return { identities, inbox, pluginBridge, contactThreads }
+  return { identities, inbox, pluginBridge, contactThreads, replySchedules }
 }

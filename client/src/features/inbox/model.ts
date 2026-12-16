@@ -115,6 +115,7 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   replied_done: { tone: 'neutral', word: '完了にしました' },
   mail_left_inbox: { tone: 'neutral', word: '閉じました' },
   mail_archived: { tone: 'neutral', word: 'アーカイブしました' },
+  calendar_added: { tone: 'neutral', word: '予定を入れました' },
   // Skipped on purpose (the responsible person was absent): nothing to do.
   job_skipped: { tone: 'stoppedOnPurpose', word: STOP_LOOK.stoppedOnPurpose.word },
   due_changed: { tone: 'neutral', word: '変わりました' },

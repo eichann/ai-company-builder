@@ -225,6 +225,8 @@ export interface ReplySent {
   references: string[]
   occurredAt: string
   from: string
+  /** Who the reply was sent to (mail: the verified recipients; chat: none) — so the inbox knows it answered the sender. */
+  to: string[]
 }
 
 const CHAT_REPLY_TITLE = 'Slack の返事'
@@ -958,7 +960,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const interactionId = interactionOf(member.companyId, mail.messageId)
     const ownId = sendId ? ourMessageId(sendId, mail.fromEmail) : null
     // A reply belongs to its 連絡's thread (one interaction per thread, inbox.md): the inbox hears it; no new receipt.
-    if (interactionId) tellReplySent(member, interactionId, 'email', ownId, gmailId ? `gmail:${gmailId}` : null, at, mail.fromEmail)
+    if (interactionId) tellReplySent(member, interactionId, 'email', ownId, gmailId ? `gmail:${gmailId}` : null, at, mail.fromEmail, recipients)
     else {
       const waiting = awaiting.waitDay && ownId ? { messageId: ownId, threadId: awaiting.threadId } : null
       const receipt = recordInteraction(member, mail, at, gmailId, recipients, waiting)
@@ -984,11 +986,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** The Message-ID ACB gives a mail it sends (known afterwards, for the inbox's thread). */
   const ourMessageId = (sendId: string, from: string) => `<acb.${sendId.replace(/[^A-Za-z0-9.-]/g, '')}@${emailDomain(from)}>`
 
-  function tellReplySent(member: Member, interactionId: string, channel: 'email' | 'chat', messageId: string | null, sourceRef: string | null, at: string, from: string) {
+  function tellReplySent(member: Member, interactionId: string, channel: 'email' | 'chat', messageId: string | null, sourceRef: string | null, at: string, from: string, to: string[] = []) {
     const own = pointerOf(member.companyId, interactionId).messageId
     if (!own || !messageId) return
     const reply: ReplySent = {
-      companyId: member.companyId, userId: member.userId, interactionId, channel, messageId, sourceRef: sourceRef ?? `acb:${messageId}`, references: [own], occurredAt: at, from,
+      companyId: member.companyId, userId: member.userId, interactionId, channel, messageId, sourceRef: sourceRef ?? `acb:${messageId}`, references: [own], occurredAt: at, from, to,
     }
     for (const listen of replyListeners) {
       try { listen(reply) } catch (err) { logError('outbound-mail', 'reply listener failed', err) }
