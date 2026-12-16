@@ -1062,7 +1062,7 @@ describe('B4: the member already replied (Gmail, Slack, or somewhere ACB cannot 
       ...handle().records.linksFrom([rr]),
       { sourceId: rr, name: 'prepared', position: 9, targetId: draft.record.id, targetPath: null },
     ])
-    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
     expect(stateOf(rr).state).toBe('checking')
     expect(stateOf(draft.record.id).state).toBe('discarded')
     // Put away as out of date (thread-tidy.ts): its author can bring it back.

@@ -530,8 +530,10 @@ export function createInboxService(deps: InboxDeps) {
     if (alsoThread && interactionId) {
       for (const r of handle.records.candidates({ types: ['outbound_message'], link: { name: 'interaction', id: interactionId } }, 50)) ids.add(r.id)
     }
-    const started = new Set(handle.outbound.withStartedSend([...ids]))
-    for (const row of handle.records.byIds([...ids])) {
+    // Only this 連絡's drafts (`draftOfContact`): a prepared link to another 連絡's draft never reaches it.
+    const own = interactionId ? [...ids].filter(id => draftOfThisContact(handle, id, interactionId)) : []
+    const started = new Set(handle.outbound.withStartedSend(own))
+    for (const row of handle.records.byIds(own)) {
       if (row.type !== 'outbound_message' || row.removedAt !== null || started.has(row.id)) continue
       const cur = fieldsOf(handle, row.id)
       if (cur.state !== 'draft') continue
@@ -583,8 +585,9 @@ export function createInboxService(deps: InboxDeps) {
   function draftOfThisContact(handle: CompanyData, draftId: string, interactionId: string): boolean {
     const own = handle.records.linksFrom([draftId]).filter(l => l.name === 'interaction' && l.targetId).map(l => l.targetId as string)
     if (own.length > 0) return draftOfContact(own, interactionId, false)
-    const preparedHere = handle.records.candidates({ types: ['reply_request'], link: { name: 'interaction', id: interactionId } }, 50)
-      .some(rr => handle.records.linksFrom([rr.id]).some(l => l.name === 'prepared' && l.targetId === draftId))
+    const preparers = handle.records.linksTo([draftId]).filter(l => l.name === 'prepared').map(l => l.sourceId)
+    const preparedHere = preparers.length > 0 && handle.records.linksFrom(preparers)
+      .some(l => l.name === 'interaction' && l.targetId === interactionId)
     return draftOfContact(own, interactionId, preparedHere)
   }
 
@@ -742,8 +745,9 @@ export function createInboxService(deps: InboxDeps) {
         logFailure('member reply', moved)
       }
       // Her reply went out there: her drafts made before it are out of date (put away, or 「古いかも」 when she touched
-      // one: thread-tidy.ts) — never offered to send as they were. An automatic message of hers is no reply.
-      if (!msg.automated) tidyDrafts(companyId, handle, interaction.id, { kind: 'our_reply', at: msg.occurredAt, by: reporterId }, msg.messageId)
+      // one: thread-tidy.ts) — never offered to send as they were. An automatic message of hers, or one her own mailbox
+      // puts in another conversation (`threadAgrees` false), is no reply in this flow.
+      if (!msg.automated && own?.threadAgrees !== false) tidyDrafts(companyId, handle, interaction.id, { kind: 'our_reply', at: msg.occurredAt, by: reporterId }, msg.messageId)
       // Not judged yet (or 確認待ち): the member answered it themselves — nothing is left to do.
       const cur = fieldsOf(handle, interaction.id)
       if (replies.length === 0 && (cur.state === 'received' || cur.state === 'unsure')) {
@@ -875,9 +879,9 @@ export function createInboxService(deps: InboxDeps) {
     // A member's plain (unthreaded) message in a chat DM answers the latest message they got there
     // within DM_REPLY_WINDOW_MS (Slack DMs are seldom threaded).
     if (outgoing && msg.channel === 'chat' && (msg.references ?? []).length === 0) {
-      const dm = /^(D[A-Z0-9]{1,40}):/.exec(msg.messageId)
+      const dm = dmChannelOf(msg.messageId)
       const since = new Date(Date.parse(msg.occurredAt) - DM_REPLY_WINDOW_MS).toISOString()
-      const last = dm ? handle.inbox.latestIncoming('chat', `${dm[1]}:`, since, msg.occurredAt) : null
+      const last = dm ? handle.inbox.latestIncoming('chat', `${dm}:`, since, msg.occurredAt) : null
       const row = last ? handle.records.byIds([last.interactionId])[0] : undefined
       if (row && row.removedAt === null && row.type === 'interaction' && (row.personalOwner === null || row.personalOwner === reporterId)
         && (row.members === null || onList(row, reporterId)) && inRowsAudience(row, reporterId)) {

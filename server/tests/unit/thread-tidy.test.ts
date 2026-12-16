@@ -321,6 +321,29 @@ describe('Codex review: never a draft she still needs', () => {
     expect(stateOf(ai).state).toBe('draft')
   })
 
+  it('her mail her own mailbox puts in another conversation is no reply in this flow: her draft stays', () => {
+    const first = mail('t1', 0)
+    inbox.receive('a', 'u-alice', first)
+    const [row] = interactions()
+    tick(2)
+    const ai = draft(row.id, AI('u-alice'))
+    tick(5)
+    inbox.receive('a', 'u-alice', mail('t2', 5, { references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    expect(stateOf(ai).state).toBe('draft')
+  })
+
+  it('「もう返した」 on one 連絡 never discards another 連絡\'s draft its 返事のお願い names as prepared', () => {
+    inbox.receive('a', 'u-alice', mail('t1', 0))
+    inbox.receive('a', 'u-alice', mail('t9', 0))
+    const [row, other] = interactions()
+    const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })).replyRequestId!
+    tick(2)
+    const theirs = draft(other.id, { id: 'u-alice', kind: 'human', source: null })
+    handle().records.replaceLinks(rr, [...handle().records.linksFrom([rr]), { sourceId: rr, name: 'prepared', position: 9, targetId: theirs, targetPath: null }])
+    inbox.afterAct('a', { type: 'reply_request', entry: { recordId: rr, action: 'replied_elsewhere', actorId: 'u-alice', actorKind: 'human', fromState: 'preparing', toState: 'closed' } })
+    expect(stateOf(theirs).state).toBe('draft')
+  })
+
   it('a prepared link to another 連絡\'s draft never lets this flow put it away or bring it back', () => {
     inbox.receive('a', 'u-alice', mail('t1', 0))
     inbox.receive('a', 'u-alice', mail('t9', 0))
@@ -363,6 +386,8 @@ describe('the rule (shared/core/thread-tidy.ts)', () => {
     expect(foldTarget('chat-dm:D1', 'u', 'u', NOW, [base, { ...base, id: 'i2', lastIncomingAt: '2026-11-02T02:00:00.000Z' }])).toBe('i2')
     // A message older than the card's newest (listed late) does not move it on.
     expect(foldTarget('chat-dm:D1', 'u', 'u', '2026-11-02T00:30:00.000Z', [base])).toBeNull()
+    // Nor an older open card instead of the newest one (01:10 came, then 01:05 listed late).
+    expect(foldTarget('chat-dm:D1', 'u', 'u', '2026-11-02T01:05:00.000Z', [base, { ...base, id: 'i2', lastIncomingAt: '2026-11-02T01:10:00.000Z' }])).toBeNull()
     expect(draftOfContact(['i1'], 'i1', false)).toBe(true)
     expect(draftOfContact(['i2'], 'i1', true)).toBe(false)
     expect(draftOfContact([], 'i1', true)).toBe(true)
@@ -375,7 +400,9 @@ describe('the rule (shared/core/thread-tidy.ts)', () => {
     expect(draftFate(d, { kind: 'their_message', at: '2026-11-02T01:05:00.000Z' })).toBe('retire')
     expect(draftFate(d, { kind: 'their_message', at: '2026-11-02T01:00:00.000Z' })).toBe('keep')
     expect(draftFate(d, { kind: 'their_message', at: 'not a time' })).toBe('keep')
-    expect(draftFate({ ...d, targetAt: null }, { kind: 'their_message', at: '2026-11-02T01:05:00.000Z' })).toBe('keep')
+    // None of theirs seen when it was made (she wrote first: a nudge): theirs written after the draft puts it away.
+    expect(draftFate({ ...d, targetAt: null }, { kind: 'their_message', at: '2026-11-02T01:05:00.000Z' })).toBe('retire')
+    expect(draftFate({ ...d, targetAt: null }, { kind: 'their_message', at: '2026-11-02T01:00:30.000Z' })).toBe('keep')
     expect(draftFate({ ...d, targetAt: null }, ours)).toBe('retire')
     expect(draftFate({ ...d, touchedByHand: true }, ours)).toBe('stale')
     expect(draftFate({ ...d, hasSend: true }, ours)).toBe('keep')

@@ -187,7 +187,7 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
     the newest interaction of the same flow that is **hers** (`personal_owner` and assignee), **first reported by her**
     (a conversation id is one mailbox's), and **still in front of her** (届いた / 確認待ち / 返事のあとを確かめる, or with open
     work: `openWork`), and **not newer than the message** (one listed late, older than the card's newest, is a card of its
-    own: it must not move the card on). Ledger: a quiet note `flow_joined` (「同じやりとりの新しいメッセージを、この連絡にまとめました」, actor
+    own: it must not move the card on — nor joins an older open card of the flow instead of the newest). Ledger: a quiet note `flow_joined` (「同じやりとりの新しいメッセージを、この連絡にまとめました」, actor
     `acb:inbox`), then exactly what a continuation does (`continueThread`: handled → received, 返事待ち → checking). Nothing
     is deleted: every message stays in `inbox_messages` and in the thread read. A DM 連絡 reads each joined message's own
     pointer (`dmFlowPointers`, the newest 5) and its reply goes under the newest one (`replyPointerOf`). Over cards (対応済み
@@ -196,9 +196,11 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
   - **Reply drafts out of date** (`tidyDrafts` → `draftFate`, from `continueThread`): when **her own reply** is seen in
     the flow after the draft was made (`our_reply`: the draft's author, `outbound_mail.author_id`, is the replier and the
     reply's time is after the draft's first entry — a colleague's mail in the thread, an automatic message or a reply
-    listed late changes nothing; whether a 返事のお願い moved does not matter), or **a newer message of theirs** arrives
+    listed late, or one her own mailbox puts in another conversation (`threadAgrees` false), changes nothing; whether a
+    返事のお願い moved does not matter), or **a newer message of theirs** arrives
     (`their_message`: its time after the newest incoming message the draft was made after, `targetOf`, the arriving message
-    itself left out; none known → kept; one listed late, not newer, changes nothing), each reply draft **of this 連絡**
+    itself left out; none seen when the draft was made — she wrote first, a nudge — → compared with the draft's own making;
+    one listed late, not newer, changes nothing), each reply draft **of this 連絡**
     (`draftOfContact`: a draft naming a 連絡 by its own `interaction` link belongs to that one only; one naming none, to the
     連絡 whose 返事のお願い prepared it — so a `prepared` link to another 連絡's draft never reaches it; asked of the draft
     itself, never through a capped list) still in `draft` with **no send ever started** (`withStartedSend`: sending / sent /
@@ -213,7 +215,8 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
     read (`VERSION_CONFLICT`), with its body kept (`DRAFT_GONE`). Back to `draft` as her own act (`draft_tidy_restored`),
     so it is never put away again by itself. The card lists her put-away drafts (`ContactView.tidiedDrafts`, newest 3).
   - The nudge's drafts when their reply comes after a `wait_over` go through the same rule (before, they were all discarded,
-    a person's and one being sent included). 「もう返した」's discard (`discardDrafts`) now skips a draft with a send started.
+    a person's and one being sent included). 「もう返した」's discard (`discardDrafts`) now skips a draft with a send started, and takes only this 連絡's drafts
+    (`draftOfContact`; a prepared-only draft's 連絡 is read from the links naming it, `linksTo`, never a capped list).
   - 返事のお願い is unchanged (#1246 closes it on her reply); nothing sent is touched.
   - **Limits** (Codex review, left for later): a put-away draft keeps its body until restored or the mail service's own
     retention reaches it as for every discarded draft (the existing 「もう返した」 discard does the same); a draft kept as

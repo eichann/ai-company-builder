@@ -100,9 +100,11 @@ export function foldTarget(key: string | null, owner: string, reporter: string, 
   }
   const fits = candidates.filter(c => c.flowKey === key && c.personalOwner === owner && c.assignee === owner
     && c.firstReporterId === reporter && c.state !== 'excluded'
-    && (IN_FRONT_STATES.includes(c.state ?? '') || c.openWork) && notOlder(c))
+    && (IN_FRONT_STATES.includes(c.state ?? '') || c.openWork))
   if (fits.length === 0) return null
-  return [...fits].sort((a, b) => (b.lastIncomingAt ?? '').localeCompare(a.lastIncomingAt ?? ''))[0].id
+  // Only the newest open card of the flow: a message older than it never joins (nor moves on) an older card instead.
+  const newest = [...fits].sort((a, b) => (b.lastIncomingAt ?? '').localeCompare(a.lastIncomingAt ?? ''))[0]
+  return notOlder(newest) ? newest.id : null
 }
 
 /** What happened in the flow. */
@@ -139,9 +141,9 @@ export function draftFate(d: DraftFacts, event: FlowEvent): DraftFate {
   const at = Date.parse(event.at)
   if (!Number.isFinite(at)) return 'keep'
   if (event.kind === 'their_message') {
-    // Which message the draft answers is not known (none seen when it was made): never put away for theirs.
-    if (d.targetAt === null) return 'keep'
-    const target = Date.parse(d.targetAt)
+    // None of theirs seen when it was made (she wrote first, a nudge): only a message of theirs written after the draft
+    // was made makes it out of date.
+    const target = Date.parse(d.targetAt ?? d.madeAt)
     if (!Number.isFinite(target) || !(at > target)) return 'keep'
   } else {
     // Only the draft's own author replying, after the draft was made, makes it out of date: a colleague's mail in the
