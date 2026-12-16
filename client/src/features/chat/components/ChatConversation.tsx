@@ -51,6 +51,13 @@ import { appLineOf } from '../../../../shared/own-words'
 import { ToolApprovalBanner } from './ToolApprovalBanner'
 import { ChatInput } from './ChatComposer'
 import { QueuedSendList } from './QueuedSendList'
+import { SendWhileWorkingChoice } from './SendWhileWorkingChoice'
+import { ConversationSearchBar } from './ConversationSearchBar'
+import { LongConsultationHint } from './LongConsultationHint'
+import { carryOnText, isLongConsultation } from '../consultationLength'
+import type { SendWhileWorking } from '../queuedSends'
+import { useEventListener } from '../../../shared/hooks/useEventListener'
+import { runCommand } from '../../../shared/commands/commands'
 import { AppInstructionChip } from './AppInstructionChip'
 import { TopicChip } from './TopicChip'
 import { CardAnsweredContext } from '../cardAnswered'
@@ -286,7 +293,10 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const suggestions = usePromptSuggestion({ chatServer, authModeRef, appSessionIdRef, inputApiRef: chatInputApiRef, currentSessionId })
   const { onTurnFinished: suggestionTurnFinished, resetSuggestion } = suggestions
   const steering = useSteering({ chatServer, authModeRef, appSessionIdRef, inputApiRef: chatInputApiRef })
-  const { queuedSends, lastTurnAbortedRef, sendWhileRunning, cancelQueuedSend } = steering
+  const { queuedSends, lastTurnAbortedRef, sendWhileRunning, cancelQueuedSend, editQueuedSend, moveQueuedSend } = steering
+  // 「今の作業に足す／終わってから送る」: chosen above the input while the AI works, read when a message is sent then.
+  const [sendWhileWorking, setSendWhileWorking] = useState<SendWhileWorking>('add')
+  const sendWhileWorkingRef = useLatestRef(sendWhileWorking)
 
   // A 「AI に直してもらう」 request waiting for its turn to end (its message id once created).
   const inlineFixRef = useRef<{ messageId: string | null; answer: (reply: InlineFixReply) => void } | null>(null)
@@ -440,7 +450,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
           setHistoryError(SEND_SWITCHED_CONVERSATION)
           return
         }
-        sendWhileRunning({ text, files, filePaths, ...(mark ? { ownWordsMark: mark } : {}) })
+        sendWhileRunning({ text, files, filePaths, ...(mark ? { ownWordsMark: mark } : {}) }, sendWhileWorkingRef.current)
       })
       return
     }
@@ -512,7 +522,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       // A relay waiting for this send to be over may go now (「伝える」).
       relayNextRef.current?.()
     }
-  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
+  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef, sendWhileWorkingRef])
   // The composer's send: the person's press of their own words.
   const handleSend = useCallback((text: string, files?: File[], filePaths?: string[]) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, 'press'), [sendTurn])
   // Messages that waited for the turn: their own marks, nobody pressed now.
@@ -569,6 +579,18 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   useQueuedSendFlush(steering, status, sendQueued, setMessages, chatInputApiRef, relay.tryNext)
 
   const running = status === 'submitted' || status === 'streaming'
+  // ⌘F: 「この相談の中を探す」 in the shown tab (its older messages too: the list draws back to a hit).
+  const [searchOpen, setSearchOpen] = useState(false)
+  useEventListener<KeyboardEvent>(window, 'keydown', event => {
+    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f') return
+    event.preventDefault()
+    setSearchOpen(true)
+  }, { enabled: isShown && !kept })
+  const revealHit = useCallback((messageId: string) => setReveal(r => ({ messageId, seq: (r?.seq ?? 0) + 1 })), [])
+  // 「この相談は長くなっています」: judged between turns only (not per streamed chunk); 今はこのまま hides it for this tab.
+  const [longHintDismissed, setLongHintDismissed] = useState(false)
+  const settledMessages = running ? null : messages
+  const longConsultation = useMemo(() => !!settledMessages && isLongConsultation(settledMessages), [settledMessages])
   // Something of the member's is on its way or waits on them: a turn runs, a send is still reading
   // its images (the composer is already empty), messages wait for the turn, or an approval or a
   // question is open. One rule for closing an automatic run's tab and for discarding a blank tab.
@@ -887,6 +909,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         onShowHandoff={!kept && currentCompany?.id && appSessionIdRef.current ? () => handoffRef.current?.open() : undefined}
       />
       {!kept && currentCompany?.id && appSessionIdRef.current && <HandoffControl ref={handoffRef} companyId={currentCompany.id} sessionId={appSessionIdRef.current} active={isShown} />}
+      {searchOpen && !kept && <ConversationSearchBar messages={messages} containerRef={messagesContainerRef} onReveal={revealHit} onClose={() => setSearchOpen(false)} />}
       {kept?.strip}
 
 
@@ -945,7 +968,19 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
 
       {/* Input Area */}
       <div className="flex-shrink-0">
-        <QueuedSendList queuedSends={queuedSends} onCancel={cancelQueuedSend} />
+        {longConsultation && !longHintDismissed && !kept && (
+          <LongConsultationHint
+            onShowMemo={currentCompany?.id && appSessionIdRef.current ? () => handoffRef.current?.open() : undefined}
+            onCarryOn={standalone || !onNewTab ? undefined : () => {
+              const text = carryOnText(title || t('chat.newChat'))
+              onNewTab()
+              void runCommand('chat.insertText', { text, pane: paneId })
+            }}
+            onDismiss={() => setLongHintDismissed(true)}
+          />
+        )}
+        {running && <SendWhileWorkingChoice value={sendWhileWorking} canAdd={agentCan(authMode, 'steering')} onChange={setSendWhileWorking} />}
+        <QueuedSendList queuedSends={queuedSends} onCancel={cancelQueuedSend} onEdit={editQueuedSend} onMove={moveQueuedSend} />
         <div className="px-3 pt-1 pb-3">
           <ChatInput
             initialDraft={draftInputRef.current}

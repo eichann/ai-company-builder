@@ -1,0 +1,81 @@
+import { useMemo, useState, type RefObject } from 'react'
+import type { UIMessage } from 'ai'
+import { CaretDown, CaretUp, MagnifyingGlass, X } from '@phosphor-icons/react'
+import { conversationHits } from '../conversationSearch'
+
+/** The highlight the hits' words get (`::highlight(chat-search)` in index.css). */
+const HIGHLIGHT = 'chat-search'
+
+/**
+ * Marks the words in the drawn messages (CSS Custom Highlight API: nothing is added to the reply's DOM, so a reply's own
+ * markup is never touched). A browser without it just shows the jump's ring.
+ */
+function highlightWords(container: HTMLElement | null, query: string): void {
+  const highlights = (globalThis.CSS as { highlights?: Map<string, unknown> } | undefined)?.highlights
+  const HighlightCtor = (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
+  if (!highlights || !HighlightCtor) return
+  highlights.delete(HIGHLIGHT)
+  const needle = query.trim().toLowerCase()
+  if (!container || !needle) return
+  const ranges: Range[] = []
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node && ranges.length < 500; node = walker.nextNode()) {
+    const text = (node.nodeValue ?? '').toLowerCase()
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+      const range = document.createRange()
+      range.setStart(node, at)
+      range.setEnd(node, at + needle.length)
+      ranges.push(range)
+    }
+  }
+  highlights.set(HIGHLIGHT, new HighlightCtor(...ranges))
+}
+
+function clearSearchHighlight(): void {
+  ;(globalThis.CSS as { highlights?: Map<string, unknown> } | undefined)?.highlights?.delete(HIGHLIGHT)
+}
+
+/**
+ * 「この相談の中を探す」 (⌘F; chat UI memo 2026-12-16, item 5): under the header, the words, 「n / m 件」 and the way between
+ * the hits (Enter / Shift+Enter, ↑ ↓). A hit in an older message not drawn yet is reached too: `onReveal` asks the list
+ * to draw back to it (`MessageList` `reveal`) and bring it into view.
+ */
+export function ConversationSearchBar({ messages, containerRef, onReveal, onClose }: {
+  messages: readonly UIMessage[]
+  containerRef: RefObject<HTMLDivElement>
+  onReveal: (messageId: string) => void
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const [at, setAt] = useState(0)
+  const hits = useMemo(() => conversationHits(messages, query), [messages, query])
+  const go = (index: number, words = query) => {
+    const found = conversationHits(messages, words)
+    if (!found.length) { highlightWords(containerRef.current, ''); return }
+    const next = (index + found.length) % found.length
+    setAt(next)
+    onReveal(found[next])
+    // After the list drew back to it (two frames: the window widens, then the message lays out).
+    requestAnimationFrame(() => requestAnimationFrame(() => highlightWords(containerRef.current, words)))
+  }
+  const close = () => { clearSearchHighlight(); onClose() }
+  return (
+    <div role="search" aria-label="この相談の中を探す" className="flex flex-shrink-0 items-center gap-1 border-b border-[color:var(--color-border)] px-3 py-1.5">
+      <MagnifyingGlass size={14} aria-hidden className="shrink-0 text-text-subtle" />
+      <input autoFocus aria-label="この相談の中を探す" placeholder="この相談の中を探す（古いメッセージも探します）" value={query}
+        onChange={e => { setQuery(e.target.value); go(0, e.target.value) }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Enter') { e.preventDefault(); go(at + (e.shiftKey ? -1 : 1)) }
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close() }
+        }}
+        className="min-w-0 flex-1 bg-transparent text-small text-text outline-none placeholder:text-text-subtle" />
+      <span className="shrink-0 text-caption font-normal text-text-muted tabular-nums" aria-live="polite">
+        {query.trim() ? (hits.length ? `${Math.min(at, hits.length - 1) + 1} / ${hits.length} 件（新しい順）` : '見つかりません') : ''}
+      </span>
+      <button type="button" aria-label="ひとつ新しい方へ" title="ひとつ新しい方へ（Shift+Enter）" disabled={hits.length < 2} onClick={() => go(at - 1)} className="rounded-small p-1 text-text-muted hover:bg-surface-sunken disabled:opacity-disabled"><CaretDown size={12} /></button>
+      <button type="button" aria-label="ひとつ古い方へ" title="ひとつ古い方へ（Enter）" disabled={hits.length < 2} onClick={() => go(at + 1)} className="rounded-small p-1 text-text-muted hover:bg-surface-sunken disabled:opacity-disabled"><CaretUp size={12} /></button>
+      <button type="button" aria-label="探すのをやめる" title="探すのをやめる（Esc）" onClick={close} className="rounded-small p-1 text-text-muted hover:bg-surface-sunken"><X size={12} /></button>
+    </div>
+  )
+}

@@ -59,6 +59,35 @@ dropped files and images in `ComposerAttachments.tsx`, and the text input
 `ChatAuthGate.tsx`, `ChatAuthSettings.tsx`. Per-agent UI (sign-in cards, model pickers) is the
 one place an added agent brings its own controls; everything else asks the registry (`agentCan`).
 
+- **Only what needs the member stands out** (chat UI memo 2026-12-16, owner decisions: all eight items, no flag):
+  - **A finished reply's work is one line** (`turnSummary.ts`, `MessageParts` `foldWork`): once a reply has ended, its
+    tool rows, 「考えたこと」 and work notes fold into 「記録を 3 件読み、メールの下書きを 1 件作りました（開く）」 (rows counted
+    per `many`, in the AI's order, three kinds then 「ほか N 件」, a failure said); the answer, cards and questions always
+    show. The last reply while its turn runs or failed stays whole. A kept conversation keeps its own 作業メモ fold.
+    「作業の見え方：まとめだけ（既定）／全部見る」 in the header's 「…」 (`appStore.chatWorkView`, localStorage, this PC).
+  - **「考えたこと」 starts closed**, in muted tokens.
+  - **Sending while the AI works**: 「送り方：今の作業に足す／終わってから送る」 above the input while a turn runs
+    (`SendWhileWorkingChoice`; `useSteering.sendWhileRunning(item, 'add' | 'after')`: `after` never steers); waiting
+    messages can be put right (直す — words only, images kept, the own-words mark dropped: `queuedSends.ts`
+    `editedQueue`), moved (上へ／下へ, `movedQueue`) or taken back (取り消す).
+  - **⌘F 「この相談の中を探す」** (`ConversationSearchBar`, `conversationSearch.ts`): every message's readable words
+    (never an app instruction), newest first, NFKC + case folded; a hit in a message not drawn yet is reached through
+    `MessageList` `reveal`; the words are marked with the CSS Custom Highlight API (`::highlight(chat-search)`).
+  - **「この相談は長くなっています。引き継ぎメモを作って新しくしますか」** (`consultationLength.ts`: 120 messages or 150,000
+    characters, judged between turns): ［引き継ぎメモを見る］［新しい相談で続ける］ (a new tab, its input given the line that
+    asks the AI to read the old one's memo) ［今はこのまま］ (for this tab).
+  - **「明日の朝まで隠す」** on a row (`snoozedUntil`, metadata like `pinned`: only `patch` changes it, null brings it
+    back, a save keeps it; `nextMorning` 8:00): the row goes to 「後回し（明日の朝まで）」 at the bottom until then;
+    あなたの番 wins over it.
+  - **The Mac notification and the badge** (`client/shared/chat-attention.ts`, main `features/chat-attention/ipc.ts`,
+    renderer `useChatAttentionReport`): the main window's chat reports conversation ids that wait for the member
+    (needs-you, failed) or whose reply came unseen, and the one on screen in the focused window. No content (how many
+    and where), at most 5 a day per company on this PC, one per consultation while it keeps wanting the member (seen on
+    screen counts as told), the Dock badge = how many want the member now; written before shown.
+  Tests: `src/features/chat/turnSummary.test.ts`, `conversationSearch.test.ts`, `consultation-status.test.ts`,
+  `client/tests/chat-attention.test.ts`, `chat-history-store.test.ts` 「明日の朝まで隠す」, `tests/ui/chat-panel.spec.ts`
+  (the folded line, 「終わってから送る」 with 直す／上へ, ⌘F into an undrawn message and the long line). Demo:
+  `client/tests/chat-ideal-demo-ui.html`.
 - **A quiet screen** (owner FB 2026-11-27, like the Claude and ChatGPT apps): the list of
   consultations starts closed where no frame gives `consultationList` (`ChatPanel` `listOpenAtStart`, only preview pages pass it; opened
   with the header's toggle, it sits beside the conversation, or over it in a pane under 680 px); in the destination

@@ -62,6 +62,9 @@ export const desktopShell: DesktopShell = {
     shown.on('close', () => liveNotifications.delete(shown))
     shown.show()
   },
+  setBadgeCount(count) {
+    try { app.setBadgeCount(Math.max(0, Math.floor(count))) } catch { /* no badge on this system */ }
+  },
 }
 
 /**

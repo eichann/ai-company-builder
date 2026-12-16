@@ -4,7 +4,7 @@ import type { AuthMode } from '../../../../shared/agent'
 import { agentCan } from '../../../../shared/agents/registry'
 import { canSteerText } from '../../../../shared/steer'
 import type { ChatServerClient } from '../chatServerClient'
-import { mergeQueuedSends, returnedToInput, steerPartId, unreadSteerParts, withoutSteerParts, type QueuedSend } from '../queuedSends'
+import { editedQueue, mergeQueuedSends, movedQueue, returnedToInput, steerPartId, unreadSteerParts, withoutSteerParts, type QueuedSend, type SendWhileWorking } from '../queuedSends'
 import type { ChatInputApi } from './useChatDraft'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 
@@ -39,10 +39,13 @@ export function useSteering({ chatServer, authModeRef, appSessionIdRef, inputApi
   // The last turn was stopped or failed: waiting sends go back into the input.
   const lastTurnAbortedRef = useRef(false)
 
-  /** A message sent during a running turn: steered into it, or queued. */
-  const sendWhileRunning = useCallback((item: QueuedSend) => {
+  /**
+   * A message sent during a running turn: 「今の作業に足す」 steers it into the turn when the agent can take it (else it
+   * waits, as before); 「終わってから送る」 waits for the turn to end whatever the agent can do.
+   */
+  const sendWhileRunning = useCallback((item: QueuedSend, how: SendWhileWorking = 'add') => {
     const sessionId = appSessionIdRef.current
-    if (agentCan(authModeRef.current, 'steering') && sessionId && !item.files?.length && !item.filePaths?.length && canSteerText(item.text)) {
+    if (how === 'add' && agentCan(authModeRef.current, 'steering') && sessionId && !item.files?.length && !item.filePaths?.length && canSteerText(item.text)) {
       void chatServer.steer(sessionId, item.text).then(response => {
         if (response.status === 'delivered') return
         setQueuedSends(queue => [...queue, { ...item, ...(response.id ? { steerPartId: steerPartId(response.id) } : {}) }])
@@ -61,7 +64,17 @@ export function useSteering({ chatServer, authModeRef, appSessionIdRef, inputApi
     inputApiRef.current?.focus()
   }, [queuedSends, inputApiRef])
 
-  return { queuedSends, setQueuedSends, lastTurnAbortedRef, sendWhileRunning, cancelQueuedSend }
+  /** 直す: a waiting message's words replaced (its images and files stay); empty words are refused (取り消す is for that). */
+  const editQueuedSend = useCallback((index: number, text: string) => {
+    setQueuedSends(queue => editedQueue(queue, index, text))
+  }, [])
+
+  /** 上へ／下へ: the order the waiting messages go out in (they go as one message, in this order). */
+  const moveQueuedSend = useCallback((index: number, by: -1 | 1) => {
+    setQueuedSends(queue => movedQueue(queue, index, by))
+  }, [])
+
+  return { queuedSends, setQueuedSends, lastTurnAbortedRef, sendWhileRunning, cancelQueuedSend, editQueuedSend, moveQueuedSend }
 }
 
 export type Steering = ReturnType<typeof useSteering>

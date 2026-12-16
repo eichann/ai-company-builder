@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { UIMessage } from 'ai'
-import { deriveConsultationStatus, groupConversationRows, runningSubagentId, shortPath, toolActivity, type ConsultationStatus } from './consultationStatus'
+import { deriveConsultationStatus, groupConversationRows, nextMorning, runningSubagentId, shortPath, toolActivity, type ConsultationStatus } from './consultationStatus'
 import { buildConversationRows, isEmptyConversation } from './conversationRows'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 
@@ -86,6 +86,29 @@ test('an open consultation the member never wrote in waits under 「AI が自動
     ['AI が自動で進めた相談', ['tab-new-result', 'tab-judged']],
     ['終わったもの', ['closed']],
   ])
+})
+
+test('「明日の朝まで隠す」: a snoozed consultation waits under 後回し until its time, whatever its AI does — the AI waiting for the member brings it back', () => {
+  const now = Date.parse('2026-12-16T05:00:00.000Z')
+  const later = '2026-12-16T23:00:00.000Z'
+  const sessions = [session('quiet', { snoozedUntil: later }), session('busy', { snoozedUntil: later }), session('asks', { snoozedUntil: later }), session('past', { snoozedUntil: '2026-12-16T04:59:00.000Z' }), session('closed', { snoozedUntil: later })]
+  const tabs = ['quiet', 'busy', 'asks', 'past'].map(id => ({ id: `tab-${id}`, title: id, sessionId: id }))
+  const status: Record<string, ConsultationStatus> = {
+    'tab-busy': { state: 'working', line: '' },
+    'tab-asks': { state: 'needs-you', kind: 'approve', line: '許可を待っています' },
+  }
+  const groups = groupConversationRows(buildConversationRows(sessions, tabs, ''), id => status[id], now)
+  assert.deepEqual(groups.map(g => [g.label, g.rows.map(r => r.key)]), [
+    ['あなたの番', ['tab-asks']],
+    ['開いている相談', ['tab-past']],
+    ['後回し（明日の朝まで）', ['tab-quiet', 'tab-busy', 'closed']],
+  ])
+})
+
+test('「明日の朝」 is 8:00 of the next day, or of today when pressed before 8:00', () => {
+  assert.equal(nextMorning(new Date(2026, 11, 16, 15, 30)).getTime(), new Date(2026, 11, 17, 8, 0).getTime())
+  assert.equal(nextMorning(new Date(2026, 11, 16, 6, 10)).getTime(), new Date(2026, 11, 16, 8, 0).getTime())
+  assert.equal(nextMorning(new Date(2026, 11, 31, 8, 0)).getTime(), new Date(2027, 0, 1, 8, 0).getTime())
 })
 
 test('new and read conversations stay 開いている相談 until closed; an empty closed one leaves no history row', () => {

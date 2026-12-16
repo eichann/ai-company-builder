@@ -162,7 +162,12 @@ test.describe('a running turn', () => {
       }
       c.finish()
     })
+    // The reply ended: its work folds into one line in the same plain words (「作業の見え方：まとめだけ」, the default).
+    const summary = page.locator('[data-work-summary]')
+    await expect(summary).toHaveText(/^決めたことを 2 件残し、ファイルを 1 件読み、ほかの道具を 1 回使い、ほか 1 件の作業をしました（開く）$/)
     const grouped = page.getByRole('button', { name: '決めたことを 2 件残しました' })
+    await expect(grouped).toHaveCount(0)
+    await summary.click()
     await expect(grouped).toBeVisible()
     // Without the main process's line (no company folder known here): the file name only, never the absolute path.
     await expect(page.getByRole('button', { name: /^ファイルを読みました\s*提案書\.md$/ })).toBeVisible()
@@ -210,6 +215,30 @@ test.describe('instructions while the AI works', () => {
       await expect(page.getByText('価格表は10月版で')).toBeVisible()
     })
   }
+
+  test('「終わってから送る」 waits even where the AI could take it; waiting messages are put right and reordered, and go out in that order', async ({ page }) => {
+    await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+    await send(page, '見積書を作って')
+    await turnStarted(page)
+    await page.getByRole('radio', { name: '終わってから送る' }).click()
+    await send(page, '一つ目')
+    await send(page, '二つ目')
+    const waiting = page.getByRole('listitem').filter({ hasText: '応答が終わったら送ります' })
+    await expect(waiting).toHaveCount(2)
+    expect((await paths(page)).filter(p => p === '/api/steer'), 'nothing was steered into the running turn').toHaveLength(0)
+    await waiting.nth(1).getByRole('button', { name: '上へ' }).click()
+    await waiting.nth(1).getByRole('button', { name: '直す' }).click()
+    await page.getByRole('textbox', { name: '送るメッセージを直す' }).fill('一つ目（直した）')
+    await page.getByRole('button', { name: '決める' }).click()
+    await expect(waiting.nth(0)).toContainText('二つ目')
+    await expect(waiting.nth(1)).toContainText('一つ目（直した）')
+    await chat(page, c => c.finish())
+    await expect(waiting).toHaveCount(0)
+    await expect.poll(async () => (await chat(page, c => c.requests.filter(r => r.path === '/api/chat').map(r => {
+      const messages = (r.body?.messages ?? []) as Array<{ role: string; parts: Array<{ type: string; text?: string }> }>
+      return messages.filter(m => m.role === 'user').at(-1)?.parts.find(p => p.type === 'text')?.text
+    })))).toEqual(['見積書を作って', '二つ目\n\n一つ目（直した）'])
+  })
 
   test('a waiting message can be taken back into the input; after a stop, waiting messages return to the input', async ({ page }) => {
     await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
@@ -1499,4 +1528,22 @@ test('a first day: the empty conversation has one line on how to use it, gone af
   await expect(hint).toHaveText('聞きたいことを下に書いてください。話した内容は「AIへの相談」として残り、一覧からいつでも続きを開けます。')
   await send(page, '使い方を教えて')
   await expect(hint).toHaveCount(0)
+})
+
+test.describe('a long consultation', () => {
+  test('⌘F finds words in a message not drawn yet and brings it into view; the long-consultation line offers a new consultation', async ({ page }) => {
+    await openPreview(page, 'chat-header', { list: 'open', history: 'long' })
+    const oldest = page.getByText('質問1: ts の例を見せてください', { exact: true })
+    await expect(page.getByText('質問120: brainfuck の例を見せてください')).toBeVisible()
+    await expect(oldest).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+f')
+    const box = page.getByRole('textbox', { name: 'この相談の中を探す' })
+    await expect(box).toBeFocused()
+    await box.fill('質問1:')
+    await expect(page.getByText('1 / 1 件（新しい順）')).toBeVisible()
+    await expect(oldest).toBeInViewport()
+    await expect(page.getByRole('note').filter({ hasText: 'この相談は長くなっています' })).toBeVisible()
+    await page.getByRole('button', { name: '今はこのまま' }).click()
+    await expect(page.getByRole('note').filter({ hasText: 'この相談は長くなっています' })).toHaveCount(0)
+  })
 })

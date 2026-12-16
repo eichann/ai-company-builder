@@ -17,6 +17,35 @@ export interface QueuedSend {
   ownWordsMark?: string
 }
 
+/**
+ * How a message sent while the AI works goes (chosen where it is sent, chat UI memo 2026-12-16 item 4):
+ * `add` 「今の作業に足す」 — into the running turn when the agent can take it, else it waits (the app's way before);
+ * `after` 「終わってから送る」 — it waits for the turn to end.
+ */
+export type SendWhileWorking = 'add' | 'after'
+
+/**
+ * A waiting message's words changed (直す). Only the words: its images, files and steer part stay; empty words or an index
+ * that is not there leave the queue as it was. The member's mark was issued for the words pressed (own-words.ts), so an
+ * edited message carries none: it goes out as the app's, like any message whose words are not the ones pressed.
+ */
+export function editedQueue(queue: readonly QueuedSend[], index: number, text: string): QueuedSend[] {
+  const item = queue[index]
+  if (!item || !text.trim() || text === item.text) return [...queue]
+  const { ownWordsMark: _mark, ...rest } = item
+  void _mark
+  return queue.map((it, i) => i === index ? { ...rest, text } : it)
+}
+
+/** A waiting message moved one place up or down (上へ／下へ); at the edge nothing moves. */
+export function movedQueue(queue: readonly QueuedSend[], index: number, by: -1 | 1): QueuedSend[] {
+  const to = index + by
+  if (!queue[index] || to < 0 || to >= queue.length) return [...queue]
+  const next = [...queue]
+  ;[next[index], next[to]] = [next[to], next[index]]
+  return next
+}
+
 /** The part id the chat server gave a steered instruction (`data-steer`). */
 export const steerPartId = (steerId: string) => `steer-${steerId}`
 

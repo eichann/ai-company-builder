@@ -55,6 +55,19 @@ test('same ID updates once, metadata edits do not overwrite messages or late man
   assert.equal(result.draftInput, '下書き')
 })
 
+test('「明日の朝まで隠す」 is metadata: set and taken off only by patch, kept by a save that does not carry it, listed in the summary', t => {
+  const { store } = fixture(t)
+  const first = saved(store.save(company, session()))
+  store.patch(company, first.id, { snoozedUntil: '2026-12-17T08:00:00+09:00' })
+  store.save(company, { ...first, draftInput: '続き' })
+  assert.equal(store.get(company, first.id)?.snoozedUntil, '2026-12-16T23:00:00.000Z')
+  assert.equal(store.list(company)[0].snoozedUntil, '2026-12-16T23:00:00.000Z')
+  assert.throws(() => store.patch(company, first.id, { snoozedUntil: 'あした' }), /隠す時刻/)
+  store.patch(company, first.id, { snoozedUntil: null })
+  assert.equal(store.get(company, first.id)?.snoozedUntil, undefined)
+  assert.equal('snoozedUntil' in store.list(company)[0], false)
+})
+
 test('stale writers cannot erase newer messages; in-flight same-writer flush is accepted', t => {
   const { store } = fixture(t)
   const first = saved(store.save(company, session('chat', { writerId: 'window-1', writeSequence: 1 })))
