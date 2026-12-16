@@ -1063,17 +1063,18 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   names a record as a Markdown link with its own scheme, `[件名](acb-record:<id>)`: the notation, its parser
   (`recordMentionOf`: a `RECORD_ID_RE` id, else a mention of nothing) and the one sentence that teaches it
   (`RECORD_MENTION_INSTRUCTIONS`, appended once to `recordsInstructions`, `client/electron/records/tools.ts`) are
-  `client/shared/record-mentions.ts`. `MarkdownMessage` keeps such an address through react-markdown's URL check
+  `client/shared/record-mentions.ts` (the scheme in any case: `ACB-RECORD:` would otherwise be a stripped link showing
+  the AI's words like a mention). `MarkdownMessage` keeps such an address through react-markdown's URL check
   (`keepRecordMentions`: `href` only, every other address still `defaultUrlTransform`) and draws the link as
-  `components/RecordMention.tsx`. **The words in the brackets are never shown**: the one resolver
+  `components/RecordMention.tsx` (loaded lazily with the first such reply: the startup bundle's budget). **The words in the brackets are never shown**: the one resolver
   (`features/chat/recordMentions.ts`) asks the server through the existing permission-checked batch read
   (`getConsultationTopics` → `recordViews:topics` → `POST /records/topics`, answered as `GET /records/item/:id`; no new
   IPC or route) and shows the record's **title now** as a button that runs `record.open` (the viewer every 「見る」 opens;
   keyboard: Tab, Enter / Space). Null from the server — another company's record, someone's 「持ち主だけ」, a list the
   member is not on, a deleted or invented id — and an address with no record id are one answer: muted 「見られない記録」,
   no title, not pressable, nothing that tells them apart; not answered yet (or offline) a muted 「記録」. Every mention drawn
-  in one pass is asked in one request (a microtask gathers them, ≤ `MAX_TOPIC_IDS` each); an answer is kept per company
-  and asked again only when a mention is drawn anew after `FRESH_MS` (60 s), never per re-render. Past replies are the
+  in one pass is asked in one request (a microtask gathers them, ≤ `MAX_TOPIC_IDS` each); an answer is kept per member
+  and company (another member signed in on this PC never sees the first one's titles) and asked again only when a mention is drawn anew after `FRESH_MS` (60 s), never per re-render. Past replies are the
   same renderer. Where nothing opens a record (a consultation's own window) the title is plain text. **A rich reply's
   frame** (`richReplyMarkdown.tsx`, also its kept page) is static HTML that cannot ask the server: a mention there is a
   muted 「記録」 (never the AI's words); ［コードとして見る］ shows the reply through `MarkdownMessage`, with the links.

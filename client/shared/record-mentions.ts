@@ -19,7 +19,8 @@ export const recordMentionHref = (recordId: string): string => `${RECORD_MENTION
  * record, but no record id can be read from it (made up, cut off): shown as a record the member cannot see.
  */
 export function recordMentionOf(href: unknown): { recordId: string | null } | null {
-  if (typeof href !== 'string' || !href.startsWith(RECORD_MENTION_SCHEME)) return null
+  // Any case: `ACB-RECORD:` would otherwise be a link with its address stripped, the AI's words looking like a mention.
+  if (typeof href !== 'string' || href.slice(0, RECORD_MENTION_SCHEME.length).toLowerCase() !== RECORD_MENTION_SCHEME) return null
   const id = href.slice(RECORD_MENTION_SCHEME.length)
   return { recordId: RECORD_ID_RE.test(id) ? id : null }
 }

@@ -17,10 +17,12 @@ import type { ConsultationTopicsResult } from '../shared/consultation-topics'
 test('the notation: a record id after acb-record: is a mention; anything else after it is a mention of nothing', () => {
   assert.deepEqual(recordMentionOf('acb-record:task-0123ab'), { recordId: 'task-0123ab' })
   assert.deepEqual(recordMentionOf(recordMentionHref('deal-0000bb')), { recordId: 'deal-0000bb' })
+  // The scheme in any case is a mention (else a stripped link would show the AI's words like one).
+  assert.deepEqual(recordMentionOf('ACB-Record:task-0123ab'), { recordId: 'task-0123ab' })
   for (const bad of ['acb-record:', 'acb-record:../x', 'acb-record:task-0123ab?x=1', 'acb-record:TASK-0123AB', 'acb-record:task-01 23ab']) {
     assert.deepEqual(recordMentionOf(bad), { recordId: null }, bad)
   }
-  for (const other of ['https://example.com', 'task-0123ab', 'ACB-RECORD:task-0123ab', 'javascript:alert(1)', undefined, null, 3]) {
+  for (const other of ['https://example.com', 'task-0123ab', 'acb-recordtask-0123ab', 'javascript:alert(1)', undefined, null, 3]) {
     assert.equal(recordMentionOf(other), null, String(other))
   }
 })
@@ -79,11 +81,11 @@ test('through main: what the server cannot show this member is 「見られな�
   const resolver = createRecordMentionResolver(reads)
   const ids = ['task-0000aa', 'task-otherco1', 'task-ownonly1', 'task-members1', 'task-madeup01']
   let heard = 0
-  for (const id of ids) resolver.subscribe('co1', id, () => { heard++ })
+  for (const id of ids) resolver.subscribe('u1', 'co1', id, () => { heard++ })
   await settle(); await settle()
   assert.deepEqual(asked, [ids], 'every mention drawn together goes in one request')
-  assert.deepEqual(resolver.look('co1', 'task-0000aa'), { kind: 'record', title: '見積書を直す（今の件名）' })
-  for (const id of ids.slice(1)) assert.deepEqual(resolver.look('co1', id), { kind: 'unseen' }, id)
+  assert.deepEqual(resolver.look('u1', 'co1', 'task-0000aa'), { kind: 'record', title: '見積書を直す（今の件名）' })
+  for (const id of ids.slice(1)) assert.deepEqual(resolver.look('u1', 'co1', id), { kind: 'unseen' }, id)
   assert.ok(heard > 0)
 })
 
@@ -97,22 +99,24 @@ test('answers are kept: drawing again asks nothing until FRESH_MS has passed; an
     return { success: true, topics: Object.fromEntries(ids.map(id => [id, null])) }
   }
   const resolver = createRecordMentionResolver(reads, () => clock)
-  const off = resolver.subscribe('co1', 'task-0000aa', () => {})
+  const off = resolver.subscribe('u1', 'co1', 'task-0000aa', () => {})
   await settle(); await settle()
-  assert.deepEqual(resolver.look('co1', 'task-0000aa'), { kind: 'pending' })
+  assert.deepEqual(resolver.look('u1', 'co1', 'task-0000aa'), { kind: 'pending' })
   off()
   offline = false
-  resolver.subscribe('co1', 'task-0000aa', () => {})
+  resolver.subscribe('u1', 'co1', 'task-0000aa', () => {})
   await settle(); await settle()
-  assert.deepEqual(resolver.look('co1', 'task-0000aa'), { kind: 'unseen' })
+  assert.deepEqual(resolver.look('u1', 'co1', 'task-0000aa'), { kind: 'unseen' })
   assert.equal(calls.length, 2)
-  for (let i = 0; i < 5; i++) resolver.subscribe('co1', 'task-0000aa', () => {})
+  for (let i = 0; i < 5; i++) resolver.subscribe('u1', 'co1', 'task-0000aa', () => {})
   await settle()
   assert.equal(calls.length, 2, 'a known answer is not asked again')
   clock += FRESH_MS
-  resolver.subscribe('co1', 'task-0000aa', () => {})
+  resolver.subscribe('u1', 'co1', 'task-0000aa', () => {})
   await settle(); await settle()
   assert.equal(calls.length, 3, 'drawn anew after FRESH_MS: asked again (access may have been taken away)')
   // Another company's cache is its own.
-  assert.deepEqual(resolver.look('co2', 'task-0000aa'), { kind: 'pending' })
+  assert.deepEqual(resolver.look('u1', 'co2', 'task-0000aa'), { kind: 'pending' })
+  // So is another member's (signed in after a sign-out on this PC): never the first member's titles.
+  assert.deepEqual(resolver.look('u2', 'co1', 'task-0000aa'), { kind: 'pending' })
 })
