@@ -4,8 +4,9 @@
 import type React from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import Markdown from 'react-markdown'
+import Markdown, { defaultUrlTransform } from 'react-markdown'
 import { chatMarkdownSafety } from './chatMarkdownSafety'
+import { keepRecordMentions, recordMentionOf } from '../../../shared/record-mentions'
 import { CodeHighlighter, PlainCodeBlock } from './components/codeHighlighter'
 
 function components(isDark: boolean, highlight: boolean) {
@@ -24,11 +25,16 @@ function components(isDark: boolean, highlight: boolean) {
       return <span className="acb-muted">[{alt ? `画像「${alt}」` : '画像'}{typeof src === 'string' && src ? `: ${src}` : ''}]</span>
     },
     // A link keeps only its address; the cleaning keeps it when it is a web link (opened in the browser).
-    a({ href, children }: React.AnchorHTMLAttributes<HTMLAnchorElement>) { return <a href={href}>{children}</a> },
+    a({ href, children }: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
+      // A record the AI names: never its words (the frame cannot ask the server); ［コードとして見る］ shows it as a link.
+      if (recordMentionOf(href)) return <span className="acb-muted">記録</span>
+      return <a href={href}>{children}</a>
+    },
   }
 }
 
 const remarkPlugins = [...chatMarkdownSafety.remarkPlugins]
+const urlTransform = keepRecordMentions(defaultUrlTransform)
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/gm
 
 /**
@@ -42,7 +48,7 @@ export function markdownHtml(text: string, isDark: boolean): string {
   try {
     flushSync(() => root.render(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      <Markdown remarkPlugins={remarkPlugins} skipHtml={chatMarkdownSafety.skipHtml} components={components(isDark, highlight) as any}>
+      <Markdown remarkPlugins={remarkPlugins} skipHtml={chatMarkdownSafety.skipHtml} urlTransform={urlTransform} components={components(isDark, highlight) as any}>
         {text}
       </Markdown>,
     ))
