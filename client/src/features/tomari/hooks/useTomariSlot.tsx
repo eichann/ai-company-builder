@@ -99,7 +99,7 @@ export interface TomariPinned {
   request: TomariSendRequest | TomariSummaryRequest | null
   onRequestTaken: () => void
   /** ⑥ The consultations とまり started, tagged 「とまりから」 in the list (T12). */
-  started?: { ids: ReadonlySet<string>; tag: ReactNode }
+  started?: { ids: ReadonlySet<string>; tag: ReactNode; report?: (sessionId: string) => ReactNode }
   /** Shown and in view in the chat or not: main holds とまり's Mac notification meanwhile (T15). */
   onShown: (shown: boolean) => void
 }

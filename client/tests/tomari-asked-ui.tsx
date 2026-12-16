@@ -19,6 +19,7 @@ import { SettleProposalCard } from '../src/features/chat/components/SettlePropos
 import { CardAnsweredContext } from '../src/features/chat/cardAnswered'
 import { WatchCharacter } from '../src/features/watch/components/WatchCharacter'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
+import { useCommandHandler } from '../src/shared/commands/commands'
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -73,6 +74,12 @@ installElectronAPI({
   getTomariAsked: async () => view(),
   getHandedConsultations: async () => items.flatMap(i => (i.handoff?.sessionId ? [i.handoff.sessionId] : [])),
   // Stage 2c: 会議の準備's consultation shows an approval card (mirrorable) and one other card waiting in its latest reply.
+  // 「作ったもの」 (main checked them): 議事録のまとめ made a file and two records — one the member reads now, one not.
+  getTomariMade: async () => ({ 'q-minutes': { items: [
+    { id: 'f0', kind: 'file', path: '営業部/議事録.md', opens: 'app' },
+    { id: 'rtask-0000aa', kind: 'record', recordId: 'task-0000aa', opens: 'record' },
+    { id: 'rtask-0000ff', kind: 'record', recordId: 'task-0000ff', opens: 'record' },
+  ], hidden: 0, more: false } }),
   getTomariHandedCards: async () => ({ 'q-meeting': { sessionId: 's-meeting', messageId: 'm-cards', parts: [...handedParts], others: 1 } }),
   onChatHistoryChanged: historyChanged.subscribe,
   onTomariChanged: changed.subscribe,
@@ -136,11 +143,14 @@ const CARD: SettleProposalCardRef = { id: 'c1', companyId: COMPANY, conversation
 const opened: string[] = []
 
 function Preview() {
+  // The app's record tab stands in: what a made record's ［開く］ asks for.
+  useCommandHandler('record.open', ({ recordId }) => { opened.push(`record:${recordId}`); document.getElementById('opened')!.textContent = opened.join(',') })
   const { pinned, asked, calls } = useTomariSlot({
     companyId: COMPANY, userId: 'preview-user', live: LIVE,
     openConsultation: (id, messageId) => { opened.push(messageId ? `${id}#${messageId}` : id); document.getElementById('opened')!.textContent = opened.join(',') },
     // The chat's drawing stands in as a marker: what is drawn is the part main handed, nothing else.
     drawCard: (part, key) => <div key={key} data-drawn-card={part.type} />,
+    companyRoot: '/preview/company',
     character: (state, size) => <WatchCharacter memberId="preview-user" rerolls={0} size={size} state={state} />,
   })
   return (

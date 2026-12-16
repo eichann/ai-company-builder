@@ -211,6 +211,8 @@ export interface TomariMadeEntry {
   files: string[]
   cloud: TomariMadeCloud[]
   more: boolean
+  /** Records the app's own records tool created in the consultation (owner decision 2026-12-17 B; ids only). */
+  records?: string[]
 }
 
 export interface TomariMadeCloud {
@@ -356,7 +358,12 @@ export function readTomariMade(v: unknown): TomariMadeEntry | null {
     if (!isObject(c) || typeof c.fileId !== 'string' || !CLOUD_ID_RE.test(c.fileId) || typeof c.putId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(c.putId) || typeof c.fromPrivate !== 'boolean') return null
     cloud.push({ fileId: c.fileId, putId: c.putId, fromPrivate: c.fromPrivate })
   }
-  return { requestId: v.requestId, files: [...new Set(v.files as string[])], cloud, more: v.more }
+  let records: string[] | undefined
+  if (v.records !== undefined) {
+    if (!Array.isArray(v.records) || v.records.length > TOMARI_LIMITS.madePerRequest || !v.records.every(id => typeof id === 'string' && RECORD_ID_RE.test(id))) return null
+    records = [...new Set(v.records as string[])]
+  }
+  return { requestId: v.requestId, files: [...new Set(v.files as string[])], cloud, more: v.more, ...(records?.length ? { records } : {}) }
 }
 
 /** One group with exactly the known fields, or null. */

@@ -8,6 +8,8 @@
  * - I18: nothing named unless checked now — a private folder the member cannot read now (or unknown), a link on the way,
  *   a folder left out, outside the company folder: counted only; a Drive file is never named, one from a private folder is
  *   counted only;
+ * - records (owner decision 2026-12-17 B): a record the app's records tool created in a handed consultation, by id only
+ *   (never a title; the screen reads it with the member's permission), recorded once, in the same cap; a bad id never;
  * - opening: ids only (main re-reads the record), only with the press's mark, only the kinds on the short list (never
  *   something that runs), the Drive page built from its id; an OS error is never handed on.
  */
@@ -21,7 +23,10 @@ import { createTomariMade } from '../electron/features/tomari/made'
 import { registerTomariAskedIpc } from '../electron/features/tomari/asked-ipc'
 import { createOwnWordsMarks } from '../electron/features/chat/own-words'
 import { createTomariAsked } from '../electron/features/tomari/asked'
-import { tomariMadeOpenText, tomariMadeOpens, tomariMadeWithFile } from '../shared/tomari-made'
+import { tomariMadeOpenText, tomariMadeOpens, tomariMadeWithFile, tomariMadeWithRecord } from '../shared/tomari-made'
+import { coreTypeDefinitions } from '../../shared/core/core-types'
+import type { RecordTurnAccess } from '../electron/records/api'
+import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { readTomariMade, TOMARI_LIMITS } from '../shared/tomari-file'
 import { AllowedRoots } from '../electron/allowed-roots'
 import { createRecordsApi } from '../electron/records/api'
@@ -195,4 +200,52 @@ test('I18: private folders inside one another — reading the outer one does not
   assert.deepEqual(await w.made.open('co1', w.root, 'req-1', 'f0'), { ok: false, reason: 'not-here' })
   // The same folder asked for with another company's id: nothing named, nothing opened.
   assert.deepEqual(await w.made.shownFor('co2', w.root), {})
+})
+
+test('records: one the records tool created in a handed consultation is kept by id, once, in the cap; another consultation\'s, a bad id: nothing', async () => {
+  const w = world()
+  w.made.recordMade('co1', 'conv-1', 'task-0123456789ab')
+  w.made.recordMade('co1', 'conv-1', 'task-0123456789ab')
+  w.made.recordMade('co1', 'conv-1', '../etc')
+  w.made.recordMade('co1', 'conv-other', 'task-ffffffffffff')
+  assert.deepEqual(w.store.read('co1')?.state.made, [{ requestId: 'req-1', files: [], cloud: [], more: false, records: ['task-0123456789ab'] }])
+  // Shown by id for the screen to name with the member's permission.
+  const shown = await w.made.shownFor('co1', w.root)
+  assert.deepEqual(shown['req-1']?.items, [{ id: 'rtask-0123456789ab', kind: 'record', recordId: 'task-0123456789ab', opens: 'record' }])
+  // The rule itself: an id only, once; records share the cap with files and Drive puts.
+  assert.equal(tomariMadeWithRecord(undefined, 'r', '見積の題名'), null)
+  const one = tomariMadeWithRecord(undefined, 'r', 'task-0123456789ab')!
+  assert.equal(tomariMadeWithRecord(one, 'r', 'task-0123456789ab'), null)
+  const records = Array.from({ length: TOMARI_LIMITS.madePerRequest }, (_, i) => `task-${String(i).padStart(12, '0')}`)
+  const full = { requestId: 'r', files: [], cloud: [], more: false, records }
+  assert.equal(tomariMadeWithFile(full, 'r', 'a.md')?.more, true)
+  assert.equal(tomariMadeWithFile(full, 'r', 'a.md')?.files.length, 0)
+  // The file keeps only record ids.
+  assert.equal(readTomariMade({ requestId: 'r', files: [], cloud: [], more: false, records: ['見積の題名'] }), null)
+  assert.deepEqual(readTomariMade({ requestId: 'r', files: [], cloud: [], more: false, records: ['task-0123456789ab'] })?.records, ['task-0123456789ab'])
+})
+
+test('records: the chat\'s records tool tells which record a consultation made (its id), never on a failed create', async () => {
+  const told: Array<[string, string, unknown]> = []
+  let fail = false
+  const access: RecordTurnAccess = {
+    scope: 'act', memberTurn: true,
+    async call(method, p) {
+      if (p === '/types') return { types: coreTypeDefinitions().map(definition => ({ definition })) }
+      if (p === '/plugins') return { plugins: [] }
+      if (p === '/item' && method === 'POST') { if (fail) throw new Error('refused'); return { record: { id: 'task-made000001', type: 'task' } } }
+      return {}
+    },
+    async close() {},
+  }
+  const deps = {
+    records: { openTurnFor: async () => ({ access }) }, history: { get: () => undefined, patch: () => null }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
+    recordMade: (companyId: string, conversationId: string, recordId: unknown) => told.push([companyId, conversationId, recordId]),
+  } as unknown as ChatServerConfigDeps
+  const tools = await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', conversationId: 'conv-1', agent: 'claude-code', actions: true, memberTurn: true })
+  assert.ok(tools && !('unavailable' in tools))
+  await tools.execute('records_create', { type: 'task', title: '見積を直す' })
+  fail = true
+  await tools.execute('records_create', { type: 'task', title: '見積を直す' }).catch(() => null)
+  assert.deepEqual(told, [['co', 'conv-1', 'task-made000001']])
 })

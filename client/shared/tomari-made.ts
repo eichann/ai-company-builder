@@ -13,6 +13,7 @@
  *   kinds in `TOMARI_MADE_MAC_KINDS` (documents and media; never anything that runs or points elsewhere), else nothing.
  */
 import { normalizeRepoPath, pathKey } from '../../shared/core/paths'
+import { RECORD_ID_RE } from '../../shared/core/records'
 import { TOMARI_LIMITS, type TomariMadeCloud, type TomariMadeEntry } from './tomari-file'
 
 /** Kinds the app shows itself (the editor, the document view, the PDF and media viewers). */
@@ -43,7 +44,12 @@ export function tomariMadeOpens(name: string): TomariMadeOpens {
 
 /** What the screen gets for one request (main built it, I18). Item ids are `f<index>` / `c<putId>`, never a path. */
 export interface TomariMadeShown {
-  items: Array<{ id: string; kind: 'file'; path: string; opens: TomariMadeOpens } | { id: string; kind: 'cloud'; opens: 'cloud' }>
+  items: Array<
+    | { id: string; kind: 'file'; path: string; opens: TomariMadeOpens }
+    | { id: string; kind: 'cloud'; opens: 'cloud' }
+    // A record: named by its title read with the member's permission on screen (unreadable → counted only, never named).
+    | { id: string; kind: 'record'; recordId: string; opens: 'record' }
+  >
   /** Made but not shown now (a private folder not readable now, not checkable, a private cloud put): counted only. */
   hidden: number
   /** Something may be missing (the cap, a write that failed). */
@@ -56,6 +62,7 @@ export const TOMARI_MADE_WORDS = Object.freeze({
   more: 'ほかにもあるかもしれません。',
   hidden: (n: number) => `ほかに${n}件（いま見られない場所のもの）`,
   cloud: 'Google Drive に置いたファイル',
+  record: '記録',
   open: '開く',
   refused: {
     'not-shown': 'いまは開けません。',
@@ -75,13 +82,24 @@ export type TomariMadeOpenResult =
 /** The text a press on ［開く］ is marked for (the app's, never shown or sent): the item pressed. */
 export const tomariMadeOpenText = (requestId: string, itemId: string) => `tomari-made:open:${requestId}:${itemId}`
 
+const madeCount = (e: TomariMadeEntry) => e.files.length + e.cloud.length + (e.records?.length ?? 0)
+
+/** …and with one more record the app's records tool created (by its id; the same record again is nothing). */
+export function tomariMadeWithRecord(entry: TomariMadeEntry | undefined, requestId: string, recordId: unknown): TomariMadeEntry | null {
+  if (typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return null
+  const base: TomariMadeEntry = entry ?? { requestId, files: [], cloud: [], more: false }
+  if (base.records?.includes(recordId)) return null
+  if (madeCount(base) >= TOMARI_LIMITS.madePerRequest) return base.more ? null : { ...base, more: true }
+  return { ...base, records: [...(base.records ?? []), recordId] }
+}
+
 /** A request's record with one more made file (deduplicated as the disk folds names; past the cap: `more`). */
 export function tomariMadeWithFile(entry: TomariMadeEntry | undefined, requestId: string, companyPath: string): TomariMadeEntry | null {
   const p = normalizeRepoPath(companyPath)
   if (!p || p.length > TOMARI_LIMITS.madePathChars) return null
   const base: TomariMadeEntry = entry ?? { requestId, files: [], cloud: [], more: false }
   if (base.files.some(f => pathKey(f) === pathKey(p))) return null
-  if (base.files.length + base.cloud.length >= TOMARI_LIMITS.madePerRequest) return base.more ? null : { ...base, more: true }
+  if (madeCount(base) >= TOMARI_LIMITS.madePerRequest) return base.more ? null : { ...base, more: true }
   return { ...base, files: [...base.files, p] }
 }
 
@@ -89,6 +107,6 @@ export function tomariMadeWithFile(entry: TomariMadeEntry | undefined, requestId
 export function tomariMadeWithCloud(entry: TomariMadeEntry | undefined, requestId: string, put: TomariMadeCloud): TomariMadeEntry | null {
   const base: TomariMadeEntry = entry ?? { requestId, files: [], cloud: [], more: false }
   if (base.cloud.some(c => c.putId === put.putId || c.fileId === put.fileId)) return null
-  if (base.files.length + base.cloud.length >= TOMARI_LIMITS.madePerRequest) return base.more ? null : { ...base, more: true }
+  if (madeCount(base) >= TOMARI_LIMITS.madePerRequest) return base.more ? null : { ...base, more: true }
   return { ...base, cloud: [...base.cloud, put] }
 }
