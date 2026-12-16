@@ -129,6 +129,27 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
   as before, nothing written or kept. Such a match changes nothing but what her answer closes (never the company's
   `memberReply` moves), and a chat message matched so is not kept in `inbox_messages` (its id may still be another
   member's mention in the same Slack message, which Slack lists after the sender's own signal: it must come in as theirs).
+  **Written to the one who wrote** (owner decision 2026-12-16: in a thread of several people a message of hers to
+  someone else was taken as her reply — the 返事のお願い went to 確かめ中, its draft was put away, and the check then handed
+  it over with no draft). Before anything moves, the one rule `shared/core/reply-seen.ts` `addressedToSender` (evidence
+  gathered in `ownMessageSeen` → `OwnMessageSeen.addressed`): ACB's own chat reply from the card (`sentFromAcb`, or
+  `sentByAcb` — a Slack event of the card reply can come before ACB's report, and another member's mention in it then
+  takes its id, so the report would be a duplicate; a **mail**, from the card or not, still needs the sender among its
+  recipients); a chat DM (`dmChannelOf`); the sender as the record keeps it (`from_address`: the first message's writer — mail
+  normalised, chat `slack:<user>`) among her To / CC or among the people her chat message mentions (`own` signals carry
+  `mentions`: user ids, `!subteam:<id>`, `!here` / `!channel` / `!everyone`; `slackSignalMessage` puts them in `to` as
+  `slack:<…>`); or a chat message that mentions nobody while the newest message ACB holds in the thread is theirs (the
+  sender known). The gate is `isReplyOfOurs` = that, not `automated`, and not another conversation of her mailbox
+  (`threadAgrees` false). A message that mentions only other people, a mail not to the sender, a sender not known, an
+  automatic message, another conversation → **no reply of the company at all**: `continueThread` returns before anything — no 返事のお願い moved (neither ended nor 確かめ中), no draft put away
+  (thread-tidy), no 「返事は済み」 or reply check on the tasks, a message not judged yet stays for the AI, and the message
+  is not kept in `inbox_messages` (a later judgement still sees the thread waiting on her). The same gate stands before
+  "Was it answered", "The thread went on" (our reply) and "One flow, one card"'s `our_reply`, so the three agree.
+  **Limits**: a mail thread of several writers is judged against the first writer only; a thread ACB started (「返事を
+  待つ」: no `from_address` kept) has no known sender, so her own Gmail reply there moves nothing (she presses
+  ［ほかで返した］); a chat message that names no one counts after their message even when a message of hers to someone
+  else (not kept) or a colleague's ACB never saw came in between; a Slack message whose sender Slack did not name
+  (`slack:unknown`, a malformed event) is treated as a known sender.
   **Was it answered** (owner request 2026-12-16: 「来た連絡に返事をしていない」 and 「あなたの番」 kept showing after a reply
   sent straight from Gmail or Slack): one rule, `shared/core/reply-seen.ts`; the service only gathers the evidence
   (`ownMessageSeen`). `answersThread` — not `automated`; its references (or pointer) name exactly one 来た連絡 it may join (a
@@ -147,12 +168,12 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
   `trigger_ref` the message's pointer — the entry's time is when ACB saw it; the pointer, and for mail its
   `inbox_messages` row, say when it was sent —, never a body; note 「…で返信済み（返信を見たので終わりにしました）」; not
   quiet; her 「やり直す」 (`reopen`) brings it back). Anything else follows the company's rule below — except
-  what is plainly no answer (`plainlyNoAnswer`: automatic, a mail not to the one who wrote, another conversation, sent
-  before it was given back), which `close` never ends either (at most `checking`). The sources only
+  what is plainly no answer (`plainlyNoAnswer`: not `isReplyOfOurs`, a mail whose newest writer is not known to be among
+  its recipients, sent before it was given back), which `close` never ends either (at most `checking`). The sources only
   report (`outgoing` from the connector, time, pointers, recipients) — Gmail's Sent label (`gmail.readonly`, already
-  read), Slack's `own` signal; no new read or scope. Not handled (as before): a busy Slack thread where her message
-  answers someone else counts (same thread); a mail Gmail files into the same conversation counts when it goes to the
-  sender. Tests: `inbox.test.ts` 「her own reply seen in Gmail or Slack…」, `reply-seen.test.ts` (each condition,
+  read), Slack's `own` signal; no new read or scope. A busy Slack thread where her message answers someone else is
+  no answer ("Written to the one who wrote" above); a mail Gmail files into the same conversation counts when it goes
+  to the sender. Tests: `inbox.test.ts` 「her own reply seen in Gmail or Slack…」, `reply-seen.test.ts` (each condition,
   mutation-checked).
   When the member's reply is seen: each open reply request moves as below
   with the note 「メールで返信済み」/「チャット（Slack）で返信済み」 and its reply drafts still in
@@ -454,8 +475,13 @@ server's execution run alone picks the PC; left in `received` the run is given b
 `mail_recipients` / `mail_draft_create` with `interactionId` (the reply in the 連絡's own thread,
 `outbound-mail.md` "Replies": mail to the thread's people by ref, Slack body only; the other
 side's text not quoted), `reply_request__finish_prep` (`links.prepared` = the draft, a short
-`prep_summary`) and `reply_request__hand_over`. The member checks and sends it from the card. It never sends. Tests: `client/tests/ai-turn-steps.test.ts`,
-`client/tests/ai-turn-claims.test.ts` (no start mark).
+`prep_summary`) and `reply_request__hand_over`. The member checks and sends it from the card. It never sends.
+**A reply needed is always drafted** (owner decision 2026-12-16: on 12/16 only 7 of 21 「返事が要る」 came with a draft — the
+first message let the AI hand over when information was missing or the deadline near): `replyDraftSteps` (shared with
+`follow-up`) says to draft before handing over, all the more with a deadline near, and to write what can be said with
+the unknown parts marked for the member (「〇〇はご確認ください」, （要確認：〇〇）), never guessed; only a thread that cannot
+be read or a draft the server refused ends with `hand_over` and no draft. Tests: `client/tests/ai-turn-steps.test.ts`
+(「a reply needed is always drafted…」), `client/tests/ai-turn-claims.test.ts` (no start mark).
 
 **When the original is gone** (owner report 2026-12-04: a Slack message whose thread was deleted stayed in 「AI の番」 for
 ever — `inbox_read` got 「元のスレッドが見つかりません」, the AI ended without judging as its first message says, the run
@@ -558,10 +584,13 @@ directly — her Sent mail, her Slack message: `continueThread`), ACB puts an ev
 - **The check after a reply** (`check_reply`, owner report 2026-11-05): `item.request.triggerKind` says
   whose reply it was — `their_reply` (theirs: answered → `ai_close`, a question back → `hand_over` or
   `await_reply`) or `our_reply` (the member's own, often sent from the card: it met the end condition →
-  `ai_close`; waiting on them → `await_reply`; still the member's → `hand_over`). The first message
+  `ai_close`; waiting on them → `await_reply`; still the member's → `hand_over`). A reply still needed (either kind) is
+  drafted first and handed over with it (`hand_over`'s `links.prepared`; owner decision 2026-12-16 — the check handed
+  over an empty box), unless the thread cannot be read or the draft is refused. The first message
   makes the run end with exactly one of these (unsure or unreadable → `hand_over`): a run that ends
-  with none leaves the request in 確かめ中. The due of a 返事のお願い makes only its first draft urgent
-  (`dueIsTheAisTurn`, `ai-turns.md`): a check or a nudge is never handed to the person early for it.
+  with none leaves the request in 確かめ中. A 返事のお願い is never handed to the person early for its due
+  (`dueIsTheAisTurn` always false, `ai-turns.md`; owner decision 2026-12-16: its first draft too — the AI drafts the
+  nearest first).
 - **A promise in the reply** (「明日送ります」, owner decision 2026-11-02): the same reply request goes
   back to 返事待ち with the promised time as `wait_until` — no separate promise-wait record — and
   the clock follows it up like any 返事の見込み.

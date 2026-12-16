@@ -1072,7 +1072,7 @@ describe('B4: the member already replied (Gmail, Slack, or somewhere ACB cannot 
   it('replied before the AI judged it: the message is handled, and the AI makes no 返事のお願い for an answered thread', () => {
     const first = mail()
     inbox.receive('a', 'u-alice', first)
-    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: null, from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
     const [row] = interactions()
     expect(stateOf(row.id).state).toBe('handled')
     expect(fieldsOf(row.id).needs_reply).toBe(false)
@@ -1122,7 +1122,7 @@ describe('B4: the member already replied (Gmail, Slack, or somewhere ACB cannot 
     const [row] = interactions()
     const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })).replyRequestId!
     // Her reply (sent from the card's draft) is seen: the AI's turn to check it.
-    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: null, from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
     expect(stateOf(rr).state).toBe('checking')
     const v = stateOf(rr).version
     const aiActor = { id: 'u-alice', kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-1' }
@@ -1854,16 +1854,19 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
   })
 
   it('not her answer: an automatic reply, a mail that did not go to the sender, or references naming two 来た連絡 end nothing', () => {
+    // An automatic message of hers, a mail not to the sender, another conversation of her mailbox: no reply of hers at
+    // all (owner decision 2026-12-16, `isReplyOfOurs`) — nothing moves.
     const a = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: a.first.threadRef, references: [a.first.messageId], automated: true }))
-    expect(stateOf(a.rr).state).toBe('checking')
+    expect(stateOf(a.rr).state).toBe('preparing')
+    // A mail that did not go to the sender is no reply of hers at all (owner decision 2026-12-16): nothing moves.
     const b = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: b.first.threadRef, references: [b.first.messageId], to: [{ address: 'bob@acme.example' }] }))
-    expect(stateOf(b.rr).state).toBe('checking')
+    expect(stateOf(b.rr).state).toBe('preparing')
     // A conversation of her mailbox that is not the record's (its References still name it).
     const c = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: 'thread-elsewhere', references: [c.first.messageId] }))
-    expect(stateOf(c.rr).state).toBe('checking')
+    expect(stateOf(c.rr).state).toBe('preparing')
     // Two 来た連絡 named by one reply's References (a thread that split): which one it answers is not sure, even when
     // its conversation id is the first one's.
     const d = owed()
@@ -1899,10 +1902,10 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
     settings({ memberReply: 'close' })
     const a = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: a.first.threadRef, references: [a.first.messageId], automated: true }))
-    expect(stateOf(a.rr).state).toBe('checking')
+    expect(stateOf(a.rr).state).toBe('preparing')
     const b = owed()
     inbox.receive('a', 'u-alice', hers({ threadRef: b.first.threadRef, references: [b.first.messageId], to: [{ address: 'bob@acme.example' }] }))
-    expect(stateOf(b.rr).state).toBe('checking')
+    expect(stateOf(b.rr).state).toBe('preparing')
   })
 
   it('matched by pointer alone: her answer ends her owed 返事のお願い, and the company\'s 「すぐ終わりにする」 moves nothing else there', () => {
@@ -1966,6 +1969,52 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
       expect(handle().records.ledger(rr).at(-1)?.note).toBe('チャット（Slack）で返信済み（返信を見たので終わりにしました）')
     })
 
+    // Owner decision 2026-12-16: in a thread of several people, a message of hers to someone else was taken as her reply —
+    // the 返事のお願い moved to 確かめ中 and its draft was put away. The one rule (`addressedToSender`) for every path.
+    it('her message in the thread that mentions only someone else is no reply: the 返事のお願い, its draft and the thread stay; one naming the sender is', () => {
+      // The mention starts the thread (ACB holds its root): her messages there are known to be in it.
+      const root = '1793581260.000200'
+      expect(inbox.receive('a', 'u-alice', sig({ threadTs: null }))).toBe('created')
+      const [row] = interactions()
+      const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })).replyRequestId!
+      nowMs -= 30 * 60_000
+      const draft = serviceWriter.create('a', {
+        type: 'outbound_message', title: 'Re', personalOwner: 'u-alice', fields: { assignee: 'u-alice', requested_by: 'u-alice', channel: 'slack' },
+        links: { interaction: [row.id] }, actor: AI('u-alice'), note: '', quiet: true,
+      })
+      if (!draft.ok) throw new Error(draft.reason)
+      nowMs += 30 * 60_000
+      handle().outbound.insertMail({ messageId: draft.record.id, authorId: 'u-alice', fromEmail: 'alice@acme.example', meetingId: null, bundleId: null, createdAt: TS, finishedAt: null, bodyDeletedAt: null })
+      const toCarol = sig({ kind: 'own', threadTs: root, ts: '1793581320.000400', senderSlackUserId: 'U0ALICE', mentions: ['U0CAROL'] })
+      inbox.receive('a', 'u-alice', toCarol)
+      expect(stateOf(rr).state).toBe('preparing')
+      expect(stateOf(draft.record.id).state).toBe('draft')
+      expect(handle().inbox.message('chat', toCarol.messageId)).toBeNull()
+      // A broadcast or a user group is not the sender either.
+      inbox.receive('a', 'u-alice', sig({ kind: 'own', threadTs: root, ts: '1793581330.000500', senderSlackUserId: 'U0ALICE', mentions: ['!here'] }))
+      expect(stateOf(rr).state).toBe('preparing')
+      // Naming the sender (and someone else): her reply.
+      inbox.receive('a', 'u-alice', sig({ kind: 'own', threadTs: root, ts: '1793581340.000600', senderSlackUserId: 'U0ALICE', mentions: ['U0CAROL', 'U0BOB'] }))
+      expect(stateOf(rr).state).toBe('closed')
+      expect(stateOf(draft.record.id).state).toBe('discarded')
+    })
+
+    it('a message not judged yet: hers to someone else leaves it for the AI; one right after theirs with no mention, or in a DM, answers it', () => {
+      // The mention starts the thread (ACB holds its root): her messages there are known to be in it.
+      const root = '1793581260.000200'
+      inbox.receive('a', 'u-alice', sig({ threadTs: null }))
+      const [row] = interactions()
+      inbox.receive('a', 'u-alice', sig({ kind: 'own', threadTs: root, ts: '1793581320.000400', senderSlackUserId: 'U0ALICE', mentions: ['U0CAROL'] }))
+      expect(stateOf(row.id).state).toBe('received')
+      inbox.receive('a', 'u-alice', sig({ kind: 'own', threadTs: root, ts: '1793581330.000500', senderSlackUserId: 'U0ALICE' }))
+      expect(stateOf(row.id).state).toBe('handled')
+      // A DM: whatever she writes there is to the other side, mentions or not.
+      inbox.receive('a', 'u-alice', sig({ kind: 'dm', channelId: 'D0BOB', threadTs: null, ts: '1793581400.000100' }))
+      const dm = interactions().find(r => r.id !== row.id)!
+      inbox.receive('a', 'u-alice', sig({ kind: 'own', channelId: 'D0BOB', threadTs: null, ts: '1793581410.000200', senderSlackUserId: 'U0ALICE', mentions: ['U0CAROL'] }))
+      expect(stateOf(dm.id).state).toBe('handled')
+    })
+
     it('two cards of hers in one thread whose root never came in (the first was over when the second came): her reply there closes neither (not sure which)', () => {
       inbox.receive('a', 'u-alice', sig({}))
       const [first] = interactions()
@@ -1988,6 +2037,21 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
       h.outbound.startSend({ id: 'send-2', messageId: 'outbound_message-0002', version: 1, hash: `sha256:${'0'.repeat(64)}`, by: 'u-alice', startedAt: '2026-11-02T01:01:30.000Z', outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null })
       inbox.receive('a', 'u-alice', sig({ kind: 'own', ts: '1793581320.000400', senderSlackUserId: 'U0ALICE' }))
       expect(stateOf(rr).state).not.toBe('closed')
+    })
+
+    // Codex review 2026-12-16: a card reply that mentions only a colleague, whose Slack event comes before ACB's own
+    // report, was taken as an aside — the colleague's mention then took its id and the report came as a duplicate.
+    it('a card reply in flight that mentions only a colleague is still the card\'s reply: the AI checks it, the old draft goes', () => {
+      const root = '1793581260.000200'
+      inbox.receive('a', 'u-alice', sig({ threadTs: null }))
+      const [row] = interactions()
+      const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })).replyRequestId!
+      const h = handle()
+      h.outbound.insertMail({ messageId: 'outbound_message-0003', authorId: 'u-alice', fromEmail: 'alice@acme.example', meetingId: null, bundleId: null, createdAt: TS, finishedAt: null, bodyDeletedAt: null })
+      conn.prepare("INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES ('a', 'outbound_message-0003', 'sending', ?, 1, ?)").run(JSON.stringify({ channel: 'slack', slack_thread: `C0SALES:${root}` }), TS)
+      h.outbound.startSend({ id: 'send-3', messageId: 'outbound_message-0003', version: 1, hash: `sha256:${'0'.repeat(64)}`, by: 'u-alice', startedAt: '2026-11-02T01:01:30.000Z', outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null })
+      inbox.receive('a', 'u-alice', sig({ kind: 'own', threadTs: root, ts: '1793581320.000400', senderSlackUserId: 'U0ALICE', mentions: ['U0CAROL'] }))
+      expect(stateOf(rr).state).toBe('checking')
     })
 
     it('her reply that also mentions Bob: it closes hers, and Bob still gets his mention', () => {
@@ -2276,7 +2340,7 @@ describe('返事が要る', () => {
     expect(await end()).toMatchObject({ ok: false, body: { code: 'ACTION_NOT_ALLOWED_IN_STATE' } })
     expect(stateOf(rr).state).toBe('preparing')
     // Her own reply in the thread: the AI checks it against the end condition, and may end it now.
-    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: null, from: { address: 'alice@acme.example' }, to: [{ address: 'tanaka@client.example' }], outgoing: true }))
     expect(stateOf(rr).state).toBe('checking')
     ok(await end())
     expect(stateOf(rr).state).toBe('closed')

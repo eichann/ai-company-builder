@@ -220,7 +220,9 @@ read only in memory: `<@U…>` mentions. DMs go to the event's `authorizations` 
 workspace); mentions to the mentioned users. **An @channel / @here / @everyone alone is not taken
 in** (owner decision 2026-11-04: Slack lists one authorization per event, so it reached one member
 at random); one that also names the member, or in their DM, comes as that mention / DM. The member's **own** message in a DM or a thread reply is a signal `own` for them
-(their reply: the inbox ends what it answered, B4). Signals go to the listeners registered with
+(their reply: the inbox ends what it answered, B4), with `mentions` — whom it names: Slack user ids (herself left out),
+`!subteam:<id>` for a user group, `!here` / `!channel` / `!everyone` — ids and fixed words only, so the inbox tells a
+reply to the one who wrote from a message to someone else (`inbox.md` "Written to the one who wrote"). Signals go to the listeners registered with
 `services.onSlackSignal` (lane B's 来た連絡). Left out: bots (`bot_id`), edits and other subtypes,
 the sender themselves (except `own` above),
 members without an active grant that reads (`read` granted and not in `features_off`), members
