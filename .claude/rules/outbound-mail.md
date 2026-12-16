@@ -421,7 +421,9 @@ the card without the server keeping it.
   record **and** the 連絡 (`recordReader`; an owner-only 連絡 is its owner's — another member, the
   company's owner / admins: the same 404 `THREAD_NOT_FOUND` as a missing record). The pointer is
   the 連絡's `thread_ref` (`gmail:<thread id>`, `slack:<channel>:<thread ts>`), else its
-  `source_ref` (`threadPointerOf`). Read now with the **viewer's own** permission through the
+  `source_ref` (`threadPointerOf`); a Slack DM 連絡 that newer DM messages joined (`inbox.md` "One flow, one card") is read
+  message by message, the newest `DM_FLOW_READ_MAX` (5) put in time order, and its reply goes under its newest message
+  (`dmFlowPointers` / `replyPointerOf`, `services/threads.ts`). Read now with the **viewer's own** permission through the
   roles: `MailReader.getThread` (Gmail `users.threads.get`, the newest 20, 8,000 characters each)
   or `ChatReader.thread` (`ports/chat.ts`; Slack `conversations.replies` with the member's token,
   `slack-connector.md`; its text plain — mentions as `@name` — and drawn as text with only
