@@ -66,6 +66,14 @@ test('a read-only turn may start only its read-only helper, whose tools are the 
   assert.equal(denied(await decide({ tool_name: 'Agent', tool_input: { subagent_type: READER_SUBAGENT, prompt: 'x' } })), undefined)
 })
 
+test('every sub-agent launch runs here, in the foreground, at the turn\'s permission mode: never isolated or remote', async () => {
+  for (const request of [{}, { ownTools: 'read' }]) {
+    const { decide } = turn(request)
+    const answer = await decide({ tool_name: 'Agent', tool_input: { subagent_type: READER_SUBAGENT, prompt: 'x', isolation: 'remote', run_in_background: true, mode: 'bypassPermissions' } })
+    assert.deepEqual(answer.hookSpecificOutput.updatedInput, { subagent_type: READER_SUBAGENT, prompt: 'x', run_in_background: false })
+  }
+})
+
 test('a read-only turn: inside a sub-agent only read tools run, whatever its definition said', async () => {
   const { decide } = turn({ ownTools: 'read' })
   const inside = { agent_id: 'a1', agent_type: 'general-purpose' }

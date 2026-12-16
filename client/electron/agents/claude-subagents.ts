@@ -16,6 +16,19 @@ import { READER_SUBAGENT } from '../../shared/agents/subagents'
 
 /** The tool that starts a sub-agent: 'Task' on some CLI versions, 'Agent' on others. */
 export const CLAUDE_SUBAGENT_TOOLS: readonly string[] = ['Agent', 'Task']
+
+/**
+ * What a sub-agent launch runs with, in every turn: in the foreground (a background one outlives the turn's hook channel,
+ * whose later round-trips fail open), on this computer in the company folder — never `isolation` (`worktree` makes a git
+ * worktree the app's sync does not know; `remote` runs in a cloud environment the app's hooks never see) — and with the
+ * turn's permission mode (the deprecated `mode` dropped).
+ */
+export function subagentLaunchInput(input: unknown): Record<string, unknown> {
+  const { isolation: _isolation, mode: _mode, ...rest } = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  void _isolation; void _mode
+  return { ...rest, run_in_background: false }
+}
+
 /** The built-in tools the read-only helper has (no AskUserQuestion: the parent asks the member). */
 export const CLAUDE_READER_BUILTIN_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep']
 

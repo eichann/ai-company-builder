@@ -1006,7 +1006,7 @@ const approvalId = z.string().regex(/^approval-[0-9a-z]{6,32}$/)
 /** 「承認待ちを見せて」: list and show approval requests (read only — approving is the person's own act on the card). */
 const APPROVAL_LOOKUPS: RecordToolSpec[] = [
   {
-    name: 'approvals_list', readOnly: true, pureRead: true,
+    name: 'approvals_list', readOnly: true,
     display: recordToolDisplay('approvals_list'),
     schema: z.object({
       scope: z.enum(['to-me', 'mine']).optional().describe('to-me：自分が承認する分（既定） / mine：自分が頼んだ分'),

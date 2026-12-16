@@ -374,15 +374,20 @@ that run side by side, and report the merged result. Registry `capabilities.suba
   (emergency stop, write guard, private-read guard, dangerous commands, the action log) and `canUseTool` run for each
   of its calls, which carry `agent_id` / `agent_type`; a sub-agent's own `permissionMode` (an SDK or `.claude/agents/`
   definition) does not loosen the turn's. A built-in sub-agent (`general-purpose`) gets **every MCP tool of the turn**,
-  the app's writing ones included. Hooks keep a sub-agent synchronous (`run_in_background: false`, "Claude Code agent
-  stack").
+  the app's writing ones included. Every launch, in every turn, is rewritten by the hook (`subagentLaunchInput`):
+  synchronous (`run_in_background: false`: a background one outlives the hook channel), never `isolation` (`worktree`
+  makes a git worktree sync does not know; `remote` runs where the app's hooks never see), no `mode`.
 - **An ordinary consultation** (and one とまり handed work to, `TOMARI_HANDED_TOOLS`): unchanged — its sub-agents have
   the turn's tools and guards.
 - **A turn with only its read tools** (`ownTools: 'read'`, とまり's): `Agent` / `Task` are in its allowlist (and off its
   deny list) with one sub-agent type, `READER_SUBAGENT` 「acb-reader」 (`client/shared/agents/subagents.ts`), defined by
   the app (`agents/claude-subagents.ts` `claudeReaderAgent`: Read, Glob, Grep, the company-file and past-consultation
   tools, and the record tools marked `pureRead` — changes nothing anywhere and shows no card; `readOnly` is only the
-  outside system's hint: a connector's 「取り込む」 is readOnly and writes). The hook (`readOnlySubagentRefusal`) refuses
+  outside system's hint: a connector's 「取り込む」 is readOnly and writes; `insights_list` refreshes the watch, which
+  may post a review and notify, so it is not one; `approvals_show` / `minutes_read` lead to cards). Today:
+  `records_my_turn`, `records_ai_turn`, `records_query`, `records_get`, `records_history`, `records_types`,
+  `calendar_upcoming`, `tomari_requests_list`, `tomari_consultations_about`, `tomari_handed_results`. A tool marked so
+  is reviewed for exactly that. The hook (`readOnlySubagentRefusal`) refuses
   any other sub-agent type and any call inside a sub-agent that is not one of those tools, so a definition the CLI or
   the member's settings chose instead gains nothing. Writes, sends, cards and questions stay the parent's.
 - **A turn held to its files** (`files`, a held finishing) and an unattended step: no sub-agent (denied as before).
@@ -400,8 +405,8 @@ that run side by side, and report the merged result. Registry `capabilities.suba
   `features.multi_agent`, `features.multi_agent_v2` false — measured: `agents.enabled: false` alone is undone by v2
   being on; the feature switches alone do nothing) and the one-shots' overrides `agents.enabled=false`. Opening it needs
   the child threads followed first.
-- Tests: `client/tests/subagents.test.ts` (the helper only, read tools only inside a sub-agent, none in a files-only
-  turn, an ordinary turn's sub-agent still meets the write guard), `chat-standing-instructions.test.ts` 「sub-agents…」,
+- Tests: `client/tests/subagents.test.ts` (the helper only, read tools only inside a sub-agent, every launch here and
+  in the foreground, none in a files-only turn, an ordinary turn's sub-agent still meets the write guard), `chat-standing-instructions.test.ts` 「sub-agents…」,
   `codex-connection.test.ts` 「…Codex's sub-agents off…」, `src/features/chat/tool-rows.test.ts` 「sub-agents side by
   side…」 — mutation-checked.
 

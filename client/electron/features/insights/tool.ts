@@ -28,7 +28,7 @@ const json = (v: unknown) => JSON.stringify(v)
 
 export function createInsightsTool(deps: InsightsToolDeps, companyId: string, access: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
   const spec: RecordToolDescriptor = {
-    name: INSIGHTS_LIST_TOOL, readOnly: true, pureRead: true,
+    name: INSIGHTS_LIST_TOOL, readOnly: true,
     display: { label: '気づきを確かめました', running: '気づきを確かめています', many: '気づきを {n} 回確かめました' },
     schema: z.object({}).strict(),
     description: '「気づき」の一覧を読む：返事が来ていない・頼んだことが引き受けられていないなど、止まったままのもの（メンバーがいま見られる記録だけ）。' +

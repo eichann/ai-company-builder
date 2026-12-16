@@ -67,7 +67,7 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
-import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, readOnlySubagentRefusal } from './claude-subagents'
+import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, readOnlySubagentRefusal, subagentLaunchInput } from './claude-subagents'
 import { READER_SUBAGENT } from '../../shared/agents/subagents'
 import { BLOCKED_READ_MESSAGE, CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, deniedFileToolPlace, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
 
@@ -377,15 +377,15 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // control channel (CLI stdin) at the first result — their later hook
         // round-trips then fail open, bypassing the dangerous-command gate, and
         // their results never reach the UI. Force every subagent launch to run
-        // synchronously instead. (Bash's own run_in_background is unaffected;
-        // the tool name is 'Task' on some CLI versions and 'Agent' on others.)
-        if (input.tool_name === 'Task' || input.tool_name === 'Agent') {
+        // synchronously instead, here and never isolated (claude-subagents.ts
+        // `subagentLaunchInput`). (Bash's own run_in_background is unaffected.)
+        if (CLAUDE_SUBAGENT_TOOLS.includes(String(input.tool_name))) {
           return verdict({
             continue: true,
             hookSpecificOutput: {
               hookEventName: 'PreToolUse',
               permissionDecision: 'allow',
-              updatedInput: { ...(input.tool_input ?? {}), run_in_background: false },
+              updatedInput: subagentLaunchInput(input.tool_input),
             },
           }, 'auto-allowed')
         }
