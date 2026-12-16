@@ -239,6 +239,9 @@ function GoogleBody({ companyId, view, onView, nameOf }: {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">Google Cloud の「認証情報」で作ったウェブ アプリケーションに、この文字をそのまま足してください。</p>
+        <p className="text-small text-muted-foreground" data-testid="google-calendar-scope-hint">
+          返事で決まった打ち合わせを本人のカレンダーに入れるため、同意画面の「データ アクセス」に <code className="break-all">https://www.googleapis.com/auth/calendar.events</code> も足してください。
+        </p>
       </section>
 
       <section className="grid max-w-xl gap-3">

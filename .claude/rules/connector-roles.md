@@ -21,7 +21,7 @@ paths:
 
 The core app asks a core connector (Google Workspace, Microsoft 365, Slack) for a **role**, never
 for a service by name. The four roles, their operations and optional capabilities live in one
-place, `shared/core/connector-roles.ts` (`CONNECTOR_ROLES`): `calendar` 予定を読む (read),
+place, `shared/core/connector-roles.ts` (`CONNECTOR_ROLES`): `calendar` 予定を読む・入れる (read, write — write: an event of ACB's own on the member's own calendar, `inbox.md` "A meeting time settled by her reply"),
 `mail` メールを読む・送る (read, send; optional `sent_samples`), `meetings` 会議の記録を読む (read; optional `transcript`,
 `attendees`), `chat` チャットの連絡を受け取る・返す (receive, reply; optional `sent_samples`). `sent_samples`
 (本人が送った文を読む) is the member's own newest sent messages and a thread's 身内 / よそ for 「わたしの書き方に合わせる」
@@ -65,7 +65,7 @@ the connector. They are not packages in
 the company's on / off (Google: its client's `enabled`) and the operator's stop file
 (`<PLUGINS_DIR>/stopped` naming `google` or `*`). Google stays where its code is (`google-*.ts`,
 plan §5-2); it registers with `usable` = set up, on, vault on, not operator-stopped
-(`googleConnector.usable`). Google serves `calendar` read, `mail` read + send (capability `sent_samples`: `google-writing.ts`), `meetings` read
+(`googleConnector.usable`). Google serves `calendar` read + write, `mail` read + send (capability `sent_samples`: `google-writing.ts`), `meetings` read
 (capabilities `transcript`, `attendees`). Slack serves `chat` receive + reply (capability `sent_samples`: `slack-writing.ts`; `slack-connector.md`;
 usable = its app set up and on, vault on, not operator-stopped).
 
@@ -88,7 +88,7 @@ service that does it, a choice only when two could. No role / connector / plugin
 
 `services/connector-role-providers.ts` (`createRoleProviders(resolver, implementations)`) gives
 one provider-neutral port per role, resolving the connector **per call** and handing the call to
-that connector's implementation (a connector wired later adds its own with `provide`): `calendar` (`ports/calendar.ts` `CalendarReader`), `meetings`
+that connector's implementation (a connector wired later adds its own with `provide`): `calendar` (`ports/calendar.ts` `CalendarReader`), `calendarWriter` (`CalendarWriter`: create / remove / around, op `write`; no usable connector → `stopped`), `meetings`
 (`ports/meeting-records.ts` `MeetingRecordsReader`, errors `MeetingReadFailed`), `mailReader`
 (`ports/mail.ts` `MailReader`, incl. `getThread`), `mailSender` (`MailSender`, `send(…, { threadId })`),
 `chatReader` / `chatSender` (`ports/chat.ts`, Slack: `slack-chat.ts`). No usable connector: the calendar

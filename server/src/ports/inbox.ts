@@ -7,6 +7,7 @@
  * server clock's poll (A1 Gmail); one that is told by events (A3 Slack)
  * calls the inbox's `receive` itself.
  */
+import type { ScheduleState } from '../../shared/core/reply-schedule'
 import type { MailAddressFilter } from './mail'
 
 /** The inbox's channels (shared/types/inbox.ts `InboxChannel`; ports import no API contract). */
@@ -82,6 +83,40 @@ export interface InboxRepository {
   archived(interactionId: string, entryVersion: number): string[] | null
   addGap(row: InboxGapRow): void
   gaps(userId: string): InboxGapRow[]
+
+  /** A meeting time her reply settled (inbox.md "A meeting time settled by her reply"): the 来た連絡's one row, or null. */
+  schedule(interactionId: string): InboxScheduleRow | null
+  /** The row, once per 来た連絡: false when one is there already (never a second event). */
+  startSchedule(row: Pick<InboxScheduleRow, 'interactionId' | 'userId' | 'state' | 'eventId' | 'createdAt'>): boolean
+  /** Compare-and-set: moves the row only while it is in one of `from` (another writer got there first → false). */
+  moveSchedule(interactionId: string, from: readonly ScheduleState[], change: Partial<Pick<InboxScheduleRow, 'state' | 'startMs' | 'endMs' | 'entryVersion' | 'attempts' | 'nextTryMs'>>, at: string): boolean
+  /**
+   * One worker at a time per row, across processes: takes the row while it is still in `state` with the `nextTryMs` that
+   * was read and that time has come (`<= nowMs`: another worker's lease is never taken over before it ends), pushing
+   * `nextTryMs` to `untilMs` (the lease). false: another worker holds it, or it moved.
+   */
+  leaseSchedule(interactionId: string, state: ScheduleState, seenNextTryMs: number, nowMs: number, untilMs: number, at: string): boolean
+  /** Another reply of hers came while her AI is asked (`reading`): what it read before is stale (`asked` + 1). */
+  askScheduleAgain(interactionId: string, at: string): boolean
+  /** Rows in these states whose next try is due (oldest first, at most `limit`). */
+  schedulesDue(states: readonly ScheduleState[], nowMs: number, limit: number): InboxScheduleRow[]
+}
+
+export interface InboxScheduleRow {
+  interactionId: string
+  userId: string
+  state: ScheduleState
+  eventId: string
+  startMs: number | null
+  endMs: number | null
+  /** The `calendar_added` entry's version (its undo deletes the event). */
+  entryVersion: number | null
+  attempts: number
+  nextTryMs: number
+  /** Which asking her AI's reading must answer (`ScheduleReading.ask`): one more for each reply of hers while `reading`. */
+  asked: number
+  createdAt: string
+  updatedAt: string
 }
 
 /** A core connector's way to list a member's new messages (the `mail` role's `read`). */

@@ -15,7 +15,7 @@
  * terms (an empty calendar with a reason, a refusal), never a guess.
  */
 import type { ConnectorRole, RoleResolution } from '../../shared/core/connector-roles'
-import type { CalendarRead, CalendarReader } from '../ports/calendar'
+import type { CalendarRead, CalendarReader, CalendarWriter } from '../ports/calendar'
 import type { ChatReader, ChatSender } from '../ports/chat'
 import type { MailReader, MailSender } from '../ports/mail'
 import { MeetingReadFailed, type MeetingRecordsReader } from '../ports/meeting-records'
@@ -23,6 +23,8 @@ import { MeetingReadFailed, type MeetingRecordsReader } from '../ports/meeting-r
 /** What a core connector implements of the roles it declared. */
 export interface RoleImplementations {
   calendar?: CalendarReader
+  /** 予定を入れる (the role's `write`): a meeting time the member's reply settled, on her own calendar. */
+  calendarWriter?: CalendarWriter
   meetings?: MeetingRecordsReader
   mailReader?: MailReader
   mailSender?: MailSender
@@ -61,6 +63,25 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
       const p = await pick(companyId, 'calendar', 'read', 'calendar')
       if (!p.ok) return { ok: false, reason: p.reason === 'none' ? 'stopped' : 'unavailable' }
       return p.impl.eventsBetween(companyId, userId, fromMs, toMs, timeZone)
+    },
+  }
+
+  // No usable connector (or two without the admin's choice): nothing is called, nothing written.
+  const calendarWriter: CalendarWriter = {
+    async create(companyId, userId, draft) {
+      const p = await pick(companyId, 'calendar', 'write', 'calendarWriter')
+      if (!p.ok) return { ok: false, reason: 'stopped' }
+      return p.impl.create(companyId, userId, draft)
+    },
+    async remove(companyId, userId, eventId) {
+      const p = await pick(companyId, 'calendar', 'write', 'calendarWriter')
+      if (!p.ok) return { ok: false, reason: 'stopped' }
+      return p.impl.remove(companyId, userId, eventId)
+    },
+    async around(companyId, userId, fromMs, toMs, addresses) {
+      const p = await pick(companyId, 'calendar', 'write', 'calendarWriter')
+      if (!p.ok) return { ok: false, reason: 'stopped' }
+      return p.impl.around(companyId, userId, fromMs, toMs, addresses)
     },
   }
 
@@ -127,7 +148,7 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
   }
 
   return {
-    calendar, meetings, mailReader, mailSender, chatReader, chatSender,
+    calendar, calendarWriter, meetings, mailReader, mailSender, chatReader, chatSender,
     /** A connector registered later hands in what it implements (once, at wiring). */
     provide(connectorId: string, impl: RoleImplementations): void {
       implementations[connectorId] = { ...implementations[connectorId], ...impl }

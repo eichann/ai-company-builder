@@ -7,7 +7,7 @@
  * role in a company (`server/src/services/connector-roles.ts`).
  *
  * Four roles (owner decision 2026-11-01, plan §5-4):
- *   calendar  予定を読む                       read
+ *   calendar  予定を読む・入れる                 read, write
  *   mail      メールを読む／送る                 read, send
  *   meetings  会議の記録を読む                   read; optional: transcript, attendees
  *   chat      チャットの連絡を受け取る／返す     receive, reply
@@ -18,7 +18,8 @@
  */
 
 export const CONNECTOR_ROLES = {
-  calendar: { label: '予定を読む', operations: ['read'], capabilities: [] },
+  // `write` (予定を入れる, owner decision 2026-12-16): a meeting time the member's own reply settled, on her own calendar.
+  calendar: { label: '予定を読む・入れる', operations: ['read', 'write'], capabilities: [] },
   // `sent_samples` (本人が送った文を読む, owner decision 2026-11-28): the member's own newest sent messages and
   // whether a thread's other side is inside the company — 「返事の下書きを、わたしの書き方に合わせる」
   // (shared/core/writing-style.ts, server/src/ports/sent-samples.ts).

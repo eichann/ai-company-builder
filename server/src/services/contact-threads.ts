@@ -57,7 +57,7 @@ const badBody = () => refuse('bad-request', 'リクエストの形が正しく�
  * The inbox's own notes that change nothing of a record: 「Gmail でもアーカイブしました」 (written right after a 「済んだ」, once
  * Google answered), 「Gmail ではアーカイブ済み」 and 「Gmail の受信トレイに戻せませんでした」.
  */
-const QUIET_NOTES: ReadonlySet<string> = new Set([INBOX_ACTIONS.archivedThere, INBOX_ACTIONS.leftInboxNoted, INBOX_ACTIONS.unarchiveFailed])
+const QUIET_NOTES: ReadonlySet<string> = new Set([INBOX_ACTIONS.archivedThere, INBOX_ACTIONS.leftInboxNoted, INBOX_ACTIONS.unarchiveFailed, INBOX_ACTIONS.calendarAdded, INBOX_ACTIONS.calendarNoted])
 const isQuietNote = (e: LedgerEntry) =>
   QUIET_NOTES.has(e.action) && e.actorKind === INBOX_ACTOR.kind && e.actorId === INBOX_ACTOR.id && e.changes.length === 0 && e.fromState === e.toState
 
