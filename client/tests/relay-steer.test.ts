@@ -12,7 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  historyHasRelay, readRelayOffer, withoutRelaySteer, relayMaySteer, relayMessageId, relayMessageText, relaySteerPartId, steeredRelayMark, type RelayAuthority, type RelayDelivery,
+  readRelayOffer, relayMaySteer, relayMessageId, relayMessageText, relaySteerPartId, steeredRelayMark, type RelayAuthority, type RelayDelivery,
 } from '../shared/relay'
 import { STEER_PART_TYPE, STEER_LABEL, STEERED_RELAY_LABEL, steerAsText } from '../shared/steer'
 import type { OwnWords } from '../shared/own-words'
@@ -55,7 +55,13 @@ test('only words the person explicitly asked to tell the consultation they named
     '見積もりの相談で田中さんが言ってた、金額は税込でと伝えて',
     '後で見積もりの相談に、金額は税込でと伝えて',
     '承認が下りたら見積もりの相談に伝えて：金額は税込で',
+    // Codex review round 2: a time or a condition before the name, a quotation that holds sentences.
+    '承認が下りた時だけ、見積もりの相談に、金額は税込でと伝えて',
+    '明日、見積もりの相談に、金額は税込でと伝えて',
+    '例文は「こんにちは。見積もりの相談に、金額は税込でと伝えて。」です',
   ]) assert.equal(relayMaySteer(WORDS, asked(text)), false, text)
+  // Form B needs a mark between the request and the words: 「伝えてほしくない」 is not 「伝えて：ほしくない」.
+  assert.equal(relayMaySteer('ほしくない', asked('見積もりの相談に伝えてほしくない')), false)
   // Every place the name occurs must agree.
   assert.equal(relayMaySteer(WORDS, asked('見積もりの相談に、金額は税込でと伝えて。見積もりのほうは待って')), false)
   // Never とまり's wording, a quote, a press (of とまり's proposal, ①, ③) or a naming that is not the person's.
@@ -78,7 +84,7 @@ function memoryRecorder() {
   return { recorder, log, state: (id: string) => rows.get(id)?.delivery }
 }
 
-function world(answer: Awaited<ReturnType<RelaySteerPort['steer']>> | 'throw', forgetUnread: RelaySteerPort['forgetUnread'] = () => {}) {
+function world(answer: Awaited<ReturnType<RelaySteerPort['steer']>> | 'throw') {
   const rec = memoryRecorder()
   const offers: RelayOffer[] = []
   const pushes: Array<{ companyId: string; sessionId: string; text: string; state: RelayDelivery | undefined }> = []
@@ -91,7 +97,6 @@ function world(answer: Awaited<ReturnType<RelaySteerPort['steer']>> | 'throw', f
         if (answer === 'throw') throw new Error('broken')
         return answer
       },
-      forgetUnread,
     },
     newId: () => 'r1',
     log: { warn: () => {} },
@@ -123,28 +128,21 @@ test('no turn can take it: back to waiting, then offered as the next turn as bef
   assert.equal(w.mouth.begin('r1', 'co', 'est'), true)
 })
 
-test('read too late: out of the stored history first, then offered as the next turn with the unread part to take away', async () => {
-  const forgotten: Array<{ state: RelayDelivery | undefined; offers: number }> = []
-  const w: ReturnType<typeof world> = world('not-delivered', (companyId, sessionId, mark) => {
-    assert.deepEqual([companyId, sessionId, mark], ['co', 'est', { id: 'r1', from: 'tomari' }])
-    forgotten.push({ state: w.rec.state('r1'), offers: w.offers.length })
-  })
+test('read too late: offered as the next turn with the unread part to take away', async () => {
+  const w = world('not-delivered')
   w.pass(ASKED)
   await settle()
-  assert.deepEqual(forgotten, [{ state: 'sending', offers: 0 }])
   assert.equal(w.rec.state('r1'), 'pending')
   assert.equal(w.offers[0].unreadSteerPartId, relaySteerPartId({ id: 'r1', from: 'tomari' }))
 })
 
 test('a push that broke, or one the agent could not confirm, may have arrived: 「届いたか分からない」, never offered again by itself', async () => {
   for (const answer of ['throw', 'unsure'] as const) {
-    const forgotten: string[] = []
-    const w = world(answer, () => forgotten.push('x'))
+    const w = world(answer)
     w.pass(ASKED)
     await settle()
     assert.equal(w.rec.state('r1'), 'unsure', answer)
     assert.deepEqual(w.offers, [])
-    assert.deepEqual(forgotten, [])
   }
 })
 
@@ -160,15 +158,6 @@ test('the push reads the agent\'s unconfirmed outcomes as 「届いたか分か�
     assert.equal((await turns.steer('est', '表にして')).status, outcome === 'delivered-unconfirmed' ? 'delivered' : 'not-delivered')
   }
   running.end()
-})
-
-test('words a turn did not read are taken out of the stored history, so "never twice" does not count them', () => {
-  const id = relayMessageId({ id: 'r1', from: 'tomari' })
-  const messages = [{ id: 'u1' }, { id: 'a1', steerInstructions: [{ id: 'mine', text: '表にして' }, { id, text: 'x' }] }, { id: 'a2', steerInstructions: [{ id, text: 'x' }] }]
-  const kept = withoutRelaySteer(messages, id)
-  assert.deepEqual(kept, [{ id: 'u1' }, { id: 'a1', steerInstructions: [{ id: 'mine', text: '表にして' }] }, { id: 'a2' }])
-  assert.equal(historyHasRelay(kept!, id), false)
-  assert.equal(withoutRelaySteer(kept!, id), null)
 })
 
 test('anything the person did not explicitly ask to tell goes as the next turn, never pushed', async () => {
@@ -203,14 +192,11 @@ test('only a running turn of that company\'s consultation takes it, under the re
   assert.equal(steeredRelayMark({ id: mine.id }), null)
 })
 
-test('a pushed relay reads as とまり\'s, never the person\'s typing, and "never twice" finds it', () => {
+test('a pushed relay reads as とまり\'s, never the person\'s typing', () => {
   const record = { id: relayMessageId({ id: 'r1', from: 'tomari' }), text: relayMessageText('tomari', WORDS) }
   assert.match(steerAsText(record), new RegExp(STEERED_RELAY_LABEL.replace(/[()（）]/g, '.')))
   assert.doesNotMatch(steerAsText(record), new RegExp(STEER_LABEL))
   assert.match(steerAsText({ id: 'abc', text: 'x' }), new RegExp(STEER_LABEL))
-  const messages = [{ id: 'u1' }, { id: 'a1', steerInstructions: [record] }]
-  assert.equal(historyHasRelay(messages, record.id), true)
-  assert.equal(historyHasRelay(messages, relayMessageId({ id: 'r2', from: 'tomari' })), false)
 })
 
 test('an offer names only its own unread part', () => {

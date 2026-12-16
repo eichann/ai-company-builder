@@ -70,7 +70,6 @@ import { companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/com
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
 import { createRelayMouth, type RelayTargets } from './features/relay/mouth'
-import { historyHasRelay, relayMessageId, withoutRelaySteer } from '../shared/relay'
 import { createMadeFiles } from './features/chat/made-files'
 import { registerRelayCardIpc, registerRelayIpc } from './features/relay/ipc'
 import { registerSkillsIpc } from './features/skills/ipc'
@@ -821,7 +820,7 @@ const relayTargets: RelayTargets = {
   automatic: (_companyId, sessionId) => aiTurnClaims.runsConversation(sessionId),
   hasMessage: (companyId, sessionId, messageId) => {
     // Read from the archive too (never brought back by it): a delivered message stays delivered after it is put away.
-    try { return historyHasRelay(chatHistory.history.get(companyId, sessionId)?.messages ?? [], messageId) } catch { return false }
+    try { return chatHistory.history.get(companyId, sessionId)?.messages.some(m => m.id === messageId) ?? false } catch { return false }
   },
 }
 // Which consultation made a company file, in this run (features/chat/made-files.ts): the chat server tells it; ③ reads it.
@@ -829,14 +828,7 @@ const madeFiles = createMadeFiles()
 const relayMouth = createRelayMouth({
   targets: relayTargets,
   // Words the member asked とまり to tell a consultation go into its running turn (owner 2026-12-17 A; relay.ts).
-  steer: {
-    steer: async (companyId, sessionId, text, mark) => (chatTurns ? (await chatTurns.steerRelay(sessionId, companyId, text, mark)).status : 'unavailable'),
-    forgetUnread: (companyId, sessionId, mark) => {
-      const session = chatHistory.history.get(companyId, sessionId)
-      const messages = session ? withoutRelaySteer(session.messages, relayMessageId(mark)) : null
-      if (session && messages) { chatHistory.history.save(companyId, { ...session, messages }); chatHistory.events.changed({ companyId, sessionId, kind: 'save' }) }
-    },
-  },
+  steer: { steer: async (companyId, sessionId, text, mark) => (chatTurns ? (await chatTurns.steerRelay(sessionId, companyId, text, mark)).status : 'unavailable') },
   port: {
     offer: offer => {
       const contents = webContentsForSession(offer.sessionId)

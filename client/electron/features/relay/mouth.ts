@@ -64,11 +64,6 @@ export interface RelayDeliveryPort {
  */
 export interface RelaySteerPort {
   steer(companyId: string, sessionId: string, text: string, mark: RelayMark): Promise<RelaySteerStatus>
-  /**
-   * Takes words the turn did not read out of the consultation's stored history, so "never twice" does not count them
-   * when they go again (the tab that holds the conversation takes them out of what it shows when it gets the offer).
-   */
-  forgetUnread(companyId: string, sessionId: string, mark: RelayMark): void
 }
 
 export interface RelayPass {
@@ -176,8 +171,6 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       record(relayId, entry, status)
       return
     }
-    // Not read: out of the stored history first, so a later press is not taken for 「届いていた」.
-    if (status === 'not-delivered') try { port.forgetUnread(entry.companyId, entry.sessionId, offer.mark) } catch { log.warn('[relay] unread words could not be taken out of the history') }
     // Not written back to waiting: it stays 「送るところ」 (after a restart 「届いたか分からない」), never sent twice.
     if (!record(relayId, entry, 'pending')) { live.delete(relayId); return }
     entry.state = 'pending'

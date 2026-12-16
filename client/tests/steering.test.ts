@@ -87,7 +87,9 @@ test('Claude: an instruction that came too late for the turn is withdrawn and re
   const stopped = createClaudeSteer(fakeQuery())
   const waiting = stopped.target.send('a', () => {})
   stopped.close()
-  assert.equal(await waiting, 'not-delivered')
+  // The CLI already took it when the query ended: whether it was read is not known (the member's: not delivered).
+  assert.equal(await waiting, 'not-delivered-unconfirmed')
+  assert.equal(memberSteerStatus('not-delivered-unconfirmed'), 'not-delivered')
   let accepted = false
   assert.equal(await stopped.target.send('b', () => { accepted = true }), 'not-delivered')
   assert.equal(accepted, false)

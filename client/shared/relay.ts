@@ -84,31 +84,8 @@ export function steeredRelayMark(record: { id?: unknown }): RelayMark | null {
   return relayMarkOfId(record.id)
 }
 
-/**
- * Whether a stored consultation holds this relay (for "never twice"): a message with its id, or — pushed into a running
- * turn — a steering record of a reply with that id.
- */
-export function historyHasRelay(messages: readonly { id?: unknown; steerInstructions?: readonly { id?: unknown }[] }[], messageId: string): boolean {
-  return messages.some(m => m.id === messageId || (m.steerInstructions ?? []).some(s => s.id === messageId))
-}
-
 /** How a push into a running turn went (chat-turns.ts `steerRelay`): `unsure` when the agent could not tell. */
 export type RelaySteerStatus = 'delivered' | 'not-delivered' | 'unavailable' | 'unsure'
-
-/**
- * The stored messages without a relay pushed into a turn that did not read it (its steering record by the relay's
- * message id), or null when none holds it: "never twice" must not count words the AI never read.
- */
-export function withoutRelaySteer<M extends { steerInstructions?: readonly { id?: unknown }[] }>(messages: readonly M[], messageId: string): M[] | null {
-  if (!messages.some(m => (m.steerInstructions ?? []).some(s => s.id === messageId))) return null
-  return messages.map(m => {
-    const kept = (m.steerInstructions ?? []).filter(s => s.id !== messageId)
-    if (kept.length === (m.steerInstructions ?? []).length) return m
-    const next = { ...m, steerInstructions: kept }
-    if (!kept.length) delete (next as { steerInstructions?: unknown }).steerInstructions
-    return next
-  })
-}
 
 /** The mark a message id carries, or null. */
 export function relayMarkOfId(messageId: unknown): RelayMark | null {
@@ -327,10 +304,13 @@ const TELL_NAME_TO_WORDS = /^(?:の相談|の件|のほう|の方)?[にへ]?も?
 /** Form A: <name>に、<words>」と伝えて — what follows the words is only the quote's end, と／って and the request. */
 const TELL_AFTER_WORDS = new RegExp(`^[」』"”]?[、,，\\s]*(?:と|って|とか)?[、,，\\s]*${TELL_REQUEST}[ねよなー〜～!！\\s]*$`, 'u')
 /** Form B: <name>に伝えて：<words> — the request right after the name, the words last. */
-const TELL_BEFORE_WORDS = new RegExp(`^(?:の相談|の件|のほう|の方)?[にへ]?も?[、,，\\s]*${TELL_REQUEST}[：:、,，\\s]*[「『"“]?$`, 'u')
+const TELL_BEFORE_WORDS = new RegExp(`^(?:の相談|の件|のほう|の方)?[にへ]?も?[、,，\\s]*${TELL_REQUEST}(?:[：:、,，\\s]+[「『"“]?|[「『"“])$`, 'u')
 const TELL_END_OF_WORDS = /^[」』"”]?[ねよ!！\s]*$/u
-/** The person asked for later, or on a condition: words before the name, in its sentence, that put it after something. */
-const TELL_LATER = /あとで|後で|終わって|終わったら|終わり|済んで|済んだら|落ち着いたら|手が空いたら|次の番|次第|たら|なら|れば|場合|とき|時は|もし|仮に|万一/u
+/**
+ * What may come before the name in its sentence: nothing, a pointer to it (さっきの・あの・例の…) or a call. An allow-list:
+ * a time (「明日」「あとで」), a condition (「承認が下りた時だけ」「もし」) or anything else there makes it the next turn.
+ */
+const TELL_BEFORE_NAME = /^(?:[、,，\s]|さっきの|先ほどの|あの|その|例の|今の|いまの|とまり|ねえ|じゃあ|では)*$/u
 const QUOTE_OPEN = /[「『“]/gu
 const QUOTE_CLOSE = /[」』”]/gu
 
@@ -341,9 +321,9 @@ const QUOTE_CLOSE = /[」』”]/gu
  * (`own-words` authority, never とまり's wording, never with a quote, never a press of とまり's proposal). In every place
  * the name (`naming`, verbatim) occurs in their texts of this turn, its sentence — not a question, the name not inside a
  * quotation — holds the words passed on and the affirmative request to tell them, in one of two shapes: 「<name>に、<words>
- * と伝えて」 (`TELL_NAME_TO_WORDS`, `TELL_AFTER_WORDS`) or 「<name>に伝えて：<words>」 (`TELL_BEFORE_WORDS`); nothing in that sentence outside the
- * words makes it later or conditional (`TELL_LATER`). Anything else: the words go as the target's next turn, as before
- * (the safe side — steering only changes when they arrive, never whether).
+ * と伝えて」 (`TELL_NAME_TO_WORDS`, `TELL_AFTER_WORDS`) or 「<name>に伝えて：<words>」 (`TELL_BEFORE_WORDS`); before the name
+ * only a pointer or a call (`TELL_BEFORE_NAME`: never a time or a condition). Anything else: the words go as the target's
+ * next turn, as before (the safe side — steering only changes when they arrive, never whether).
  */
 export function relayMaySteer(words: string, authority: RelayAuthority | null | undefined, body: { quote?: string; wording?: unknown } = {}): boolean {
   if (!authority || authority.kind !== 'own-words' || body.quote !== undefined || body.wording !== undefined) return false
@@ -362,8 +342,10 @@ export function relayMaySteer(words: string, authority: RelayAuthority | null | 
       // A question (「伝えてもいい？」) asks, it does not ask to tell.
       if (restEnd !== -1 && /[？?]/u.test(rest[restEnd])) return false
       const before = text.slice(sentenceStart, at)
-      // The name inside a quotation: an example or someone else's words, not the request.
-      if ((before.match(QUOTE_OPEN)?.length ?? 0) > (before.match(QUOTE_CLOSE)?.length ?? 0)) return false
+      // The name inside a quotation (counted from the text's start: a quotation may hold sentences): an example or
+      // someone else's words, not the request.
+      const upTo = text.slice(0, at)
+      if ((upTo.match(QUOTE_OPEN)?.length ?? 0) > (upTo.match(QUOTE_CLOSE)?.length ?? 0)) return false
       const after = restEnd === -1 ? rest : rest.slice(0, restEnd)
       const w = after.indexOf(said)
       // The words passed on must be in this very request (not in another sentence: 「…と伝えて。<words>は私のメモ」).
@@ -372,7 +354,7 @@ export function relayMaySteer(words: string, authority: RelayAuthority | null | 
       const post = after.slice(w + said.length)
       const shaped = (TELL_NAME_TO_WORDS.test(between) && TELL_AFTER_WORDS.test(post))
         || (TELL_BEFORE_WORDS.test(between) && TELL_END_OF_WORDS.test(post))
-      if (!shaped || TELL_LATER.test(before)) return false
+      if (!shaped || !TELL_BEFORE_NAME.test(before)) return false
       found = true
     }
   }

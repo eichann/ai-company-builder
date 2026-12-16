@@ -86,6 +86,7 @@ type Settle = (status: SteerOutcome) => void
 export function createClaudeSteer(query: SteerableQuery) {
   const pending = new Map<string, Settle>()
   const withdrawn = new Set<string>()
+  const handed = new Set<string>()
   let lifecycle = false
   const inbox: unknown[] = []
   let wake: (() => void) | undefined
@@ -93,7 +94,13 @@ export function createClaudeSteer(query: SteerableQuery) {
   let streaming = false
   async function* messages() {
     for (;;) {
-      if (inbox.length) { yield inbox.shift(); continue }
+      if (inbox.length) {
+        const next = inbox.shift() as { uuid: string }
+        // Handed to the CLI from here on: once the query ends, whether it read it is not known.
+        handed.add(next.uuid)
+        yield next
+        continue
+      }
       if (ended) return
       await new Promise<void>(resolve => { wake = resolve })
       wake = undefined
@@ -157,7 +164,8 @@ export function createClaudeSteer(query: SteerableQuery) {
     close() {
       ended = true
       wake?.()
-      for (const uuid of [...pending.keys()]) settle(uuid, 'not-delivered')
+      // One the CLI already took may have been read: not known (the member's steering counts it not delivered).
+      for (const uuid of [...pending.keys()]) settle(uuid, handed.has(uuid) ? 'not-delivered-unconfirmed' : 'not-delivered')
     },
   }
 }
