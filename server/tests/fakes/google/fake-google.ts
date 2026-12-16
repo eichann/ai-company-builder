@@ -742,8 +742,10 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
       summary: e.summary,
       creator: { email: e.organizer, ...(e.organizer.toLowerCase() === me ? { self: true } : {}) },
       organizer: { email: e.organizer, ...(e.organizer.toLowerCase() === me ? { self: true } : {}) },
-      start: { dateTime: e.start, timeZone: 'Asia/Tokyo' },
-      end: { dateTime: e.end, timeZone: 'Asia/Tokyo' },
+      ...(e.allDay
+        ? { start: { date: e.start }, end: { date: e.end } }
+        : { start: { dateTime: e.start, timeZone: 'Asia/Tokyo' }, end: { dateTime: e.end, timeZone: 'Asia/Tokyo' } }),
+      ...(e.transparency ? { transparency: e.transparency } : {}),
       iCalUID: `${e.id}@google.com`,
       sequence: e.sequence,
       attendees: e.attendees.map(a => ({

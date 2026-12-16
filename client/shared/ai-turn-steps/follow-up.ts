@@ -56,7 +56,7 @@ export const followUp = {
   dueIsTheAisTurn: () => false,
   tools: {
     recordTools: [
-      'inbox_read', 'mail_recipients', 'mail_draft_create', 'reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close',
+      'inbox_read', 'calendar_free_slots', 'mail_recipients', 'mail_draft_create', 'reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close',
       'reply_request__await_reply', 'reply_request__set_wait_until',
     ],
     recordToolEndings: [],

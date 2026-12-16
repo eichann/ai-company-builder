@@ -25,7 +25,22 @@ export interface CalendarReader {
    * failure: it answers the reason instead. Nothing read is stored or logged.
    */
   eventsBetween(companyId: string, userId: string, fromMs: number, toMs: number, timeZone: string): Promise<CalendarRead>
+  /**
+   * When `userId` is taken in [fromMs, toMs) on their **own** calendar, read now with their own permission: the
+   * times only — never what an event is (`calendar.md` "Free slots for the AI"). Taken = not cancelled, not
+   * declined by them, not marked free (shown as available); tentative and all-day events are taken (an all-day
+   * event as the company's midnights in `timeZone`). Every page or no answer (`unavailable`): a list cut short
+   * would call a taken time free. Never throws for a provider failure.
+   */
+  busyBetween(companyId: string, userId: string, fromMs: number, toMs: number, timeZone: string): Promise<CalendarBusyRead>
 }
+
+/** A taken time, as instants. */
+export interface CalendarBusy { startMs: number; endMs: number }
+
+export type CalendarBusyRead =
+  | { ok: true; busy: CalendarBusy[] }
+  | { ok: false; reason: CalendarTodayReason }
 
 /** One event ACB puts on a member's own calendar (a meeting time her reply settled, `shared/core/reply-schedule.ts`). */
 export interface CalendarEventDraft {

@@ -17,7 +17,7 @@ import { companyNow, companyTimeMs, type CalendarTodayReason } from '../../share
 import { GOOGLE_SCOPE, googleCompanyFeatureOn } from '../../shared/core/google'
 import { isExternalAddress } from '../../shared/core/mail'
 import { isPrivateEventVisibility } from '../../shared/core/minutes'
-import type { CalendarNeighbour, CalendarRead, CalendarReadEvent, CalendarReader, CalendarWriteFailure, CalendarWriter } from '../ports/calendar'
+import type { CalendarBusy, CalendarBusyRead, CalendarNeighbour, CalendarRead, CalendarReadEvent, CalendarReader, CalendarWriteFailure, CalendarWriter } from '../ports/calendar'
 import type { GoogleResult } from './google-client'
 import type { GoogleRequester } from './google-meetings'
 
@@ -102,8 +102,86 @@ export function calendarEventOf(raw: unknown, domain: string | null, fromMs: num
   }
 }
 
+/** Pages of busy times read at most (250 each): more answers `unavailable`, never a list cut short. */
+const BUSY_MAX_PAGES = 8
+/**
+ * Google is asked a day more on each side, then every time is cut to the span: Google picks all-day events by the
+ * calendar's own time zone, so one of another zone's day could fall outside a narrow ask and be missed.
+ */
+const BUSY_ASK_MARGIN_MS = 86_400_000
+/** An instant Google wrote with its zone (`Z` or an offset); without one the time cannot be placed. */
+const ZONED_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+
+/**
+ * One Google event as a taken time of the member's (`calendar.md` "Free slots for the AI"): null when it does not
+ * take their time — cancelled, declined by them, a working-location marker, shown as available (`transparency:
+ * transparent`; an all-day event takes its days whatever it is shown as: a trip or a day off is often left
+ * "available"), or outside [fromMs, toMs) — and `unreadable` when it would take time but its times cannot be read
+ * (the whole read is then no answer: a time it held must never be called free). Tentative and unanswered invitations
+ * take the time. Only the times come out: nothing of what the event is.
+ */
+export function busyOf(raw: unknown, fromMs: number, toMs: number, timeZone: string): CalendarBusy | null | 'unreadable' {
+  if (!isObj(raw)) return 'unreadable'
+  if (raw.status === 'cancelled' || raw.eventType === 'workingLocation') return null
+  const attendees = (Array.isArray(raw.attendees) ? raw.attendees : []).filter(isObj)
+  if (attendees.some(a => a.self === true && a.responseStatus === 'declined')) return null
+  // All-day when either side names a date (a half-written one is unreadable, never "shown as available").
+  const allDay = (isObj(raw.start) && raw.start.date !== undefined) || (isObj(raw.end) && raw.end.date !== undefined)
+  let start: number, end: number
+  if (allDay) {
+    const startDate = isObj(raw.start) ? dateOnly(str(raw.start.date)) : null
+    const endDate = isObj(raw.end) ? dateOnly(str(raw.end.date)) : null
+    if (!startDate || !endDate) return 'unreadable'
+    start = companyTimeMs(`${startDate}T00:00`, timeZone)
+    end = companyTimeMs(`${endDate}T00:00`, timeZone)
+    if (!(end > start)) return 'unreadable'
+  } else {
+    const s = isObj(raw.start) ? str(raw.start.dateTime) ?? '' : ''
+    const e = isObj(raw.end) ? str(raw.end.dateTime) ?? '' : ''
+    if (!ZONED_INSTANT_RE.test(s) || !ZONED_INSTANT_RE.test(e)) return 'unreadable'
+    if (raw.transparency === 'transparent') return null
+    start = Date.parse(s)
+    end = Date.parse(e)
+  }
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return 'unreadable'
+  start = Math.max(start, fromMs)
+  end = Math.min(end, toMs)
+  return end > start ? { startMs: start, endMs: end } : null
+}
+
 export function createGoogleCalendar(deps: GoogleCalendarDeps): CalendarReader {
   return {
+    async busyBetween(companyId, userId, fromMs, toMs, timeZone): Promise<CalendarBusyRead> {
+      const busy: CalendarBusy[] = []
+      let pageToken: string | null = null
+      for (let page = 0; ; page++) {
+        if (page >= BUSY_MAX_PAGES) return { ok: false, reason: 'unavailable' }
+        const r = await deps.request(companyId, userId, {
+          api: 'calendar', method: 'GET', path: '/calendar/v3/calendars/primary/events',
+          query: {
+            timeMin: new Date(fromMs - BUSY_ASK_MARGIN_MS).toISOString(), timeMax: new Date(toMs + BUSY_ASK_MARGIN_MS).toISOString(), singleEvents: 'true', maxResults: '250',
+            // An invitation she has not answered takes the time; Google leaves "hidden" ones out unless asked.
+            showHiddenInvitations: 'true',
+            ...(pageToken ? { pageToken } : {}),
+          },
+          scope: GOOGLE_SCOPE.calendarEventsReadonly, operation: 'calendar.events.list',
+        })
+        if (!r.ok) return { ok: false, reason: calendarReasonOf(r) }
+        const body = isObj(r.json) ? r.json : {}
+        // An answer that does not read is no answer: an empty list would call every time free.
+        if (!Array.isArray(body.items)) return { ok: false, reason: 'unavailable' }
+        for (const item of body.items) {
+          const b = busyOf(item, fromMs, toMs, timeZone)
+          if (b === 'unreadable') return { ok: false, reason: 'unavailable' }
+          if (b) busy.push(b)
+        }
+        // A next page named in a way that cannot be asked is no answer (never the end of the list).
+        if (body.nextPageToken !== undefined && body.nextPageToken !== null && !str(body.nextPageToken)) return { ok: false, reason: 'unavailable' }
+        pageToken = str(body.nextPageToken)
+        if (!pageToken) break
+      }
+      return { ok: true, busy }
+    },
     async eventsBetween(companyId, userId, fromMs, toMs, timeZone): Promise<CalendarRead> {
       const domain = deps.internalDomain(companyId)
       const events: CalendarReadEvent[] = []

@@ -477,6 +477,8 @@ GET  /api/config                                  setup state (no auth)
                                                                 (議事録の取り込み: minutes.md)
                               GET /me/calendar/today, GET /me/calendar/upcoming?days=  calendar.ts
                                                                 (今日の予定・the next days: calendar.md)
+/api/records-ai/calendar      GET /busy?from=&to= — the member's AI: when the token's member is taken, times only
+                              (calendar.md "Free slots for the AI")              calendar.ts
 /api/records-ai               GET /types, /my-turn, /item/:recordId(/history), POST /query,
                               POST /item, POST /item/:recordId/actions/:action,
                               POST /item/:recordId/file-links (+ /remove),

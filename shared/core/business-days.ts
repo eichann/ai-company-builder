@@ -180,3 +180,6 @@ export function businessDaysBetween(from: string, to: string, companyHolidays: I
   for (let i = 0; i < 400 && at <= to; i++, at = addDays(at, 1)) if (isBusinessDay(at, own)) n++
   return n
 }
+
+/** Working hours of a business day, company time: insights are added inside them, meetings proposed inside them (`scheduling.ts`). */
+export const WORKING_HOURS = Object.freeze({ from: '09:00', until: '18:00' })

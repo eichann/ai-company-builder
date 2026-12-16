@@ -71,7 +71,7 @@ export const inboxTriage = {
   settle: { done: ['handled', 'excluded', 'unsure'], couldNot: [], closed: [], working: 'received', putBack: null },
   tools: {
     recordTools: [
-      'inbox_read', 'inbox_judge', 'records_create', 'mail_recipients', 'mail_draft_create',
+      'inbox_read', 'inbox_judge', 'records_create', 'calendar_free_slots', 'mail_recipients', 'mail_draft_create',
       'reply_request__finish_prep', 'reply_request__hand_over',
     ],
     recordToolEndings: [],
