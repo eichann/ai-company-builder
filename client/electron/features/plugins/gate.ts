@@ -149,7 +149,9 @@ export function createPluginGate(deps: PluginGateDeps) {
 
   function drop(c: Held): void {
     byRef.delete(c.ref)
-    byPackage.delete(packageKey(c.who, c.companyId, c.id, c.version, c.fingerprint))
+    // Two opens at once may have made two copies: only forget the package's entry when it still names this one.
+    const k = packageKey(c.who, c.companyId, c.id, c.version, c.fingerprint)
+    if (byPackage.get(k) === c.ref) byPackage.delete(k)
   }
 
   function schedule(): void {

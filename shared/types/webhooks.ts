@@ -23,6 +23,8 @@ export type WebhookEndpointProblem =
   | 'connector-off'
   | 'connector-stopped'
   | 'package-changed'
+  /** The connector's version is not in the company's signed list (P3, plugin-trust.md). */
+  | 'not-signed'
   /** The connector does not declare the Standard Webhooks signature, or an event field without its shape. */
   | 'no-signature'
   /** The connector now talks to another outside account than the secret was made for: make a new secret. */

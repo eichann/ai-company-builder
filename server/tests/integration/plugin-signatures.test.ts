@@ -139,7 +139,8 @@ describe('P3: a package is offered only when the company\'s signed, fresh list c
     const dir = shelf(true)
     lists(dir, 'c1', 't-c1-probe', 'f-c1-probe')
     const services = await servicesOn(dir)
-    expect((await offered(services, 'c1')).versions).toEqual([])
+    // c1 installed the signed bytes (the first test): the version stays on its page, stopped; it cannot be chosen again
+    expect(await offered(services, 'c1')).toEqual({ versions: ['1.0.0'], problem: 'package-changed' })
     expect((await services.plugins.install(owner('c1'), ID, { version: '1.0.0', keyId: null })).body.code).toBe('PLUGIN_NOT_SIGNED')
   })
 
@@ -147,10 +148,13 @@ describe('P3: a package is offered only when the company\'s signed, fresh list c
     const dir = shelf()
     lists(dir, 'c1', 't-c1-probe', 'f-c1-probe')
     const services = await servicesOn(dir)
-    // installed and running while signed (the first test's install is on the same database)
+    // installed and running while signed (installed here too, so this test stands alone)
+    expect((await services.plugins.install(owner('c1'), ID, { version: '1.0.0', keyId: null })).ok).toBe(true)
     expect(await policyIds(services, 'c1')).toEqual([`${ID}@1.0.0`])
     const stopped = async () => {
-      expect(await offered(services, 'c1')).toEqual({ versions: [], problem: 'not-signed' })
+      // the installed version stays on its page (its role, why it stopped); choosing it again is refused
+      expect(await offered(services, 'c1')).toEqual({ versions: ['1.0.0'], problem: 'not-signed' })
+      expect((await services.plugins.install(owner('c1'), ID, { version: '1.0.0', keyId: null })).body?.code).toBe('PLUGIN_NOT_SIGNED')
       expect(await policyIds(services, 'c1')).toEqual([])
       expect((await services.pluginDistribution.packageFor(owner('c1'), ID, '1.0.0')).ok).toBe(false)
     }

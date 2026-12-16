@@ -24,7 +24,7 @@ import { OUTSIDE_WORK_CANDIDATES_MAX, OUTSIDE_WORK_HANDOVER_DEFAULT_MINUTES, OUT
 
 export const ENDPOINT_PROBLEM_TEXT: Record<string, string> = {
   off: '止めています', 'connector-missing': 'つなぎ先が入っていません', 'connector-off': 'つなぎ先が止まっています',
-  'connector-stopped': '運用担当者が止めています', 'package-changed': 'つなぎ先の版が変わりました', 'no-signature': 'このつなぎ先は受け口を使えません',
+  'connector-stopped': '運用担当者が止めています', 'package-changed': 'つなぎ先の版が変わりました', 'not-signed': 'つなぎ先の版が div の署名つきの一覧に載っていません', 'no-signature': 'このつなぎ先は受け口を使えません',
   'connection-changed': 'つなぎ先のアカウントが変わりました。秘密を作り直してください', 'secret-unreadable': '秘密が読めません。作り直してください', 'vault-off': '鍵の金庫が使えません',
 }
 export const ROUTE_PROBLEM_TEXT: Record<string, string> = {

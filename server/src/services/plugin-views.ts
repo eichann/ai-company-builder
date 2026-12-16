@@ -60,8 +60,9 @@ export function createPluginViews(
   async function listItem(companyId: string, pluginId: string, install: PluginInstallRow | null): Promise<PluginListItem> {
     const versions: PluginPackageView[] = []
     for (const p of shelf.packagesFor(companyId).filter(p => p.pkg.manifest.id === pluginId)) {
-      // P3: a version the company's signed list does not carry is not offered (plugin-trust.md "P3").
-      if (!(await deps.signatures.allows(companyId, signedAskOf(p)))) continue
+      // P3: a version the company's signed list does not carry is not offered (plugin-trust.md "P3") — except the one
+      // installed, still shown so its page keeps its role and says why it stopped (`not-signed`); choosing it again is refused.
+      if (p.pkg.manifest.version !== install?.version && !(await deps.signatures.allows(companyId, signedAskOf(p)))) continue
       const uses = p.pkg.manifest.uses
       versions.push(packageView(p, await shelf.isStopped(pluginId, p.pkg.manifest.version), uses ? newest(companyId, uses.connector.id) : null))
     }

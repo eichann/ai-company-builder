@@ -1353,6 +1353,8 @@ const auth = registerAuthIpc(ipc, {
     insights.stop()
     // Signals still waiting were the previous account's.
     pushSignals.stop()
+    // The plugin copies opened for this account (their refs already answer nothing to another: P4's `who`).
+    pluginGate.forgetAll()
     // Another account must not find this one's consultations on screen.
     chatWindows.closeAll()
     // …nor this one's site logins (「ブラウザ操作」).

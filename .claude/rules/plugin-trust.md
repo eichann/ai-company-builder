@@ -261,8 +261,12 @@ exits 1 (the timer alerts). Commands: `deployment.md` "Plugin trust documents".
   `PLUGIN_NOT_SIGNED`, 「この版は、まだ div の署名つきの一覧に載っていません…」), `active()` (problem
   `not-signed`: the plugin stops, said in the admin as 「div の署名つきの一覧に載っていません」), the
   check before each send (`forChecking`), and the distribution (`pluginsFor` / the package route:
-  an unsigned version is neither listed in the policy nor handed out). Collecting facts (reconcile)
-  ignores it, as it ignores the stops.
+  an unsigned version is neither listed in the policy nor handed out), and a connector's webhook
+  endpoint (`webhooks.ts`: `not-signed`, like a stop — 503, nothing taken). Collecting facts (reconcile)
+  ignores it, as it ignores the stops. The admin's list keeps the **installed** version even when it is
+  not signed (its page keeps its role and says why it stopped); choosing it again is refused.
+  Not asked: plugin steps' claims and pins (`plugin-steps.ts`) — what a step does goes through the
+  operations (`active()`, refused) and its procedure through the app's gate (refused).
 - Refused: no list (unsigned), another company's list (it is not served to this company), the
   company's own list without the version, other bytes under the version (tampered: other
   fingerprint), a newer list without it (revoked), a floor above it, freshness run out (stale).

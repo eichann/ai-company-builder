@@ -38,6 +38,7 @@ import { createSlackConnector } from '../services/slack-connector'
 import { createSlackEvents, type SlackSignal } from '../services/slack-events'
 import { createWebhooks } from '../services/webhooks'
 import type { PluginShelf } from '../services/plugin-shelf'
+import type { PluginSignatures } from '../services/plugin-signatures'
 import { createSlackNames } from '../services/slack-names'
 import { createSlackNotices } from '../services/slack-notices'
 import { createThreadService } from '../services/threads'
@@ -146,6 +147,8 @@ export interface ConnectorsLaneDeps {
   transactions: Transactions
   /** The plugin shelf: webhooks reads a connector's declaration (`events`, `signature`) and its stops. */
   shelf: Pick<PluginShelf, 'find' | 'isStopped'>
+  /** P3: a connector's version must be in the company's signed list (webhooks.ts). */
+  signatures: Pick<PluginSignatures, 'allows'>
 }
 
 export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
@@ -256,7 +259,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
   // Webhooks (webhooks.md): mouths outside services send events to, by their connector's declaration.
   const webhooks = createWebhooks({
     companyData, directory: sqliteWebhookEndpointDirectory(deps.conn), clock, ids, transactions: deps.transactions,
-    signer: nodeWebhookSigner, vault: brokerVault, shelf: deps.shelf, publicUrl: deps.publicUrl,
+    signer: nodeWebhookSigner, vault: brokerVault, shelf: deps.shelf, publicUrl: deps.publicUrl, signatures: deps.signatures,
   })
 
   return {
