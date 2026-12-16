@@ -6,7 +6,9 @@
  * asks too).
  *
  * One switch (`PLUGIN_SIGNATURES`, `lib/config.ts`): `required` (the default) or `not-required` (the operator's path
- * until the owner has signed the lists: everything is allowed, as before).
+ * until the owner has signed the lists: everything is allowed, as before — and each package that **would** be refused
+ * is logged, `[plugins] signatures: would refuse …`, once per company × package an hour, so the operator sees when
+ * none is left before turning the check on).
  *
  * - `allows` reads the company's documents again when their files changed (the trust service's stamp), then answers.
  * - `allowsNow` answers from the last read with no await, for a caller that awaited `allows` (or a listing that did)
@@ -35,14 +37,34 @@ export interface PluginSignatures {
   allowsNow(companyId: string, pkg: SignedPackageAsk): boolean
 }
 
-export function createPluginSignatures(deps: { required: boolean; lists: SignedListSource; nowMs: () => number }): PluginSignatures {
+export const WOULD_REFUSE_LOG_EVERY_MS = 60 * 60_000
+
+export function createPluginSignatures(deps: {
+  required: boolean; lists: SignedListSource; nowMs: () => number; log?: Pick<Console, 'warn'>
+}): PluginSignatures {
+  const log = deps.log ?? console
   const judge = (signed: { list: TargetsDocument; until: number } | null | undefined, pkg: SignedPackageAsk): boolean =>
     !!signed && deps.nowMs() < signed.until && signedPackageProblem(signed.list, pkg) === null
+  /** Not required: what would have been refused, said once per company × package an hour (names and ids only). */
+  const told = new Map<string, number>()
+  function tellWouldRefuse(companyId: string, pkg: SignedPackageAsk, signed: { list: TargetsDocument; until: number } | null): void {
+    const key = `${companyId}\0${pkg.id}@${pkg.version}\0${pkg.fingerprint}`
+    const at = told.get(key)
+    if (at !== undefined && deps.nowMs() - at < WOULD_REFUSE_LOG_EVERY_MS) return
+    told.set(key, deps.nowMs())
+    const why = !signed ? 'no-list' : deps.nowMs() >= signed.until ? 'not-fresh' : (signedPackageProblem(signed.list, pkg) ?? 'refused')
+    log.warn(`[plugins] signatures: would refuse ${pkg.id}@${pkg.version} for company=${companyId} (${why}); PLUGIN_SIGNATURES=not-required lets it run`)
+  }
   return {
     required: deps.required,
     async allows(companyId, pkg) {
-      if (!deps.required) return true
-      return judge(await deps.lists.signedList(companyId), pkg)
+      const signed = await deps.lists.signedList(companyId)
+      const ok = judge(signed, pkg)
+      if (!deps.required) {
+        if (!ok) tellWouldRefuse(companyId, pkg, signed)
+        return true
+      }
+      return ok
     },
     allowsNow(companyId, pkg) {
       if (!deps.required) return true

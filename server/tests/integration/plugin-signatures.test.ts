@@ -119,9 +119,20 @@ describe('P3: a package is offered only when the company\'s signed, fresh list c
     // c2's own list, which does not carry the probe
     lists(dir, 'c2', 't-c2-probe-less', 'f-c2-probe-less')
     await refusedForC2()
-    // the same shelf without the switch: offered as before
-    const open = await servicesOn(dir, 'not-required')
-    expect(await offered(open, 'c2')).toEqual({ versions: ['1.0.0'], problem: null })
+    // the same shelf without the switch: offered as before, and the operator is told what would be refused (once an hour)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const open = await servicesOn(dir, 'not-required')
+      expect(await offered(open, 'c2')).toEqual({ versions: ['1.0.0'], problem: null })
+      expect(await offered(open, 'c2')).toEqual({ versions: ['1.0.0'], problem: null })
+      const told = warn.mock.calls.map(c => String(c[0])).filter(l => l.startsWith('[plugins] signatures: would refuse'))
+      expect(told).toEqual([`[plugins] signatures: would refuse ${ID}@1.0.0 for company=c2 (not-in-list); PLUGIN_SIGNATURES=not-required lets it run`])
+      // a signed company is not mentioned
+      expect(await offered(open, 'c1')).toMatchObject({ versions: ['1.0.0'] })
+      expect(warn.mock.calls.filter(c => String(c[0]).includes('company=c1'))).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('tampered: bytes that are not the signed fingerprint are not offered', async () => {
