@@ -578,6 +578,7 @@ const api: ElectronAPI = {
   finishContact: (companyId: string, interactionId: string, input: ContactFinishRequest) => invoke('inbox:finishContact', companyId, interactionId, input),
   undoContactFinish: (companyId: string, interactionId: string, input: ContactUndoRequest) => invoke('inbox:undoContact', companyId, interactionId, input),
   getContactArchived: (companyId: string, interactionId: string, afterVersion: number) => invoke('inbox:contactArchived', companyId, interactionId, afterVersion),
+  restoreContactDraft: (companyId: string, interactionId: string, draftId: string, expectedVersion: number) => invoke('inbox:restoreDraft', companyId, interactionId, draftId, expectedVersion),
   getInsightsState: (companyId: string) => invoke('insights:state', companyId),
   refreshInsights: (companyId: string) => invoke('insights:refresh', companyId),
   markInsight: (companyId: string, key: string, input: InsightMarkInput) => invoke('insights:mark', companyId, key, input),

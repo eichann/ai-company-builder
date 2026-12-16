@@ -66,7 +66,7 @@ import { RECORDS_DISABLED } from './records'
 import { findMeetingOutput } from './meeting-outputs'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../shared/core/meeting-outputs'
 import { createSourceSlots, type SourceSlots } from './source-slots'
-import { fieldsOf, mailThreadIdOf, threadPointerOf, type ThreadPointer } from './threads'
+import { fieldsOf, mailThreadIdOf, replyPointerOf, type ThreadPointer } from './threads'
 import { implementsInterface } from '../../shared/core/record-types'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
@@ -306,8 +306,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
   /** The 連絡's thread pointer and its own message id. */
   function pointerOf(companyId: string, interactionId: string): { pointer: ThreadPointer | null; messageId: string | null } {
-    const { fields } = fieldsOf(companyData.forCompany(companyId), interactionId)
-    return { pointer: threadPointerOf(fields), messageId: typeof fields.message_id === 'string' ? fields.message_id : null }
+    const handle = companyData.forCompany(companyId)
+    const { fields } = fieldsOf(handle, interactionId)
+    // A Slack DM flow's reply goes under its newest message (inbox.md "One flow, one card").
+    return { pointer: replyPointerOf(handle, interactionId, fields), messageId: typeof fields.message_id === 'string' ? fields.message_id : null }
   }
 
   /** The reply's mail thread in the member's own mailbox, read now (null: cannot be read). */

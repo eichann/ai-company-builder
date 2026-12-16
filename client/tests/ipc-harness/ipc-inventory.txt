@@ -218,6 +218,7 @@ contract.invoke inbox:decideAiDone
 contract.invoke inbox:decideWatch
 contract.invoke inbox:finishContact
 contract.invoke inbox:needsReply
+contract.invoke inbox:restoreDraft
 contract.invoke inbox:undoContact
 contract.invoke insights:mark
 contract.invoke insights:refresh
@@ -813,6 +814,7 @@ contract.type ElectronAPI.respondAgentInteraction = respondAgentInteraction: Inv
 contract.type ElectronAPI.respondToolApproval = respondToolApproval: Invoke<'tool-approval-response'>
 contract.type ElectronAPI.restoreChatSession = restoreChatSession: Invoke<'chatHistory:restore'>
 contract.type ElectronAPI.restoreCompanySkill = restoreCompanySkill: Invoke<'skillShelf:restoreCompany'>
+contract.type ElectronAPI.restoreContactDraft = restoreContactDraft: Invoke<'inbox:restoreDraft'>
 contract.type ElectronAPI.restorePreviousChatVersion = restorePreviousChatVersion: Invoke<'chatHistory:restorePrevious'>
 contract.type ElectronAPI.resumeJob = resumeJob: Invoke<'jobs:resume'>
 contract.type ElectronAPI.retryAiTurn = retryAiTurn: Invoke<'aiTurns:retry'>
@@ -1233,6 +1235,7 @@ contract.type IpcInvokeChannels.'inbox:decideAiDone' = 'inbox:decideAiDone': { a
 contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null, handed?: boolean]; result: void }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
 contract.type IpcInvokeChannels.'inbox:needsReply' = 'inbox:needsReply': { args: [companyId: string, recordId: string, expectedVersion: number]; result: NeedsReplyAnswer }
+contract.type IpcInvokeChannels.'inbox:restoreDraft' = 'inbox:restoreDraft': { args: [companyId: string, interactionId: string, draftId: string, expectedVersion: number]; result: DraftRestoreAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
 contract.type IpcInvokeChannels.'insights:mark' = 'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
 contract.type IpcInvokeChannels.'insights:refresh' = 'insights:refresh': { args: [companyId: string]; result: InsightsState }
@@ -1679,6 +1682,7 @@ main.handle inbox:decideAiDone @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId, handed)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle inbox:needsReply @ features/inbox/contact-ipc.ts (companyId, interactionId, expectedVersion)
+main.handle inbox:restoreDraft @ features/inbox/contact-ipc.ts (companyId, interactionId, draftId, expectedVersion)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle insights:mark @ features/insights/ipc.ts (companyId, key, input)
 main.handle insights:refresh @ features/insights/ipc.ts (companyId)
@@ -2518,6 +2522,8 @@ preload restoreChatSession -> invoke chatHistory:restore($0, $1)
 preload restoreChatSession : (companyId: string, sessionId: string) => Promise<"missing" | "restored" | "active" | "deleted">
 preload restoreCompanySkill -> invoke skillShelf:restoreCompany($0, $1)
 preload restoreCompanySkill : (rootPath: string, skillPath: string) => Promise<SkillShelfRestoreResult>
+preload restoreContactDraft -> invoke inbox:restoreDraft($0, $1, $2, $3)
+preload restoreContactDraft : (companyId: string, interactionId: string, draftId: string, expectedVersion: number) => Promise<DraftRestoreAnswer>
 preload restorePreviousChatVersion -> invoke chatHistory:restorePrevious($0, $1)
 preload restorePreviousChatVersion : (companyId: string, key: string) => Promise<string | null>
 preload resumeJob -> invoke jobs:resume($0, $1)

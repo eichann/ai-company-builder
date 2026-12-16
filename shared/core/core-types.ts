@@ -807,6 +807,14 @@ export const INBOX_ACTIONS = Object.freeze({
   archivedThere: INBOX_ACTIONS_ARCHIVED,
   /** An interaction: putting it back did not work (a note only). */
   unarchiveFailed: 'unarchive_failed',
+  /** An interaction: a newer message of the same flow joined it instead of making a second card (a note only; thread-tidy.ts). */
+  flowJoined: 'flow_joined',
+  /** A mail draft: out of date in its flow, put away (draft → discarded); its author restores it (`draftTidyRestored`). */
+  draftTidied: 'draft_tidied',
+  /** A mail draft a person touched, out of date in its flow: kept, marked 「古いかも」 (a note only). */
+  draftMaybeStale: 'draft_maybe_stale',
+  /** A mail draft put away as out of date, brought back to 下書き by its author's ［戻す］. */
+  draftTidyRestored: 'draft_tidy_restored',
   /**
    * An interaction: the meeting time her own reply settled was put on her calendar (a note; undo = the event deleted;
    * inbox.md "A meeting time settled by her reply").

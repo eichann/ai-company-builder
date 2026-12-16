@@ -2,7 +2,7 @@
 // company for 「知らせの設定」 (besides the notices' port, features/notifications/api.ts), and 「連絡」1枚's read and its two
 // writes (inbox.md "One contact"), all with the member's session in main.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
-import type { ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from '../../../shared/contact-card'
+import type { ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest, DraftRestoreAnswer } from '../../../shared/contact-card'
 
 /** The companies the member belongs to, with their role in each. */
 export type CompanyRoleReads = ElectronPort<'getCompanies'>
@@ -18,6 +18,8 @@ export async function hasFullAccessIn(companyId: string, reads: CompanyRoleReads
 export type ContactReads = ElectronPort<'getContact' | 'getContactArchived'>
 /** Ending a contact's 返事のお願い with its 「済んだ」, and taking that back: both records or neither (the server's). */
 export type ContactWrites = ElectronPort<'finishContact' | 'undoContactFinish'>
+/** ［戻す］ of a reply draft the flow put away as out of date (inbox.md "One flow, one card"). */
+export type DraftRestores = ElectronPort<'restoreContactDraft'>
 
 const UNREACHED = { success: false as const, gone: false, offline: true, error: 'アプリの中でうまくつながりませんでした。少し待ってから、もう一度押してください' }
 
@@ -35,6 +37,10 @@ const NOT_SENT = { ...UNREACHED, code: null, part: null }
 
 export function finishContact(companyId: string, interactionId: string, input: ContactFinishRequest, writes: ContactWrites = window.electronAPI): Promise<ContactFinishAnswer> {
   return writes.finishContact(companyId, interactionId, input).then(r => r ?? NOT_SENT, () => NOT_SENT)
+}
+
+export function restoreContactDraft(companyId: string, interactionId: string, draftId: string, expectedVersion: number, restores: DraftRestores = window.electronAPI): Promise<DraftRestoreAnswer> {
+  return restores.restoreContactDraft(companyId, interactionId, draftId, expectedVersion).then(r => r ?? NOT_SENT, () => NOT_SENT)
 }
 
 export function undoContactFinish(companyId: string, interactionId: string, input: ContactUndoRequest, writes: ContactWrites = window.electronAPI): Promise<ContactUndoAnswer> {

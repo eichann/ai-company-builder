@@ -157,7 +157,8 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
   When the member's reply is seen: each open reply request moves as below
   with the note 「メールで返信済み」/「チャット（Slack）で返信済み」 and its reply drafts still in
   `draft` — the prepared ones and the card's own replies to that 連絡 (`interaction` link) — are
-  **discarded** (never offered to send); an
+  **put away as out of date**, or marked 「古いかも」 when a person touched one ("One flow, one card" below; never
+  offered to send as they were); an
   interaction not judged yet (`received`, or `unsure`) becomes `handled` (`needs_reply: false`).
   A judgement `reply` on a thread whose newest message is ours makes no reply request
   (`alreadyReplied: true`, handled). A reply ACB cannot see (the phone, another channel, a Slack channel message
@@ -175,6 +176,57 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
   default — spec §7-3: the reply's content decides) or ends them (`close`); `replied_by` is named
   only when that member can read the record. A 返事のお願い with a `task` link (a mail we sent
   first from a task) also tells that task's assignee (`reply_arrived`; a notice reaches readers only).
+- **One flow, one card** (owner decision 2026-12-16: Slack threads and mail move on fast, and cards and reply drafts
+  piled up for earlier messages). One rule for chat and mail, pure in `shared/core/thread-tidy.ts`, applied in one place
+  (`services/inbox.ts`):
+  - **A flow** (`flowKeyOfMessage` / `flowKeyOfRecord`): a Slack DM (its channel `D…`), a Slack thread (`thread_ref` of a
+    threaded message), a mail conversation (`thread_ref`, the mailbox's conversation id). A channel's top-level message
+    has none (**limit**: a conversation continued outside a thread is not joined).
+  - **来た連絡: a newer message joins her card** (`receive` → `foldInto` → `foldTarget`): a message routed to a member as
+    `received` (not a department's, not 確認待ち / excluded), reported by that same member, with no known reference, joins
+    the newest interaction of the same flow that is **hers** (`personal_owner` and assignee), **first reported by her**
+    (a conversation id is one mailbox's), and **still in front of her** (届いた / 確認待ち / 返事のあとを確かめる, or with open
+    work: `openWork`), and **not newer than the message** (one listed late, older than the card's newest, is a card of its
+    own: it must not move the card on — nor joins an older open card of the flow instead of the newest). Ledger: a quiet note `flow_joined` (「同じやりとりの新しいメッセージを、この連絡にまとめました」, actor
+    `acb:inbox`), then exactly what a continuation does (`continueThread`: handled → received, 返事待ち → checking). Nothing
+    is deleted: every message stays in `inbox_messages` and in the thread read. A DM 連絡 reads each joined message's own
+    pointer (`dmFlowPointers`, the newest 5) and its reply goes under the newest one (`replyPointerOf`). Over cards (対応済み
+    with nothing open) take nothing: the message is a new card. Piles made before the change are not merged; a join is
+    not split back.
+  - **Reply drafts out of date** (`tidyDrafts` → `draftFate`, from `continueThread`): when **her own reply** is seen in
+    the flow after the draft was made (`our_reply`: the draft's author, `outbound_mail.author_id`, is the replier and the
+    reply's time is after the draft's first entry — a colleague's mail in the thread, an automatic message or a reply
+    listed late, or one her own mailbox puts in another conversation (`threadAgrees` false), changes nothing; whether a
+    返事のお願い moved does not matter), or **a newer message of theirs** arrives
+    (`their_message`: its time after the newest incoming message the draft was made after, `targetOf`, the arriving message
+    itself left out; none seen when the draft was made — she wrote first, a nudge — → compared with the draft's own making;
+    one listed late, not newer, changes nothing), each reply draft **of this 連絡**
+    (`draftOfContact`: a draft naming a 連絡 by its own `interaction` link belongs to that one only; one naming none, to the
+    連絡 whose 返事のお願い prepared it — so a `prepared` link to another 連絡's draft never reaches it; asked of the draft
+    itself, never through a capped list) still in `draft` with **no send ever started** (`withStartedSend`: sending / sent /
+    unknown, whatever the clock said) is
+    - **put away** (`discarded`, action `draft_tidied`, note 「古くなったので片付けました」, actor `acb:inbox`, quiet) when no
+      person touched it (the AI's), or
+    - **kept and marked** (`draft_maybe_stale`, a note entry, once until touched again) when a person did (an entry of
+      kind `human`: made, edited or restored by her) — the card says 「古いかも」 (`ContactView` `drafts[].stale`).
+  - **［戻す］** `POST /inbox/items/:interactionId/drafts/:draftId/restore { expectedVersion }` (session; `inbox.restoreDraft`):
+    only the **author's own** draft of a 連絡 they read (anyone else — owners and admins too —, another 連絡's, a missing
+    one: the same 404), only while its newest entry is that put-away (`tidiedAway`; else 409 `NOT_TIDIED`), at the version
+    read (`VERSION_CONFLICT`), with its body kept (`DRAFT_GONE`). Back to `draft` as her own act (`draft_tidy_restored`),
+    so it is never put away again by itself. The card lists her put-away drafts (`ContactView.tidiedDrafts`, newest 3).
+  - The nudge's drafts when their reply comes after a `wait_over` go through the same rule (before, they were all discarded,
+    a person's and one being sent included). 「もう返した」's discard (`discardDrafts`) now skips a draft with a send started, and takes only this 連絡's drafts
+    (`draftOfContact`; a prepared-only draft's 連絡 is read from the links naming it, `linksTo`, never a capped list).
+  - 返事のお願い is unchanged (#1246 closes it on her reply); nothing sent is touched.
+  - **Limits** (Codex review, left for later): a put-away draft keeps its body until restored or the mail service's own
+    retention reaches it as for every discarded draft (the existing 「もう返した」 discard does the same); a draft kept as
+    「古いかも」 still sends where it was made to go (a DM draft under the message it answered); two Slack messages whose
+    times fall in one millisecond are ordered by id.
+  - Tests: `server/tests/unit/thread-tidy.test.ts` (each flow joined, never into another's / another mailbox's / a
+    department's / an over card, a channel's top level alone; put away vs 古いかも on their message and on her reply; a late
+    message and a started send left alone; ［戻す］ the author's alone; the core rule) — mutation-checked;
+    `inbox.test.ts` (#1246's drafts now AI-made), permission matrix + `CROSS`, `client/tests/contact-ipc.test.ts`,
+    `contactModel.test.ts`, `tests/ui/contact-card.spec.ts` (`?contact=stale|tidied`).
 - **We sent first** (`awaitOwnMessage`, owner decision 2026-11-03; `outbound-mail.md` "Waiting for
   their answer"): a new mail sent with 「返事を待つ」 registers our message in its interaction's
   thread (once per message id) and makes a 返事のお願い straight in 返事待ち (the service writer's
@@ -527,7 +579,8 @@ private folder → 400, the folder never named), `GET /inbox/status`, `POST /inb
 { expectedVersion }` (引き受ける: a reader of it; unreadable → the missing 404 before 409
 `NOT_UNCLAIMED`), `POST /inbox/items/:recordId/needs-reply { expectedVersion }` (返事が要る, below), and 「連絡」1枚's
 `GET /inbox/items/:recordId/contact`, `POST /inbox/items/:recordId/finish`,
-`POST /inbox/items/:recordId/finish/undo` ("One contact" below). Admin: 「来た連絡」 card on the やることの一覧 page
+`POST /inbox/items/:recordId/finish/undo` ("One contact" below), `POST /inbox/items/:interactionId/drafts/:draftId/restore`
+(［戻す］, "One flow, one card"). Admin: 「来た連絡」 card on the やることの一覧 page
 (`admin/src/components/advanced/intake-settings.tsx`, page 「詳しい設定 › 来た連絡の決まり」 `/advanced/inbox`).
 
 ## 返事が要る (owner decision 2026-12-03; design v2 after Codex's review)

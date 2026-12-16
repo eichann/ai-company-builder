@@ -91,7 +91,7 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 // lane A ▲
 // lane B ▼
 import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings'
-import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
+import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest, DraftRestoreAnswer } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
 import type { InsightTuning } from '../../shared/core/insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
@@ -1050,6 +1050,8 @@ export interface IpcInvokeChannels {
   'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
   // After that ［取り消す］: whether the mail stays archived in Gmail (ACB's archive note after the finish's entry `afterVersion`).
   'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
+  // ［戻す］ of a reply draft the flow put away as out of date (inbox.md "One flow, one card").
+  'inbox:restoreDraft': { args: [companyId: string, interactionId: string, draftId: string, expectedVersion: number]; result: DraftRestoreAnswer }
   // 気づき (notifications.md "気づき in the app"): what main read for the company on screen, and a card's press.
   'insights:state': { args: [companyId: string]; result: InsightsState }
   /** The panel asks: read now when the answer is older than a minute, then answer it (another company: nothing). */
@@ -1674,6 +1676,7 @@ export interface ElectronAPI {
   finishContact: Invoke<'inbox:finishContact'>
   undoContactFinish: Invoke<'inbox:undoContact'>
   getContactArchived: Invoke<'inbox:contactArchived'>
+  restoreContactDraft: Invoke<'inbox:restoreDraft'>
   getInsightsState: Invoke<'insights:state'>
   refreshInsights: Invoke<'insights:refresh'>
   markInsight: Invoke<'insights:mark'>

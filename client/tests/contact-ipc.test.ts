@@ -111,3 +111,27 @@ test('返事が要る sends only the version listed; refusals keep their code; o
   }
   assert.equal(sent.length, before)
 })
+
+// One flow, one card (inbox.md): ［戻す］ of a put-away draft sends only the version read, to the draft's own route under its
+// contact; a malformed press reaches nothing; the view's 「古いかも」 mark and put-away drafts are read as the server said.
+test('［戻す］ sends only the version read; the view keeps the 古いかも mark and the put-away drafts, a malformed one left out', async () => {
+  const { contact, sent } = api(s => (s.method === 'GET'
+    ? { status: 200, json: { success: true, data: { ...VIEW,
+      replyRequests: [{ ...VIEW.replyRequests[0], drafts: [{ id: 'outbound_message-ddd444', version: 3, stale: true }, { id: 'outbound_message-eee555', version: 1, stale: 'yes' }] }],
+      tidiedDrafts: [{ id: 'outbound_message-fff666', version: 2 }, { id: '../x', version: 1 }] } } }
+    : { status: 200, json: { success: true, data: { draftId: 'outbound_message-fff666', state: 'draft', version: 3 } } }))
+  const r = await contact.read('co-1', 'interaction-bbb222')
+  assert.equal(r.success, true)
+  if (r.success) {
+    assert.deepEqual(r.contact.replyRequests[0].drafts, [{ id: 'outbound_message-ddd444', version: 3, stale: true }, { id: 'outbound_message-eee555', version: 1 }])
+    assert.deepEqual(r.contact.tidiedDrafts, [{ id: 'outbound_message-fff666', version: 2 }])
+  }
+  assert.deepEqual(await contact.restoreDraft('co-1', 'interaction-bbb222', 'outbound_message-fff666', 2), { success: true, result: { draftId: 'outbound_message-fff666', state: 'draft', version: 3 } })
+  assert.equal(sent[1].url, 'https://acb.example/api/companies/co-1/inbox/items/interaction-bbb222/drafts/outbound_message-fff666/restore')
+  assert.deepEqual(sent[1].body, { expectedVersion: 2 })
+  const before = sent.length
+  for (const [i, d, v] of [['../x', 'outbound_message-fff666', 2], ['interaction-bbb222', '../y', 2], ['interaction-bbb222', 'outbound_message-fff666', '2']] as const) {
+    assert.equal((await contact.restoreDraft('co-1', i, d, v)).success, false)
+  }
+  assert.equal(sent.length, before)
+})

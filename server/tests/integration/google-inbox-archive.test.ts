@@ -383,15 +383,17 @@ describe('review of #607: the archive never loses mail nor closes what the membe
   it('C1: two records of one Gmail conversation: closing one archives only its message, the other stays open', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
+      // One flow is one card while it is in front of him (thread-tidy.ts): a second card of the conversation comes when
+      // the first was already settled — its message arriving before the archive runs.
       const a = deliver(SATO, '2026-11-08T02:01:00.000Z', '定例のご案内')
-      fake.deliver({ id: 'fakemailsame2', threadId: a.thread, account: SATO, labelIds: ['INBOX'], receivedAt: '2026-11-08T02:02:00.000Z',
-        headers: { From: '"鈴木 一郎" <suzuki@a-corp.example>', To: SATO, Subject: '定例のご案内', 'Message-ID': '<same-2@a-corp.example>' }, text: '別の依頼' })
       await clockAt('2026-11-08T02:05:00.000Z')
       const one = interactionOf(a.messageId)
+      await settleIt(one)
+      fake.deliver({ id: 'fakemailsame2', threadId: a.thread, account: SATO, labelIds: ['INBOX'], receivedAt: '2026-11-08T02:06:00.000Z',
+        headers: { From: '"鈴木 一郎" <suzuki@a-corp.example>', To: SATO, Subject: '定例のご案内', 'Message-ID': '<same-2@a-corp.example>' }, text: '別の依頼' })
+      await clockAt('2026-11-08T02:10:00.000Z')
       const two = interactionOf('<same-2@a-corp.example>')
       expect(one).not.toBe(two)
-      await settleIt(one)
-      await clockAt('2026-11-08T02:10:00.000Z')
       expect(stateOf(two).state).toBe('received')
       expect(ledger(two).some(e => e.action === 'left_inbox')).toBe(false)
       expect(fake.threadLabels(SATO, a.thread)).toEqual([[], ['INBOX']])
