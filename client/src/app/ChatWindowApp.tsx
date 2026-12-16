@@ -11,6 +11,7 @@ import { useConsultationStatuses } from '../features/chat/consultationStatusStor
 import { useChatWindowSelf } from '../features/chat/hooks/useChatWindowSelf'
 import { useReportWindowStatus } from '../features/chat/hooks/useReportWindowStatus'
 import { useOpenFileInMainWindow } from '../features/chat/hooks/useOpenFileInMainWindow'
+import { ClaudeSignInContext } from '../features/chat/claudeSignInContext'
 
 // A consultation's own window (「別ウィンドウで開く」, `?window=chat`): only
 // the chat of the one consultation main assigned to this window — header,
@@ -47,6 +48,8 @@ function ChatWindowChat({ context }: { context: ChatWindowContext }) {
   const fileNotice = useOpenFileInMainWindow()
 
   if (auth.isChecking || !chatServer) return <ChatAuthChecking />
+  // A turn Anthropic refused for its login shows the sign-in card in place here too (ChatPanel gives the same).
+  const claudeSignIn = { status: auth.claudeStatus, root: auth.root, recheck: auth.recheck }
   const settingsOverlay = showSettings && (
     <div role="dialog" aria-label="相談の設定" className="absolute inset-0 z-10">
       <AuthSettings authMode={auth.authMode} claudeCodeAvailable={auth.claudeCodeAvailable} claudeCodeError={auth.claudeCodeError}
@@ -58,7 +61,7 @@ function ChatWindowChat({ context }: { context: ChatWindowContext }) {
     <div className="h-full relative bg-white dark:bg-zinc-900">
       <div className={showSettings ? 'h-full invisible' : 'h-full'}>
         {auth.isReady
-          ? <ChatPanelChat
+          ? <ClaudeSignInContext.Provider value={claudeSignIn}><ChatPanelChat
               tabId={TAB_ID}
               isShown
               standalone
@@ -73,7 +76,7 @@ function ChatWindowChat({ context }: { context: ChatWindowContext }) {
               onToggleSidebar={noop}
               sidebarOpen={false}
               initialSessionId={context.sessionId}
-            />
+            /></ClaudeSignInContext.Provider>
           : <ChatSetupNeeded claudeSetupShown={auth.claudeSetupShown} claudeStatus={auth.claudeStatus} claudeRoot={auth.root} onRecheck={auth.recheck} claudeCodeAvailable={auth.claudeCodeAvailable} claudeCodeError={auth.claudeCodeError} onOpenSettings={openSettings} />}
       </div>
       {settingsOverlay}

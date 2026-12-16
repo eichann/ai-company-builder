@@ -2,8 +2,11 @@
 // The app starts the official CLI's own `claude auth login` (which opens
 // Anthropic's page in the browser and keeps the login itself) and asks
 // `claude auth status --json`. It never reads, stores, logs or relays the
-// login: only the state and the account kind leave this file
-// (chat-and-agents.md "Signing in to Claude Code").
+// login: only the state, the account kind and, for the member's own screen, the
+// address and organisation leave this file (chat-and-agents.md "Signing in to Claude Code").
+// A login Anthropic stopped accepting (a turn said so: `loginRejected`) is signed in for
+// the CLI but not for the app; 「ログインし直す」 then signs out with the CLI's own
+// `claude auth logout` before its `claude auth login`.
 
 import {
   claudeSignInMessage, claudeSignInSupported, readClaudeAuthStatus, signInPageUrl, UNKNOWN_SIGN_IN,
@@ -40,6 +43,7 @@ export interface ClaudeSignInDeps {
   loginTimeoutMs?: number
   statusTimeoutMs?: number
   statusHardLimitMs?: number
+  logoutTimeoutMs?: number
   killGraceMs?: number
 }
 
@@ -55,8 +59,18 @@ export interface ClaudeSignInService {
    * Several callers at once for one folder share one `auth status`.
    */
   check(cwd: string | undefined): Promise<ClaudeSignInCheck>
-  /** Starts `claude auth login` in `cwd`, or joins the one already running (any window, any company). */
+  /**
+   * Starts `claude auth login` in `cwd`, or joins the one already running (any window, any company).
+   * A login a turn showed rejected is signed out first (`claude auth logout`): only the member's press calls this.
+   */
   start(cwd: string | undefined): Promise<ClaudeSignInResult>
+  /**
+   * A turn working in `cwd` failed because Anthropic does not accept the login (`isClaudeLoginRejected`): the account
+   * signed in there now is read and, for that account only, checks answer `rejected`.
+   */
+  loginRejected(cwd: string | undefined): void
+  /** A turn started at `startedAt` (epoch ms) ended well: a rejection recorded before it began is forgotten. */
+  loginAccepted(startedAt: number): void
   /** Stops a running sign-in; false when none runs. */
   cancel(): boolean
   /** Opens the sign-in page again when the browser did not open; false without one. */
@@ -71,9 +85,12 @@ export interface ClaudeSignInService {
  */
 export function withSignIn(installed: ClaudeCodeStatus, check: ClaudeSignInCheck): ClaudeCodeStatus {
   if (!installed.available) return installed
-  return { ...installed, authenticated: check.signIn.state !== 'signed-out', signIn: check.signIn, signInSupported: check.signInSupported }
+  const usable = check.signIn.state !== 'signed-out' && check.signIn.state !== 'rejected'
+  return { ...installed, authenticated: usable, signIn: check.signIn, signInSupported: check.signInSupported }
 }
 
+/** A turn's rejected login: when it was recorded, the read of the account then, and that account. */
+interface Rejection { at: number; bound: Promise<void>; account?: string }
 interface RunningSignIn { promise: Promise<ClaudeSignInResult>; cancel: () => void; pageUrl?: string }
 type StopReason = { by?: 'member' | 'timeout' }
 
@@ -82,6 +99,7 @@ const STATUS_TIMEOUT_MS = 15_000
 const STATUS_HARD_LIMIT_MS = 2 * 60_000
 const OUTPUT_LIMIT = 16_384
 const KILL_GRACE_MS = 5_000
+const LOGOUT_TIMEOUT_MS = 30_000
 // `claude auth login` exits with 130 when the member stops it; /bin/sh answers 127 when the CLI is gone.
 const EXIT_CANCELLED = 130
 const EXIT_NOT_FOUND = 127
@@ -92,6 +110,32 @@ export function createClaudeSignIn(deps: ClaudeSignInDeps): ClaudeSignInService 
   const checking = new Map<string, Promise<ClaudeSignInCheck>>()
   const statusChildren = new Set<SignInChild>()
   let running: RunningSignIn | undefined
+  // A turn's rejection, bound to the account signed in where that turn ran (read right after it failed): another
+  // account signed in meanwhile (the terminal, the desktop app) is never the rejected one, never signed out.
+  let rejection: Rejection | undefined
+  const accountOf = (signIn: ClaudeSignIn) => `${signIn.email ?? ''}\n${signIn.orgName ?? ''}`
+  const settled = async () => { await rejection?.bound }
+  const rejected = (signIn: ClaudeSignIn): boolean =>
+    !!rejection?.account && signIn.state === 'signed-in' && rejection.account === accountOf(signIn)
+  const shown = (signIn: ClaudeSignIn): ClaudeSignIn => rejected(signIn) ? { ...signIn, state: 'rejected' } : signIn
+
+  // Read through a function: the mark may be replaced or dropped while its account is read.
+  const current = () => rejection
+  function markRejected(cwd: string | undefined): void {
+    if (rejection || !cwd) return
+    const mark: Rejection = { at: Date.now(), bound: Promise.resolve() }
+    mark.bound = (async () => {
+      const cli = deps.cliPath()
+      const env = deps.env()
+      const now = cli && await supported(cli, env).catch(() => false) ? await runStatus(cli, env, cwd) : UNKNOWN_SIGN_IN
+      // Signed in with an account the CLI names: that one is rejected. Anything else: nothing to sign out.
+      if (current() !== mark) return
+      // An account the CLI does not name cannot be told from another: nothing is signed out for it.
+      if (now.state === 'signed-in' && (now.email || now.orgName)) mark.account = accountOf(now)
+      else rejection = undefined
+    })().catch(() => { if (current() === mark) rejection = undefined })
+    rejection = mark
+  }
   const kill = (child: SignInChild, signal: NodeJS.Signals) => {
     if (deps.kill) deps.kill(child, signal)
     else child.kill(signal)
@@ -144,7 +188,42 @@ export function createClaudeSignIn(deps: ClaudeSignInDeps): ClaudeSignInService 
       pending = freshCheck(cwd).finally(() => checking.delete(cwd))
       checking.set(cwd, pending)
     }
-    return pending
+    return pending.then(async answer => { await settled(); return { ...answer, signIn: shown(answer.signIn) } })
+  }
+
+  /**
+   * The CLI's own sign-out, waited for until it has ended (a sign-out still running must not undo the login after it):
+   * stopped by やめる or after its time limit (SIGTERM, then SIGKILL). Its answer does not matter: the login and the
+   * check after it decide. False when it has not ended even after SIGKILL: no login may start beside it.
+   */
+  function signOut(cli: string, env: Record<string, string>, cwd: string, entry: RunningSignIn, stopped: StopReason): Promise<boolean> {
+    return new Promise(resolve => {
+      let child: SignInChild
+      try { child = deps.spawn(cli, ['auth', 'logout'], env, cwd) }
+      catch { resolve(true); return }
+      let ended = false
+      let force: ReturnType<typeof setTimeout> | undefined
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = () => { if (!ended) { ended = true; clearTimeout(timer); clearTimeout(force); resolve(true) } }
+      const grace = deps.killGraceMs ?? KILL_GRACE_MS
+      const stop = (by?: 'member') => {
+        if (by) stopped.by ??= by
+        kill(child, 'SIGTERM')
+        // SIGKILL is only asked for (taskkill on Windows runs on its own): its end is still waited for, a while.
+        force ??= setTimeout(() => {
+          kill(child, 'SIGKILL')
+          force = setTimeout(() => { if (!ended) { ended = true; clearTimeout(timer); resolve(false) } }, grace)
+        }, grace)
+      }
+      timer = setTimeout(() => stop(), deps.logoutTimeoutMs ?? LOGOUT_TIMEOUT_MS)
+      entry.cancel = () => stop('member')
+      child.stdout?.on('data', () => undefined)
+      child.stderr?.on('data', () => undefined)
+      child.stdin?.end()
+      child.on('error', done)
+      child.on('close', done)
+      if (stopped.by) stop()
+    })
   }
 
   const result = (outcome: ClaudeSignInOutcome, signIn?: ClaudeSignIn): ClaudeSignInResult =>
@@ -185,6 +264,8 @@ export function createClaudeSignIn(deps: ClaudeSignInDeps): ClaudeSignInService 
     if (exit === EXIT_CANCELLED) return result('cancelled')
     if (exit === EXIT_NOT_FOUND) return result('not-installed')
     if (exit !== 0) return result('failed')
+    // The CLI finished a new login: whatever it was rejected for is gone, even if the check below cannot tell.
+    rejection = undefined
     // Success is what the CLI reports afterwards, not the exit code alone.
     const after = await runStatus(cli, env, cwd)
     if (after.state === 'signed-in') return result('signed-in', after)
@@ -197,10 +278,18 @@ export function createClaudeSignIn(deps: ClaudeSignInDeps): ClaudeSignInService 
     if (!cli) return result('not-installed')
     const env = deps.env()
     if (!(await supported(cli, env))) return result('outdated')
-    // Already signed in (another window finished, or the terminal / desktop app did): change nothing.
+    // Already signed in (another window finished, or the terminal / desktop app did): change nothing,
+    // unless a turn showed that login rejected — then the CLI signs out first, so the login replaces it.
+    await settled()
     const before = await runStatus(cli, env, cwd)
-    if (before.state === 'signed-in') return result('signed-in', before)
+    const replace = rejected(before)
+    if (before.state === 'signed-in' && !replace) return result('signed-in', before)
     if (stopped.by) return result('cancelled')
+    if (replace) {
+      const ended = await signOut(cli, env, cwd, entry, stopped)
+      if (stopped.by) return result('cancelled')
+      if (!ended) return result('timed-out')
+    }
     return signIn(cli, env, cwd, entry, stopped)
   }
 
@@ -218,6 +307,8 @@ export function createClaudeSignIn(deps: ClaudeSignInDeps): ClaudeSignInService 
   return {
     check,
     start,
+    loginRejected: markRejected,
+    loginAccepted(startedAt) { if (rejection && startedAt > rejection.at) rejection = undefined },
     cancel() {
       if (!running) return false
       running.cancel()

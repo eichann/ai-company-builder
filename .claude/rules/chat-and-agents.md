@@ -691,8 +691,10 @@ CLI is missing, 「Claude にログインする」 when the CLI says nobody is s
 - **The app never touches the login** (Anthropic's terms; owner's terms note): it runs the
   official CLI's own `claude auth login` (Anthropic's page opens in the browser; the CLI keeps the
   login) and reads `claude auth status --json` (`services/claude-sign-in.ts`). No credentials file
-  or keychain item is read; of the status only `loggedIn` and the account kind (`team` /
-  `enterprise` / `personal` / `other`) leave that file — never the address or organisation. The
+  or keychain item is read; of the status only `loggedIn`, the account kind (`team` /
+  `enterprise` / `personal` / `other`) and — for the member's own screen only (owner, 2026-12-16) —
+  the address and organisation name leave that file (control characters out, ≤ 120 characters; never
+  logged, stored or sent; main keeps them in memory only to tell a rejected account from another). The
   login's output is never logged (spawned with `quiet`: `spawnAgentProcess` drains stderr instead
   of logging it); the sign-in page address (Anthropic's hosts only, taken only once fully printed,
   `signInPageUrl`) stays in main, the renderer can only ask main to open it again
@@ -719,7 +721,44 @@ CLI is missing, 「Claude にログインする」 when the CLI says nobody is s
   a CLI gone since it was found (exit 127) reads as not installed; the page address is read from
   stdout and stderr (never logged). Every end is a plain
   sentence with a retry (`claudeSignInMessage`). A personal account gets a notice, never a block.
-- Not built (owner decisions): installing Claude Code from the app, switching accounts (logout),
+- **A login Anthropic stopped accepting** (owner report 2026-12-16: an account removed from the
+  company's organisation; `auth status` still said signed in, every turn failed, no card showed). One pure
+  classifier, `isClaudeLoginRejected` (`client/shared/claude-sign-in.ts`): the SDK's assistant error kind
+  (`authentication_failed`, `oauth_org_not_allowed`), a 401 exit, then the CLI's words (「Please run /login」, a
+  revoked / expired OAuth token, `authentication_error`, an organisation that does not allow OAuth or is disabled,
+  `API Error: 401`, a 403 about OAuth / membership / a disabled organisation), the message and the stderr tail read
+  as one failure; any other `API Error` status (a 403 for a model the organisation lacks too), a usage limit,
+  overload, billing or policy refusal is not one. The provider's `AI_LoadAPIKeyError` proves nothing by its name (it wraps any message
+  with 「/login」, a 429 included, and drops the kind). Claude's connection answers `AgentConnection.signInRejected(error)` with
+  `CLAUDE_LOGIN_REJECTED_WORDS` and tells the host (`claudeLogin.rejected(cwd)`, main's sign-in `loginRejected`); a turn
+  that finishes tells `accepted(startedAt)`, which forgets only a rejection recorded before that turn began. The
+  chat server logs such a failure by kind only, never the provider's message. The chat server sends those words as the turn's error (its CLI 「API Error: 401…」
+  reply line is left out like the refusal's, `withoutRefusalText`, on every turn and also when an error ends the
+  stream before the line closes). Main reads, right after the failure, which account is
+  signed in where that turn ran and binds the rejection to it (checks and ［ログインし直す］ wait for that read):
+  `check()` answers `rejected` (with the address and organisation) for that account only, so `withSignIn` reads it as
+  not ready and the gate shows the card; another account signed in meanwhile is never rejected or signed out, and an
+  account the CLI names neither by address nor organisation is never bound (nothing is signed out for it).
+  The chat recognises the words (`isClaudeLoginRejectedText`), asks the status again from its error callback, and
+  shows `ClaudeLoginRejectedCard` in the error's place (`ClaudeSignInContext` from `ChatPanel` and a consultation's
+  own window; elsewhere the plain error): 「Claude にログインし
+  直してください」, the sentence, 「いまログインしているアカウント: …」 and ［ログインし直す］. **The press is the only way to a
+  sign-out**: `start()` runs the CLI's own `claude auth logout` and waits until it has ended (やめる or 30 s stop it,
+  SIGTERM then SIGKILL; its answer does not matter; one that has not ended a while after SIGKILL ends the press as
+  timed out, no login beside it), then the usual login, only when main holds a rejection for the
+  account signed in; signed in otherwise → nothing started, as before. A login the CLI finished (exit 0) clears the
+  rejection, even when the check after it cannot tell; the card then offers ［もう一度送る］ (the chat's regenerate: like
+  「やり直す」, images and dropped records of the first send are not sent again), except in an automatic 「AI の番」
+  consultation, which its runner sends again.
+  Limits (left on purpose): main holds one rejection at a time (a second account refused meanwhile is not marked
+  until the first is cleared, and a later successful turn clears it); each window reads the status itself, so a
+  re-login in one window reaches the other at its next check (its AI turns wait until then); an AI turn may start
+  in the moment before the status is read again.
+  「AI の番」 waits with the same words (`ai-turns.md`). Tests: `client/tests/claude-sign-in.test.ts` (classifier
+  samples, rejected / other account, logout then login, no sign-out without a rejection, やめる during it),
+  `tests/claude-login-rejected-turn.test.ts` (real chat server + Claude's connection), `src/features/chat/aiTurns.test.ts`,
+  `tests/ui/chat-panel.spec.ts` 「a turn Anthropic refused for its login…」 (all mutation-checked).
+- Not built (owner decisions): installing Claude Code from the app, a sign-out of a login that works,
   checking that the account is the company's Team organisation, Codex's `codex login`.
 - Owner decisions 2026-11-19: asking `auth status` is fine (to be confirmed with Anthropic's Team
   support alongside the terms check); missing CLI → Anthropic's install page only (company Macs get

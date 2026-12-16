@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { claudeAccountNotice, claudeSignInSupported, readClaudeAuthStatus, signInPageUrl } from '../shared/claude-sign-in'
+import { CLAUDE_LOGIN_REJECTED_WORDS, claudeAccountNotice, claudeSignInSupported, claudeSignedInAs, isClaudeLoginRejected, isClaudeLoginRejectedText, readClaudeAuthStatus, signInPageUrl } from '../shared/claude-sign-in'
 import { createClaudeSignIn, withSignIn, type ClaudeSignInDeps, type SignInChild } from '../electron/services/claude-sign-in'
 import { claudeCodeReady } from '../src/features/chat/claudeSetup'
 import type { ClaudeCodeStatus } from '../shared/ipc-contract'
@@ -21,9 +21,12 @@ class FakeChild extends EventEmitter implements SignInChild {
   killed: NodeJS.Signals | undefined
   /** A CLI stuck somewhere that does not end on SIGTERM. */
   stubborn = false
+  /** A CLI that does not end even on SIGKILL (Windows' taskkill still running). */
+  deaf = false
   constructor(readonly args: string[], readonly cwd: string) { super() }
   kill(signal: NodeJS.Signals = 'SIGTERM') {
     this.killed = signal
+    if (this.deaf) return true
     if (!this.stubborn || signal === 'SIGKILL') setImmediate(() => this.emit('close', null))
     return true
   }
@@ -33,7 +36,7 @@ class FakeChild extends EventEmitter implements SignInChild {
 }
 
 /** A fake CLI: `auth status` answers from `statuses` in turn; `auth login` is driven by the test. */
-function world(options: { statuses?: string[]; version?: string; cli?: string | null; loginTimeoutMs?: number; stubborn?: boolean; slowStatus?: boolean } = {}) {
+function world(options: { statuses?: string[]; version?: string; cli?: string | null; loginTimeoutMs?: number; stubborn?: boolean; slowStatus?: boolean; logoutTimeoutMs?: number; deafLogout?: boolean } = {}) {
   const statuses = [...(options.statuses ?? [SIGNED_OUT])]
   const spawned: FakeChild[] = []
   const opened: string[] = []
@@ -44,6 +47,7 @@ function world(options: { statuses?: string[]; version?: string; cli?: string | 
     spawn: (_cli, args, _env, cwd) => {
       const child = new FakeChild(args, cwd)
       child.stubborn = !!options.stubborn
+      child.deaf = !!options.deafLogout && args[1] === 'logout'
       spawned.push(child)
       if (args[1] === 'status' && !options.slowStatus) {
         const out = statuses.length > 1 ? statuses.shift()! : statuses[0]
@@ -53,6 +57,7 @@ function world(options: { statuses?: string[]; version?: string; cli?: string | 
     },
     openExternal: async url => { opened.push(url) },
     loginTimeoutMs: options.loginTimeoutMs,
+    logoutTimeoutMs: options.logoutTimeoutMs,
     statusTimeoutMs: 20,
     killGraceMs: 20,
   }
@@ -78,10 +83,12 @@ describe('reading claude auth status', () => {
     assert.equal(readClaudeAuthStatus(JSON.stringify({ loggedIn: false, apiProvider: 'bedrock' })).state, 'unknown')
   })
 
-  it('keeps only the account kind, never the address or the organisation', () => {
-    const signIn = readClaudeAuthStatus(SIGNED_IN_TEAM)
-    assert.deepEqual(signIn, { state: 'signed-in', account: 'team' })
-    assert.ok(!JSON.stringify(signIn).includes('example'))
+  it('keeps the account kind and, for the member\'s own screen, the address and organisation (control characters out)', () => {
+    assert.deepEqual(readClaudeAuthStatus(SIGNED_IN_TEAM), { state: 'signed-in', account: 'team', email: 'someone@example.com', orgName: 'Example' })
+    const odd = readClaudeAuthStatus(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'a@b.example\u001b[31m', orgName: '' }))
+    assert.deepEqual(odd, { state: 'signed-in', account: 'other', email: 'a@b.example[31m' })
+    assert.equal(claudeSignedInAs(readClaudeAuthStatus(SIGNED_IN_TEAM)), 'いまログインしているアカウント: someone@example.com（Example）')
+    assert.equal(claudeSignedInAs({ state: 'signed-in' }), undefined)
   })
 
   it('tells a personal account apart, as a notice only', () => {
@@ -89,6 +96,55 @@ describe('reading claude auth status', () => {
     assert.equal(personal.account, 'personal')
     assert.match(claudeAccountNotice(personal) ?? '', /個人/)
     assert.equal(claudeAccountNotice(readClaudeAuthStatus(SIGNED_IN_TEAM)), undefined)
+  })
+})
+
+// What the CLI and ai-sdk-provider-claude-code hand the chat server when Anthropic refuses the login (CLI 2.1.3xx,
+// provider 3.6.1): the assistant error kind, the provider's LoadAPIKeyError, a 401 exit, and the CLI's own words.
+describe('a turn failed because Anthropic does not accept the login', () => {
+  const loadApiKeyError = (message: string) => Object.assign(new Error(message), { name: 'AI_LoadAPIKeyError' })
+  const apiCallError = (message: string, data: Record<string, unknown> = {}) => Object.assign(new Error(message), { name: 'AI_APICallError', data })
+  it('is read from structured signals first', () => {
+    assert.equal(isClaudeLoginRejected(Object.assign(new Error('Claude Code CLI returned an error'), { exitCode: 1, errorKind: 'oauth_org_not_allowed' })), true)
+    assert.equal(isClaudeLoginRejected(Object.assign(new Error('x'), { errorKind: 'authentication_failed' })), true)
+    assert.equal(isClaudeLoginRejected(loadApiKeyError('Authentication failed. Please ensure Claude Code SDK is properly authenticated.')), true)
+    assert.equal(isClaudeLoginRejected(apiCallError('Claude Code process exited', { exitCode: 401 })), true)
+    // A kind that says the login is not the problem wins over loose words.
+    assert.equal(isClaudeLoginRejected(Object.assign(new Error('API Error: 429 rate_limit_error · Please run /login'), { errorKind: 'rate_limit' })), false)
+    // The provider makes a LoadAPIKeyError of any 「/login」 hint and drops the kind: its name alone proves nothing.
+    assert.equal(isClaudeLoginRejected(loadApiKeyError('API Error: 429 rate_limit_error · Please run /login')), false)
+    assert.equal(isClaudeLoginRejected(loadApiKeyError('API Error: 403 Your organization does not have access to this model')), false)
+    // The message and the stderr tail are read as one failure.
+    assert.equal(isClaudeLoginRejected(apiCallError('API Error: 429 rate_limit_error', { stderr: 'hint: Please run /login' })), false)
+    assert.equal(isClaudeLoginRejected(new Error('API Error: 403 Your organization does not have access to this model · Please run /login')), false)
+  })
+  it('then from the CLI\'s words, in the message or the stderr tail', () => {
+    for (const text of [
+      'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has been revoked. Please obtain a new token or refresh your existing token."},"request_id":"req_011CW"} · Please run /login',
+      'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}',
+      'API Error: 403 {"type":"error","error":{"type":"permission_error","message":"OAuth authentication is currently not allowed for this organization."}}',
+      'Invalid API key · Please run /login',
+      'Not logged in · Please run /login',
+      'Your organization has been disabled.',
+    ]) assert.equal(isClaudeLoginRejected(new Error(text)), true, text)
+    assert.equal(isClaudeLoginRejected(apiCallError('Claude Code process exited with code 1', { stderr: 'Error: OAuth token revoked · Please run /login' })), true)
+  })
+  it('is not a usage limit, an overload, a policy refusal, a missing session or a plain crash', () => {
+    for (const text of [
+      'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}',
+      'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+      "API Error: Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup). Please run /login if this persists",
+      'API Error: 403 {"type":"error","error":{"type":"permission_error","message":"Your credit balance is too low"}}',
+      'No conversation found with session ID: 0f3c',
+      'Claude Code process exited with code 1',
+      'Credit balance is too low',
+    ]) assert.equal(isClaudeLoginRejected(new Error(text)), false, text)
+    for (const value of [undefined, null, 'Please run /login', 401]) assert.equal(isClaudeLoginRejected(value), false)
+  })
+  it('the chat knows its own words for it', () => {
+    assert.equal(isClaudeLoginRejectedText(CLAUDE_LOGIN_REJECTED_WORDS), true)
+    assert.equal(isClaudeLoginRejectedText('Claude Code process exited with code 1'), false)
+    assert.equal(isClaudeLoginRejectedText(undefined), false)
   })
 })
 
@@ -290,14 +346,110 @@ describe('signing in', () => {
   })
 })
 
+describe('a login Anthropic stopped accepting (removed from the organisation, expired)', () => {
+  const OTHER_ACCOUNT = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'new@example.com', orgName: 'Example', subscriptionType: 'team' })
+  const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i++) await new Promise(r => setTimeout(r, 2)) }
+  const kinds = (spawned: Array<{ args: string[] }>) => spawned.map(c => c.args.slice(0, 2).join(' '))
+
+  it('the CLI still says signed in; after a turn said otherwise, the check answers rejected for the account signed in where it ran', async () => {
+    const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM] })
+    assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+    const failedAt = Date.now() - 1
+    service.loginRejected(ROOT)
+    assert.deepEqual((await service.check(ROOT)).signIn, { state: 'rejected', account: 'team', email: 'someone@example.com', orgName: 'Example' })
+    assert.ok(spawned.every(c => c.cwd === ROOT))
+    // A turn that began before the rejection and ended well afterwards says nothing about it.
+    service.loginAccepted(failedAt)
+    assert.equal((await service.check(ROOT)).signIn.state, 'rejected')
+    // A turn begun later that went through: the login works.
+    service.loginAccepted(Date.now() + 1)
+    assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+  })
+
+  it('another account signed in meanwhile (the terminal) is never the rejected one, and is never signed out', async () => {
+    const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM, SIGNED_IN_TEAM, OTHER_ACCOUNT] })
+    service.loginRejected(ROOT)
+    assert.equal((await service.check(ROOT)).signIn.state, 'rejected')
+    assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+    assert.equal((await service.start(ROOT)).outcome, 'signed-in')
+    assert.equal(spawned.some(c => c.args[1] === 'logout' || c.args[1] === 'login'), false)
+  })
+
+  it('ログインし直す signs the CLI out first, waits for it, then runs its login, and the rejection ends with the new login', async () => {
+    const { service, spawned, nextLogin } = world({ statuses: [SIGNED_IN_TEAM, SIGNED_IN_TEAM, SIGNED_IN_TEAM, OTHER_ACCOUNT, OTHER_ACCOUNT] })
+    service.loginRejected(ROOT)
+    assert.equal((await service.check(ROOT)).signIn.state, 'rejected')
+    const pending = service.start(ROOT)
+    await until(() => spawned.some(c => c.args[1] === 'logout'))
+    const logout = spawned.find(c => c.args[1] === 'logout')
+    assert.ok(logout, 'the app ran claude auth logout')
+    assert.equal(logout.cwd, ROOT)
+    // The login waits for the sign-out to end.
+    await new Promise(r => setTimeout(r, 10))
+    assert.equal(spawned.some(c => c.args[1] === 'login'), false)
+    logout.answer('Successfully logged out.\n', 0)
+    ;(await nextLogin()).answer('Login successful.\n', 0)
+    assert.equal((await pending).outcome, 'signed-in')
+    assert.deepEqual(kinds(spawned), ['auth status', 'auth status', 'auth status', 'auth logout', 'auth login', 'auth status'])
+    assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+  })
+
+  it('a finished login ends the rejection even when the check after it cannot tell (no second sign-out)', async () => {
+    const { service, spawned, nextLogin } = world({ statuses: [SIGNED_IN_TEAM, SIGNED_IN_TEAM, 'not json', SIGNED_IN_TEAM] })
+    service.loginRejected(ROOT)
+    const pending = service.start(ROOT)
+    await until(() => spawned.some(c => c.args[1] === 'logout'))
+    spawned.find(c => c.args[1] === 'logout')!.answer('', 0)
+    ;(await nextLogin()).answer('', 0)
+    assert.equal((await pending).outcome, 'unverified')
+    assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+  })
+
+  it('an account the CLI does not name is never taken for the rejected one (no sign-out)', async () => {
+    const unnamed = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'team' })
+    const { service, spawned } = world({ statuses: [unnamed] })
+    service.loginRejected(ROOT)
+    assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+    assert.equal((await service.start(ROOT)).outcome, 'signed-in')
+    assert.equal(spawned.some(c => c.args[1] === 'logout'), false)
+  })
+
+  it('without a rejection, a signed-in member\'s press changes nothing (no sign-out)', async () => {
+    const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM] })
+    assert.equal((await service.start(ROOT)).outcome, 'signed-in')
+    assert.equal(spawned.some(c => c.args[1] === 'logout' || c.args[1] === 'login'), false)
+  })
+
+  it('a sign-out that does not end even after SIGKILL starts no login beside it', async () => {
+    const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM], logoutTimeoutMs: 10, deafLogout: true })
+    service.loginRejected(ROOT)
+    assert.equal((await service.start(ROOT)).outcome, 'timed-out')
+    assert.equal(spawned.find(c => c.args[1] === 'logout')!.killed, 'SIGKILL')
+    assert.equal(spawned.some(c => c.args[1] === 'login'), false)
+  })
+
+  it('やめる during the sign-out stops it and ends cancelled with no login started', async () => {
+    const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM] })
+    service.loginRejected(ROOT)
+    const pending = service.start(ROOT)
+    await until(() => spawned.some(c => c.args[1] === 'logout'))
+    assert.equal(service.cancel(), true)
+    assert.equal(spawned.find(c => c.args[1] === 'logout')!.killed, 'SIGTERM')
+    assert.equal((await pending).outcome, 'cancelled')
+    assert.equal(spawned.some(c => c.args[1] === 'login'), false)
+  })
+})
+
 describe('the chat\'s gate', () => {
   const installed: ClaudeCodeStatus = { available: true, authenticated: true, cliPath: '/x/claude', version: 'installed', error: null, checkedAt: 0 }
   it('stops the chat only for the CLI\'s plain signed-out; unknown and unsupported open it as before', () => {
-    const ready = (signIn: { state: 'signed-in' | 'signed-out' | 'unknown' }, signInSupported: boolean) => claudeCodeReady(withSignIn(installed, { signIn, signInSupported }))
+    const ready = (signIn: { state: 'signed-in' | 'signed-out' | 'unknown' | 'rejected' }, signInSupported: boolean) => claudeCodeReady(withSignIn(installed, { signIn, signInSupported }))
     assert.equal(ready({ state: 'signed-in' }, true), true)
     assert.equal(ready({ state: 'unknown' }, true), true)
     assert.equal(ready({ state: 'unknown' }, false), true)
     assert.equal(ready({ state: 'signed-out' }, true), false)
+    // A login Anthropic refuses: the gate asks to sign in again instead of opening a chat that fails every turn.
+    assert.equal(ready({ state: 'rejected' }, true), false)
     assert.equal(claudeCodeReady(withSignIn({ ...installed, available: false }, { signIn: { state: 'signed-in' }, signInSupported: true })), false)
   })
 })

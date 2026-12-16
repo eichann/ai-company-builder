@@ -7,7 +7,7 @@ import type { AuthMode, CodexStatus } from '../../../../shared/agent'
 import { agentCan } from '../../../../shared/agents/registry'
 import { latestMemberText, type ConversationMessage } from '../../../../shared/agents/second-opinion'
 import { promptSuggestionSetting } from '../../../shared/lib/promptSuggestionSetting'
-import { useEffect, useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { useContext, useEffect, useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import type { DroppedRecordRef } from '../../../../shared/record-drop'
 import { topicOnDrop, withPendingRecord } from '../recordDrop'
@@ -61,6 +61,9 @@ import { appInstructionOf, type AppInstruction } from '../../../../shared/app-in
 import { isAutomaticStartMessage } from '../chatSessionMessages'
 import { inlineFixTurnAnswer, turnEndOf, type InlineFixReply, type TurnEndReply } from '../../../../shared/inline-fix'
 import { chatErrorText } from '../chatErrorText'
+import { isClaudeLoginRejectedText } from '../../../../shared/claude-sign-in'
+import { ClaudeSignInContext } from '../claudeSignInContext'
+import { ClaudeLoginRejectedCard } from './ClaudeLoginRejectedCard'
 import { replyAsksTheMember } from '../aiTurns'
 import { useRelayDelivery } from '../hooks/useRelayDelivery'
 import { isAutomaticConsultation } from '../automaticConsultationsStore'
@@ -297,6 +300,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // open — a later turn never makes an earlier one 'ended': their words are never raised to an answer where notes fold
   // (`KeptConversation.foldNotes`). Known only live: a stored reply reads as ended.
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set())
+  const signInState = useContext(ClaudeSignInContext)
+  const signInRef = useLatestRef(signInState)
   const { messages, sendMessage, status, stop, setMessages, error, regenerate } = useStreamingChat(transport, ({ messages: finishedMessages, message, isAbort, isDisconnect, isError, finishReason }) => {
     lastTurnAbortedRef.current = isAbort || isDisconnect || isError
     if (message?.role === 'assistant') {
@@ -316,7 +321,12 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     completeHandoffTurn(conversation, companyIdRef, { finishedMessages, message, isAbort, isDisconnect, isError, finishReason })
     // Fetch and store Claude CLI session ID for resume persistence
     persistAgentSession(conversation, chatServer, currentCompany?.id)
-  }, err => { requestErrorRef.current = err })
+  }, err => {
+    requestErrorRef.current = err
+    // Anthropic refused the Claude login: the chat's status is asked again, so the card names the account signed in
+    // now and 「AI の番」 waits instead of failing again.
+    if (isClaudeLoginRejectedText(err instanceof Error ? err.message : undefined)) signInRef.current?.recheck()
+  })
   const { pendingApproval, respondToApproval } = useToolApprovals(appSessionIdRef, status)
 
   useRateLimitsRefresh(chatServer, authMode, authModeRef)
@@ -813,6 +823,12 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // A kept conversation never goes on by itself: a turn that failed, or one the app closed in the middle of (the member's
   // words are last, with no reply), shows 止まりました until the member presses ［続ける］.
   const lastMessage = messages[messages.length - 1]
+  // The turn failed because Anthropic no longer accepts the Claude login: the sign-in card shows in the error's place
+  // (outside the chat panel, where nobody can sign in, the error's words show as they are).
+  const loginRejected = !!signInState && status === 'error' && isClaudeLoginRejectedText(error?.message)
+  // An automatic 「AI の番」 run is sent again by its runner (its claim and narrowed tools), never by a plain resend here.
+  const automaticStart = loginRejected && (messages.some(message => message.role === 'user' && isAutomaticStartMessage(message))
+    || (!!companyIdRef.current && !!appSessionIdRef.current && !!userId && isAutomaticConsultation(companyIdRef.current, userId, appSessionIdRef.current)))
   const stoppedTurn = !!kept && !running && !isRestoringSession && historyReadyRef.current && queuedSends.length === 0
     && (status === 'error' || (status === 'ready' && lastMessage?.role === 'user' && !appLineOf(lastMessage)))
   const continueTurn = useCallback(() => {
@@ -887,13 +903,17 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         </div>
       )}
       {/* Error Banner */}
-      {status === 'error' && error && (
+      {status === 'error' && error && (loginRejected ? (
+        <div className="flex-shrink-0 px-3 pt-2">
+          <ClaudeLoginRejectedCard onRetry={automaticStart ? undefined : () => void handleRegenerate()} />
+        </div>
+      ) : (
         <div className="flex-shrink-0 px-4 py-2 bg-danger-bg border-b border-danger-border">
           <div className="text-sm text-danger-text">
             {chatErrorText(error.message, e => t('chat.errorOccurred', { error: e }))}
           </div>
         </div>
-      )}
+      ))}
 
       {/* A kept conversation's turn that stopped (an error, or the app closed mid-turn) waits for the member's press. */}
       {stoppedTurn && (

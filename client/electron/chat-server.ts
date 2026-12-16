@@ -1032,6 +1032,20 @@ export async function startChatServer(config: ChatServerConfig) {
       console.warn(`[chat-server] Turn refused by the provider's safety system (${own ? 'conversation starts afresh' : 'general words'})`)
       return refused.words
     }
+    // The provider no longer accepts the agent's sign-in (a revoked or expired login, an account removed from the
+    // company's organisation): the agent's words, which the chat answers with its sign-in card; told once.
+    let signInRejected: { words: string } | undefined
+    const signInTurn = { workingDirectory: workingDirectory || undefined, startedAt: Date.now() }
+    const signInWords = (error: unknown): string | undefined => {
+      if (signInRejected) return signInRejected.words
+      let words: string | undefined
+      try { words = connection.signInRejected?.(error, signInTurn) } catch { words = undefined }
+      if (!words) return undefined
+      signInRejected = { words }
+      console.warn('[chat-server] Turn failed: the provider does not accept the sign-in')
+      return words
+    }
+    const errorWords = (error: unknown): string | undefined => refusalWords(error) ?? signInWords(error)
     let result
     try { result = streamText({
       abortSignal: running.signal,
@@ -1050,12 +1064,17 @@ export async function startChatServer(config: ChatServerConfig) {
           agentSessionMap.set(appSessionId, { providerId: authMode, id: metadata.sessionId, modelId })
         }
       },
-      onFinish: () => release('finished'),
+      onFinish: ({ finishReason }) => {
+        release('finished')
+        // A turn the provider answered: its sign-in works (a rejection remembered earlier is forgotten).
+        if (!signInRejected && finishReason !== 'error') { try { connection.signInAccepted?.(signInTurn) } catch { /* side information only */ } }
+      },
       onAbort: () => release('failed'),
       onError: ({ error }) => {
         release()
-        console.error('[chat-server] Stream error:', error instanceof Error ? error.message : 'unknown')
-        refusalWords(error)
+        // A refused sign-in's words may carry the CLI's account details: logged by kind only.
+        const words = errorWords(error)
+        console.error('[chat-server] Stream error:', signInRejected && words === signInRejected.words ? 'the provider refused the sign-in' : error instanceof Error ? error.message : 'unknown')
       },
     }) } catch (error) { release(); throw error }
 
@@ -1069,7 +1088,7 @@ export async function startChatServer(config: ChatServerConfig) {
       ownsConversation: connection.ownsConversation,
       inject: injector,
       label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
-      onError: error => refusalWords(error) ?? (error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。'),
+      onError: error => errorWords(error) ?? (error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。'),
     })
   }
 

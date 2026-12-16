@@ -29,6 +29,7 @@ type Control = {
   settleUndone: Array<[string, string, number]>
   apiKeyReads: number
   summaryReads: number
+  rejectLoginNext: boolean
   historyChanged(change: { companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }): void
 }
 declare global { interface Window { __acbChat: Control } }
@@ -740,6 +741,33 @@ test('not signed in: 「Claude にログインする」 signs in where the chat 
   expect(calls.startRoots).toHaveLength(1)
   expect(calls.startRoots[0]).toBeTruthy()
   expect(calls.statusRoots.every(root => root === calls.startRoots[0])).toBe(true)
+})
+
+// Owner report 2026-12-16: an account removed from the company's Claude organisation still read as signed in, so no
+// sign-in card ever showed and every turn failed. The failed turn shows the card in place, with the account signed in
+// now; ［ログインし直す］ signs in again where the chat runs, and ［もう一度送る］ sends the failed message again.
+test('a turn Anthropic refused for its login shows the sign-in card in place, and the message goes again after signing in', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+  await expect(input(page)).toBeVisible({ timeout: 15_000 })
+  await chat(page, c => { c.rejectLoginNext = true })
+  await send(page, '見積書を作って')
+  await expect(page.getByText('Claude にログインし直してください').locator('visible=true')).toBeVisible()
+  await expect(page.getByText('会社の組織から外れたアカウントや、期限切れのことがあります').locator('visible=true')).toBeVisible()
+  // The account signed in now, as main's status names it (asked again when the card arrived).
+  await expect(page.getByText('いまログインしているアカウント: old@example.com（前の会社）').locator('visible=true')).toBeVisible()
+  // The provider's words are not what the member reads.
+  await expect(page.getByText('エラーが発生しました').locator('visible=true')).toHaveCount(0)
+  await page.getByRole('button', { name: 'ログインし直す' }).locator('visible=true').click()
+  const calls = await page.evaluate(() => (window as unknown as { __acbSignIn: { startRoots: unknown[] } }).__acbSignIn)
+  expect(calls.startRoots).toHaveLength(1)
+  expect(calls.startRoots[0]).toBeTruthy()
+  const chats = () => chat(page, c => c.requests.filter(r => r.path === '/api/chat').length)
+  expect(await chats()).toBe(1)
+  await page.getByRole('button', { name: 'もう一度送る' }).locator('visible=true').click()
+  await expect.poll(chats).toBe(2)
+  await expect(page.getByText('Claude にログインし直してください').locator('visible=true')).toHaveCount(0)
+  await chat(page, c => { c.send({ type: 'text-start', id: 't1' }); c.text('t1', 'たたき台を作りました。'); c.send({ type: 'text-end', id: 't1' }); c.finish() })
+  await expect(page.getByText('たたき台を作りました。').locator('visible=true')).toBeVisible()
 })
 
 // The owner's startup of 0.7.8 (2026-12-04): 「API キーは保存されている？」 held main for 8 s (the OS keychain), and every

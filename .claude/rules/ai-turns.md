@@ -358,7 +358,10 @@ The execution state lives on the server; the AI still runs only here.
 Checked in this order: setting off → nothing (except a meeting the member asked to be read
 themselves: the queue's `asked`, from ［AI に読ませる］ or their own 「次から自動で読む」 series, `minutes.md`
 "In the app" — the press is the start; the others' rows still say the setting is off, `autoOff`); nothing waiting → nothing; agent without
-`recordActions` → told 「…Claude Code が必要です」 (Codex never starts one); not signed in → told;
+`recordActions` → told 「…Claude Code が必要です」 (Codex never starts one); a login Anthropic refuses (main's status
+`rejected`, `chat-and-agents.md` "A login Anthropic stopped accepting") → `login-rejected`, told the chat's
+`CLAUDE_LOGIN_REJECTED_WORDS` (nothing starts until the member signs in again; the run that met it settles as any failed
+run); not signed in → told;
 the stop policy not confirmed by the server (`stopConfirmed`, owner decision 2026-11-09 — also for
 what the member asked for, since the run itself has no person present) → told
 `STOP_UNCONFIRMED_TEXT` 「止める設定をサーバーで確かめられないため、AI の番を自動では始めていません。

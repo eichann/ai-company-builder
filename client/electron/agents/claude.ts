@@ -62,6 +62,7 @@ import { claudeCompactionReport, compactionTokens, type CompactionSettingReport,
 import { turnToolEvents } from './tool-events'
 import { createDeniedCallWatcher, recordCanUseTool, recordPreToolUse, recordToolEnd, verdict, type ToolVerdict } from './claude-tool-events'
 import { withoutBrokerEnv } from '../../shared/broker-env'
+import { CLAUDE_LOGIN_REJECTED_WORDS, isClaudeLoginRejected } from '../../shared/claude-sign-in'
 import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
@@ -73,6 +74,8 @@ type StreamPart = Awaited<ReturnType<ReturnType<typeof claudeCode>['doStream']>>
 export interface ClaudeConnectionConfig extends AgentHostConfig {
   getPermissionMode: () => PermissionMode
   isClaudeCodeAuthenticated: () => boolean
+  /** Told when a turn shows Anthropic refusing the login, and when one ends well (services/claude-sign-in.ts). */
+  claudeLogin?: { rejected(cwd: string | undefined): void; accepted(startedAt: number): void }
   getClaudeCodeCliPath: () => string
   /** A managed settings source names `sandbox` (claude-managed-settings.ts); tests inject it. */
   managedSandboxPresent?: () => boolean
@@ -249,7 +252,8 @@ const API_ERROR_HEAD = 'API Error'
 
 /**
  * The CLI also writes the refusal as the reply's text (a synthetic assistant line) before the error: that English line is
- * left out, so only the chat's plain words show (`AgentConnection.isSafetyRefusal`). A text block is held only while it
+ * left out, so only the chat's plain words show (`AgentConnection.isSafetyRefusal`); so is its 「API Error: 401 … Please
+ * run /login」 line for a login Anthropic refuses (`AgentConnection.signInRejected`). A text block is held only while it
  * may still be one — its start matches "API Error" — and passes as it was otherwise; any other "API Error" line passes.
  */
 export function withoutRefusalText<P extends { type: string }>(): TransformStream<P, P> {
@@ -270,11 +274,15 @@ export function withoutRefusalText<P extends { type: string }>(): TransformStrea
         return
       }
       held.delete(idOf(part))
-      if (isClaudeSafetyRefusal({ message: h.text })) return
+      if (isClaudeSafetyRefusal({ message: h.text }) || isClaudeLoginRejected({ message: h.text })) return
       flush(h, controller)
       controller.enqueue(part)
     },
-    flush(controller) { for (const h of held.values()) flush(h, controller); held.clear() },
+    // A held text the stream never closed (an error came instead) is dropped the same way when it is the refusal's line.
+    flush(controller) {
+      for (const h of held.values()) if (!isClaudeSafetyRefusal({ message: h.text }) && !isClaudeLoginRejected({ message: h.text })) flush(h, controller)
+      held.clear()
+    },
   })
 }
 
@@ -292,6 +300,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       return text.split('\n').some(line => line.trim() === `No conversation found with session ID: ${sessionId}`)
     },
     isSafetyRefusal: isClaudeSafetyRefusal,
+    signInRejected(error, turn) {
+      if (isClaudeSafetyRefusal(error) || !isClaudeLoginRejected(error)) return undefined
+      config.claudeLogin?.rejected(turn.workingDirectory)
+      return CLAUDE_LOGIN_REJECTED_WORDS
+    },
+    signInAccepted: turn => config.claudeLogin?.accepted(turn.startedAt),
     createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
@@ -783,7 +797,14 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       }
 
       const primary = createNative(permissionMode)
-      if (!existingCliSessionId && requestedMode !== 'auto' && !enforced) return primary.model
+      if (!existingCliSessionId && requestedMode !== 'auto' && !enforced) return wrapLanguageModel({ model: primary.model, middleware: {
+        specificationVersion: 'v3',
+        // The plain turn too: the provider's synthetic line for a refusal or a refused login never shows as the reply.
+        wrapStream: async ({ doStream }) => {
+          const result = await doStream()
+          return { ...result, stream: result.stream.pipeThrough(withoutRefusalText<StreamPart>()) }
+        },
+      } })
       // The fallback notice is shown once per conversation, as soon as it applies,
       // outside any open text block.
       const takeNotice = (text: string | undefined) => {
