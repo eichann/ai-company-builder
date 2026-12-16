@@ -25,7 +25,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   RELAY_ID_RE, RELAY_MAX_CHARS, RELAY_QUOTE_MAX_CHARS, relayAuthorized, relayMaySteer, relayMessageId, relayMessageText, relaySteerPartId, relayTargetRefusal,
-  type RelayAuthority, type RelayDelivery, type RelayMark, type RelayOffer, type RelayRefusal, type RelaySource,
+  type RelayAuthority, type RelayDelivery, type RelayMark, type RelayOffer, type RelayRefusal, type RelaySource, type RelaySteerStatus,
 } from '../../../shared/relay'
 
 export type { RelayOffer }
@@ -59,10 +59,16 @@ export interface RelayDeliveryPort {
 /**
  * Pushing words into the target's running turn (main's chat turns, `steerRelay`): only a turn of that company's
  * consultation that runs now; `unavailable` when none can take them (none runs, the agent cannot steer — the api-key
- * mode), `not-delivered` when the turn ended before its AI read them. Absent: never into a running turn.
+ * mode), `not-delivered` when the turn ended before its AI read them, `unsure` when the agent could not tell. Absent:
+ * never into a running turn.
  */
 export interface RelaySteerPort {
-  steer(companyId: string, sessionId: string, text: string, mark: RelayMark): Promise<'delivered' | 'not-delivered' | 'unavailable'>
+  steer(companyId: string, sessionId: string, text: string, mark: RelayMark): Promise<RelaySteerStatus>
+  /**
+   * Takes words the turn did not read out of the consultation's stored history, so "never twice" does not count them
+   * when they go again (the tab that holds the conversation takes them out of what it shows when it gets the offer).
+   */
+  forgetUnread(companyId: string, sessionId: string, mark: RelayMark): void
 }
 
 export interface RelayPass {
@@ -159,16 +165,19 @@ export function createRelayMouth(deps: RelayMouthDeps) {
    * but its own tab, which has no offer yet).
    */
   const steerFirst = async (port: RelaySteerPort, relayId: string, entry: Live, offer: RelayOffer): Promise<void> => {
-    let status: 'delivered' | 'not-delivered' | 'unavailable' | 'broken'
-    try { status = await port.steer(entry.companyId, entry.sessionId, offer.text, offer.mark) } catch { status = 'broken' }
+    let status: RelaySteerStatus
+    try { status = await port.steer(entry.companyId, entry.sessionId, offer.text, offer.mark) } catch { status = 'unsure' }
     if (live.get(relayId) !== entry || entry.state !== 'sending') return
-    if (status === 'delivered' || status === 'broken') {
-      // Read in the running turn; or the push broke after it may have arrived: 「届いたか分からない」, never sent twice.
+    if (status === 'delivered' || status === 'unsure') {
+      // Read in the running turn; or it may have arrived (the push broke, the agent could not tell): 「届いたか分からない」,
+      // never sent twice by itself.
       live.delete(relayId)
-      if (status === 'broken') log.warn('[relay] pushing the words into the running turn broke')
-      record(relayId, entry, status === 'delivered' ? 'delivered' : 'unsure')
+      if (status === 'unsure') log.warn('[relay] whether the running turn read the words is not known')
+      record(relayId, entry, status)
       return
     }
+    // Not read: out of the stored history first, so a later press is not taken for 「届いていた」.
+    if (status === 'not-delivered') try { port.forgetUnread(entry.companyId, entry.sessionId, offer.mark) } catch { log.warn('[relay] unread words could not be taken out of the history') }
     // Not written back to waiting: it stays 「送るところ」 (after a restart 「届いたか分からない」), never sent twice.
     if (!record(relayId, entry, 'pending')) { live.delete(relayId); return }
     entry.state = 'pending'

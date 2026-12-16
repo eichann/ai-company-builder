@@ -92,6 +92,24 @@ export function historyHasRelay(messages: readonly { id?: unknown; steerInstruct
   return messages.some(m => m.id === messageId || (m.steerInstructions ?? []).some(s => s.id === messageId))
 }
 
+/** How a push into a running turn went (chat-turns.ts `steerRelay`): `unsure` when the agent could not tell. */
+export type RelaySteerStatus = 'delivered' | 'not-delivered' | 'unavailable' | 'unsure'
+
+/**
+ * The stored messages without a relay pushed into a turn that did not read it (its steering record by the relay's
+ * message id), or null when none holds it: "never twice" must not count words the AI never read.
+ */
+export function withoutRelaySteer<M extends { steerInstructions?: readonly { id?: unknown }[] }>(messages: readonly M[], messageId: string): M[] | null {
+  if (!messages.some(m => (m.steerInstructions ?? []).some(s => s.id === messageId))) return null
+  return messages.map(m => {
+    const kept = (m.steerInstructions ?? []).filter(s => s.id !== messageId)
+    if (kept.length === (m.steerInstructions ?? []).length) return m
+    const next = { ...m, steerInstructions: kept }
+    if (!kept.length) delete (next as { steerInstructions?: unknown }).steerInstructions
+    return next
+  })
+}
+
 /** The mark a message id carries, or null. */
 export function relayMarkOfId(messageId: unknown): RelayMark | null {
   if (typeof messageId !== 'string') return null
@@ -299,29 +317,40 @@ function withLines(text: string): string {
 }
 
 /** The person's request to pass the words on, said in their own words: 「…に伝えて」「…って言っといて」「…に知らせて」. */
-const TELL_VERB = /(?:伝え|言っ|知らせ)(?:て|と(?:い|け))/u
-/** After that request, in its sentence: a negation, a stop, a wait or a condition turns it into something else. */
-const TELL_TURNED = /(?:ない|なく|なかっ|なけれ|ません|ず|ぬ|やめ|止め|待っ|たら|なら|れば|ても|でも|か)/u
-/** The person asked for later, not now: words outside the ones passed on that put it after the work. */
-const TELL_LATER = /あとで|後で|終わってから|終わったら|済んでから|済んだら|落ち着いたら|手が空いたら|次の番/u
+/**
+ * The request to tell, as an affirmative allow-list (never a list of negations: 「伝えてはダメ」「伝えてある」「伝えてもいい？」
+ * are none of these): 伝えて／言って／知らせて, 〜といて／ておいて／とけ, with ください／ほしい／くれ／お願い and a final particle.
+ */
+const TELL_REQUEST = '(?:伝え|言っ|知らせ)(?:ておいて|ておけ|といて|とけ|て)(?:ください|下さい|ほしい|欲しい|くれ|お願いします|お願い)?'
+/** Form A, between the name and the words: only 「の相談に、」 and its like (nothing else may come between). */
+const TELL_NAME_TO_WORDS = /^(?:の相談|の件|のほう|の方)?[にへ]?も?[、,，\s]*[「『"“]?$/u
+/** Form A: <name>に、<words>」と伝えて — what follows the words is only the quote's end, と／って and the request. */
+const TELL_AFTER_WORDS = new RegExp(`^[」』"”]?[、,，\\s]*(?:と|って|とか)?[、,，\\s]*${TELL_REQUEST}[ねよなー〜～!！\\s]*$`, 'u')
+/** Form B: <name>に伝えて：<words> — the request right after the name, the words last. */
+const TELL_BEFORE_WORDS = new RegExp(`^(?:の相談|の件|のほう|の方)?[にへ]?も?[、,，\\s]*${TELL_REQUEST}[：:、,，\\s]*[「『"“]?$`, 'u')
+const TELL_END_OF_WORDS = /^[」』"”]?[ねよ!！\s]*$/u
+/** The person asked for later, or on a condition: words before the name, in its sentence, that put it after something. */
+const TELL_LATER = /あとで|後で|終わって|終わったら|終わり|済んで|済んだら|落ち着いたら|手が空いたら|次の番|次第|たら|なら|れば|場合|とき|時は|もし|仮に|万一/u
+const QUOTE_OPEN = /[「『“]/gu
+const QUOTE_CLOSE = /[」』”]/gu
 
 /**
  * Whether the person explicitly asked that the words be told to the consultation they named (owner decision
  * 2026-12-17 A: 「〇〇の相談に伝えて」) — the one case words may go **into that consultation's running turn** (Claude
  * streaming input, Codex `turn/steer`) instead of waiting for its next one. Only the person's own words passed on
- * (`own-words` authority, never とまり's wording, never with a quote, never a press of とまり's proposal): in one of their
- * texts of this turn, in the sentence that names the target (`naming`, verbatim), a request to tell (`TELL_VERB`) follows
- * the name; nothing after that request turns it around (`TELL_TURNED`), nothing before the name makes it a condition
- * (`CONDITIONAL_BEFORE`), and nothing in the sentence outside the words passed on asks for later (`TELL_LATER`). Every
- * place the name occurs must agree. Anything else: the words go as the target's next turn, as before (the safe side —
- * steering only changes when they arrive, never whether).
+ * (`own-words` authority, never とまり's wording, never with a quote, never a press of とまり's proposal). In every place
+ * the name (`naming`, verbatim) occurs in their texts of this turn, its sentence — not a question, the name not inside a
+ * quotation — holds the words passed on and the affirmative request to tell them, in one of two shapes: 「<name>に、<words>
+ * と伝えて」 (`TELL_NAME_TO_WORDS`, `TELL_AFTER_WORDS`) or 「<name>に伝えて：<words>」 (`TELL_BEFORE_WORDS`); nothing in that sentence outside the
+ * words makes it later or conditional (`TELL_LATER`). Anything else: the words go as the target's next turn, as before
+ * (the safe side — steering only changes when they arrive, never whether).
  */
 export function relayMaySteer(words: string, authority: RelayAuthority | null | undefined, body: { quote?: string; wording?: unknown } = {}): boolean {
   if (!authority || authority.kind !== 'own-words' || body.quote !== undefined || body.wording !== undefined) return false
   if (typeof words !== 'string' || typeof authority.naming !== 'string' || !isOwnWordsFragment(authority.naming, authority.ownWords)) return false
   const naming = withLines(authority.naming)
-  const said = withLines(words)
-  if (!naming || naming.includes('\n')) return false
+  const said = withLines(words).trim()
+  if (!naming || naming.includes('\n') || !said || said.includes('\n')) return false
   let found = false
   for (const raw of authority.ownWords.texts) {
     const text = withLines(raw)
@@ -330,14 +359,20 @@ export function relayMaySteer(words: string, authority: RelayAuthority | null | 
       for (let i = at - 1; i >= 0; i--) if (SENTENCE_EDGE.test(text[i])) { sentenceStart = i + 1; break }
       const rest = text.slice(at + naming.length)
       const restEnd = rest.search(SENTENCE_EDGE)
-      // The sentence after the name, without the words passed on (they may say anything: 「…しないで、と伝えて」).
-      const after = (restEnd === -1 ? rest : rest.slice(0, restEnd)).replace(said, '\u0000')
-      const verb = TELL_VERB.exec(after)
-      if (!verb) return false
-      const tail = after.slice(verb.index + verb[0].length)
-      if (TELL_TURNED.test(tail)) return false
-      if (CONDITIONAL_BEFORE.test(text.slice(sentenceStart, at))) return false
-      if (TELL_LATER.test(text.slice(sentenceStart, at).replace(said, '\u0000')) || TELL_LATER.test(after)) return false
+      // A question (「伝えてもいい？」) asks, it does not ask to tell.
+      if (restEnd !== -1 && /[？?]/u.test(rest[restEnd])) return false
+      const before = text.slice(sentenceStart, at)
+      // The name inside a quotation: an example or someone else's words, not the request.
+      if ((before.match(QUOTE_OPEN)?.length ?? 0) > (before.match(QUOTE_CLOSE)?.length ?? 0)) return false
+      const after = restEnd === -1 ? rest : rest.slice(0, restEnd)
+      const w = after.indexOf(said)
+      // The words passed on must be in this very request (not in another sentence: 「…と伝えて。<words>は私のメモ」).
+      if (w === -1) return false
+      const between = after.slice(0, w)
+      const post = after.slice(w + said.length)
+      const shaped = (TELL_NAME_TO_WORDS.test(between) && TELL_AFTER_WORDS.test(post))
+        || (TELL_BEFORE_WORDS.test(between) && TELL_END_OF_WORDS.test(post))
+      if (!shaped || TELL_LATER.test(before)) return false
       found = true
     }
   }

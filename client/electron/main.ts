@@ -70,7 +70,7 @@ import { companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/com
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
 import { createRelayMouth, type RelayTargets } from './features/relay/mouth'
-import { historyHasRelay } from '../shared/relay'
+import { historyHasRelay, relayMessageId, withoutRelaySteer } from '../shared/relay'
 import { createMadeFiles } from './features/chat/made-files'
 import { registerRelayCardIpc, registerRelayIpc } from './features/relay/ipc'
 import { registerSkillsIpc } from './features/skills/ipc'
@@ -829,7 +829,14 @@ const madeFiles = createMadeFiles()
 const relayMouth = createRelayMouth({
   targets: relayTargets,
   // Words the member asked とまり to tell a consultation go into its running turn (owner 2026-12-17 A; relay.ts).
-  steer: { steer: async (companyId, sessionId, text, mark) => (chatTurns ? (await chatTurns.steerRelay(sessionId, companyId, text, mark)).status : 'unavailable') },
+  steer: {
+    steer: async (companyId, sessionId, text, mark) => (chatTurns ? (await chatTurns.steerRelay(sessionId, companyId, text, mark)).status : 'unavailable'),
+    forgetUnread: (companyId, sessionId, mark) => {
+      const session = chatHistory.history.get(companyId, sessionId)
+      const messages = session ? withoutRelaySteer(session.messages, relayMessageId(mark)) : null
+      if (session && messages) { chatHistory.history.save(companyId, { ...session, messages }); chatHistory.events.changed({ companyId, sessionId, kind: 'save' }) }
+    },
+  },
   port: {
     offer: offer => {
       const contents = webContentsForSession(offer.sessionId)

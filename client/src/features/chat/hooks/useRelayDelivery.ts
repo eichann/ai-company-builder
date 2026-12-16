@@ -94,7 +94,6 @@ export function useRelayDelivery(deps: {
           if (await requeueRelay(offer.relayId, offer.companyId, offer.sessionId)) backInQueue(offer)
           return
         }
-        if (offer.unreadSteerPartId) depsRef.current.dropSteerPart?.(offer.unreadSteerPartId)
         const flight = { offer, finished: false }
         inFlightRef.current = flight
         startingRef.current = false
@@ -114,10 +113,13 @@ export function useRelayDelivery(deps: {
   const take = useCallback((value: unknown) => {
     const offer = readRelayOffer(value)
     if (!offer) return
+    // Pushed into a turn that ended before its AI read them: out of the conversation at once (never shown as read, never
+    // kept as 「届いていた」), whether they go next or are taken back.
+    if (offer.unreadSteerPartId) depsRef.current.dropSteerPart?.(offer.unreadSteerPartId)
     const known = queueRef.current.some(o => o.relayId === offer.relayId) || inFlightRef.current?.offer.relayId === offer.relayId
     if (!known) queueRef.current = [...queueRef.current, offer]
     void deliverNext()
-  }, [deliverNext])
+  }, [depsRef, deliverNext])
 
   useIpcEvent(onRelayOffer, offer => {
     const tab = depsRef.current.read()

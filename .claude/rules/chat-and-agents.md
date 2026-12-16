@@ -1271,19 +1271,26 @@ field (`StoredAppCards`, part of `ChatSession` messages; the names are released 
   words; `relayWordsOf` takes the frame off for the bubble).
 - **Into a running turn only when the person asked to tell it** (owner decision 2026-12-17 A): `relayMaySteer` (pure,
   `relay.ts`) — `own-words` authority only (never `pressed`, `basis`, a quote or とまり's wording), and in **every** place
-  the naming occurs in the person's own texts, the same sentence after it holds a request to tell (`TELL_VERB`:
-  伝えて／言って／知らせて, 〜といて／とけ) with nothing after the verb that turns it (`TELL_TURNED`: negation, condition,
-  question), nothing before the name making it a condition (`CONDITIONAL_BEFORE`) and nothing asking for later
-  (`TELL_LATER`: あとで, 終わってから, 済んだら …); the words passed on are left out of that look, so they may say no
+  the naming occurs in the person's own texts, its sentence (not a question, the name not inside a quotation) holds the
+  words passed on **and** an affirmative request to tell them, in one of two shapes: 「<name>（の相談）に、<words>と伝えて」
+  (`TELL_NAME_TO_WORDS` + `TELL_AFTER_WORDS`) or 「<name>に伝えて：<words>」 (`TELL_BEFORE_WORDS`); the request is an
+  allow-list (`TELL_REQUEST`: 伝えて／言って／知らせて, 〜といて／ておいて／とけ, ください／お願い — so 「伝えてはダメ」
+  「伝えてある」「伝えてもいい？」 never match), and nothing before the name in its sentence asks for later or sets a
+  condition (`TELL_LATER`: あとで, 終わってから, 次第, たら, なら, もし …). The words may say no
   themselves. Then the mouth (`RelayMouthDeps.steer`, main.ts → `chatTurns.steerRelay`) writes `sending` **before** the
   push and answers `waiting` with `steering: true`; `steerRelay` puts it only into a running, not stopped response of
   that company's consultation (`running` with the same `appSessionId` and `companyId`), as the steer record
   `{ id: relayMessageId(mark), text }` under part id `relaySteerPartId(mark)` — main decides it, the renderer never marks
   words as relayed. Read → `delivered`, never offered. `unavailable` (no turn, an agent without steering — the API key —
   , not taken) → back to `pending` and offered to the tab as below. `not-delivered` (the turn ended before the AI read
-  it) → the same, with the offer's `unreadSteerPartId` (`readRelayOffer` keeps only the relay's own) so the tab
-  removes the unread part before sending it (`useRelayDelivery` `dropSteerPart`). A push that threw → `unsure` (it may
-  have arrived), never sent again by itself. In the target it reads 「とまりから（あなたの頼み）」 (`STEERED_RELAY_LABEL`,
+  it) → main first takes the unread record out of the stored history (`RelaySteerPort.forgetUnread`,
+  `withoutRelaySteer`; so a later press is not taken for 「届いていた」 even when no window takes the offer), then the
+  same, with the offer's `unreadSteerPartId` (`readRelayOffer` keeps only the relay's own) so the tab removes the
+  unread part as soon as it gets the offer (`useRelayDelivery` `dropSteerPart`). `unsure` → 「届いたか分からない」, never
+  sent again by itself: a push that threw, or one the agent could not confirm — `SteerOutcome`'s `…-unconfirmed`
+  (`agents/steering.ts`): a Claude CLI without lifecycle frames, a Codex `turn/steer` sent but never answered
+  (`CodexRpcUnanswered`: timeout, closed connection). The member's own steering reads those as before
+  (`memberSteerStatus`). In the target it reads 「とまりから（あなたの頼み）」 (`STEERED_RELAY_LABEL`,
   `SteerInstruction` by `steeredRelayMark`; framed apart, never the person's 「作業中に追加した指示」), and
   `steerAsText` gives that label when the conversation moves to another agent. "Never twice" counts a pushed relay
   (`historyHasRelay`: a message id or a stored `steerInstructions` id), so a relay pushed and then cut off by a crash is
