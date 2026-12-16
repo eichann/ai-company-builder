@@ -239,6 +239,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     secondOpinionAllowed: async companyId => secondOpinionAllowed(await deps.agentPolicy.refresh(companyId, { timeoutMs: 3000 })),
     // A narrowed turn (とまり's): no 「もう一方の AI に聞く」, not even told of it (its connection drops the tool too).
     secondOpinionOffered: conversationId => toolsOf(conversationId).secondOpinion,
+    // What the AI is told about sub-agents follows the conversation's own tools (chat-and-agents.md "Sub-agents").
+    ownToolsOf: conversationId => toolsOf(conversationId).ownTools,
     beforeAiTurn: deps.beforeAiTurn,
     getAgentSandbox: async (companyId, root) => {
       const policy = await deps.agentPolicy.refresh(companyId, { timeoutMs: 3000 })
