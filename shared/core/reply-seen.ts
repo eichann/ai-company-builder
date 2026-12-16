@@ -51,8 +51,8 @@ export interface OwnMessageAddressing {
   /** A one-to-one conversation (a chat DM): whatever she writes there is to the other side. */
   direct: boolean
   /**
-   * ACB's own send reported it (`IncomingMessage.sentFromAcb`, never the "may have" guess): a chat reply from the card
-   * is to them by construction; a mail from the card still needs the sender among its recipients.
+   * ACB sent it (its own report, or its connector copy of a send in flight there): a chat reply from the card is to
+   * them by construction; a mail — from the card or not — still needs the sender among its recipients.
    */
   sentFromAcb: boolean
   /** Who wrote what came in, as the record keeps it (mail: the address, normalised; chat: the sender's id); null unknown. */

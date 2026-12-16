@@ -132,8 +132,9 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
   **Written to the one who wrote** (owner decision 2026-12-16: in a thread of several people a message of hers to
   someone else was taken as her reply — the 返事のお願い went to 確かめ中, its draft was put away, and the check then handed
   it over with no draft). Before anything moves, the one rule `shared/core/reply-seen.ts` `addressedToSender` (evidence
-  gathered in `ownMessageSeen` → `OwnMessageSeen.addressed`): ACB's own chat reply from the card (`sentFromAcb` as ACB's
-  send reported it — never the "may have" guess `sentByAcb`; a card **mail** still needs the sender among its
+  gathered in `ownMessageSeen` → `OwnMessageSeen.addressed`): ACB's own chat reply from the card (`sentFromAcb`, or
+  `sentByAcb` — a Slack event of the card reply can come before ACB's report, and another member's mention in it then
+  takes its id, so the report would be a duplicate; a **mail**, from the card or not, still needs the sender among its
   recipients); a chat DM (`dmChannelOf`); the sender as the record keeps it (`from_address`: the first message's writer — mail
   normalised, chat `slack:<user>`) among her To / CC or among the people her chat message mentions (`own` signals carry
   `mentions`: user ids, `!subteam:<id>`, `!here` / `!channel` / `!everyone`; `slackSignalMessage` puts them in `to` as
@@ -147,7 +148,8 @@ owner's own record the subject, the sender and the To / CC addresses (≤ 20 eac
   **Limits**: a mail thread of several writers is judged against the first writer only; a thread ACB started (「返事を
   待つ」: no `from_address` kept) has no known sender, so her own Gmail reply there moves nothing (she presses
   ［ほかで返した］); a chat message that names no one counts after their message even when a message of hers to someone
-  else (not kept) or a colleague's ACB never saw came in between.
+  else (not kept) or a colleague's ACB never saw came in between; a Slack message whose sender Slack did not name
+  (`slack:unknown`, a malformed event) is treated as a known sender.
   **Was it answered** (owner request 2026-12-16: 「来た連絡に返事をしていない」 and 「あなたの番」 kept showing after a reply
   sent straight from Gmail or Slack): one rule, `shared/core/reply-seen.ts`; the service only gathers the evidence
   (`ownMessageSeen`). `answersThread` — not `automated`; its references (or pointer) name exactly one 来た連絡 it may join (a

@@ -723,8 +723,10 @@ export function createInboxService(deps: InboxDeps) {
     const newest = handle.inbox.messagesOf(interaction.id).filter(m => m.occurredAt <= msg.occurredAt)
       .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)).at(-1)
     const addressed = addressedToSender({
-      // Only ACB's own report of its send: the "may have" guess (a send in flight nearby) proves nothing of whom it went to.
-      channel: msg.channel, direct: msg.channel === 'chat' && dmChannelOf(msg.messageId) !== null, sentFromAcb: msg.sentFromAcb === true,
+      // ACB's send, reported or (chat) its connector copy first — a card reply whose Slack event comes before ACB's own
+      // report must still count: another member's mention in it would take its id, and the report would be a duplicate.
+      // A mail is judged by its recipients whatever sent it (the rule ignores this for mail).
+      channel: msg.channel, direct: msg.channel === 'chat' && dmChannelOf(msg.messageId) !== null, sentFromAcb,
       sender: recordSender === null ? null : mail ? normalizeEmail(recordSender) : recordSender,
       addressees: [...msg.to, ...(msg.cc ?? [])].map(p => mail ? normalizeEmail(p.address) : p.address).filter((a): a is string => !!a),
       newestIsTheirs: newest?.direction === 'in',

@@ -2039,6 +2039,21 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
       expect(stateOf(rr).state).not.toBe('closed')
     })
 
+    // Codex review 2026-12-16: a card reply that mentions only a colleague, whose Slack event comes before ACB's own
+    // report, was taken as an aside — the colleague's mention then took its id and the report came as a duplicate.
+    it('a card reply in flight that mentions only a colleague is still the card\'s reply: the AI checks it, the old draft goes', () => {
+      const root = '1793581260.000200'
+      inbox.receive('a', 'u-alice', sig({ threadTs: null }))
+      const [row] = interactions()
+      const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '返事が要る' })).replyRequestId!
+      const h = handle()
+      h.outbound.insertMail({ messageId: 'outbound_message-0003', authorId: 'u-alice', fromEmail: 'alice@acme.example', meetingId: null, bundleId: null, createdAt: TS, finishedAt: null, bodyDeletedAt: null })
+      conn.prepare("INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES ('a', 'outbound_message-0003', 'sending', ?, 1, ?)").run(JSON.stringify({ channel: 'slack', slack_thread: `C0SALES:${root}` }), TS)
+      h.outbound.startSend({ id: 'send-3', messageId: 'outbound_message-0003', version: 1, hash: `sha256:${'0'.repeat(64)}`, by: 'u-alice', startedAt: '2026-11-02T01:01:30.000Z', outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null })
+      inbox.receive('a', 'u-alice', sig({ kind: 'own', threadTs: root, ts: '1793581320.000400', senderSlackUserId: 'U0ALICE', mentions: ['U0CAROL'] }))
+      expect(stateOf(rr).state).toBe('checking')
+    })
+
     it('her reply that also mentions Bob: it closes hers, and Bob still gets his mention', () => {
       inbox.receive('a', 'u-alice', sig({}))
       const [row] = interactions()
