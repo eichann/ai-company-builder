@@ -5,6 +5,7 @@ import { STEER_PART_TYPE, canSteerText, type SteerRecord, type SteerResponse } f
 import { SUGGESTION_WAIT_MS, normalizeSuggestion } from '../shared/prompt-suggestion'
 import { TURN_STOPPED_PART_TYPE, type TurnStopReason } from '../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../shared/agent-stop'
+import { relayMessageId, relaySteerPartId, type RelayMark } from '../shared/relay'
 
 interface Turn {
   steering: ReturnType<typeof createTurnSteering>
@@ -204,6 +205,23 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       return { status, id: record.id }
     },
 
+    /**
+     * Words the relay mouth may push into this consultation's running turn (owner decision 2026-12-17 A,
+     * `shared/relay.ts` `relayMaySteer`). Only a turn of that company's consultation that runs now and is not stopped;
+     * the record's id is the relay's message id (`relayMessageId`), so the reply shows it as 「とまりから」 and "never
+     * twice" finds it. The main process calls it, never a request: no window can make words look relayed.
+     */
+    async steerRelay(appSessionId: string, companyId: string, text: string, mark: RelayMark): Promise<SteerResponse> {
+      const turn = turns.get(appSessionId)
+      const live = [...running].some(r => r.info.appSessionId === appSessionId && r.info.companyId === companyId && !r.controller.signal.aborted)
+      if (!turn || !live || !canSteerText(text)) return { status: 'unavailable' }
+      const record: SteerRecord = { id: relayMessageId(mark), text }
+      const status = await turn.steering.send(record.text, () => {
+        turn.inject.push({ type: STEER_PART_TYPE, id: relaySteerPartId(mark), data: record })
+      })
+      return { status, id: record.id }
+    },
+
     /** The latest turn's suggestion (null: none, or none coming). */
     async suggestion(appSessionId: string): Promise<string | null> {
       const current = suggestions.get(appSessionId)
@@ -221,3 +239,5 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
     },
   }
 }
+
+export type ChatTurns = ReturnType<typeof createChatTurns>

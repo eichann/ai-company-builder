@@ -574,6 +574,9 @@ request / status shapes and their checks, `closeStopsTheAI`), the window registr
   「とまりが伝えました（あなたの頼み）」 for the member's own words, 「とまりが伝えました（とまりの言葉）」 with 「元になったあなたの
   言葉」 and the quoted text apart for とまり's wording (D-O8); an older app shows the latter's whole framed text under its
   own label. Test: `tests/ui/tomari-relay-card.spec.ts` 「とまり's own wording arrives as…」.
+  A relay main pushed into a running turn (`chat-and-agents.md` "Into a running turn only when the person asked") is
+  stored as a `steerInstructions` record whose id is the relay's message id: drawn 「とまりから（あなたの頼み）」 in a frame of
+  its own (`SteerInstruction.tsx`, `data-steered-relay`), never the person's bubble.
 - A message stores its tool calls only as `[Tool: name]` text (plus `toolLines`, see 「Tool rows」); what must survive a restart is a
   record next to `content`: `choicePrompts`, `steerInstructions` (both with `at`),
   `consultationReferences`, `droppedRecords` (records dropped on the input that went with it,

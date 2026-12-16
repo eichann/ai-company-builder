@@ -66,6 +66,7 @@ import { ClaudeSignInContext } from '../claudeSignInContext'
 import { ClaudeLoginRejectedCard } from './ClaudeLoginRejectedCard'
 import { replyAsksTheMember } from '../aiTurns'
 import { useRelayDelivery } from '../hooks/useRelayDelivery'
+import { withoutSteerParts } from '../queuedSends'
 import { isAutomaticConsultation } from '../automaticConsultationsStore'
 import { useAuthStore } from '../../../stores/authStore'
 import { relayMarkOfId, type RelayOffer } from '../../../../shared/relay'
@@ -563,6 +564,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       setMessages(kept)
       return saveRef.current(kept, true)
     },
+    dropSteerPart: partId => setMessages(current => withoutSteerParts(current, new Set([partId]))),
   })
   relayTurnFinishedRef.current = relay.turnFinished
   relayNextRef.current = relay.tryNext

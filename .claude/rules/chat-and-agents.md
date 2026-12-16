@@ -1269,9 +1269,29 @@ field (`StoredAppCards`, part of `ChatSession` messages; the names are released 
   that disagrees with the id or sits on a plain id still takes power away, never gives it back), so no own words, no
   `memberTurn`, no `askedTargets`. For showing and "never twice" the id's mark wins (`relayMarkOf`). Its text is `relayMessageText` (a fixed frame 【とまりからの伝言：ご本人がとまりに頼んだことです】 + the
   words; `relayWordsOf` takes the frame off for the bubble).
-- **Next turn only, never into a running one**: the target's tab sends it as an ordinary next request when
+- **Into a running turn only when the person asked to tell it** (owner decision 2026-12-17 A): `relayMaySteer` (pure,
+  `relay.ts`) — `own-words` authority only (never `pressed`, `basis`, a quote or とまり's wording), and in **every** place
+  the naming occurs in the person's own texts, the same sentence after it holds a request to tell (`TELL_VERB`:
+  伝えて／言って／知らせて, 〜といて／とけ) with nothing after the verb that turns it (`TELL_TURNED`: negation, condition,
+  question), nothing before the name making it a condition (`CONDITIONAL_BEFORE`) and nothing asking for later
+  (`TELL_LATER`: あとで, 終わってから, 済んだら …); the words passed on are left out of that look, so they may say no
+  themselves. Then the mouth (`RelayMouthDeps.steer`, main.ts → `chatTurns.steerRelay`) writes `sending` **before** the
+  push and answers `waiting` with `steering: true`; `steerRelay` puts it only into a running, not stopped response of
+  that company's consultation (`running` with the same `appSessionId` and `companyId`), as the steer record
+  `{ id: relayMessageId(mark), text }` under part id `relaySteerPartId(mark)` — main decides it, the renderer never marks
+  words as relayed. Read → `delivered`, never offered. `unavailable` (no turn, an agent without steering — the API key —
+  , not taken) → back to `pending` and offered to the tab as below. `not-delivered` (the turn ended before the AI read
+  it) → the same, with the offer's `unreadSteerPartId` (`readRelayOffer` keeps only the relay's own) so the tab
+  removes the unread part before sending it (`useRelayDelivery` `dropSteerPart`). A push that threw → `unsure` (it may
+  have arrived), never sent again by itself. In the target it reads 「とまりから（あなたの頼み）」 (`STEERED_RELAY_LABEL`,
+  `SteerInstruction` by `steeredRelayMark`; framed apart, never the person's 「作業中に追加した指示」), and
+  `steerAsText` gives that label when the conversation moves to another agent. "Never twice" counts a pushed relay
+  (`historyHasRelay`: a message id or a stored `steerInstructions` id), so a relay pushed and then cut off by a crash is
+  not sent again (the safe side). 「止めて」 is not steering: the member's ［停止］. Tests: `client/tests/relay-steer.test.ts`,
+  `tests/ui/chat-relay.spec.ts` 「words main pushed into the running turn…」 (mutation-checked).
+- **Otherwise the next turn, never into a running one**: the target's tab sends it as an ordinary next request when
   `relayTabStep` says `deliver` (not while its AI works, asks a question / an approval, or the person's own messages
-  wait); never through steering (Claude `streamInput`, Codex `turn/steer`). The chat server refuses a relayed last
+  wait); never through the member's steering. The chat server refuses a relayed last
   message while a request of that consultation is being prepared or its response runs (`chatTurns.isBusy`: every
   `/api/chat` request holds its consultation with `preparing` from its arrival until its response runs, so a relay
   cannot slip in between the two; 409 `RELAY_TARGET_BUSY`).

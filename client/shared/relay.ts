@@ -10,8 +10,11 @@
  *   else waits for the person's ［伝える］, which approves exactly the words it showed (`relayAuthorized`).
  * - A relayed message is the app's, never the person's own request: it reaches the target as its own next turn, marked
  *   (`RelayMark`), sent like `appSent`, and `latestMemberText` never reads it — so the target's AI gains no power.
- * - Never into a running turn: the target's tab waits for its turn to end (`relayTabStep`), the chat server refuses one
- *   that arrives while a turn of that consultation is open.
+ * - Never into a running turn as a message: the target's tab waits for its turn to end (`relayTabStep`), the chat server
+ *   refuses one that arrives while a turn of that consultation is open. The one exception goes by another door: words the
+ *   person explicitly asked to tell the consultation they named (`relayMaySteer`, owner decision 2026-12-17 A) are pushed
+ *   into its running turn by main (steering), shown there as 「とまりから（あなたの頼み）」 under the relay's own id
+ *   (`steeredRelayMark`); when that turn cannot take them they wait for the next turn as before.
  * - One id per relay; the target's message carries it in its own id (`relayMessageId`), which every version of the app
  *   keeps — the same id is never delivered twice, and 「届いたか分からない」 is settled by looking for it.
  * - Never to the consultation the words come from, never to an automatic one (`relayTargetRefusal`): no loops.
@@ -67,6 +70,27 @@ export function relayMessageId(mark: RelayMark): string {
 }
 
 const MESSAGE_ID_RE = /^relay-([a-z]+)-([A-Za-z0-9_-]{1,64})$/
+
+/**
+ * Words pushed into a running turn (`relayMaySteer`) are kept in that reply as a steering record (`shared/steer.ts`)
+ * whose id is the relay's message id — chosen by main, never by the renderer or the AI — and its part id is this.
+ */
+export function relaySteerPartId(mark: RelayMark): string {
+  return `steer-${relayMessageId(mark)}`
+}
+
+/** A steering record (`SteerRecord`) that is a relay pushed into the running turn: its mark, by its id; else null. */
+export function steeredRelayMark(record: { id?: unknown }): RelayMark | null {
+  return relayMarkOfId(record.id)
+}
+
+/**
+ * Whether a stored consultation holds this relay (for "never twice"): a message with its id, or — pushed into a running
+ * turn — a steering record of a reply with that id.
+ */
+export function historyHasRelay(messages: readonly { id?: unknown; steerInstructions?: readonly { id?: unknown }[] }[], messageId: string): boolean {
+  return messages.some(m => m.id === messageId || (m.steerInstructions ?? []).some(s => s.id === messageId))
+}
 
 /** The mark a message id carries, or null. */
 export function relayMarkOfId(messageId: unknown): RelayMark | null {
@@ -274,6 +298,52 @@ function withLines(text: string): string {
   return text.normalize('NFC').replace(/\s+/gu, run => (run.includes('\n') ? '\n' : ' ')).trim()
 }
 
+/** The person's request to pass the words on, said in their own words: 「…に伝えて」「…って言っといて」「…に知らせて」. */
+const TELL_VERB = /(?:伝え|言っ|知らせ)(?:て|と(?:い|け))/u
+/** After that request, in its sentence: a negation, a stop, a wait or a condition turns it into something else. */
+const TELL_TURNED = /(?:ない|なく|なかっ|なけれ|ません|ず|ぬ|やめ|止め|待っ|たら|なら|れば|ても|でも|か)/u
+/** The person asked for later, not now: words outside the ones passed on that put it after the work. */
+const TELL_LATER = /あとで|後で|終わってから|終わったら|済んでから|済んだら|落ち着いたら|手が空いたら|次の番/u
+
+/**
+ * Whether the person explicitly asked that the words be told to the consultation they named (owner decision
+ * 2026-12-17 A: 「〇〇の相談に伝えて」) — the one case words may go **into that consultation's running turn** (Claude
+ * streaming input, Codex `turn/steer`) instead of waiting for its next one. Only the person's own words passed on
+ * (`own-words` authority, never とまり's wording, never with a quote, never a press of とまり's proposal): in one of their
+ * texts of this turn, in the sentence that names the target (`naming`, verbatim), a request to tell (`TELL_VERB`) follows
+ * the name; nothing after that request turns it around (`TELL_TURNED`), nothing before the name makes it a condition
+ * (`CONDITIONAL_BEFORE`), and nothing in the sentence outside the words passed on asks for later (`TELL_LATER`). Every
+ * place the name occurs must agree. Anything else: the words go as the target's next turn, as before (the safe side —
+ * steering only changes when they arrive, never whether).
+ */
+export function relayMaySteer(words: string, authority: RelayAuthority | null | undefined, body: { quote?: string; wording?: unknown } = {}): boolean {
+  if (!authority || authority.kind !== 'own-words' || body.quote !== undefined || body.wording !== undefined) return false
+  if (typeof words !== 'string' || typeof authority.naming !== 'string' || !isOwnWordsFragment(authority.naming, authority.ownWords)) return false
+  const naming = withLines(authority.naming)
+  const said = withLines(words)
+  if (!naming || naming.includes('\n')) return false
+  let found = false
+  for (const raw of authority.ownWords.texts) {
+    const text = withLines(raw)
+    for (let at = text.indexOf(naming); at !== -1; at = text.indexOf(naming, at + 1)) {
+      let sentenceStart = 0
+      for (let i = at - 1; i >= 0; i--) if (SENTENCE_EDGE.test(text[i])) { sentenceStart = i + 1; break }
+      const rest = text.slice(at + naming.length)
+      const restEnd = rest.search(SENTENCE_EDGE)
+      // The sentence after the name, without the words passed on (they may say anything: 「…しないで、と伝えて」).
+      const after = (restEnd === -1 ? rest : rest.slice(0, restEnd)).replace(said, '\u0000')
+      const verb = TELL_VERB.exec(after)
+      if (!verb) return false
+      const tail = after.slice(verb.index + verb[0].length)
+      if (TELL_TURNED.test(tail)) return false
+      if (CONDITIONAL_BEFORE.test(text.slice(sentenceStart, at))) return false
+      if (TELL_LATER.test(text.slice(sentenceStart, at).replace(said, '\u0000')) || TELL_LATER.test(after)) return false
+      found = true
+    }
+  }
+  return found
+}
+
 /** Whether `words` may go to `targetId` now; false = a proposal the person presses (never sent by itself). */
 export function relayAuthorized(words: string, targetId: string, authority: RelayAuthority | null | undefined, consultations: readonly { id: string; title: string }[]): boolean {
   if (!authority || typeof words !== 'string' || words.trim() === '' || words.length > RELAY_MAX_CHARS) return false
@@ -348,6 +418,11 @@ export interface RelayOffer {
    * 「閉じた相談には、本人が［伝える］を押したときだけ開き直して届けます」). Without a press, such a one is not delivered.
    */
   reopen: boolean
+  /**
+   * Main pushed it into the running turn first and the AI did not read it before that turn ended: the reply's part that
+   * shows it (`data-steer`, this id) leaves before it goes as the next turn, so it is never shown twice. Additive.
+   */
+  unreadSteerPartId?: string
 }
 
 /** A relay offer as received over IPC, with exactly the known fields, or null. */
@@ -357,7 +432,9 @@ export function readRelayOffer(value: unknown): RelayOffer | null {
   const mark = readRelayMark(v.mark)
   if (!mark || v.relayId !== mark.id || typeof v.companyId !== 'string' || typeof v.sessionId !== 'string'
     || v.messageId !== relayMessageId(mark) || typeof v.text !== 'string' || typeof v.reopen !== 'boolean') return null
-  return { relayId: mark.id, companyId: v.companyId, sessionId: v.sessionId, mark, messageId: v.messageId, text: v.text, reopen: v.reopen }
+  // Only the part of this very relay (`relaySteerPartId`): an offer never names another part to take away.
+  const unread = v.unreadSteerPartId === relaySteerPartId(mark) ? { unreadSteerPartId: v.unreadSteerPartId as string } : {}
+  return { relayId: mark.id, companyId: v.companyId, sessionId: v.sessionId, mark, messageId: v.messageId, text: v.text, reopen: v.reopen, ...unread }
 }
 
 /**

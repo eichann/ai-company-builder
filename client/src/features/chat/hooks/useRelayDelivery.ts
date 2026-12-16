@@ -42,6 +42,11 @@ export function useRelayDelivery(deps: {
   send: RelaySend
   /** Takes a message that never reached the AI out of the conversation (and its saved copy); false = not saved. */
   drop: (messageId: string) => Promise<boolean>
+  /**
+   * Takes out of a reply the part showing words main pushed into the running turn that its AI did not read
+   * (`RelayOffer.unreadSteerPartId`): they go as the next turn instead, never shown twice.
+   */
+  dropSteerPart?: (partId: string) => void
 }) {
   const depsRef = useLatestRef(deps)
   const queueRef = useRef<RelayOffer[]>([])
@@ -89,6 +94,7 @@ export function useRelayDelivery(deps: {
           if (await requeueRelay(offer.relayId, offer.companyId, offer.sessionId)) backInQueue(offer)
           return
         }
+        if (offer.unreadSteerPartId) depsRef.current.dropSteerPart?.(offer.unreadSteerPartId)
         const flight = { offer, finished: false }
         inFlightRef.current = flight
         startingRef.current = false
