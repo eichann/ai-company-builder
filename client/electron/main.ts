@@ -124,6 +124,7 @@ import { createWorkingFolders, withoutWorkingFolders } from './services/working-
 import { createMyAffiliationReader } from './services/my-affiliation'
 import { createSkillUseReporter } from './services/skill-use-reporter'
 import type { StoppableTurns } from './services/agent-stop'
+import type { ChatTurns } from './chat-turns'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { registerSlackIpc } from './features/slack/ipc'
@@ -315,7 +316,7 @@ receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.fo
 // Chat server info (shared between app.whenReady and IPC handler)
 let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
-let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean } & StoppableTurns) | null = null
+let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay'] } & StoppableTurns) | null = null
 
 // No page may make the resolver look up a name (DNS prefetch), app-wide; before the first renderer
 // (electron-adapter.ts applyBlinkSettings, plugin-frame.md "What leaves the computer").
@@ -827,6 +828,8 @@ const relayTargets: RelayTargets = {
 const madeFiles = createMadeFiles()
 const relayMouth = createRelayMouth({
   targets: relayTargets,
+  // Words the member asked とまり to tell a consultation go into its running turn (owner 2026-12-17 A; relay.ts).
+  steer: { steer: async (companyId, sessionId, text, mark) => (chatTurns ? (await chatTurns.steerRelay(sessionId, companyId, text, mark)).status : 'unavailable') },
   port: {
     offer: offer => {
       const contents = webContentsForSession(offer.sessionId)

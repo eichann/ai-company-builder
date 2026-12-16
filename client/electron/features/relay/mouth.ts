@@ -16,12 +16,16 @@
  * - one id, one delivery: `begin` lets each relay send once; a relay already in the target's history is settled
  *   delivered, never sent again; 「伝えられなかった」 / 「届いたか分からない」 go again only with the person's press
  *   (`pressed` authority), after looking for the message in the target first;
- * - the words live in memory only while on their way (never in a record, never logged).
+ * - the words live in memory only while on their way (never in a record, never logged);
+ * - into a running turn only by `relayMaySteer` (the person's own words, explicitly asked to tell the consultation they
+ *   named; owner decision 2026-12-17 A) and only through the injected `RelaySteerPort`: `sending` is written before the
+ *   push; read → `delivered`; the turn could not take it (none runs, an agent without steering) or ended before reading
+ *   it → back to `pending` and offered to the tab as the next turn, as before; a push that broke → `unsure`.
  */
 import { randomUUID } from 'node:crypto'
 import {
-  RELAY_ID_RE, RELAY_MAX_CHARS, RELAY_QUOTE_MAX_CHARS, relayAuthorized, relayMessageId, relayMessageText, relayTargetRefusal,
-  type RelayAuthority, type RelayDelivery, type RelayMark, type RelayOffer, type RelayRefusal, type RelaySource,
+  RELAY_ID_RE, RELAY_MAX_CHARS, RELAY_QUOTE_MAX_CHARS, relayAuthorized, relayMaySteer, relayMessageId, relayMessageText, relaySteerPartId, relayTargetRefusal,
+  type RelayAuthority, type RelayDelivery, type RelayMark, type RelayOffer, type RelayRefusal, type RelaySource, type RelaySteerStatus,
 } from '../../../shared/relay'
 
 export type { RelayOffer }
@@ -52,6 +56,16 @@ export interface RelayDeliveryPort {
   withdraw(relayId: string): void
 }
 
+/**
+ * Pushing words into the target's running turn (main's chat turns, `steerRelay`): only a turn of that company's
+ * consultation that runs now; `unavailable` when none can take them (none runs, the agent cannot steer — the api-key
+ * mode), `not-delivered` when the turn ended before its AI read them, `unsure` when the agent could not tell. Absent:
+ * never into a running turn.
+ */
+export interface RelaySteerPort {
+  steer(companyId: string, sessionId: string, text: string, mark: RelayMark): Promise<RelaySteerStatus>
+}
+
 export interface RelayPass {
   companyId: string
   /** The consultation the words come from (never the target). */
@@ -80,8 +94,11 @@ export type RelayPassResult =
   | { status: 'refused'; reason: RelayRefusal }
   /** Not the person's own words (or not to the one consultation they named): a card the person presses. */
   | { status: 'proposal'; relayId: string }
-  /** Offered to the target's tab: it goes as that consultation's next turn. */
-  | { status: 'waiting'; relayId: string }
+  /**
+   * Offered to the target's tab: it goes as that consultation's next turn. `steering`: first pushed into its running
+   * turn (the person asked to tell it; `relayMaySteer`) — as the next turn only if that turn cannot take it.
+   */
+  | { status: 'waiting'; relayId: string; steering?: true }
   /** It was in the target already (sent before): settled, not sent again. */
   | { status: 'delivered'; relayId: string }
   /** No window could take it: 「伝えられませんでした」. */
@@ -99,6 +116,8 @@ interface Live {
 export interface RelayMouthDeps {
   targets: RelayTargets
   port: RelayDeliveryPort
+  /** Into a running turn (owner decision 2026-12-17 A); absent = always the next turn. */
+  steer?: RelaySteerPort
   newId?: () => string
   log?: Pick<Console, 'warn'>
 }
@@ -122,6 +141,40 @@ export function createRelayMouth(deps: RelayMouthDeps) {
     const entry = live.get(relayId)
     if (!entry || entry.companyId !== companyId || entry.sessionId !== sessionId) return null
     return state === null || entry.state === state ? entry : null
+  }
+
+  /** Hands the offer to the target's tab (its next turn); none took it → 「伝えられませんでした」. */
+  const offerToTab = (relayId: string, entry: Live, offer: RelayOffer): boolean => {
+    let offered = false
+    try { offered = deps.port.offer(offer) } catch { offered = false }
+    if (offered) return true
+    live.delete(relayId)
+    record(relayId, entry, 'failed')
+    log.warn('[relay] no window took the words to pass on')
+    return false
+  }
+
+  /**
+   * Into the running turn, then — when it could not take them — back to waiting for the next turn (written first) and
+   * offered to the tab as before. Only while this relay is still the one being sent (nothing else moves a `sending` one
+   * but its own tab, which has no offer yet).
+   */
+  const steerFirst = async (port: RelaySteerPort, relayId: string, entry: Live, offer: RelayOffer): Promise<void> => {
+    let status: RelaySteerStatus
+    try { status = await port.steer(entry.companyId, entry.sessionId, offer.text, offer.mark) } catch { status = 'unsure' }
+    if (live.get(relayId) !== entry || entry.state !== 'sending') return
+    if (status === 'delivered' || status === 'unsure') {
+      // Read in the running turn; or it may have arrived (the push broke, the agent could not tell): 「届いたか分からない」,
+      // never sent twice by itself.
+      live.delete(relayId)
+      if (status === 'unsure') log.warn('[relay] whether the running turn read the words is not known')
+      record(relayId, entry, status)
+      return
+    }
+    // Not written back to waiting: it stays 「送るところ」 (after a restart 「届いたか分からない」), never sent twice.
+    if (!record(relayId, entry, 'pending')) { live.delete(relayId); return }
+    entry.state = 'pending'
+    offerToTab(relayId, entry, status === 'not-delivered' ? { ...offer, unreadSteerPartId: relaySteerPartId(offer.mark) } : offer)
   }
 
   return {
@@ -165,22 +218,20 @@ export function createRelayMouth(deps: RelayMouthDeps) {
       if (!record(relayId, at, 'pending')) return { status: 'refused', reason: 'not-recorded' }
       const entry: Live = { companyId, sessionId: targetSessionId, requestId: at.requestId, recorder: input.recorder, messageId, state: 'pending' }
       live.set(relayId, entry)
-      let offered = false
-      try {
-        // Whose words they are, said in what the target reads: the source's wording carries the person's words it rests on.
-        const authority = input.authority
-        const basis = authority?.kind === 'basis' ? authority.basis : input.wording?.basis
-        const text = basis !== undefined
-          ? relayMessageText(from, words, { kind: 'wording', basis, quote: input.quote })
-          : relayMessageText(from, words, { quote: input.quote })
-        offered = deps.port.offer({ relayId, companyId, sessionId: targetSessionId, mark, messageId, text, reopen: authority?.kind === 'pressed' })
-      } catch {
-        offered = false
+      // Whose words they are, said in what the target reads: the source's wording carries the person's words it rests on.
+      const authority = input.authority
+      const basis = authority?.kind === 'basis' ? authority.basis : input.wording?.basis
+      const text = basis !== undefined
+        ? relayMessageText(from, words, { kind: 'wording', basis, quote: input.quote })
+        : relayMessageText(from, words, { quote: input.quote })
+      const offer: RelayOffer = { relayId, companyId, sessionId: targetSessionId, mark, messageId, text, reopen: authority?.kind === 'pressed' }
+      // The person asked to tell it now: into the running turn first, written down as being sent before the push.
+      if (deps.steer && relayMaySteer(words, authority, { quote: input.quote, wording: input.wording }) && record(relayId, at, 'sending')) {
+        entry.state = 'sending'
+        void steerFirst(deps.steer, relayId, entry, offer)
+        return { status: 'waiting', relayId, steering: true }
       }
-      if (offered) return { status: 'waiting', relayId }
-      live.delete(relayId)
-      record(relayId, at, 'failed')
-      log.warn('[relay] no window took the words to pass on')
+      if (offerToTab(relayId, entry, offer)) return { status: 'waiting', relayId }
       return { status: 'failed', relayId }
     },
 

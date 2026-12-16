@@ -1229,6 +1229,6 @@ ${transcript}
 
   // `turns.abort` / `abortAll` stop running turns from the main process (monitoring M2);
   // `runningCount` lets automatic sync wait while the AI works.
-  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning, isBusy: chatTurns.isBusy } }
+  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning, isBusy: chatTurns.isBusy, steerRelay: chatTurns.steerRelay } }
 }
 

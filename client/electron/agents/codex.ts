@@ -14,7 +14,7 @@ import crypto from 'node:crypto'
 import os from 'node:os'
 import type { CodexModel, CodexStatus } from '../../shared/agent'
 import type { AgentConnection, AgentHostConfig } from './connection'
-import { CodexRpc, type RpcMessage } from './codex-rpc'
+import { CodexRpc, CodexRpcUnanswered, type RpcMessage } from './codex-rpc'
 import { CODEX_NO_SUBAGENTS, CODEX_TEXT_OVERRIDES } from './codex-overrides'
 import { startLoopbackMcp } from './loopback-mcp'
 import { CODEX_ASK_USER_INSTRUCTIONS, codexAskUserTool } from './choice-tools'
@@ -148,7 +148,8 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             await rpc.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text, text_elements: [] }] })
           } catch (error) {
             console.warn('[codex] turn/steer failed:', error instanceof Error ? error.message : 'unknown')
-            return 'not-delivered'
+            // No answer came (a timeout, a closed connection): Codex may have taken it.
+            return error instanceof CodexRpcUnanswered ? 'not-delivered-unconfirmed' : 'not-delivered'
           }
           accepted()
           return 'delivered'

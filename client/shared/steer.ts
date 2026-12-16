@@ -5,6 +5,7 @@
  * which reads it at its next step boundary. Pure module shared by the main
  * process (chat server, agents) and the renderer (transcript, history).
  */
+import { steeredRelayMark } from './relay'
 
 /** Transcript part injected into the running reply when the agent accepted the text. */
 export const STEER_PART_TYPE = 'data-steer'
@@ -39,7 +40,14 @@ export function readSteerRecord(value: unknown): SteerRecord | undefined {
   return { id, text }
 }
 
+/**
+ * Label of words とまり pushed into the running turn at the person's explicit request (`shared/relay.ts`
+ * `relayMaySteer`): never 「作業中に追加した指示」, which is the person typing here.
+ */
+export const STEERED_RELAY_LABEL = 'とまりから（あなたの頼み）'
+
 /** The instruction as text, for another agent or a fresh session (agentInputMessages). */
 export function steerAsText(record: SteerRecord): string {
-  return `\n[${STEER_LABEL}]\n${record.text}\n`
+  // A relay's record carries its own frame (【とまりからの伝言…】); its label says whose it is, never the person's typing.
+  return `\n[${steeredRelayMark(record) ? STEERED_RELAY_LABEL : STEER_LABEL}]\n${record.text}\n`
 }
