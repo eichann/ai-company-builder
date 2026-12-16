@@ -230,6 +230,8 @@ interface MessageItemProps {
   /** The AI's in-between words fold into 「作業メモ」 (`MessageList`'s `foldNotes`); `stopped`: this reply's turn stopped. */
   foldNotes?: boolean
   stopped?: boolean
+  /** The reply has ended and its work folds into one line (「作業の見え方：まとめだけ」, `AssistantMessageParts` `foldWork`). */
+  foldWork?: boolean
 }
 
 /** A conversation's own answerer: its name and face over each reply. */
@@ -249,7 +251,7 @@ function AppLine({ message }: { message: UIMessage }) {
   )
 }
 
-const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant, marked, foldNotes, stopped }: MessageItemProps) {
+const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant, marked, foldNotes, stopped, foldWork }: MessageItemProps) {
   const { t } = useTranslation()
   const isUser = message.role === 'user'
   const relayMark = isUser ? relayMarkOf(message) : null
@@ -273,7 +275,7 @@ const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp,
         {!isUser && <AssistantName assistant={assistant} label={t('chat.assistant')} />}
 
         {/* Parts rendering for assistant */}
-        {!isUser && <AssistantMessageParts parts={message.parts} isStreaming={isStreaming} markdown={markdownRender} {...(foldNotes ? { foldNotes: { stopped: !!stopped } } : {})} />}
+        {!isUser && <AssistantMessageParts parts={message.parts} isStreaming={isStreaming} markdown={markdownRender} foldWork={!!foldWork} {...(foldNotes ? { foldNotes: { stopped: !!stopped } } : {})} />}
 
         {/* Words another consultation passed here (「とまりが伝えました」, shared/relay.ts): never drawn as the member's own. */}
         {isUser && relayMark && <RelayedMessage message={message} mark={relayMark} />}
@@ -402,6 +404,8 @@ export const MessageList = memo(function MessageList({
   })()
 
   const canRegenerate = (status === 'ready' || status === 'error') && messages.length > 1
+  // 「作業の見え方」: a reply's work folds once the reply has ended; the last one while its turn runs or failed stays whole.
+  const workView = useAppStore(s => s.chatWorkView)
   const canEdit = status === 'ready'
 
   // Only the latest messages are rendered (messageWindow.ts).
@@ -480,6 +484,7 @@ export const MessageList = memo(function MessageList({
           marked={marked === message.id}
           foldNotes={!!foldNotes}
           stopped={!!foldNotes?.stoppedReplyIds.has(message.id)}
+          foldWork={workView === 'summary' && message.role === 'assistant' && !(index === messages.length - 1 && status !== 'ready')}
         />
         {after && <DividerLine text={after} />}
         </Fragment>

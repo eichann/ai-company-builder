@@ -4,6 +4,7 @@
 // with their argument and result types, and `api` must implement the whole
 // `ElectronAPI`. Methods name their arguments (no `...args`), so what each one
 // forwards stays visible (tests/ipc-harness records it).
+import type { ChatAttentionReport } from '../shared/chat-attention'
 import type {
   ElectronAPI, EventChannel, EventPayload, InvokeArgs, InvokeChannel, InvokeResult,
   SendArgs, SendChannel, SyncArgs, SyncChannel, SyncResult,
@@ -588,6 +589,7 @@ const api: ElectronAPI = {
   isTomariShown: (companyId: string) => invoke('tomari:shown', companyId),
   openTomari: (companyId: string) => invoke('tomari:open', companyId),
   setTomariOnScreen: (companyId: string | null) => invoke('tomari:onScreen', companyId),
+  reportChatAttention: (companyId: string, report: ChatAttentionReport) => invoke('chatAttention:report', companyId, report),
   getTomariSession: (companyId: string, conversationId: string) => invoke('tomari:getSession', companyId, conversationId),
   saveTomariSession: (companyId: string, session: ChatSession) => invoke('tomari:saveSession', companyId, session),
   flushTomariSession: (companyId: string, session: ChatSession) => {

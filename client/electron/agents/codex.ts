@@ -15,7 +15,7 @@ import os from 'node:os'
 import type { CodexModel, CodexStatus } from '../../shared/agent'
 import type { AgentConnection, AgentHostConfig } from './connection'
 import { CodexRpc, CodexRpcUnanswered, type RpcMessage } from './codex-rpc'
-import { CODEX_TEXT_OVERRIDES } from './codex-overrides'
+import { CODEX_NO_SUBAGENTS, CODEX_TEXT_OVERRIDES } from './codex-overrides'
 import { startLoopbackMcp } from './loopback-mcp'
 import { CODEX_ASK_USER_INSTRUCTIONS, codexAskUserTool } from './choice-tools'
 import { CHOICE_TIMEOUT_MS, CODEX_CHOICE_SERVER, CODEX_CHOICE_TOOL } from '../../shared/choice-prompt'
@@ -401,6 +401,8 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             // With the app's web research, Codex's own web search is off for this thread.
             const threadConfig = {
               ...(Object.keys(mcpServers).length > 0 ? { mcp_servers: mcpServers } : {}),
+              // No sub-agents: their calls would go past the emergency stop's check and the action log (codex-overrides.ts).
+              ...(title ? {} : CODEX_NO_SUBAGENTS),
               ...(webResearchMcp ? { web_search: 'disabled' } : {}),
               ...(sandboxed ? codexSandboxConfig(request.sandbox!.resolved) : {}),
               // 「とまりが覚え直すまでの長さ」, counted over the whole context (design §4-4); thread/start and thread/resume both take it.

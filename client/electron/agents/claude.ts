@@ -67,6 +67,8 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
+import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, readOnlySubagentRefusal, subagentLaunchInput } from './claude-subagents'
+import { READER_SUBAGENT } from '../../shared/agents/subagents'
 import { BLOCKED_READ_MESSAGE, CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, deniedFileToolPlace, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
 
 type StreamPart = Awaited<ReturnType<ReturnType<typeof claudeCode>['doStream']>>['stream'] extends ReadableStream<infer P> ? P : never
@@ -96,7 +98,11 @@ export const CLAUDE_UNATTENDED_DENIED_TOOLS: readonly string[] = [
  * on-demand record tools.
  */
 export const CLAUDE_READ_ONLY_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'AskUserQuestion', 'ToolSearch']
-/** …and, as a second layer, denied for the whole session (subagents included): writing, the shell, the web, scheduling. */
+/**
+ * …and, as a second layer, denied for the whole session (subagents included): writing, the shell, the web, scheduling.
+ * The sub-agent tool is taken off this list for a read-only turn itself (its read-only helper, claude-subagents.ts),
+ * never for a files-only one.
+ */
 export const CLAUDE_READ_ONLY_DENIED: readonly string[] = [
   ...CLAUDE_UNATTENDED_DENIED_TOOLS, 'PowerShell', 'Monitor', 'Skill', 'EnterWorktree', 'ExitWorktree',
   'CronCreate', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger', 'Workflow',
@@ -320,6 +326,14 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const steering = unattended ? undefined : givenSteering
       const onPromptSuggestion = unattended ? undefined : givenSuggestion
       const compaction = unattended ? undefined : givenCompaction
+      // A turn with only its read tools (とまり's) may split its reading into the read-only helper (claude-subagents.ts):
+      // the built-in reads and the app's pure reads of this turn, nothing that writes, sends or shows a card.
+      const readerTools: ReadonlySet<string> | undefined = ownTools === 'read' && !unattended ? new Set([
+        ...CLAUDE_READER_BUILTIN_TOOLS,
+        ...(companyFiles ? COMPANY_FILE_TOOL_NAMES.map(companyFileToolId) : []),
+        ...(references ? Object.keys(referenceSchemas).map(name => `mcp__acb_consultations__${name}`) : []),
+        ...(records ? records.specs.filter(s => s.pureRead).map(s => recordToolId(s.name)) : []),
+      ]) : undefined
       const claudePath = config.getClaudeCodeCliPath()
       const requestedMode = config.getPermissionMode()
       const cliLacksAuto = requestedMode === 'auto' && autoUnsupportedClis.has(claudePath)
@@ -353,19 +367,25 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         }
         const stopped = stoppedVerdict(String(input.tool_name))
         if (stopped) return stopped
+        // A read-only turn's sub-agents: only its read-only helper, and only read tools inside it (claude-subagents.ts).
+        const subagentRefused = readerTools ? readOnlySubagentRefusal(input, readerTools) : undefined
+        if (subagentRefused) {
+          console.log(`[hooks] Refused a sub-agent call in a read-only turn: ${input.tool_name}`)
+          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: subagentRefused } }, 'guard-denied')
+        }
         // Background subagents outlive the turn, but the SDK closes the hook
         // control channel (CLI stdin) at the first result — their later hook
         // round-trips then fail open, bypassing the dangerous-command gate, and
         // their results never reach the UI. Force every subagent launch to run
-        // synchronously instead. (Bash's own run_in_background is unaffected;
-        // the tool name is 'Task' on some CLI versions and 'Agent' on others.)
-        if (input.tool_name === 'Task' || input.tool_name === 'Agent') {
+        // synchronously instead, here and never isolated (claude-subagents.ts
+        // `subagentLaunchInput`). (Bash's own run_in_background is unaffected.)
+        if (CLAUDE_SUBAGENT_TOOLS.includes(String(input.tool_name))) {
           return verdict({
             continue: true,
             hookSpecificOutput: {
               hookEventName: 'PreToolUse',
               permissionDecision: 'allow',
-              updatedInput: { ...(input.tool_input ?? {}), run_in_background: false },
+              updatedInput: subagentLaunchInput(input.tool_input),
             },
           }, 'auto-allowed')
         }
@@ -655,7 +675,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         const withPreset = !!standingInstructions && !unattended
         const readOnly = ownTools === 'read'
         const filesOnly = ownTools === 'files'
-        const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED : filesOnly ? CLAUDE_FILES_ONLY_DENIED : []
+        const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED.filter(name => !readerTools || !CLAUDE_SUBAGENT_TOOLS.includes(name)) : filesOnly ? CLAUDE_FILES_ONLY_DENIED : []
         // `--add-dir` folders: an unattended step's read places only; an ordinary consultation's department folders, whose
         // Skills (and commands, subagents) Claude Code then lists (plugins.md "Department Skills in a consultation"); a
         // read-only conversation (とまり) none.
@@ -691,7 +711,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           ...(unattended ? { strictMcpConfig: true, tools: [...unattended.builtinTools] } : {}),
           // Only its own read tools (とまり): an allowlist, and no MCP server but the app's (the member's connectors,
           // `.mcp.json`, a plugin's — strictMcpConfig), the member's settings and CLAUDE.md still loaded.
-          ...(readOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_READ_ONLY_TOOLS] } : {}),
+          ...(readOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_READ_ONLY_TOOLS, ...(readerTools ? CLAUDE_SUBAGENT_TOOLS : [])] } : {}),
+          // …and its read-only helper, the one sub-agent type the hook lets it start.
+          ...(readerTools ? { agents: { [READER_SUBAGENT]: claudeReaderAgent(readerTools) } } : {}),
           // Its own read and file-writing tools only (a finishing held to its folder): the same, with Write / Edit.
           ...(filesOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_FILES_ONLY_TOOLS] } : {}),
           // A set watch's pinned Skill copy lives outside the company folder: its reads are allowed there (the write guard's

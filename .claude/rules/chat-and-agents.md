@@ -86,7 +86,7 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   (id, label, efforts, context, exact CLI string), defaults (Opus 5.5 + medium), the model per
   job (`tasks`: chat / title / commitMessage / voice / writingStyle / tomariMemo / handoff / webReader / secondOpinion / browserOperator), `askNames` (how a
   member names the agent in a message: 「Codex」「コーデックス」, 「Claude」「クロード」) and `capabilities`
-  (ownsConversation, steering, promptSuggestions, choicePrompts, subagentProgress, rateLimits,
+  (ownsConversation, steering, promptSuggestions, choicePrompts, subagentProgress, subagents — "Sub-agents" below —, rateLimits,
   imageInput, companyFilesMcp, references, writeGuard, privateReadGuard, handoff, oneShotText,
   webReader, secondOpinion, browserOperator — 「ブラウザ操作」's operator, Claude Code only, with its CLI floor
   `browserOperatorCli`, `agent-browser.md` "The operator and the preview" —, commitMessageFallback,
@@ -363,6 +363,53 @@ passage") ask **the current consultation's** AI, not a one-shot call: `chat.askT
 - 「AI の囲い」 (`agent-sandbox.md`): under the company's `enforce`, the chat passes the SDK
   `sandbox` option (strictAllowlist, no unsandboxed commands, denied places, the company's
   hosts) and `Read(...)` denies in the same flag settings; registry `capabilities.sandbox`.
+
+## Sub-agents (owner 2026-12-17)
+
+The AI may split independent reading — several records or files, options to compare, a long document — into sub-agents
+that run side by side, and report the merged result. Registry `capabilities.subagents` (Claude Code only).
+
+- **What a Claude Code sub-agent inherits** (measured on CLI 2.1.347, 2026-12-17, with the SDK): the session's `tools`
+  allowlist, `permissions.deny`, `strictMcpConfig` and the company sandbox are the session's; the app's PreToolUse hook
+  (emergency stop, write guard, private-read guard, dangerous commands, the action log) and `canUseTool` run for each
+  of its calls, which carry `agent_id` / `agent_type`; a sub-agent's own `permissionMode` (an SDK or `.claude/agents/`
+  definition) does not loosen the turn's. A built-in sub-agent (`general-purpose`) gets **every MCP tool of the turn**,
+  the app's writing ones included. Every launch, in every turn, is rewritten by the hook (`subagentLaunchInput`):
+  synchronous (`run_in_background: false`: a background one outlives the hook channel), never `isolation` (`worktree`
+  makes a git worktree sync does not know; `remote` runs where the app's hooks never see), no `mode`.
+- **An ordinary consultation** (and one とまり handed work to, `TOMARI_HANDED_TOOLS`): unchanged — its sub-agents have
+  the turn's tools and guards.
+- **A turn with only its read tools** (`ownTools: 'read'`, とまり's): `Agent` / `Task` are in its allowlist (and off its
+  deny list) with one sub-agent type, `READER_SUBAGENT` 「acb-reader」 (`client/shared/agents/subagents.ts`), defined by
+  the app (`agents/claude-subagents.ts` `claudeReaderAgent`: Read, Glob, Grep, the company-file and past-consultation
+  tools, and the record tools marked `pureRead` — changes nothing anywhere and shows no card; `readOnly` is only the
+  outside system's hint: a connector's 「取り込む」 is readOnly and writes; `insights_list` refreshes the watch, which
+  may post a review and notify, so it is not one; `approvals_show` / `minutes_read` lead to cards). Today:
+  `records_my_turn`, `records_ai_turn`, `records_query`, `records_get`, `records_history`, `records_types`,
+  `calendar_upcoming`, `tomari_requests_list`, `tomari_consultations_about`, `tomari_handed_results`. A tool marked so
+  is reviewed for exactly that (the app's own housekeeping — a history index brought up to date, a damaged state file
+  put back from its backup — is not a change: Codex review 2026-12-17). The hook (`readOnlySubagentRefusal`) refuses
+  any other sub-agent type and any call inside a sub-agent that is not one of those tools, so a definition the CLI or
+  the member's settings chose instead gains nothing. Writes, sends, cards and questions stay the parent's.
+- **A turn held to its files** (`files`, a held finishing) and an unattended step: no sub-agent (denied as before).
+- **What the AI is told**: one standing paragraph 【手分けして調べる（サブエージェント）】 (`subagentInstruction`, composed in
+  `chat-server.ts` after the sandbox's) by the conversation's own tools (`ChatServerConfig.ownToolsOf` ← `turnToolsOf`):
+  when (independent reads, comparing options, long documents), when not (one look-up), never writes or sends (the parent
+  does them, after the member's approval), report merged; a `read` turn names only 「acb-reader」; `files`, a throw, an
+  unattended step and agents without the capability get none.
+- **Shown**: each sub-agent's row with its latest progress line (`agentProgressSummaries`, above); two or more side by
+  side in one run get one line above them, 「3 つに手分けして進めています（作業中 2）」 (`toolRows.ts`
+  `parallelSubagents`, `ToolRows.tsx`).
+- **Codex** has its own (`spawn_agent`, on by default in 0.177.4), but a sub-agent's items arrive on its own thread,
+  which `codex.ts` does not follow: the emergency stop's check of a started item and the AI action log would not see
+  them. So it is **off**: every chat thread's config carries `CODEX_NO_SUBAGENTS` (`agents.enabled`,
+  `features.multi_agent`, `features.multi_agent_v2` false — measured: `agents.enabled: false` alone is undone by v2
+  being on; the feature switches alone do nothing) and the one-shots' overrides `agents.enabled=false`. Opening it needs
+  the child threads followed first.
+- Tests: `client/tests/subagents.test.ts` (the helper only, read tools only inside a sub-agent, every launch here and
+  in the foreground, none in a files-only turn, an ordinary turn's sub-agent still meets the write guard), `chat-standing-instructions.test.ts` 「sub-agents…」,
+  `codex-connection.test.ts` 「…Codex's sub-agents off…」, `src/features/chat/tool-rows.test.ts` 「sub-agents side by
+  side…」 — mutation-checked.
 
 ## How long とまり remembers (「とまりが覚え直すまでの長さ」, とまり design §4-4, T3)
 
@@ -1030,7 +1077,7 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   start (request `ownTools: 'read'`; Claude Code: the allowlist `tools: CLAUDE_READ_ONLY_TOOLS` — Read, Glob, Grep,
   AskUserQuestion, ToolSearch — so a tool a newer CLI adds is not given by default, `strictMcpConfig: true` — the
   member's claude.ai connectors, `.mcp.json` and plugins' servers do not load —, and `CLAUDE_READ_ONLY_DENIED` as a
-  second layer); 「Web で調べる」 and 「ブラウザ操作」 (their factories answer nothing, and `narrowedConnection`
+  second layer; plus the sub-agent tool held to its read-only helper, "Sub-agents"); 「Web で調べる」 and 「ブラウザ操作」 (their factories answer nothing, and `narrowedConnection`
   strips them from every model request of the conversation — first turn, resume, recovery — as the one choke point,
   installed as `ChatServerConfig.createConnection`); 「もう一方の AI に聞く」 (`TurnTools.secondOpinion` false, owner
   decision 2026-11-30: its material is the visible conversation, so after ［忘れて］ words from before the forget could
@@ -1672,7 +1719,8 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - Codex: `turn/steer { threadId, expectedTurnId, input }` while the turn is active; an error =
   `not-delivered`.
 - Fallback (an agent without `capabilities.steering` — the api-key mode —, attachments, slash commands, no attached turn yet, `unavailable` /
-  `not-delivered`): the message waits (「応答が終わったら送ります：…」, 取り消す puts it back) and
+  `not-delivered`) — and every message sent with the button or ⇧⌘Enter (only ⌘Enter steers: chat UI memo item 4,
+  `chat-ui-and-history.md`) —: the message waits as a chip above the input (`QueuedSendChips`, 消す puts it back) and
   all waiting messages go out as one when the turn ends; after a stop or error they return to the
   input. Choice prompts, approvals and both write guards work unchanged under streaming input.
 

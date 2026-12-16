@@ -7,7 +7,7 @@ import type { AuthMode, CodexStatus } from '../../../../shared/agent'
 import { agentCan } from '../../../../shared/agents/registry'
 import { latestMemberText, type ConversationMessage } from '../../../../shared/agents/second-opinion'
 import { promptSuggestionSetting } from '../../../shared/lib/promptSuggestionSetting'
-import { useContext, useEffect, useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import type { DroppedRecordRef } from '../../../../shared/record-drop'
 import { topicOnDrop, withPendingRecord } from '../recordDrop'
@@ -50,7 +50,12 @@ import { Button, Callout } from '../../../shared/ui/primitives'
 import { appLineOf } from '../../../../shared/own-words'
 import { ToolApprovalBanner } from './ToolApprovalBanner'
 import { ChatInput } from './ChatComposer'
-import { QueuedSendList } from './QueuedSendList'
+import { useQueuedSendChips } from '../hooks/useQueuedSendChips'
+import { LongConsultationHint } from './LongConsultationHint'
+import { carryOnText, isLongConsultation } from '../consultationLength'
+import { queueHeld, type SendWhileWorking } from '../queuedSends'
+import { useEventListener } from '../../../shared/hooks/useEventListener'
+import { runCommand } from '../../../shared/commands/commands'
 import { AppInstructionChip } from './AppInstructionChip'
 import { TopicChip } from './TopicChip'
 import { CardAnsweredContext } from '../cardAnswered'
@@ -70,6 +75,11 @@ import { withoutSteerParts } from '../queuedSends'
 import { isAutomaticConsultation } from '../automaticConsultationsStore'
 import { useAuthStore } from '../../../stores/authStore'
 import { relayMarkOfId, type RelayOffer } from '../../../../shared/relay'
+
+// Shown only now and then (sends while the AI works, ⌘F): loaded when first needed, not at start (the startup bundle's
+// budget, testing.md). The long-consultation line stays: arriving late it would move a restored conversation's view.
+const QueuedSendChips = lazy(() => import('./QueuedSendChips').then(m => ({ default: m.QueuedSendChips })))
+const ConversationSearchBar = lazy(() => import('./ConversationSearchBar').then(m => ({ default: m.ConversationSearchBar })))
 
 // One chat tab: a conversation with the agent. A composition of hooks
 // (hooks/, one concern each, in the order useChat needs them) and
@@ -287,7 +297,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const suggestions = usePromptSuggestion({ chatServer, authModeRef, appSessionIdRef, inputApiRef: chatInputApiRef, currentSessionId })
   const { onTurnFinished: suggestionTurnFinished, resetSuggestion } = suggestions
   const steering = useSteering({ chatServer, authModeRef, appSessionIdRef, inputApiRef: chatInputApiRef })
-  const { queuedSends, lastTurnAbortedRef, sendWhileRunning, cancelQueuedSend } = steering
+  const { queuedSends, lastTurnAbortedRef, sendWhileRunning } = steering
+  const queuedChips = useQueuedSendChips(steering, agentCan(authMode, 'steering'))
 
   // A 「AI に直してもらう」 request waiting for its turn to end (its message id once created).
   const inlineFixRef = useRef<{ messageId: string | null; answer: (reply: InlineFixReply) => void } | null>(null)
@@ -400,7 +411,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // press); marks = issued earlier at each press of messages that waited; absent = never the person's own request.
   // `relay`: words another consultation passed here (shared/relay.ts), sent as the app's message with the relay's id and
   // mark — only as this consultation's next turn, never into a running one (then nothing happens; the relay waits).
-  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer, appMessageId?: string) => {
+  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer, appMessageId?: string, how: SendWhileWorking = 'now') => {
     if (!text.trim() && (!files || files.length === 0)) return
     const editing = editedMessageId !== undefined
     // An edit replaces part of the conversation: only while nothing runs.
@@ -432,7 +443,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     // A relay goes only into this very conversation, as its next turn, while nothing of the person's is on its way
     // (useRelayDelivery checks first; this is the last word, read right before the send).
     if (relay && (appSessionIdRef.current !== relay.sessionId || companyIdRef.current !== relay.companyId || preparingSendsRef.current > 0)) return
-    if (status === 'streaming' || status === 'submitted') {
+    // While a waiting chip is held (told to the work, or open in 直す), a new message waits with them: no turn overtakes them.
+    if (status === 'streaming' || status === 'submitted' || queueHeld(queuedSends)) {
       if (relay) return
       void marksAsked.then(([mark]) => {
         if (unmountedRef.current) return
@@ -441,7 +453,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
           setHistoryError(SEND_SWITCHED_CONVERSATION)
           return
         }
-        sendWhileRunning({ text, files, filePaths, ...(mark ? { ownWordsMark: mark } : {}) })
+        sendWhileRunning({ text, files, filePaths, ...(mark ? { ownWordsMark: mark } : {}) }, how)
       })
       return
     }
@@ -513,9 +525,10 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       // A relay waiting for this send to be over may go now (「伝える」).
       relayNextRef.current?.()
     }
-  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
-  // The composer's send: the person's press of their own words.
-  const handleSend = useCallback((text: string, files?: File[], filePaths?: string[]) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, 'press'), [sendTurn])
+  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, queuedSends, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
+  // The composer's send: the person's press of their own words. While the AI works only ⌘Enter (`now`) tells the running
+  // work; the button and ⇧⌘Enter wait for it to end (item 4).
+  const handleSend = useCallback((text: string, files?: File[], filePaths?: string[], now?: boolean) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, 'press', undefined, undefined, now ? 'now' : 'after'), [sendTurn])
   // Messages that waited for the turn: their own marks, nobody pressed now.
   const sendQueued = useCallback((text: string, files?: File[], filePaths?: string[], marks?: string[]) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, marks ?? []), [sendTurn])
 
@@ -571,6 +584,18 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   useQueuedSendFlush(steering, status, sendQueued, setMessages, chatInputApiRef, relay.tryNext)
 
   const running = status === 'submitted' || status === 'streaming'
+  // ⌘F: 「この相談の中を探す」 in the shown tab (its older messages too: the list draws back to a hit).
+  const [searchOpen, setSearchOpen] = useState(false)
+  useEventListener<KeyboardEvent>(window, 'keydown', event => {
+    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f') return
+    event.preventDefault()
+    setSearchOpen(true)
+  }, { enabled: isShown && !kept })
+  const revealHit = useCallback((messageId: string) => setReveal(r => ({ messageId, seq: (r?.seq ?? 0) + 1 })), [])
+  // 「この相談は長くなっています」: judged between turns only (not per streamed chunk); 今はこのまま hides it for this tab.
+  const [longHintDismissed, setLongHintDismissed] = useState(false)
+  const settledMessages = running ? null : messages
+  const longConsultation = useMemo(() => !!settledMessages && isLongConsultation(settledMessages), [settledMessages])
   // Something of the member's is on its way or waits on them: a turn runs, a send is still reading
   // its images (the composer is already empty), messages wait for the turn, or an approval or a
   // question is open. One rule for closing an automatic run's tab and for discarding a blank tab.
@@ -889,6 +914,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         onShowHandoff={!kept && currentCompany?.id && appSessionIdRef.current ? () => handoffRef.current?.open() : undefined}
       />
       {!kept && currentCompany?.id && appSessionIdRef.current && <HandoffControl ref={handoffRef} companyId={currentCompany.id} sessionId={appSessionIdRef.current} active={isShown} />}
+      {searchOpen && !kept && <Suspense fallback={null}><ConversationSearchBar messages={messages} containerRef={messagesContainerRef} onReveal={revealHit} onClose={() => setSearchOpen(false)} /></Suspense>}
       {kept?.strip}
 
 
@@ -947,7 +973,21 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
 
       {/* Input Area */}
       <div className="flex-shrink-0">
-        <QueuedSendList queuedSends={queuedSends} onCancel={cancelQueuedSend} />
+        {/* Only where the agent keeps a hand-off memo, and carrying on only where the new one can read it (registry). */}
+        {longConsultation && !longHintDismissed && !kept && agentCan(authMode, 'handoff') && (
+          <LongConsultationHint
+            onShowMemo={currentCompany?.id && appSessionIdRef.current ? () => handoffRef.current?.open() : undefined}
+            onCarryOn={standalone || !onNewTab || !agentCan(authMode, 'references') || !appSessionIdRef.current ? undefined : () => {
+              const from = appSessionIdRef.current
+              if (!from) return
+              const text = carryOnText(title || t('chat.newChat'), from)
+              onNewTab()
+              void runCommand('chat.insertText', { text, pane: paneId })
+            }}
+            onDismiss={() => setLongHintDismissed(true)}
+          />
+        )}
+        {queuedChips.items.length > 0 && <Suspense fallback={null}><QueuedSendChips {...queuedChips} /></Suspense>}
         <div className="px-3 pt-1 pb-3">
           <ChatInput
             initialDraft={draftInputRef.current}

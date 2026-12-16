@@ -143,7 +143,7 @@ npx vite -c tests/ui/vite.config.ts    # look at a page: http://localhost:5174/t
 handle for a 15k-file company and a first file-tree view of one ~55 KB read (#151); search of
 「の」 over ~6.5k files capped at 500 matches / < 1 MB, folder `git log` (#153); autosave of an
 ~8 MB history returning at once, summaries < 500 KB, the 564-message conversation rendering only
-its latest window (#154); the renderer JS **loaded at start** ≤ 3.5 MiB (below).
+its latest window (#154); the renderer JS **loaded at start** ≤ 3.52 MiB (below).
 - **What is measured: the startup JS** (owner decision 2026-11-30). The module scripts and modulepreload
   links `dist/index.html` names, plus every chunk they import statically, followed through each chunk's own
   static imports (`[perf] bundle.rendererStartupJs`). A chunk reached only through `import()` (`React.lazy`,
@@ -152,7 +152,7 @@ its latest window (#154); the renderer JS **loaded at start** ≤ 3.5 MiB (below
   big is a new dependency, the owner's decision (`dist/vendor/` below). The total of `dist/assets` is
   printed (`bundle.rendererJs`), not budgeted. The budget was set from next/tomari-stage-2's 3,521,930
   bytes at start (3.38 MiB) and raised to 3.5 MiB on 2026-12-01 (owner approved; new screens should still lazy-load
-  by default): lazy-load a new screen, or raise the budget in the script with a reason. History of the earlier all-chunk budget (2.2 → … → 3.4 MiB, owner decisions,
+  by default), then to 3.52 MiB on 2026-12-17 (asked of the owner in PR #1256, the chat UI items 1–7): lazy-load a new screen, or raise the budget in the script with a reason. History of the earlier all-chunk budget (2.2 → … → 3.4 MiB, owner decisions,
   each asked in its pull request): in the script. Self-test: `client/tests/check-bundle-size.test.ts` (a
   fake lazy chunk does not count, a fake static import does, a huge lazy chunk fails, the growth guard).
 - **Growth per pull request** (owner decision 2026-11-03; on the startup JS since 2026-11-30): on a pull request
