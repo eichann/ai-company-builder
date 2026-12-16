@@ -278,7 +278,11 @@ export function withoutRefusalText<P extends { type: string }>(): TransformStrea
       flush(h, controller)
       controller.enqueue(part)
     },
-    flush(controller) { for (const h of held.values()) flush(h, controller); held.clear() },
+    // A held text the stream never closed (an error came instead) is dropped the same way when it is the refusal's line.
+    flush(controller) {
+      for (const h of held.values()) if (!isClaudeSafetyRefusal({ message: h.text }) && !isClaudeLoginRejected({ message: h.text })) flush(h, controller)
+      held.clear()
+    },
   })
 }
 
@@ -793,7 +797,14 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       }
 
       const primary = createNative(permissionMode)
-      if (!existingCliSessionId && requestedMode !== 'auto' && !enforced) return primary.model
+      if (!existingCliSessionId && requestedMode !== 'auto' && !enforced) return wrapLanguageModel({ model: primary.model, middleware: {
+        specificationVersion: 'v3',
+        // The plain turn too: the provider's synthetic line for a refusal or a refused login never shows as the reply.
+        wrapStream: async ({ doStream }) => {
+          const result = await doStream()
+          return { ...result, stream: result.stream.pipeThrough(withoutRefusalText<StreamPart>()) }
+        },
+      } })
       // The fallback notice is shown once per conversation, as soon as it applies,
       // outside any open text block.
       const takeNotice = (text: string | undefined) => {

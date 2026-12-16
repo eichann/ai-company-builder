@@ -174,15 +174,14 @@ export function isClaudeLoginRejected(error: unknown): boolean {
   if (value.statusCode === 401 || value.data?.exitCode === 401) return true
   // ai-sdk-provider-claude-code makes a LoadAPIKeyError of any message with 「/login」 in it (a 429 too) and drops the
   // SDK's kind, so its name proves nothing: the words below decide.
-  const texts = [value.message, value.data?.stderr].filter((t): t is string => typeof t === 'string')
-  return texts.some(rejectedLoginText)
-}
-
-function rejectedLoginText(text: string): boolean {
+  // The message and the stderr tail are one failure: a status in either decides for both.
+  const text = [value.message, value.data?.stderr].filter((t): t is string => typeof t === 'string').join('\n')
   if (REFUSAL_RE.test(text)) return false
-  // An API status other than 401 / 403 is another failure, whatever hint follows it.
+  // An API status other than 401 is another failure, whatever hint follows it; a 403 counts only when it is about
+  // OAuth, membership or a disabled organisation (a model the organisation lacks is not a sign-in).
   const status = /API Error: (\d{3})\b/.exec(text)?.[1]
-  if (status && status !== '401' && status !== '403') return false
+  if (status === '403') return FORBIDDEN_LOGIN_RE.test(text)
+  if (status && status !== '401') return false
   return REJECTED_LOGIN_RES.some(re => re.test(text))
 }
 
@@ -200,11 +199,11 @@ const REJECTED_LOGIN_RES: readonly RegExp[] = [
   /\bauthentication_error\b/,
   /invalid bearer token/i,
   /API Error: 401\b/,
-  /API Error: 403\b[^\n]*(?:oauth|not a member of|organi[sz]ation (?:has been |is )?disabled)/i,
   // The provider's own words when the CLI's failure said nothing more (its authentication error).
   /Claude Code SDK is properly authenticated/,
   /organi[sz]ation (?:has been|is) disabled/i,
 ]
+const FORBIDDEN_LOGIN_RE = /oauth|not a member of|organi[sz]ation (?:has been |is )?disabled/i
 // The usage-policy refusal is its own failure (isClaudeSafetyRefusal), never a sign-in.
 const REFUSAL_RE = /anthropic\.com\/legal\/aup/i
 

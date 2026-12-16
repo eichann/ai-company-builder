@@ -827,7 +827,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // (outside the chat panel, where nobody can sign in, the error's words show as they are).
   const loginRejected = !!signInState && status === 'error' && isClaudeLoginRejectedText(error?.message)
   // An automatic 「AI の番」 run is sent again by its runner (its claim and narrowed tools), never by a plain resend here.
-  const automaticStart = loginRejected && messages.some(message => message.role === 'user' && isAutomaticStartMessage(message))
+  const automaticStart = loginRejected && (messages.some(message => message.role === 'user' && isAutomaticStartMessage(message))
+    || (!!companyIdRef.current && !!appSessionIdRef.current && !!userId && isAutomaticConsultation(companyIdRef.current, userId, appSessionIdRef.current)))
   const stoppedTurn = !!kept && !running && !isRestoringSession && historyReadyRef.current && queuedSends.length === 0
     && (status === 'error' || (status === 'ready' && lastMessage?.role === 'user' && !appLineOf(lastMessage)))
   const continueTurn = useCallback(() => {

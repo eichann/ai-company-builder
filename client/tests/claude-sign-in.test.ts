@@ -21,9 +21,12 @@ class FakeChild extends EventEmitter implements SignInChild {
   killed: NodeJS.Signals | undefined
   /** A CLI stuck somewhere that does not end on SIGTERM. */
   stubborn = false
+  /** A CLI that does not end even on SIGKILL (Windows' taskkill still running). */
+  deaf = false
   constructor(readonly args: string[], readonly cwd: string) { super() }
   kill(signal: NodeJS.Signals = 'SIGTERM') {
     this.killed = signal
+    if (this.deaf) return true
     if (!this.stubborn || signal === 'SIGKILL') setImmediate(() => this.emit('close', null))
     return true
   }
@@ -33,7 +36,7 @@ class FakeChild extends EventEmitter implements SignInChild {
 }
 
 /** A fake CLI: `auth status` answers from `statuses` in turn; `auth login` is driven by the test. */
-function world(options: { statuses?: string[]; version?: string; cli?: string | null; loginTimeoutMs?: number; stubborn?: boolean; slowStatus?: boolean } = {}) {
+function world(options: { statuses?: string[]; version?: string; cli?: string | null; loginTimeoutMs?: number; stubborn?: boolean; slowStatus?: boolean; logoutTimeoutMs?: number; deafLogout?: boolean } = {}) {
   const statuses = [...(options.statuses ?? [SIGNED_OUT])]
   const spawned: FakeChild[] = []
   const opened: string[] = []
@@ -44,6 +47,7 @@ function world(options: { statuses?: string[]; version?: string; cli?: string | 
     spawn: (_cli, args, _env, cwd) => {
       const child = new FakeChild(args, cwd)
       child.stubborn = !!options.stubborn
+      child.deaf = !!options.deafLogout && args[1] === 'logout'
       spawned.push(child)
       if (args[1] === 'status' && !options.slowStatus) {
         const out = statuses.length > 1 ? statuses.shift()! : statuses[0]
@@ -53,6 +57,7 @@ function world(options: { statuses?: string[]; version?: string; cli?: string | 
     },
     openExternal: async url => { opened.push(url) },
     loginTimeoutMs: options.loginTimeoutMs,
+    logoutTimeoutMs: options.logoutTimeoutMs,
     statusTimeoutMs: 20,
     killGraceMs: 20,
   }
@@ -109,6 +114,9 @@ describe('a turn failed because Anthropic does not accept the login', () => {
     // The provider makes a LoadAPIKeyError of any 「/login」 hint and drops the kind: its name alone proves nothing.
     assert.equal(isClaudeLoginRejected(loadApiKeyError('API Error: 429 rate_limit_error · Please run /login')), false)
     assert.equal(isClaudeLoginRejected(loadApiKeyError('API Error: 403 Your organization does not have access to this model')), false)
+    // The message and the stderr tail are read as one failure.
+    assert.equal(isClaudeLoginRejected(apiCallError('API Error: 429 rate_limit_error', { stderr: 'hint: Please run /login' })), false)
+    assert.equal(isClaudeLoginRejected(new Error('API Error: 403 Your organization does not have access to this model · Please run /login')), false)
   })
   it('then from the CLI\'s words, in the message or the stderr tail', () => {
     for (const text of [
@@ -397,10 +405,27 @@ describe('a login Anthropic stopped accepting (removed from the organisation, ex
     assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
   })
 
+  it('an account the CLI does not name is never taken for the rejected one (no sign-out)', async () => {
+    const unnamed = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'team' })
+    const { service, spawned } = world({ statuses: [unnamed] })
+    service.loginRejected(ROOT)
+    assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+    assert.equal((await service.start(ROOT)).outcome, 'signed-in')
+    assert.equal(spawned.some(c => c.args[1] === 'logout'), false)
+  })
+
   it('without a rejection, a signed-in member\'s press changes nothing (no sign-out)', async () => {
     const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM] })
     assert.equal((await service.start(ROOT)).outcome, 'signed-in')
     assert.equal(spawned.some(c => c.args[1] === 'logout' || c.args[1] === 'login'), false)
+  })
+
+  it('a sign-out that does not end even after SIGKILL starts no login beside it', async () => {
+    const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM], logoutTimeoutMs: 10, deafLogout: true })
+    service.loginRejected(ROOT)
+    assert.equal((await service.start(ROOT)).outcome, 'timed-out')
+    assert.equal(spawned.find(c => c.args[1] === 'logout')!.killed, 'SIGKILL')
+    assert.equal(spawned.some(c => c.args[1] === 'login'), false)
   })
 
   it('やめる during the sign-out stops it and ends cancelled with no login started', async () => {

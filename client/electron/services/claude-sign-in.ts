@@ -130,7 +130,8 @@ export function createClaudeSignIn(deps: ClaudeSignInDeps): ClaudeSignInService 
       const now = cli && await supported(cli, env).catch(() => false) ? await runStatus(cli, env, cwd) : UNKNOWN_SIGN_IN
       // Signed in with an account the CLI names: that one is rejected. Anything else: nothing to sign out.
       if (current() !== mark) return
-      if (now.state === 'signed-in') mark.account = accountOf(now)
+      // An account the CLI does not name cannot be told from another: nothing is signed out for it.
+      if (now.state === 'signed-in' && (now.email || now.orgName)) mark.account = accountOf(now)
       else rejection = undefined
     })().catch(() => { if (current() === mark) rejection = undefined })
     rejection = mark
@@ -193,21 +194,26 @@ export function createClaudeSignIn(deps: ClaudeSignInDeps): ClaudeSignInService 
   /**
    * The CLI's own sign-out, waited for until it has ended (a sign-out still running must not undo the login after it):
    * stopped by やめる or after its time limit (SIGTERM, then SIGKILL). Its answer does not matter: the login and the
-   * check after it decide.
+   * check after it decide. False when it has not ended even after SIGKILL: no login may start beside it.
    */
-  function signOut(cli: string, env: Record<string, string>, cwd: string, entry: RunningSignIn, stopped: StopReason): Promise<void> {
+  function signOut(cli: string, env: Record<string, string>, cwd: string, entry: RunningSignIn, stopped: StopReason): Promise<boolean> {
     return new Promise(resolve => {
       let child: SignInChild
       try { child = deps.spawn(cli, ['auth', 'logout'], env, cwd) }
-      catch { resolve(); return }
+      catch { resolve(true); return }
       let ended = false
       let force: ReturnType<typeof setTimeout> | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
-      const done = () => { if (!ended) { ended = true; clearTimeout(timer); clearTimeout(force); resolve() } }
+      const done = () => { if (!ended) { ended = true; clearTimeout(timer); clearTimeout(force); resolve(true) } }
+      const grace = deps.killGraceMs ?? KILL_GRACE_MS
       const stop = (by?: 'member') => {
         if (by) stopped.by ??= by
         kill(child, 'SIGTERM')
-        force ??= setTimeout(() => { kill(child, 'SIGKILL'); done() }, deps.killGraceMs ?? KILL_GRACE_MS)
+        // SIGKILL is only asked for (taskkill on Windows runs on its own): its end is still waited for, a while.
+        force ??= setTimeout(() => {
+          kill(child, 'SIGKILL')
+          force = setTimeout(() => { if (!ended) { ended = true; clearTimeout(timer); resolve(false) } }, grace)
+        }, grace)
       }
       timer = setTimeout(() => stop(), deps.logoutTimeoutMs ?? LOGOUT_TIMEOUT_MS)
       entry.cancel = () => stop('member')
@@ -280,8 +286,9 @@ export function createClaudeSignIn(deps: ClaudeSignInDeps): ClaudeSignInService 
     if (before.state === 'signed-in' && !replace) return result('signed-in', before)
     if (stopped.by) return result('cancelled')
     if (replace) {
-      await signOut(cli, env, cwd, entry, stopped)
+      const ended = await signOut(cli, env, cwd, entry, stopped)
       if (stopped.by) return result('cancelled')
+      if (!ended) return result('timed-out')
     }
     return signIn(cli, env, cwd, entry, stopped)
   }
