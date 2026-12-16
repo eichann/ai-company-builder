@@ -55,7 +55,7 @@ import { useQueuedSendChips } from '../hooks/useQueuedSendChips'
 import { ConversationSearchBar } from './ConversationSearchBar'
 import { LongConsultationHint } from './LongConsultationHint'
 import { carryOnText, isLongConsultation } from '../consultationLength'
-import type { SendWhileWorking } from '../queuedSends'
+import { queueHeld, type SendWhileWorking } from '../queuedSends'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { runCommand } from '../../../shared/commands/commands'
 import { AppInstructionChip } from './AppInstructionChip'
@@ -439,7 +439,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     // A relay goes only into this very conversation, as its next turn, while nothing of the person's is on its way
     // (useRelayDelivery checks first; this is the last word, read right before the send).
     if (relay && (appSessionIdRef.current !== relay.sessionId || companyIdRef.current !== relay.companyId || preparingSendsRef.current > 0)) return
-    if (status === 'streaming' || status === 'submitted') {
+    // While a waiting chip is held (told to the work, or open in 直す), a new message waits with them: no turn overtakes them.
+    if (status === 'streaming' || status === 'submitted' || queueHeld(queuedSends)) {
       if (relay) return
       void marksAsked.then(([mark]) => {
         if (unmountedRef.current) return
@@ -520,7 +521,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       // A relay waiting for this send to be over may go now (「伝える」).
       relayNextRef.current?.()
     }
-  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
+  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, queuedSends, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
   // The composer's send: the person's press of their own words. While the AI works only ⌘Enter (`now`) tells the running
   // work; the button and ⇧⌘Enter wait for it to end (item 4).
   const handleSend = useCallback((text: string, files?: File[], filePaths?: string[], now?: boolean) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, 'press', undefined, undefined, now ? 'now' : 'after'), [sendTurn])

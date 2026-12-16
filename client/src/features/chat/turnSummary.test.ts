@@ -47,6 +47,11 @@ test('a failed subagent is said even though its row gives way to its inner calls
   assert.equal(turnSummaryOf([call('x', 'Read', { state: 'output-error', errorText: 'boom' })], 0)?.line, 'うまくいかなかった作業が 1 件あります')
 })
 
+test('a call that never finished is not called done', () => {
+  const summary = turnSummaryOf([call('a', 'Read'), call('w', 'Write', { state: 'input-available', output: undefined })], 0)!
+  assert.equal(summary.line, 'ファイルを 1 件読みました（終わらなかった作業が 1 件あります）')
+})
+
 test('thinking and work notes alone still fold; an answer alone has nothing to fold', () => {
   assert.equal(turnSummaryOf([{ type: 'reasoning', text: '単価を比べる' } as Part, { type: 'text', text: '答え' } as Part], 2)?.line, '考えたことと作業メモ（2）')
   assert.equal(turnSummaryOf([{ type: 'text', text: '答えです' } as Part], 0), null)

@@ -31,4 +31,5 @@ test('the marked words are the ones found: full width found by half width, a fol
   assert.equal(text.slice(start, end), '１２３')
   assert.deepEqual(matchRanges('İX', 'x').map(([s, e]) => 'İX'.slice(s, e)), ['X'], 'İ folds to two letters: the range still lands on X')
   assert.deepEqual(matchRanges('abc', ' '), [])
+  assert.deepEqual(matchRanges('ｶﾞｽ代', 'ガス').map(([s, e]) => 'ｶﾞｽ代'.slice(s, e)), ['ｶﾞｽ'], 'half-width kana with its mark, as the search finds it')
 })

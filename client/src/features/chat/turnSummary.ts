@@ -67,11 +67,13 @@ export function turnSummaryOf(parts: readonly Part[], notes: number): TurnSummar
   const all = parts.flatMap(part => { const row = toolRowOf(part); return row ? [row] : [] })
   const rows = workRows(all)
   const failed = all.filter(didNotWork).length
-  const done = rows.filter(row => !didNotWork(row))
+  const done = rows.filter(row => !didNotWork(row) && row.state === 'output-available')
+  const unfinished = rows.filter(row => !didNotWork(row) && row.state !== 'output-available').length
   const thinking = parts.some(part => part.type === 'reasoning' && !!part.text.trim())
   if (rows.length === 0 && !thinking && notes === 0) return null
   const others = [thinking ? '考えたこと' : '', notes > 0 ? `作業メモ（${notes}）` : ''].filter(Boolean).join('と')
-  const base = done.length > 0 ? workSentence(done) : failed > 0 ? '' : others
-  const line = failed === 0 ? base : base ? `${base}（うまくいかなかった作業が ${failed} 件あります）` : `うまくいかなかった作業が ${failed} 件あります`
+  const base = done.length > 0 ? workSentence(done) : failed + unfinished > 0 ? '' : others
+  const apart = [failed > 0 ? `うまくいかなかった作業が ${failed} 件` : '', unfinished > 0 ? `終わらなかった作業が ${unfinished} 件` : ''].filter(Boolean).join('、')
+  const line = !apart ? base : base ? `${base}（${apart}あります）` : `${apart}あります`
   return { line, tools: rows.length, failed, thinking, notes }
 }

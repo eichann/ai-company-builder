@@ -104,4 +104,14 @@ test('chatAttention:report: what was told cannot be read → the badge only, no 
   })
   handlers.get('chatAttention:report')!({ sender: { id: 1 } }, 'co', report([waits('a'), done('b')]))
   assert.deepEqual([shown.length, saves, badges], [0, 0, [2]])
+  for (const stored of [[], 'x', { co: null }, { co: { day: '2026-12-16', count: 'five', told: [] } }]) {
+    const again = new Map<string, (...args: unknown[]) => unknown>()
+    let notified = 0
+    let written = 0
+    registerChatAttentionIpc({ handle: (channel: string, fn: (...args: unknown[]) => unknown) => { again.set(channel, fn) }, on: () => {} } as never, {
+      isMainWindow: () => true, store: { load: () => stored, save: () => { written++ } }, notify: () => { notified++ }, setBadge: () => {},
+    })
+    again.get('chatAttention:report')!({ sender: { id: 1 } }, 'co', report([waits('a')]))
+    assert.deepEqual([notified, written], [0, 0], JSON.stringify(stored))
+  }
 })

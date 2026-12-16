@@ -303,7 +303,14 @@ test.describe('instructions while the AI works', () => {
     await waiting.nth(1).getByRole('button', { name: '消す' }).click()
     await expect(waiting).toHaveCount(2)
     await page.getByRole('textbox', { name: '送るメッセージを直す' }).fill('三つ目\n二行目も')
+    await waiting.nth(0).hover()
+    await expect(waiting.getByRole('button', { name: '直す' }), 'one edit at a time').toHaveCount(0)
     await chat(page, c => c.finish())
+    await input(page).click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.insertText('四つ目')
+    await composer(page).getByRole('button', { name: '送る', exact: true }).click()
+    await expect(waiting, 'a send while a chip is held waits with them').toHaveCount(3)
     await release.evaluate(go => (go as () => void)())
     await expect(waiting.nth(0)).not.toContainText('今の作業に伝えています')
     expect((await paths(page)).filter(p => p === '/api/chat'), 'held while the edit is open').toHaveLength(1)
@@ -312,7 +319,7 @@ test.describe('instructions while the AI works', () => {
     await expect.poll(async () => (await chat(page, c => c.requests.filter(r => r.path === '/api/chat').map(r => {
       const messages = (r.body?.messages ?? []) as Array<{ role: string; parts: Array<{ type: string; text?: string }> }>
       return messages.filter(m => m.role === 'user').at(-1)?.parts.find(p => p.type === 'text')?.text
-    })))).toEqual(['見積書を作って', '一つ目\n\n三つ目\n二行目も'])
+    })))).toEqual(['見積書を作って', '一つ目\n\n三つ目\n二行目も\n\n四つ目'])
   })
 
   test('消す takes a waiting message back into the input; after a stop, waiting messages return to the input', async ({ page }) => {

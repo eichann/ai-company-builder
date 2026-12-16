@@ -66,7 +66,7 @@ one place an added agent brings its own controls; everything else asks the regis
   - **A finished reply's work is one line** (`turnSummary.ts`, `MessageParts` `foldWork`): once a reply has ended, its
     tool rows, 「考えたこと」 and work notes fold into 「記録を 3 件読み、メールの下書きを 1 件作りました（開く）」 (rows counted
     per `many`, in the AI's order, three kinds then 「ほか N 件」; only work that was done is named as done, and every
-    call that did not work — a subagent's own failure included — is said apart); the answer, cards and questions always
+    call that did not work — a subagent's own failure included — or never finished is said apart); the answer, cards and questions always
     show. The last reply while its turn runs or failed stays whole. A kept conversation keeps its own 作業メモ fold.
     「作業の見え方：まとめだけ（既定）／全部見る」 in the header's 「…」 (`appStore.chatWorkView`, localStorage, this PC).
   - **「考えたこと」 starts closed**, in muted tokens.
@@ -82,12 +82,15 @@ one place an added agent brings its own controls; everything else asks the regis
     part the AI took but did not read leaves the reply too); a drag or Alt+↑/↓ moves it (`movedQueue`). **Every chip
     action names the message by its id** (`QueuedSend.id`), never its place. **Nothing goes out while a chip is held**
     (`hold`: being told to the work, or open in 直す; `queueHeld`): a turn ending meanwhile waits for the answer or for
-    決める／やめる, so a late answer never lands in another turn and an edit is never sent unsaved. Focus stays on the chip
-    after 直す, a move or 今の作業に伝える.
+    決める／やめる, and a message sent meanwhile waits with them (`ChatConversation`'s send treats a held queue as a
+    running turn), so a late answer never lands in another turn and an edit is never sent unsaved. One 直す at a time.
+    Focus stays on the chip after 直す, a move or 今の作業に伝える (on the one in its place when it went); a steer part
+    taken out by 消す is kept out until the turn ends (a streamed chunk rebuilds the reply).
   - **⌘F 「この相談の中を探す」** (`ConversationSearchBar`, `conversationSearch.ts`): every message's readable words
     (never an app instruction or an automatic start), newest first, NFKC + case folded; a hit in a message not drawn yet
     is reached through `MessageList` `reveal`; the words are marked with the CSS Custom Highlight API
-    (`::highlight(chat-search)`), at the characters the folded match came from (`matchRanges`); closing calls off a
+    (`::highlight(chat-search)`), at the characters the folded match came from (`matchRanges`, a character with its
+    joining marks — ｶﾞ — folded as one); closing calls off a
     highlight still waiting for its frame. Known gap: a hit in a folded work note is found but not opened.
   - **「この相談は長くなっています。引き継ぎメモを作って新しくしますか」** (`consultationLength.ts`: 120 messages or 150,000
     characters, judged between turns), only for an agent that keeps a hand-off memo (`handoff`): ［引き継ぎメモを見る］
@@ -99,7 +102,7 @@ one place an added agent brings its own controls; everything else asks the regis
     and where), at most 5 a day per company on this PC, one per consultation while it keeps wanting the member (seen on
     screen counts as told), the Dock badge = how many want the member now; written before shown. A clock gone back keeps
     the later day and its count (going forward again starts no new day); a store that cannot be read (not missing:
-    unreadable or not JSON) gives the badge only — no notice, the file untouched. Known gaps: "on screen" is the tab
+    unreadable, not JSON, or not the shape written) gives the badge only — no notice, the file untouched. Known gaps: "on screen" is the tab
     shown in the focused window (a folded chat pane or the settings over it still counts as on screen), and restored
     tabs report one by one as they load.
   Tests: `src/features/chat/turnSummary.test.ts`, `queuedSends.test.ts`, `conversationSearch.test.ts`,

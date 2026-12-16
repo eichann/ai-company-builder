@@ -29,11 +29,13 @@ export function QueuedSendChips({ items, canPromote, onPromote, onEditStart, onE
   const listRef = useRef<HTMLUListElement>(null)
   if (items.length === 0) return null
   const editingId = editing && items.some(item => item.id === editing.id) ? editing.id : null
-  const focusChip = (id: string) => listRef.current?.querySelector<HTMLElement>(`[data-queued-send="${id}"]`)?.focus()
-  // Each action changes the list at once, so focus lands on the chip it left (keyboard use never falls to the page).
+  // Each action changes the list at once, so focus lands on the chip it left — or, when that went (sent, told), on the
+  // one now in its place — so keyboard use never falls to the page.
   const thenFocus = (id: string, change: () => void) => {
+    const at = items.findIndex(item => item.id === id)
     flushSync(change)
-    focusChip(id)
+    const chips = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-queued-send]') ?? [])]
+    ;(chips.find(chip => chip.dataset.queuedSend === id) ?? chips[Math.min(at, chips.length - 1)])?.focus()
   }
   const endEdit = (id: string, text?: string) => thenFocus(id, () => { onEditEnd(id, text); setEditing(null) })
   return (
@@ -83,7 +85,7 @@ export function QueuedSendChips({ items, canPromote, onPromote, onEditStart, onE
                 ? <span className="flex-shrink-0 text-caption">今の作業に伝えています…</span>
                 : <span className="hidden flex-shrink-0 items-center group-hover:flex group-focus-within:flex">
                   {canPromote(item) && <button type="button" title="作業の終わりを待たずに、今の作業に伝えます" onClick={() => thenFocus(item.id, () => onPromote(item.id))} className={ACTION}><Lightning size={12} aria-hidden="true" />今の作業に伝える</button>}
-                  <button type="button" title="送る前に直す" onClick={() => { onEditStart(item.id); setEditing({ id: item.id, text: item.text }) }} className={ACTION}><PencilSimple size={12} aria-hidden="true" />直す</button>
+                  {!editingId && <button type="button" title="送る前に直す" onClick={() => { onEditStart(item.id); setEditing({ id: item.id, text: item.text }) }} className={ACTION}><PencilSimple size={12} aria-hidden="true" />直す</button>}
                   <button type="button" title="送らずに入力欄へ戻す" onClick={() => onRemove(item.id)} className={ACTION}><X size={12} aria-hidden="true" />消す</button>
                 </span>}
             </>}

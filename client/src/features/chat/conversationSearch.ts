@@ -36,17 +36,21 @@ export function conversationHits(messages: readonly UIMessage[], query: string):
  * Where `query` stands in `text` as drawn, compared as `searchKey` compares (so 「123」 marks 「１２３」): each character's
  * key is mapped back to the character it came from, and a range never ends inside one.
  */
+/** A character with the marks that join it (combining marks, half-width ﾞ ﾟ). */
+const CHARACTER = /[^\p{M}\uFF9E\uFF9F][\p{M}\uFF9E\uFF9F]*|[\s\S]/gu
+
 export function matchRanges(text: string, query: string, limit = 500): Array<[start: number, end: number]> {
   const needle = searchKey(query.trim())
   if (!needle) return []
+  // Per user-perceived character, so a mark that joins the one before it (ｶﾞ, か + ゙) folds with it, as in the search.
   let key = ''
   const from: Array<[number, number]> = []
-  for (let i = 0; i < text.length;) {
-    const size = (text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1
-    const part = searchKey(text.slice(i, i + size))
+  for (const match of text.matchAll(CHARACTER)) {
+    const segment = match[0]
+    const index = match.index ?? 0
+    const part = searchKey(segment)
     key += part
-    for (let k = 0; k < part.length; k++) from.push([i, i + size])
-    i += size
+    for (let k = 0; k < part.length; k++) from.push([index, index + segment.length])
   }
   const ranges: Array<[number, number]> = []
   for (let at = key.indexOf(needle); at >= 0 && ranges.length < limit; at = key.indexOf(needle, at + needle.length)) {

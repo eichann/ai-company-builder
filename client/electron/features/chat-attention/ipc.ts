@@ -35,6 +35,13 @@ export function localDay(now: Date): string {
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,200}$/
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+/** Read back as written (a day and its count): anything else is not known, like a file that cannot be read. */
+function isMemory(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const memory = chatAttentionMemoryOf(value)
+  return memory.day === value.day && memory.count === value.count
+}
 
 export function registerChatAttentionIpc(ipc: IpcRegistrar, deps: {
   isMainWindow: (senderId: number) => boolean
@@ -51,7 +58,9 @@ export function registerChatAttentionIpc(ipc: IpcRegistrar, deps: {
     // Not known what was told today: the badge still counts, but no notice (it could repeat or pass the day's cap) and
     // the file stays as it is.
     try { stored = deps.store.load() } catch { deps.setBadge(report.items.length); return }
-    const all = (typeof stored === 'object' && stored !== null ? stored : {}) as Record<string, unknown>
+    if (stored !== null && !isRecord(stored)) { deps.setBadge(report.items.length); return }
+    const all = (stored ?? {}) as Record<string, unknown>
+    if (all[companyId] !== undefined && !isMemory(all[companyId])) { deps.setBadge(report.items.length); return }
     const memory = all[companyId] === undefined ? EMPTY_CHAT_ATTENTION : chatAttentionMemoryOf(all[companyId])
     const decision = decideChatAttention(memory, report, localDay(now()))
     deps.setBadge(decision.badge)

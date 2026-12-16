@@ -101,10 +101,11 @@ export function useQueuedSendFlush(
 ): void {
   const onIdleRef = useLatestRef(onIdle)
   useEffect(() => {
-    // A removed message's steer part leaves the reply (here: this effect owns setMessages for waiting sends).
+    // A removed message's steer part leaves the reply at once and again when the turn ends (a streamed chunk rebuilds the
+    // reply meanwhile); only then are the ids let go.
     if (droppedSteerParts.length) {
       setMessages(current => withoutSteerParts(current, new Set(droppedSteerParts)))
-      setDroppedSteerParts([])
+      if (status === 'ready' || status === 'error') setDroppedSteerParts([])
     }
     if ((status === 'ready' || status === 'error') && queuedSends.length === 0) onIdleRef.current?.()
     if ((status !== 'ready' && status !== 'error') || queuedSends.length === 0 || queueHeld(queuedSends)) return
