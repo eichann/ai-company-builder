@@ -898,7 +898,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // A reply sent from the card (A4) is the company's own message in its 連絡's thread: the inbox (lane B,
   // built below; called only after construction) moves the 返事のお願い as for any reply of ours.
-  outboundMail.onReplySent(reply => { inboxLane.inbox.receive(reply.companyId, reply.userId, replyAsIncoming(reply)) })
+  // A reply that settled a meeting time its AI chose from her free time carries it (inbox.md "A meeting time the AI chose
+  // for a reply"): the inbox decides whether it counts.
+  outboundMail.onReplySent(reply => { inboxLane.inbox.receiveOwnReply(reply.companyId, reply.userId, replyAsIncoming(reply), reply.schedule) })
   // A new mail sent with 「返事を待つ」 (outbound-mail.md "Waiting for their answer"): the inbox waits for their answer.
   outboundMail.onAwaitingReply(a => { inboxLane.inbox.awaitOwnMessage({ ...a, channel: 'email' }) })
   // lane B ▼
@@ -914,6 +916,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     inboxSources: coreConnectors.inboxSources,
     // 予定を入れる (inbox.md "A meeting time settled by her reply"): her own calendar, her own grant's write permission.
     calendarWriter: coreConnectors.roleProviders.calendarWriter,
+    calendarReader: coreConnectors.roleProviders.calendar,
     calendarWritable: (companyId, userId) => {
       const connectors = shared.companyData.forCompany(companyId).connectors
       const client = connectors.client()

@@ -112,7 +112,7 @@ export function toolAllowed(name: string, features: CompanyFeatures): boolean {
 export const FEATURE_NOTICE_KINDS: Readonly<Record<FeatureId, readonly string[]>> = Object.freeze({
   taskList: Object.freeze([]),
   meetings: Object.freeze(['minutes_arrived']),
-  inbox: Object.freeze(['reply_arrived', 'intake_unsure', 'from_message', 'replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']),
+  inbox: Object.freeze(['reply_arrived', 'intake_unsure', 'from_message', 'replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added', 'calendar_not_added']),
   decisions: Object.freeze([]),
   projects: Object.freeze([]),
   afterMeeting: Object.freeze([]),

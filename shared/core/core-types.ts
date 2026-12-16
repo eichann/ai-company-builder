@@ -822,6 +822,8 @@ export const INBOX_ACTIONS = Object.freeze({
   calendarAdded: INBOX_ACTIONS_CALENDAR_ADDED,
   /** An interaction: no event was put (not read, the counterpart's own already there, not allowed) or ours removed for theirs (a note only). */
   calendarNoted: 'calendar_noted',
+  /** An interaction: no event was put because her calendar had another one over the slot (a note; she is told). */
+  calendarConflict: 'calendar_conflict',
 })
 
 /**

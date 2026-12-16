@@ -185,6 +185,10 @@ describe('the delegate acts only during the absence', () => {
     notices.recordChange('a', ['u-alice'], change('calendar_added'))
     const inbox = () => conn.prepare(`SELECT user_id, kind FROM notifications WHERE record_id = ? AND kind != 'asked' ORDER BY user_id`).all(t.id)
     expect(inbox()).toEqual([{ user_id: 'u-alice', kind: 'calendar_added' }])
+    // Nor that her calendar was taken at that time (none was put).
+    conn.prepare(`DELETE FROM notifications WHERE kind != 'asked'`).run()
+    notices.recordChange('a', ['u-alice'], change('calendar_conflict'))
+    expect(inbox()).toEqual([{ user_id: 'u-alice', kind: 'calendar_not_added' }])
     // Another notice of the inbox on the same record still reaches the delegate (only hers is held back).
     conn.prepare(`DELETE FROM notifications WHERE kind != 'asked'`).run()
     notices.recordChange('a', ['u-alice'], change('archived_there'))

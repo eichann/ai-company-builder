@@ -106,6 +106,11 @@ export interface OutboundMailView {
   awaitReply?: { expected: boolean; defaultUntil: string; chosenUntil: string | null }
   /** The PDFs attached to this version, in order (empty: none; absent from an older server). */
   attachments?: MailAttachmentView[]
+  /**
+   * The meeting time this reply settles, as its AI chose it (inbox.md "A meeting time the AI chose for a reply"): put on
+   * the member's calendar once she sends this very version. Absent: none (also from an older server).
+   */
+  schedule?: { date: string; start: string; end: string }
 }
 
 /** A PDF attached to a version (the fixed content names it; `bytesDeleted` after retention). */

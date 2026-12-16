@@ -27,7 +27,7 @@ import type { SlackSignal } from '../services/slack-events'
 import type { RecordEngine, ServiceRecordWriter } from '../services/record-engine'
 import { createContactThreads } from '../services/contact-threads'
 import { createReplySchedules } from '../services/reply-schedules'
-import type { CalendarWriter } from '../ports/calendar'
+import type { CalendarReader, CalendarWriter } from '../ports/calendar'
 import type { ConcernedReading } from '../services/record-access'
 
 /** What 「連絡」1枚 asks of the record engine (built before this lane). */
@@ -62,6 +62,8 @@ export interface InboxLaneDeps {
   inboxSources?: Record<string, InboxSource>
   /** The core role 「予定を読む・入れる」's write (a meeting time her reply settled, on her own calendar). */
   calendarWriter?: CalendarWriter
+  /** Her own calendar's taken times, read right before an event is put (with `calendarWriter`). */
+  calendarReader?: CalendarReader
   /** Whether ACB may put an event on this member's own calendar now (her grant holds the write permission). */
   calendarWritable?: InboxDeps['calendarWritable']
   /** A plugin screen's bridge (plan 4b B6, plugin-frame.md): what it reaches, all as the member. */
@@ -149,8 +151,8 @@ export function wireInboxLane(deps: InboxLaneDeps) {
   // Matching people and companies (名寄せ, identity.md).
   const identities = createIdentityService(deps)
   // A meeting time her reply settled, on her own calendar (inbox.md "A meeting time settled by her reply").
-  const replySchedules = deps.calendarWriter
-    ? createReplySchedules({ companyData: deps.companyData, writer: deps.serviceRecords, calendar: deps.calendarWriter, clock: deps.clock, enabled: deps.inboxOn })
+  const replySchedules = deps.calendarWriter && deps.calendarReader
+    ? createReplySchedules({ companyData: deps.companyData, writer: deps.serviceRecords, calendar: deps.calendarWriter, busy: deps.calendarReader, clock: deps.clock, enabled: deps.inboxOn })
     : null
   // Messages that came in (来た連絡, inbox.md): connectors call `receive` / register a source.
   const inbox = createInboxService({

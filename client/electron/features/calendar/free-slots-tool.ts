@@ -140,7 +140,7 @@ export function createFreeSlotsTools(access: RecordTurnAccess, signal?: AbortSig
         chosen: chosen ? slotForAi(chosen.slot, ctx.timeZone) : null,
         candidates: checks.map(c => ({ ...c.input, free: c.free, ...(c.free ? {} : { why: CANDIDATE_WHY_WORDS[c.why] }) })),
         note: chosen
-          ? '返事では chosen の日時でお受けすると書いてください（ほかの候補は書かない）。'
+          ? '返事では chosen の日時でお受けすると書き（ほかの候補は書かない）、mail_draft_create に schedule: { date, start, end }（chosen の値）を付けてください。'
           : checks.some(c => !c.free && c.why === 'not-checked')
             ? '確かめられなかった候補があります（ほかの候補から離れすぎ）。その候補だけで calendar_free_slots をもう一度呼んでください。それでも決まらなければ、日時は（要確認：日程）としてください。'
             : '相手の候補はどれも空いていません。返事では、こちらの都合が合わないことを伝え、calendar_free_slots を candidates なしで呼んで出た候補を書いてください。',

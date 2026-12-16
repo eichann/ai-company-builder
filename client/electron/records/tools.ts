@@ -452,6 +452,16 @@ export const MAIL_SHOW_TOOL: RecordToolSpec = {
   request: input => ({ method: 'GET', path: `/outbound/${enc(String(input.id))}` }),
 }
 
+/**
+ * The meeting time a reply settles (inbox.md "A meeting time the AI chose for a reply"): exactly `calendar_free_slots`'
+ * `chosen`; the server checks it again and puts it on her calendar after she sends that version as it is.
+ */
+const mailSchedule = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  start: z.string().regex(/^\d{2}:\d{2}$/),
+  end: z.string().regex(/^\d{2}:\d{2}$/),
+}).strict().optional().describe('返事で日時を決めるときだけ：calendar_free_slots の chosen の date / start / end。送られるとその日時が本人のカレンダーに入る。候補を出すだけの返事・新しいメールには付けない。直すたびに付け直す（付けない版は決めない） / only for a reply that settles a meeting time: calendar_free_slots\' chosen date / start / end; once she sends it, that time goes on her calendar. Not for proposals or new mails; give it again with every update (a version without it settles nothing)')
+
 export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
   {
     name: 'mail_draft_create', readOnly: false, mailCard: 'changed',
@@ -465,6 +475,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       taskId: recordRef('task').optional().describe('このメールが関わるやること（タスクについての相談ならそのタスクの id）。相手の返事を待つとき、そのタスクにつながる / the task this mail is for (in a consultation about a task, its id); a waited answer links to it'),
       expectsReply: z.boolean().optional().describe('新しく送るメールで、相手に返事をもらう必要があるなら true（質問・お願い・日程調整など）。送る画面の「返事を待つ」に最初からチェックが入る。返事には使わない / true for a new mail that asks for an answer (a question, a request, scheduling): pre-ticks 「返事を待つ」 on the send screen; not for replies'),
       attachments: mailAttachments.optional().describe(`付けるファイル。${ATTACHMENTS_SAY}新しく送るメールだけ（返事や Slack には付けられない） / PDFs to attach (paths in the company folder, .personal/ allowed); new mails only; NOT sent — the member checks them`),
+      schedule: mailSchedule,
     }).strict(),
     description: 'メールの下書きを作る（送らない）。来た連絡への返事は interactionId を渡す：メールなら同じスレッドへの返信（宛先は mail_recipients のスレッドの相手から）、Slack ならそのスレッドへの返事（本文だけ）。相談の中にカードとして出て、送るのはメンバー本人が画面で「確かめて送る」を押したときだけ。AI は送れないので、「送りました」とは決して言わない。' +
       '新しく送るメールが相手の返事を必要とするなら expectsReply: true（メンバーが送るときに「返事を待つ」を選べ、返事が来なければ催促を用意する流れになる）。\n' +
@@ -483,6 +494,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       subject: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(),
       expectsReply: z.boolean().optional().describe('相手の返事が要るメールか（「返事を待つ」の最初のチェック） / whether the mail needs their answer (pre-ticks 「返事を待つ」)'),
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
+      schedule: mailSchedule,
     }).strict(),
     description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
     request: input => {

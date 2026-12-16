@@ -181,6 +181,16 @@ test('a stored card keeps 「返事を待つ」 as offered; one stored before (o
   assert.equal(readMailDraft({ ...draft(), awaitReply: { expected: true, defaultUntil: 'soon' } })?.awaitReply, undefined)
 })
 
+// The time a reply settles is shown on the card she confirms (inbox.md "A meeting time the AI chose for a reply"); a
+// malformed one (or none) shows nothing rather than a wrong time.
+test('a card shows the time its reply settles; a malformed one shows none', () => {
+  const slot = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  assert.deepEqual(readMailDraft({ ...draft(), schedule: slot })?.schedule, slot)
+  for (const bad of [{ ...slot, date: '12/23' }, { ...slot, start: '10' }, { ...slot, end: undefined }, 'tomorrow']) {
+    assert.equal(readMailDraft({ ...draft(), schedule: bad })?.schedule, undefined, JSON.stringify(bad))
+  }
+})
+
 // A reply the member writes on a 連絡's card with no draft (inbox.md "The message and the reply on the card"). Protects: it
 // is made with the session (never a record token), and only the reply's body, the thread's refs and a subject leave — an
 // address, another context (meeting) or 「返事を待つ」 put into the input never reaches the server, nor does anything with a
@@ -216,4 +226,23 @@ test('a reply written on the card is made with the session and only its body, th
 test('an unreadable stored card is dropped, not drawn', () => {
   assert.equal(readMailDraftCard({ id: 'c', companyId: 'co', at: 't', draft: { ...draft(), hash: 'nope' } }), undefined)
   assert.equal(readMailDraftCard({ id: 'c', companyId: 'co', at: 't', draft: { ...draft(), to: [{ ref: REF, email: 'a@b.example', source: 'ai' }] } }), undefined)
+})
+
+// inbox.md "A meeting time the AI chose for a reply": the time calendar_free_slots chose reaches the server with the
+// reply draft (create and update) exactly as { date, start, end }; anything more (its label, weekday) is refused before
+// a request, so the server reads only the three values.
+test('the meeting time the AI chose goes with its reply draft as { date, start, end } only', async () => {
+  const { tools, seen } = await turn('act')
+  const IID = 'interaction-0123456789abcdef'
+  const schedule = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  await tools.execute('mail_draft_create', { interactionId: IID, toRefs: [REF], subject: 'Re: 日程', body: 'b', schedule })
+  assert.deepEqual(JSON.parse(seen.find(s => s.url.endsWith('/api/records-ai/outbound'))!.body!).schedule, schedule)
+  await tools.execute('mail_draft_update', { id: draft().id, expectedVersion: 1, body: 'c', schedule })
+  assert.deepEqual(JSON.parse(seen.find(s => s.url.endsWith(`/api/records-ai/outbound/${draft().id}`) && s.method === 'PUT')!.body!).schedule, schedule)
+  const before = seen.length
+  for (const bad of [{ ...schedule, weekday: '水' }, { ...schedule, label: '12/23（水）10:00〜10:30' }, { date: '12/23', start: '10:00', end: '10:30' }]) {
+    const r = JSON.parse(await tools.execute('mail_draft_create', { interactionId: IID, toRefs: [REF], subject: 'Re: 日程', body: 'b', schedule: bad }))
+    assert.equal(r.error, '入力が正しくありません。', JSON.stringify(bad))
+  }
+  assert.equal(seen.length, before)
 })

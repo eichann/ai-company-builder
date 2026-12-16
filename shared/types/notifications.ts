@@ -54,6 +54,9 @@ export const NOTIFICATION_KINDS = [
   // A meeting time her own reply settled, put on her own calendar (owner decision 2026-12-16, inbox.md "A meeting time
   // settled by her reply"), with ［元に戻す］ (the event deleted). An app released before it shows the server's text.
   'calendar_added',
+  // No event put for that time: her calendar had something else over it by then (owner decision 2026-12-16, inbox.md
+  // "A meeting time the AI chose for a reply"). A line only, no undo. An app released before it shows the server's text.
+  'calendar_not_added',
   // ── lane B ▲
   // lane C ▼ (reserved: role_unassigned)
   // ── lane C ▲
@@ -154,6 +157,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   mail_left_inbox: 'Gmail でアーカイブしたメールを、ACB でも閉じた',
   mail_archived: 'ACB で済んだメールを、Gmail でもアーカイブした',
   calendar_added: '返事で決まった打ち合わせの日時を、あなたのカレンダーに入れた',
+  calendar_not_added: '返事で決まった日時に別の予定が入っていたので、カレンダーには入れなかった',
   // ── lane B ▲
   // lane C ▼
   // ── lane C ▲
@@ -202,6 +206,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   mail_left_inbox: true,
   mail_archived: true,
   calendar_added: true,
+  calendar_not_added: true,
   // ── lane B ▲
   // lane C ▼
   // ── lane C ▲
