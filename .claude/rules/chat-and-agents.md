@@ -691,8 +691,10 @@ CLI is missing, 「Claude にログインする」 when the CLI says nobody is s
 - **The app never touches the login** (Anthropic's terms; owner's terms note): it runs the
   official CLI's own `claude auth login` (Anthropic's page opens in the browser; the CLI keeps the
   login) and reads `claude auth status --json` (`services/claude-sign-in.ts`). No credentials file
-  or keychain item is read; of the status only `loggedIn` and the account kind (`team` /
-  `enterprise` / `personal` / `other`) leave that file — never the address or organisation. The
+  or keychain item is read; of the status only `loggedIn`, the account kind (`team` /
+  `enterprise` / `personal` / `other`) and — for the member's own screen only (owner, 2026-12-16) —
+  the address and organisation name leave that file (control characters out, ≤ 120 characters; never
+  logged, stored or sent; main keeps them in memory only to tell a rejected account from another). The
   login's output is never logged (spawned with `quiet`: `spawnAgentProcess` drains stderr instead
   of logging it); the sign-in page address (Anthropic's hosts only, taken only once fully printed,
   `signInPageUrl`) stays in main, the renderer can only ask main to open it again
@@ -719,7 +721,29 @@ CLI is missing, 「Claude にログインする」 when the CLI says nobody is s
   a CLI gone since it was found (exit 127) reads as not installed; the page address is read from
   stdout and stderr (never logged). Every end is a plain
   sentence with a retry (`claudeSignInMessage`). A personal account gets a notice, never a block.
-- Not built (owner decisions): installing Claude Code from the app, switching accounts (logout),
+- **A login Anthropic stopped accepting** (owner report 2026-12-16: an account removed from the
+  company's organisation; `auth status` still said signed in, every turn failed, no card showed). One pure
+  classifier, `isClaudeLoginRejected` (`client/shared/claude-sign-in.ts`): the SDK's assistant error kind
+  (`authentication_failed`, `oauth_org_not_allowed`), the provider's `AI_LoadAPIKeyError`, a 401 exit, then the
+  CLI's words (「Please run /login」, a revoked / expired OAuth token, `authentication_error`, an organisation that
+  does not allow it or is disabled, `API Error: 401`, a 403 naming the organisation); a usage limit, overload,
+  billing or policy refusal is not one. Claude's connection answers `AgentConnection.signInRejected(error)` with
+  `CLAUDE_LOGIN_REJECTED_WORDS` and tells the host (`claudeLogin.rejected`, main's sign-in `loginRejected`); a turn
+  that finishes tells `accepted`. The chat server sends those words as the turn's error (its CLI 「API Error: 401…」
+  reply line is left out like the refusal's, `withoutRefusalText`). Main keeps the rejection bound to the account the
+  next check sees: `check()` answers `rejected` (with the address and organisation) for that account only, so
+  `withSignIn` reads it as not ready and the gate shows the card; another account signed in meanwhile clears it.
+  The chat recognises the words (`isClaudeLoginRejectedText`) and shows `ClaudeLoginRejectedCard` in the error's
+  place (`ClaudeSignInContext` from `ChatPanel`; elsewhere the plain error), which rechecks once: 「Claude にログインし
+  直してください」, the sentence, 「いまログインしているアカウント: …」 and ［ログインし直す］. **The press is the only way to a
+  sign-out**: `start()` runs the CLI's own `claude auth logout` (bounded 30 s; its answer does not matter) and
+  then the usual login only when main holds a rejection for the account signed in; signed in otherwise → nothing
+  started, as before. Success clears the rejection; the card then offers ［もう一度送る］ (the chat's regenerate).
+  「AI の番」 waits with the same words (`ai-turns.md`). Tests: `client/tests/claude-sign-in.test.ts` (classifier
+  samples, rejected / other account, logout then login, no sign-out without a rejection, やめる during it),
+  `tests/claude-login-rejected-turn.test.ts` (real chat server + Claude's connection), `src/features/chat/aiTurns.test.ts`,
+  `tests/ui/chat-panel.spec.ts` 「a turn Anthropic refused for its login…」 (all mutation-checked).
+- Not built (owner decisions): installing Claude Code from the app, a sign-out of a login that works,
   checking that the account is the company's Team organisation, Codex's `codex login`.
 - Owner decisions 2026-11-19: asking `auth status` is fine (to be confirmed with Anthropic's Team
   support alongside the terms check); missing CLI → Anthropic's install page only (company Macs get

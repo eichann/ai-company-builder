@@ -300,6 +300,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // open — a later turn never makes an earlier one 'ended': their words are never raised to an answer where notes fold
   // (`KeptConversation.foldNotes`). Known only live: a stored reply reads as ended.
   const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set())
+  const signInState = useContext(ClaudeSignInContext)
+  const signInRef = useLatestRef(signInState)
   const { messages, sendMessage, status, stop, setMessages, error, regenerate } = useStreamingChat(transport, ({ messages: finishedMessages, message, isAbort, isDisconnect, isError, finishReason }) => {
     lastTurnAbortedRef.current = isAbort || isDisconnect || isError
     if (message?.role === 'assistant') {
@@ -319,7 +321,12 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     completeHandoffTurn(conversation, companyIdRef, { finishedMessages, message, isAbort, isDisconnect, isError, finishReason })
     // Fetch and store Claude CLI session ID for resume persistence
     persistAgentSession(conversation, chatServer, currentCompany?.id)
-  }, err => { requestErrorRef.current = err })
+  }, err => {
+    requestErrorRef.current = err
+    // Anthropic refused the Claude login: the chat's status is asked again, so the card names the account signed in
+    // now and 「AI の番」 waits instead of failing again.
+    if (isClaudeLoginRejectedText(err instanceof Error ? err.message : undefined)) signInRef.current?.recheck()
+  })
   const { pendingApproval, respondToApproval } = useToolApprovals(appSessionIdRef, status)
 
   useRateLimitsRefresh(chatServer, authMode, authModeRef)
@@ -818,7 +825,6 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const lastMessage = messages[messages.length - 1]
   // The turn failed because Anthropic no longer accepts the Claude login: the sign-in card shows in the error's place
   // (outside the chat panel, where nobody can sign in, the error's words show as they are).
-  const signInState = useContext(ClaudeSignInContext)
   const loginRejected = !!signInState && status === 'error' && isClaudeLoginRejectedText(error?.message)
   const stoppedTurn = !!kept && !running && !isRestoringSession && historyReadyRef.current && queuedSends.length === 0
     && (status === 'error' || (status === 'ready' && lastMessage?.role === 'user' && !appLineOf(lastMessage)))

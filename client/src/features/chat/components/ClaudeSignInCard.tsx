@@ -52,11 +52,11 @@ export function ClaudeSignInCard({ status, root, onRecheck, rejected = false, on
   if (step === 'install') {
     return (
       <div className={`space-y-2 rounded-card border p-4 text-left ${STATE_BOX.warn}`}>
-        <p className="text-sm font-medium text-text">このパソコンに Claude Code が入っていません</p>
-        <p className="text-xs text-text-muted">AI に相談するには、Anthropic の Claude Code が必要です。入れ方のページを開き、案内のとおりに入れてから「もう一度確かめる」を押してください。</p>
+        <p className="text-body font-medium text-text">このパソコンに Claude Code が入っていません</p>
+        <p className="text-small text-text-muted">AI に相談するには、Anthropic の Claude Code が必要です。入れ方のページを開き、案内のとおりに入れてから「もう一度確かめる」を押してください。</p>
         <div className="flex gap-3 pt-1">
-          <button type="button" onClick={() => void openInBrowser(CLAUDE_SETUP_GUIDE_URL)} className="text-xs text-link">入れ方を見る</button>
-          <button type="button" onClick={onRecheck} className="text-xs text-link">もう一度確かめる</button>
+          <button type="button" onClick={() => void openInBrowser(CLAUDE_SETUP_GUIDE_URL)} className="text-small text-link">入れ方を見る</button>
+          <button type="button" onClick={onRecheck} className="text-small text-link">もう一度確かめる</button>
         </div>
       </div>
     )
@@ -65,9 +65,9 @@ export function ClaudeSignInCard({ status, root, onRecheck, rejected = false, on
   if (step === 'sign-in-again' && result?.outcome === 'signed-in') {
     return (
       <div className={`space-y-2 rounded-card border p-4 text-left ${STATE_BOX.warn}`}>
-        <p className="text-sm font-medium text-text" role="status">{result.message}</p>
+        <p className="text-body font-medium text-text" role="status">{result.message}</p>
         {onSignedIn && (
-          <button type="button" onClick={onSignedIn.run} className={`mt-1 rounded-control px-4 py-2 text-sm font-medium ${PRIMARY_ACTION}`}>
+          <button type="button" onClick={onSignedIn.run} className={`mt-1 rounded-control px-4 py-2 text-body font-medium ${PRIMARY_ACTION}`}>
             {onSignedIn.label}
           </button>
         )}
@@ -79,26 +79,26 @@ export function ClaudeSignInCard({ status, root, onRecheck, rejected = false, on
     const again = step === 'sign-in-again'
     return (
       <div className={`space-y-2 rounded-card border p-4 text-left ${STATE_BOX.warn}`}>
-        <p className="text-sm font-medium text-text">{again ? 'Claude にログインし直してください' : 'Claude へのログインが必要です'}</p>
-        {again && <p className="text-xs text-text">{CLAUDE_LOGIN_REJECTED_WORDS}</p>}
-        {again && signedInAs && <p className="text-xs text-text-muted">{signedInAs}</p>}
+        <p className="text-body font-medium text-text">{again ? 'Claude にログインし直してください' : 'Claude へのログインが必要です'}</p>
+        {again && <p className="text-small text-text">{CLAUDE_LOGIN_REJECTED_WORDS}</p>}
+        {again && signedInAs && <p className="text-small text-text-muted">{signedInAs}</p>}
         {waiting ? (
           <>
-            <p className="flex items-center gap-2 text-xs text-text-muted" role="status">
+            <p className="flex items-center gap-2 text-small text-text-muted" role="status">
               <CircleNotch size={14} className="animate-spin text-primary" />
               ブラウザで Anthropic のログイン画面を開きました。会社の Claude のアカウントでログインすると、ここに自動で戻ります。
             </p>
             <div className="flex gap-3 pt-1">
-              <button type="button" onClick={() => void openPageAgain()} className="text-xs text-link">ブラウザが開かないとき</button>
-              <button type="button" onClick={() => void cancelClaudeSignIn()} className="text-xs text-text-muted">やめる</button>
+              <button type="button" onClick={() => void openPageAgain()} className="text-small text-link">ブラウザが開かないとき</button>
+              <button type="button" onClick={() => void cancelClaudeSignIn()} className="text-small text-text-muted">やめる</button>
             </div>
-            {pageMissing && <p className="text-xs text-text-muted">まだログイン画面の準備ができていません。少し待ってからもう一度押してください。</p>}
+            {pageMissing && <p className="text-small text-text-muted">まだログイン画面の準備ができていません。少し待ってからもう一度押してください。</p>}
           </>
         ) : (
           <>
-            <p className="text-xs text-text-muted">{again ? 'ボタンを押すと、いまのログインをいったん外してから、' : 'ボタンを押すと、'}ブラウザで Anthropic のログイン画面が開きます。パスワードなどはこのアプリには渡りません。</p>
-            {result && result.outcome !== 'signed-in' && <p role="alert" className="text-xs text-warning-text">{result.message}</p>}
-            <button type="button" onClick={() => void signIn()} className={`mt-1 rounded-control px-4 py-2 text-sm font-medium ${PRIMARY_ACTION}`}>
+            <p className="text-small text-text-muted">{again ? 'ボタンを押すと、いまのログインをいったん外してから、' : 'ボタンを押すと、'}ブラウザで Anthropic のログイン画面が開きます。パスワードなどはこのアプリには渡りません。</p>
+            {result && result.outcome !== 'signed-in' && <p role="alert" className="text-small text-warning-text">{result.message}</p>}
+            <button type="button" onClick={() => void signIn()} className={`mt-1 rounded-control px-4 py-2 text-body font-medium ${PRIMARY_ACTION}`}>
               {again ? 'ログインし直す' : 'Claude にログインする'}
             </button>
           </>
@@ -107,5 +107,5 @@ export function ClaudeSignInCard({ status, root, onRecheck, rejected = false, on
     )
   }
 
-  return notice ? <p className="text-xs text-warning-text">{notice}</p> : null
+  return notice ? <p className="text-small text-warning-text">{notice}</p> : null
 }
