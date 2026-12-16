@@ -18,7 +18,7 @@ import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
-import type { CalendarWriter, CalendarWriteFailure } from '../../src/ports/calendar'
+import type { CalendarBusyRead, CalendarReader, CalendarWriter, CalendarWriteFailure } from '../../src/ports/calendar'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, createRecordEngine, type RecordChange, type RecordEngine, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
@@ -64,7 +64,10 @@ type FakeEvent = { userId: string; title: string; description: string; startMs: 
 let events = new Map<string, FakeEvent>()
 let usedIds = new Set<string>()
 let invitations: Array<{ id: string; userId: string; startMs: number; endMs: number; people: string[] }> = []
-let calls: Array<{ op: 'create' | 'remove' | 'around'; userId: string; id?: string; addresses?: readonly string[] }> = []
+let calls: Array<{ op: 'create' | 'remove' | 'around' | 'busy'; userId: string; id?: string; addresses?: readonly string[] }> = []
+/** Other times she is taken (her own meetings), besides the events above; and the next busy reads' failures. */
+let taken: Array<{ userId: string; startMs: number; endMs: number }> = []
+let busyFails: Array<Extract<CalendarBusyRead, { ok: false }>['reason']> = []
 /** The next create's answer fails this way (`lost`: made at the calendar, the answer never came). */
 let createFails: Array<CalendarWriteFailure | 'lost'> = []
 let notAllowed = new Set<string>()
@@ -97,6 +100,18 @@ const calendar: CalendarWriter = {
     const theirs = invitations.filter(i => i.userId === userId && i.startMs < toMs && i.endMs > fromMs)
       .map(i => ({ id: i.id, withAddress: i.people.some(wanted), attendeeCount: i.people.length }))
     return { ok: true, events: [...own, ...theirs] }
+  },
+}
+
+/** Her taken times as the reader answers them: every event on her calendar (ours, invitations) and her own meetings. */
+const busy: Pick<CalendarReader, 'busyBetween'> = {
+  // Like the reader, which asks around the span (a day more each side) and answers what touches it: the service decides overlap.
+  async busyBetween(_co, userId, fromMs, toMs) {
+    calls.push({ op: 'busy', userId })
+    const fail = busyFails.shift()
+    if (fail) return { ok: false, reason: fail }
+    const all = [...[...events.values()].filter(e => e.userId === userId), ...invitations.filter(i => i.userId === userId), ...taken.filter(t => t.userId === userId)]
+    return { ok: true, busy: all.filter(e => e.startMs <= toMs && e.endMs >= fromMs).map(e => ({ startMs: e.startMs, endMs: e.endMs })) }
   },
 }
 
@@ -141,6 +156,8 @@ beforeEach(() => {
   usedIds = new Set()
   invitations = []
   calls = []
+  taken = []
+  busyFails = []
   createFails = []
   notAllowed = new Set()
   nowMs = Date.parse('2026-12-16T01:00:00.000Z')
@@ -157,7 +174,7 @@ beforeEach(() => {
     notify: (_co, userIds, change) => { told.push({ userIds, change }) },
   })
   inboxOff = false
-  schedules = createReplySchedules({ companyData: source, writer, calendar, clock, enabled: () => !inboxOff })
+  schedules = createReplySchedules({ companyData: source, writer, calendar, busy, clock, enabled: () => !inboxOff })
   const identities = createIdentityService({ companyData: source, transactions: sqliteTransactions(conn), clock, ids, concerned: concernedOver(source) })
   const roles = createConnectorRoles({ choices: { choice: () => null, setChoice: () => {} }, clock })
   roles.register({ id: 'fakemail', servings: [{ role: 'mail', operations: ['read', 'send'], capabilities: [] }], usable: async () => true })
@@ -403,8 +420,8 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
       companyData: source, transactions: sqliteTransactions(conn), clock, ids: { newId: () => `x-${++n}`, newToken: () => 'f'.repeat(32) },
       isMember: () => true, roleOf: u => ROLES[u] ?? 'member', notify: () => {},
     })
-    const one = createReplySchedules({ companyData: source, writer, calendar: held, clock })
-    const two = createReplySchedules({ companyData: source, writer, calendar: held, clock })
+    const one = createReplySchedules({ companyData: source, writer, calendar: held, busy, clock })
+    const two = createReplySchedules({ companyData: source, writer, calendar: held, busy, clock })
     schedules = one
     inbox.replyCheck(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, tasks: [], schedule: SLOT } as never)
     const both = Promise.all([one.sweep('a'), two.sweep('a')])
@@ -430,8 +447,8 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
       companyData: source, transactions: sqliteTransactions(conn), clock, ids: { newId: () => `x-${++n}`, newToken: () => 'f'.repeat(32) },
       isMember: () => true, roleOf: u => ROLES[u] ?? 'member', notify: () => {},
     })
-    const one = createReplySchedules({ companyData: source, writer, calendar: held, clock })
-    const two = createReplySchedules({ companyData: source, writer, calendar: held, clock })
+    const one = createReplySchedules({ companyData: source, writer, calendar: held, busy, clock })
+    const two = createReplySchedules({ companyData: source, writer, calendar: held, busy, clock })
     const both = Promise.all([one.sweep('a'), two.sweep('a')])
     await new Promise(r => setTimeout(r, 10))
     release()
@@ -448,7 +465,8 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
     createFails = ['lost', 'lost']
     await check(a.id, SLOT)
     nowMs += 1000
-    await check(b.id, SLOT)
+    // Another time (the first one's event, made, takes 10:00).
+    await check(b.id, { ...SLOT, start: '11:00', end: '11:30' })
     nowMs += REPLY_SCHEDULE_LIMITS.retryMs
     const gates: Array<() => void> = []
     const held: CalendarWriter = { ...calendar, around: async (...x) => { const r = await calendar.around(...x); await new Promise<void>(res => gates.push(res)); return r } }
@@ -457,8 +475,8 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
       companyData: source, transactions: sqliteTransactions(conn), clock, ids: { newId: () => `x-${++n}`, newToken: () => 'f'.repeat(32) },
       isMember: () => true, roleOf: u => ROLES[u] ?? 'member', notify: () => {},
     })
-    const x = createReplySchedules({ companyData: source, writer, calendar: held, clock })
-    const y = createReplySchedules({ companyData: source, writer, calendar: held, clock })
+    const x = createReplySchedules({ companyData: source, writer, calendar: held, busy, clock })
+    const y = createReplySchedules({ companyData: source, writer, calendar: held, busy, clock })
     const tick = () => new Promise(r => setTimeout(r, 5))
     const xs = x.sweep('a') // a first (held), b next
     await tick()
@@ -493,7 +511,7 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
       companyData: source, transactions: sqliteTransactions(conn), clock, ids: { newId: () => `x-${++n}`, newToken: () => 'f'.repeat(32) },
       isMember: () => true, roleOf: u => ROLES[u] ?? 'member', notify: () => {},
     })
-    schedules = createReplySchedules({ companyData: source, writer, calendar: late, clock })
+    schedules = createReplySchedules({ companyData: source, writer, calendar: late, busy, clock })
     await check(id, SLOT)
     expect(creates()).toEqual([])
     expect(handle().inbox.schedule(id)?.state).toBe('skipped')
@@ -512,7 +530,7 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
       if (t.action === 'calendar_added' && !crashed) { crashed = true; throw new Error('stopped') }
       return r
     }) as typeof real.transition }
-    schedules = createReplySchedules({ companyData: source, writer: crashing, calendar, clock })
+    schedules = createReplySchedules({ companyData: source, writer: crashing, calendar, busy, clock })
     await check(id, SLOT)
     expect(handle().inbox.schedule(id)?.state).toBe('creating')
     nowMs += REPLY_SCHEDULE_LIMITS.leaseMs
@@ -574,7 +592,7 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
       isMember: () => true, roleOf: u => ROLES[u] ?? 'member', notify: () => {},
     })
     const refusing = { ...real, transition: ((co, t) => (t.action === 'calendar_added' ? { ok: false, reason: 'version-conflict' } : real.transition(co, t))) as typeof real.transition }
-    schedules = createReplySchedules({ companyData: source, writer: refusing, calendar, clock })
+    schedules = createReplySchedules({ companyData: source, writer: refusing, calendar, busy, clock })
     await check(id, SLOT)
     expect(creates()).toHaveLength(1)
     expect(events.size).toBe(0)
@@ -650,12 +668,13 @@ describe('the counterpart\'s invitation wins', () => {
     expect(notes(id)).toEqual(['相手からの予定がカレンダーにあるため、予定は入れませんでした（12/23 10:00–10:30）'])
   })
 
-  it('someone else\'s event over the slot (not the counterpart\'s) does not stop it', async () => {
+  it('someone else\'s event over the slot is not their invitation: she is taken then, so none made and she is told why', async () => {
     const { id } = answered()
     invitations.push({ id: 'team', userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END, people: ['bob@acme.example'] })
     invitations.push({ id: 'gmail', userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END, people: ['someone@gmail.com'] })
     await check(id, SLOT)
-    expect(events.size).toBe(1)
+    expect(creates()).toEqual([])
+    expect(ledger(id).filter(e => e.action === 'calendar_conflict').map(e => e.note)).toEqual(['予定が重なっていたので、カレンダーには入れませんでした（12/23 10:00–10:30）'])
   })
 
   it('their invitation coming later: ours removed by the clock\'s watch, a line says so; nothing after the meeting', async () => {
@@ -684,5 +703,173 @@ describe('the counterpart\'s invitation wins', () => {
     await check(row.id, SLOT)
     expect(calls.find(c => c.op === 'around')?.addresses).toEqual([])
     expect(creates()).toEqual([])
+  })
+})
+
+describe('her calendar is looked at again right before the event is made (owner decision 2026-12-16)', () => {
+  it('something of hers over the slot by then: none made, a line, and she is told (no undo: nothing was done)', async () => {
+    const { id } = answered()
+    taken.push({ userId: 'u-alice', startMs: SLOT_START + 15 * 60_000, endMs: SLOT_END + 60 * 60_000 })
+    told = []
+    expect(ok(await check(id, SLOT))).toMatchObject({ schedule: 'pending' })
+    expect(creates()).toEqual([])
+    expect(handle().inbox.schedule(id)?.state).toBe('skipped')
+    const line = ledger(id).find(e => e.action === 'calendar_conflict')!
+    expect(line.note).toBe('予定が重なっていたので、カレンダーには入れませんでした（12/23 10:00–10:30）')
+    const change = told.find(t => t.change?.entry.action === 'calendar_conflict')!
+    expect(change.userIds).toEqual(['u-alice'])
+    expect(noticeKind('u-alice', change.change!, new Set(coreTypeDefinitions().find(d => d.name === 'interaction')!.final))).toBe('calendar_not_added')
+    // Only her own calendar was read.
+    expect(calls.filter(c => c.op === 'busy').map(c => c.userId)).toEqual(['u-alice'])
+    // Never tried again.
+    nowMs += REPLY_SCHEDULE_LIMITS.retryMs
+    await schedules.sweep('a')
+    expect(creates()).toEqual([])
+  })
+
+  it('a meeting of hers that ends as the slot begins, or another member\'s, does not stop it', async () => {
+    const { id } = answered()
+    taken.push({ userId: 'u-alice', startMs: SLOT_START - 60 * 60_000, endMs: SLOT_START })
+    taken.push({ userId: 'u-alice', startMs: SLOT_END, endMs: SLOT_END + 60 * 60_000 })
+    taken.push({ userId: 'u-bob', startMs: SLOT_START, endMs: SLOT_END })
+    await check(id, SLOT)
+    expect(creates()).toHaveLength(1)
+    expect(notes(id)).toEqual(['カレンダーに予定を入れました（12/23 10:00–10:30）'])
+  })
+
+  it('her calendar not readable then: nothing made now, tried again later; no permission to read → the gentle line', async () => {
+    const { id } = answered()
+    busyFails.push('unavailable')
+    await check(id, SLOT)
+    expect(creates()).toEqual([])
+    expect(handle().inbox.schedule(id)?.state).toBe('pending')
+    nowMs += REPLY_SCHEDULE_LIMITS.retryMs
+    await schedules.sweep('a')
+    expect(creates()).toHaveLength(1)
+
+    const other = answered()
+    busyFails.push('not-connected')
+    await check(other.id, SLOT)
+    expect(handle().inbox.schedule(other.id)?.state).toBe('refused')
+    expect(creates()).toHaveLength(1)
+  })
+})
+
+describe('a meeting time the AI chose for the reply she sent (owner decision 2026-12-16)', () => {
+  const CHOSEN = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  /** Alice's message from 北野, judged 「返事が要る」, and the reply ACB sent for her carrying `schedule`. */
+  function sentFromAcb(schedule: typeof CHOSEN | null, over: Partial<IncomingMessage> = {}, by = 'u-alice') {
+    const first = mail()
+    inbox.receive('a', 'u-alice', first)
+    const row = interactions().find(r => JSON.parse(stateOf(r.id).fields).message_id === first.messageId)!
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' }))
+    const outcome = inbox.receiveOwnReply('a', by, sent(first, { sentFromAcb: true, ...(by !== 'u-alice' ? { from: { address: EMAILS[by] } } : {}), ...over } as never), schedule)
+    return { id: row.id, outcome }
+  }
+
+  it('used instead of reading her reply: one event, her line; her AI is not asked for the time', async () => {
+    const { id } = sentFromAcb(CHOSEN)
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+    expect(events.get(scheduleEventId('a', id))).toMatchObject({ startMs: SLOT_START, endMs: SLOT_END })
+    expect(notes(id)).toEqual(['カレンダーに予定を入れました（12/23 10:00–10:30）'])
+    expect(ok(inbox.item(m('u-alice'), id)).replyCheck?.schedule).toBeUndefined()
+    // Her AI's later reading changes nothing.
+    await check(id, { ...SLOT, start: '11:00', end: '11:30' })
+    expect(creates()).toHaveLength(1)
+  })
+
+  it('a reply that is not her answer (written to a colleague only) settles nothing, whatever it carries', async () => {
+    const { id } = sentFromAcb(CHOSEN, { to: [{ address: 'bob@acme.example' }] })
+    await schedules.whenIdle()
+    expect(handle().inbox.schedule(id)).toBeNull()
+    expect(calls).toEqual([])
+  })
+
+  it('without the calendar permission or her 自動で進める: nothing, as for a reply read', async () => {
+    writable.delete('u-alice')
+    expect(handle().inbox.schedule(sentFromAcb(CHOSEN).id)).toBeNull()
+    writable.add('u-alice')
+    autoRunOff.add('u-alice')
+    expect(handle().inbox.schedule(sentFromAcb(CHOSEN).id)).toBeNull()
+    await schedules.whenIdle()
+    expect(calls).toEqual([])
+  })
+
+  it('a time the rule does not take (past, end before start): nothing put, her AI reads the reply as before', async () => {
+    for (const bad of [{ ...CHOSEN, date: '2026-12-01' }, { ...CHOSEN, end: '09:00' }]) {
+      const { id } = sentFromAcb(bad)
+      expect(handle().inbox.schedule(id)?.state).toBe('reading')
+      expect(ok(inbox.item(m('u-alice'), id)).replyCheck?.schedule).toEqual({ timeZone: 'Asia/Tokyo', ask: 1 })
+    }
+    await schedules.whenIdle()
+    expect(calls).toEqual([])
+  })
+
+  it('her Sent mail seen first, ACB\'s word of the send after: the time still goes (either order)', async () => {
+    const first = mail()
+    inbox.receive('a', 'u-alice', first)
+    const row = interactions().find(r => JSON.parse(stateOf(r.id).fields).message_id === first.messageId)!
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' }))
+    const reply = sent(first)
+    inbox.receive('a', 'u-alice', reply)
+    expect(handle().inbox.schedule(row.id)?.state).toBe('reading')
+    // Another member's word for it: nothing.
+    expect(inbox.receiveOwnReply('a', 'u-bob', { ...reply, sentFromAcb: true } as never, CHOSEN)).toBe('duplicate')
+    expect(handle().inbox.schedule(row.id)?.state).toBe('reading')
+    expect(inbox.receiveOwnReply('a', 'u-alice', { ...reply, sentFromAcb: true } as never, CHOSEN)).toBe('duplicate')
+    await schedules.whenIdle()
+    expect(events.get(scheduleEventId('a', row.id))).toMatchObject({ startMs: SLOT_START, endMs: SLOT_END })
+    expect(creates()).toHaveLength(1)
+  })
+
+  it('a later reply of hers seen first, after an earlier one started the reading: its time settles nothing (as in order)', async () => {
+    const first = mail()
+    inbox.receive('a', 'u-alice', first)
+    const row = interactions().find(r => JSON.parse(stateOf(r.id).fields).message_id === first.messageId)!
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' }))
+    inbox.receive('a', 'u-alice', sent(first))
+    expect(handle().inbox.schedule(row.id)?.state).toBe('reading')
+    nowMs += 60_000
+    const later = sent(first, { occurredAt: '2026-12-16T01:40:00.000Z' })
+    inbox.receive('a', 'u-alice', later)
+    inbox.receiveOwnReply('a', 'u-alice', { ...later, sentFromAcb: true } as never, CHOSEN)
+    await schedules.whenIdle()
+    expect(handle().inbox.schedule(row.id)?.state).toBe('reading')
+    expect(calls).toEqual([])
+  })
+
+  it('a reply with no time (proposals, or her own edit): her AI is asked, as before', async () => {
+    const { id } = sentFromAcb(null)
+    expect(handle().inbox.schedule(id)?.state).toBe('reading')
+    await schedules.whenIdle()
+    expect(calls).toEqual([])
+  })
+})
+
+describe('two of her 来た連絡 settled for the same time at once (Codex review)', () => {
+  it('one event; the second sees the first and tells her', async () => {
+    const a = answered()
+    const b = answered()
+    inbox.replyCheck(m('u-alice'), AI('u-alice'), a.id, { expectedVersion: stateOf(a.id).version, tasks: [], schedule: SLOT } as never)
+    inbox.replyCheck(m('u-alice'), AI('u-alice'), b.id, { expectedVersion: stateOf(b.id).version, tasks: [], schedule: SLOT } as never)
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+    expect([...ledger(a.id), ...ledger(b.id)].filter(e => e.action === 'calendar_conflict')).toHaveLength(1)
+  })
+})
+
+describe('a retry of a write that did not happen looks at her calendar again (Codex review)', () => {
+  it('Google down at the first try, a meeting of hers there by the retry: none made, she is told', async () => {
+    const { id } = answered()
+    createFails = ['unavailable']
+    await check(id, SLOT)
+    expect(handle().inbox.schedule(id)?.state).toBe('creating')
+    taken.push({ userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END })
+    nowMs += REPLY_SCHEDULE_LIMITS.retryMs
+    await schedules.sweep('a')
+    expect(events.size).toBe(0)
+    expect(handle().inbox.schedule(id)?.state).toBe('skipped')
+    expect(ledger(id).filter(e => e.action === 'calendar_conflict')).toHaveLength(1)
   })
 })

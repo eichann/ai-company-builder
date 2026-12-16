@@ -290,6 +290,23 @@ describe('予定を入れる: her own calendar, her own permission, nobody invit
     }
   })
 
+  it('a meeting of hers (not the counterpart\'s) over the slot by then: her calendar read again, none made, she is told', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      fake.addEvent({ id: 'team24', summary: '定例', start: '2026-12-24T13:15:00+09:00', end: '2026-12-24T14:00:00+09:00', organizer: SATO, attendees: [] })
+      const id = await answeredAt('2026-12-16T03:20:00.000Z')
+      const before = fake.requests.length
+      services.inbox.replyCheck(sato, ai, id, { expectedVersion: stateOf(id).version, tasks: [], schedule: { ...SLOT, date: '2026-12-24', start: '13:00', end: '13:30', weekday: '木' } })
+      await services.replySchedules.whenIdle()
+      expect(calendarCalls(before)).toEqual([])
+      expect(companyData.forCompany(CO).inbox.schedule(id)?.state).toBe('skipped')
+      const line = ledger(id).at(-1)
+      expect([line?.action, line?.note]).toEqual(['calendar_conflict', '予定が重なっていたので、カレンダーには入れませんでした（12/24 13:00–13:30）'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('the one guard: nothing else goes out with the calendar write permission', async () => {
     const id = scheduleEventId(CO, 'x')
     const ok = { id, summary: 's', start: { dateTime: '2026-12-24T10:00:00', timeZone: 'Asia/Tokyo' }, end: { dateTime: '2026-12-24T10:30:00', timeZone: 'Asia/Tokyo' }, visibility: 'private' }

@@ -42,7 +42,7 @@ import { RECORD_ID_RE } from '../../shared/core/records'
 import { addressedToSender, answersThread, inOwnThread, isReplyOfOurs, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
 import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
-import { parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type ScheduleReading } from '../../shared/core/reply-schedule'
+import { draftScheduleSlot, parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type DraftSchedule, type ScheduleReading } from '../../shared/core/reply-schedule'
 import {
   dmChannelOf, draftFate, draftOfContact, flowKeyOfMessage, flowKeyOfRecord, foldTarget, markedStale, targetOf, tidiedAway, touchedByHand, THREAD_TIDY_WORDS, type FlowEvent, type FoldCandidate,
 } from '../../shared/core/thread-tidy'
@@ -455,6 +455,26 @@ export function createInboxService(deps: InboxDeps) {
    * each gets the note 「返事は済み」 and the member decides. Only the interaction's own assignee's
    * reply, only from 対応済み.
    */
+  /**
+   * The meeting time the reply being received was sent with (`receiveOwnReply`): set only for that one synchronous
+   * `receive` of that one message, so nothing else can settle it.
+   */
+  let sentWithSlot: DraftSchedule | null = null
+
+  /**
+   * Her reply carried the meeting time her AI chose (inbox.md "A meeting time the AI chose for a reply"): used instead of
+   * reading the sent reply — the same rule as a time read (`settledSlot`), on a row `reading` for her. Not usable → her AI
+   * reads the reply as before.
+   */
+  function settleFromDraft(companyId: string, handle: CompanyData, interactionId: string, schedule: DraftSchedule): void {
+    const at = clock.now()
+    const settled = draftScheduleSlot(schedule, { timeZone: DEFAULT_COMPANY_TIME_ZONE, nowMs: Date.parse(at) })
+    if (!settled.ok) return
+    if (handle.inbox.moveSchedule(interactionId, ['reading'], { state: 'pending', startMs: settled.slot.startMs, endMs: settled.slot.endMs, nextTryMs: 0 }, at)) {
+      deps.onScheduleRead?.(companyId, interactionId)
+    }
+  }
+
   function afterOwnReply(companyId: string, handle: CompanyData, interactionId: string, replierId: string, channel: InboxChannel, answeredHers = false): void {
     const cur = fieldsOf(handle, interactionId)
     // Another reply of hers while her AI is asked for the time: what it read before this one is stale (a corrected time).
@@ -479,6 +499,8 @@ export function createInboxService(deps: InboxDeps) {
       logFailure('reply check', moved)
       if (moved.ok && readTime) {
         handle.inbox.startSchedule({ interactionId, userId: replierId, state: 'reading', eventId: scheduleEventId(companyId, interactionId), createdAt: clock.now() })
+        // This very reply carried the time her AI chose: that time, once the reply counted as her answer (above).
+        if (sentWithSlot) settleFromDraft(companyId, handle, interactionId, sentWithSlot)
       }
       return
     }
@@ -1468,6 +1490,28 @@ export function createInboxService(deps: InboxDeps) {
     },
 
     receive,
+
+    /**
+     * A reply ACB sent for her (`ReplySent`), with the meeting time its AI chose when the sent version carried one: received
+     * as any reply of hers; the time is used only if this message counts as her answer and her AI would be asked for the
+     * time (`afterOwnReply`).
+     */
+    receiveOwnReply(companyId: string, reporterId: string, raw: IncomingMessage, schedule: DraftSchedule | null): IntakeOutcome {
+      sentWithSlot = schedule
+      let outcome: IntakeOutcome
+      try { outcome = receive(companyId, reporterId, raw) } finally { sentWithSlot = null }
+      // Her Sent mail / Slack's signal of this very message came in first (the time then not known): when that is what
+      // started her AI's reading of the time (her row, started once it was seen), the time she sent settles it instead.
+      if (outcome === 'duplicate' && schedule) {
+        const handle = handleOf(companyId)
+        const known = handle.inbox.message(raw.channel, raw.messageId)
+        const row = known?.direction === 'out' ? handle.inbox.schedule(known.interactionId) : null
+        if (known && row?.state === 'reading' && row.userId === reporterId && row.createdAt >= known.seenAt) {
+          settleFromDraft(companyId, handle, known.interactionId, schedule)
+        }
+      }
+      return outcome
+    },
 
     awaitOwnMessage,
 

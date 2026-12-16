@@ -415,6 +415,13 @@ shown, sent only with the reason written).
 A 来た連絡 (`interaction`, `inbox.md`) is answered where it came from, and its thread is shown on
 the card without the server keeping it.
 
+- **A meeting time with the reply** (owner decision 2026-12-16, `inbox.md` "A meeting time the AI chose for a reply"): the
+  AI's create / update of a reply (mail or Slack) may carry `schedule: { date, start, end }` (the free-slot tool's `chosen`;
+  a person's, a new mail's, a malformed or unusable one → 400 `MAIL_INVALID`). It is part of that version's fixed content
+  (`schedule` in the canonical text, only when given: the hash she confirms covers it) and shown on the card
+  (`OutboundMailView.schedule`); a person's edit or an AI update without it makes a version without one. The send's
+  `ReplySent.schedule` is the sent content's.
+
 - **元のスレッド** (`services/threads.ts`, `routes/threads.ts`, contract `shared/types/threads.ts`):
   `GET /api/companies/:companyId/threads/:recordId` (session, `companyMember`) for an interaction
   or a record linking one (`interaction` link: a 返事のお願い, a task). The member must read the

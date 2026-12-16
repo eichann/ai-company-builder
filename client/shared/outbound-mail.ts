@@ -62,6 +62,9 @@ export const MAIL_WORDS = {
   confirmSend: 'この内容で送る',
   firstTime: 'この宛先に送るのは初めてです',
   links: (n: number) => `本文にリンクが ${n} つあります`,
+  /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
+  schedule: (s: { date: string; start: string; end: string }) =>
+    `このまま送ると、${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8, 10))} ${s.start}–${s.end} をあなたのカレンダーに入れます（ほかの予定と重なっていれば入れません。直して送ったときは、送った文から日時を読み取ります）。`,
   unknown: '届いたか分かりません。Gmail の送信済みを確かめてください。',
   wasSent: '送られていた',
   wasNotSent: '送られていなかった',
@@ -168,7 +171,17 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     lastChangedBy: d.lastChangedBy === 'ai' ? 'ai' : 'human', updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt.slice(0, 40) : '',
     ...readAwaitReply(d.awaitReply),
     attachments: readAttachments(d.attachments),
+    ...readSchedule(d.schedule),
   }
+}
+
+/** The time a reply settles, as the server said it (absent or malformed: none shown). */
+function readSchedule(v: unknown): Pick<OutboundMailView, 'schedule'> {
+  if (!v || typeof v !== 'object') return {}
+  const s = v as Record<string, unknown>
+  const time = (x: unknown): x is string => typeof x === 'string' && /^\d{2}:\d{2}$/.test(x)
+  if (typeof s.date !== 'string' || !DAY_RE.test(s.date) || !time(s.start) || !time(s.end)) return {}
+  return { schedule: { date: s.date, start: s.start, end: s.end } }
 }
 
 /** The files of a version as the server listed them (none: an older server, a stored card from before, or a malformed list). */

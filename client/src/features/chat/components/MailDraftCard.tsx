@@ -74,6 +74,7 @@ function MailContent({ draft, body }: { draft: OutboundMailView; body?: ReactNod
         {body ?? (draft.body !== null
           ? <pre aria-label="本文" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-50 p-2 font-sans text-xs text-gray-800 dark:bg-zinc-900 dark:text-zinc-200">{draft.body}</pre>
           : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{MAIL_WORDS.bodyDeleted}</p>)}
+        {draft.state === 'draft' && draft.schedule && <p className="mt-1 text-xs text-text-muted">{MAIL_WORDS.schedule(draft.schedule)}</p>}
       </div>
     )
   }
@@ -87,6 +88,7 @@ function MailContent({ draft, body }: { draft: OutboundMailView; body?: ReactNod
         ? <pre aria-label="本文" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-50 p-2 font-sans text-xs text-gray-800 dark:bg-zinc-900 dark:text-zinc-200">{draft.body}</pre>
         : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{MAIL_WORDS.bodyDeleted}</p>)}
       {draft.linkCount > 0 && <p className="mt-1 flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400"><LinkSimple size={12} aria-hidden />{MAIL_WORDS.links(draft.linkCount)}</p>}
+      {draft.state === 'draft' && draft.schedule && <p className="mt-1 text-xs text-text-muted">{MAIL_WORDS.schedule(draft.schedule)}</p>}
     </div>
   )
 }

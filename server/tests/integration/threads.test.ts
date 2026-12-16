@@ -643,3 +643,117 @@ describe('nothing of a thread is kept', () => {
     }
   })
 })
+
+describe('a meeting time the AI chose for a reply goes with the draft to the calendar step (inbox.md "A meeting time the AI chose for a reply")', () => {
+  const sato = { companyId: CO, userId: 'th-sato', role: 'member' as const }
+  const aiActor = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-slot' }
+  // A week ahead in company time: the slot the AI chose from her free time.
+  const DATE = new Date(Date.now() + 7 * 86_400_000 + 9 * 3_600_000).toISOString().slice(0, 10)
+  const SLOT = { date: DATE, start: '10:00', end: '10:30' }
+  const SLOT_START = Date.parse(`${DATE}T10:00:00+09:00`)
+  let n = 0
+  // 予定を入れる allowed (her own calendar's write permission): only then is a time settled at all.
+  beforeAll(async () => { await allowGoogle('th-sato', ['mail', 'inbox', 'minutes']) })
+  /** A new mail of a new conversation for Sato, judged 「返事が要る」 by her AI: her reply will answer hers. */
+  async function asking(): Promise<string> {
+    const k = ++n
+    google.deliver({ id: `slot${k}`, threadId: `thslot000${k}`, account: GOOGLE_SEED.member, labelIds: ['INBOX'], receivedAt: ts(),
+      headers: { From: CLIENT, To: GOOGLE_SEED.member, Subject: '打ち合わせの日程', 'Message-ID': `<slot${k}@acme.example>` }, text: '来週ご都合のよい時間を教えてください。' })
+    expect(services.inbox.receive(CO, 'th-sato', {
+      channel: 'email', messageId: `<slot${k}@acme.example>`, references: [], threadRef: `gmail:thslot000${k}`, sourceRef: `gmail:slot${k}`,
+      occurredAt: ts(), subject: '打ち合わせの日程', from: { address: CLIENT }, to: [{ address: GOOGLE_SEED.member }],
+    })).toBe('created')
+    const id = interactionOf(`<slot${k}@acme.example>`)
+    const judged = services.inbox.judge(sato, { id: 'th-sato', ...aiActor, runId: null }, id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' })
+    expect(judged.ok, JSON.stringify(judged)).toBe(true)
+    return id
+  }
+  const scheduleRow = (id: string) => (db.prepare('SELECT state, start_ms FROM inbox_schedules WHERE company_id = ? AND interaction_id = ?').get(CO, id) ?? null) as Json
+  async function threadRef(interactionId: string): Promise<string> {
+    const rec = await person('th-sato', 'POST', '/outbound-recipients', { interactionId })
+    return rec.body.data.recipients.find((r: Json) => r.source === 'thread' && r.email === CLIENT).ref
+  }
+  async function aiDraft(interactionId: string, extra: Record<string, unknown> = {}) {
+    const made = await services.outboundMail.create(sato, aiActor, { interactionId, toRefs: [await threadRef(interactionId)], subject: 'Re: 打ち合わせの日程', body: `${DATE} 10:00〜10:30 でいかがでしょうか。`, ...extra })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    return made.value.draft as Json
+  }
+  async function send(draftId: string, extra: Record<string, unknown> = {}) {
+    const draft = (await person('th-sato', 'GET', `/outbound/${draftId}`)).body.data.draft
+    const sent = await person('th-sato', 'POST', `/outbound/${draftId}/send`, { hash: draft.hash, ...extra })
+    expect(sent.body.data?.outcome, sent.text).toBe('sent')
+  }
+
+  it('sent as the AI wrote it: that time is the slot (not a reading of the sent text)', async () => {
+    const id = await asking()
+    const d = await aiDraft(id, { schedule: SLOT })
+    expect(scheduleRow(id)).toBeNull()
+    // Shown on the card she confirms: the time goes on her calendar once sent.
+    expect(d.schedule).toEqual(SLOT)
+    await send(d.id)
+    const row = scheduleRow(id)
+    expect(row.start_ms).toBe(SLOT_START)
+    expect(row.state).not.toBe('reading')
+  })
+
+  it('the AI changed only the time: a new hash — the card she confirmed before cannot send it', async () => {
+    const id = await asking()
+    const d = await aiDraft(id, { schedule: SLOT })
+    const later = { ...SLOT, start: '14:00', end: '15:00' }
+    const again = await services.outboundMail.update(sato, aiActor, d.id, { expectedVersion: d.version, schedule: later })
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect(again.value.draft.hash).not.toBe(d.hash)
+    const stale = await person('th-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })
+    expect(stale.body.data?.outcome).not.toBe('sent')
+    expect(scheduleRow(id)).toBeNull()
+  })
+
+  it('the AI rewrote it and gave the time again: the last version\'s time goes', async () => {
+    const id = await asking()
+    const d = await aiDraft(id, { schedule: SLOT })
+    const later = { ...SLOT, start: '14:00', end: '15:00' }
+    const again = await services.outboundMail.update(sato, aiActor, d.id, { expectedVersion: d.version, body: `${DATE} 14:00〜15:00 でいかがでしょうか。`, schedule: later })
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    await send(d.id)
+    expect(scheduleRow(id).start_ms).toBe(Date.parse(`${DATE}T14:00:00+09:00`))
+  })
+
+  it('she edited the reply before sending: no time goes with it — her AI reads the sent reply as before', async () => {
+    const id = await asking()
+    const d = await aiDraft(id, { schedule: SLOT })
+    const edited = await person('th-sato', 'PUT', `/outbound/${d.id}`, { expectedVersion: d.version, body: '11:00〜11:30 に変えてもよろしいでしょうか。' })
+    expect(edited.status, edited.text).toBe(200)
+    expect(edited.body.data.draft.schedule).toBeUndefined()
+    await send(d.id)
+    expect(scheduleRow(id)).toEqual({ state: 'reading', start_ms: null })
+  })
+
+  it('candidates only (no time chosen): nothing goes with it', async () => {
+    const id = await asking()
+    const d = await aiDraft(id)
+    await send(d.id)
+    expect(scheduleRow(id)).toEqual({ state: 'reading', start_ms: null })
+  })
+
+  it('a Slack reply carries it the same way; one that answers nothing of hers (already answered) settles nothing', async () => {
+    const made = await services.outboundMail.create(sato, aiActor, { interactionId: chatInteraction, body: `${DATE} 10:00〜10:30 でお願いします。`, schedule: SLOT })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    expect(made.value.draft.schedule).toEqual(SLOT)
+    // This 連絡 was answered before in this file: a second reply goes with a reason, and is no answer to a request of hers.
+    await send(made.value.draft.id, { resendReason: '日程の返事' })
+    expect(scheduleRow(chatInteraction)).toBeNull()
+  })
+
+  it('a time only the drafting AI gives, of its form, one the calendar step would take: else refused, nothing made', async () => {
+    const id = await asking()
+    const base = { interactionId: id, toRefs: [await threadRef(id)], subject: 'Re: 打ち合わせの日程', body: 'b' }
+    const before = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'outbound_message'").get(CO) as Json).n
+    const byPerson = await person('th-sato', 'POST', '/outbound', { ...base, schedule: SLOT })
+    expect([byPerson.status, byPerson.body.code]).toEqual([400, 'MAIL_INVALID'])
+    for (const bad of [{ ...SLOT, start: '25:00' }, { ...SLOT, who: 'x' }, { ...SLOT, date: '2020-01-06' }, { ...SLOT, end: '18:30' }, 'tomorrow']) {
+      const r = await services.outboundMail.create(sato, aiActor, { ...base, schedule: bad })
+      expect(r.ok === false && r.body.code, JSON.stringify(bad)).toBe('MAIL_INVALID')
+    }
+    expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'outbound_message'").get(CO) as Json).n).toBe(before)
+  })
+})

@@ -93,6 +93,29 @@ export function settledSlot(reading: ScheduleReading, ctx: { timeZone: string; n
   return { ok: true, slot: { startMs, endMs, label: slotLabel(startMs, endMs, ctx.timeZone) } }
 }
 
+/**
+ * The meeting time a reply draft settles, as the AI chose it from the member's own free time (`calendar_free_slots`'
+ * `chosen`; owner decision 2026-12-16, inbox.md "A meeting time the AI chose for a reply"): carried with that draft's
+ * version, used after the send instead of reading her sent reply. Only `{ date, start, end }`, company time; proposals
+ * are never one (nothing is settled until the other side picks).
+ */
+export type DraftSchedule = { date: string; start: string; end: string }
+
+/** The draft's `schedule` read strictly (exactly those keys, of their form); else an error the AI is told. */
+export function parseDraftSchedule(raw: unknown): DraftSchedule | { error: string } {
+  const bad = { error: 'schedule は { date: "YYYY-MM-DD", start: "HH:MM", end: "HH:MM" } です（calendar_free_slots の chosen の日時。候補を出すだけの返事には付けない）' }
+  if (!isObj(raw)) return bad
+  if (Object.keys(raw).some(k => k !== 'date' && k !== 'start' && k !== 'end')) return bad
+  const { date, start, end } = raw
+  if (typeof date !== 'string' || !DATE_RE.test(date) || typeof start !== 'string' || !TIME_RE.test(start) || typeof end !== 'string' || !TIME_RE.test(end)) return bad
+  return { date, start, end }
+}
+
+/** A draft's meeting time as a slot now: the same rule as a time read from her reply (`settledSlot`), or why not. */
+export function draftScheduleSlot(schedule: DraftSchedule, ctx: { timeZone: string; nowMs: number }): { ok: true; slot: SettledSlot } | { ok: false; why: NoSlot } {
+  return settledSlot({ outcome: 'one', ask: 1, ...schedule }, ctx)
+}
+
 /** 「12/23 10:00–10:30」 in company time. */
 export function slotLabel(startMs: number, endMs: number, timeZone: string): string {
   const s = companyNow(startMs, timeZone)
@@ -151,4 +174,6 @@ export const SCHEDULE_WORDS = Object.freeze({
   replaced: (label: string) => `相手からの予定が届いたため、ACB が入れた予定を消しました（${label}）`,
   refused: 'カレンダーに予定を入れられませんでした（設定の「Google」で許可をし直すと、次から入れられます）',
   undoFailed: 'カレンダーの予定を消せませんでした（カレンダーで消してください）',
+  /** Her calendar has another event over the slot now (checked right before the event would be made): nothing made. */
+  busy: (label: string) => `予定が重なっていたので、カレンダーには入れませんでした（${label}）`,
 })

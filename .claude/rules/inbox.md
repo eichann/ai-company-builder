@@ -545,7 +545,15 @@ directly — her Sent mail, her Slack message: `continueThread`), ACB puts an ev
   (compare-and-set), the event is created with ACB's id (`scheduleEventId`: company + 来た連絡 — the idempotency key; a
   repeat is `already` when that event is there, `gone` when she deleted it since → nothing told), title 「<相手>様 <件名>」,
   its details private (`visibility: private`), the description naming the record only (no subject, nothing of the mail);
-  right before the call the 来た連絡, its assignee and the start are checked again (the calendar read took time). Then the entry
+  right before the call the 来た連絡, its assignee and the start are checked again (the calendar read took time). **Her
+  calendar is looked at again first** (owner decision 2026-12-16), on every try — a retry of `creating` too (she may have
+  booked the time since) — except when ACB's own event is already in what was read (the taken times carry no id, so it
+  would count against itself; the create then finds it): her taken times over the slot (`busyBetween` of the role 「予定を読む」, `ReplySchedulesDeps.busy`; the
+  counterpart's invitation was decided above) → nothing made, `skipped`, and the line
+  「予定が重なっていたので、カレンダーには入れませんでした（…）」 (`calendar_conflict`, **not quiet**: notice
+  `calendar_not_added`, hers only — never her absence delegate's —, no undo: nothing was done); not readable → retried as
+  below (`not-connected` → `refused`). One member's rows run one after another in the process (`lanes`): two 来た連絡
+  settled for the same time at once would both find it free; in turn, the second sees the first's event. Then the entry
   「カレンダーに予定を入れました（12/23 10:00–10:30）」 (`calendar_added`, actor `INBOX_ACTOR`, told to her: notice
   `calendar_added`) → `created` with that entry's version. No entry could be written → the event is deleted again (never
   on her calendar without a line and an undo). A try that stopped after its entry was written and before the row moved
@@ -562,6 +570,42 @@ directly — her Sent mail, her Slack message: `continueThread`), ACB puts an ev
   tries, never after the start (`skipped`, logged without content). The 来た連絡 gone or no longer hers → nothing put.
 - Logs carry no content (no subject, address or time). Tests: `server/tests/unit/reply-schedule.test.ts`,
   `reply-schedules.test.ts`, `server/tests/integration/google-reply-schedule.test.ts` — mutation-checked.
+
+## A meeting time the AI chose for a reply (owner decision 2026-12-16)
+
+A scheduling message is answered from the member's own free time, and the time her AI chose travels with the draft.
+
+- **Drafting** (`replyDraftSteps`, `client/shared/ai-turn-steps/inbox-triage.ts`, also the follow-up's): before writing,
+  `calendar_free_slots` (ACB's own tool, `calendar.md` "Free slots for the AI") — their times offered → the earliest free
+  one (`chosen`), the reply accepts it and `mail_draft_create` / `mail_draft_update` carries `schedule: { date, start, end }`;
+  asked for ours → three proposals written in the reply, **no `schedule`** (nothing is settled until they pick, and a later
+  reply that takes their pick settles nothing either: no holds, no automatic creation); not readable → no time,
+  「（要確認：日程）」 in the body and the reason in `prep_summary`. The always-draft rule holds.
+- **Part of the fixed content** (`MailContent.schedule` / `ChatReplyContent.schedule` in `mailContentCanonical` /
+  `chatReplyCanonical`, `outbound-mail.md` "Replies"): so the hash she confirms covers it — an AI update that changes only
+  the time is a new hash, and a card shown before cannot send it. Shown on the card (「このまま送ると、12/23 10:00–10:30 を
+  あなたのカレンダーに入れます…」, `OutboundMailView.schedule`). Accepted only from the AI, only on a reply to a 連絡,
+  strictly `{ date, start, end }` (`parseDraftSchedule`) and a time `settledSlot` takes now (`draftScheduleSlot`), else 400
+  `MAIL_INVALID`, nothing made. Every new version has its own: **a person's edit makes a version without one**, and so does
+  an AI update that does not give it again. No column: a draft without one keeps its canonical text and hash.
+- **After the send**: `ReplySent.schedule` = the sent content's. The composition hands it with the reply to
+  `inbox.receiveOwnReply`, which receives the reply as any of hers; **the inbox alone decides** whether it counts: only when
+  this very message answered a 返事のお願い of hers and her AI would be asked for the time (`afterOwnReply`: calendar
+  permission, 自動で進める, no time read before) — then that time instead of a reading (`settledSlot` again → `pending`, the
+  writer, the busy re-check). A reply to a colleague only, one to an already answered 連絡, or a time the rule no longer takes
+  → nothing from it (her AI reads the sent reply as before, when asked at all). Mail and Slack replies alike. Her Sent
+  mail or Slack's signal of the same message may come in first (`duplicate` then): when her row is `reading` and was started
+  once that message was seen (`createdAt >= seenAt`), the time she sent settles it the same way; a reading an earlier reply
+  started is left to her AI (as in the other order).
+- Limits (Codex review, left as they are): a Slack 「送られていた」 whose message `ts` is unknown tells nothing (`ReplySent` is
+  not sent), so its time is read by her AI from her own message when it comes in; proposals carry no time, but her AI's
+  reading of a later reply that takes their pick may still settle one (the reading is the existing #1247 rule). The
+  per-member order is per process (one server process). The conflict line, like 「カレンダーに予定を入れました」, is in the
+  来た連絡's history, which its other readers see. An app from before this change does not show the time on the card (it
+  is in the reply's text, which is what #1247 would read anyway).
+- Tests: `server/tests/unit/reply-schedules.test.ts` ("a meeting time the AI chose…", "her calendar is looked at again…",
+  "two of her 来た連絡…", "a retry…"), `server/tests/integration/threads.test.ts` ("a meeting time the AI chose for a reply…",
+  end to end: judged, drafted, sent), `server/tests/unit/absences.test.ts`, `client/tests/ai-turn-steps.test.ts`.
 
 ## Following up (追いかけ, B5: `follow-up`)
 

@@ -349,3 +349,20 @@ test('a check after a reply that finds a reply still needed drafts it, then hand
   assert.match(draftFirst, /必ずその返事の下書きを作る/)
   assert.match(draftFirst, /hand_over の links\.prepared に作った下書きの id/)
 })
+
+// Owner decision 2026-12-16 (inbox.md "A meeting time the AI chose for a reply"): a scheduling message is answered from
+// her own calendar through ACB's tool; only a time it chose is settled with the draft, proposals settle nothing, and
+// a calendar that cannot be read leaves the time to her, with why.
+test('a scheduling reply: her calendar through calendar_free_slots first; only chosen settles (schedule), proposals never; unreadable → （要確認：日程） and why', () => {
+  for (const m of [
+    inboxTriageFirstMessage({ id: 'interaction-aaaaaaaa', title: '打ち合わせの日程' }, 3),
+    followUpFirstMessage({ id: 'reply_request-aaaaaaaa', title: '打ち合わせの日程' }, 3),
+  ]) {
+    assert.match(m, /書く前に calendar_free_slots で私のカレンダーを確かめる/)
+    assert.match(m, /chosen が返ったら[^\n]*schedule: \{ date, start, end \}/)
+    assert.match(m, /proposals が返ったら[^\n]*schedule は付けない/)
+    assert.match(m, /read: false[^\n]*（要確認：日程）[^\n]*prep_summary にカレンダーを読めなかった理由/)
+    // The always-draft rule stays.
+    assert.match(m, /必ず下書きを作ってから渡す/)
+  }
+})

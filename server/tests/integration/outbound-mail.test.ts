@@ -777,6 +777,12 @@ describe('返事を待つ: a new mail we send first waits for their answer (outb
     hubRef = (await ai(token, 'POST', '/outbound-recipients', { bundleId })).body.data.recipients.find((x: Json) => x.source === 'hubspot' && x.email === GOOGLE_SEED.customerSuzuki).ref
   })
 
+  it('a meeting time settles only a reply (inbox.md "A meeting time the AI chose for a reply"): a new mail carrying one is refused, nothing made', async () => {
+    const date = new Date(Date.now() + 7 * 86_400_000 + 9 * 3_600_000).toISOString().slice(0, 10)
+    const r = await ai(token, 'POST', '/outbound', { bundleId, toRefs: [hubRef], subject: '打ち合わせ', body: 'b', schedule: { date, start: '10:00', end: '10:30' } })
+    expect([r.status, r.body.code]).toEqual([400, 'MAIL_INVALID'])
+  })
+
   it('the card is offered the box: pre-ticked when the AI marked the draft, unticked for a draft without the mark (an older app)', async () => {
     const marked = await draft({ expectsReply: true })
     expect(marked.awaitReply).toEqual({ expected: true, defaultUntil: awaitReplyDefault(new Date(), []), chosenUntil: null })

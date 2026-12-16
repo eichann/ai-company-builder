@@ -184,6 +184,12 @@ a plugin can never draw a notice (§2-2).
     her delegate while she is away (her own calendar; `absences.test.ts`). **［元に戻す］** like
     `mail_archived`, hers only (`UNDO_ONLY_BY_ASSIGNEE`): its undo deletes that event. On by default. The other lines of that feature (`calendar_noted`:
     「日程は読み取れませんでした」, the invitation won, no permission) are quiet. Test: `reply-schedules.test.ts`.
+  - `calendar_not_added` 「予定が重なっていたので、カレンダーには入れませんでした（12/23 10:00–10:30）：「…」」 (owner
+    decision 2026-12-16, `inbox.md` "A meeting time settled by her reply"): right before the event would be made her
+    calendar had something else over the slot, so none was made (actor `INBOX_ACTOR`, ledger action `calendar_conflict`,
+    the text uses the entry's note), told to her only — never to her absence delegate (her own calendar, as
+    `calendar_added`). No ［元に戻す］ (nothing was done). On by default; a kind of the inbox
+    feature (`features.ts`). Test: `reply-schedules.test.ts`.
   - `ai_changed` 「AliceさんのAIが「A社 研修」を自動で変えました：確度 B（中） → A（高）、次のアクション … 。
     理由：…」 (owner decision 2026-11-06, `aiChangedOf`; on by default): an AI's plugin operation applied
     **without approval** (`receipt.kind: written` with its operation id, no `approvedBy`) on a record

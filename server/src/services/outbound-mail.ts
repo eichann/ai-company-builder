@@ -68,6 +68,7 @@ import { MEETING_OUTPUT_REUSED_NOTE } from '../../shared/core/meeting-outputs'
 import { createSourceSlots, type SourceSlots } from './source-slots'
 import { fieldsOf, mailThreadIdOf, replyPointerOf, type ThreadPointer } from './threads'
 import { implementsInterface } from '../../shared/core/record-types'
+import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../shared/core/reply-schedule'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
@@ -227,6 +228,11 @@ export interface ReplySent {
   from: string
   /** Who the reply was sent to (mail: the verified recipients; chat: none) — so the inbox knows it answered the sender. */
   to: string[]
+  /**
+   * The meeting time the sent version settles, as its AI chose it from her free time (inbox.md "A meeting time the AI
+   * chose for a reply"); null when that version is a person's (she edited it), a proposal, or none was given.
+   */
+  schedule: DraftSchedule | null
 }
 
 const CHAT_REPLY_TITLE = 'Slack の返事'
@@ -505,6 +511,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (typeof c.body === 'string') body = c.body
       } catch { /* shown without a body */ }
     }
+    const schedule = scheduleIn(payload.canonical)
     const sentDomains = sentDomainsFor(member)
     const internal = internalDomains(companyId, mail.fromEmail)
     const shown = (r: OutboundRecipientRow): MailRecipientView => ({
@@ -531,6 +538,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       lastChangedBy: v.actorKind,
       updatedAt: s.updatedAt,
       attachments: attachmentViews(companyId, mail, s.state ?? '', v.attachments ?? []),
+      ...(schedule ? { schedule } : {}),
       ...(offersAwait(companyId, mail.messageId, fields) ? {
         awaitReply: {
           expected: fields.expects_reply === true,
@@ -619,10 +627,36 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { meetingId: meeting?.id ?? null, bundleId: bundle?.id ?? null, interactionId: interaction?.id ?? null, taskId: task?.id ?? null, meeting, bundle, interaction, task }
   }
 
+  /** The meeting time a version's fixed content settles (`MailContent.schedule`), or none. */
+  function scheduleIn(canonical: string | null): DraftSchedule | null {
+    if (canonical === null) return null
+    try {
+      const s = (JSON.parse(canonical) as { schedule?: unknown }).schedule
+      if (s === undefined) return null
+      const parsed = parseDraftSchedule(s)
+      return 'error' in parsed ? null : parsed
+    } catch { return null }
+  }
+
   /** The drafting AI's mark 「返事が来るはず」 (absent = no; an older app never sends it). */
   function expectsReplyOf(body: Record<string, unknown>): boolean | Refusal | undefined {
     if (body.expectsReply === undefined) return undefined
     return typeof body.expectsReply === 'boolean' ? body.expectsReply : bad('expectsReply: true when the mail asks something the other side should answer')
+  }
+
+  /**
+   * The meeting time the drafting AI chose for a reply (`calendar_free_slots`' `chosen`): only the AI's, only on a reply to
+   * a 連絡, a time the settled-slot rule takes now (`draftScheduleSlot`); absent / null = none (proposals carry none).
+   */
+  function draftScheduleOf(body: Record<string, unknown>, actor: ActorInput, isReply: boolean): DraftSchedule | null | Refusal {
+    if (body.schedule === undefined || body.schedule === null) return null
+    if (actor.kind !== 'ai') return bad('schedule: only the drafting AI gives the meeting time it chose', 'MAIL_INVALID')
+    if (!isReply) return bad('schedule: only a reply to a 連絡 settles a meeting time', 'MAIL_INVALID')
+    const parsed = parseDraftSchedule(body.schedule)
+    if ('error' in parsed) return bad(parsed.error, 'MAIL_INVALID')
+    const slot = draftScheduleSlot(parsed, { timeZone: DEFAULT_COMPANY_TIME_ZONE, nowMs: deps.clock.nowMs() })
+    if (!slot.ok) return bad(`schedule: この日時は予定に入れられません（${slot.why}）。calendar_free_slots で選び直してください`, 'MAIL_INVALID')
+    return parsed
   }
 
   /** Resolve refs: from `known` first (kept from the current version), else from fresh sources (read once, lazily). */
@@ -648,9 +682,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { to, cc, still: () => rightsOf([...to, ...cc]) }
   }
 
-  function contentCheck(from: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[], subject: unknown, body: unknown, reply?: MailReplyHeaders, attachments: readonly MailAttachment[] = []): { canonical: string; subject: string } | Refusal {
+  function contentCheck(from: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[], subject: unknown, body: unknown, reply?: MailReplyHeaders, attachments: readonly MailAttachment[] = [], schedule: DraftSchedule | null = null): { canonical: string; subject: string } | Refusal {
     if (typeof subject !== 'string' || typeof body !== 'string') return bad('subject and body: text', 'MAIL_INVALID')
-    const content = { from, to: to.map(r => r.email), cc: cc.map(r => r.email), subject, body, ...(reply ? { reply } : {}), attachments }
+    const content = { from, to: to.map(r => r.email), cc: cc.map(r => r.email), subject, body, ...(reply ? { reply } : {}), attachments, schedule }
     const problems = mailContentProblems(content)
     if (problems.length > 0) return bad(problems[0], 'MAIL_INVALID', { problems })
     return { canonical: mailContentCanonical(content), subject: subject.normalize('NFC') }
@@ -960,7 +994,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const interactionId = interactionOf(member.companyId, mail.messageId)
     const ownId = sendId ? ourMessageId(sendId, mail.fromEmail) : null
     // A reply belongs to its 連絡's thread (one interaction per thread, inbox.md): the inbox hears it; no new receipt.
-    if (interactionId) tellReplySent(member, interactionId, 'email', ownId, gmailId ? `gmail:${gmailId}` : null, at, mail.fromEmail, recipients)
+    if (interactionId) tellReplySent(member, interactionId, mail.messageId, 'email', ownId, gmailId ? `gmail:${gmailId}` : null, at, mail.fromEmail, recipients)
     else {
       const waiting = awaiting.waitDay && ownId ? { messageId: ownId, threadId: awaiting.threadId } : null
       const receipt = recordInteraction(member, mail, at, gmailId, recipients, waiting)
@@ -986,11 +1020,17 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** The Message-ID ACB gives a mail it sends (known afterwards, for the inbox's thread). */
   const ourMessageId = (sendId: string, from: string) => `<acb.${sendId.replace(/[^A-Za-z0-9.-]/g, '')}@${emailDomain(from)}>`
 
-  function tellReplySent(member: Member, interactionId: string, channel: 'email' | 'chat', messageId: string | null, sourceRef: string | null, at: string, from: string, to: string[] = []) {
+  /** The meeting time the content that went out settles (its fixed content; only its AI gives one). */
+  function sentSchedule(companyId: string, outboundId: string): DraftSchedule | null {
+    return scheduleIn(deps.payloads.current(companyId, KIND, outboundId)?.canonical ?? null)
+  }
+
+  function tellReplySent(member: Member, interactionId: string, outboundId: string, channel: 'email' | 'chat', messageId: string | null, sourceRef: string | null, at: string, from: string, to: string[] = []) {
     const own = pointerOf(member.companyId, interactionId).messageId
     if (!own || !messageId) return
     const reply: ReplySent = {
       companyId: member.companyId, userId: member.userId, interactionId, channel, messageId, sourceRef: sourceRef ?? `acb:${messageId}`, references: [own], occurredAt: at, from, to,
+      schedule: sentSchedule(member.companyId, outboundId),
     }
     for (const listen of replyListeners) {
       try { listen(reply) } catch (err) { logError('outbound-mail', 'reply listener failed', err) }
@@ -1064,7 +1104,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: mail.messageId, reason: moved.reason })
     companyData.forCompany(member.companyId).outbound.setFinished(mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
-    if (interactionId && ts) tellReplySent(member, interactionId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)
+    if (interactionId && ts) tellReplySent(member, interactionId, mail.messageId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)
     const view = viewOf(member, mail, mail.messageId)
     return view ? ok({ outcome: 'sent', draft: view }) : notFound()
   }
@@ -1189,11 +1229,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     ...(ctx.taskId ? { task: [ctx.taskId] } : {}),
   })
 
-  function chatCheck(from: string, ref: { channelId: string; threadTs: string }, body: unknown): { canonical: string } | Refusal {
+  function chatCheck(from: string, ref: { channelId: string; threadTs: string }, body: unknown, schedule: DraftSchedule | null = null): { canonical: string } | Refusal {
     if (typeof body !== 'string') return bad('body: text', 'MAIL_INVALID')
     const problems = chatReplyProblems({ body })
     if (problems.length > 0) return bad(problems[0], 'MAIL_INVALID', { problems })
-    return { canonical: chatReplyCanonical({ from, channelId: ref.channelId, threadTs: ref.threadTs, body }) }
+    return { canonical: chatReplyCanonical({ from, channelId: ref.channelId, threadTs: ref.threadTs, body, schedule }) }
   }
 
   /** A Slack reply's draft: no recipients, no subject; the thread fixed with it. */
@@ -1202,7 +1242,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (given(body.toRefs) || given(body.ccRefs)) return bad('Slack への返事には宛先がありません（スレッドに返します）。', 'MAIL_INVALID')
     const from = fromOf(member)
     if (!from) return notFound()
-    const checked = chatCheck(from, ref, body.body)
+    const schedule = draftScheduleOf(body, actor, true)
+    if (schedule !== null && 'ok' in schedule) return schedule
+    const checked = chatCheck(from, ref, body.body, schedule)
     if ('ok' in checked) return checked
     const messageId = `outbound_message-${deps.ids.newToken().slice(0, 16)}`
     const at = deps.clock.now()
@@ -1357,6 +1399,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (pointer?.kind === 'chat') return createChatReply(asked, actor, body, ctx, pointer)
       const expects = expectsReplyOf(body)
       if (expects !== undefined && typeof expects !== 'boolean') return expects
+      const schedule = draftScheduleOf(body, actor, ctx.interactionId !== null)
+      if (schedule !== null && 'ok' in schedule) return schedule
       const to = refList(body.toRefs, MAIL_LIMITS.to, 'toRefs')
       if (!Array.isArray(to)) return to
       const cc = refList(body.ccRefs, MAIL_LIMITS.cc, 'ccRefs')
@@ -1378,7 +1422,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const again = contextOf(member, body)
       if ('ok' in again) return again
       if (again.meetingId !== ctx.meetingId || again.bundleId !== ctx.bundleId || again.interactionId !== ctx.interactionId || again.taskId !== ctx.taskId) return notFound()
-      const checked = contentCheck(from, resolved.to, resolved.cc, body.subject, body.body, reply)
+      const checked = contentCheck(from, resolved.to, resolved.cc, body.subject, body.body, reply, [], schedule)
       if ('ok' in checked) return checked
       const handle = companyData.forCompany(member.companyId)
       // A meeting's mail made once (minutes.md "Outputs made once"): the member's own draft of this meeting with
@@ -1450,6 +1494,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (ccRefs !== null && !Array.isArray(ccRefs)) return ccRefs
       const expects = expectsReplyOf(body)
       if (expects !== undefined && typeof expects !== 'boolean') return expects
+      const schedule = draftScheduleOf(body, actor, interactionOf(member.companyId, d.mail.messageId) !== null)
+      if (schedule !== null && 'ok' in schedule) return schedule
       if (d.state !== 'draft') return refuse('conflict', 'この下書きはもう直せません。', { code: 'NOT_DRAFT', state: d.state })
       const handle = companyData.forCompany(member.companyId)
       const accepted = acceptedSend(member.companyId, d.mail.messageId)
@@ -1464,7 +1510,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (d.fields.channel === 'slack') {
         if ((toRefs?.length ?? 0) > 0 || (ccRefs?.length ?? 0) > 0) return bad('Slack への返事には宛先がありません（スレッドに返します）。', 'MAIL_INVALID')
         if (!old.thread || !old.from) return notFound()
-        const chatChecked = chatCheck(old.from, { channelId: old.thread.channel, threadTs: old.thread.ts }, body.body ?? old.body)
+        // A version settles a meeting time only when given with it: a person's edit (or the AI's without one) settles none.
+        const chatChecked = chatCheck(old.from, { channelId: old.thread.channel, threadTs: old.thread.ts }, body.body ?? old.body, schedule)
         if ('ok' in chatChecked) return chatChecked
         return newVersion(member, actor, d, version, chatChecked.canonical, '', [], [])
       }
@@ -1478,7 +1525,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!ownDraft(now, messageId)) return notFound()
       // A reply keeps the thread it was drafted for, every edit the files attached (the hash covers both).
       const kept = current.attachments ?? []
-      const checked = contentCheck(d.mail.fromEmail, resolved.to, resolved.cc, body.subject ?? old.subject, body.body ?? old.body, old.reply, kept)
+      const checked = contentCheck(d.mail.fromEmail, resolved.to, resolved.cc, body.subject ?? old.subject, body.body ?? old.body, old.reply, kept, schedule)
       if ('ok' in checked) return checked
       const mark: Record<string, LedgerValue> = expects !== undefined && offersAwait(member.companyId, d.mail.messageId, d.fields) ? { expects_reply: expects } : {}
       return newVersion(now, actor, d, version, checked.canonical, checked.subject, resolved.to, resolved.cc, mark, { list: kept })

@@ -166,6 +166,10 @@ calendar, checked through ACB's own tool — never an outside tool (a chat once 
 - **ACB's tools first**: every consultation's standing instructions carry `ACB_TOOLS_FIRST_INSTRUCTION`
   (`chat-server.ts`): calendar, mail and records through ACB's tools, an outside tool only where ACB has none. Not
   for an automatic step (it has ACB's tools only). Test: `client/tests/chat-standing-instructions.test.ts`.
+- **The chosen time goes with the reply** (`inbox.md` "A meeting time the AI chose for a reply"): the automatic steps
+  call this tool for a scheduling message; `chosen` travels with the draft (`schedule`), is put on her calendar after she
+  sends that version unedited, and her calendar is read again (`busyBetween`) right before the event is made — anything
+  over the slot by then → none made, and she is told.
 - Not here: the other side later picking one of our proposals creates nothing; no tentative holds.
 - Integration test: `server/tests/integration/calendar-busy.test.ts` (own calendar only, a colleague's never, no
   permission → `not-connected` with no Google call; accepted + tentative merged, private and all-day taken, declined and

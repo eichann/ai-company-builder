@@ -18,7 +18,7 @@ import {
   scheduleAction, scheduleEventTitle, SCHEDULE_WORDS, slotLabel, type ScheduleNeighbour, type ScheduleState,
 } from '../../shared/core/reply-schedule'
 import type { LedgerValue } from '../../shared/core/record-ledger'
-import type { CalendarWriter, CalendarWriteFailure } from '../ports/calendar'
+import type { CalendarReader, CalendarWriter, CalendarWriteFailure } from '../ports/calendar'
 import type { Clock } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { InboxScheduleRow } from '../ports/inbox'
@@ -28,6 +28,8 @@ export interface ReplySchedulesDeps {
   companyData: CompanyDataSource
   writer: ServiceRecordWriter
   calendar: CalendarWriter
+  /** Her own calendar's taken times (the core role 「予定を読む」), read right before an event is made. */
+  busy: Pick<CalendarReader, 'busyBetween'>
   clock: Clock
   /** The company's inbox on (「使う機能」): while off, nothing of this reaches the outside (absent = on). */
   enabled?: (companyId: string) => boolean
@@ -69,6 +71,11 @@ function counterpartAddresses(fields: Record<string, LedgerValue>): string[] {
 
 export function createReplySchedules(deps: ReplySchedulesDeps) {
   const inFlight = new Set<string>()
+  /**
+   * One member's rows one after another (in this process): two 来た連絡 settled for the same time at once would both find
+   * it free before either event is made; one after the other, the second sees the first (her busy re-check).
+   */
+  const lanes = new Map<string, Promise<void>>()
   const pending = new Set<Promise<void>>()
   const track = (p: Promise<void>) => {
     pending.add(p)
@@ -78,10 +85,11 @@ export function createReplySchedules(deps: ReplySchedulesDeps) {
   const log = (what: string, r: ServiceWriteResult) => {
     if (!r.ok) console.warn(`[reply-schedules] ${what} not written: ${r.reason}`)
   }
-  const note = (companyId: string, handle: CompanyData, interactionId: string, text: string) => {
+  /** A history line; `told` = she hears it too (a notice), else a quiet one. */
+  const note = (companyId: string, handle: CompanyData, interactionId: string, text: string, told = false) => {
     log('note', deps.writer.transition(companyId, {
-      recordId: interactionId, action: INBOX_ACTIONS.calendarNoted, expectedVersion: fieldsOf(handle, interactionId).version,
-      to: null, actor: INBOX_ACTOR, note: text, quiet: true,
+      recordId: interactionId, action: told ? INBOX_ACTIONS.calendarConflict : INBOX_ACTIONS.calendarNoted,
+      expectedVersion: fieldsOf(handle, interactionId).version, to: null, actor: INBOX_ACTOR, note: text, quiet: !told,
     }))
   }
   const move = (handle: CompanyData, row: InboxScheduleRow, from: ScheduleState[], change: Parameters<CompanyData['inbox']['moveSchedule']>[2]) =>
@@ -108,12 +116,12 @@ export function createReplySchedules(deps: ReplySchedulesDeps) {
    * Nothing is to be put (the 来た連絡 gone, the meeting begun, their invitation there): a `pending` row ends at once; a
    * `creating` one first takes away what an earlier try may have made (never an event without a line and an undo).
    */
-  async function withdraw(companyId: string, handle: CompanyData, row: InboxScheduleRow, line: string | null): Promise<void> {
+  async function withdraw(companyId: string, handle: CompanyData, row: InboxScheduleRow, line: string | null, told = false): Promise<void> {
     if (row.state === 'creating') {
       const back = await deps.calendar.remove(companyId, row.userId, row.eventId)
       if (!back.ok) { failed(companyId, handle, row, back.reason); return }
     }
-    if (move(handle, row, [row.state], { state: 'skipped' }) && line) note(companyId, handle, row.interactionId, line)
+    if (move(handle, row, [row.state], { state: 'skipped' }) && line) note(companyId, handle, row.interactionId, line, told)
   }
 
   async function step(companyId: string, interactionId: string): Promise<void> {
@@ -160,7 +168,22 @@ export function createReplySchedules(deps: ReplySchedulesDeps) {
       await withdraw(companyId, handle, row, SCHEDULE_WORDS.skippedInvited(label))
       return
     }
-    // The lookup took time: still hers, still ahead (never an event after its start).
+    // Right before the event is made (owner decision 2026-12-16), on every try (a retry too: she may have booked the time
+    // since): anything else of hers over the slot now → none made, and she is told (a line with a notice), never two
+    // meetings at once. Not when our own event (ACB's id) is already over the slot — the taken times carry no id, so it
+    // would count against itself; the create then finds it (`already`).
+    if (!around.some(e => e.id === row.eventId)) {
+      const taken = await deps.busy.busyBetween(companyId, row.userId, row.startMs, row.endMs, DEFAULT_COMPANY_TIME_ZONE)
+      if (!taken.ok) {
+        failed(companyId, handle, row, taken.reason === 'not-connected' ? 'not-allowed' : taken.reason === 'stopped' ? 'stopped' : 'unavailable')
+        return
+      }
+      if (taken.busy.some(b => b.startMs < row.endMs! && b.endMs > row.startMs!)) {
+        await withdraw(companyId, handle, row, SCHEDULE_WORDS.busy(label), true)
+        return
+      }
+    }
+    // The lookups took time: still hers, still ahead (never an event after its start).
     const fresh = fieldsOf(handle, interactionId)
     const live = handle.records.byIds([interactionId])[0]
     if (!live || live.removedAt !== null || fresh.fields.assignee !== row.userId || row.startMs <= deps.clock.nowMs()) {
@@ -205,9 +228,13 @@ export function createReplySchedules(deps: ReplySchedulesDeps) {
     const key = `${companyId}:${interactionId}`
     if (inFlight.has(key)) return Promise.resolve()
     inFlight.add(key)
-    const p = step(companyId, interactionId)
+    const lane = `${companyId}:${deps.companyData.forCompany(companyId).inbox.schedule(interactionId)?.userId ?? ''}`
+    const p = (lanes.get(lane) ?? Promise.resolve())
+      .then(() => step(companyId, interactionId))
       .catch(err => console.warn(`[reply-schedules] step failed: ${err instanceof Error ? err.name : 'error'}`))
       .finally(() => inFlight.delete(key))
+    lanes.set(lane, p)
+    void p.finally(() => { if (lanes.get(lane) === p) lanes.delete(lane) })
     track(p)
     return p
   }
