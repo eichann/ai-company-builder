@@ -551,7 +551,12 @@ Drive through the role ports (`connector-roles.md`).
   case, RFC 2047 subjects decoded, `bulk` = a list / newsletter or the promotions / social /
   forums category, `automated`, `sender` — handed to the inbox as `senderAddress` only to tell a
   connected service's notification mail, `inbox.md`); `getMessage` → `format=full`, the first text/plain part (else
-  the HTML's text), decoded by its charset (ISO-2022-JP too), NFC, at most 20,000 characters;
+  the HTML's text), decoded by `lib/mail-charset.ts` (the one rule for bodies and RFC 2047 words, 2026-12-16: an
+  8-bit Japanese body read as UTF-8 showed as U+FFFD) — the part's charset, else an enclosing part's or the message's;
+  labels `TextDecoder` refuses mapped (`cp932`, `cp5022x`, `eucjp-ms`…); a label that does not decode the bytes
+  strictly, or none, falls to UTF-8 → Shift_JIS / EUC-JP (fewer half-width katakana wins), 7-bit JIS escapes read as
+  ISO-2022-JP; nothing clean → the reading with the fewest U+FFFD (test `tests/unit/mail-charset.test.ts`,
+  mutation-checked) —, NFC, at most 20,000 characters;
   `getThread` → `users/me/threads/<id>?format=full` (the card's 元のスレッド: the newest 20, 8,000
   characters each).
   Only `users/me`. **Nothing stored, nothing of a message logged** (the client's action-log line
