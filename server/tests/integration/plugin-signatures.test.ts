@@ -136,10 +136,14 @@ describe('P3: a package is offered only when the company\'s signed, fresh list c
   })
 
   it('tampered: bytes that are not the signed fingerprint are not offered', async () => {
+    // c1 installed the signed bytes (here too, so this test stands alone)
+    const signed = shelf()
+    lists(signed, 'c1', 't-c1-probe', 'f-c1-probe')
+    expect((await (await servicesOn(signed)).plugins.install(owner('c1'), ID, { version: '1.0.0', keyId: null })).ok).toBe(true)
     const dir = shelf(true)
     lists(dir, 'c1', 't-c1-probe', 'f-c1-probe')
     const services = await servicesOn(dir)
-    // c1 installed the signed bytes (the first test): the version stays on its page, stopped; it cannot be chosen again
+    // the version stays on its page, stopped; it cannot be chosen again
     expect(await offered(services, 'c1')).toEqual({ versions: ['1.0.0'], problem: 'package-changed' })
     expect((await services.plugins.install(owner('c1'), ID, { version: '1.0.0', keyId: null })).body.code).toBe('PLUGIN_NOT_SIGNED')
   })
