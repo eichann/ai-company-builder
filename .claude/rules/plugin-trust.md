@@ -2,6 +2,10 @@
 paths:
   - "shared/core/plugin-trust*.ts"
   - "client/electron/features/plugins/trust*.ts"
+  - "client/electron/features/plugins/gate.ts"
+  - "client/tests/plugin-gate.test.ts"
+  - "server/src/services/plugin-signatures.ts"
+  - "server/tests/**/plugin-signature*.test.ts"
   - "client/electron/features/plugins/trust-roots/**"
   - "client/tests/plugin-trust*.test.ts"
   - "client/tests/fixtures/plugin-trust/**"
@@ -12,13 +16,13 @@ paths:
   - "server/tests/**/plugin-trust*.test.ts"
 ---
 
-# Plugin trust: signed lists of the code a package may carry (P1 format and verification, P2 storage and distribution)
+# Plugin trust: signed lists of the code a package may carry (P1 format, P2 distribution, P3 the shelf, P4 the app's gate)
 
 Design: 署名の検証の設計 v3 + v3.1 (owner decisions 2026-11-21; internal). Goal: on a new app, code
 a package carries (`ui/`, `checkers/`, `steps/`, the declaration — every file) runs only when div
 signed **that company's list** with that fingerprint in it — even if the server is taken over.
 
-## What P1 and P2 provide — and what they do not yet
+## What P1–P4 provide — and what they do not yet
 
 - **Provides**: the signed documents' shapes, OpenSSH signature (SSHSIG) verification, the root
   chain, the acceptance rules for a company's list and its freshness document, and the trust
@@ -28,10 +32,11 @@ signed **that company's list** with that fingerprint in it — even if the serve
   carries (and the release build's check of the production root: a warning until the switch), the server reading
   `PLUGINS_DIR/trust/` and handing each company only its own documents, and the owner's and
   operator's tools (`sign-targets` and the rest).
-- **Does not do yet**: **no enforcement** — no package is refused, hidden or stopped because of
-  trust (P3 shelf, P4 the app's one gate / frozen copy / `acb-plugin://<ref>`, P5 the isolated
-  checker runtime). Packages keep running exactly as before; `signature.yaml` (`plugins.md`
-  "Signature slot") stays shape-only and is not part of this.
+- **P3** (the server shelf) and **P4** (the app's one gate) **refuse** what the company's signed list
+  does not carry ("P3", "P4" below), each behind its own switch ("Enforcement: the two switches").
+  Until the owner's ceremony both are off in production, so packages keep running exactly as before.
+- **Does not do yet**: P5, the isolated checker runtime (browser checkers are still the app's own
+  code); `signature.yaml` (`plugins.md` "Signature slot") stays shape-only and is not part of this.
 
 ## Modules (`shared/core`, pure: no Node built-ins — `core-purity.test.ts`)
 
@@ -155,27 +160,32 @@ behind the newest `issued` seen. P4 closes frames and engines at that time.
   writes, and only then moves the state in memory (a failed write → `not-saved`, nothing moved).
   Refreshes run one at a time. Handles (`AcceptedList`, `AcceptedFreshness`) live in memory per
   server × company; after a restart the next refresh re-accepts the same text (the record refuses
-  anything older). `status(companyId)` is `codeMayRunUntil` — **nobody calls it yet** (P4). A
+  anything older). `status(companyId)` is `codeMayRunUntil`; `packageMayRun(companyId, pkg)` (P4,
+  the gate's one question) adds the package: `codeMayRunUntil` **and** the package in that list. A
   build whose root cannot start keeps no trust and logs it (`no-trust`), never throws.
 - **"Unknown" is kept** (`TrustState.unknown`, stored in the record): an unreadable record or a
   stored chain that did not authenticate sets it; every later write keeps it and every restart
   reads it back (`health().unknown`), so one refresh never turns lost records into a clean
   history. Only `clearTrustUnknown` (a deliberate step; nothing calls it in P2) ends it. What was
   taken while unknown is judged as on a first start (an older still-valid list can be taken —
-  nothing is left to compare); P4 decides what "unknown" allows.
+  nothing is left to compare). **P4's decision**: unknown is judged exactly as a first start — a
+  list and freshness accepted on it let their packages run; nothing more is allowed for being unknown
+  and nothing less (refusing would stop every member whose record was damaged until div re-signs).
 - `trust-roots.ts` + `trust-roots/development.json` / `production.json` (`carriedTrustRoot`): an
   unpackaged app carries the development root; a packaged one the production root **when it is a
   real one** (`releaseTrustRootProblem`: not the placeholder, its own root threshold, **no** key
   shared with the development root, ≥ 30 days left), else — while `RELEASE_REQUIRES_PRODUCTION_ROOT`
   is `false` — the development root, logged at start, and `health().root` says `development`.
-  **Enforcement (P4) must act on trust only when `health().root` is `production`.** The
+  **P4 acts on trust only when `health().root` is `production`** (`pluginSignaturesRequired`). The
   development root has its own keys (`scripts/plugin-trust-dev-root.ts`; the private keys are
   deleted unless `--keep <folder outside the repository>`). `production.json` is a **placeholder**
   until the owner makes the root keys. `scripts/check-trust-root.ts` runs first in `pnpm build` and
   in electron-builder's `beforePack` (`scripts/before-pack.mjs`, which then runs the bundled-git
-  merge): today a loud warning ("this build carries the DEVELOPMENT plugin trust root") and the
-  build goes on; with the switch `RELEASE_REQUIRES_PRODUCTION_ROOT = true` (one line, the
-  enforcement PR, owner decision pending) it exits 1 and a packaged app never falls back.
+  merge): while the placeholder is there a loud warning ("this build carries the DEVELOPMENT plugin
+  trust root") and the build goes on. `RELEASE_REQUIRES_PRODUCTION_ROOT` is **derived from
+  `production.json`** (`!isPlaceholderRoot`, P4): the ceremony's PR replaces the file and nothing
+  else, and from that build on a release with any problem in its production root (invalid, expiring
+  within 30 days) exits 1 and a packaged app never falls back.
 - **One record per carried root**: `<userData>/trust/<development|production>/`, so a development
   app and a packaged app on one computer never share (or overwrite) a record or a halt.
 - Wiring: `trust-wire.ts` (main.ts passes it to `wireAgentControl`); the policy's `pluginTrust`
@@ -236,7 +246,75 @@ company whose list or freshness does not verify does not block the others: its i
 documents are kept when they still verify, else it is left out; it is reported and the command
 exits 1 (the timer alerts). Commands: `deployment.md` "Plugin trust documents".
 
-## Owner steps (段2; nothing is enforced before them)
+## P3: the server shelf offers only what the company's list carries
+
+- **The rule** (`server/src/services/plugin-signatures.ts`, `createPluginSignatures`): a version of a
+  package is offered to a company only when that company's **accepted, fresh** signed list (the one
+  `companyTrustToServe` would hand it, by the server's clock: `signedList` / `signedListNow` in
+  `services/plugin-trust.ts`) carries it — `id@version` with the shelf folder's fingerprint v2
+  (`ShelfPackage.fingerprintV2`), not below a floor, its `min_app_version` aside (the server does not
+  know the member's app) — and only until the list's `codeMayRunUntil`. The judgement itself is
+  `signedPackageProblem` / `packageMayRun` in `shared/core/plugin-trust.ts`, the one copy the app's gate
+  asks too (`not-in-list`, `other-fingerprint`, `below-floor`, `app-too-old`).
+- **Where it is asked** (one dependency, `signatures`, of the plugin services): the admin's list of
+  versions (`plugin-views.ts` leaves an unsigned version out), install / version change (409
+  `PLUGIN_NOT_SIGNED`, 「この版は、まだ div の署名つきの一覧に載っていません…」), `active()` (problem
+  `not-signed`: the plugin stops, said in the admin as 「div の署名つきの一覧に載っていません」), the
+  check before each send (`forChecking`), and the distribution (`pluginsFor` / the package route:
+  an unsigned version is neither listed in the policy nor handed out). Collecting facts (reconcile)
+  ignores it, as it ignores the stops.
+- Refused: no list (unsigned), another company's list (it is not served to this company), the
+  company's own list without the version, other bytes under the version (tampered: other
+  fingerprint), a newer list without it (revoked), a floor above it, freshness run out (stale).
+- **The switch**: `PLUGIN_SIGNATURES` (`lib/config.ts` `pluginSignatureMode`): unset or `required` →
+  required; `not-required` → P3 is off (everything as before P3) but each package that **would** be
+  refused is logged, `[plugins] signatures: would refuse <id>@<version> for company=<id> (<code>)`, once
+  per company × package an hour — the operator's readiness check ("none left" before turning it on);
+  any other value → the server does not start. Logged at start (`[plugins] signatures: required | NOT required`). Tests run with
+  `not-required` (`tests/setup.ts`); `tests/integration/plugin-signatures.test.ts` turns it on.
+
+## P4: the app's one gate (`client/electron/features/plugins/gate.ts`)
+
+Every package file the app uses — a screen's file on `acb-plugin://`, the declaration the four slots
+are read from, a step's procedure (`ai-turns/procedures.ts`) — comes from one **trusted copy** the gate
+made. Nothing else reads a package folder (`plugin-gate.test.ts` "the gate is the one way…": only
+`gate.ts` asks the store for a folder; the store's `folderOf` is gone).
+
+- `open(companyId, { id, version })`: the package kept for this company of the signed-in account
+  (`keptPackage`); **when signatures are required, the trust first** (`packageMayRun`: an unsigned
+  package's files are not even read); then the folder read **once** into memory — `lstat` walk,
+  regular files only (a link anywhere refuses it), package paths only (`isPluginPackagePath`), no two
+  names one disk folds together (`pathKey`), ≤ 400 files / 12 MB —, its fingerprint v2 equal to the one
+  it was kept with; then, after the await, the account, the kept fingerprint and the trust asked
+  again. The copy is frozen and named by a **random 128-bit ref** (`PLUGIN_REF_RE`, 32 hex); one copy
+  per account × company × package × fingerprint, handed again while valid.
+- `resolve(ref)`: the copy only while it is still valid — the same account, still kept with that
+  fingerprint, and (required) the trust still says yes —; else it is dropped and `onDropped(company)`
+  tells the renderer (`plugins:changed`: slots reload, frames unmount). A sweep every 30 s and a timer
+  at the earliest `until` (`codeMayRunUntil`) do the same without being asked. Revocation, a floor,
+  a rotated key or freshness running out stop the screens at once.
+- `acb-plugin://<ref>/ui/<file>` (`protocol.ts`): served from the copy's bytes only; a ref not held,
+  an expired one or a path outside `ui/` → 404. The bridge (`bridge-ipc.ts`) answers a frame only
+  while the gate holds its ref for that company and package (`opened`).
+- **The switch**: signatures are required exactly when the build carries the production root
+  (`pluginSignaturesRequired(trust.health().root)`, `main.ts`); otherwise `trust: null` and the gate
+  does everything above but the list. A development build and today's packaged builds (the
+  placeholder) never require them.
+
+## Enforcement: the two switches (owner decision 2026-12-17)
+
+| | Server shelf (P3) | App gate (P4) |
+|---|---|---|
+| Where | `PLUGIN_SIGNATURES` in the server's environment | the build's `production.json` |
+| Default | **required** (unset = required; new installs are enforced) | required once the production root is carried |
+| Off | `PLUGIN_SIGNATURES=not-required` | `production.json` is the placeholder (today) |
+
+Until the ceremony the production server's `.env` says `PLUGIN_SIGNATURES=not-required`
+(`deployment.md` "Plugin signatures"), so production stays as today. Forgetting it fails closed:
+plugins stop for every company until the operator sets it (no package runs unsigned by accident).
+There is no third switch and no branch for old apps.
+
+## Owner steps (the key ceremony; production enforces nothing before them)
 
 1. **Root keys**: three ed25519 keys with passphrases on encrypted USB sticks (`ssh-keygen -t
    ed25519`), offline. **Signing keys**: a P-256 targets key in Secretive and a second P-256
@@ -254,12 +332,16 @@ exits 1 (the timer alerts). Commands: `deployment.md` "Plugin trust documents".
    `--predecessor root/N.json` so the keys it removes can still sign (both thresholds).
 4. The private "trust" repository (`main`: `root/`, `targets/`; `freshness` branch) and the daily
    workflow (v3.1 §3), then sign every current version for every company (`sign-targets`), run the
-   workflow once, install on the server, and confirm "versions on the shelf not in a list: 0"
-   before P3 / P4 enforce anything.
+   workflow once, install on the server (and turn on the hourly `install` timer), and confirm
+   "versions on the shelf not in a list: 0": with the api still `not-required`, no `[plugins]
+   signatures: would refuse` line in its log after the companies were used (an hour, say).
+5. Only then remove `PLUGIN_SIGNATURES=not-required` from the production `.env` and restart the api
+   (P3 on), and release the app built with the new `production.json` (P4 on in that build).
 
 ## Threat model limits (v3 §1, v3.1 §5) — what this does not protect
 
-- Old apps (before P4) have no gate at all; a taken-over server can hand them anything.
+- Old apps (before P4, or a build still carrying the placeholder) have no gate on signatures; a
+  taken-over server can hand them anything.
 - A frozen view inside a list's life: with the freshness key safe, a server hiding newer
   documents stops code within 3 days; with the freshness key **and** the server taken, a computer
   that never saw a newer list (new, or its record deleted) runs an old list up to its own expiry
@@ -284,6 +366,16 @@ private key is committed; re-running replaces every key and signature. Tests nev
 ssh-keygen and pass their own `now` (2026-11-21T12:00Z), so the fixtures never go stale.
 
 ## Tests
+
+P3 / P4: `server/tests/integration/plugin-signatures.test.ts` (signed → offered, installed, listed, handed out;
+unsigned, another company's list, a list without it → `PLUGIN_NOT_SIGNED`; tampered; revoked, floor, re-signed,
+stale → `not-signed` and dropped from the distribution; `not-required` lets it through),
+`server/tests/unit/plugin-signature-mode.test.ts` (the switch's values), `client/tests/plugin-gate.test.ts` (the
+same refusals in the app gate with the real trust and the fixture `trust-probe@1.0.0`, a frozen copy, a link, a
+folding collision (Linux only: a Mac disk refuses the second name), a non-package file, another account, a
+re-fetch, a revocation or a re-fetch while reading, the sweep and its notice, the one way to a folder),
+`plugin-frame-protocol.test.ts`, `plugin-screens.test.ts`, `plugin-bridge.test.ts` (the ref), `plugin-trust-store.test.ts`
+K5 (the switch derived from `production.json`). Mutation-checked; named survivors are in the PR.
 
 P2: `client/tests/plugin-trust-store.test.ts` (S the record on disk: written, rollback refused
 across a restart, deleted, damaged / unreadable = unknown and kept aside, the halt through a

@@ -1,7 +1,7 @@
 // The bridge of a plugin's screen (stage 4b A5, .claude/rules/plugin-frame.md): a call is
 // `{ id, op, args }` with one of bridge 1's ops and exactly the keys B6's route takes; main forwards
 // it to the server with the member's session and the plugin of the frame the app created (never
-// what the frame says), only for a package the app keeps for that company; a frame's page never
+// what the frame says), only for a package whose trusted copy the gate holds for that company; a frame's page never
 // navigates.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -50,7 +50,7 @@ function bridge(answer: { status: number; body: unknown } | 'down', kept = true)
   const api = createPluginBridgeApi({
     baseUrl: () => 'https://acb.example',
     cookies: () => ['session=s1'],
-    keeps: (id, version, companyId) => kept && id === 'planning' && version === '0.1.0' && companyId === 'c1',
+    opened: (frame, id, version, companyId) => kept && frame === 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' && id === 'planning' && version === '0.1.0' && companyId === 'c1',
     isMainWindow: () => true,
     log: quiet,
     fetch: (async (url: string, init: RequestInit) => {
@@ -64,7 +64,7 @@ function bridge(answer: { status: number; body: unknown } | 'down', kept = true)
 
 test('main sends B6\'s request with the session and the plugin of the frame the app created', async () => {
   const b = bridge({ status: 200, body: { success: true, data: { total: 0, records: [] } } })
-  const answer = await b.api.call('c1', { id: 'planning', version: '0.1.0' }, 'records.query', { type: 'program_plan' })
+  const answer = await b.api.call('c1', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'records.query', { type: 'program_plan' })
   assert.deepEqual(answer, { ok: true, data: { total: 0, records: [] } })
   assert.equal(b.sent.length, 1)
   assert.equal(b.sent[0].url, 'https://acb.example/api/companies/c1/plugin-bridge')
@@ -74,31 +74,33 @@ test('main sends B6\'s request with the session and the plugin of the frame the 
 
 test('main refuses before the server: a package the company does not list, an unknown op, ui.open, bad arguments', async () => {
   const notKept = bridge({ status: 200, body: {} }, false)
-  assert.equal(((await notKept.api.call('c1', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'NOT_AVAILABLE')
+  assert.equal(((await notKept.api.call('c1', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'NOT_AVAILABLE')
   const b = bridge({ status: 200, body: {} })
-  assert.equal(((await b.api.call('c2', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'NOT_AVAILABLE')
-  assert.equal(((await b.api.call('c1', { id: 'planning', version: '0.1.0' }, 'approvals.approve', {})) as { error: { code: string } }).error.code, 'UNKNOWN_OP')
-  assert.equal(((await b.api.call('c1', { id: 'planning', version: '0.1.0' }, 'ui.open', { target: 'record', recordId: REC })) as { error: { code: string } }).error.code, 'UNKNOWN_OP')
-  assert.equal(((await b.api.call('c1', { id: 'planning', version: '0.1.0' }, 'records.act', { recordId: REC })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
-  assert.equal(((await b.api.call('../c1', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+  assert.equal(((await b.api.call('c1', { id: 'planning', version: '0.1.0', frame: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'NOT_AVAILABLE')
+  assert.equal(((await b.api.call('c1', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+  assert.equal(((await b.api.call('c2', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'NOT_AVAILABLE')
+  assert.equal(((await b.api.call('c1', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'approvals.approve', {})) as { error: { code: string } }).error.code, 'UNKNOWN_OP')
+  assert.equal(((await b.api.call('c1', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'ui.open', { target: 'record', recordId: REC })) as { error: { code: string } }).error.code, 'UNKNOWN_OP')
+  assert.equal(((await b.api.call('c1', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'records.act', { recordId: REC })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+  assert.equal(((await b.api.call('../c1', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
   assert.equal(b.sent.length + notKept.sent.length, 0)
 })
 
 test('the server\'s refusal reaches the frame as its code and words; a server down is 「つながっていません」', async () => {
   const refused = bridge({ status: 403, body: PLUGIN_BRIDGE_REFUSED })
-  assert.deepEqual(await refused.api.call('c1', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC }), { ok: false, error: { code: 'PLUGIN_BRIDGE_REFUSED', message: PLUGIN_BRIDGE_REFUSED.error } })
+  assert.deepEqual(await refused.api.call('c1', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'records.get', { recordId: REC }), { ok: false, error: { code: 'PLUGIN_BRIDGE_REFUSED', message: PLUGIN_BRIDGE_REFUSED.error } })
   const down = bridge('down')
-  const answer = await down.api.call('c1', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC })
+  const answer = await down.api.call('c1', { id: 'planning', version: '0.1.0', frame: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 'records.get', { recordId: REC })
   assert.equal(answer.ok, false)
   assert.equal((answer as { error: { code: string } }).error.code, 'OFFLINE')
 })
 
 test('a frame showing a plugin\'s page navigates nowhere; only the app\'s own frame loads one', () => {
-  const page = 'acb-plugin://planning/0.1.0/ui/index.html'
+  const page = 'acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ui/index.html'
   assert.equal(pluginFrameNavigationAllowed('', page), true)
   assert.equal(pluginFrameNavigationAllowed('about:blank', page), true)
-  assert.equal(pluginFrameNavigationAllowed('', 'acb-plugin://planning/0.1.0/plugin.yaml'), false)
-  for (const target of ['acb-plugin://planning/0.1.0/ui/other.html', 'acb-plugin://other/1.0.0/ui/index.html', 'https://example.com/', 'file:///etc/passwd', 'about:blank']) {
+  assert.equal(pluginFrameNavigationAllowed('', 'acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/plugin.yaml'), false)
+  for (const target of ['acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ui/other.html', 'acb-plugin://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/ui/index.html', 'https://example.com/', 'file:///etc/passwd', 'about:blank']) {
     assert.equal(pluginFrameNavigationAllowed(page, target), false, target)
   }
   // Other frames (the PDF preview) are not this rule's.

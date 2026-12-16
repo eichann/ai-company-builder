@@ -6,7 +6,7 @@
  * fingerprint is simply absent here and every slot hides it.
  */
 import { fileActionApplies } from '../../../../shared/core/plugin-file-kinds'
-import type { PluginPackageRef } from '../../../shared/plugin-bridge'
+import type { PluginFrameRef, PluginPackageRef } from '../../../shared/plugin-bridge'
 import type { PluginScreens } from '../../../shared/plugin-screens'
 import type { TaskListItem, TaskTurn } from '../../../shared/tasks'
 import { implementsInterface } from '../../../../shared/core/record-types'
@@ -45,7 +45,7 @@ export function peekItems(peek: PluginScreens['peek'], items: readonly TaskListI
 }
 
 export interface RecordSectionSlot {
-  plugin: PluginPackageRef
+  plugin: PluginFrameRef
   label: string
   entry: string
 }
@@ -56,7 +56,7 @@ export function recordSectionsFor(screens: readonly PluginScreens[], recordType:
 }
 
 export interface FileActionSlot {
-  plugin: PluginPackageRef
+  plugin: PluginFrameRef
   /** The plugin's name, for the dialog's title. */
   pluginLabel: string
   label: string

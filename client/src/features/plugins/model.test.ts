@@ -7,7 +7,7 @@ import type { TaskListItem } from '../../../shared/tasks'
 import { fileActionsFor, peekItems, pluginTabId, pluginTabs, recordSectionsFor } from './model'
 
 const screens = (over: Partial<PluginScreens> & { id: string }): PluginScreens => ({
-  plugin: { id: over.id, version: '0.1.0' }, label: over.id,
+  plugin: { id: over.id, version: '0.1.0', frame: 'a'.repeat(32) }, label: over.id,
   tab: null, peek: null, recordSections: [], fileActions: [], ...over,
 })
 const PLANNING = screens({

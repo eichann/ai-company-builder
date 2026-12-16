@@ -1,13 +1,13 @@
 import { useCallback, useRef } from 'react'
 import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
-import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '../../../../shared/plugin-bridge'
+import { pluginFrameUrl, type BridgeFrameContext, type PluginFrameRef } from '../../../../shared/plugin-bridge'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { callPluginBridge, type PluginBridgePort } from '../api'
 import { createBridgeHost, type BridgeHost } from '../bridge-host'
 
 interface Props {
   companyId: string
-  plugin: PluginPackageRef
+  plugin: PluginFrameRef
   /** The package's `ui/` file the declaration names (`ui.tab.entry`, a record section's `entry`). */
   entry: string
   /** The frame's accessible name (the tab's or section's label). */

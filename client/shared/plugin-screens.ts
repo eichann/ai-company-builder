@@ -6,10 +6,11 @@
  * renderer's bundle.
  */
 import type { PluginUi } from '../../shared/core/plugin-declaration'
-import type { PluginPackageRef } from './plugin-bridge'
+import type { PluginFrameRef } from './plugin-bridge'
 
 export interface PluginScreens {
-  plugin: PluginPackageRef
+  /** The package and the gate's ref of its trusted copy (the frames' addresses). */
+  plugin: PluginFrameRef
   /** The plugin's own name (its declaration's `label`). */
   label: string
   tab: PluginUi['tab']

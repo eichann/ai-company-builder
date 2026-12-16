@@ -7,9 +7,12 @@
  * root too, says so loudly at build time (`scripts/check-trust-root.ts`) and at start, and reports
  * `root: 'development'` (`trust.ts` `health`), so enforcement can never act on it.
  *
- * `RELEASE_REQUIRES_PRODUCTION_ROOT` is the one switch: true → a release build without a real
- * production root is refused (check-trust-root exits 1, `pnpm build` / `beforePack` stop) and a
- * packaged app never falls back. The enforcement PR (P4) turns it on (owner decision pending).
+ * **The one switch is `production.json` itself** (P4, `plugin-trust.md` "Enforcement"): while it is
+ * the placeholder, `RELEASE_REQUIRES_PRODUCTION_ROOT` is false and a packaged build carries the
+ * development root (nothing enforced: today's apps keep working). The owner's ceremony PR replaces
+ * the placeholder with the signed root; from that build on the flag is true — a release without a
+ * real production root is refused (check-trust-root exits 1, `pnpm build` / `beforePack` stop), a
+ * packaged app never falls back, and the gate requires signatures (`pluginSignaturesRequired`).
  */
 import { bakedRoot } from '../../../../shared/core/plugin-trust'
 import type { PluginTrustCrypto } from '../../../../shared/core/plugin-trust-sshsig'
@@ -18,8 +21,18 @@ import productionRoot from './trust-roots/production.json'
 
 export type TrustRootKind = 'development' | 'production'
 
-/** Turned on by the enforcement PR: then a release build must carry a real production root. */
-export const RELEASE_REQUIRES_PRODUCTION_ROOT = false
+/** The placeholder `production.json` holds until the owner's ceremony (no keys, no signatures). */
+export const isPlaceholderRoot = (root: unknown): boolean => typeof root === 'object' && root !== null && 'placeholder' in root
+
+/** True once `production.json` is a real root: then a release build must carry it (no fallback). */
+export const RELEASE_REQUIRES_PRODUCTION_ROOT: boolean = !isPlaceholderRoot(productionRoot)
+
+/**
+ * P4's one switch in the app: the gate requires each package to be in the company's signed list
+ * exactly when this build carries the production root. The development root's private keys are
+ * deleted when it is made, so nothing could be signed for it — it never enforces.
+ */
+export const pluginSignaturesRequired = (kind: TrustRootKind): boolean => kind === 'production'
 
 /** The envelope of one of the two roots in this build (unchecked: `startTrust` checks it). */
 export function bakedTrustRoot(kind: TrustRootKind): unknown {
@@ -35,7 +48,7 @@ export const RELEASE_ROOT_MIN_LIFE_MS = 30 * 86_400_000
  * root (or is it); a root expiring within 30 days of `now`.
  */
 export function releaseTrustRootProblem(production: unknown, development: unknown, crypto: PluginTrustCrypto, now: number): string | null {
-  if (typeof production === 'object' && production !== null && 'placeholder' in production) {
+  if (isPlaceholderRoot(production)) {
     return 'the production root is still the placeholder: the owner has not made the root keys yet'
   }
   let root

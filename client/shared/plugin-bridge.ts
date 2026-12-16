@@ -6,11 +6,12 @@
  * the window's navigation guard, the bridge's IPC) and the renderer (the
  * frame and its bridge host).
  *
- * Address: `acb-plugin://<plugin id>/<version>/ui/<file>`. The version is the
- * first path segment, not `<id>@<version>` in the host: `@` in an address's
- * authority is the URL's user-info (`acb-plugin://a@1.2.3/` has host `1.2.3`),
- * and a dotted-number host is read as an IPv4 address. Only files under `ui/`
- * of a verified package are served (`electron/features/plugins/protocol.ts`).
+ * Address: `acb-plugin://<ref>/ui/<file>` (P4, `plugin-trust.md`): `<ref>` is
+ * the 128-bit random name (32 lowercase hex) of the trusted copy main's gate
+ * made of one package for one company (`electron/features/plugins/gate.ts`);
+ * the address names no plugin or version, and a ref the gate dropped serves
+ * nothing. Only files under `ui/` of that copy are served
+ * (`electron/features/plugins/protocol.ts`).
  */
 import { isPluginPackagePath, PLUGIN_PACKAGE_DIR_RE } from '../../shared/core/plugin-package-paths'
 import { APP_BRIDGE_VERSION, BRIDGE_ERROR, parseBridgeCall, type BridgeCall, type PluginBridgeAnswer } from './plugin-bridge-ops'
@@ -23,21 +24,32 @@ export interface PluginPackageRef {
   version: string
 }
 
-export interface PluginFileAddress extends PluginPackageRef {
+/** A package as main's gate opened it for one company: `frame` names its trusted copy (the address's ref). */
+export interface PluginFrameRef extends PluginPackageRef {
+  frame: string
+}
+
+export interface PluginFileAddress {
+  /** The trusted copy's ref. */
+  frame: string
   /** The package path (`ui/…`). */
   path: string
 }
 
-const isRef = (ref: PluginPackageRef): boolean => typeof ref.id === 'string' && typeof ref.version === 'string' && PLUGIN_PACKAGE_DIR_RE.test(`${ref.id}@${ref.version}`)
+/** A trusted copy's ref: 32 lowercase hex (gate.ts `PLUGIN_REF_RE`). */
+export const PLUGIN_FRAME_REF_RE = /^[0-9a-f]{32}$/
 
-/** The frame's address of a package's `ui/` file; null for anything a package's screen cannot be. */
-export function pluginFrameUrl(ref: PluginPackageRef, entry: string): string | null {
-  if (!isRef(ref) || !entry.startsWith('ui/') || !isPluginPackagePath(entry)) return null
-  return `${PREFIX}${ref.id}/${ref.version}/${entry}`
+/** Is this the name of a package (`<id>@<version>`)? */
+export const isPluginPackageRef = (ref: PluginPackageRef): boolean => typeof ref.id === 'string' && typeof ref.version === 'string' && PLUGIN_PACKAGE_DIR_RE.test(`${ref.id}@${ref.version}`)
+
+/** The frame's address of a `ui/` file of the trusted copy `frame`; null for anything a package's screen cannot be. */
+export function pluginFrameUrl(ref: Pick<PluginFrameRef, 'frame'>, entry: string): string | null {
+  if (typeof ref.frame !== 'string' || !PLUGIN_FRAME_REF_RE.test(ref.frame) || !entry.startsWith('ui/') || !isPluginPackagePath(entry)) return null
+  return `${PREFIX}${ref.frame}/${entry}`
 }
 
-/** The base every file of the package's screen is under (the CSP's only source). */
-export const pluginUiBase = (ref: PluginPackageRef): string => `${PREFIX}${ref.id}/${ref.version}/ui/`
+/** The base every file of the copy's screen is under (the CSP's only source). */
+export const pluginUiBase = (frame: string): string => `${PREFIX}${frame}/ui/`
 
 /**
  * Read an `acb-plugin://` address: the package and the `ui/` file, or null.
@@ -52,13 +64,11 @@ export function parsePluginFrameUrl(url: string): PluginFileAddress | null {
   if (/[%\\@:\s]/.test(rest)) return null
   const slash = rest.indexOf('/')
   if (slash <= 0) return null
-  const id = rest.slice(0, slash)
-  const segments = rest.slice(slash + 1).split('/')
-  const version = segments.shift() ?? ''
-  if (!isRef({ id, version })) return null
-  const path = segments.join('/')
+  const frame = rest.slice(0, slash)
+  if (!PLUGIN_FRAME_REF_RE.test(frame)) return null
+  const path = rest.slice(slash + 1)
   if (!path.startsWith('ui/') || !isPluginPackagePath(path)) return null
-  return { id, version, path }
+  return { frame, path }
 }
 
 /** True for any `acb-plugin:` address (well formed or not). */

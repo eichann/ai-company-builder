@@ -41,7 +41,7 @@ import type { ReplyPageConsultation } from '../shared/reply-pages'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import type { SlackFeature } from '../shared/slack'
-import type { PluginPackageRef } from '../shared/plugin-bridge'
+import type { PluginFrameRef } from '../shared/plugin-bridge'
 import type { WritingAudience, WritingStyle } from '../../shared/core/writing-style'
 // lane A ▲
 // lane B ▼
@@ -547,7 +547,7 @@ const api: ElectronAPI = {
   decideDriveOverwrite: (companyId: string, confirmationId: string, action: 'confirm' | 'decline', trust?: boolean) => invoke('google:decideDriveOverwrite', companyId, confirmationId, action, trust),
   markSlackSeen: (companyId: string) => invoke('slack:markSeen', companyId),
   getRecordThread: (companyId: string, recordId: string) => invoke('threads:get', companyId, recordId),
-  callPluginBridge: (companyId: string, plugin: PluginPackageRef, op: string, args: unknown) => invoke('plugins:bridge', companyId, plugin, op, args),
+  callPluginBridge: (companyId: string, plugin: PluginFrameRef, op: string, args: unknown) => invoke('plugins:bridge', companyId, plugin, op, args),
   getPluginScreens: (companyId: string) => invoke('plugins:screens', companyId),
   onPluginsChanged: callback => subscribe('plugins:changed', callback),
   publishSkillToCompany: (rootPath: string, skillPath: string, expectedVersion: string | null, leaveOutOutputs: boolean) => invoke('skillShelf:publish', rootPath, skillPath, expectedVersion, leaveOutOutputs),

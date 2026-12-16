@@ -12,7 +12,7 @@ import { pluginFrameCsp } from '../../shared/plugin-bridge'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'plugins', 'slots-sample')
-const BASE = '/__plugin/slots-sample/0.1.0/ui/'
+const BASE = '/__plugin/5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a/ui/'
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css' }
 const SHOTS = process.env.PLUGIN_SLOTS_SHOTS
 

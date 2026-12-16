@@ -35,6 +35,8 @@ import { FileLinkRow } from '../src/features/records/components/RecordRows'
 const COMPANY = 'co-preview'
 const ROOT = '/Users/me/会社'
 const REF = { id: 'slots-sample', version: '0.1.0' }
+/** The trusted copy's ref main would hand out (`acb-plugin://<ref>/…`, plugin-trust.md "P4"). */
+const FRAME = '5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a'
 const params = new URLSearchParams(location.search)
 const MANUAL = params.get('manual') === '1'
 const PREPARED = params.get('prepared') === '1'
@@ -55,7 +57,7 @@ installElectronAPI({
   getPluginScreens: async () => {
     if (!listed) return { success: true, screens: [] }
     const manifest = MANUAL ? MANUAL_MANIFEST : await (await fetch('/__fixture/slots-sample/plugin.yaml')).text()
-    const s = screensOfPackage(MANUAL ? { id: 'corporate-sales', version: '0.1.0' } : REF, manifest, PACKAGE_FILES)
+    const s = screensOfPackage(MANUAL ? { id: 'corporate-sales', version: '0.1.0' } : REF, manifest, PACKAGE_FILES, FRAME)
     return { success: true, screens: s ? [s] : [] as PluginScreens[] }
   },
   onPluginsChanged: changed.subscribe,

@@ -314,7 +314,7 @@ It **only prepares**, and the member finishes in their own consultation.
 
 `ai-turns.md` "A business plugin's steps": the runner's queue from `GET /me/plugin-step-turns`,
 the step kind `client/shared/ai-turn-steps/plugin.ts` (the app parses these answers itself), the
-procedure read from `<userData>/plugins/<id>@<version>/steps/…` (`pluginPackages.folderOf`) or the
+procedure read from the package's trusted copy (`steps/…`, the gate: `plugin-trust.md` "P4") or the
 company Skill at the pinned tree, the tool ceiling per consultation, and the card's button for
 `start: person` steps.
 

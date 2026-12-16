@@ -156,23 +156,11 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
       return chain
     },
     /**
-     * The folder of a package this company lists now and the app keeps, or
-     * null (for the steps that run from it, C5).
-     */
-    folderOf(companyId: string, pluginId: string, version: string): string | null {
-      const user = deps.userId()
-      if (!user) return null
-      const name = pluginPackageName({ id: pluginId, version })
-      const index = readIndex()
-      if (!index.listed[`${user}\0${companyId}`]?.includes(name) || index.kept[name] === undefined) return null
-      return path.join(deps.dir(), name)
-    },
-    /**
      * A kept package with the fingerprint it was verified against, when a
      * company of the signed-in account lists it now (`companyId`: that
-     * company only), else null — for the plugin screens' protocol and bridge
-     * (A5, plugin-frame.md), which verify the folder against the fingerprint
-     * again before serving anything from it.
+     * company only), else null — asked only by the gate (P4, `gate.ts`), which
+     * reads the folder into a trusted copy and checks it against the
+     * fingerprint (and the signed list) before anything of it is used.
      */
     keptPackage(pluginId: string, version: string, companyId?: string): { folder: string; fingerprint: string } | null {
       const user = deps.userId()

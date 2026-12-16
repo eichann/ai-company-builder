@@ -124,7 +124,16 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   the host or the operator's machine with `gh` signed in, against the operator's `plugins.lock`
   (fingerprint v2 per package; refuses on any mismatch). Then restart the api. Details: `plugins.md`
   "Where packages come from".
-- **Plugin trust documents** (`PLUGINS_DIR/trust/`, `plugin-trust.md` "P2"; nothing enforced yet):
+- **Plugin signatures** (`PLUGIN_SIGNATURES`, `plugin-trust.md` "P3" / "Enforcement"): unset or
+  `required` → the shelf offers a company only the versions its signed, fresh list carries;
+  `not-required` → as before P3; anything else → the api does not start. **Until the owner's key
+  ceremony, production's `.env` must say `PLUGIN_SIGNATURES=not-required` before this version is
+  deployed** (else every plugin stops: there are no signed lists yet). Remove the line (and restart the
+  api) only after "versions on the shelf not in a list: 0": no `[plugins] signatures: would refuse …`
+  line in the api's log (`not-required` logs each package that would be refused, once an hour). Staging
+  sets `not-required` in its compose file. The api logs the mode at start.
+- **Plugin trust documents** (`PLUGINS_DIR/trust/`, `plugin-trust.md` "P2"; the shelf enforces them
+  when `PLUGIN_SIGNATURES` is required):
   the signed root, each company's list and its freshness document, read by the api on every
   request (no restart). Filled only by `server/src/cli/plugin-trust.ts install` on the host (not in
   the api container), from two checkouts of the owner's private trust repository (its `main` and

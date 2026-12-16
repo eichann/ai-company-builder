@@ -483,7 +483,7 @@ async function run() {
     data: 'data:text/html,<p>x</p>',
     localFile: `local-file://${encodeURI(path.join(company, 'other', 'secret.png'))}`,
     file: `file://${encodeURI(path.join(company, 'other', 'other.html'))}`,
-    plugin: 'acb-plugin://p/1.0.0/ui/index.html',
+    plugin: 'acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ui/index.html',
     otherToken: otherUrl,
     web: `${WEB('nav')}/nav`,
     ownCss: doc.url.replace(/report\.html$/, 'style.css'),

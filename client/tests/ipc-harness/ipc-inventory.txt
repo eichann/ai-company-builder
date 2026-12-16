@@ -1308,7 +1308,7 @@ contract.type IpcInvokeChannels.'pluginSteps:continue' = 'pluginSteps:continue':
 contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
 contract.type IpcInvokeChannels.'pluginSteps:onRecord' = 'pluginSteps:onRecord': { args: [companyId: string, recordId: string]; result: PluginStepButton[] }
 contract.type IpcInvokeChannels.'pluginSteps:start' = 'pluginSteps:start': { args: [companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string]; result: PluginStepStartResult }
-contract.type IpcInvokeChannels.'plugins:bridge' = 'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown]; result: PluginBridgeAnswer }
+contract.type IpcInvokeChannels.'plugins:bridge' = 'plugins:bridge': { args: [companyId: string, plugin: PluginFrameRef, op: string, args: unknown]; result: PluginBridgeAnswer }
 contract.type IpcInvokeChannels.'plugins:screens' = 'plugins:screens': { args: [companyId: string]; result: PluginScreensResult }
 contract.type IpcInvokeChannels.'privateFolders:create' = 'privateFolders:create': { args: [companyId: string, input: CreatePrivateFolderRequest]; result: CreatePrivateFolderResult }
 contract.type IpcInvokeChannels.'privateFolders:createContext' = 'privateFolders:createContext': { args: [companyId: string, parentPath: string]; result: { success: true; context: PrivateFolderCreateContext } | PrivateFoldersFailure }
@@ -1945,7 +1945,7 @@ preload backupRestore : (repoPath: string, backupId: string, filePath: string) =
 preload beginRelay -> invoke relay:begin($0, $1, $2)
 preload beginRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; wait?: true | undefined; }>
 preload callPluginBridge -> invoke plugins:bridge($0, $1, $2, $3)
-preload callPluginBridge : (companyId: string, plugin: PluginPackageRef, op: string, args: unknown) => Promise<PluginBridgeAnswer>
+preload callPluginBridge : (companyId: string, plugin: PluginFrameRef, op: string, args: unknown) => Promise<PluginBridgeAnswer>
 preload canMembersOpen -> invoke viewers:canOpen($0, $1, $2)
 preload canMembersOpen : (companyId: string, companyPath: string, userIds: string[]) => Promise<CanOpenResult>
 preload cancelBrowserPlan -> invoke browserPlans:cancel($0, $1)

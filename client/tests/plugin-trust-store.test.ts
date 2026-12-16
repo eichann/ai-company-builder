@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { nodePluginTrustCrypto as C } from '../electron/features/plugins/trust-crypto'
 import { createPluginTrust, type RefreshOutcome } from '../electron/features/plugins/trust'
 import { createTrustFiles, TRUST_HALT_FILE, TRUST_RECORD_FILE, TRUST_UNUSABLE_FILE, type TrustFs } from '../electron/features/plugins/trust-store'
-import { RELEASE_REQUIRES_PRODUCTION_ROOT, bakedTrustRoot, carriedTrustRoot, releaseTrustRootProblem } from '../electron/features/plugins/trust-roots'
+import { RELEASE_REQUIRES_PRODUCTION_ROOT, bakedTrustRoot, carriedTrustRoot, isPlaceholderRoot, pluginSignaturesRequired, releaseTrustRootProblem } from '../electron/features/plugins/trust-roots'
 import { wirePluginTrust } from '../electron/features/plugins/trust-wire'
 import { refreshTrustOnMarker } from '../electron/features/agent-control/wire'
 import { parseAgentPolicy } from '../electron/services/agent-policy-store'
@@ -349,8 +349,13 @@ describe('P2 a release build carries the production root', () => {
     assert.equal(required.envelope, roots.production)
     const real = carriedTrustRoot(true, C, NOW, { production: doc('root-v1'), development: dev }, false)
     assert.deepEqual([real.kind, real.warning], ['production', null])
-    // the switch is off until the enforcement PR (owner decision): a release build is not refused meanwhile
-    assert.equal(RELEASE_REQUIRES_PRODUCTION_ROOT, false)
+    // P4's one switch is production.json itself: while it is the placeholder no release is refused and nothing is
+    // enforced; the ceremony's PR replaces it, and from that build on both hold (no flag to forget to turn on).
+    assert.equal(RELEASE_REQUIRES_PRODUCTION_ROOT, !isPlaceholderRoot(bakedTrustRoot('production')))
+    assert.equal(isPlaceholderRoot(bakedTrustRoot('production')), true)
+    assert.equal(isPlaceholderRoot(doc('root-v1')), false)
+    assert.equal(pluginSignaturesRequired('production'), true)
+    assert.equal(pluginSignaturesRequired('development'), false)
   })
 
   it('K6 the app reports which root it carries, and keeps a record per root kind (a development app never shares one with a packaged app)', async () => {

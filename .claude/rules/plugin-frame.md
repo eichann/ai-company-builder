@@ -124,24 +124,26 @@ the WebRTC policy, UDP to every address; without the proxy, TURN over TCP by nam
 before the proxy; without the Blink settings, every DNS route. The same file measures the room prototype (see
 「自分専用の画面」): loopback at most and WebRTC's names; without WebRTC constructors, nothing.
 
-## `acb-plugin://<id>/<version>/ui/<file>`
+## `acb-plugin://<ref>/ui/<file>`
 
 `client/electron/features/plugins/protocol.ts` (no Electron; the shell's `servePluginFiles`
-calls `protocol.handle`). The version is the first path segment: `<id>@<version>` in the host
-is URL user-info (`acb-plugin://a@1.2.3/` has host `1.2.3`), and a dotted host reads as IPv4.
+calls `protocol.handle`). The host is the **ref of a trusted copy** the gate made (P4,
+`plugin-trust.md` "P4": 32 lowercase hex, random per copy), never the package's name or version: a
+frame can name no other package, version or company, and a ref stops answering the moment its copy
+is dropped (revoked, stale, turned off, another account). Each copy is its own origin.
 
 - Scheme privileges (`registerLocalFileScheme`, one list with `local-file`): `standard`,
   `secure`, `corsEnabled` (module scripts load in CORS mode from the opaque origin; the answer
   says `Access-Control-Allow-Origin: null`). Never `bypassCSP`, `supportFetchAPI`, `stream`,
   `allowServiceWorkers`.
 - Served: only a `ui/` file a package may hold (`parsePluginFrameUrl`: no `%` escapes, `\`,
-  `..`, user-info, other folders — `plugin.yaml`, `steps/`, `types/` are never served), of a
-  package a company of the signed-in account lists now and the store kept
-  (`store.ts` `keptPackage`). Everything else is 404.
-- **Verified before serving**: the first time a package is served in a run, its whole folder is
-  checked against the fingerprint it was kept with (v2: only regular files, no links, only
-  package paths). Every answer is the bytes just read, hashed and compared with that listing: a
-  file changed after the check is refused and the package is checked again from scratch.
+  `..`, user-info, port, other folders — `plugin.yaml`, `steps/`, `types/` are never served), from
+  the copy `gate.resolve(ref)` still holds. Everything else is 404.
+- **Served from memory, never the disk**: the gate read the whole folder once (only regular files,
+  no links, only package paths, no folding collisions) and checked it against the fingerprint it was
+  kept with — and, when signatures are required, the company's signed list — before any file of it is
+  used. A file changed on disk afterwards changes nothing that is served; the next copy refuses the
+  folder.
 - **CSP on every answer** (`pluginFrameCsp`): `default-src 'none'`, no `connect-src` (fetch,
   XHR, WebSocket, EventSource, beacons refused); `script-src` / `style-src` / `img-src` /
   `font-src` only this version's `ui/` base (not `'self'`, which would cover every version of
@@ -169,7 +171,8 @@ is URL user-info (`acb-plugin://a@1.2.3/` has host `1.2.3`), and a dotted host r
   bridge: files, network, keys, other plugins, approving, sending, running the AI,
   notifications, settings.
 - **Main** (`features/plugins/bridge-ipc.ts`, `plugins:bridge`, main window only) reads the call
-  again, refuses a package the app does not keep for that company now, and sends B6's
+  again, refuses a frame whose copy the gate no longer holds for that company and package (the
+  call names `{ id, version, frame }`, `PluginFrameRef`; `opened`), and sends B6's
   `PluginBridgeRequest` — `{ pluginId, version, op, args }` — to
   `POST /api/companies/:companyId/plugin-bridge` with the member's session. `pluginId` /
   `version` are the frame the host created: the frame never names itself. Server codes and words
@@ -179,11 +182,12 @@ is URL user-info (`acb-plugin://a@1.2.3/` has host `1.2.3`), and a dotted host r
 ## Tests
 
 - `client/tests/plugin-frame-protocol.test.ts` — only `ui/` files of a listed, verified
-  package; traversal / escapes / other plugin or version refused; a folder or file that no
-  longer matches its fingerprint (or a link) never served; the CSP's directives; `keptPackage`.
+  package's copy; traversal / escapes / another ref refused; a folder that does not match its
+  fingerprint (or a link) never opened; the bytes served are the copy's; the CSP's directives;
+  `keptPackage`. Signatures: `plugin-gate.test.ts`.
 - `client/tests/plugin-bridge.test.ts` — the app's ops are exactly the server's plus `ui.open`;
   unknown ops and extra keys refused; main sends B6's request with the session and refuses
-  before the server (package not kept for the company, `ui.open`, bad args); `PLUGIN_BRIDGE_REFUSED`
+  before the server (a frame the gate does not hold, `ui.open`, bad args); `PLUGIN_BRIDGE_REFUSED`
   reaches the frame; navigation rule.
 - `client/src/features/plugins/bridge-host.test.ts` — port handed once; only bridge ops reach
   main; `ui.open` stays local.
@@ -204,15 +208,17 @@ plugin's own content only ever runs in `PluginFrame`. The slot parts load lazily
 (the owner's visual pass comes later).
 
 - **Which plugins** (`plugins:screens`, `electron/features/plugins/screens.ts`, main window
-  only): the `current` versions the company's agent policy lists, each read from its kept
-  package's own `plugin.yaml` through the protocol's check (`protocol.ts` `declaration`: listed
-  for this company now, the **whole folder verified again** against its fingerprint) and
+  only): the `current` versions the company's agent policy lists, each read from its trusted
+  copy's own `plugin.yaml` (`protocol.ts` `declaration` → `gate.open`: listed for this company now,
+  the whole folder verified against its fingerprint and, when required, the signed list; the screens
+  carry the copy's ref as `plugin.frame`) and
   `screensOfPackage` (same file — the parser stays in main, `client/shared/plugin-screens.ts` is
   types only: contract-2 business plugin, same id and version, `ui.bridge` this app speaks, every
   entry a verified file). Turned off, stopped by the
   operator (no longer listed — the store removes it), a pinned-only version, another company or a
   folder that does not match → no slot. The store tells the renderer (`plugins:changed`) only when
-  what a company keeps changed (`store.ts` `onChanged`), so an equal policy never loops.
+  what a company keeps changed (`store.ts` `onChanged`), so an equal policy never loops; the gate
+  tells it too when it drops a copy (`onDropped`).
 - ① **Left tab** (`ui.tab`): a `wide` `Destination` made into a `LeftPanel` (`pluginTabId` = `plugin:<id>`, so an upgrade keeps the
   chosen tab), placed by the frame after the core's tabs (`renderer-structure.md` "Destinations"); the declared label, the icon from a short bundled list
   (`pluginIcons.ts`, anything else the plugin mark); content = the frame at `entry`.

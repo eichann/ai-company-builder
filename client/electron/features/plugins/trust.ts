@@ -12,11 +12,12 @@
  *   changed): `GET /api/companies/:companyId/plugin-trust` with the member's session, parsed
  *   strictly, taken in with the app's own clock (`takeCompanyTrust`), the new state written before
  *   it is used (a failed write keeps the previous state in memory too). One at a time.
- * - **P2 enforces nothing**: `status(companyId)` answers what P4 will ask (`codeMayRunUntil`), and
- *   no package is refused because of it yet. Logs carry codes and company ids only.
+ * - **P4 asks** `packageMayRun(companyId, pkg)` (the gate, `gate.ts`, only when this build carries
+ *   the production root): `codeMayRunUntil` and the package in the accepted list (`id@version`,
+ *   fingerprint, floor, this app's version). Logs carry codes and company ids only.
  */
 import {
-  codeMayRunUntil, serializeTrustState, startTrust,
+  codeMayRunUntil, packageMayRun, serializeTrustState, startTrust, type SignedPackageAsk,
   type AcceptedFreshness, type AcceptedList, type TrustState,
 } from '../../../../shared/core/plugin-trust'
 import { parsePluginTrustDocuments, takeCompanyTrust, trustServerOf } from '../../../../shared/core/plugin-trust-distribution'
@@ -37,6 +38,8 @@ export interface PluginTrustDeps {
   fetchDocuments: (companyId: string) => Promise<unknown | null>
   now?: () => number
   log?: Pick<Console, 'warn' | 'info'>
+  /** This app's version, for a list entry's `min_app_version` (unset: not compared). */
+  appVersion?: string
 }
 
 export type RefreshOutcome =
@@ -118,6 +121,15 @@ export function createPluginTrust(deps: PluginTrustDeps) {
       if (!server) return { ok: false, code: 'no-server' }
       const h = handles.get(key(server, companyId))
       return codeMayRunUntil(current, h?.list ?? null, h?.freshness ?? null, { server, companyId, now: now() })
+    },
+    /** P4: until when this package (its exact fingerprint) may run for this company, or why not. */
+    packageMayRun(companyId: string, pkg: SignedPackageAsk): TrustResult<{ until: number }> | { ok: false; code: 'no-trust' | 'no-server' } {
+      const current = loaded()
+      if (!current) return { ok: false, code: 'no-trust' }
+      const server = trustServerOf(deps.serverUrl())
+      if (!server) return { ok: false, code: 'no-server' }
+      const h = handles.get(key(server, companyId))
+      return packageMayRun(current, h?.list ?? null, h?.freshness ?? null, { server, companyId, now: now() }, pkg, deps.appVersion)
     },
     /**
      * The start's or the last root update's note, the halt, whether the records were lost once and

@@ -778,7 +778,8 @@ browser:
   [{ id, version, fingerprint, use }]` (`DistributedPlugin`, `shared/types/plugins.ts`) from
   `services/plugin-distribution.ts` `pluginsFor`: every **contract-2 business plugin the company
   turned on** whose package may be used now — on the shelf for this company, not stopped by the
-  operator, the fingerprint (v2) the company chose — as `current`, plus older versions some work is
+  operator, the fingerprint (v2) the company chose, and (P3, `PLUGIN_SIGNATURES` required) in the
+  company's signed, fresh list (`plugin-trust.md` "P3") — as `current`, plus older versions some work is
   pinned to as `pinned` (§5-9; the `pinnedVersions` dependency, bound to C5's stored pins of open work, `plugin-steps.md`:
   listed only while on the shelf with the pinned fingerprint). **The operator's stop overrides
   pins** and turning the plugin off lists nothing. Contract-1 packages and connectors have nothing
@@ -803,8 +804,9 @@ browser:
   company listed, and the fingerprint each folder was verified against. Wired in
   `features/agent-control/wire.ts` on the policy store's `onPolicy` (each answer, 304 included);
   an answer without `plugins` (an older server) or with a malformed one changes nothing
-  (`client/shared/plugin-packages.ts`). `pluginPackages.folderOf(company, id, version)` is what C5
-  runs steps from.
+  (`client/shared/plugin-packages.ts`). Nothing reads a kept folder but the gate (P4,
+  `plugin-trust.md` "P4": `keptPackage` → a trusted in-memory copy); C5's step procedures, the
+  screens and `acb-plugin://` all read from that copy.
 - Tests: `server/tests/integration/plugin-distribution.test.ts` (what is listed and to whom, the
   files and their fingerprint, 404 for anything not listed, the stop, a replaced package, pins, the
   type-extension conflict), `client/tests/plugin-packages.test.ts` (strict parse, paths and the
@@ -1361,7 +1363,7 @@ cd server && node --import tsx src/cli/collect-plugins.ts --fingerprint <package
 - Test: `server/tests/unit/plugin-collect.test.ts` (tag content byte for byte and the shelf's own
   fingerprint, refusal on a differing fingerprint with nothing written, no replacing a version,
   prune only unlisted packages, strict lock).
-- **Signing** (`plugin-trust.md`; P2, nothing enforced yet): the owner signs each company's list
+- **Signing** (`plugin-trust.md`; enforced by P3 / P4 once switched on): the owner signs each company's list
   from the same lock — `cd server && node --import tsx src/cli/plugin-trust.ts sign-targets --trust
   <trust repo main> --company <id> --server <PUBLIC_URL> --lock <plugins.lock> --packages <id@ver,…>
   --key <targets key .pub> --key-id <id>` (Secretive signs, Touch ID). Each package's tag commit
