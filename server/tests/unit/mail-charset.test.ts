@@ -102,6 +102,16 @@ describe('a received mail body in a Japanese charset', () => {
     // ESC $ B 「あ」 ESC ( B SO 「ｶﾀｶﾅ」 SI 「A」
     const bytes = Buffer.from([0x1b, 0x24, 0x42, 0x24, 0x22, 0x1b, 0x28, 0x42, 0x0e, 0x36, 0x40, 0x36, 0x45, 0x0f, 0x41]).toString('base64')
     expect(mailTextOf(single(bytes, 'text/plain; charset=cp50222')).text).toBe('あｶﾀｶﾅA')
+    // Kana only, no escape at all.
+    const kanaOnly = Buffer.from([0x41, 0x0e, 0x36, 0x40, 0x36, 0x45, 0x0f, 0x5a]).toString('base64')
+    expect(mailTextOf(single(kanaOnly, 'text/plain; charset=cp50222')).text).toBe('AｶﾀｶﾅZ')
+    // An escape ISO-2022-JP does not know is not taken as the state SI returns to.
+    const odd = Buffer.from([0x1b, 0x24, 0x42, 0x24, 0x22, 0x1b, 0x28, 0x42, 0x1b, 0x28, 0x58, 0x0e, 0x36, 0x0f, 0x41, 0x42, 0x43]).toString('base64')
+    expect(mailTextOf(single(odd, 'text/plain; charset=cp50222')).text.endsWith('ABC')).toBe(true)
+  })
+
+  it('reads a charset followed by a comment', () => {
+    expect(mailTextOf(single('tsC2xQ==', 'text/plain; charset=Shift_JIS (Japanese; old)')).text).toBe('ｶﾀｶﾅ')
   })
 
   it('never takes a charset from inside a quoted parameter of an enclosing part', () => {
@@ -132,6 +142,11 @@ describe('a header in encoded words', () => {
 
   it('reads adjacent ISO-2022-JP words one by one (each returns to ASCII)', () => {
     expect(subjectOf('=?ISO-2022-JP?B?GyRCJCIbKEI=?= =?ISO-2022-JP?B?GyRCJCQbKEI=?=')).toBe('あい')
+    expect(subjectOf('=?csISO2022JP?B?GyRCJCIbKEI=?= =?csISO2022JP?B?GyRCJCQbKEI=?=')).toBe('あい')
+  })
+
+  it('does not read UTF-8 bytes under a 7-bit label with a language suffix as Windows-1252', () => {
+    expect(subjectOf('=?US-ASCII*ja?B?5pel5pys6Kqe?=')).toBe('日本語')
   })
 
   it('tolerates a stray space inside Q-encoded text', () => {

@@ -35,38 +35,46 @@ const ALIASES: Record<string, string> = {
   'utf-8-sig': 'utf-8', utf_8: 'utf-8', 'x-utf-8': 'utf-8',
 }
 
-/** A charset label as written → a label `TextDecoder` takes, or null (none, or none it knows). */
+
+/** A label as written → its lookup key: quotes, spaces and an RFC 2231 language suffix (`ISO-2022-JP*ja`) gone. */
+const labelKey = (label: string) => label.trim().replace(/^["']|["']$/g, '').replace(/\*.*$/, '').trim().toLowerCase()
+
+/** A charset label as written → `TextDecoder`'s own name for it (`iso-2022-jp`, `shift_jis`…), or null (none, or unknown). */
 export function charsetAlias(label: string | null | undefined): string | null {
   if (!label) return null
-  // Quotes, spaces, an RFC 2231 language suffix (`ISO-2022-JP*ja`).
-  const key = label.trim().replace(/^["']|["']$/g, '').replace(/\*.*$/, '').trim().toLowerCase()
+  const key = labelKey(label)
   if (!key) return null
-  const name = ALIASES[key] ?? key
   try {
-    new TextDecoder(name)
-    return name
+    return new TextDecoder(ALIASES[key] ?? key).encoding
   } catch {
     return null
   }
 }
 
+/** Labels that say only "7-bit": TextDecoder reads them as windows-1252, which explains no Japanese bytes. */
+const SEVEN_BIT_LABELS = new Set(['us-ascii', 'ascii', 'ansi_x3.4-1968', 'us', 'csascii', 'iso646-us', 'iso-ir-6', 'ibm367', 'cp367', 'iso_646.irv:1991'])
+
 /** The `charset` parameter of a Content-Type value (`text/plain; charset = "Shift_JIS"; format=flowed`), as written. */
 export function charsetParam(contentType: string | null | undefined): string | null {
   if (!contentType) return null
-  // Split on `;` outside quotes, so a quoted value (`name="a; charset=x"`) never reads as a parameter.
+  // Split on `;` outside quotes and RFC 822 comments, comments dropped, so neither a quoted value
+  // (`name="a; charset=x"`) nor a comment reads as a parameter.
   const params: string[] = []
   let current = ''
   let quoted = false
+  let comment = 0
   for (let i = 0; i < contentType.length; i++) {
     const ch = contentType[i]
-    if (quoted && ch === '\\') { current += ch + (contentType[i + 1] ?? ''); i++; continue }
+    if ((quoted || comment > 0) && ch === '\\') { if (!comment) current += ch + (contentType[i + 1] ?? ''); i++; continue }
+    if (comment > 0) { if (ch === '(') comment++; else if (ch === ')') comment--; continue }
     if (ch === '"') quoted = !quoted
+    else if (!quoted && ch === '(') { comment = 1; continue }
     if (ch === ';' && !quoted) { params.push(current); current = ''; continue }
     current += ch
   }
   params.push(current)
   for (const p of params.slice(1)) {
-    const m = /^\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))\s*$/i.exec(p)
+    const m = /^\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))\s*$/i.exec(p)
     const value = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim()
     if (value) return value
   }
@@ -81,7 +89,6 @@ function strict(bytes: Uint8Array, name: string): string | null {
   }
 }
 
-
 /** How many characters of `s` fall in [from, to] (no allocation: bodies can be long). */
 function countRange(s: string, from: number, to: number): number {
   let n = 0
@@ -94,17 +101,24 @@ function countRange(s: string, from: number, to: number): number {
 const halfWidthKana = (s: string) => countRange(s, 0xff61, 0xff9f)
 const replacements = (s: string) => countRange(s, 0xfffd, 0xfffd)
 const hasHighBytes = (bytes: Uint8Array) => bytes.some(b => b >= 0x80)
-/** ISO-2022-JP's designations (ESC $ … / ESC ( …). */
+
+/** The designation starting at `i` that ISO-2022-JP knows (ESC ( B / J / I, ESC $ @ / B), or null. */
+function designationAt(bytes: Uint8Array, i: number): number[] | null {
+  if (bytes[i] !== 0x1b || i + 2 >= bytes.length) return null
+  const a = bytes[i + 1]
+  const b = bytes[i + 2]
+  if ((a === 0x28 && (b === 0x42 || b === 0x4a || b === 0x49)) || (a === 0x24 && (b === 0x40 || b === 0x42))) return [0x1b, a, b]
+  return null
+}
 function hasJisEscapes(bytes: Uint8Array): boolean {
-  for (let i = 0; i + 1 < bytes.length; i++) {
-    if (bytes[i] === 0x1b && (bytes[i + 1] === 0x24 || bytes[i + 1] === 0x28)) return true
-  }
+  for (let i = 0; i + 2 < bytes.length; i++) if (designationAt(bytes, i)) return true
   return false
 }
 
 /**
  * CP50221/50222 also shift to half-width katakana with SO … SI, which TextDecoder's ISO-2022-JP does
- * not know: SO becomes ESC ( I, SI the designation that was in force before it.
+ * not know: SO becomes ESC ( I, SI the designation that was in force before it. Bytes that are no
+ * designation pass as they are (the decoder marks them).
  */
 function shiftOutToEscapes(bytes: Uint8Array): Uint8Array {
   if (!bytes.includes(0x0e)) return bytes
@@ -120,11 +134,13 @@ function shiftOutToEscapes(bytes: Uint8Array): Uint8Array {
   }
   for (let i = 0; i < bytes.length; i++) {
     const b = bytes[i]
-    if (b === 0x1b && i + 2 < bytes.length) {
-      const seq = bytes[i + 1] === 0x24 && bytes[i + 2] === 0x28 && i + 3 < bytes.length ? [b, bytes[i + 1], bytes[i + 2], bytes[i + 3]] : [b, bytes[i + 1], bytes[i + 2]]
+    const seq = designationAt(bytes, i)
+    if (seq) {
+      // A designation inside SO … SI ends the shift too.
+      saved = null
       current = seq
       designate(seq)
-      i += seq.length - 1
+      i += 2
       continue
     }
     if (b === 0x0e && saved === null) { saved = current; designate([0x1b, 0x28, 0x49]); continue }
@@ -138,12 +154,15 @@ function shiftOutToEscapes(bytes: Uint8Array): Uint8Array {
 /** Mail bytes → text, by the declared charset (any spelling) when it explains them, else by what they are. */
 export function decodeMailBytes(bytes: Uint8Array, declared: string | null | undefined): string {
   const high = hasHighBytes(bytes)
-  // 7-bit bytes switching to JIS X 0208 are ISO-2022-JP whatever the label says (UTF-8 and ASCII
-  // labels read the escapes as text without an error): one bad sequence costs one U+FFFD, not the text.
-  if (!high && hasJisEscapes(bytes)) return new TextDecoder('iso-2022-jp').decode(shiftOutToEscapes(bytes))
+  const named = charsetAlias(declared)
+  // 7-bit bytes switching to JIS X 0208 (or shifting out to kana under an ISO-2022-JP label) are
+  // ISO-2022-JP whatever the label says (UTF-8 and ASCII labels read the escapes as text without an
+  // error): one bad sequence costs one U+FFFD, not the text.
+  if (!high && (hasJisEscapes(bytes) || (named === 'iso-2022-jp' && bytes.includes(0x0e)))) {
+    return new TextDecoder('iso-2022-jp').decode(shiftOutToEscapes(bytes))
+  }
   // A 7-bit label on 8-bit bytes says nothing about them (a mailer's default): read them as they are.
-  const sevenBit = /^\s*["']?(us-)?ascii["']?\s*$/i.test(declared ?? '')
-  const label = sevenBit && high ? null : charsetAlias(declared)
+  const label = high && declared && SEVEN_BIT_LABELS.has(labelKey(declared)) ? null : named
   if (label) {
     const text = strict(bytes, label)
     if (text !== null) return text
