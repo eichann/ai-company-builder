@@ -724,21 +724,28 @@ CLI is missing, 「Claude にログインする」 when the CLI says nobody is s
 - **A login Anthropic stopped accepting** (owner report 2026-12-16: an account removed from the
   company's organisation; `auth status` still said signed in, every turn failed, no card showed). One pure
   classifier, `isClaudeLoginRejected` (`client/shared/claude-sign-in.ts`): the SDK's assistant error kind
-  (`authentication_failed`, `oauth_org_not_allowed`), the provider's `AI_LoadAPIKeyError`, a 401 exit, then the
-  CLI's words (「Please run /login」, a revoked / expired OAuth token, `authentication_error`, an organisation that
-  does not allow it or is disabled, `API Error: 401`, a 403 naming the organisation); a usage limit, overload,
-  billing or policy refusal is not one. Claude's connection answers `AgentConnection.signInRejected(error)` with
-  `CLAUDE_LOGIN_REJECTED_WORDS` and tells the host (`claudeLogin.rejected`, main's sign-in `loginRejected`); a turn
-  that finishes tells `accepted`. The chat server sends those words as the turn's error (its CLI 「API Error: 401…」
-  reply line is left out like the refusal's, `withoutRefusalText`). Main keeps the rejection bound to the account the
-  next check sees: `check()` answers `rejected` (with the address and organisation) for that account only, so
-  `withSignIn` reads it as not ready and the gate shows the card; another account signed in meanwhile clears it.
-  The chat recognises the words (`isClaudeLoginRejectedText`) and shows `ClaudeLoginRejectedCard` in the error's
-  place (`ClaudeSignInContext` from `ChatPanel`; elsewhere the plain error), which rechecks once: 「Claude にログインし
+  (`authentication_failed`, `oauth_org_not_allowed`), a 401 exit, then the CLI's words (「Please run /login」, a
+  revoked / expired OAuth token, `authentication_error`, an organisation that does not allow OAuth or is disabled,
+  `API Error: 401`, a 403 about OAuth / membership); any other `API Error` status, a usage limit, overload, billing
+  or policy refusal is not one. The provider's `AI_LoadAPIKeyError` proves nothing by its name (it wraps any message
+  with 「/login」, a 429 included, and drops the kind). Claude's connection answers `AgentConnection.signInRejected(error)` with
+  `CLAUDE_LOGIN_REJECTED_WORDS` and tells the host (`claudeLogin.rejected(cwd)`, main's sign-in `loginRejected`); a turn
+  that finishes tells `accepted(startedAt)`, which forgets only a rejection recorded before that turn began. The
+  chat server logs such a failure by kind only, never the provider's message. The chat server sends those words as the turn's error (its CLI 「API Error: 401…」
+  reply line is left out like the refusal's, `withoutRefusalText`). Main reads, right after the failure, which account is
+  signed in where that turn ran and binds the rejection to it (checks and ［ログインし直す］ wait for that read):
+  `check()` answers `rejected` (with the address and organisation) for that account only, so `withSignIn` reads it as
+  not ready and the gate shows the card; another account signed in meanwhile is never rejected or signed out.
+  The chat recognises the words (`isClaudeLoginRejectedText`), asks the status again from its error callback, and
+  shows `ClaudeLoginRejectedCard` in the error's place (`ClaudeSignInContext` from `ChatPanel` and a consultation's
+  own window; elsewhere the plain error): 「Claude にログインし
   直してください」, the sentence, 「いまログインしているアカウント: …」 and ［ログインし直す］. **The press is the only way to a
-  sign-out**: `start()` runs the CLI's own `claude auth logout` (bounded 30 s; its answer does not matter) and
-  then the usual login only when main holds a rejection for the account signed in; signed in otherwise → nothing
-  started, as before. Success clears the rejection; the card then offers ［もう一度送る］ (the chat's regenerate).
+  sign-out**: `start()` runs the CLI's own `claude auth logout` and waits until it has ended (やめる or 30 s stop it,
+  SIGTERM then SIGKILL; its answer does not matter), then the usual login, only when main holds a rejection for the
+  account signed in; signed in otherwise → nothing started, as before. A login the CLI finished (exit 0) clears the
+  rejection, even when the check after it cannot tell; the card then offers ［もう一度送る］ (the chat's regenerate: like
+  「やり直す」, images and dropped records of the first send are not sent again), except in an automatic 「AI の番」
+  consultation, which its runner sends again.
   「AI の番」 waits with the same words (`ai-turns.md`). Tests: `client/tests/claude-sign-in.test.ts` (classifier
   samples, rejected / other account, logout then login, no sign-out without a rejection, やめる during it),
   `tests/claude-login-rejected-turn.test.ts` (real chat server + Claude's connection), `src/features/chat/aiTurns.test.ts`,

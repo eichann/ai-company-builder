@@ -106,6 +106,9 @@ describe('a turn failed because Anthropic does not accept the login', () => {
     assert.equal(isClaudeLoginRejected(apiCallError('Claude Code process exited', { exitCode: 401 })), true)
     // A kind that says the login is not the problem wins over loose words.
     assert.equal(isClaudeLoginRejected(Object.assign(new Error('API Error: 429 rate_limit_error · Please run /login'), { errorKind: 'rate_limit' })), false)
+    // The provider makes a LoadAPIKeyError of any 「/login」 hint and drops the kind: its name alone proves nothing.
+    assert.equal(isClaudeLoginRejected(loadApiKeyError('API Error: 429 rate_limit_error · Please run /login')), false)
+    assert.equal(isClaudeLoginRejected(loadApiKeyError('API Error: 403 Your organization does not have access to this model')), false)
   })
   it('then from the CLI\'s words, in the message or the stderr tail', () => {
     for (const text of [
@@ -338,27 +341,35 @@ describe('signing in', () => {
 describe('a login Anthropic stopped accepting (removed from the organisation, expired)', () => {
   const OTHER_ACCOUNT = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'new@example.com', orgName: 'Example', subscriptionType: 'team' })
   const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i++) await new Promise(r => setTimeout(r, 2)) }
+  const kinds = (spawned: Array<{ args: string[] }>) => spawned.map(c => c.args.slice(0, 2).join(' '))
 
-  it('the CLI still says signed in; after a turn said otherwise, the check answers rejected with the account', async () => {
-    const { service } = world({ statuses: [SIGNED_IN_TEAM] })
+  it('the CLI still says signed in; after a turn said otherwise, the check answers rejected for the account signed in where it ran', async () => {
+    const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM] })
     assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
-    service.loginRejected()
+    const failedAt = Date.now() - 1
+    service.loginRejected(ROOT)
     assert.deepEqual((await service.check(ROOT)).signIn, { state: 'rejected', account: 'team', email: 'someone@example.com', orgName: 'Example' })
-    // A turn that went through again: the login works.
-    service.loginAccepted()
+    assert.ok(spawned.every(c => c.cwd === ROOT))
+    // A turn that began before the rejection and ended well afterwards says nothing about it.
+    service.loginAccepted(failedAt)
+    assert.equal((await service.check(ROOT)).signIn.state, 'rejected')
+    // A turn begun later that went through: the login works.
+    service.loginAccepted(Date.now() + 1)
     assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
   })
 
-  it('another account signed in meanwhile (the terminal) is not the rejected one', async () => {
-    const { service } = world({ statuses: [SIGNED_IN_TEAM, OTHER_ACCOUNT] })
-    service.loginRejected()
+  it('another account signed in meanwhile (the terminal) is never the rejected one, and is never signed out', async () => {
+    const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM, SIGNED_IN_TEAM, OTHER_ACCOUNT] })
+    service.loginRejected(ROOT)
     assert.equal((await service.check(ROOT)).signIn.state, 'rejected')
     assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+    assert.equal((await service.start(ROOT)).outcome, 'signed-in')
+    assert.equal(spawned.some(c => c.args[1] === 'logout' || c.args[1] === 'login'), false)
   })
 
-  it('ログインし直す signs the CLI out first, then runs its login, and the rejection ends with the new login', async () => {
-    const { service, spawned, nextLogin } = world({ statuses: [SIGNED_IN_TEAM, SIGNED_IN_TEAM, OTHER_ACCOUNT, OTHER_ACCOUNT] })
-    service.loginRejected()
+  it('ログインし直す signs the CLI out first, waits for it, then runs its login, and the rejection ends with the new login', async () => {
+    const { service, spawned, nextLogin } = world({ statuses: [SIGNED_IN_TEAM, SIGNED_IN_TEAM, SIGNED_IN_TEAM, OTHER_ACCOUNT, OTHER_ACCOUNT] })
+    service.loginRejected(ROOT)
     assert.equal((await service.check(ROOT)).signIn.state, 'rejected')
     const pending = service.start(ROOT)
     await until(() => spawned.some(c => c.args[1] === 'logout'))
@@ -366,11 +377,23 @@ describe('a login Anthropic stopped accepting (removed from the organisation, ex
     assert.ok(logout, 'the app ran claude auth logout')
     assert.equal(logout.cwd, ROOT)
     // The login waits for the sign-out to end.
+    await new Promise(r => setTimeout(r, 10))
     assert.equal(spawned.some(c => c.args[1] === 'login'), false)
     logout.answer('Successfully logged out.\n', 0)
     ;(await nextLogin()).answer('Login successful.\n', 0)
     assert.equal((await pending).outcome, 'signed-in')
-    assert.deepEqual(spawned.map(c => c.args.slice(0, 2).join(' ')), ['auth status', 'auth status', 'auth logout', 'auth login', 'auth status'])
+    assert.deepEqual(kinds(spawned), ['auth status', 'auth status', 'auth status', 'auth logout', 'auth login', 'auth status'])
+    assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
+  })
+
+  it('a finished login ends the rejection even when the check after it cannot tell (no second sign-out)', async () => {
+    const { service, spawned, nextLogin } = world({ statuses: [SIGNED_IN_TEAM, SIGNED_IN_TEAM, 'not json', SIGNED_IN_TEAM] })
+    service.loginRejected(ROOT)
+    const pending = service.start(ROOT)
+    await until(() => spawned.some(c => c.args[1] === 'logout'))
+    spawned.find(c => c.args[1] === 'logout')!.answer('', 0)
+    ;(await nextLogin()).answer('', 0)
+    assert.equal((await pending).outcome, 'unverified')
     assert.equal((await service.check(ROOT)).signIn.state, 'signed-in')
   })
 
@@ -380,13 +403,13 @@ describe('a login Anthropic stopped accepting (removed from the organisation, ex
     assert.equal(spawned.some(c => c.args[1] === 'logout' || c.args[1] === 'login'), false)
   })
 
-  it('やめる during the sign-out ends cancelled with no login started', async () => {
+  it('やめる during the sign-out stops it and ends cancelled with no login started', async () => {
     const { service, spawned } = world({ statuses: [SIGNED_IN_TEAM] })
-    service.loginRejected()
+    service.loginRejected(ROOT)
     const pending = service.start(ROOT)
     await until(() => spawned.some(c => c.args[1] === 'logout'))
-    service.cancel()
-    spawned.find(c => c.args[1] === 'logout')!.answer('', 0)
+    assert.equal(service.cancel(), true)
+    assert.equal(spawned.find(c => c.args[1] === 'logout')!.killed, 'SIGTERM')
     assert.equal((await pending).outcome, 'cancelled')
     assert.equal(spawned.some(c => c.args[1] === 'login'), false)
   })

@@ -75,7 +75,7 @@ export interface ClaudeConnectionConfig extends AgentHostConfig {
   getPermissionMode: () => PermissionMode
   isClaudeCodeAuthenticated: () => boolean
   /** Told when a turn shows Anthropic refusing the login, and when one ends well (services/claude-sign-in.ts). */
-  claudeLogin?: { rejected(): void; accepted(): void }
+  claudeLogin?: { rejected(cwd: string | undefined): void; accepted(startedAt: number): void }
   getClaudeCodeCliPath: () => string
   /** A managed settings source names `sandbox` (claude-managed-settings.ts); tests inject it. */
   managedSandboxPresent?: () => boolean
@@ -296,12 +296,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       return text.split('\n').some(line => line.trim() === `No conversation found with session ID: ${sessionId}`)
     },
     isSafetyRefusal: isClaudeSafetyRefusal,
-    signInRejected(error) {
+    signInRejected(error, turn) {
       if (isClaudeSafetyRefusal(error) || !isClaudeLoginRejected(error)) return undefined
-      config.claudeLogin?.rejected()
+      config.claudeLogin?.rejected(turn.workingDirectory)
       return CLAUDE_LOGIN_REJECTED_WORDS
     },
-    signInAccepted: () => config.claudeLogin?.accepted(),
+    signInAccepted: turn => config.claudeLogin?.accepted(turn.startedAt),
     createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences

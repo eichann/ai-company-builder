@@ -8,11 +8,11 @@ import { ClaudeSignInCard } from './ClaudeSignInCard'
  * message sent again on the member's press (the conversation asks the chat's status again when
  * the error arrives, so the account shown is the one signed in now).
  */
-export function ClaudeLoginRejectedCard({ onRetry }: { onRetry: () => void }) {
+export function ClaudeLoginRejectedCard({ onRetry }: { onRetry?: () => void }) {
   const signIn = useContext(ClaudeSignInContext)
   if (!signIn) return null
   return (
     <ClaudeSignInCard status={signIn.status} root={signIn.root} onRecheck={signIn.recheck} rejected
-      onSignedIn={{ label: 'もう一度送る', run: onRetry }} />
+      onSignedIn={onRetry && { label: 'もう一度送る', run: onRetry }} />
   )
 }

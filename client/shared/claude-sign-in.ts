@@ -171,11 +171,19 @@ export function isClaudeLoginRejected(error: unknown): boolean {
   const kind = value.errorKind ?? value.data?.errorKind
   if (kind === 'authentication_failed' || kind === 'oauth_org_not_allowed') return true
   if (typeof kind === 'string' && NOT_SIGN_IN_KINDS.has(kind)) return false
-  // ai-sdk-provider-claude-code turns the CLI's authentication failures into a LoadAPIKeyError.
-  if (value.name === 'AI_LoadAPIKeyError') return true
   if (value.statusCode === 401 || value.data?.exitCode === 401) return true
+  // ai-sdk-provider-claude-code makes a LoadAPIKeyError of any message with 「/login」 in it (a 429 too) and drops the
+  // SDK's kind, so its name proves nothing: the words below decide.
   const texts = [value.message, value.data?.stderr].filter((t): t is string => typeof t === 'string')
-  return texts.some(text => !REFUSAL_RE.test(text) && REJECTED_LOGIN_RES.some(re => re.test(text)))
+  return texts.some(rejectedLoginText)
+}
+
+function rejectedLoginText(text: string): boolean {
+  if (REFUSAL_RE.test(text)) return false
+  // An API status other than 401 / 403 is another failure, whatever hint follows it.
+  const status = /API Error: (\d{3})\b/.exec(text)?.[1]
+  if (status && status !== '401' && status !== '403') return false
+  return REJECTED_LOGIN_RES.some(re => re.test(text))
 }
 
 // The SDK's other assistant error kinds that say plainly the login is not the problem.
@@ -192,7 +200,9 @@ const REJECTED_LOGIN_RES: readonly RegExp[] = [
   /\bauthentication_error\b/,
   /invalid bearer token/i,
   /API Error: 401\b/,
-  /API Error: 403\b[^\n]*(?:organi[sz]ation|oauth|not a member|disabled)/i,
+  /API Error: 403\b[^\n]*(?:oauth|not a member of|organi[sz]ation (?:has been |is )?disabled)/i,
+  // The provider's own words when the CLI's failure said nothing more (its authentication error).
+  /Claude Code SDK is properly authenticated/,
   /organi[sz]ation (?:has been|is) disabled/i,
 ]
 // The usage-policy refusal is its own failure (isClaudeSafetyRefusal), never a sign-in.

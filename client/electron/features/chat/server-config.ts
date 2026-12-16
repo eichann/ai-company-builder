@@ -61,7 +61,7 @@ export interface ChatServerConfigDeps {
   apiKey: () => string | undefined
   claudeCli: ClaudeCli
   /** The sign-in the app keeps for Claude Code (services/claude-sign-in.ts): told of a turn's rejected or accepted login. */
-  claudeLogin?: { loginRejected(): void; loginAccepted(): void }
+  claudeLogin?: { loginRejected(cwd: string | undefined): void; loginAccepted(startedAt: number): void }
   shellEnv: ShellEnvironment
   history: ChatHistoryStore
   handoffStore: HandoffStore
@@ -182,7 +182,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     // Unset → 'auto'. A mode the user saved explicitly is kept as-is.
     getPermissionMode: () => normalizePermissionMode(deps.config.load().permissionMode),
     isClaudeCodeAuthenticated: deps.claudeCli.isAuthenticated,
-    ...(deps.claudeLogin ? { claudeLogin: { rejected: () => deps.claudeLogin!.loginRejected(), accepted: () => deps.claudeLogin!.loginAccepted() } } : {}),
+    ...(deps.claudeLogin ? { claudeLogin: { rejected: (cwd: string | undefined) => deps.claudeLogin!.loginRejected(cwd), accepted: (startedAt: number) => deps.claudeLogin!.loginAccepted(startedAt) } } : {}),
     getClaudeCodeCliPath: deps.claudeCli.path,
     getShellEnv: deps.shellEnv.env,
     buildSystemPrompt,

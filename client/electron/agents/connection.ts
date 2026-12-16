@@ -60,6 +60,9 @@ import type { TurnSteering } from './steering'
  */
 export type AskUser = (questions: ChoiceQuestion[], toolCallId: string | undefined, signal: AbortSignal) => Promise<ChoiceResult>
 
+/** The turn a sign-in verdict comes from: where it ran (whose login is read there) and when it began (epoch ms). */
+export interface TurnOfSignIn { workingDirectory: string | undefined; startedAt: number }
+
 /** The Vercel model interface remains the streaming boundary; no second agent loop. */
 export interface AgentConnection {
   readonly id: string
@@ -81,9 +84,9 @@ export interface AgentConnection {
    * account removed from the company's organisation): the words the member reads where the error shows, and the host is
    * told (the app's status then asks to sign in again). Undefined: not such a failure.
    */
-  signInRejected?(error: unknown): string | undefined
-  /** A turn ended well: the sign-in is accepted (a rejection remembered by the host is forgotten). */
-  signInAccepted?(): void
+  signInRejected?(error: unknown, turn: TurnOfSignIn): string | undefined
+  /** A turn ended well: the sign-in is accepted (a rejection the host remembered from before it began is forgotten). */
+  signInAccepted?(turn: TurnOfSignIn): void
   authenticationError(): string | undefined
   /**
    * What the agent reads of the visible conversation this turn, when the conversation decides it (a narrowed one's:
