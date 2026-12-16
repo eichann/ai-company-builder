@@ -54,6 +54,8 @@ export type TrustRefusalCode =
   | 'issued-in-future' | 'lifetime-too-long' | 'expired'
   | 'clock-went-back' | 'rollback' | 'same-version-other-content' | 'version-jump' | 'issued-went-back'
   | 'list-not-current' | 'no-freshness' | 'freshness-not-current'
+  // P3 / P4: one package against the company's accepted list
+  | 'not-in-list' | 'other-fingerprint' | 'below-floor' | 'app-too-old'
 
 export interface TrustRefusal { ok: false; code: TrustRefusalCode; detail?: string }
 export type TrustResult<T> = ({ ok: true } & T) | TrustRefusal

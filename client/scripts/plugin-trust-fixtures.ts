@@ -15,10 +15,11 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pluginFingerprintV2 } from '../../shared/core/plugin-fingerprint'
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../tests/fixtures/plugin-trust')
 const work = mkdtempSync(join(tmpdir(), 'acb-trust-test-keys-'))
@@ -82,7 +83,20 @@ try {
   })
   const ta: Array<[string, string?]> = [['test-targets-a']]
   const tb: Array<[string, string?]> = [['test-targets-b']]
+  // P3 / P4: the package the enforcement tests sign (`trust-probe@1.0.0/`, real files: its fingerprint v2)
+  const probeDir = join(OUT, 'trust-probe@1.0.0')
+  const walk = (dir: string, prefix = ''): Array<{ path: string; bytes: Uint8Array }> => readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? walk(join(dir, e.name), `${prefix}${e.name}/`) : [{ path: `${prefix}${e.name}`, bytes: new Uint8Array(readFileSync(join(dir, e.name))) }])
+  const probeFingerprint = pluginFingerprintV2(walk(probeDir), d => createHash('sha256').update(d).digest('hex'))
+  const probe = { id: 'trust-probe', version: '1.0.0', fingerprint: probeFingerprint, commit, tag: 'trust-probe@1.0.0', ui_bridge: 1 }
   const lists: Record<string, [unknown, Array<[string, string?]>, string?]> = {
+    't-c1-probe': [T({ version: 10, packages: [lstep, own, probe] }), ta],
+    // the next list without the probe: a revocation
+    't-c1-probe-revoked': [T({ version: 11, issued: '2026-11-21T06:00:00Z', packages: [lstep, own] }), ta],
+    // a floor above the probe's version
+    't-c1-probe-floor': [T({ version: 12, issued: '2026-11-21T07:00:00Z', packages: [lstep, own, probe], floors: { lstep: '0.3.0', 'trust-probe': '1.1.0' } }), ta],
+    // c2's own list, without the probe
+    't-c2-probe-less': [T({ scope: 'company:c2', version: 10, packages: [lstep] }), ta],
     't-c1-v5': [T(), ta],
     't-c1-v5-wrong-key': [T(), [['test-targets-a', 'test-targets-b']]],
     't-c1-v5-root-ns': [T(), ta, RNS],
@@ -128,6 +142,11 @@ try {
   docs['f-c1-v6'] = envelope(F('t-c1-v6', { version: 2, issued: '2026-11-21T06:00:00Z' }), fa, FNS)
   docs['f-c1-v6-tb-fresh-b'] = envelope(F('t-c1-v6-tb'), [['test-fresh-b']], FNS)
   docs['f-c1-v6-tb-fresh-a'] = envelope(F('t-c1-v6-tb', { version: 3, issued: '2026-11-21T07:00:00Z' }), fa, FNS)   // the replaced freshness key
+
+  docs['f-c1-probe'] = envelope(F('t-c1-probe'), fa, FNS)
+  docs['f-c1-probe-revoked'] = envelope(F('t-c1-probe-revoked', { version: 2, issued: '2026-11-21T06:00:00Z' }), fa, FNS)
+  docs['f-c1-probe-floor'] = envelope(F('t-c1-probe-floor', { version: 3, issued: '2026-11-21T07:00:00Z' }), fa, FNS)
+  docs['f-c2-probe-less'] = envelope(F('t-c2-probe-less', { scope: 'company:c2' }), fa, FNS)
 
   mkdirSync(OUT, { recursive: true })
   writeFileSync(join(OUT, 'keys.json'), JSON.stringify(keys, null, 1) + '\n')

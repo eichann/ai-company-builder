@@ -21,9 +21,11 @@
 import {
   openEnvelope, parseEnvelope, parseFreshness, parseRoot, parseTargets, parseTrustTime, refuse, roleGeneration, rootVersionOf,
   PLUGIN_TRUST_POLICY, TRUST_NAMESPACES,
-  type FreshnessDocument, type ParsedRoot, type SignedEnvelope, type TargetsDocument, type TrustResult,
+  type FreshnessDocument, type ParsedRoot, type SignedEnvelope, type TargetsDocument, type TrustRefusalCode, type TrustResult,
 } from './plugin-trust-documents'
 import { toHex, utf8, type PluginTrustCrypto } from './plugin-trust-sshsig'
+import { meetsMinimumAppVersion } from './client-version'
+import { comparePluginVersions } from './plugin-declaration'
 
 /** An authenticated root and the envelope it came in (kept so the chain can be stored and checked again). */
 export interface TrustedRoot extends ParsedRoot {
@@ -426,4 +428,45 @@ export function codeMayRunUntil(state: TrustState, list: AcceptedList | null, fr
   const until = Math.min(time(state.root.document.expires), mark.expires, fresh.expires)
   if (until <= ctx.now) return refuse('expired')
   return { ok: true, until }
+}
+
+// ---------------------------------------------------------------- one package (P3 shelf, P4 gate)
+
+/** A package as the shelf or the app's gate holds it: its id, version and fingerprint v2 (computed from its bytes). */
+export interface SignedPackageAsk {
+  id: string
+  version: string
+  /** Fingerprint v2 (`plugin-fingerprint.ts`) of the bytes in hand — never a value an answer vouched for. */
+  fingerprint: string
+}
+
+/**
+ * Whether the company's accepted list carries this exact package (P3 / P4, v3 §7): the same
+ * `id@version` with the same fingerprint v2, at or above the list's floor for that id and, when the
+ * caller is an app (`appVersion` given), the entry's `min_app_version` met. Null = it does; else the
+ * refusal. The one rule the server's shelf and the app's gate both ask.
+ */
+export function signedPackageProblem(list: TargetsDocument, pkg: SignedPackageAsk, appVersion?: string): TrustRefusalCode | null {
+  const entry = list.packages.find(p => p.id === pkg.id && p.version === pkg.version)
+  if (!entry) return 'not-in-list'
+  if (entry.fingerprint !== pkg.fingerprint) return 'other-fingerprint'
+  const floor = Object.prototype.hasOwnProperty.call(list.floors, pkg.id) ? list.floors[pkg.id] : undefined
+  if (floor !== undefined && comparePluginVersions(pkg.version, floor) < 0) return 'below-floor'
+  if (appVersion !== undefined && entry.min_app_version !== undefined && !meetsMinimumAppVersion(appVersion, entry.min_app_version)) return 'app-too-old'
+  return null
+}
+
+/**
+ * May this package's code run now, and until when (P4's gate)? `codeMayRunUntil` first (root, list
+ * and freshness current, nothing expired or halted), then the package against **that** list
+ * (`signedPackageProblem`). The list read is the handle `codeMayRunUntil` just confirmed is the
+ * record's current one (its sha256), so its document is the verified text's.
+ */
+export function packageMayRun(
+  state: TrustState, list: AcceptedList | null, freshness: AcceptedFreshness | null, ctx: TrustContext, pkg: SignedPackageAsk, appVersion?: string,
+): TrustResult<{ until: number }> {
+  const run = codeMayRunUntil(state, list, freshness, ctx)
+  if (!run.ok || !list) return run.ok ? refuse('list-not-current') : run
+  const problem = signedPackageProblem(list.document, pkg, appVersion)
+  return problem ? refuse(problem, `${pkg.id}@${pkg.version}`) : run
 }

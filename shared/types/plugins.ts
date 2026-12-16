@@ -14,6 +14,8 @@ export type PluginProblem =
   | 'stopped'
   /** The installed version is not on the shelf for this company (removed, or no longer available to it). */
   | 'not-on-shelf'
+  /** P3: the company's signed, fresh list does not carry this exact package (plugin-trust.md "P3"). */
+  | 'not-signed'
   /** The package on the shelf changed since an owner/admin chose it (fingerprint): choose the version again. */
   | 'package-changed'
   /** No company key chosen, or it was deleted, or it is not a company key of the plugin's service. */

@@ -17,6 +17,9 @@
  *   only when their fingerprint is still the listed one (a package replaced
  *   on the shelf under the same version → 409 `PACKAGE_CHANGED`).
  *
+ * P3: a version is listed (and its package handed out) only while the company's signed, fresh list carries its exact
+ * fingerprint (`plugin-signatures.ts`; `PLUGIN_SIGNATURES=not-required` lets everything through as before).
+ *
  * Nothing here writes. The operator's stop file is read on every call, like
  * every other plugin call.
  */
@@ -27,6 +30,7 @@ import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import type { PluginShelf } from './plugin-shelf'
 import { PLUGIN_NOT_FOUND } from './plugin-service-common'
+import { signedAskOf, type PluginSignatures } from './plugin-signatures'
 
 export const PACKAGE_CHANGED = { error: 'この版の中身が変わっています。運用担当者に確かめてもらってください', code: 'PACKAGE_CHANGED' } as const
 
@@ -41,6 +45,8 @@ export interface PluginDistributionDeps {
   pinnedVersions?: (companyId: string, pluginId: string) => Array<{ version: string; fingerprint: string }>
   /** The membership now (no await): a package is handed out only to a member of the company at that moment. */
   isMember: (companyId: string, userId: string) => boolean
+  /** P3: only a package the company's signed list carries is handed to its apps (plugin-trust.md "P3"). */
+  signatures: PluginSignatures
 }
 
 export function createPluginDistribution(deps: PluginDistributionDeps) {
@@ -54,6 +60,7 @@ export function createPluginDistribution(deps: PluginDistributionDeps) {
     if (m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) return null
     if (found.fingerprint !== fingerprint) return null
     if (await shelf.isStopped(pluginId, version)) return null
+    if (!(await deps.signatures.allows(companyId, signedAskOf(found)))) return null
     return found.fingerprint
   }
 
@@ -85,7 +92,9 @@ export function createPluginDistribution(deps: PluginDistributionDeps) {
     if (!install || !install.enabled) return false
     const wanted = install.version === version ? install.fingerprint
       : deps.pinnedVersions?.(companyId, pluginId).find(p => p.version === version)?.fingerprint
-    return wanted === fingerprint && shelf.find(companyId, pluginId, version)?.fingerprint === fingerprint && !shelf.stoppedNow(pluginId, version)
+    const found = shelf.find(companyId, pluginId, version)
+    return wanted === fingerprint && found?.fingerprint === fingerprint && !shelf.stoppedNow(pluginId, version)
+      && deps.signatures.allowsNow(companyId, signedAskOf(found))
   }
 
   return {

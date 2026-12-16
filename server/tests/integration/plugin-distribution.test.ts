@@ -183,7 +183,7 @@ describe('the agent policy lists the packages the app keeps', () => {
     const { createPluginDistribution } = await import('../../src/services/plugin-distribution')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     let pins = [{ version: '0.1.0', fingerprint: fingerprintOf('0.1.0') }]
-    const pinned = createPluginDistribution({ companyData: sqliteCompanyData(db), shelf: services.pluginShelf, pinnedVersions: () => pins, isMember: () => true })
+    const pinned = createPluginDistribution({ companyData: sqliteCompanyData(db), shelf: services.pluginShelf, pinnedVersions: () => pins, isMember: () => true, signatures: services.pluginSignatures })
     expect(await pinned.pluginsFor(CO)).toEqual([
       { id: 'sample-flow', version: '0.1.0', fingerprint: fingerprintOf('0.1.0'), use: 'pinned' },
       { id: 'sample-flow', version: '0.2.0', fingerprint: fingerprintOf('0.2.0'), use: 'current' },

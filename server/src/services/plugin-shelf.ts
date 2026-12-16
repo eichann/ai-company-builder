@@ -38,6 +38,8 @@ import type { PluginShelfSource } from '../ports/plugins'
 export interface ShelfPackage {
   pkg: PluginPackage
   fingerprint: string
+  /** Fingerprint v2 whatever the contract: what a company's signed list names (plugin-trust.md "P3"). */
+  fingerprintV2: string
   /** The package's recommended mapping as written (a company's first mapping version), or null. */
   recommendedMapping: string | null
   /** Contract 2: `steps/<file>.md` → its text (what the app is handed, C2). */
@@ -106,6 +108,7 @@ export function createPluginShelf(source: PluginShelfSource): PluginShelf {
         next.push({
           pkg: checked.value,
           fingerprint: m.contract >= PLUGIN_CONTRACT_V2 ? files.fingerprintV2 : files.fingerprint,
+          fingerprintV2: files.fingerprintV2,
           recommendedMapping: files.mapping, steps: files.steps, ui: files.ui, signature,
         })
       }

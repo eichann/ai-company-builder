@@ -1,114 +1,114 @@
 {
  "root-v1": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 1,\n \"expires\": \"2027-11-21T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBTHeN1vjEzZfIAKeBq9KfrnpxKf++Of1EfwXNix4l2p\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAII5vpZMhO+ms/aWmMxHNq2NAZWc8AaP3vOY3ykEb6Yx1\",\n  \"test-targets-a\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCJ5wZFQL4wGuXhU7z25WsXa5vC6W6Mzae70C9FjPDUhHjZU7VpUoxyE5suSlatFQffVMMFxdhFsgBEr+dHBpDQ=\",\n  \"test-fresh-a\": \"AAAAC3NzaC1lZDI1NTE5AAAAIK6UjBhc+jom0H5tFl3Zkzf7o5lHKYj/oON9lBVYyyab\",\n  \"test-fresh-emergency\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEp50IbvbIDjy7ziZjaV6+tGu/SJOCbZVtqpoZO5R3TqWG9ahmb4MeYrbTbK+b4Z5tWPEyO2bz1u8vRgQWFZ3HY=\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-a\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-a\",\n    \"test-fresh-emergency\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 1,\n \"expires\": \"2027-11-21T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBoVnSV/81bgzqDq274A+owgRDmVvMGNhrlqTdcbbTHj\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAIIXFtFLbTdIf6nzE0ImoutBsj3fsItwJg0Nr7U8LARHP\",\n  \"test-targets-a\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBK0tjZWXQLENKqJxv191mSztZtZcodY8I1GEZMnoVPKeV2LfcToKb3b9Ufl/WtviqDSiYaPuUshV2xKd85f3KcE=\",\n  \"test-fresh-a\": \"AAAAC3NzaC1lZDI1NTE5AAAAIP0/dIpCWTHbIum65lopF8cGhrpjWohumlQB7kMT4ZHK\",\n  \"test-fresh-emergency\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBI7yCli4LekL3tHZ7f9tpy53RTJERCR/+tTi+EpBsMNoL5Chvhw/9rehB9YVhzJ1tID/aJdvQPBI5yR1+Qd3El0=\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-a\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-a\",\n    \"test-fresh-emergency\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-root-1",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgyjZP0l4Wew+Ut+6Q9MPmaJoAUr\nc9b6J/gFYyd9ZWRnsAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABALLOgNGSMArlOMiAVXhwGYNt/W0xVzLyYuO1DOhshQyCdo16Sk3pAo8\n4fnpxc8d3H8Dl+OehfluvHyxJxdTxFBA==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg87tBX1myLGdJqodtF6di1JW3xU\nT9CMpcKyEHJRZZ1igAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAPn/aiaKwFTL9xLIRJmfzUJNyMsN83NYY/Ykxj+Rkbzw3XvbClj6Gp3\nCnrgjUnas9J3uB6TxFJb6+mgmMnAPCCQ==\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-2",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgFMd43W+MTNl8gAp4Gr0p+uenEp\n/745/UR/Bc2LHiXakAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAdM/P68/PwMaMIjoeSkGvWwyiYjZGEPrkAa+JOr8lrjzHGJkqQhsZ/4\nVgvWsrpxgV0O+s9K2N6KU2PZ0uPgpBCw==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgGhWdJX/zVuDOoOrbvgD6jCBEOZ\nW8wY2GuWpN1xttMeMAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAuley7aZyFx80nY7n5WVC7P34LQvFR7Dl5+h/UqncBqbrwG5Xp3fCDt\n2rcEZb/UsFneRFIc0YpgCyvhMgGR/0AA==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
  "root-v2": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-11-01T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBTHeN1vjEzZfIAKeBq9KfrnpxKf++Of1EfwXNix4l2p\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAII5vpZMhO+ms/aWmMxHNq2NAZWc8AaP3vOY3ykEb6Yx1\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHbKxJJateGjePTLpnSFj+/u0kBaWFfGNU7ggrEXER0z2BKsUcSWwoaQHT8UqShy7wYsipOoUTUyGBUuULlVM1s=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMMqN7TA26rNzcet65Sv6L8vWD5uDALXciY5bI5OEEwn\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-11-01T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBoVnSV/81bgzqDq274A+owgRDmVvMGNhrlqTdcbbTHj\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAIIXFtFLbTdIf6nzE0ImoutBsj3fsItwJg0Nr7U8LARHP\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGDxfRYPQYPN0jWId0M+tSnaaKjtrLPQynlbfNTnvqVjTAdOz5wThDPCttgL91Y7JUnqoZxUnXsZsErrOi3fwI8=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA7WdlN3y2rZQciUXQt6tF9X+sKuw7r4w912G/tLcjF/\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-root-1",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgyjZP0l4Wew+Ut+6Q9MPmaJoAUr\nc9b6J/gFYyd9ZWRnsAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAZyHako8ABL7GOR04rvtSVHTWG/Qwlf/4LEURKZ00/4i8mbpydu3C+5\nffPxYrFghPkjy5pKKjexv+Q3l8AiIKCg==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg87tBX1myLGdJqodtF6di1JW3xU\nT9CMpcKyEHJRZZ1igAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABApUmfgXYO5+Lgd5UPwSEhqmYc0UKccgFZsGJdC1ZvjW/rcpSLAt3IXy\nSLDwdHDyeyjS+EqbpLgLqsNBFJ0SpxDQ==\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-3",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgjm+lkyE76az9paYzEc2rY0BlZz\nwBo/e85jfKQRvpjHUAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABANJ/YszwL7j5Nik6PxtJr0tj6+sFHpwWBHGZbA/kht35FXBm7+HTD+o\nxV0/VfxkczK26VzZ++ed3iffmy8KzpCw==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAghcW0UttN0h/qfMTQiai60GyPd+\nwi3AmDQ2vtTwsBEc8AAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABA6hrgoQ6QHJ2/mQNe1VdO4mxEgP+1xzG86kcd3p9pDVMz8pqmC2vDav\nlz0ggBWLxCpJ0ZU/BSLGjjAVclm1ECAg==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
  "root-v2-conflict": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-10-30T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBTHeN1vjEzZfIAKeBq9KfrnpxKf++Of1EfwXNix4l2p\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAII5vpZMhO+ms/aWmMxHNq2NAZWc8AaP3vOY3ykEb6Yx1\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHbKxJJateGjePTLpnSFj+/u0kBaWFfGNU7ggrEXER0z2BKsUcSWwoaQHT8UqShy7wYsipOoUTUyGBUuULlVM1s=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMMqN7TA26rNzcet65Sv6L8vWD5uDALXciY5bI5OEEwn\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-10-30T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBoVnSV/81bgzqDq274A+owgRDmVvMGNhrlqTdcbbTHj\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAIIXFtFLbTdIf6nzE0ImoutBsj3fsItwJg0Nr7U8LARHP\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGDxfRYPQYPN0jWId0M+tSnaaKjtrLPQynlbfNTnvqVjTAdOz5wThDPCttgL91Y7JUnqoZxUnXsZsErrOi3fwI8=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA7WdlN3y2rZQciUXQt6tF9X+sKuw7r4w912G/tLcjF/\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-root-2",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgFMd43W+MTNl8gAp4Gr0p+uenEp\n/745/UR/Bc2LHiXakAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABASa36Kqd8qUo3Lh88O2d8rwsjgevdbE7xTfBhBOJDmuYQfvdC1UvUHX\nY5NCIolai8YGyZ61oIrlk7wosB+02SAg==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgGhWdJX/zVuDOoOrbvgD6jCBEOZ\nW8wY2GuWpN1xttMeMAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAcieS4yGmpqRLRs0yLK2eAsipEqMfPq5yovHbV+PqKrAbrlQ/GSjYPp\nd6SJDDiMGHMddlRDHiGB8dxAVbO9n1Dw==\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-3",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgjm+lkyE76az9paYzEc2rY0BlZz\nwBo/e85jfKQRvpjHUAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAlaD/WW/z4WW1EGOPFIWJSv79LHjkxa0XcS6pO03z2bNKzHLvtrwKuq\ngDoLhwn8mlApmnB0gyXzD8+nAhgDT3Ag==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAghcW0UttN0h/qfMTQiai60GyPd+\nwi3AmDQ2vtTwsBEc8AAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAtJwcld5ZxaTZywdwcLPXwBW4ES8dXB17u6E7d2eNaG4wJnqZ820e2F\naTsZflIkPC0g/iGccJICxj4tDQIDPLAQ==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
  "root-v2-noise": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-10-29T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBTHeN1vjEzZfIAKeBq9KfrnpxKf++Of1EfwXNix4l2p\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAII5vpZMhO+ms/aWmMxHNq2NAZWc8AaP3vOY3ykEb6Yx1\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHbKxJJateGjePTLpnSFj+/u0kBaWFfGNU7ggrEXER0z2BKsUcSWwoaQHT8UqShy7wYsipOoUTUyGBUuULlVM1s=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMMqN7TA26rNzcet65Sv6L8vWD5uDALXciY5bI5OEEwn\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-10-29T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBoVnSV/81bgzqDq274A+owgRDmVvMGNhrlqTdcbbTHj\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAIIXFtFLbTdIf6nzE0ImoutBsj3fsItwJg0Nr7U8LARHP\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGDxfRYPQYPN0jWId0M+tSnaaKjtrLPQynlbfNTnvqVjTAdOz5wThDPCttgL91Y7JUnqoZxUnXsZsErrOi3fwI8=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA7WdlN3y2rZQciUXQt6tF9X+sKuw7r4w912G/tLcjF/\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-root-1",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgyjZP0l4Wew+Ut+6Q9MPmaJoAUr\nc9b6J/gFYyd9ZWRnsAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAkmr/BQ8IzlQn0i4uOJ2KuUqmsp4XQT/nQSNwN1TaWtJAk8Oe1nGoFF\nJBhxFV1truTckOeMBXxXzK11Mv2j/VBg==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg87tBX1myLGdJqodtF6di1JW3xU\nT9CMpcKyEHJRZZ1igAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAuZhM+9hMQ5BYEA/3a84UnXPJbQOZFTMQbyi2Sb2cW4cTSXpm1Nhr8L\nuSSjrFf3+3d2XqDiROxJA2FJw6bCs8BQ==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
  "root-v2-one-key": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-11-01T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBTHeN1vjEzZfIAKeBq9KfrnpxKf++Of1EfwXNix4l2p\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAII5vpZMhO+ms/aWmMxHNq2NAZWc8AaP3vOY3ykEb6Yx1\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHbKxJJateGjePTLpnSFj+/u0kBaWFfGNU7ggrEXER0z2BKsUcSWwoaQHT8UqShy7wYsipOoUTUyGBUuULlVM1s=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMMqN7TA26rNzcet65Sv6L8vWD5uDALXciY5bI5OEEwn\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-11-01T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBoVnSV/81bgzqDq274A+owgRDmVvMGNhrlqTdcbbTHj\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAIIXFtFLbTdIf6nzE0ImoutBsj3fsItwJg0Nr7U8LARHP\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGDxfRYPQYPN0jWId0M+tSnaaKjtrLPQynlbfNTnvqVjTAdOz5wThDPCttgL91Y7JUnqoZxUnXsZsErrOi3fwI8=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA7WdlN3y2rZQciUXQt6tF9X+sKuw7r4w912G/tLcjF/\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-root-1",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgyjZP0l4Wew+Ut+6Q9MPmaJoAUr\nc9b6J/gFYyd9ZWRnsAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAZyHako8ABL7GOR04rvtSVHTWG/Qwlf/4LEURKZ00/4i8mbpydu3C+5\nffPxYrFghPkjy5pKKjexv+Q3l8AiIKCg==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg87tBX1myLGdJqodtF6di1JW3xU\nT9CMpcKyEHJRZZ1igAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABApUmfgXYO5+Lgd5UPwSEhqmYc0UKccgFZsGJdC1ZvjW/rcpSLAt3IXy\nSLDwdHDyeyjS+EqbpLgLqsNBFJ0SpxDQ==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
  "root-v2-by-targets-key": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-11-01T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBTHeN1vjEzZfIAKeBq9KfrnpxKf++Of1EfwXNix4l2p\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAII5vpZMhO+ms/aWmMxHNq2NAZWc8AaP3vOY3ykEb6Yx1\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHbKxJJateGjePTLpnSFj+/u0kBaWFfGNU7ggrEXER0z2BKsUcSWwoaQHT8UqShy7wYsipOoUTUyGBUuULlVM1s=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMMqN7TA26rNzcet65Sv6L8vWD5uDALXciY5bI5OEEwn\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 2,\n \"expires\": \"2026-11-01T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-2\": \"AAAAC3NzaC1lZDI1NTE5AAAAIBoVnSV/81bgzqDq274A+owgRDmVvMGNhrlqTdcbbTHj\",\n  \"test-root-3\": \"AAAAC3NzaC1lZDI1NTE5AAAAIIXFtFLbTdIf6nzE0ImoutBsj3fsItwJg0Nr7U8LARHP\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGDxfRYPQYPN0jWId0M+tSnaaKjtrLPQynlbfNTnvqVjTAdOz5wThDPCttgL91Y7JUnqoZxUnXsZsErrOi3fwI8=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA7WdlN3y2rZQciUXQt6tF9X+sKuw7r4w912G/tLcjF/\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-2\",\n    \"test-root-3\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAAthY2Itcm9vdC12MQAAAAAAAAAGc2hhNTEyAAAAYwAAABNlY2\nRzYS1zaGEyLW5pc3RwMjU2AAAASAAAACBxyz1F0/FSWZ5F1DHX5E5Za3JZC9frpEHkY1mS\nDwofegAAACB7/UUc4Q0Oft0Dn2jK5dT8XHQ7YVkjW4QtzdfbYQrycQ==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAAthY2Itcm9vdC12MQAAAAAAAAAGc2hhNTEyAAAAZAAAABNlY2\nRzYS1zaGEyLW5pc3RwMjU2AAAASQAAACAU7fmDhoR0u8ZTftqEQhSpFT9AGXepBEypm8pK\nWgDcTQAAACEArkKlz8JRnZeOh1qJRw8qYT7wLEY8cqE9d1g1TNlYLiQ=\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-2",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAAthY2Itcm9vdC12MQAAAAAAAAAGc2hhNTEyAAAAYwAAABNlY2\nRzYS1zaGEyLW5pc3RwMjU2AAAASAAAACAAsaUlnADxygJALY285azV2a3Sv311B/NArN+8\nW10WnQAAACASt4/u6KAh5KG/nIpczRjdTw56iGAGybF7zgx9XQTf0w==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAAthY2Itcm9vdC12MQAAAAAAAAAGc2hhNTEyAAAAZAAAABNlY2\nRzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEA1hhaLVjdaXL9LIdpCLVAUS/FI1+WLIdk4yjK\nrXf89HkAAAAgRSVlCb5Ai0jT8MMezZxBD0GMP52HlOotOZ4LODpw5bU=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
  "root-v3": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 3,\n \"expires\": \"2027-11-21T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-4\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA2qDNbLVaIqcr+IipwsgUZbJ3Q5ocUAgTBhlQBb+yvW\",\n  \"test-root-5\": \"AAAAC3NzaC1lZDI1NTE5AAAAIJkYuoxgZy+7vYmkUSg51loWyk9fYBzw/skTHyKkM43u\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHbKxJJateGjePTLpnSFj+/u0kBaWFfGNU7ggrEXER0z2BKsUcSWwoaQHT8UqShy7wYsipOoUTUyGBUuULlVM1s=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMMqN7TA26rNzcet65Sv6L8vWD5uDALXciY5bI5OEEwn\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-4\",\n    \"test-root-5\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 3,\n \"expires\": \"2027-11-21T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-4\": \"AAAAC3NzaC1lZDI1NTE5AAAAILyYdoJ3kDTd71RcYrGMVm0sbhwqJI4l2j4Qe8LiSvsy\",\n  \"test-root-5\": \"AAAAC3NzaC1lZDI1NTE5AAAAII/VOdqm5AkAC1r2P3jVWFXTR0Wj5LDzYDvgq4Lt5iA1\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGDxfRYPQYPN0jWId0M+tSnaaKjtrLPQynlbfNTnvqVjTAdOz5wThDPCttgL91Y7JUnqoZxUnXsZsErrOi3fwI8=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA7WdlN3y2rZQciUXQt6tF9X+sKuw7r4w912G/tLcjF/\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-4\",\n    \"test-root-5\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-root-1",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgyjZP0l4Wew+Ut+6Q9MPmaJoAUr\nc9b6J/gFYyd9ZWRnsAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABALlU9Ys6r34vkHri880XTO6nCiR+7XoCfOX7xOcPfAySom39YrHq1mP\nRLyiYvhLn5HZdv1/afOcYPk3RqRc92AA==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg87tBX1myLGdJqodtF6di1JW3xU\nT9CMpcKyEHJRZZ1igAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABA6CEYpoF2rmbrU19o/07cCTA+HqmMNvgu7n2BoS4Z+QsABStHbCXJ8l\nOcb6deVzmr/yMfuUW3vmIYyFgM6pzjBg==\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-2",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgFMd43W+MTNl8gAp4Gr0p+uenEp\n/745/UR/Bc2LHiXakAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAeOhwexIphSjwVqBZl8OtU97anBZB2Dw8hcFk7q4xUEEL7tLThn0Qjx\nUNPIioiNG5jrdSzazmkfsUUTRgnHMoAQ==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgGhWdJX/zVuDOoOrbvgD6jCBEOZ\nW8wY2GuWpN1xttMeMAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAHnObJXqfr1CX0FpDIAxX/oAnvvSK8ycrH/2YgoNOJNrP8QZEXBLCPF\nuLlT6Ou7IMEYI9zaqlII1YDJQwlTI3Bw==\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-4",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgDaoM1stVoipyv4iKnCyBRlsndD\nmhxQCBMGGVAFv7K9YAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAnx20gBOyVsxrYwghQYhoUST8cHr3s0tlgE4PPKY8wSaKd7avfzFhvs\nkqxXuSS6Hzvz2+Q6SmnKJvNll0UkOvCg==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgvJh2gneQNN3vVFxisYxWbSxuHC\nokjiXaPhB7wuJK+zIAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAxIIJhh8JYCVvVrUmhg+nB9pthFaY1zLUObxWyfV6nqgE9Cz4KSlXn7\nL6Jp3kNV3ZWzVcNfjvmMV9Enrx0OajAg==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
  "root-v3-old-keys-only": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 3,\n \"expires\": \"2027-11-21T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-4\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA2qDNbLVaIqcr+IipwsgUZbJ3Q5ocUAgTBhlQBb+yvW\",\n  \"test-root-5\": \"AAAAC3NzaC1lZDI1NTE5AAAAIJkYuoxgZy+7vYmkUSg51loWyk9fYBzw/skTHyKkM43u\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHbKxJJateGjePTLpnSFj+/u0kBaWFfGNU7ggrEXER0z2BKsUcSWwoaQHT8UqShy7wYsipOoUTUyGBUuULlVM1s=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMMqN7TA26rNzcet65Sv6L8vWD5uDALXciY5bI5OEEwn\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-4\",\n    \"test-root-5\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 3,\n \"expires\": \"2027-11-21T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-4\": \"AAAAC3NzaC1lZDI1NTE5AAAAILyYdoJ3kDTd71RcYrGMVm0sbhwqJI4l2j4Qe8LiSvsy\",\n  \"test-root-5\": \"AAAAC3NzaC1lZDI1NTE5AAAAII/VOdqm5AkAC1r2P3jVWFXTR0Wj5LDzYDvgq4Lt5iA1\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGDxfRYPQYPN0jWId0M+tSnaaKjtrLPQynlbfNTnvqVjTAdOz5wThDPCttgL91Y7JUnqoZxUnXsZsErrOi3fwI8=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA7WdlN3y2rZQciUXQt6tF9X+sKuw7r4w912G/tLcjF/\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-4\",\n    \"test-root-5\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-root-2",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgFMd43W+MTNl8gAp4Gr0p+uenEp\n/745/UR/Bc2LHiXakAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAeOhwexIphSjwVqBZl8OtU97anBZB2Dw8hcFk7q4xUEEL7tLThn0Qjx\nUNPIioiNG5jrdSzazmkfsUUTRgnHMoAQ==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgGhWdJX/zVuDOoOrbvgD6jCBEOZ\nW8wY2GuWpN1xttMeMAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAHnObJXqfr1CX0FpDIAxX/oAnvvSK8ycrH/2YgoNOJNrP8QZEXBLCPF\nuLlT6Ou7IMEYI9zaqlII1YDJQwlTI3Bw==\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-3",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgjm+lkyE76az9paYzEc2rY0BlZz\nwBo/e85jfKQRvpjHUAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAfGA7C5nzw/7w9FVM2VcDlStm7l01NyjhJQ3+dVSKHlZYwxUpOdVnyb\n5xZ2ZJ6NHfQLvv9gsHuxTG69xmE93nDg==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAghcW0UttN0h/qfMTQiai60GyPd+\nwi3AmDQ2vtTwsBEc8AAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAo9FDDsJ4OU0dAkrhsp7uNDsoiijEI1zlvZ2D5C4m8/53hGeC7DQz3q\nO+IOxMbfWIR2lqajIPChxGA2ZR/xB5AQ==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
  "root-v3-new-keys-only": {
-  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 3,\n \"expires\": \"2027-11-21T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMo2T9JeFnsPlLfukPTD5miaAFK3PW+if4BWMnfWVkZ7\",\n  \"test-root-4\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA2qDNbLVaIqcr+IipwsgUZbJ3Q5ocUAgTBhlQBb+yvW\",\n  \"test-root-5\": \"AAAAC3NzaC1lZDI1NTE5AAAAIJkYuoxgZy+7vYmkUSg51loWyk9fYBzw/skTHyKkM43u\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHbKxJJateGjePTLpnSFj+/u0kBaWFfGNU7ggrEXER0z2BKsUcSWwoaQHT8UqShy7wYsipOoUTUyGBUuULlVM1s=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIMMqN7TA26rNzcet65Sv6L8vWD5uDALXciY5bI5OEEwn\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-4\",\n    \"test-root-5\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
+  "signed": "{\n \"_type\": \"acb-root\",\n \"version\": 3,\n \"expires\": \"2027-11-21T00:00:00Z\",\n \"keys\": {\n  \"test-root-1\": \"AAAAC3NzaC1lZDI1NTE5AAAAIPO7QV9ZsixnSaqHbRenYtSVt8VE/QjKXCshByUWWdYo\",\n  \"test-root-4\": \"AAAAC3NzaC1lZDI1NTE5AAAAILyYdoJ3kDTd71RcYrGMVm0sbhwqJI4l2j4Qe8LiSvsy\",\n  \"test-root-5\": \"AAAAC3NzaC1lZDI1NTE5AAAAII/VOdqm5AkAC1r2P3jVWFXTR0Wj5LDzYDvgq4Lt5iA1\",\n  \"test-targets-b\": \"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGDxfRYPQYPN0jWId0M+tSnaaKjtrLPQynlbfNTnvqVjTAdOz5wThDPCttgL91Y7JUnqoZxUnXsZsErrOi3fwI8=\",\n  \"test-fresh-b\": \"AAAAC3NzaC1lZDI1NTE5AAAAIA7WdlN3y2rZQciUXQt6tF9X+sKuw7r4w912G/tLcjF/\"\n },\n \"roles\": {\n  \"root\": {\n   \"keys\": [\n    \"test-root-1\",\n    \"test-root-4\",\n    \"test-root-5\"\n   ],\n   \"threshold\": 2\n  },\n  \"targets\": {\n   \"keys\": [\n    \"test-targets-b\"\n   ],\n   \"threshold\": 1\n  },\n  \"freshness\": {\n   \"keys\": [\n    \"test-fresh-b\"\n   ],\n   \"threshold\": 1\n  }\n }\n}",
   "signatures": [
    {
     "key_id": "test-root-4",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgDaoM1stVoipyv4iKnCyBRlsndD\nmhxQCBMGGVAFv7K9YAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAnx20gBOyVsxrYwghQYhoUST8cHr3s0tlgE4PPKY8wSaKd7avfzFhvs\nkqxXuSS6Hzvz2+Q6SmnKJvNll0UkOvCg==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgvJh2gneQNN3vVFxisYxWbSxuHC\nokjiXaPhB7wuJK+zIAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAxIIJhh8JYCVvVrUmhg+nB9pthFaY1zLUObxWyfV6nqgE9Cz4KSlXn7\nL6Jp3kNV3ZWzVcNfjvmMV9Enrx0OajAg==\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-5",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgmRi6jGBnL7u9iaRRKDnWWhbKT1\n9gHPD+yRMfIqQzje4AAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAM78DtAUJsjjggIYCVnZiea5PSIYSJSNYRnP62nUFR2rlVLSdOZRhUQ\nt0jeBsZ9qXwiV78/J9vjogwZEkW7RcAQ==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgj9U52qbkCQALWvY/eNVYVdNHRa\nPksPNgO+Crgu3mIDUAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAjPyWCuAPvrzrvI26ibDJkxc6XewavV2Dlb5OBSe/ut3zSiwOP/htAA\nuqHul/lwbPqG+izXl9/qsHFRgGtkOwAw==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -117,11 +117,47 @@
   "signatures": [
    {
     "key_id": "test-root-1",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgyjZP0l4Wew+Ut+6Q9MPmaJoAUr\nc9b6J/gFYyd9ZWRnsAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAkMSbJyu9NiI4qYZPzZsPp/fdu9UnFUGYurQL9LQEm2Ixmyr/z4Iw2V\nxXyiT0fAiaiokLfTUX41NWYummOixdDA==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg87tBX1myLGdJqodtF6di1JW3xU\nT9CMpcKyEHJRZZ1igAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAn6WfnrCkiTBEh/J2QSM6RWC6L4DIkAxkAbktBQ7KXVHf+Ixwvh6wgl\nSDmNFAsyVVESK4xHtbOKUOjV+X1rxNDQ==\n-----END SSH SIGNATURE-----\n"
    },
    {
     "key_id": "test-root-1-again",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgyjZP0l4Wew+Ut+6Q9MPmaJoAUr\nc9b6J/gFYyd9ZWRnsAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAkMSbJyu9NiI4qYZPzZsPp/fdu9UnFUGYurQL9LQEm2Ixmyr/z4Iw2V\nxXyiT0fAiaiokLfTUX41NWYummOixdDA==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg87tBX1myLGdJqodtF6di1JW3xU\nT9CMpcKyEHJRZZ1igAAAALYWNiLXJvb3QtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\nLWVkMjU1MTkAAABAn6WfnrCkiTBEh/J2QSM6RWC6L4DIkAxkAbktBQ7KXVHf+Ixwvh6wgl\nSDmNFAsyVVESK4xHtbOKUOjV+X1rxNDQ==\n-----END SSH SIGNATURE-----\n"
+   }
+  ]
+ },
+ "t-c1-probe": {
+  "signed": "{\n \"_type\": \"acb-targets\",\n \"scope\": \"company:c1\",\n \"server\": \"https://acb.example\",\n \"version\": 10,\n \"issued\": \"2026-11-21T00:00:00Z\",\n \"expires\": \"2027-01-20T00:00:00Z\",\n \"packages\": [\n  {\n   \"id\": \"lstep\",\n   \"version\": \"0.3.0\",\n   \"fingerprint\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"lstep@0.3.0\",\n   \"min_app_version\": \"1.40.0\",\n   \"checker_api\": 1,\n   \"facts_version\": 1,\n   \"ui_bridge\": null\n  },\n  {\n   \"id\": \"kuro-ops\",\n   \"version\": \"1.0.0\",\n   \"fingerprint\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"kuro-ops@1.0.0\",\n   \"ui_bridge\": 1\n  },\n  {\n   \"id\": \"trust-probe\",\n   \"version\": \"1.0.0\",\n   \"fingerprint\": \"b86e8045930ae8f2dab3873971adba9af07eed8821c3374d398ba021a1f670da\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"trust-probe@1.0.0\",\n   \"ui_bridge\": 1\n  }\n ],\n \"floors\": {\n  \"lstep\": \"0.3.0\"\n }\n}",
+  "signatures": [
+   {
+    "key_id": "test-targets-a",
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEAp1ekwkGFh1pk6bkHiG7GyY40gu8YA2Ah\nkhdhrq+ceUoAAAAgZ67qays1lu6d6DXkCy/2QA4JmO5JLmqzBS+y2iZVzhU=\n-----END SSH SIGNATURE-----\n"
+   }
+  ]
+ },
+ "t-c1-probe-revoked": {
+  "signed": "{\n \"_type\": \"acb-targets\",\n \"scope\": \"company:c1\",\n \"server\": \"https://acb.example\",\n \"version\": 11,\n \"issued\": \"2026-11-21T06:00:00Z\",\n \"expires\": \"2027-01-20T00:00:00Z\",\n \"packages\": [\n  {\n   \"id\": \"lstep\",\n   \"version\": \"0.3.0\",\n   \"fingerprint\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"lstep@0.3.0\",\n   \"min_app_version\": \"1.40.0\",\n   \"checker_api\": 1,\n   \"facts_version\": 1,\n   \"ui_bridge\": null\n  },\n  {\n   \"id\": \"kuro-ops\",\n   \"version\": \"1.0.0\",\n   \"fingerprint\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"kuro-ops@1.0.0\",\n   \"ui_bridge\": 1\n  }\n ],\n \"floors\": {\n  \"lstep\": \"0.3.0\"\n }\n}",
+  "signatures": [
+   {
+    "key_id": "test-targets-a",
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACBa10Tei89gkaKWc/0t9Qs5Jns/O/3JhTIY\n6w8zGgIUeAAAACEA7AK7ZdGb7FovqAj7fhtlnTO4EzeosTskmNUo4KKzTeM=\n-----END SSH SIGNATURE-----\n"
+   }
+  ]
+ },
+ "t-c1-probe-floor": {
+  "signed": "{\n \"_type\": \"acb-targets\",\n \"scope\": \"company:c1\",\n \"server\": \"https://acb.example\",\n \"version\": 12,\n \"issued\": \"2026-11-21T07:00:00Z\",\n \"expires\": \"2027-01-20T00:00:00Z\",\n \"packages\": [\n  {\n   \"id\": \"lstep\",\n   \"version\": \"0.3.0\",\n   \"fingerprint\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"lstep@0.3.0\",\n   \"min_app_version\": \"1.40.0\",\n   \"checker_api\": 1,\n   \"facts_version\": 1,\n   \"ui_bridge\": null\n  },\n  {\n   \"id\": \"kuro-ops\",\n   \"version\": \"1.0.0\",\n   \"fingerprint\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"kuro-ops@1.0.0\",\n   \"ui_bridge\": 1\n  },\n  {\n   \"id\": \"trust-probe\",\n   \"version\": \"1.0.0\",\n   \"fingerprint\": \"b86e8045930ae8f2dab3873971adba9af07eed8821c3374d398ba021a1f670da\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"trust-probe@1.0.0\",\n   \"ui_bridge\": 1\n  }\n ],\n \"floors\": {\n  \"lstep\": \"0.3.0\",\n  \"trust-probe\": \"1.1.0\"\n }\n}",
+  "signatures": [
+   {
+    "key_id": "test-targets-a",
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEAxoln0fv3zGXSIzUhjm7iRJ+IYTdU27LN\nirXtj6PLVSsAAAAhAMy0FXw7lwVfPQ3aqYj7zvePQGBGFQUScuFvpoFRDnGa\n-----END SSH SIGNATURE-----\n"
+   }
+  ]
+ },
+ "t-c2-probe-less": {
+  "signed": "{\n \"_type\": \"acb-targets\",\n \"scope\": \"company:c2\",\n \"server\": \"https://acb.example\",\n \"version\": 10,\n \"issued\": \"2026-11-21T00:00:00Z\",\n \"expires\": \"2027-01-20T00:00:00Z\",\n \"packages\": [\n  {\n   \"id\": \"lstep\",\n   \"version\": \"0.3.0\",\n   \"fingerprint\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n   \"commit\": \"c0ffee0000000000000000000000000000000000\",\n   \"tag\": \"lstep@0.3.0\",\n   \"min_app_version\": \"1.40.0\",\n   \"checker_api\": 1,\n   \"facts_version\": 1,\n   \"ui_bridge\": null\n  }\n ],\n \"floors\": {\n  \"lstep\": \"0.3.0\"\n }\n}",
+  "signatures": [
+   {
+    "key_id": "test-targets-a",
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEAy234pi1kWHshMnrdJqfhxdZPQsvGQYK9\nYMKwj5M4+y8AAAAgM4MZD52/0vXynFkzv3GhHxOZScdEjE7eiDlWJkTrZf0=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -130,7 +166,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEA7MXdTF8k5uJoV99neFnkJd++5jpeg0Gi\nvHaLsGwF6KAAAAAgb+qnv1UaHugNn6ySgLZOqnms61Ft4TPOERUBF0MnXMQ=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEA5GzVnCjEaJI+2o6BWhT9rOuwZqEZoyHg\nv09wDLrlq2UAAAAhAOwxs3/buOazK3QKs0vzn9C9ekbGTB4nddmzoFgNdDDn\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -139,7 +175,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEdsrEklq14aN49MumdIWP7+7SQFpYV8Y1TuCCsRcRHTPYEqxRxJbChpAdPxSpKHLvBiyK\nk6hRNTIYFS5QuVUzWwAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACA0OsGSy7DOAiI3Yi0eQr4bxh4NlO/P9yuR\n4TDuSuLPbQAAACEAuGVjKyjc7zT/NuS7zzs+QO5Y90YMdQ9GDbHGwboqnG0=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEYPF9Fg9Bg83SNYh3Qz61KdpoqO2ss9DKeVt81Oe+pWNMB07PnBOEM8K22Av3VjslSeqh\nnFSdexmwSus6Ld/AjwAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEA4eU1KCSWMgneckrD/D7kZZJwr8i4jbQy\nQOZvpqh2fpEAAAAhAIiIjUYtw6IOqIVif9/ZD/Ox2M5yIemkuKzf2XWDQ69w\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -148,7 +184,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAAthY2Itcm9vdC12MQAAAAAAAAAGc2hhNTEyAAAAZAAAABNlY2\nRzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEAxpuNQy7upvRRVofoIESQUOUs38EgJc0s0oNB\nDuOzh8sAAAAgcImmainU6dGV0tNDSh6aH97P+HZOSh0oWR6LG0SBxSI=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAAthY2Itcm9vdC12MQAAAAAAAAAGc2hhNTEyAAAAYwAAABNlY2\nRzYS1zaGEyLW5pc3RwMjU2AAAASAAAACA5gehO0OFgzkLUxYHkLGTvIe4nP4BKLDOv95X2\nLAIqZAAAACB6zNFfkceYS3tRJ/sIj1EZlBAHaVmXCy4YuGVwqpsoew==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -157,7 +193,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAOYWNiLXRhcmdldHMtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAAL\nc3NoLWVkMjU1MTkAAABAvYbglW1K6uOXau30ZWjuJ/V6IRYqIEbYld69acZ+Po9734TG9A\nwb3MEMX06wExZGOFUQVUj7N4g1palXFK+LAA==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAOYWNiLXRhcmdldHMtdjEAAAAAAAAABnNoYTUxMgAAAFMAAAAL\nc3NoLWVkMjU1MTkAAABAeo0IwB+cvDs/V9XS9TNIwBXPF+qK4XUHbQY9Y6sxOSHN+yNSHj\nXMwLo0JEIDWNW+orYY+WMPSwwSViUtso9yDw==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -166,7 +202,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEAj1avqGPoKfTxibskRBvXRMwbnIA2Dgo8\nV6vLdlDS5scAAAAgJmgcVqgOOMow11CIQnk6l5FQiyfGkbLWx7Wgl5mLszY=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEAqmDcw0GPudJqhFxEOYBevqEnyoZJbnrN\nMqIgg01WAXAAAAAhAN63kuV5cEKCdFJOYPSeniXqbxtDc5pEFHEKxDRJFqqX\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -175,7 +211,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEAy48O6XFji7BC8BgsHhptxJA+RovljC0l\nHUaHeyGPqZkAAAAgLSsfw4uKiiaSrE7cY1UQTEfuVOiH/SLM8T0TYldkogg=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACBEuQDGZdDofV2I0T58OxLpf8UcCSx/8eE/\nxfmib9p51gAAACEAyEd1paidjyh2g9maDJUogCVJc/rcRsNp+xcuxZoAaOY=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -184,7 +220,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEA6n6pKW0VpuRihSIPElMP/RjHx5qgUshM\n3GfjURvGnwEAAAAhAPJkHor4hDkdmkGnMoKHQ1ZLlvYhh0veTA1cGAvfj+ki\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEAzZo8K7KM2mgu/U5amH/qzDPpkQYrYiWc\nSL5JfQLI/2wAAAAgSIHlotzuSBKtn+BjCmI1sDOf9cG1iiY4Z/RbI2Sn5Dg=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -193,7 +229,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACBRPGAOsbwiYP6tVTlUfEYLYMapoDHmJR5V\nCloENTwoKAAAACEAkYjcM5GqPM3cseTRhNUCDYOYy8NL0I81LR4pEAtNJi8=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEA9TxtzCgxMzWYU7pVb5mx0TFnKRghh/p+\n3Phg83V3U1cAAAAgVDPaY9DpeD3Fh1R1QPBdGPXtdk33CLL0PZHghWelxFw=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -202,7 +238,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEA8EnFWvyX45ysSO89vNU/oDdLv0cBpS+J\n6a/rYCalz6EAAAAgCljZudS+/Vsq05MhZg2SNo0Efxb6B5ngkPCuKgKC3wU=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEAyakG4SeDa5KhaIi7j71sSy7vUhhKNMVU\nLNm12VHXXG0AAAAhAJriEXoraDq/GOscotDHNIpIrpKvfJHGOIG51q0kKRVk\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -211,7 +247,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEAwpU8A+gcHhgJzs/OmqDilkARelavCPMi\n9olqkyL4T4kAAAAhAKNarriMer1CJ8HA/fEPAU/0elIe5TDs7Mnx9XJ1uZP+\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEAghJJQLf8lbGLhkoZH35i1rMoYp2Nczfr\nhFedHpSNPuoAAAAgJqhOd53n6EVmSYzxBDrsIDSyFwUzrTEI7DlC8OTcDOI=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -220,7 +256,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACBLG2eW51bkBAOnfbyLEy4Gb3AImXCiNi65\n82jOu5H0gwAAACEA4kQJWI78iAEA6XLK3jnKLVSdaI/OWBnZWKkAOoxcj+o=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEA0CAZPiKcRlJ3HlJ02ZleWvj450IrcsB1\nI0EGdc7OaJ4AAAAhAPY9NhLz+vySxoHWvdv/XGFwnUOdzkn1JPHofBMmS77N\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -229,7 +265,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACBWABFvJqI8Yhwed4jmHg1N4ynySGO8ER2u\nps02EdG6DgAAACEAudkZFGosjRZA4viCnA484OSG3krT+O1dgntPssZD0aM=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACBvOFKnXCIKEC6NhlFUzFqhLo9H0G6/7CgG\nGZFZNyRoOQAAACEA7m3V/uKxJPLKp4R/br6Y1Q2psSjp1vzsJu4ZALDUBXM=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -238,7 +274,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEA17SgkQyft7f/MVJBabtrSSk0LoeO690+\nr4aU5KegA2QAAAAgF+mHu7zgulRxNb8YBCB/zmd02qkYp6M0CXdNlXcnlLM=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEA/5tHLq5m/1rZQEwyR3yga49/6tRO5iXH\nlftDK9zA1I4AAAAgLtQ2sc5SdRgpIGl2g/J0mjAgikji8jH5riC5j0NDRuU=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -247,7 +283,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEA+W8pM91nJ0OB2wBInVkdswKJk59aYCPd\np6OzRag5WbUAAAAgR2zxxdNsf8Eg6ZeNRn/8P63DpQfVcwvpxjYQvQrLaOM=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEAnZynywDZsGkfhe/TQI5Sim9mS4oTxqaO\n49OONxjmHy8AAAAhAPM5hdfoLVxrpfLGbSWxEbZkwbspSCbkJ8CexhJuz4mA\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -256,7 +292,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEAsHU86Kmi5YP1hehRkUjTo7FUmMKRNHMu\n/Vwhh8PsUpQAAAAhAIeLqhjYG+vo/LP4wGL+2u6F8BjRDhHjiS5KzhN9wCwI\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACABNh2TeCmvQPK84P5JUkNSWXIIGGhZHFMc\nsNM9iY9YfQAAACAR4i49Bu0VJTiADnOwKaBjFILsxEzkWgrYiENeidCOGg==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -265,7 +301,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACB2WdvIxxIfX9H1y+2c+/pt/ucmzCvdE25I\nOJqt66tBAgAAACA6tgEaHHkPyzKdOGVmHG4Vv9/sNLtki/5/vaRzqHdyEA==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACAiUKasb/J1ZZQXP7DNZ15SQVn1OOgjADsz\nZwTHS93fYwAAACA1aC7M60qKXu4d3HPOI+L+w3E0ATUgPr8RKVFSH4VQVg==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -274,7 +310,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZQAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASgAAACEAsSZxOfYynqnjyr92cmyBkGr6VjhrnRPu\nX5BUNzzAzWcAAAAhANx/aCPEUGUdcFXH+oSVYh0Ko/VpCJCjMuFMatdE+7RE\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACBwZUdl160/W/V4hidWRWGz5D6/zwdTXzX/\nwh8cW8jG1AAAACEAuslXPKIxws64u2EWJGuKPOFsXYxgzWzHvsv1/jZ6tSE=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -283,7 +319,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEAiE7HXNEsD/bYS7wVu8nlveaGTuYXa6Vw\nCPsGbJVmtfUAAAAgW0oD1+V6Lp9AmcCq1RL79VLTl8bnb+Wu7aGTlVlqMmQ=\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACBdQp47MWcE4x7t4y7dyxTTVBUY49XUC0L0\nHEC7f57CKAAAACAebfwieBJqJH3TCNZjsDTnzVZ2v2TpcjWEifp17hFUVw==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -292,7 +328,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACB+WuecXkiHeXde7DqN5khD3NUUtBAFZfwL\ngBND1vLAJAAAACAIbPK4p4qmhYn9D/n1u6J0Vh3bEdXJOmv/bskW4e/Q8Q==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACBhvmkKMZMR2W1jz/JVahZOiphCMMuqf4cY\nriEdqRjAdAAAACBUzIXVcSkTJOIexjdlYy5jvNMXXgR3JcAyKy2s55m2FQ==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -301,7 +337,7 @@
   "signatures": [
    {
     "key_id": "test-targets-b",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEdsrEklq14aN49MumdIWP7+7SQFpYV8Y1TuCCsRcRHTPYEqxRxJbChpAdPxSpKHLvBiyK\nk6hRNTIYFS5QuVUzWwAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACAwOihHGTIF7xodF3UpcFKwR/PVyuNBPHPb\nTdqDWgWpkwAAACAYUhkvp52HDl8Py5NPOjQ7+lpG+k4rp3vjNFPZAPWFJQ==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEYPF9Fg9Bg83SNYh3Qz61KdpoqO2ss9DKeVt81Oe+pWNMB07PnBOEM8K22Av3VjslSeqh\nnFSdexmwSus6Ld/AjwAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACACNOa61/wyAbFRH8ywQbHorrDF24GibrhZ\nOun3ritylQAAACBCA65RcCgl6bGlX4YuJPk8OjRHBtIkNyfrCiKiC4QeUw==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -310,7 +346,7 @@
   "signatures": [
    {
     "key_id": "test-targets-b",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEdsrEklq14aN49MumdIWP7+7SQFpYV8Y1TuCCsRcRHTPYEqxRxJbChpAdPxSpKHLvBiyK\nk6hRNTIYFS5QuVUzWwAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAYwAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACA/P+HGdIEOVT5eq4n/Alw0Ai7Mei+MzUwf\nj2ZOk/2qQQAAACBSX/IWwXVY3x7Nqah+/RVLV6e557g2etLVhyqnEBRsQQ==\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEYPF9Fg9Bg83SNYh3Qz61KdpoqO2ss9DKeVt81Oe+pWNMB07PnBOEM8K22Av3VjslSeqh\nnFSdexmwSus6Ld/AjwAAAA5hY2ItdGFyZ2V0cy12MQAAAAAAAAAGc2hhNTEyAAAAZAAAAB\nNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACEA96c0JqbnFFgMDlaDL7Pr7vKXCKyC8syn\nEvDJZvVFkAoAAAAgV0clA8UMzxrbWCP4IvWQO7xNAfQDOfTEHV0wyU6VTNE=\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -319,7 +355,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDF8h6pUk/1vkV19ijC/UxEphOBcuUQ1UGSDNk6RqJoyB5Yf0\n3x9qz/t22wugJUxU79/w6XYCj7iBDBxgaUBKgJ\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDkP6OqyuO7WjKyXzM73OUV82Elmge+CcM7j/GDgaP61B7r3M\nLETMBCv9vi47bguCtHj203wgmFdMyZXgXC8pcG\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -328,7 +364,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEAkhKjitMfx/kJ8E1ykIwkObuAIrUPOTpQeOLPq7pmQv2jqLK\nYPW+FU/OjLZNIcjCigFl1BVi1L8DcnGcW8+OkB\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEA8V12xoiav5GTLbHy+PGpPm9a6j1G1vuZuLLl2O6KjYzqSuh\nBzTpoDL4mI5bogbOW5A+5LkJBMPX1FXAUJIDoH\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -337,7 +373,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-emergency",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEESnnQhu9sgOPLvOJmNpXr60a79Ik4JtlW2qmhk7lHdOpYb1qGZvgx5ittNsr5vhnm1Y8T\nI7ZvPW7y9GBBYVncdgAAABBhY2ItZnJlc2huZXNzLXYxAAAAAAAAAAZzaGE1MTIAAABjAA\nAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABIAAAAIF+Hq7Ruk7Egafccmu5JNOwnaED1Qkyt\n0luI7uthPT1EAAAAID6saXsNExzwjsdHer8ua6DJ56priZWeIQHYM9uG5T7o\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEjvIKWLgt6Qve0dnt/22nLndFMkREJH/61OL4SkGww2gvkKG+HD/2t6EH1hWHMnW0gP9o\nl29A8EjnJHX5B3cSXQAAABBhY2ItZnJlc2huZXNzLXYxAAAAAAAAAAZzaGE1MTIAAABjAA\nAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABIAAAAIAEs3UhbhMoIybyeXLDSCNDUzK/WZkRA\nZkkBR9P5hBwcAAAAIBP5zxAPCXjrZTquGXX8+5BkYLGOdE87pSdBzI4xc414\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -346,7 +382,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEAEsjsiM0XIGiKAZY+pjsx2tEgvY/njOf9smA6TMLALkkXaXH\nlnWHk3nJDHlo5/CJVpTSp+RnfGXT1amvaM2GsF\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDXS3MdGfYUZe6nxz+2h5CL5f53nJVcfE+Iml6mcAlnxhTiE8\nfKQ70rnlX6u7xEomrg0quhWgw2mb5AjdBFUt0G\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -355,7 +391,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEBcid71WhH+NsYVt6SQed84+PzHu8fjibpM/TUgnfQJRfeswp\neBwhMh/Q+R8NaCHpT8mt/fW+KInlSotVH8jZYH\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAECis3VqmA2W0j8A/sPGoSrUM7jgQ1AikBrhzinM2H/WOyTmM3\nDBTkpxt7lPj5VNuFQ0dNiNLkkG85EX5pMKkHwN\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -364,7 +400,7 @@
   "signatures": [
    {
     "key_id": "test-targets-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEEInnBkVAvjAa5eFTvPblaxdrm8LpbozNp7vQL0WM8NSEeNlTtWlSjHITmy5KVq0VB99Uw\nwXF2EWyAESv50cGkNAAAABBhY2ItZnJlc2huZXNzLXYxAAAAAAAAAAZzaGE1MTIAAABjAA\nAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABIAAAAIGyxjedaVjrNNa0juYcC7jh55gfN5i/J\nmsRCU6y7AEsSAAAAIAXUgo6lCE4EYGDIluVELEjZKYomA1ygWqCjcAngAO4T\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\nEErS2NlZdAsQ0qonG/X3WZLO1m1lyh1jwjUYRkyehU8p5XYt9xOgpvdv1R+X9a2+KoNKJh\no+5SyFXbEp3zl/cpwQAAABBhY2ItZnJlc2huZXNzLXYxAAAAAAAAAAZzaGE1MTIAAABkAA\nAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAID8pjatphyTtTd4rxNb9Dmyr2SIGe3iz\nZGy2WZ0SHWHlAAAAIQD73cyyivK64qmpt6DhkIhJMh3bwzYY3R0+tVqczyvwGA==\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -373,7 +409,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEBp+nSi/VD+QohgZLUlnqW8lpqL2WPmFwysKAvRhqquh3SzL+\na+KlQz3g6zJZwGKAbOsT4gdcB2nRtr3Yb6GyUM\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAECpD9qaKCpCZw+UgNil2C80gkAl5OjaBfqqN3NPMoMuQOo4Qa\ntKAb2Jm1krUdseStM+zViq/LLTzy7ximIMd9kF\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -382,7 +418,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEBZU6Js/Bo0czsPd18Gn6zTHd9m3UH6qq56IMYRXAk+7Sprox\ni4oAuMcQ4VAA9AtJLKisoS98QCj/Bjnszj1UsF\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEBa7/hJwo4fiI62guT9z4CRYovCNgGvLWs+LDTq5WWg27DmMX\n68w/mSv+Hwyo+nXbIvLX0dKHoOLrz5LNTBhEoH\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -391,7 +427,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEClZx8Jb2h0a0JC16dQ7Hg4mQnzz3W08YYdwC/deVWaHlnhiI\nXz8fJmVTP9bD2Vj2/fW1LScq5K3Nxol1gBIIEB\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDj2qDfLa9ao5H6gZyD0QWEgqWw3NeNFGrLUS0Kw683NN+5kV\nsvKGjIm9Hit/DeC7VLW8WX6F5wFA4XzzIk/QQO\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -400,7 +436,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAECKQfjRjH0+O4NY+eRVhD5f5JqnRiIMseXwSUzQUHcBKb5Yln\n0n/TzVB1CPwsNLE8zsNzlIok8L89jeph1UU20F\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAECBpooUhVn2aoOVCvkwTj0uGhmESKR+Yr0/LTT96JSq1P0xt3\nvZEGwj4i5ujYzslivCGOCWKQgveAfQux61MmYM\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -409,7 +445,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEBKJ2jxdPSBmmqmScSx/3ObcqRatuXZJhGvaH/Cs2SaXEbQF7\nn+Vnlhsnnb4OKNyQFB0xrw2CHKBxpZ7zhUdcMD\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAED9BvznJxTcTGBF1q1khyXVThwPuoBzbWTmU8elPkIXjvg948\nYiVe9uPtMPj3BlS889nKReaBIkdq7+h9cQIe4K\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -418,7 +454,7 @@
   "signatures": [
    {
     "key_id": "test-fresh-b",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgwyo3tMDbqs3Nx63rlK/ovy9YPm\n4MAtdyJjlsjk4QTCcAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDoJ57FcfdctvsPWnDJka72DOkKKIbGPvjSjl/D1hHzJJ8CxW\ng0cBjaBukUq30BVA9oIsrIdavuNiyKkdf3m5IL\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgDtZ2U3fLatlByJRdC3q0X1f6wq\n7DuvjD3XYb+0tyMX8AAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDK8I80S9kQmqOelfgl2SbqSMLmIPZHomJ47SAmtGS2XDSdtc\nmKBtor2UrWp3qvMHprprG8FlaYqQm05yRr370F\n-----END SSH SIGNATURE-----\n"
    }
   ]
  },
@@ -427,7 +463,43 @@
   "signatures": [
    {
     "key_id": "test-fresh-a",
-    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrpSMGFz6OibQfm0WXdmTN/ujmU\ncpiP+g432UFVjLJpsAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDroWqNlz0QC9z8Gy3fWOstIa31Yad92mFEz4wUlWUBTkmhJj\na6oFszfQaPT4JmQLa+wVufP7WpxC6My8nlxdAC\n-----END SSH SIGNATURE-----\n"
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAECE91zYxEVKAsH3S5JelI7r/I9cyIJFRDJIoNs/Jt+2djJMnz\nOG1O30nn0XRMdjKxIUljTk3NjSzC1CZAqRQKoD\n-----END SSH SIGNATURE-----\n"
+   }
+  ]
+ },
+ "f-c1-probe": {
+  "signed": "{\n \"_type\": \"acb-freshness\",\n \"scope\": \"company:c1\",\n \"server\": \"https://acb.example\",\n \"version\": 1,\n \"issued\": \"2026-11-21T00:00:00Z\",\n \"expires\": \"2026-11-24T00:00:00Z\",\n \"targets\": {\n  \"version\": 10,\n  \"sha256\": \"08a53d4b35a363621db9243258d6a59956c9b388ca6926dad66d28dfda8b3ff8\"\n }\n}",
+  "signatures": [
+   {
+    "key_id": "test-fresh-a",
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDMwX0av1FPhSoiS7/UzAd9kD4KmvlBTHwcfquPEkyfVJBibU\n1JE/376tXEAoUBVb7av9d1+vQjzd/UPTAd/0QN\n-----END SSH SIGNATURE-----\n"
+   }
+  ]
+ },
+ "f-c1-probe-revoked": {
+  "signed": "{\n \"_type\": \"acb-freshness\",\n \"scope\": \"company:c1\",\n \"server\": \"https://acb.example\",\n \"version\": 2,\n \"issued\": \"2026-11-21T06:00:00Z\",\n \"expires\": \"2026-11-24T00:00:00Z\",\n \"targets\": {\n  \"version\": 11,\n  \"sha256\": \"332386e64748d87fc83557faff99c8b7226b37a6e796caad9fdc7a940533d894\"\n }\n}",
+  "signatures": [
+   {
+    "key_id": "test-fresh-a",
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDOplDY1sQlRkNdS/i/hlawdJa2WJuyajE1gt701NhDU2W1/0\n0JJPjCsWelLhGJ9uTn6MHfvD4p1uQiO5e3uTYF\n-----END SSH SIGNATURE-----\n"
+   }
+  ]
+ },
+ "f-c1-probe-floor": {
+  "signed": "{\n \"_type\": \"acb-freshness\",\n \"scope\": \"company:c1\",\n \"server\": \"https://acb.example\",\n \"version\": 3,\n \"issued\": \"2026-11-21T07:00:00Z\",\n \"expires\": \"2026-11-24T00:00:00Z\",\n \"targets\": {\n  \"version\": 12,\n  \"sha256\": \"f1621f76f57e2109a6765ef293035f2c871637b0edc3560f63cb3c9632d0e0e7\"\n }\n}",
+  "signatures": [
+   {
+    "key_id": "test-fresh-a",
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEDeQrsXqfgZmP6JILeAgvo2nAEFmlLxon62zHIbWx3zP+ccdm\n83E+mu4BMDn+CtqvRrkqYf3aUoVpX060l+XQQE\n-----END SSH SIGNATURE-----\n"
+   }
+  ]
+ },
+ "f-c2-probe-less": {
+  "signed": "{\n \"_type\": \"acb-freshness\",\n \"scope\": \"company:c2\",\n \"server\": \"https://acb.example\",\n \"version\": 1,\n \"issued\": \"2026-11-21T00:00:00Z\",\n \"expires\": \"2026-11-24T00:00:00Z\",\n \"targets\": {\n  \"version\": 10,\n  \"sha256\": \"5a3742fb68cf60d4c2a25ee3601773483ab7760a9fae9c1cf96e96fa64a652b4\"\n }\n}",
+  "signatures": [
+   {
+    "key_id": "test-fresh-a",
+    "sig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg/T90ikJZMdsi6brmWikXxwaGum\nNaiG6aVAHuQxPhkcoAAAAQYWNiLWZyZXNobmVzcy12MQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAECtac+z7rBGQnqVIU6h2nD3x74yOz8hayq1IsiOpGtcx3oKgt\nOcjIuSCEsL5re9VOphUNq+IhVIH4HfPcKuq10D\n-----END SSH SIGNATURE-----\n"
    }
   ]
  }

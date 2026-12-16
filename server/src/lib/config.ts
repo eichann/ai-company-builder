@@ -326,6 +326,24 @@ export function minAppVersion(env: Readonly<Record<string, string | undefined>> 
   return raw
 }
 
+/** Whether plugin packages need div's signed list (`PLUGIN_SIGNATURES`, plugin-trust.md "Enforcement"). */
+export type PluginSignatureMode = 'required' | 'not-required'
+
+/**
+ * `PLUGIN_SIGNATURES` (plugin-trust.md "Enforcement", the server's one switch): unset or `required` = a package is
+ * offered to a company, runs on the server for it and is handed to its apps only when that company's signed, fresh
+ * list carries its exact fingerprint — the default of every new install. `not-required` is the operator's path for a
+ * server whose owner has not yet signed the lists (the key ceremony): packages are used as before, and the api says
+ * so at every start. Anything else throws: index.ts reads it at start, so a mistyped value stops the server instead
+ * of silently turning the check off. Read per call (tests set it).
+ */
+export function pluginSignatureMode(env: Readonly<Record<string, string | undefined>> = process.env): PluginSignatureMode {
+  const raw = env.PLUGIN_SIGNATURES?.trim().toLowerCase()
+  if (!raw || raw === 'required') return 'required'
+  if (raw === 'not-required') return 'not-required'
+  throw new Error('PLUGIN_SIGNATURES must be required (the default) or not-required')
+}
+
 /**
  * `TRUSTED_PROXIES`: the peers whose `X-Forwarded-For` names the client (default loopback). Read by the webhook
  * intake's and the Slack events' address limits and by sign-in's per-address limit (lib/address-limit.ts

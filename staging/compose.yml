@@ -42,6 +42,8 @@ services:
       # Only 検証A社's owner, as the first account of a fresh server, creates a company here.
       - OPERATOR_USER_IDS=
       - COMPANY_CREATION_POLICY=operator
+      # The kit's shelf is production's packages without signed lists for 検証A社 (plugin-trust.md "P3").
+      - PLUGIN_SIGNATURES=not-required
       - APP_DOWNLOAD_URL=
       # Limits on receiving members' syncs: empty = the defaults (20GB per sync, 10GB free disk).
       - PUSH_MAX_SIZE=

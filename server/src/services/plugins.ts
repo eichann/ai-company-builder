@@ -55,6 +55,7 @@ import {
   TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,
 } from './plugin-service-common'
 import { createPluginViews } from './plugin-views'
+import { signedAskOf } from './plugin-signatures'
 
 export {
   AUTO_CREATE_PREFIX, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
@@ -68,6 +69,9 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const MAPPING_MAX = 128 * 1024
 /** Someone changed the install while a change of it was being checked (SERVERCORE-4): nothing written. */
 const PLUGIN_CHANGED = { error: 'ほかの人がこのプラグインの設定を変えました。画面を読み直してから、もう一度ためしてください', code: 'PLUGIN_CHANGED' } as const
+
+/** P3: the version is not in the company's signed list (or the list is not fresh): it cannot be chosen. */
+export const PLUGIN_NOT_SIGNED = { error: 'この版は、まだ div の署名つきの一覧に載っていません。運用担当者に確かめてもらってください', code: 'PLUGIN_NOT_SIGNED' } as const
 
 export function createPluginService(deps: PluginServiceDeps) {
   const { companyData, clock, shelf, transactions } = deps
@@ -270,6 +274,8 @@ export function createPluginService(deps: PluginServiceDeps) {
       }
       const found = shelf.find(member.companyId, pluginId, body.version)
       if (!found) return refuse('bad-request', 'この版は棚にありません', { code: 'VERSION_NOT_ON_SHELF' })
+      // P3: only a version this company's signed list carries can be chosen (plugin-trust.md "P3").
+      if (!(await deps.signatures.allows(member.companyId, signedAskOf(found)))) return refuse('conflict', PLUGIN_NOT_SIGNED.error, { code: PLUGIN_NOT_SIGNED.code })
       const manifest = found.pkg.manifest
       const keyId = body.keyId as string | null
       if (manifest.role === 'business' && keyId !== null) {
@@ -575,6 +581,7 @@ export function createPluginService(deps: PluginServiceDeps) {
       const found = shelf.find(companyId, install.pluginId, install.version)
       if (!found) return { ok: false, problem: 'not-on-shelf' }
       if (found.fingerprint !== install.fingerprint) return { ok: false, problem: 'package-changed' }
+      if (!(await deps.signatures.allows(companyId, signedAskOf(found)))) return { ok: false, problem: 'not-signed' }
       if (found.pkg.manifest.role === 'connector') return { ok: false, problem: 'not-a-business' }
       // Checking reads only the outside property list: the connector must be there (not on).
       const c = await connectorUse(companyId, found, true)

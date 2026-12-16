@@ -131,6 +131,7 @@ beforeAll(async () => {
   held = createPluginService({
     companyData: sqliteCompanyData(db), clock: systemClock, ids: randomIds, transactions: sqliteTransactions(db),
     shelf: { ...services.pluginShelf, isStopped: points.stopAfter('stop-file', services.pluginShelf.isStopped) },
+    signatures: services.pluginSignatures,
     companyKey: (companyId, keyId) => {
       const k = keys.find(companyId, keyId)
       return k ? { scope: k.scope, service: k.service, status: k.status, hosts: (JSON.parse(k.destinations) as { hosts: string[] }).hosts } : null

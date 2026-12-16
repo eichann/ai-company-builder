@@ -1,0 +1,22 @@
+# The package the plugin trust tests sign (plugin-trust.md "Fixtures"): a small contract-2 business
+# plugin with a screen and a step. Its fingerprint v2 is in the signed lists of documents.json, so
+# changing any byte here needs `cd client && npx tsx scripts/plugin-trust-fixtures.ts` again.
+id: trust-probe
+label: 署名の確かめ
+version: 1.0.0
+kind: official
+contract: 2
+description: 署名の確かめ用の見本
+types: [memo]
+
+steps:
+  look:
+    label: 見る
+    for: { type: memo, state: open }
+    start: person
+    procedure: { default: steps/look.md, overridable: false }
+    tools: [records]
+
+ui:
+  bridge: 1
+  tab: { label: 確かめ, icon: Briefcase, entry: ui/index.html }

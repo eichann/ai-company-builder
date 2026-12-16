@@ -19,7 +19,7 @@
  *   decide; nothing the server says about time is used.
  */
 import { COMPANY_ID_RE } from './plugin-declaration-rules'
-import { isTrustServer, parseEnvelope, rootVersionOf, type SignedEnvelope, type TrustRefusalCode } from './plugin-trust-documents'
+import { isTrustServer, parseEnvelope, rootVersionOf, type SignedEnvelope, type TargetsDocument, type TrustRefusalCode } from './plugin-trust-documents'
 import {
   acceptFreshness, acceptTargets, bakedRoot, codeMayRunUntil, startTrust, updateTrustRoot,
   type AcceptedFreshness, type AcceptedList, type TrustContext, type TrustState,
@@ -99,6 +99,11 @@ export interface ServedCompanyTrust {
   notes: string[]
   /** Until when, by the server's clock, the handed list and freshness let code run; null when they do not. */
   until: number | null
+  /**
+   * The accepted list's document when `until` is not null (P3: what the shelf offers this company), else null.
+   * Read from the verified text; the shelf asks it with `signedPackageProblem`.
+   */
+  list: TargetsDocument | null
 }
 
 /**
@@ -119,37 +124,37 @@ export function companyTrustToServe(texts: CompanyTrustTexts, ctx: TrustContext,
   for (const env of roots) {
     try { bakedRoot(env, crypto); start = env; break } catch { /* not a root on its own: try the next */ }
   }
-  if (!start) return { documents: NO_TRUST_DOCUMENTS, notes: [...notes, 'no root file carries its own root threshold: nothing is handed out'], until: null }
+  if (!start) return { documents: NO_TRUST_DOCUMENTS, notes: [...notes, 'no root file carries its own root threshold: nothing is handed out'], until: null, list: null }
   const state = updateTrustRoot(startTrust(start, null, crypto), roots, crypto)
-  if (state.halted) return { documents: NO_TRUST_DOCUMENTS, notes: [...notes, `halted: ${state.halted.reason}; nothing is handed out`], until: null }
+  if (state.halted) return { documents: NO_TRUST_DOCUMENTS, notes: [...notes, `halted: ${state.halted.reason}; nothing is handed out`], until: null, list: null }
   if (state.problem) notes.push(state.problem)
   const chain = state.chain.map(r => r.envelope)
   const withheld = (what: string, code: TrustRefusalCode | string): ServedCompanyTrust['documents'] => {
     notes.push(`${what} withheld: ${code}`)
     return { roots: chain, targets: null, freshness: null }
   }
-  if (texts.targets === null) return { documents: { roots: chain, targets: null, freshness: null }, notes, until: null }
+  if (texts.targets === null) return { documents: { roots: chain, targets: null, freshness: null }, notes, until: null, list: null }
   const targetsEnvelope = parseEnvelope(safeJson(texts.targets))
-  if (!targetsEnvelope) return { documents: withheld('list', 'envelope'), notes, until: null }
+  if (!targetsEnvelope) return { documents: withheld('list', 'envelope'), notes, until: null, list: null }
   const t = acceptTargets(state, targetsEnvelope, ctx, crypto)
-  if (!t.ok) return { documents: withheld('list', t.code), notes, until: null }
+  if (!t.ok) return { documents: withheld('list', t.code), notes, until: null, list: null }
   const listOnly = { roots: chain, targets: targetsEnvelope, freshness: null }
   if (texts.freshness === null) {
     notes.push('no freshness document: code of this company cannot run')
-    return { documents: listOnly, notes, until: null }
+    return { documents: listOnly, notes, until: null, list: null }
   }
   const freshEnvelope = parseEnvelope(safeJson(texts.freshness))
   const f = freshEnvelope ? acceptFreshness(t.state, freshEnvelope, t.list, ctx, crypto) : null
   if (!freshEnvelope || !f || !f.ok) {
     notes.push(`freshness withheld: ${f && !f.ok ? f.code : 'envelope'}`)
-    return { documents: listOnly, notes, until: null }
+    return { documents: listOnly, notes, until: null, list: null }
   }
   const run = codeMayRunUntil(f.state, t.list, f.freshness, ctx)
   const until = run.ok ? run.until : null
   if (until !== null && until - ctx.now < TRUST_NOTICE_BEFORE_MS) {
     notes.push(`runs out in ${Math.max(0, Math.floor((until - ctx.now) / 3_600_000))} h: plugin code of this company stops then unless a new freshness document (or list / root) arrives`)
   }
-  return { documents: { roots: chain, targets: targetsEnvelope, freshness: freshEnvelope }, notes, until }
+  return { documents: { roots: chain, targets: targetsEnvelope, freshness: freshEnvelope }, notes, until, list: until === null ? null : t.list.document }
 }
 
 // ---------------------------------------------------------------- the app
