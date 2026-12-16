@@ -4,6 +4,7 @@
 // unattended 「AI の番」 still gets only what its step names (`client/shared/ai-turn-steps/`).
 import { createDriveTools, type DrivePicking } from '../features/google/drive'
 import { createInboxTools } from '../features/inbox/tools'
+import { createFreeSlotsTools } from '../features/calendar/free-slots-tool'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
 import { createJobReportTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
@@ -102,6 +103,9 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   }
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  // The member's own calendar, free / taken only (calendar.md "Free slots for the AI"): ACB's own tool, in every turn —
+  // a consultation and the automatic 「AI の番」 alike (an unattended step still gets it only when the step names it).
+  providers.push((access, signal) => Promise.resolve(createFreeSlotsTools(access, signal)))
   // lane A ▲
   // lane B ▼
   // The inbox (来た連絡, inbox.md): read a message's thread on demand, record the judgement (B4).

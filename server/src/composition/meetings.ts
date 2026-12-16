@@ -35,6 +35,8 @@ export interface MeetingsWiringDeps {
   afterAction: NonNullable<MinutesServiceDeps['afterAction']>
   readingAskedAgain: NonNullable<MinutesServiceDeps['readingAskedAgain']>
   readingClaimed: NonNullable<MinutesServiceDeps['readingClaimed']>
+  /** The company's own holidays (task settings), for the free-slot rule's busy answer. */
+  holidaysOf: (companyId: string) => readonly string[]
 }
 
 export function wireMeetings(deps: MeetingsWiringDeps) {
@@ -78,6 +80,7 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
     clock: shared.clock,
     reader: deps.roleProviders.calendar,
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    holidaysOf: deps.holidaysOf,
   })
 
   return { minutes, calendar }

@@ -27,7 +27,7 @@
  *
  * Pure: imports only sibling core modules (server/tests/unit/core-purity.test.ts).
  */
-import { addBusinessDays, addDays, businessDaysBetween, isBusinessDay, isCalendarDate, nextBusinessDay } from './business-days'
+import { addBusinessDays, addDays, businessDaysBetween, isBusinessDay, isCalendarDate, nextBusinessDay, WORKING_HOURS } from './business-days'
 import { companyNow, companyTimeMs, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from './calendar'
 import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, proposalOf, WAIT_OVER, WAIT_OVER_ACTION, waitCameBack } from './core-types'
 import { RECORD_ID_RE } from './records'
@@ -223,8 +223,8 @@ export const insightReadsOn = (tuning: InsightTuning): InsightReads[] =>
 /** Company days the admin's figures cover: days that are over, yesterday back (today's would show each press as it happens). */
 export const INSIGHT_COUNTS_DAYS = 28
 
-/** Working hours of a business day, company time (design D4): insights are added only inside them. */
-export const WORKING_HOURS = Object.freeze({ from: '09:00', until: '18:00' })
+/** Working hours of a business day (design D4): insights are added only inside them. One copy: `business-days.ts`. */
+export { WORKING_HOURS }
 
 /** The asked kinds look at this type only (stage 1). */
 const ASKED_TYPE = 'task'

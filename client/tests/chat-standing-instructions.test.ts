@@ -61,6 +61,16 @@ test('a consultation: ACB\'s standing rules reach the agent\'s own slot, the wor
   assert.match(none.system, /全社の話と決めつけないでください/)
 })
 
+// Owner decision 2026-12-16 (calendar.md "Free slots for the AI"): a chat asked for free time used the member's own outside
+// MCP tool and failed. Every consultation is told ACB's own tools come first; an automatic step (only ACB's tools) is not.
+test('every consultation is told to use ACB\'s tools first for the calendar, mail and records; an automatic step is not', async () => {
+  const { standing } = await turnOf({})
+  assert.match(standing, /まず ACB の道具/)
+  assert.match(standing, /calendar_free_slots/)
+  const noFolder = await turnOf({ workingDirectory: undefined })
+  assert.match(noFolder.standing, /まず ACB の道具/)
+})
+
 // 「返事の形」 (reply-style.ts): ふつう adds nothing to what the AI is told; リッチ one line with the turn (so switching
 // takes effect at the next message), and only for an agent the registry says takes it.
 test('「返事の形」: the plain reply adds nothing, a rich one adds the diagram line to this turn only, and only for an agent that takes it', async () => {

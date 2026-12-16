@@ -308,6 +308,13 @@ export function skillFileInstruction(): string {
  * Who reads the reply and where (chat-and-agents.md "What ACB tells the AI"): Claude Code's preset says its text is
  * shown in a terminal to a developer; ACB's members read it in the app and are not engineers.
  */
+/**
+ * Every consultation's standing line (owner decision 2026-12-16, calendar.md "Free slots for the AI"): the member's own
+ * outside tools (MCP servers) load in a chat too, and a request about the calendar went to one of them and failed. ACB's
+ * own tools read with the member's own permission through the server's gate, so they come first.
+ */
+export const ACB_TOOLS_FIRST_INSTRUCTION = '【道具の順番】カレンダー（予定・空き時間）、メール・来た連絡、会社の記録（やること・案件など）は、まず ACB の道具（acb_ で始まるもの。カレンダーの空きは calendar_free_slots）を使ってください。ほかのつなぎ先の道具は、ACB にその道具がないときだけ使ってください。'
+
 export const MEMBER_SCREEN_INSTRUCTION = '【返事の読み手】あなたの返事はターミナルではなく、AI Company Builder（ACB）のチャット画面に表示されます。読むのはエンジニアではない会社の社員です。Git・コマンド・プログラムの言葉を使わず、やさしい日本語で書いてください。'
 
 /**
@@ -552,6 +559,7 @@ export async function startChatServer(config: ChatServerConfig) {
           turnPrompt += `\n\nどの部署の話かは、話題・添付・開いているものから判断してください。分からなければユーザーの所属の部署の話とし、それでも分からなければ本人に聞いてください。全社の話と決めつけないでください。`
         }
       }
+      if (!aiTurnStep) finalSystemPrompt = `${finalSystemPrompt ? `${finalSystemPrompt}\n\n` : ''}${ACB_TOOLS_FIRST_INSTRUCTION}`
       if (referenceFiles && referenceFiles.length > 0) {
         const fileList = referenceFiles.map(p => `- ${p}`).join('\n')
         const refInstruction = `\n\n重要: ユーザーが以下のファイルを参照として添付しました。回答する前に、必ずこれらのファイルを読み込み、内容を踏まえて回答してください:\n${fileList}`
@@ -559,6 +567,7 @@ export async function startChatServer(config: ChatServerConfig) {
       }
     } else {
       finalSystemPrompt = (systemPrompt || config.buildSystemPrompt(workingDirectory)) + SECURITY_POLICY
+      if (!aiTurnStep) finalSystemPrompt += `\n\n${ACB_TOOLS_FIRST_INSTRUCTION}`
       // Its executeCommand runs the same clone / init guard (chat-tools.ts).
       if (workingDirectory) finalSystemPrompt += `\n\n${externalRepositoryInstruction(companyRootPath)}`
     }

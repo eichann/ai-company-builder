@@ -35,6 +35,8 @@ export const AI_ROUTES = [
   'POST /outside-works/:workId/read', 'POST /outside-works/:workId/context/:name', 'POST /outside-works/:workId/write',
   'GET /identities/records/:recordId', 'POST /identities/proposals',
   'GET /inbox/items/:recordId', 'POST /inbox/items/:recordId/judgement', 'POST /inbox/items/:recordId/reply-check',
+  // When the member is taken (calendar.md "Free slots for the AI"): the times only.
+  'GET /calendar/busy',
   'GET /google/drive/status', 'POST /google/drive/read', 'POST /google/drive/put', 'GET /google/drive/puts/:putId',
   // A member's AI proposing a time job (jobs.md "Member proposals"): a consultation's only — a run-bound token is refused there.
   'GET /job-proposals-ai/places', 'POST /job-proposals-ai/candidates',
@@ -78,12 +80,14 @@ export const AI_TURN_STEP_ROUTES: Readonly<Record<string, readonly RouteGrant[]>
   ],
   'inbox-triage': [
     'GET /inbox/items/:recordId', 'GET /threads/:recordId', 'POST /inbox/items/:recordId/judgement',
+    // A reply about a meeting time looks at the member's own calendar first (calendar_free_slots).
+    'GET /calendar/busy',
     'POST /item', 'GET /item/:recordId',
     'POST /outbound-recipients', 'POST /outbound', 'GET /outbound/:messageId',
     actions('reply_request__finish_prep', 'reply_request__hand_over'),
   ],
   'follow-up': [
-    'GET /inbox/items/:recordId', 'GET /threads/:recordId',
+    'GET /inbox/items/:recordId', 'GET /threads/:recordId', 'GET /calendar/busy',
     'POST /outbound-recipients', 'POST /outbound', 'GET /outbound/:messageId',
     actions('reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close', 'reply_request__await_reply', 'reply_request__set_wait_until'),
   ],

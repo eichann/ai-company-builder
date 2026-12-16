@@ -117,6 +117,61 @@ Because the session is read at each call, the tool is bound to the account signe
   person / calendar key refused with no request; a private title dropped; reasons / refusals / offline say nothing of
   the server; no title logged — mutation-checked).
 
+## Free slots for the AI (owner decision 2026-12-16)
+
+A scheduling mail (the other side offers times, or asks us for some) is answered with a free slot of the member's own
+calendar, checked through ACB's own tool — never an outside tool (a chat once used a member's own MCP server and failed).
+
+- **The rule** (`shared/core/scheduling.ts`, pure): every knob in one `SchedulingSettings` with the company's defaults
+  `DEFAULT_SCHEDULING_SETTINGS` (working hours = `WORKING_HOURS` 9–18 company time; business days = `isBusinessDay`:
+  weekends, Japanese public holidays, the company's own holidays off; buffer 15 min; 30 min when the mail names no
+  length; horizon 14 days; 3 proposals, one a day, on a 30-minute grid, from the next business day; pick `earliest`) —
+  a member's own settings plug in there later, no screen yet. `checkCandidates` (each offered time: free only when it
+  is a real, unambiguous company time, after now, within `SCHEDULE_LIMITS`, inside working hours on a business day,
+  clear of every busy time by the buffer, **and inside the span actually read** — else `not-checked`, never free),
+  `pickCandidate` (earliest free), `proposeSlots`, `mergeBusy`, the read spans `candidatesReadSpan` /
+  `proposalsReadSpan` (≤ `BUSY_READ_MAX_DAYS` 31). Test: `server/tests/unit/scheduling.test.ts` (zones, all-day busy,
+  buffer both sides, holidays, overlapping / touching busy, the span read — mutation-checked).
+- **The server's answer**: `GET /api/records-ai/calendar/busy?from=&to=` (`routes/calendar.ts` `recordsAiCalendarRoute`,
+  record token, `aiReads`; inside a plugin step's run only when the step declares `calendar.read`; `no-store`) →
+  `calendar.busy(member, from, to)`: ISO instants with a zone, `to > from`, ≤ 31 days, from no earlier than yesterday,
+  `to` within `SCHEDULE_LIMITS.maxDaysAhead` (+1 day) — else 400 before any read. Answer `CalendarBusyView`: the span,
+  the company time zone, `busy` (sorted, merged, ISO UTC) and the company's own holidays in the span
+  (`holidaysOf`, wired from the task settings in `composition/meetings.ts`); a reader that cannot read → `busy: []` +
+  the reason (the tool then calls no time free). **Times only**: never a title, place, attendee or id.
+  Granted to the steps `inbox-triage` and `follow-up` (`AI_TURN_STEP_ROUTES`).
+- **The reader** (`CalendarReader.busyBetween`, `google-calendar.ts` `busyOf`): taken = not cancelled, not declined by
+  the member, not a working-location marker, not shown as available (`transparency: transparent`); tentative and
+  unanswered invitations are taken; **an all-day event takes its company days whatever it is shown as** (a trip or a day
+  off is often left "available": the safe side). **Every page or no answer** (≤ 8 pages of 250, more → `unavailable`;
+  an answer without `items` → `unavailable`; an event that would take time but whose times cannot be read — no end, a
+  `dateTime` without its zone, half an all-day event or one of no length; a `nextPageToken` that is not a string —
+  → `unavailable`): a list cut short would call a taken time free. Hidden invitations are asked for
+  (`showHiddenInvitations`): an unanswered invitation takes the time. Google is asked **a
+  day more on each side** and every time is cut to the span: it picks all-day events by the calendar's own zone, so a
+  narrow ask could miss one of a calendar in another zone.
+- **The tool** `calendar_free_slots` (`client/electron/features/calendar/free-slots-tool.ts`, provider in
+  `records/tool-providers.ts`, every turn with a record token — a consultation and the steps that name it; read only):
+  input `{ candidates?: [{ date, start, end? }] (≤ 10) }` (a written length becomes `end`) or `{ durationMinutes? }`,
+  strict. The answer is read strictly (zoned instants, ordered spans, a known zone; else `read: false`), a candidate
+  past 180 days left out of the read span (it never pushes the others out), the clock read again
+  after it, proposals and candidates only inside the span the server says it read. Answers `chosen` (the
+  earliest free candidate) with each candidate's free / why in fixed words (a `not-checked` one: ask again for it, not
+  "taken"), or `proposals`; labels like
+  「12/23（水）10:00〜10:30」. Never the busy times or anything of an event. A reason, a refusal, a malformed answer or
+  no server → `read: false` and fixed words telling the AI to leave 「（要確認：日程）」 in the draft. Test:
+  `client/tests/calendar-free-slots-tool.test.ts` (mutation-checked).
+- とまり's `calendar_upcoming` reads the next days' events; free time is `calendar_free_slots`'s (its instructions say
+  so: the upcoming list is capped and carries titles).
+- **ACB's tools first**: every consultation's standing instructions carry `ACB_TOOLS_FIRST_INSTRUCTION`
+  (`chat-server.ts`): calendar, mail and records through ACB's tools, an outside tool only where ACB has none. Not
+  for an automatic step (it has ACB's tools only). Test: `client/tests/chat-standing-instructions.test.ts`.
+- Not here: the other side later picking one of our proposals creates nothing; no tentative holds.
+- Integration test: `server/tests/integration/calendar-busy.test.ts` (own calendar only, a colleague's never, no
+  permission → `not-connected` with no Google call; accepted + tentative merged, private and all-day taken, declined and
+  available not; the span's limits refused before Google; holidays; a session is not a token; no title stored or
+  logged — mutation-checked: the member, the 31-day cap, the holidays' span, `no-store`, transparency, paging).
+
 ## What is never kept or answered
 
 Nothing about the events is stored (no table, no cache) or logged (no titles, no attendees); the

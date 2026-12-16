@@ -15,7 +15,7 @@
  * terms (an empty calendar with a reason, a refusal), never a guess.
  */
 import type { ConnectorRole, RoleResolution } from '../../shared/core/connector-roles'
-import type { CalendarRead, CalendarReader, CalendarWriter } from '../ports/calendar'
+import type { CalendarBusyRead, CalendarRead, CalendarReader, CalendarWriter } from '../ports/calendar'
 import type { ChatReader, ChatSender } from '../ports/chat'
 import type { MailReader, MailSender } from '../ports/mail'
 import { MeetingReadFailed, type MeetingRecordsReader } from '../ports/meeting-records'
@@ -63,6 +63,11 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
       const p = await pick(companyId, 'calendar', 'read', 'calendar')
       if (!p.ok) return { ok: false, reason: p.reason === 'none' ? 'stopped' : 'unavailable' }
       return p.impl.eventsBetween(companyId, userId, fromMs, toMs, timeZone)
+    },
+    async busyBetween(companyId, userId, fromMs, toMs, timeZone): Promise<CalendarBusyRead> {
+      const p = await pick(companyId, 'calendar', 'read', 'calendar')
+      if (!p.ok) return { ok: false, reason: p.reason === 'none' ? 'stopped' : 'unavailable' }
+      return p.impl.busyBetween(companyId, userId, fromMs, toMs, timeZone)
     },
   }
 

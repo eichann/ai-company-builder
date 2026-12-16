@@ -81,7 +81,7 @@ export function createCalendarTool(deps: CalendarToolDeps, companyId: string, si
   }
   return {
     specs: [spec],
-    instructions: `\n予定・空き時間・会議の日時を聞かれたら calendar_upcoming で本人の予定を読む（${CALENDAR_UPCOMING_MAX_DAYS} 日先まで。毎回の答えの前には読まない）。`,
+    instructions: `\n予定・会議の日時を聞かれたら calendar_upcoming で本人の予定を読む（${CALENDAR_UPCOMING_MAX_DAYS} 日先まで。毎回の答えの前には読まない）。空いている時間（日程の候補）は calendar_free_slots で見る。`,
     async execute(name, input) {
       if (name !== spec.name) return json({ error: 'この道具はありません。' })
       const parsed = INPUT.safeParse(input ?? {})
