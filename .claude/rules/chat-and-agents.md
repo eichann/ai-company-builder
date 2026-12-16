@@ -1529,17 +1529,21 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   a handed consultation (`records_create`'s success → `onRecordCreated` → `ChatServerConfigDeps.recordMade` →
   `made.recordMade`), kept by id only (`TomariMadeEntry.records`, additive; `readTomariMade` keeps only `RECORD_ID_RE` ids,
   in the same cap, `tomariMadeWithRecord`), shown as `{ kind: 'record', recordId }`; the screen names one only by a title
-  read now with the member's permission (`readAskedRecordTitles`), else counts it, and its ［開く］ is the app's
+  read with the member's permission at that very reading (`readAskedRecordTitles`, again with every reading of 「作ったもの」,
+  in batches of 200 — the record views' limit), else counts it, and its ［開く］ is the app's
   `record.open` (the record tab's own read decides). Tests: `client/tests/tomari-made.test.ts` (each guard
   mutation-checked).
 - **How it ended** (owner decision 2026-12-17 B: no fixed prose; the app reads signals; `client/shared/tomari-report.ts`,
   `components/TomariReport.tsx`): once a handed consultation's turn is over, `tomariReportOf` gives one of the three ends
-  the owner named — 終わった (`done`, `result`), 止まった (`stopped`), あなたが要る (`yourTurn`, or a finish whose latest reply
+  the owner named — 終わった (`result`), 止まった (`stopped`), あなたが要る (`yourTurn`, or a finish whose latest reply
   still holds a card waiting for an answer) — what needs the member (an approval, a question, a check — from its status's
   kind, `tomariRowAsks` —; cards waiting, the `tomari:handedCards` count `others`; a mirrorable card shown again is not
   counted: it may be pressed already) and how many things the app recorded it made (named in 「作ったもの」). Nothing is
   read from a reply's words; the AI's only signal is the existing, validated `request_review` (「確認」). Working, waiting
-  or unknown: no report. Shown under the row of 「頼んだこと」 and under とまり's app line about it (needs as links that open
+  or unknown: no report; 済みました (`done`, the member is done with it — its cards are no longer read, so nothing could say
+  one still waits): none either, the row says it; and only a consultation とまり handed on (in `tomari:handedConsultations`),
+  never a card in とまり's own conversation. An older app reading とまり's file drops `records` on its next write (owner:
+  no old-app branches); the reader holds files, Drive puts and records to the one cap together. Shown under the row of 「頼んだこと」 and under とまり's app line about it (needs as links that open
   the consultation, the made list with its links), and as a compact badge beside 「とまりから」 in 「AIへの相談」
   (`PinnedStarted.report`, the state word with the whole line as its name). Tests: `client/tests/tomari-report.test.ts`,
   `tests/ui/tomari-asked.spec.ts` 「how a handed consultation ended…」 (mutation-checked).

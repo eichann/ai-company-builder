@@ -39,10 +39,13 @@ export interface TomariReportFacts {
 }
 
 const STATE_OF: Readonly<Partial<Record<TomariRequestState, TomariReportState>>> = Object.freeze({
-  done: 'finished', result: 'finished', stopped: 'stopped', yourTurn: 'needsYou',
+  result: 'finished', stopped: 'stopped', yourTurn: 'needsYou',
 })
 
-/** The report of one handed consultation, or null while it is not over (working, waiting, not known). */
+/**
+ * The report of one handed consultation, or null while it is not over (working, waiting, not known) and once the member
+ * is done with it (済みました: its cards are no longer read, so nothing could say one still waits; the row says so).
+ */
 export function tomariReportOf(facts: TomariReportFacts): TomariReport | null {
   let state = STATE_OF[facts.state]
   if (!state) return null

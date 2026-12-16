@@ -363,6 +363,8 @@ export function readTomariMade(v: unknown): TomariMadeEntry | null {
     if (!Array.isArray(v.records) || v.records.length > TOMARI_LIMITS.madePerRequest || !v.records.every(id => typeof id === 'string' && RECORD_ID_RE.test(id))) return null
     records = [...new Set(v.records as string[])]
   }
+  // One cap for everything a request made (files, Drive puts and records together).
+  if (v.files.length + v.cloud.length + (records?.length ?? 0) > TOMARI_LIMITS.madePerRequest) return null
   return { requestId: v.requestId, files: [...new Set(v.files as string[])], cloud, more: v.more, ...(records?.length ? { records } : {}) }
 }
 

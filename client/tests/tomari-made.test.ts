@@ -220,6 +220,8 @@ test('records: one the records tool created in a handed consultation is kept by 
   const full = { requestId: 'r', files: [], cloud: [], more: false, records }
   assert.equal(tomariMadeWithFile(full, 'r', 'a.md')?.more, true)
   assert.equal(tomariMadeWithFile(full, 'r', 'a.md')?.files.length, 0)
+  // The file's reader holds the shared cap too.
+  assert.equal(readTomariMade({ requestId: 'r', files: Array.from({ length: TOMARI_LIMITS.madePerRequest }, (_, i) => `f${i}.md`), cloud: [], more: true, records: ['task-0123456789ab'] }), null)
   // The file keeps only record ids.
   assert.equal(readTomariMade({ requestId: 'r', files: [], cloud: [], more: false, records: ['見積の題名'] }), null)
   assert.deepEqual(readTomariMade({ requestId: 'r', files: [], cloud: [], more: false, records: ['task-0123456789ab'] })?.records, ['task-0123456789ab'])

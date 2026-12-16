@@ -66,6 +66,9 @@ const historyChanged = emitter<{ companyId: string; sessionId?: string }>()
   historyChanged.emit({ companyId: COMPANY, sessionId: 's-meeting' })
 }
 
+let revoked = false
+;(window as unknown as { __acbRevoke: () => void }).__acbRevoke = () => { revoked = true; changed.emit({ companyId: COMPANY }) }
+
 const summary = (id: string, title: string): ChatSessionSummary => ({ id, companyId: COMPANY, title, createdAt: new Date(now - 60 * MIN).toISOString(), updatedAt: new Date(now - MIN).toISOString(), messageCount: 2, preview: '', sent: true })
 
 installElectronAPI({
@@ -77,14 +80,19 @@ installElectronAPI({
   // 「作ったもの」 (main checked them): 議事録のまとめ made a file and two records — one the member reads now, one not.
   getTomariMade: async () => ({ 'q-minutes': { items: [
     { id: 'f0', kind: 'file', path: '営業部/議事録.md', opens: 'app' },
-    { id: 'rtask-0000aa', kind: 'record', recordId: 'task-0000aa', opens: 'record' },
+    { id: 'rtask-0000bb', kind: 'record', recordId: 'task-0000bb', opens: 'record' },
     { id: 'rtask-0000ff', kind: 'record', recordId: 'task-0000ff', opens: 'record' },
-  ], hidden: 0, more: false } }),
+  ], hidden: 0, more: false },
+  // 会議の準備 made more records than the record views read in one call (200): every readable one is still named.
+  'q-meeting': { items: Array.from({ length: 201 }, (_, i) => ({ id: `rtask-m${String(i).padStart(5, '0')}`, kind: 'record' as const, recordId: `task-m${String(i).padStart(5, '0')}`, opens: 'record' as const })), hidden: 0, more: false } }),
   getTomariHandedCards: async () => ({ 'q-meeting': { sessionId: 's-meeting', messageId: 'm-cards', parts: [...handedParts], others: 1 } }),
   onChatHistoryChanged: historyChanged.subscribe,
   onTomariChanged: changed.subscribe,
   // task-0000ff: not readable for the member now. task-0000aa: the settle card's record.
-  getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.map(id => [id, id === 'task-0000aa' ? { own: { id, title: '見積書を送る', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
+  // task-0000bb: a record 議事録のまとめ made, readable until __acbRevoke(). task-m…: 会議の準備's. Like main, ≤ 200 a call.
+  getConsultationTopics: async (_c, ids) => ({ success: true, topics: Object.fromEntries(ids.slice(0, 200).map(id => [id, id === 'task-0000aa' ? { own: { id, title: '見積書を送る', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null }
+    : id === 'task-0000bb' && !revoked ? { own: { id, title: '請求書を作る', thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null }
+    : id.startsWith('task-m') ? { own: { id, title: `会議メモ${id.slice(6)}`, thing: 'task', typeLabel: null, kindName: 'やること' }, bundle: null } : null])) }) as never,
   markOwnWords: async (_c, conversationId, text) => { seen.marks.push({ conversationId, text }); return { mark: `mark-${seen.marks.length}` } },
   answerTomariAsked: async (_c, requestId, words, mark) => {
     seen.answers.push({ requestId, words, mark })

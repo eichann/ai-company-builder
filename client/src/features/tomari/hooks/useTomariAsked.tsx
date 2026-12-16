@@ -91,6 +91,8 @@ const TOMARI_SUMMARY_PRESS = 'まとめを聞く'
 const TOMARI_SUMMARY_REFUSED = 'いまはまとめを頼めませんでした（とまりが作業中か、送れませんでした）。少し待ってもう一度押してください。'
 const MINUTE = 60_000
 const noOpen = () => {}
+/** The record views read at most this many titles a call (`recordViews:topics`). */
+const TITLE_BATCH = 200
 
 function outcomeWords(r: TomariAnswerResult): { text: string; ok: boolean } {
   return r.ok ? { text: r.waiting ? `${TOMARI_ASKED_WORDS.answered}${TOMARI_ASKED_WORDS.answerWaits}` : TOMARI_ASKED_WORDS.answered, ok: true }
@@ -136,7 +138,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   }, !!companyId && shown && !!live)
 
   const [cards, setCards] = useState<{ scope: string; cards: Record<string, TomariHandedCards> } | null>(null)
-  const [made, setMade] = useState<{ scope: string; root: string; made: Record<string, TomariMadeShown> } | null>(null)
+  const [made, setMade] = useState<{ scope: string; root: string; made: Record<string, TomariMadeShown>; titles: Record<string, string | null> } | null>(null)
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId || !shown) return undefined
     listener(undefined)
@@ -157,7 +159,17 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     // 「作ったもの」 (stage 2b): checked by main for the folder on screen, read again with each change of とまり.
     if (companyRoot) {
       const root = companyRoot
-      void getTomariMade(c, root, reads).then(made => { if (onScreen.current === k) setMade({ scope: k, root, made }) })
+      // Made records' titles are read again with every reading (access may have been taken away since), in the
+      // record views' batches; until they come back, or for one not readable now, a record is counted only.
+      void getTomariMade(c, root, reads).then(async made => {
+        if (onScreen.current !== k) return
+        setMade({ scope: k, root, made, titles: {} })
+        const ids = [...new Set(Object.values(made).flatMap(m => m.items.flatMap(i => (i.kind === 'record' ? [i.recordId] : []))))]
+        if (!ids.length) return
+        const titles: Record<string, string | null> = {}
+        for (let i = 0; i < ids.length; i += TITLE_BATCH) Object.assign(titles, await readAskedRecordTitles(c, ids.slice(i, i + TITLE_BATCH), reads) ?? {})
+        if (onScreen.current === k) setMade(m => (m && m.scope === k && m.made === made ? { ...m, titles } : m))
+      })
     }
     void getTomariAsked(c, reads).then(view => {
       if (onScreen.current !== k) return
@@ -241,24 +253,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     )
   }, [cardsNow, drawCard, openConsultation])
   const madeNow = made && made.scope === scope && made.root === companyRoot ? made.made : null
-  // Titles of the records the handed consultations made, read with the member's permission (unreadable → counted only).
-  const madeRecordIds = useMemo(() => [...new Set(Object.values(madeNow ?? {}).flatMap(m => m.items.flatMap(i => (i.kind === 'record' ? [i.recordId] : []))))].sort(), [madeNow])
-  const madeRecordKey = madeRecordIds.join(',')
-  const [madeTitles, setMadeTitles] = useState<{ scope: string; key: string; titles: Record<string, string | null> } | null>(null)
-  const readMadeTitles = useCallback((listener: (payload: undefined) => void) => {
-    if (!companyId || !scope || !madeRecordKey) return undefined
-    listener(undefined)
-    return undefined
-  }, [companyId, scope, madeRecordKey])
-  useIpcEvent(readMadeTitles, () => {
-    if (!companyId || !scope) return
-    const k = scope
-    const key = madeRecordKey
-    void readAskedRecordTitles(companyId, madeRecordIds, reads).then(titles => {
-      if (onScreen.current === k && titles) setMadeTitles({ scope: k, key, titles })
-    })
-  }, !!companyId && shown && !!madeRecordKey)
-  const madeTitlesNow = madeTitles && madeTitles.scope === scope && madeTitles.key === madeRecordKey ? madeTitles.titles : null
+  const madeTitlesNow = made && made.scope === scope && made.root === companyRoot ? made.titles : null
   const recordTitle = useCallback((recordId: string) => madeTitlesNow?.[recordId], [madeTitlesNow])
   const onOpenRecord = useCallback((recordId: string) => { void runCommand('record.open', { recordId }).catch(() => {}) }, [])
   const onOpenMade = useCallback(async (requestId: string, itemId: string): Promise<string | null> => {
@@ -299,7 +294,8 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   // status asks, the cards still waiting, what the app recorded it made —, never a reply's words.
   const reportFor = useCallback((requestId: string): TomariReport | null => {
     const row = byId.get(requestId)
-    if (!row || row.group) return null
+    // Only a consultation とまり handed on (never a card in とまり's own conversation).
+    if (!row || row.group || row.open?.kind !== 'consultation' || !handedNow?.has(row.open.sessionId)) return null
     const m = madeNow?.[requestId]
     const found = cardsNow?.[requestId]
     return tomariReportOf({
@@ -308,7 +304,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
       cards: found ? { waiting: found.others } : null,
       made: m ? { shown: m.items.length, hidden: m.hidden, more: m.more } : null,
     })
-  }, [byId, madeNow, cardsNow])
+  }, [byId, madeNow, cardsNow, handedNow])
   const reportLine = useCallback((requestId: string): ReactNode => {
     const report = reportFor(requestId)
     const row = byId.get(requestId)

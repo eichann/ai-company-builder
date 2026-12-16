@@ -9,14 +9,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { tomariReportLine, tomariReportOf, type TomariReportFacts } from '../shared/tomari-report'
 
-const facts = (over: Partial<TomariReportFacts>): TomariReportFacts => ({ state: 'done', asks: null, cards: null, made: null, ...over })
+const facts = (over: Partial<TomariReportFacts>): TomariReportFacts => ({ state: 'result', asks: null, cards: null, made: null, ...over })
 
-test('nothing is said while the handed consultation still works, waits or cannot be told', () => {
-  for (const state of ['working', 'waiting', 'unknown'] as const) assert.equal(tomariReportOf(facts({ state, asks: 'approval', cards: { waiting: 1 } })), null)
+test('nothing is said while the handed consultation still works, waits or cannot be told, nor once the member is done with it', () => {
+  for (const state of ['working', 'waiting', 'unknown', 'done'] as const) assert.equal(tomariReportOf(facts({ state, asks: 'approval', cards: { waiting: 1 } })), null)
 })
 
 test('the three ends: finished, stopped, needs you', () => {
-  assert.equal(tomariReportOf(facts({ state: 'done' }))?.state, 'finished')
   assert.equal(tomariReportOf(facts({ state: 'result' }))?.state, 'finished')
   assert.equal(tomariReportOf(facts({ state: 'stopped' }))?.state, 'stopped')
   assert.equal(tomariReportOf(facts({ state: 'yourTurn', asks: 'check' }))?.state, 'needsYou')
