@@ -97,6 +97,8 @@
     "thought": "Thought",
     "thinkingInProgress": "Thinking...",
     "subagent": "Subagent",
+    "parallelSubagentsRunning": "Split into {{n}} helpers ({{running}} running)",
+    "parallelSubagentsDone": "Split into {{n}} helpers",
     "toolCount": "{{n}} tools",
     "toolRunningCount": " ({{n}} running)",
     "showMoreTools": "Show more ({{n}} remaining)",

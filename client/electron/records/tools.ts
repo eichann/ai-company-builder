@@ -81,6 +81,12 @@ export interface RecordToolDescriptor {
    * search"): a hidden records_create once made the AI tell the member it could not add a task.
    */
   onDemand?: boolean
+  /**
+   * Only reads: changes nothing anywhere (no record, no import from an outside system, no file) and shows no card, so a
+   * read-only sub-agent may call it (chat-and-agents.md "Sub-agents"). `readOnly` is the MCP hint for the outside system
+   * and is not enough: a connector's 「取り込む」 is readOnly yet writes the record.
+   */
+  pureRead?: true
 }
 
 /** Types whose actions are always loaded (the rest are on demand): what members ask the AI for most. */
@@ -213,19 +219,19 @@ const enc = encodeURIComponent
 
 const LOOKUPS: RecordToolSpec[] = [
   {
-    name: 'records_my_turn', readOnly: true, schema: z.object({}).strict(),
+    name: 'records_my_turn', readOnly: true, pureRead: true, schema: z.object({}).strict(),
     display: recordToolDisplay('records_my_turn'),
     description: '「あなたの番」：このメンバーが次に動く依頼（タスクなど）の一覧。状態・担当・期限はサーバーの記録が正で、ファイルには書かれていない。\nThe member\'s turn: requests (tasks…) waiting for them. State, assignee and due date live on the server, never in files.',
     request: () => ({ method: 'GET', path: '/my-turn' }),
   },
   {
-    name: 'records_ai_turn', readOnly: true, schema: z.object({}).strict(),
+    name: 'records_ai_turn', readOnly: true, pureRead: true, schema: z.object({}).strict(),
     display: recordToolDisplay('records_ai_turn'),
     description: '「AI の番」：このメンバーが担当の記録のうち、AI だけができる操作が残っているもの（例：届いた議事録を読み始める）。\nThe AI\'s turn: the member\'s records waiting for an action only the AI does (e.g. minutes that arrived and wait to be read).',
     request: () => ({ method: 'GET', path: '/ai-turn' }),
   },
   {
-    name: 'records_query', readOnly: true,
+    name: 'records_query', readOnly: true, pureRead: true,
     display: recordToolDisplay('records_query'),
     schema: z.object({
       type: z.string().max(40).optional(), implements: z.string().max(40).optional(),
@@ -247,19 +253,19 @@ const LOOKUPS: RecordToolSpec[] = [
     request: input => ({ method: 'POST', path: '/query', body: input }),
   },
   {
-    name: 'records_get', readOnly: true, schema: z.object({ id }).strict(),
+    name: 'records_get', readOnly: true, pureRead: true, schema: z.object({ id }).strict(),
     display: recordToolDisplay('records_get'),
     description: '記録を1件、つながりと一緒に読む。version は操作のときの expectedVersion に使う。fromOldConnection: true の記録は前のつなぎ先から取り込んだもの（いまは使われていない）：操作も最新化もできない。links のうち path を持つものはつながったファイル（会社のフォルダの中のパス。名前だけで中身は入っていない）：中身が要るときは、ふだんの道具でそのファイルを読む（メンバーが見られるものだけ）。broken: true は、会社のフォルダ（サーバー）にいまそのパスが無いこと：消えた、まだ同期されていない、.personal/ や非公開フォルダへ動いた、のどれかです（会社のフォルダの中で動かしたものは、同期のあと自動で新しい場所に付け替わります）。.personal/ の中へのつながりはサーバーから見えないので、いつも broken: true（または broken なし）になります。そのときは、メンバーの Mac にそのファイルがあるかを、ふだんのファイルの道具で確かめてください。local を持つものはメンバー本人の作業フォルダのファイル（そのフォルダの中のパス）：ふだんの道具で読む。drive を持つものは Google Drive のファイル：中身は drive_read（fileId）でだけ読む（メンバーが選んだファイルと、メンバーの drive_put で置いたファイルだけ読める。読めないときはメンバーに Drive で選び直してもらう）。people は答えに出てくる人（担当・始めた人など）の id → 名前：メンバーには名前で、道具には id で。\nRead one record with its links; pass its `version` as `expectedVersion` when acting on it. A record with fromOldConnection: true came through an earlier connection and is no longer used: nothing can be run on it. Links with a `path` are linked files (company paths — names only, never contents): when you need what is in one, read it with your normal file tools (only what the member can read). A file link with broken: true means the path is not in the company folder on the server now: deleted, not synced yet, or moved into .personal/ or a private folder (a move inside the company folder follows on its own after the member syncs). A link into .personal/ is never visible to the server, so it always reads broken: true (or no broken at all) — check with your normal file tools whether the file is on the member\'s Mac. A link with `local` is a file in the working folder of the member themself (`path` inside it): read it with your normal file tools. A link with `drive` is a Google Drive file: read it only with drive_read(fileId) — it works only for files the member picked or the member\'s own drive_put made; otherwise ask the member to pick it again. `people` maps the person ids in the answer (assignee, requester…) to names: use the name when talking to the member, the id in tool calls.',
     request: input => ({ method: 'GET', path: `/item/${enc(String(input.id))}` }),
   },
   {
-    name: 'records_history', readOnly: true, schema: z.object({ id }).strict(),
+    name: 'records_history', readOnly: true, pureRead: true, schema: z.object({ id }).strict(),
     display: recordToolDisplay('records_history'),
     description: '記録の台帳（誰が・いつ・何を・なぜ変えたか）。people は出てくる人の id → 名前。\nThe record\'s ledger: who changed what, when, and why. `people` maps the person ids in it to names.',
     request: input => ({ method: 'GET', path: `/item/${enc(String(input.id))}/history` }),
   },
   {
-    name: 'records_types', readOnly: true, schema: z.object({}).strict(),
+    name: 'records_types', readOnly: true, pureRead: true, schema: z.object({}).strict(),
     display: recordToolDisplay('records_types'),
     description: '記録の型の定義（欄・状態・操作）。\nThe record types: fields, states, actions.',
     request: () => ({ method: 'GET', path: '/types' }),
@@ -1000,7 +1006,7 @@ const approvalId = z.string().regex(/^approval-[0-9a-z]{6,32}$/)
 /** 「承認待ちを見せて」: list and show approval requests (read only — approving is the person's own act on the card). */
 const APPROVAL_LOOKUPS: RecordToolSpec[] = [
   {
-    name: 'approvals_list', readOnly: true,
+    name: 'approvals_list', readOnly: true, pureRead: true,
     display: recordToolDisplay('approvals_list'),
     schema: z.object({
       scope: z.enum(['to-me', 'mine']).optional().describe('to-me：自分が承認する分（既定） / mine：自分が頼んだ分'),

@@ -97,6 +97,8 @@
     "thought": "考えたこと",
     "thinkingInProgress": "考えています…",
     "subagent": "手分けした作業",
+    "parallelSubagentsRunning": "{{n}} つに手分けして進めています（作業中 {{running}}）",
+    "parallelSubagentsDone": "{{n}} つに手分けして進めました",
     "toolCount": "作業 {{n}} 件",
     "toolRunningCount": "（作業中 {{n}}）",
     "showMoreTools": "さらに表示（残り{{n}}件）",

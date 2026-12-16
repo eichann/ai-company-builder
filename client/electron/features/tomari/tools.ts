@@ -38,7 +38,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 
 export function createTomariTools(deps: TomariToolDeps, companyId: string, access: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
   const spec: RecordToolDescriptor = {
-    name: TOMARI_REQUESTS_TOOL, readOnly: true,
+    name: TOMARI_REQUESTS_TOOL, readOnly: true, pureRead: true,
     display: { label: '頼んだことを確かめました', running: '頼んだことを確かめています', many: '頼んだことを {n} 回確かめました' },
     schema: z.object({
       include: z.enum(['open', 'all']).optional().describe('open（省略時）= 済んでいないものだけ / all = 済んだものも'),

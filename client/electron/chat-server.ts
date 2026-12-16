@@ -45,12 +45,13 @@ import { BROWSER_WORDS } from '../shared/browser-operation'
 import type { AgentSandboxSettings } from '../../shared/core/agent-sandbox'
 import { CHOICE_PART_TYPE, type ChoicePromptRecord, type ChoiceResult } from '../shared/choice-prompt'
 import { createAgentConnection, type AgentHost } from './agents/registry'
-import { AGENTS, isAgentId, modelHasLargeContext, type AgentId } from '../shared/agents/registry'
+import { AGENTS, isAgentId, modelHasLargeContext, type AgentId, type OwnTools } from '../shared/agents/registry'
 import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
 import { carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
+import { subagentInstruction } from '../shared/agents/subagents'
 import { createChatTurns } from './chat-turns'
 import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
@@ -177,6 +178,12 @@ export interface ChatServerConfig extends AgentHost {
    * absent = yes. False: the turn neither gets the tool nor is told of it.
    */
   secondOpinionOffered?: (conversationId: string) => boolean
+  /**
+   * The agent's own tools this conversation's turns have (turn-tools.ts: とまり's `read`, a held finishing's `files`);
+   * absent = `all`. Only what the AI is told about sub-agents follows it (chat-and-agents.md "Sub-agents"); the tools
+   * themselves are the connection's.
+   */
+  ownToolsOf?: (conversationId: string) => OwnTools
   /**
    * 「ブラウザ操作」's request (browser-request/tools.ts; agent-browser.md "The card, the IPC and the request
    * tool"): undefined while the switch is off (no opt-in on this PC) — then the tool does not exist. `onPlan` puts the
@@ -856,6 +863,14 @@ export async function startChatServer(config: ChatServerConfig) {
       console.warn(`[agent-sandbox] ${authMode} cannot run the sandbox here; recording only this turn`)
     }
     if (sandboxDecision?.mode === 'enforce') finalSystemPrompt = (finalSystemPrompt || '') + SANDBOX_INSTRUCTIONS
+    // Sub-agents (chat-and-agents.md "Sub-agents"): when to split reading into helpers, by the turn's own tools. A turn
+    // whose tools cannot be told is not told (a narrowed turn's own check may throw: it narrows).
+    if (connection.ownsConversation && !aiTurnStep && can.subagents) {
+      let ownTools: OwnTools | undefined
+      try { ownTools = appSessionId ? config.ownToolsOf?.(appSessionId) ?? 'all' : 'all' } catch { ownTools = undefined }
+      const words = ownTools ? subagentInstruction(ownTools) : undefined
+      if (words) finalSystemPrompt = (finalSystemPrompt || '') + words
+    }
     // A browser login kept on this PC sits next to enclosed turns only (agent-browser.md "Keeping a login on disk"):
     // asked before this turn's agent starts, and again by an agent about to fall back to running without the sandbox.
     const beforeUnenclosed = async () => {

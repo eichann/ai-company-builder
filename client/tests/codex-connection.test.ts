@@ -4,6 +4,7 @@ import type { LanguageModel, UIMessage } from 'ai'
 import { createCodexConnection, getCodexStatus, resetCodexContextWindows, type CodexTransport } from '../electron/agents/codex'
 import { agentInputMessages, resumeSession } from '../electron/agents/session'
 import type { RpcMessage } from '../electron/agents/codex-rpc'
+import { CODEX_NO_SUBAGENTS, CODEX_TEXT_OVERRIDES } from '../electron/agents/codex-overrides'
 
 type Model = Extract<LanguageModel, { specificationVersion: 'v3' }>
 class FakeRpc implements CodexTransport {
@@ -254,6 +255,22 @@ test('missing workspace does not make the shared temporary directory writable', 
   rpc.complete(); await response
 })
 
+// Sub-agents (chat-and-agents.md "Sub-agents"): a Codex sub-agent's calls come on its own thread, which the app does not
+// follow — the emergency stop's check and the action log would not see them. Measured on 0.177.4: on unless turned off.
+test('a chat thread starts and resumes with Codex\'s sub-agents off, and the one-shots run without them', async () => {
+  for (const resumeId of [undefined, 'thread-a']) {
+    const { rpc, connection } = setup()
+    const response = (connection.createChatModel({ workingDirectory: '/company', resumeId }) as Model).doGenerate({ prompt })
+    await tick()
+    const config = rpc.calls.find(c => c.method === (resumeId ? 'thread/resume' : 'thread/start'))!.params.config as Record<string, unknown> | undefined
+    rpc.complete(); await response
+    assert.equal(config?.['agents.enabled'], false)
+    assert.equal(config?.['features.multi_agent_v2'], false)
+    assert.equal(config?.['features.multi_agent'], false)
+  }
+  assert.ok(CODEX_TEXT_OVERRIDES.includes('agents.enabled=false'), 'one-shots too')
+})
+
 test('web research: the app tool is served, Codex web search is off, and its calls are reported under the app name', async () => {
   const { rpc, connection } = setup()
   const parts: unknown[] = []
@@ -275,7 +292,7 @@ test('web research: the app tool is served, Codex web search is off, and its cal
   const plain = setup()
   const response = (plain.connection.createChatModel({ workingDirectory: '/company' }) as Model).doGenerate({ prompt })
   await tick()
-  assert.equal(plain.rpc.calls.find(c => c.method === 'thread/start')!.params.config, undefined)
+  assert.deepEqual(plain.rpc.calls.find(c => c.method === 'thread/start')!.params.config, { ...CODEX_NO_SUBAGENTS })
   plain.rpc.complete(); await response
 })
 
@@ -297,7 +314,7 @@ test('とまり\'s thread gets the compaction limit on resume, counted over the 
   const plain = setup()
   const ordinary = (plain.connection.createChatModel({ modelId: 'test-model', resumeId: 'thread-a' }) as Model).doGenerate({ prompt })
   await tick()
-  assert.equal(plain.rpc.calls.find(c => c.method === 'thread/resume')!.params.config, undefined)
+  assert.deepEqual(plain.rpc.calls.find(c => c.method === 'thread/resume')!.params.config, { ...CODEX_NO_SUBAGENTS })
   plain.rpc.complete(); await ordinary
 })
 

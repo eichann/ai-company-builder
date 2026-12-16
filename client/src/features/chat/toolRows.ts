@@ -287,6 +287,21 @@ export function planParts(parts: readonly Part[]): PlanItem[] {
   return plan
 }
 
+/**
+ * Sub-agents side by side in one run (chat-and-agents.md "Sub-agents"): how many, and how many still run — the run's one
+ * line 「3 つに手分けしています（作業中 2）」 above their rows. Null for fewer than two (one sub-agent's row says it already).
+ */
+export function parallelSubagents(items: readonly ToolOrAgent[]): { total: number; running: number } | null {
+  let total = 0
+  let running = 0
+  for (const item of items) {
+    if (item.kind !== 'agent') continue
+    total++
+    if (isRunningState(item.row.state)) running++
+  }
+  return total >= 2 ? { total, running } : null
+}
+
 /** Rows a collapsed run keeps visible: the latest few, anything running, and
  * every subagent group (already a single compact row each). */
 export function visibleRunItems(items: readonly ToolOrAgent[]): ToolOrAgent[] {

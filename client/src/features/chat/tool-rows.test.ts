@@ -10,6 +10,7 @@ import {
   toolRowOf,
   toolRowPropsEqual,
   visibleRunItems,
+  parallelSubagents,
   type AgentItem,
   type PlanItem,
   type RunItem,
@@ -220,4 +221,18 @@ test('a row never shows a raw tool id: the stream\'s line, else the built-in one
   assert.equal(toolRowOf(tool('s', 'Skill', 'output-available', { input: { skill: 'proposal' } }))!.line.detail, 'proposal')
   const errored = toolRowOf(tool('c', 'Read', 'output-error', { errorText: 'ENOENT: no such file /Users/x/.ssh/id_rsa' }))!
   assert.deepEqual(errored.failure, { reason: undefined }, 'a raw English error is never shown as the reason')
+})
+
+// Sub-agents side by side (chat-and-agents.md "Sub-agents"): one line says how many and how many still work, so a
+// split read stays one glance; a single sub-agent's own row says it already.
+test('sub-agents side by side in one run are counted with those still working; one alone is not', () => {
+  const run = (parts: Part[]) => (planParts(parts).find(i => i.kind === 'run') as RunItem).items
+  const three = run([
+    tool('a1', 'Agent', 'output-available', { input: { description: 'A' } }),
+    tool('a2', 'Task', 'input-available', { input: { description: 'B' } }),
+    tool('a3', 'Agent', 'input-available', { input: { description: 'C' } }),
+    tool('r1', 'Read', 'output-available', { parent: 'a2' }),
+  ])
+  assert.deepEqual(parallelSubagents(three), { total: 3, running: 2 })
+  assert.equal(parallelSubagents(run([tool('a1', 'Agent', 'input-available'), tool('g', 'Grep', 'output-available')])), null)
 })
