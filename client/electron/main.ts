@@ -1550,6 +1550,8 @@ app.whenReady().then(async () => {
       driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
       apiKey: apiKey.read,
       claudeCli,
+      // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).
+      claudeLogin: claudeSignIn,
       shellEnv,
       history: chatHistory.history,
       handoffStore: chatHistory.handoffStore,

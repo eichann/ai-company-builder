@@ -76,6 +76,14 @@ export interface AgentConnection {
    * member reads instead of the provider's. Undefined: the chat's general words, nothing else changes.
    */
   afterSafetyRefusal?(appSessionId: string): string | undefined
+  /**
+   * The turn failed because the provider no longer accepts the agent's sign-in (Claude: a revoked or expired login, an
+   * account removed from the company's organisation): the words the member reads where the error shows, and the host is
+   * told (the app's status then asks to sign in again). Undefined: not such a failure.
+   */
+  signInRejected?(error: unknown): string | undefined
+  /** A turn ended well: the sign-in is accepted (a rejection remembered by the host is forgotten). */
+  signInAccepted?(): void
   authenticationError(): string | undefined
   /**
    * What the agent reads of the visible conversation this turn, when the conversation decides it (a narrowed one's:
