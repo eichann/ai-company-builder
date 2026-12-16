@@ -7,7 +7,7 @@ import type { AuthMode, CodexStatus } from '../../../../shared/agent'
 import { agentCan } from '../../../../shared/agents/registry'
 import { latestMemberText, type ConversationMessage } from '../../../../shared/agents/second-opinion'
 import { promptSuggestionSetting } from '../../../shared/lib/promptSuggestionSetting'
-import { useContext, useEffect, useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import type { DroppedRecordRef } from '../../../../shared/record-drop'
 import { topicOnDrop, withPendingRecord } from '../recordDrop'
@@ -50,9 +50,7 @@ import { Button, Callout } from '../../../shared/ui/primitives'
 import { appLineOf } from '../../../../shared/own-words'
 import { ToolApprovalBanner } from './ToolApprovalBanner'
 import { ChatInput } from './ChatComposer'
-import { QueuedSendChips } from './QueuedSendChips'
 import { useQueuedSendChips } from '../hooks/useQueuedSendChips'
-import { ConversationSearchBar } from './ConversationSearchBar'
 import { LongConsultationHint } from './LongConsultationHint'
 import { carryOnText, isLongConsultation } from '../consultationLength'
 import { queueHeld, type SendWhileWorking } from '../queuedSends'
@@ -76,6 +74,11 @@ import { useRelayDelivery } from '../hooks/useRelayDelivery'
 import { isAutomaticConsultation } from '../automaticConsultationsStore'
 import { useAuthStore } from '../../../stores/authStore'
 import { relayMarkOfId, type RelayOffer } from '../../../../shared/relay'
+
+// Shown only now and then (sends while the AI works, ⌘F): loaded when first needed, not at start (the startup bundle's
+// budget, testing.md). The long-consultation line stays: arriving late it would move a restored conversation's view.
+const QueuedSendChips = lazy(() => import('./QueuedSendChips').then(m => ({ default: m.QueuedSendChips })))
+const ConversationSearchBar = lazy(() => import('./ConversationSearchBar').then(m => ({ default: m.ConversationSearchBar })))
 
 // One chat tab: a conversation with the agent. A composition of hooks
 // (hooks/, one concern each, in the order useChat needs them) and
@@ -909,7 +912,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         onShowHandoff={!kept && currentCompany?.id && appSessionIdRef.current ? () => handoffRef.current?.open() : undefined}
       />
       {!kept && currentCompany?.id && appSessionIdRef.current && <HandoffControl ref={handoffRef} companyId={currentCompany.id} sessionId={appSessionIdRef.current} active={isShown} />}
-      {searchOpen && !kept && <ConversationSearchBar messages={messages} containerRef={messagesContainerRef} onReveal={revealHit} onClose={() => setSearchOpen(false)} />}
+      {searchOpen && !kept && <Suspense fallback={null}><ConversationSearchBar messages={messages} containerRef={messagesContainerRef} onReveal={revealHit} onClose={() => setSearchOpen(false)} /></Suspense>}
       {kept?.strip}
 
 
@@ -982,7 +985,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
             onDismiss={() => setLongHintDismissed(true)}
           />
         )}
-        <QueuedSendChips {...queuedChips} />
+        {queuedChips.items.length > 0 && <Suspense fallback={null}><QueuedSendChips {...queuedChips} /></Suspense>}
         <div className="px-3 pt-1 pb-3">
           <ChatInput
             initialDraft={draftInputRef.current}
