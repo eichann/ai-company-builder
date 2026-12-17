@@ -36,7 +36,7 @@ export const MAIL_WORDS = {
   slackDraft: 'Slack の返事の下書き',
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
   /** A colleague's Slack reply the member may read: never 「あなたとして」. */
-  slackWhereOthers: '元の Slack のスレッドに、送った人として返したものです。',
+  slackWhereOthers: '元の Slack のスレッドへの、ほかの人の返事です。',
   sendButton: '確かめて送る',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
   sendNow: '送る',
@@ -168,7 +168,7 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     linkCount: typeof d.linkCount === 'number' ? d.linkCount : 0,
     meetingId: nul(d.meetingId, 80), bundleId: nul(d.bundleId, 80), sentAt: nul(d.sentAt, 40), providerMessageId: nul(d.providerMessageId, 100),
     // Absent or malformed: not the member's own (never told to the AI as theirs).
-    byMe: d.byMe === true,
+    ...(typeof d.byMe === 'boolean' ? { byMe: d.byMe } : {}),
     lastChangedBy: d.lastChangedBy === 'ai' ? 'ai' : 'human', updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt.slice(0, 40) : '',
     ...readAwaitReply(d.awaitReply),
     attachments: readAttachments(d.attachments),

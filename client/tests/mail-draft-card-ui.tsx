@@ -190,6 +190,10 @@ const othersUnknownSlack: OutboundMailView = {
   interactionId: 'interaction-0c0c0c0c0c0c0c0c', meetingId: null, awaitReply: undefined, body: '承知しました。明日までにお送りします。',
 }
 const othersUnknownSlackCard: MailDraftCard = { ...card, id: 'card-others-slack', draft: othersUnknownSlack }
+// The member's own unknown mail on a card stored before the server said `byMe`: still theirs to answer.
+const storedUnknown: OutboundMailView = { ...draft, id: 'outbound_message-0d0d0d0d0d0d0d0d', state: 'unknown', subject: '前に保存したカード', awaitReply: undefined }
+delete storedUnknown.byMe
+const storedUnknownCard: MailDraftCard = { ...card, id: 'card-stored-unknown', draft: storedUnknown }
 
 const message: UIMessage = {
   id: 'm', role: 'assistant',
@@ -202,6 +206,7 @@ const message: UIMessage = {
     { type: 'text', text: '開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-6', data: staleFilesCard },
     { type: 'text', text: 'もう1枚、開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-7', data: staleOpenCard },
     { type: 'text', text: '同僚の Slack の返事です。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-8', data: othersUnknownSlackCard },
+    { type: 'text', text: '前に保存したカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-9', data: storedUnknownCard },
   ] as UIMessage['parts'],
 }
 

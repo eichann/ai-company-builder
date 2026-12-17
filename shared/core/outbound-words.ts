@@ -74,17 +74,18 @@ export function bodyGoneText(channel: OutboundChannel, state: OutboundMailState)
  * again (`mail_draft_show`) or made / changed / reused by a tool (`mail_draft_create` / `mail_draft_update`: a reused
  * meeting mail or a file update can answer one that already went, so the state decides there too).
  */
-export function mailToAiText(m: { channel: OutboundChannel; state: OutboundMailState; byMe: boolean; from: string }, how: 'shown' | 'made'): string {
+export function mailToAiText(m: { channel: OutboundChannel; state: OutboundMailState; byMe?: boolean; from: string }, how: 'shown' | 'made'): string {
+  const mine = m.byMe === true // absent → never claimed as the member's own
   const w = OUTBOUND_CHANNEL_WORDS[m.channel]
   const head = how === 'shown' ? 'Shown again to the member as a new card here; nothing was changed.' : 'Shown to the member as a card.'
-  const who = m.byMe ? 'The member' : `Another member of the company (from ${m.from}), not this member,`
+  const who = mine ? 'The member' : `Another member of the company (from ${m.from}), not this member,`
   switch (m.state) {
     case 'draft':
       return `${head} It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. ${how === 'shown' ? 'Change it only if the member asks (mail_draft_update with this version as expectedVersion).' : 'To change it, call mail_draft_update with this version as expectedVersion.'}`
     case 'sent':
-      return `${head} ${who} sent this ${w.aiWhat} earlier.${m.byMe ? '' : ' Never say this member sent it.'}`
+      return `${head} ${who} sent this ${w.aiWhat} earlier.${mine ? '' : ' Never say this member sent it.'}`
     case 'unknown':
-      return m.byMe
+      return mine
         ? `${head} Whether this ${w.aiWhat} arrived is unknown: the member checks ${w.aiWhereToCheck} and answers on the card. Do not send or redraft it unless asked.`
         : `${head} ${who} tried to send this ${w.aiWhat}; whether it arrived is unknown (that member checks ${w.aiWhereToCheck}). Never say this member sent it.`
     case 'discarded':

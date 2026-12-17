@@ -71,7 +71,7 @@ function MailContent({ draft, body }: { draft: OutboundMailView; body?: ReactNod
   if (draft.channel === 'slack') {
     return (
       <div className="mt-2">
-        <p className="text-xs text-gray-500 dark:text-zinc-400">{draft.byMe ? MAIL_WORDS.slackWhere : MAIL_WORDS.slackWhereOthers}</p>
+        <p className="text-xs text-gray-500 dark:text-zinc-400">{draft.byMe !== false ? MAIL_WORDS.slackWhere : MAIL_WORDS.slackWhereOthers}</p>
         {body ?? (draft.body !== null
           ? <pre aria-label="本文" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-50 p-2 font-sans text-xs text-gray-800 dark:bg-zinc-900 dark:text-zinc-200">{draft.body}</pre>
           : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft.channel, draft.state)}</p>)}
@@ -400,7 +400,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
 
       {notice && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS[notice.tone]}`}>{notice.text}</div>}
       {draft.state === 'sent' && draft.awaitReply?.chosenUntil && <p className="mt-2 text-xs text-gray-600 dark:text-zinc-400">{MAIL_WORDS.waitingReply(awaitDayLabel(draft.awaitReply.chosenUntil))}</p>}
-      {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{unknownText(draft.channel, draft.byMe)}</p>}
+      {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{unknownText(draft.channel, draft.byMe !== false)}</p>}
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {needsConsent && <>
@@ -441,7 +441,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <button type="button" className={BUTTON} disabled={busy} onClick={() => setStep('view')}>{earlier ? MAIL_WORDS.dontSend : 'やめる'}</button>
         </>}
         {/* Only its sender answers whether it went (the server refuses anyone else). */}
-        {draft.state === 'unknown' && draft.byMe && <>
+        {draft.state === 'unknown' && draft.byMe !== false && <>
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void resolve(true)}>{MAIL_WORDS.wasSent}</button>
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void resolve(false)}>{MAIL_WORDS.wasNotSent}</button>
         </>}
