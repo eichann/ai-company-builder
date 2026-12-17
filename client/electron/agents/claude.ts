@@ -733,7 +733,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // `autoCompactEnabled` (measured 2026-11-30); an env `CLAUDE_CODE_AUTO_COMPACT_WINDOW` / `DISABLE_AUTO_COMPACT` or a
           // managed setting still wins, which the read-back reports (watchClaudeCompaction). Top level, not `modelSettings`:
           // CLI 2.1.250 ignores the per-model key.
-          ...(webResearch || sandboxed || unattended || withPreset || compactionWindow || ownDenied.length > 0 ? { settings: {
+          // 「考えたこと」 with words in it (`showThinkingSummaries`): left to the default, newer models send their thinking
+          // `omitted` — an empty block — and every reply showed empty folds (measured 2026-12-17, CLI 2.1.347, Opus 5.5). A
+          // setting, not the SDK's `thinking: { display: 'summarized' }`: that becomes `--thinking-display`, which a CLI
+          // before 2.1.94 refuses at start (「unknown option」, measured on 2.1.76), where an unknown setting is ignored.
+          // Not in an unattended step: nobody reads it there, and the screen drops an empty one.
+          settings: {
             ...(webResearch || sandboxed || unattended || ownDenied.length > 0 ? { permissions: { deny: [...new Set([
               ...(webResearch ? CLAUDE_BUILTIN_WEB_TOOLS : []),
               // Only its own read tools (とまり): the rest denied too, a second layer under the allowlist.
@@ -744,7 +749,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             ])] } } : {}),
             ...(withPreset ? { includeGitInstructions: false } : {}),
             ...(compactionWindow ? { autoCompactWindow: compactionWindow, autoCompactEnabled: true } : {}),
-          } } : {}),
+            ...(unattended ? {} : { showThinkingSummaries: true }),
+          },
           // The company sandbox (agent-sandbox.md): --settings layer, so the company
           // repository's .claude/settings.json cannot loosen it (strictAllowlist,
           // allowUnsandboxedCommands: false). failIfUnavailable: a CLI that cannot

@@ -21,7 +21,7 @@ import { SECOND_OPINION_PART_TYPE, readSecondOpinionRecord, type SecondOpinionRe
 import { BrokerKeyNeededCard } from './BrokerKeyNeededCard'
 import { GoogleGrantNeededCard } from './GoogleGrantNeededCard'
 import { brokerKeyNeedsOf, googleGrantNeedsOf } from '../relayNeeds'
-import { planParts } from '../toolRows'
+import { hasThinkingWords, planParts } from '../toolRows'
 import { turnSummaryOf, type TurnSummary } from '../turnSummary'
 import { ToolRunGroup } from './ToolRows'
 import { REPLY_NOT_ANSWERED_LINE, splitReply, type ReplySplit } from '../../../../shared/reply-answer'
@@ -140,7 +140,7 @@ export function AssistantMessageParts({ parts, isStreaming, markdown, foldNotes,
   const [workOpen, setWorkOpen] = useState(false)
   const folded = !!summary && !workOpen
   // The summary stands where the first folded thing stood.
-  const firstFolded = folded ? plan.find(item => item.kind === 'run' || item.part.type === 'reasoning' || (item.part.type === 'text' && workNotes.has(item.index)))?.key : undefined
+  const firstFolded = folded ? plan.find(item => item.kind === 'run' || hasThinkingWords(item.part) || (item.part.type === 'text' && workNotes.has(item.index)))?.key : undefined
   // Searched once the reply has ended (not per streamed chunk): a "no key" answer → a 「自分の鍵」 card.
   const keyNeeds = useMemo(() => (isStreaming ? [] : brokerKeyNeedsOf(parts)), [parts, isStreaming])
   const grantNeeds = useMemo(() => (isStreaming ? [] : googleGrantNeedsOf(parts)), [parts, isStreaming])
@@ -155,13 +155,15 @@ export function AssistantMessageParts({ parts, isStreaming, markdown, foldNotes,
     <>
       {plan.map(item => {
         if (folded && summary) {
-          const work = item.kind === 'run' || item.part.type === 'reasoning' || item.part.type === 'step-start' || (item.part.type === 'text' && workNotes.has(item.index))
+          const work = item.kind === 'run' || hasThinkingWords(item.part) || item.part.type === 'step-start' || (item.part.type === 'text' && workNotes.has(item.index))
           if (work) return item.key === firstFolded ? <WorkSummaryLine key={`summary:${item.key}`} summary={summary} onOpen={() => setWorkOpen(true)} /> : null
         }
         if (item.kind === 'run') return <ToolRunGroup key={item.key} item={item} />
         const { part, index } = item
         const isLastPart = index === lastIndex
         if (part.type === 'reasoning') {
+          // No words (thinking sent `omitted`): 「考えています…」 only while it is the latest part of a reply being written.
+          if (!hasThinkingWords(part) && !(isStreaming && isLastPart)) return null
           return <ThinkingBlock key={item.key} content={part.text} isStreaming={isStreaming && isLastPart} />
         }
         if (part.type === 'text' && split && notes.has(index)) {

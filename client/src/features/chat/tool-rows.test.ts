@@ -109,6 +109,20 @@ test('runs collapse only above the threshold and keep the tail and running rows 
   assert.equal((split[0] as RunItem).items.length, 30)
 })
 
+// Thinking sent `omitted` comes as reasoning parts with no words between calls: live they split the calls into separate
+// rows, which the restored history (no empty thinking kept) then grouped differently (Codex review).
+test('thinking with no words does not split a run of calls, but stays as the last part (「考えています…」)', () => {
+  const reasoning = (t: string): Part => ({ type: 'reasoning', text: t })
+  const read = (id: string) => tool(id, 'Read', 'output-available', { input: { file_path: `/x/${id}.md` } })
+  const plan = planParts([read('r1'), reasoning(''), read('r2'), reasoning(' \n'), read('r3'), text('答え')])
+  assert.deepEqual(plan.map(p => p.kind), ['run', 'part'])
+  const items = (plan[0] as RunItem).items
+  assert.deepEqual(items.map(i => i.kind), ['same'], 'grouped as the restored history groups them')
+  assert.deepEqual(planParts([read('r1'), reasoning('単価を比べる'), read('r2')]).map(p => p.kind), ['run', 'part', 'run'])
+  const thinkingNow = planParts([read('r1'), reasoning('')])
+  assert.deepEqual(thinkingNow.map(p => p.kind), ['run', 'part'])
+})
+
 test('Codex / api-key messages without parent metadata stay flat and in order', () => {
   const parts: Part[] = [text('a'), tool('c1', 'Bash', 'output-available', { input: { command: 'ls' } }), tool('c2', 'Write', 'output-error'), text('b')]
   const plan = planParts(parts)
