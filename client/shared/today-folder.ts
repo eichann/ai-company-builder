@@ -90,19 +90,53 @@ export function todayFolderPath(
   return `${departmentFolder}/${PERSONAL_FOLDER}/${fill(usableTodayFolderShape(options.shape), y, m, d)}`
 }
 
+/** The company's day (`YYYY-MM-DD`) a today folder is for. */
+export function todayFolderDay(nowMs: number, timeZone: string = DEFAULT_COMPANY_TIME_ZONE): string {
+  return dayWindow(nowMs, timeZone).date
+}
+
 /**
- * Today's folder for each shape the member may already have used today: theirs first, then the one
- * they had before it, then the presets (one entry per distinct path). The app keeps using one that is already there, so changing
+ * The shapes the member replaced on one company day (audit 12-17 H14): any of them may already hold today's folder, so
+ * changing the shape twice in a day (A → B → C) still finds A's folder. Kept on this PC (`todayFolderSetting`) as JSON;
+ * a day other than today's means none. '' stands for the standard. The newest 20 are kept (no member changes it more
+ * often in a day).
+ */
+export interface TodayShapesReplaced { day: string; shapes: string[] }
+/** More than a member changes in one day; the oldest go first. */
+const MAX_SHAPES_REPLACED = 20
+
+/** What to keep after the member replaced `replaced` (null = the standard) on `day`. */
+export function shapesReplacedAfter(kept: string | null, replaced: string | null, day: string): TodayShapesReplaced {
+  const today = shapesReplacedOn(kept, day)
+  const shape = replaced ?? ''
+  return { day, shapes: [...today.filter(s => s !== shape), shape].slice(-MAX_SHAPES_REPLACED) }
+}
+
+/** The shapes replaced on `day`, newest last; anything unreadable or of another day → none. */
+export function shapesReplacedOn(kept: string | null, day: string): string[] {
+  if (!kept) return []
+  try {
+    const value = JSON.parse(kept) as Partial<TodayShapesReplaced>
+    if (value?.day !== day || !Array.isArray(value.shapes)) return []
+    return value.shapes.filter((s): s is string => typeof s === 'string' && s.length <= MAX_TODAY_FOLDER_SHAPE_CHARS).slice(-MAX_SHAPES_REPLACED)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Today's folder for each shape the member may already have used today: theirs first, then every one
+ * they replaced today (newest first), then the presets (one entry per distinct path). The app keeps using one that is already there, so changing
  * the shape (or the standard changing with an update) never splits a day: the new shape starts with
  * the next day.
  */
 export function todayFolderCandidates(
   departmentFolder: string,
   nowMs: number,
-  options: { shape?: string | null; previousShape?: string | null; timeZone?: string } = {},
+  options: { shape?: string | null; replacedToday?: readonly string[]; timeZone?: string } = {},
 ): string[] {
-  const previous = options.previousShape ? [usableTodayFolderShape(options.previousShape)] : []
-  const shapes = [usableTodayFolderShape(options.shape), ...previous, ...TODAY_FOLDER_PRESETS.map(p => p.shape)]
+  const replaced = [...(options.replacedToday ?? [])].reverse().map(usableTodayFolderShape)
+  const shapes = [usableTodayFolderShape(options.shape), ...replaced, ...TODAY_FOLDER_PRESETS.map(p => p.shape)]
   return [...new Set(shapes.map(shape => todayFolderPath(departmentFolder, nowMs, { shape, timeZone: options.timeZone })))]
 }
 

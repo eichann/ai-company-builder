@@ -74,6 +74,8 @@ export interface InboxRepository {
   addReached(interactionId: string, userIds: string[]): void
   /** Which of these interactions a received message reached this member on (`addReached`, or a received message they reported). */
   reachedOf(interactionIds: string[], userId: string): string[]
+  /** Which of these interactions hold a received message (direction `in`): their words are now on it (approval-access.ts). */
+  receivedOn(interactionIds: string[]): string[]
 
   connection(userId: string, channel: InboxChannel): InboxConnectionRow | null
   connections(userId: string): InboxConnectionRow[]

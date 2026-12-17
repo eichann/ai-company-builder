@@ -56,11 +56,10 @@
  */
 import type { RecipientSource, VerifiedRecipient } from '../core/mail'
 import type { SourceKind } from '../core/source-slots'
+import type { OutboundChannel, OutboundMailState } from '../core/outbound-words'
 
-export type OutboundMailState = 'draft' | 'sent' | 'unknown' | 'discarded'
-
-/** Where it goes: a mail, or a reply in a Slack thread. */
-export type OutboundChannel = 'email' | 'slack'
+/** The states and where it goes (a mail, or a reply in a Slack thread): one list with their words, `core/outbound-words.ts`. */
+export type { OutboundChannel, OutboundMailState }
 
 export interface MailRecipientView extends VerifiedRecipient {
   /** An address outside the company's domain that no earlier sent mail of the company went to (「この宛先に送るのは初めてです」). */
@@ -81,6 +80,13 @@ export interface OutboundMailView {
   interactionId: string | null
   /** The member's Google account (their ACB email); for Slack, the address their Slack permission is for. */
   from: string
+  /**
+   * The member asking made it (its author). False for a colleague's sent mail they read in full (`GET /outbound/:id`):
+   * the AI is never told that such a mail is the member's own. The server always says it; absent only on a card stored
+   * before it did: the AI then takes it as not the member's, the card as theirs (every card stored before was the
+   * author's own consultation's, and the server refuses anyone else's 送られていた／送られていなかった anyway).
+   */
+  byMe?: boolean
   to: MailRecipientView[]
   cc: MailRecipientView[]
   subject: string

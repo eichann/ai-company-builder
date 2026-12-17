@@ -8,7 +8,7 @@ import {
   type ApplyEntry, type DealChoice, type HandedItem, type ItemStatus, type SetUpdateItem, type SetUpdateValue, type UpdateTarget,
 } from '../../../shared/after-meeting'
 import { outsideTitle, OUTSIDE_TITLE_NOTE } from '../../../../shared/core/outside-text'
-import { SET_WATCH_CLOSE_DATE, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, isDayValue } from '../../../shared/ai-turn-steps/set-watch'
+import { SET_WATCH_CLOSE_DATE, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, isDayValue, normalizeSetItemValue, setItemValueKind } from '../../../shared/ai-turn-steps/set-watch'
 import { BUNDLE_PROPOSAL_TOOL_NAME } from '../../../shared/minutes-app'
 /** The outside system's stored write target and its name on this card (set-watch.ts: one place each). */
 export { SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET }
@@ -59,9 +59,11 @@ export function draftsFrom(items: readonly SetUpdateItem[], applies: readonly Ap
   for (const a of applies) {
     for (const h of a.items ?? []) {
       const key = itemKey(h)
+      // What an earlier press handed on is received like the AI's file (an older build handed a 金額 as text on).
+      const 値 = normalizeSetItemValue(setItemValueKind(h.書き先, h.項目), h.値)
       const at = out.findIndex(d => d.key === key)
-      if (at >= 0) out[at] = { ...out[at], 値: h.値 }
-      else out.push({ key, 書き先: h.書き先, 取引: h.取引, 項目: h.項目, 値: h.値, proposed: null, on: true, shareReason: false, shareQuote: false })
+      if (at >= 0) out[at] = { ...out[at], 値 }
+      else out.push({ key, 書き先: h.書き先, 取引: h.取引, 項目: h.項目, 値, proposed: null, on: true, shareReason: false, shareQuote: false })
     }
   }
   return out
@@ -77,34 +79,65 @@ export function edited(d: DraftItem): boolean {
   return d.proposed !== null && JSON.stringify(d.proposed) !== JSON.stringify(d.値)
 }
 
-/** The value as one line of the card and the last check. */
+/**
+ * The value as one line — the card, the AI's value beside an edit, the last check before an apply and the coefficient sheet's
+ * undo all read this one copy (H11, 2026-12-17: it dropped the year, so 2027-12 read 「12月」 where it was written).
+ * Each month with its year, as it will be written: 「2027年12月 300,000」.
+ */
 export function valueText(v: SetUpdateValue): string {
-  if (typeof v === 'number') return v.toLocaleString('ja-JP')
+  if (typeof v === 'number') return numberText(v)
   if (typeof v === 'string') return v
-  return v.map(x => `${Number(x.月.slice(5))}月 ${x.金額.toLocaleString('ja-JP')}`).join('・')
+  return v.map(x => `${monthText(x.月)} ${Number.isFinite(x.金額) ? numberText(x.金額) : '（金額なし）'}`).join('・')
 }
 
-/** What kind of editor an item's value takes. */
+/** Every digit kept (`toLocaleString` alone rounds to three decimals: 0.0001 read 「0」); one it would still round, as JSON writes it. */
+function numberText(n: number): string {
+  const t = n.toLocaleString('ja-JP', { maximumFractionDigits: 20 })
+  return Number(t.replace(/,/g, '')) === n ? t : String(n)
+}
+
+function monthText(month: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(month)
+  return m ? `${m[1]}年${Number(m[2])}月` : month || '（月なし）'
+}
+
+/** What kind of editor an item's value takes: its item's kind first (set-watch.ts `setItemValueKind`), then the value's shape. */
 export function editorOf(d: Pick<DraftItem, '書き先' | '項目' | '値'>): 'stage' | 'date' | 'number' | 'months' | 'long' | 'text' {
   if (d.書き先 === SET_WATCH_OUTSIDE_TARGET && d.項目 === '確度') return 'stage'
-  if (isCloseDate(d)) return 'date'
-  if (Array.isArray(d.値) || d.項目 === '計上月') return 'months'
-  if (typeof d.値 === 'number' || d.項目 === '金額') return 'number'
-  if (d.項目 === '商談の記録' || (typeof d.値 === 'string' && d.値.length > 60)) return 'long'
+  const kind = setItemValueKind(d.書き先, d.項目)
+  if (kind === 'day') return 'date'
+  if (kind === 'months') return 'months'
+  if (kind === 'money') return 'number'
+  if (kind !== 'text' && Array.isArray(d.値)) return 'months'
+  if (kind !== 'text' && typeof d.値 === 'number') return 'number'
+  if (d.項目 === '商談の記録' || (typeof d.値 === 'string' && (d.値.length > 60 || d.値.includes('\n')))) return 'long'
   return 'text'
 }
 
-function isCloseDate(d: Pick<DraftItem, '書き先' | '項目'>): boolean {
-  return d.書き先 === SET_WATCH_OUTSIDE_TARGET && d.項目 === SET_WATCH_CLOSE_DATE
-}
-
-/** A value the member typed, checked as the file's own rule (the AI reads it back as data); 受注予定日 is a day. */
+/**
+ * A value checked as the file's own rule and its item's kind (the AI reads it back as data). A value not of its kind — a 金額
+ * that is not a number, a 計上月 that is not months — says why and is never applied (`itemsToApply`), so the editor never
+ * shows an empty field for a value that would still be written.
+ */
 export function valueProblem(v: SetUpdateValue, of?: Pick<DraftItem, '書き先' | '項目'>): string | null {
-  if (of && isCloseDate(of)) return isDayValue(v) ? null : '日付を選んでください。'
+  const kind = of ? setItemValueKind(of.書き先, of.項目) : 'any'
+  if (kind === 'day') return isDayValue(v) ? null : '日付を選んでください。'
+  if (kind === 'money' && typeof v !== 'number') return `金額は数字で入れてください（いまの値「${shown(v)}」は数字として読めません）。`
+  if (kind === 'months' && !Array.isArray(v)) return `計上月は月と金額の組で入れてください（いまの値「${shown(v)}」は月と金額として読めません）。`
+  if (kind === 'text' && typeof v !== 'string') return `文で入れてください（いまの値「${shown(v)}」は文ではありません）。`
   if (typeof v === 'number') return Number.isFinite(v) ? null : '数字を入れてください。'
   if (typeof v === 'string') return v.trim().length === 0 ? '値を入れてください。' : v.length > 2000 ? '2000字までにしてください。' : null
   if (v.length === 0) return '計上月を1つ以上入れてください。'
   return v.every(x => /^\d{4}-(0[1-9]|1[0-2])$/.test(x.月) && Number.isFinite(x.金額)) ? null : '月と金額を入れてください。'
+}
+
+function isCloseDate(d: Pick<DraftItem, '書き先' | '項目'>): boolean {
+  return setItemValueKind(d.書き先, d.項目) === 'day'
+}
+
+function shown(v: SetUpdateValue): string {
+  const t = typeof v === 'string' ? v : JSON.stringify(v)
+  return t.length > 40 ? `${t.slice(0, 40)}…` : t
 }
 
 /** The items ［項目を足す］ offers: the outside system's fixed list, or a coefficient sheet's line the member names. */

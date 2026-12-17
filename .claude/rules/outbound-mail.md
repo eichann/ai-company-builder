@@ -181,9 +181,10 @@ In this order, nothing sent unless all pass:
    outside any まとまり is not company-wide (audit B-M2, `outbound-mail.test.ts` "a department
    task's mail outside any まとまり"); links `bundle` and, when the まとまり links a 相手 the sender reads, `counterpart`). 4xx / 429 / not sent → stays `draft` (409 `SEND_REFUSED` / 503
    `GOOGLE_UNAVAILABLE`). A lost answer or a 5xx → `unknown`
-   「届いたか分かりません。Gmail の送信済みを確かめてください。」; ACB does not look in Gmail's sent mail (受信を読む
-   reads the inbox only, and only for a member who allowed it), so the person answers `POST …/resolve { sent }`: true → `sent`, false →
-   `draft` (sending again is a new 「確かめて送る」).
+   「届いたか分かりません。Gmail の送信済みを確かめてください。」 (a Slack reply: 「…Slack のスレッドを確かめてください。」,
+   "Words by channel and state"); ACB never decides such a send by itself — 受信を読む takes in the member's inbox and
+   sent mail (`inbox.md`), but an `unknown` send is never matched against it — so the person answers
+   `POST …/resolve { sent }`: true → `sent`, false → `draft` (sending again is a new 「確かめて送る」).
 
 The AI emergency stop does not block a person's send (design §4-5); the Google stops do. It
 does stop the AI's drafting: every record token is refused while the company's AI is stopped
@@ -215,7 +216,8 @@ company's time zone (`timeZoneOf`, as the job proposals; Japan by default, `DEFA
   a second server process or a retry changes nothing; another member's or another company's sends never count.
 - At the limit: 429 `rate-limited`, `code: 'DAILY_SEND_LIMIT'`, `limit`, `sentToday`, `resetsAt` (the next
   company midnight, ISO), `Retry-After`, and `error`
-  「今日はもう 300 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。」 —
+  「今日は 300 回送ろうとしました（届かなかったものも数えます）。1日に送れる回数を超えるため、明日 0:00 からまた送れます。何も送っていません。」
+  — it counts attempts, so it never says they were all sent (audit 2026-12-17 H07; the field keeps its wire name `sentToday`) —
   nothing sent, no send row, the draft stays `draft`. A press on a draft whose send is live (`sending` / `sent` / `unknown`)
   still answers 409 `SEND_IN_PROGRESS` first, so the card reads it again rather than saying nothing was sent. Released cards show a status < 500's `error` as is
   (`ipc.ts` `call`), so no app change is needed. The AI never sends (it drafts), so nothing changes for it.
@@ -299,11 +301,21 @@ received mail is never narrowed by it (below). Words and levels: `shared/core/ma
 - **What is made from it** (`MAIL_DERIVED_TYPES`: a `reply_request`, which copies the 「やりとり」's subject into its
   title — the 返事待ち of 「返事を待つ」 (`inbox.awaitOwnMessage`), or one made when their answer came) is read exactly as
   the 「やりとり」 it links to (`interaction` link); also default deny. Its stub's title is 「送ったメールの返事のお願い」
-  (`mailStubTitle`). A task made from a message is written by its maker, not copied, and reads by its place.
-- **Received mail is never narrowed**: their reply continues the sent mail's 「やりとり」 (one per thread, inbox.md), and
-  every member it reached — its reporter and the members in its To / CC, or another mailbox that reported the same
-  message (`inbox_message_reached`, `inbox.addReached` / `reachedOf`; older rows: a received message's `reporter_id`)
-  — reads that 「やりとり」 (and what is made from it) in full whatever the level. Others still read it by the setting.
+  (`mailStubTitle`). A task made from a message is written by its maker, not copied: by the AI, the member's own (`records.md` "Where the AI puts a request"); by a person, where they put it.
+- **Received mail is its recipients' alone** (owner decision 2026-12-13; audit F01 2026-12-17): their reply continues the
+  sent mail's 「やりとり」 (one per thread, inbox.md), and from then on its title and the AI's reasons may come from their
+  words. So once a received message is on it (`inbox.receivedOn`: an `inbox_messages` row with direction `in`), the
+  「やりとり」 (and what is made from it, its 返事待ち) is read **in full only by a member the reply reached** — its reporter
+  and the members in its To / CC, or another mailbox that reported the same message (`inbox_message_reached`,
+  `inbox.addReached` / `reachedOf`; older rows: a received message's `reporter_id`) — whatever the level, and by
+  **everyone else at most as a stub** (the sender and the sent mail's other parties too, and every reader of the place
+  under A; nothing where the mail itself shows nothing). One rule, `receiptReading(asMail, reached, received)`
+  (`shared/core/mail-visibility.ts`), applied in `concernedReadingOf`, so every road above gets it. A 「やりとり」 with only
+  our own message on it (「返事を待つ」) reads as its mail. **One exception, for work**: a 返事のお願い whose assignee is the
+  viewer (the sender's own 返事待ち) is read in full by them although the reply did not reach them — it is theirs to finish,
+  and their own AI reads the thread only with their own mailbox (Codex review of F01); the 「やりとり」 itself stays a stub
+  for them. The sent mail itself (`outbound_message`) is unchanged. Test: `outbound-mail.test.ts` 「their reply is its
+  recipients' alone」, 「a reply that did not reach the sender」 (mutation-checked).
 - **「初めての相手」** (`firstTime` on recipients) counts only the sends the asker reads in full (`sentDomainsFor`):
   a send kept from them by the setting never shows through as 「この相手には送ったことがある」.
 - **The mail's own API follows the setting** (`openable` in `services/outbound-mail.ts`): `GET /outbound/:id` (also
@@ -323,7 +335,8 @@ received mail is never narrowed by it (below). Words and levels: `shared/core/ma
   other reader of the place / non-reader on the item, the mail's own API, its 「やりとり」, text search, a type listing, the count, history,
   notices, the contact card, the AI's item and query; the stub's fields; the duplicate-send answer under B and C;
   owner / admin only, widen needs the confirmation, history; the backfill at every startup; the receipt and its tie
-  together; the 返事待ち per level; their reply read by a member it reached; 「初めての相手」 per level — mutation-checked), `admin/tests/mail-visibility.test.tsx`, the permission matrix and admin contract rows.
+  together; the 返事待ち per level; their reply read by a member it reached, and by a party it did not reach only as a stub under
+  every level (F01); 「初めての相手」 per level — mutation-checked), `admin/tests/mail-visibility.test.tsx`, the permission matrix and admin contract rows.
 
 ## One send per source (owner decision 2026-11-06, design 「出どころの枠」 §10 order 1)
 
@@ -593,7 +606,8 @@ changes after the person looked).
   token (the AI attaches the Skill's output; it still cannot send); **downloading**
   (`GET …/attachments/:sha256`, `application/pdf`, `Content-Disposition: attachment`, `no-store`,
   `nosniff`) with the session only, and only a file of the current version: the person opens exactly
-  what will be sent. Anyone else / another company / a missing id: the same 404 `MAIL_NOT_FOUND`; a
+  what will be sent — the author, and once it went a member who reads that sent mail in full (`openable`, "Who reads
+  a sent mail"). Anyone else / another company / a missing id: the same 404 `MAIL_NOT_FOUND`; a
   file the version does not name: 404 `ATTACHMENT_NOT_FOUND`; bytes deleted: 410 `ATTACHMENT_GONE` (with the
   sentence of the rule that took them, below).
 - **Released apps** (the compatibility choice): the hash alone is not proof that the person saw
@@ -612,7 +626,7 @@ changes after the person looked).
   upload `gmailCallAllowed` lets through (`google-connector.md`). Without files: the plain `raw`
   send, byte for byte as before. Never retried.
 - **Retention** (no size quota: per mail 3 PDFs / 10 MB, nothing per company — owner decision
-  2026-12-14, audit 2026-12-05 中12; no daily send count either, not decided): the bytes go with the body
+  2026-12-14, audit 2026-12-05 中12; the daily send count is "Daily send limit" above): the bytes go with the body
   (`cleanupBodies`, 30 days after sent / discarded), and **a draft nobody changed for 90 days**
   (`MAIL_DRAFT_FILE_RETENTION_DAYS`, `services/outbound-mail.ts`: no version made since — attaching,
   taking off and editing each make one; never one with a send `sending`, `unknown` or `sent` — the person
@@ -671,6 +685,27 @@ send's `attachmentsShown`, opening only the bytes asked for, a removed file sent
 (files shown, opened, one taken off, listed again at confirm, the send names those shown; a removed copy:
 the reason shown, no open, no ［確かめて送る］; a stale card's refused send or open reads the draft again).
 
+## Words by channel and state (consistency audit 2026-12-17 H01–H03)
+
+What is said about an outgoing message — on the card, in the server's answers and to the member's AI — is read from one
+table, `shared/core/outbound-words.ts` (`OUTBOUND_CHANNEL_WORDS` by channel, `bodyGoneText(channel, state)`,
+`unknownText`, `mailToAiText`), never written per screen: a channel added later is one more row, and
+`client/tests/outbound-words.test.ts` walks every channel × state (× whose it is) so none inherits a mail's words.
+
+- **Result unknown**: mail → 「…Gmail の送信済みを確かめてください。」, Slack → 「…Slack のスレッドを確かめてください。」 — the
+  server's answer, the card shown again later (no notice of its own) and the AI's summary alike. Sent: 「メールを送りました。」 /
+  「Slack に返事を送りました。」.
+- **Body gone** (retention, below): sent → 「本文は送ってから30日たったため…（Gmail の送信済み / Slack のスレッドには残っています）」;
+  discarded → 「本文は、捨ててから30日たったため…」 (never 「送ってから」: a discarded draft may never have gone); a draft or
+  `unknown` (retention never takes theirs) → the neutral 「保存の期間を過ぎたため…」.
+- **Whose it is**: `OutboundMailView.byMe` (author = the member asking). A colleague's sent mail the member reads in full
+  ("Who reads a sent mail") is told to the AI as another member's, with its From, never 「the member sent this」; absent or
+  malformed → not theirs. The AI is told by the real state on **every** tool's answer (`mailToAiText(draft, 'shown' |
+  'made')`), so a reused meeting mail or a file update that answers a message already sent is never 「NOT sent」. The card
+  of a colleague's message says no 「あなたとして」 (Slack), an unknown result 「届いたか分かりません（送った人が確かめます）。」
+  (`unknownText`) and offers no 送られていた／送られていなかった (only the sender answers). The confirm step's last line is
+  the channel's (`confirm`: a Slack reply is not called a mail).
+
 ## Retention (§9 q9)
 
 `cleanupBodies` at startup + every 24 h (`lib/mail-body-retention.ts`, one run per server, each
@@ -709,8 +744,8 @@ Hono change routers (`records.md`). Permission matrix rows + `CROSS` for every `
   `mail_draft_show` (read, Codex too) and, with an act token, `mail_draft_create` /
   `mail_draft_update`; there is no send tool. The AI is told the draft is NOT sent
   (`aiMailSummary`, `recordsInstructions`).
-- `mail_draft_show { id }` changes nothing: it reads the member's own draft (the same 404 for
-  anyone else's) and adds a **new** card with its current version and state at this point of the
+- `mail_draft_show { id }` changes nothing: it reads the member's own draft, or a sent mail they read in full
+  (`openable`, "Who reads a sent mail"; the same 404 for anything else) and adds a **new** card with its current version and state at this point of the
   consultation — a sent / discarded mail shows in that state, without 「確かめて送る」. Earlier cards
   stay as they were. The tool descriptions and `recordsInstructions` tell the AI to use it to
   point the member at an earlier draft and never to edit content just to get a new card (seen in
