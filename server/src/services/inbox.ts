@@ -859,7 +859,10 @@ export function createInboxService(deps: InboxDeps) {
       tidyDrafts(companyId, handle, interaction.id, { kind: 'our_reply', at: msg.occurredAt, by: reporterId }, msg.messageId)
       // Not judged yet (or 確認待ち): the member answered it themselves — nothing is left to do.
       const cur = fieldsOf(handle, interaction.id)
-      if (replies.length === 0 && (cur.state === 'received' || cur.state === 'unsure')) {
+      // Not one written before their newest message (a Sent mail reported late): that message is still to be judged.
+      const newestIn = incomingOf(handle, interaction.id).at(-1)
+      const before = newestIn !== undefined && Date.parse(msg.occurredAt) < Date.parse(newestIn.occurredAt)
+      if (replies.length === 0 && !before && (cur.state === 'received' || cur.state === 'unsure')) {
         logFailure('replied before judged', deps.writer.transition(companyId, {
           recordId: interaction.id, action: INBOX_ACTIONS.memberReplied, expectedVersion: cur.version, to: 'handled',
           fields: { needs_reply: false }, actor: INBOX_ACTOR, note: REPLIED_THERE[msg.channel], quiet: true,
@@ -1541,7 +1544,9 @@ export function createInboxService(deps: InboxDeps) {
         const handle = handleOf(companyId)
         const known = handle.inbox.message(raw.channel, raw.messageId)
         const row = known?.direction === 'out' ? handle.inbox.schedule(known.interactionId) : null
-        if (known && row?.state === 'reading' && row.userId === reporterId && row.createdAt >= known.seenAt) {
+        // …and only while it is her newest message there: a reply she sent after it (a correction) is what counts.
+        const newestOut = known ? handle.inbox.messagesOf(known.interactionId).filter(x => x.direction === 'out').at(-1) : undefined
+        if (known && row?.state === 'reading' && row.userId === reporterId && row.createdAt >= known.seenAt && newestOut?.messageId === known.messageId) {
           settleFromDraft(companyId, handle, known.interactionId, schedule)
         }
       }
@@ -2015,6 +2020,7 @@ export function createInboxService(deps: InboxDeps) {
       logFailure('reply checked', moved)
       // The meeting time: exactly one unambiguous slot → put on her calendar (pending, then the writer); anything else → nothing.
       let schedule: InboxReplyCheckResult['schedule']
+      let pickedMeanwhile = false
       if (moved.ok && reading?.state === 'reading' && reading.userId === member.userId) {
         const at = clock.now()
         // A time read before another reply of hers (`ask` behind the row's): not put — she may have corrected it.
@@ -2035,9 +2041,11 @@ export function createInboxService(deps: InboxDeps) {
             const newest = handle.inbox.messagesOf(recordId).at(-1)
             const now = fieldsOf(handle, recordId)
             if (newest?.direction === 'in' && replyRequestsOf(handle, recordId).length === 0 && now.state === 'handled') {
-              logFailure('continued', deps.writer.transition(member.companyId, {
+              const back = deps.writer.transition(member.companyId, {
                 recordId, action: INBOX_ACTIONS.continued, expectedVersion: now.version, to: 'received', actor: INBOX_ACTOR, note: '', quiet: true,
-              }))
+              })
+              logFailure('continued', back)
+              if (back.ok) pickedMeanwhile = true
             }
           }
         } else if (handle.inbox.moveSchedule(recordId, ['reading'], { state: 'skipped' }, at)) {
@@ -2053,7 +2061,7 @@ export function createInboxService(deps: InboxDeps) {
       }
       // Not archived there: the AI completed those tasks (owner: the AI's judgement alone never archives).
       // The member's own close (自分で確かめる, a task they complete) does.
-      return ok({ interactionId: recordId, state: moved.ok ? 'handled' : 'replied', tasks: results, ...(schedule ? { schedule } : {}) })
+      return ok({ interactionId: recordId, state: pickedMeanwhile ? 'received' : moved.ok ? 'handled' : 'replied', tasks: results, ...(schedule ? { schedule } : {}) })
     },
 
     /** The settings view (GET /inbox-settings): every member reads them; owners and admins change them. */

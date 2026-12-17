@@ -1011,7 +1011,7 @@ describe('their pick of the times her reply proposed', () => {
     expect(stateOf(id).state).toBe('replied')
     inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z' }))
     expect(stateOf(id).state).toBe('replied')
-    expect(ok(await check(id, { outcome: 'proposed', ask: 1 }))).toMatchObject({ schedule: 'proposed' })
+    expect(ok(await check(id, { outcome: 'proposed', ask: 1 }))).toMatchObject({ state: 'received', schedule: 'proposed' })
     expect(stateOf(id).state).toBe('received')
   })
 
@@ -1046,6 +1046,26 @@ describe('their pick of the times her reply proposed', () => {
     inbox.receive('a', 'u-alice', sent(first, { occurredAt: '2026-12-16T01:10:00.000Z' }))
     expect(stateOf(rr).state).not.toBe('closed')
     expect(handle().inbox.schedule(row.id)).toBeNull()
+  })
+
+  it('their pick sent back to her AI, then a Sent mail of hers written before it is reported: the pick is still to be judged', async () => {
+    const { first, id } = answered()
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z' }))
+    expect(ok(await check(id, { outcome: 'proposed', ask: 1 }))).toMatchObject({ state: 'received', schedule: 'proposed' })
+    inbox.receive('a', 'u-alice', sent(first, { occurredAt: '2026-12-16T01:50:00.000Z' }))
+    expect(stateOf(id).state).toBe('received')
+  })
+
+  it('her Sent copy first, then a correction of hers, then ACB\'s late word of the first: the first time is not put', async () => {
+    const { first, pick, id } = await picked()
+    const reply = confirmation(first, pick)
+    inbox.receive('a', 'u-alice', { ...reply, sentFromAcb: undefined } as never)
+    nowMs += 60_000
+    inbox.receive('a', 'u-alice', sent(first, { references: [pick.messageId], occurredAt: '2026-12-16T02:45:00.000Z' }))
+    expect(inbox.receiveOwnReply('a', 'u-alice', reply, PICKED)).toBe('duplicate')
+    await schedules.whenIdle()
+    expect(calls).toEqual([])
+    expect(handle().inbox.schedule(id)?.state).toBe('reading')
   })
 
   it('proposals read for a reading she was asked before another reply of hers: not taken (as a stale time)', async () => {

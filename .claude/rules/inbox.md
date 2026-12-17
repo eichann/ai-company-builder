@@ -540,7 +540,13 @@ directly — her Sent mail, her Slack message: `continueThread`), ACB puts an ev
   first message's writer was known, so no reply after their second mail counted (their pick is always a second mail).
   **Their pick arriving while her AI still checks the proposals** (the 来た連絡 in 「返事のあとを確かめる」): when the check
   answers `proposed`, nothing is open about it and their message is the newest, the 来た連絡 goes back to 届いた
-  (`continued`) for her AI to judge — never left unseen.
+  (`continued`) for her AI to judge — never left unseen (the check answers `state: received`, and the step counts 届いた
+  as done: `reply-check.ts` `settle.done`). A Sent mail of hers written before their newest message, reported late, does
+  not mark an unjudged 来た連絡 handled. ACB's late word of a reply (the `duplicate` path) settles its time only while that
+  reply is her newest message there (a correction sent after it is what counts). Limits (Codex review round 2, left as
+  they are): a pick arriving while a 返事のお願い of hers is 確かめ中 is read by the follow-up's check only if it reads the
+  thread after it came; an automatic reply (out of office) arriving during the proposals check also sends the 来た連絡 back
+  to her AI, which then judges it 返事は要らない.
 - **Reading** (the `reply-check` step on her PC): `item.replyCheck.schedule { timeZone, ask }` asks it; `inbox_reply_check`'s
   `schedule` answers `{ outcome: one, ask, date, start, end, weekday? }` / `none` / `unclear` / `proposed` (her reply only
   offered times, with the `ask` it answers — required: the row → `proposed`, silently, nothing put; a `proposed` read for an

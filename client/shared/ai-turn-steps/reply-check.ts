@@ -53,7 +53,9 @@ export const replyCheck = {
   listedBy: 'ai-turn',
   // 「返事のあとを確かめる」 has no start mark: the server's execution run alone picks the PC.
   claim: { action: null, from: 'replied' },
-  settle: { done: ['handled'], couldNot: [], closed: [], working: 'replied', putBack: null },
+  // 届いた: their pick came in while this check ran and went back to the AI's judging (inbox.md "A meeting time settled by her
+  // reply") — the check itself is done.
+  settle: { done: ['handled', 'received'], couldNot: [], closed: [], working: 'replied', putBack: null },
   tools: {
     recordTools: ['inbox_read', 'inbox_reply_check'],
     recordToolEndings: [],
