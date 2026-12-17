@@ -19,7 +19,8 @@ interface ChatInputProps {
   voiceScope?: string
   /** The chat pane: the voice key reaches the composer of the pane used last (`chat.toggleVoiceInput`). */
   voicePane?: string
-  onSend: (text: string, files?: File[], filePaths?: string[]) => void
+  /** `now`: ⌘Enter (useSendWhileWorking reads it while the AI works); the button and ⇧⌘Enter send without it. */
+  onSend: (text: string, files?: File[], filePaths?: string[], now?: boolean) => void
   disabled: boolean
   placeholder: string
   /** Shown in the input's row (the suggestion's keys); the placeholder is the one line about sending. */

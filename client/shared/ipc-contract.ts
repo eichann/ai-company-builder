@@ -20,6 +20,7 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
 import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
@@ -1068,6 +1069,8 @@ export interface IpcInvokeChannels {
   'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
   /** とまり's conversation is the one shown in the main window's chat now (`companyId`), or none (null): T15's 「開いている間は鳴らさない」. */
   'tomari:onScreen': { args: [companyId: string | null]; result: void }
+  /** The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3, `chat-attention.ts`): ids only, main window only. */
+  'chatAttention:report': { args: [companyId: string, report: ChatAttentionReport]; result: void }
   'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
   'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
   'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
@@ -1686,6 +1689,7 @@ export interface ElectronAPI {
   isTomariShown: Invoke<'tomari:shown'>
   openTomari: Invoke<'tomari:open'>
   setTomariOnScreen: Invoke<'tomari:onScreen'>
+  reportChatAttention: Invoke<'chatAttention:report'>
   getTomariSession: Invoke<'tomari:getSession'>
   saveTomariSession: Invoke<'tomari:saveSession'>
   flushTomariSession: (...args: SyncArgs<'tomari:flushSession'>) => ChatSaveReceipt

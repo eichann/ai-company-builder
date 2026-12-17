@@ -86,7 +86,7 @@ callers ask capabilities instead of branching on agent ids. Related: `chat-write
   (id, label, efforts, context, exact CLI string), defaults (Opus 5.5 + medium), the model per
   job (`tasks`: chat / title / commitMessage / voice / writingStyle / tomariMemo / handoff / webReader / secondOpinion / browserOperator), `askNames` (how a
   member names the agent in a message: 「Codex」「コーデックス」, 「Claude」「クロード」) and `capabilities`
-  (ownsConversation, steering, promptSuggestions, choicePrompts, subagentProgress, rateLimits,
+  (ownsConversation, steering, promptSuggestions, choicePrompts, subagentProgress, subagents — "Sub-agents" below —, rateLimits,
   imageInput, companyFilesMcp, references, writeGuard, privateReadGuard, handoff, oneShotText,
   webReader, secondOpinion, browserOperator — 「ブラウザ操作」's operator, Claude Code only, with its CLI floor
   `browserOperatorCli`, `agent-browser.md` "The operator and the preview" —, commitMessageFallback,
@@ -363,6 +363,53 @@ passage") ask **the current consultation's** AI, not a one-shot call: `chat.askT
 - 「AI の囲い」 (`agent-sandbox.md`): under the company's `enforce`, the chat passes the SDK
   `sandbox` option (strictAllowlist, no unsandboxed commands, denied places, the company's
   hosts) and `Read(...)` denies in the same flag settings; registry `capabilities.sandbox`.
+
+## Sub-agents (owner 2026-12-17)
+
+The AI may split independent reading — several records or files, options to compare, a long document — into sub-agents
+that run side by side, and report the merged result. Registry `capabilities.subagents` (Claude Code only).
+
+- **What a Claude Code sub-agent inherits** (measured on CLI 2.1.347, 2026-12-17, with the SDK): the session's `tools`
+  allowlist, `permissions.deny`, `strictMcpConfig` and the company sandbox are the session's; the app's PreToolUse hook
+  (emergency stop, write guard, private-read guard, dangerous commands, the action log) and `canUseTool` run for each
+  of its calls, which carry `agent_id` / `agent_type`; a sub-agent's own `permissionMode` (an SDK or `.claude/agents/`
+  definition) does not loosen the turn's. A built-in sub-agent (`general-purpose`) gets **every MCP tool of the turn**,
+  the app's writing ones included. Every launch, in every turn, is rewritten by the hook (`subagentLaunchInput`):
+  synchronous (`run_in_background: false`: a background one outlives the hook channel), never `isolation` (`worktree`
+  makes a git worktree sync does not know; `remote` runs where the app's hooks never see), no `mode`.
+- **An ordinary consultation** (and one とまり handed work to, `TOMARI_HANDED_TOOLS`): unchanged — its sub-agents have
+  the turn's tools and guards.
+- **A turn with only its read tools** (`ownTools: 'read'`, とまり's): `Agent` / `Task` are in its allowlist (and off its
+  deny list) with one sub-agent type, `READER_SUBAGENT` 「acb-reader」 (`client/shared/agents/subagents.ts`), defined by
+  the app (`agents/claude-subagents.ts` `claudeReaderAgent`: Read, Glob, Grep, the company-file and past-consultation
+  tools, and the record tools marked `pureRead` — changes nothing anywhere and shows no card; `readOnly` is only the
+  outside system's hint: a connector's 「取り込む」 is readOnly and writes; `insights_list` refreshes the watch, which
+  may post a review and notify, so it is not one; `approvals_show` / `minutes_read` lead to cards). Today:
+  `records_my_turn`, `records_ai_turn`, `records_query`, `records_get`, `records_history`, `records_types`,
+  `calendar_upcoming`, `tomari_requests_list`, `tomari_consultations_about`, `tomari_handed_results`. A tool marked so
+  is reviewed for exactly that (the app's own housekeeping — a history index brought up to date, a damaged state file
+  put back from its backup — is not a change: Codex review 2026-12-17). The hook (`readOnlySubagentRefusal`) refuses
+  any other sub-agent type and any call inside a sub-agent that is not one of those tools, so a definition the CLI or
+  the member's settings chose instead gains nothing. Writes, sends, cards and questions stay the parent's.
+- **A turn held to its files** (`files`, a held finishing) and an unattended step: no sub-agent (denied as before).
+- **What the AI is told**: one standing paragraph 【手分けして調べる（サブエージェント）】 (`subagentInstruction`, composed in
+  `chat-server.ts` after the sandbox's) by the conversation's own tools (`ChatServerConfig.ownToolsOf` ← `turnToolsOf`):
+  when (independent reads, comparing options, long documents), when not (one look-up), never writes or sends (the parent
+  does them, after the member's approval), report merged; a `read` turn names only 「acb-reader」; `files`, a throw, an
+  unattended step and agents without the capability get none.
+- **Shown**: each sub-agent's row with its latest progress line (`agentProgressSummaries`, above); two or more side by
+  side in one run get one line above them, 「3 つに手分けして進めています（作業中 2）」 (`toolRows.ts`
+  `parallelSubagents`, `ToolRows.tsx`).
+- **Codex** has its own (`spawn_agent`, on by default in 0.177.4), but a sub-agent's items arrive on its own thread,
+  which `codex.ts` does not follow: the emergency stop's check of a started item and the AI action log would not see
+  them. So it is **off**: every chat thread's config carries `CODEX_NO_SUBAGENTS` (`agents.enabled`,
+  `features.multi_agent`, `features.multi_agent_v2` false — measured: `agents.enabled: false` alone is undone by v2
+  being on; the feature switches alone do nothing) and the one-shots' overrides `agents.enabled=false`. Opening it needs
+  the child threads followed first.
+- Tests: `client/tests/subagents.test.ts` (the helper only, read tools only inside a sub-agent, every launch here and
+  in the foreground, none in a files-only turn, an ordinary turn's sub-agent still meets the write guard), `chat-standing-instructions.test.ts` 「sub-agents…」,
+  `codex-connection.test.ts` 「…Codex's sub-agents off…」, `src/features/chat/tool-rows.test.ts` 「sub-agents side by
+  side…」 — mutation-checked.
 
 ## How long とまり remembers (「とまりが覚え直すまでの長さ」, とまり design §4-4, T3)
 
@@ -1030,7 +1077,7 @@ modules**, types too (`architecture-boundaries.test.ts`; a general module takes 
   start (request `ownTools: 'read'`; Claude Code: the allowlist `tools: CLAUDE_READ_ONLY_TOOLS` — Read, Glob, Grep,
   AskUserQuestion, ToolSearch — so a tool a newer CLI adds is not given by default, `strictMcpConfig: true` — the
   member's claude.ai connectors, `.mcp.json` and plugins' servers do not load —, and `CLAUDE_READ_ONLY_DENIED` as a
-  second layer); 「Web で調べる」 and 「ブラウザ操作」 (their factories answer nothing, and `narrowedConnection`
+  second layer; plus the sub-agent tool held to its read-only helper, "Sub-agents"); 「Web で調べる」 and 「ブラウザ操作」 (their factories answer nothing, and `narrowedConnection`
   strips them from every model request of the conversation — first turn, resume, recovery — as the one choke point,
   installed as `ChatServerConfig.createConnection`); 「もう一方の AI に聞く」 (`TurnTools.secondOpinion` false, owner
   decision 2026-11-30: its material is the visible conversation, so after ［忘れて］ words from before the forget could
@@ -1269,9 +1316,36 @@ field (`StoredAppCards`, part of `ChatSession` messages; the names are released 
   that disagrees with the id or sits on a plain id still takes power away, never gives it back), so no own words, no
   `memberTurn`, no `askedTargets`. For showing and "never twice" the id's mark wins (`relayMarkOf`). Its text is `relayMessageText` (a fixed frame 【とまりからの伝言：ご本人がとまりに頼んだことです】 + the
   words; `relayWordsOf` takes the frame off for the bubble).
-- **Next turn only, never into a running one**: the target's tab sends it as an ordinary next request when
+- **Into a running turn only when the person asked to tell it** (owner decision 2026-12-17 A): `relayMaySteer` (pure,
+  `relay.ts`) — `own-words` authority only (never `pressed`, `basis`, a quote or とまり's wording), and in **every** place
+  the naming occurs in the person's own texts, its sentence (not a question, the name not inside a quotation) holds the
+  words passed on **and** an affirmative request to tell them, in one of two shapes: 「<name>（の相談）に、<words>と伝えて」
+  (`TELL_NAME_TO_WORDS` + `TELL_AFTER_WORDS`) or 「<name>に伝えて：<words>」 (`TELL_BEFORE_WORDS`); the request is an
+  allow-list (`TELL_REQUEST`: 伝えて／言って／知らせて, 〜といて／ておいて／とけ, ください／お願い — so 「伝えてはダメ」
+  「伝えてある」「伝えてもいい？」 never match; 「<name>に伝えて」 needs a mark before the words — 「伝えてほしくない」 is not
+  a request), and before the name in its sentence only a pointer or a call (`TELL_BEFORE_NAME`: さっきの・あの・例の …;
+  a time or a condition — 「明日」「承認が下りた時だけ」「もし」 — makes it the next turn). The quotation check counts from
+  the text's start (a quotation may hold sentences). The words may say no
+  themselves. Then the mouth (`RelayMouthDeps.steer`, main.ts → `chatTurns.steerRelay`) writes `sending` **before** the
+  push and answers `waiting` with `steering: true`; `steerRelay` puts it only into a running, not stopped response of
+  that company's consultation (`running` with the same `appSessionId` and `companyId`), as the steer record
+  `{ id: relayMessageId(mark), text }` under part id `relaySteerPartId(mark)` — main decides it, the renderer never marks
+  words as relayed. Read → `delivered`, never offered. `unavailable` (no turn, an agent without steering — the API key —
+  , not taken) → back to `pending` and offered to the tab as below. `not-delivered` (the turn ended before the AI read
+  it) → the same, with the offer's `unreadSteerPartId` (`readRelayOffer` keeps only the relay's own) so the tab removes the
+  unread part as soon as it gets the offer (`useRelayDelivery` `dropSteerPart`). `unsure` → 「届いたか分からない」, never
+  sent again by itself: a push that threw, or one the agent could not confirm — `SteerOutcome`'s `…-unconfirmed`
+  (`agents/steering.ts`): a Claude CLI without lifecycle frames, a Codex `turn/steer` sent but never answered
+  (`CodexRpcUnanswered`: timeout, closed connection), a Claude query that ended after the CLI took the instruction
+  but before it said whether it read it. The member's own steering reads those as before
+  (`memberSteerStatus`). In the target it reads 「とまりから（あなたの頼み）」 (`STEERED_RELAY_LABEL`,
+  `SteerInstruction` by `steeredRelayMark`; framed apart, never the person's 「作業中に追加した指示」), and
+  `steerAsText` gives that label when the conversation moves to another agent. A steer record in the history is never taken for 「届いていた」 ("never twice" looks for the message id only): a push
+  is counted only by the agent's answer, so 「届いたか分からない」 goes again only by the member's press, as the next turn. 「止めて」 is not steering: the member's ［停止］. Tests: `client/tests/relay-steer.test.ts`,
+  `tests/ui/chat-relay.spec.ts` 「words main pushed into the running turn…」 (mutation-checked).
+- **Otherwise the next turn, never into a running one**: the target's tab sends it as an ordinary next request when
   `relayTabStep` says `deliver` (not while its AI works, asks a question / an approval, or the person's own messages
-  wait); never through steering (Claude `streamInput`, Codex `turn/steer`). The chat server refuses a relayed last
+  wait); never through the member's steering. The chat server refuses a relayed last
   message while a request of that consultation is being prepared or its response runs (`chatTurns.isBusy`: every
   `/api/chat` request holds its consultation with `preparing` from its arrival until its response runs, so a relay
   cannot slip in between the two; 409 `RELAY_TARGET_BUSY`).
@@ -1525,7 +1599,30 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
   from its id (`driveFileViewUrl`, fixed host); a file opens at the real path it was checked at; an OS error is never
   handed on. Older Office formats (`.doc`, `.xls`, `.ppt`) may hold macros and are not on the list. Residual: a file swapped between the check
   and the OS opening it (the press, the kinds list and the check right before keep it small). The screen: `TomariMadeList`
-  under a row of 「頼んだこと」. Tests: `client/tests/tomari-made.test.ts` (each guard mutation-checked).
+  under a row of 「頼んだこと」. **Records too** (owner decision 2026-12-17 B): a record the chat's records tool created in
+  a handed consultation (`records_create`'s success → `onRecordCreated` → `ChatServerConfigDeps.recordMade` →
+  `made.recordMade`), kept by id only (`TomariMadeEntry.records`, additive; `readTomariMade` keeps only `RECORD_ID_RE` ids,
+  in the same cap, `tomariMadeWithRecord`), shown as `{ kind: 'record', recordId }`; the screen names one only by a title
+  read with the member's permission at that very reading (`readAskedRecordTitles`, again with every reading of 「作ったもの」
+  and each time the list is unfolded, in batches of 200 — the record views' limit; only the latest reading lands), else counts it, and its ［開く］ is the app's
+  `record.open` (the record tab's own read decides). Tests: `client/tests/tomari-made.test.ts` (each guard
+  mutation-checked).
+- **How it ended** (owner decision 2026-12-17 B: no fixed prose; the app reads signals; `client/shared/tomari-report.ts`,
+  `components/TomariReport.tsx`): once a handed consultation's turn is over, `tomariReportOf` gives one of the three ends
+  the owner named — 終わった (`result`), 止まった (`stopped`), あなたが要る (`yourTurn`, or a finish whose latest reply
+  still holds a card waiting for an answer) — what needs the member (an approval, a question, a check — from its status's
+  kind, `tomariRowAsks` —; cards waiting, the `tomari:handedCards` count `others`; a mirrorable card shown again is not
+  counted: it may be pressed already) and how many things the app recorded it made (named in 「作ったもの」). Nothing is
+  read from a reply's words; the AI's only signal is the existing, validated `request_review` (「確認」). Working, waiting
+  or unknown: no report; 済みました (`done`, the member is done with it — its cards are no longer read, so nothing could say
+  one still waits): none either, the row says it; and only a consultation とまり handed on (in `tomari:handedConsultations`),
+  never a card in とまり's own conversation; one whose consultation is gone from this computer (`gone`) keeps its report
+  without a link. The report's line, 「作ったもの」, a finishing's line and a line's 「about」 load lazily, in one chunk
+  (`components/LazyTomariResults.tsx`; the words in `client/shared/tomari-report-words.ts`): the startup bundle's budget. An older app reading とまり's file drops `records` on its next write (owner:
+  no old-app branches); the reader holds files, Drive puts and records to the one cap together. Shown under the row of 「頼んだこと」 and under とまり's app line about it (needs as links that open
+  the consultation, the made list with its links), and as a compact badge beside 「とまりから」 in 「AIへの相談」
+  (`PinnedStarted.report`, the state word with the whole line as its name). Tests: `client/tests/tomari-report.test.ts`,
+  `tests/ui/tomari-asked.spec.ts` 「how a handed consultation ended…」 (mutation-checked).
 - **A group's finishing** (orchestrator design 2026-12-04 stage 2a, I13–I16c, D-N1, D-N2, D-N5): 「終わったら比較表に
   仕上げて」. The AI reads the intent and passes `finish { words, folder }` on any `tomari_hand_off` call of the turn; the app
   checks where it came from — `words` must be a verbatim part of one of the member's own texts of this turn
@@ -1645,7 +1742,8 @@ Files, research, Skills and browser work go from とまり to an ordinary consul
 - Codex: `turn/steer { threadId, expectedTurnId, input }` while the turn is active; an error =
   `not-delivered`.
 - Fallback (an agent without `capabilities.steering` — the api-key mode —, attachments, slash commands, no attached turn yet, `unavailable` /
-  `not-delivered`): the message waits (「応答が終わったら送ります：…」, 取り消す puts it back) and
+  `not-delivered`) — and every message sent with the button or ⇧⌘Enter (only ⌘Enter steers: chat UI memo item 4,
+  `chat-ui-and-history.md`) —: the message waits as a chip above the input (`QueuedSendChips`, 消す puts it back) and
   all waiting messages go out as one when the turn ends; after a stop or error they return to the
   input. Choice prompts, approvals and both write guards work unchanged under streaming input.
 

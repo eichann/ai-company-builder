@@ -126,6 +126,7 @@ import { createWorkingFolders, withoutWorkingFolders } from './services/working-
 import { createMyAffiliationReader } from './services/my-affiliation'
 import { createSkillUseReporter } from './services/skill-use-reporter'
 import type { StoppableTurns } from './services/agent-stop'
+import type { ChatTurns } from './chat-turns'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { registerSlackIpc } from './features/slack/ipc'
@@ -149,6 +150,7 @@ import { createInsightTuning } from './features/insights/tuning'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
 import { createTomariStore, type TomariMemberStore } from './features/tomari/store'
 import { createTomariSession, tomariConversationId } from './features/tomari/session'
+import { fileChatAttentionStore, registerChatAttentionIpc } from './features/chat-attention/ipc'
 import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
 import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
@@ -316,7 +318,7 @@ receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.fo
 // Chat server info (shared between app.whenReady and IPC handler)
 let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
-let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean } & StoppableTurns) | null = null
+let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay'] } & StoppableTurns) | null = null
 
 // No page may make the resolver look up a name (DNS prefetch), app-wide; before the first renderer
 // (electron-adapter.ts applyBlinkSettings, plugin-frame.md "What leaves the computer").
@@ -838,6 +840,8 @@ const relayTargets: RelayTargets = {
 const madeFiles = createMadeFiles()
 const relayMouth = createRelayMouth({
   targets: relayTargets,
+  // Words the member asked とまり to tell a consultation go into its running turn (owner 2026-12-17 A; relay.ts).
+  steer: { steer: async (companyId, sessionId, text, mark) => (chatTurns ? (await chatTurns.steerRelay(sessionId, companyId, text, mark)).status : 'unavailable') },
   port: {
     offer: offer => {
       const contents = webContentsForSession(offer.sessionId)
@@ -994,6 +998,13 @@ const tomariSession = createTomariSession({
 })
 // 「とまりを使う」 off closes とまり's conversation in main too (no turn, read or save from a screen still holding its id).
 registerTomariIpc(ipc, tomariSettings, { switchedOff: () => tomariSession.closeAll() })
+// The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3): a click brings the main window forward.
+registerChatAttentionIpc(ipc, {
+  isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  store: fileChatAttentionStore(path.join(userDataDir(), 'chat-attention.json')),
+  notify: notice => desktopShell.notify(notice.title, notice.body, () => mainWindowHost.focus()),
+  setBadge: count => desktopShell.setBadgeCount(count),
+})
 registerTomariConversationIpc(ipc, {
   session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   onScreen: companyId => tomariOnScreen.set(companyId),
@@ -1565,6 +1576,7 @@ app.whenReady().then(async () => {
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
       driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
+      recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
       apiKey: apiKey.read,
       claudeCli,
       // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).

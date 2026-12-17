@@ -6,7 +6,7 @@ interface LegacyTextareaChatInputProps {
   initialDraft?: string
   onDraftChange?: (text: string) => void
   keepCursor?: boolean
-  onSend: (text: string) => void
+  onSend: (text: string, now: boolean) => void
   disabled: boolean
   placeholder: string
   hint?: string
@@ -64,12 +64,12 @@ export const LegacyTextareaChatInput = memo(function LegacyTextareaChatInput({
     },
   }), [onDraftChange])
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback((now = false) => {
     const textarea = textareaRef.current
     if (!textarea) return
     const value = textarea.value.trim()
     if (value && !disabled) {
-      onSend(value)
+      onSend(value, now)
       textarea.value = ''
       onDraftChange?.('')
     }
@@ -83,7 +83,7 @@ export const LegacyTextareaChatInput = memo(function LegacyTextareaChatInput({
     const isComposing = nativeEvent.isComposing || nativeEvent.keyCode === 229
     if (isComposing) return
     e.preventDefault()
-    handleSend()
+    handleSend(!e.shiftKey)
   }, [handleSend, onInputActivity])
 
   useEffect(() => {
@@ -111,7 +111,7 @@ export const LegacyTextareaChatInput = memo(function LegacyTextareaChatInput({
           className="block w-full bg-transparent text-body text-text placeholder:text-text-subtle resize-y outline-none pt-2.5 px-3 disabled:opacity-disabled disabled:cursor-not-allowed min-h-[72px] max-h-[220px]"
         />
         <ComposerRow start={toolsStart} hint={hint} end={toolsEnd}>
-          <SendButton onClick={handleSend} disabled={disabled} />
+          <SendButton onClick={() => handleSend()} disabled={disabled} />
         </ComposerRow>
       </div>
     </div>

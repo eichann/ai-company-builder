@@ -436,3 +436,5 @@ body {
 /* ⌘F in a document edited in place: the browser's highlights, the text untouched. */
 ::highlight(acb-find) { background-color: rgb(var(--color-warning-bg-rgb)); }
 ::highlight(acb-find-current) { background-color: rgb(var(--color-warning-border-rgb)); }
+/* ⌘F in a consultation (ConversationSearchBar): the hits' words, the reply's markup untouched. */
+::highlight(chat-search) { background-color: rgb(var(--color-warning-border-rgb)); }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { sameStatus, type ConsultationStatus } from './consultationStatus'
+import type { ChatAttentionReport } from '../../../shared/chat-attention'
 
 // Each open tab's status for the 「AIへの相談」 list (lib/consultationStatus.ts),
 // keyed by tab id. A tab publishes only when its derived status changes, so a
@@ -72,4 +73,20 @@ export function useConsultationStatuses(): ReadonlyMap<string, ConsultationStatu
 export function consultationStatusOfConversation(conversationId: string): ConsultationStatus | undefined {
   for (const [tabId, id] of conversations) if (id === conversationId) return statuses.get(tabId)
   return undefined
+}
+
+/**
+ * What the Mac notification and the badge count (client/shared/chat-attention.ts): each open tab's consultation that
+ * waits for the member (an approval, a question, a 「確認をお願いします」, a failure) or whose reply came while the member
+ * looked elsewhere — conversation ids only.
+ */
+export function chatAttentionItems(): ChatAttentionReport['items'] {
+  const items: ChatAttentionReport['items'] = []
+  for (const [tabId, status] of statuses) {
+    const conversationId = conversations.get(tabId)
+    if (!conversationId) continue
+    if (status.state === 'needs-you' || status.state === 'failed') items.push({ conversationId, kind: 'waits' })
+    else if (status.state === 'unseen') items.push({ conversationId, kind: 'done' })
+  }
+  return items
 }
