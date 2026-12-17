@@ -19,7 +19,7 @@ interface Props {
   context?: BridgeFrameContext
   className?: string
   onOpen: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
-  /** PROPOSED ops (demo path only); a local one (consult.open) is the core screen's. */
+  /** PROPOSED ops (demo path only). */
   proposed: (op: string, args: Record<string, unknown>) => Promise<PluginBridgeAnswer>
 }
 

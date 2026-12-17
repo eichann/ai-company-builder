@@ -1,5 +1,5 @@
 /**
- * DEMO ONLY. The dev-decisions demo's bridge: the REAL host (`createBridgeHost`: one port,
+ * DEMO ONLY. The roadmap demo's bridge: the REAL host (`createBridgeHost`: one port,
  * parseBridgeMessage, BUSY, ui.open to the core screen, today's ops to main) with one thing put in
  * front of it — a call whose op is a PROPOSED op (`proposed-ops.ts`) is answered here instead.
  * Every other message goes to the real host unchanged, so today's ops keep every check they have.

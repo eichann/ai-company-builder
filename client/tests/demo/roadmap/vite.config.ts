@@ -1,10 +1,10 @@
-// DEMO ONLY. Serves the 「開発の決定」 screen demo (tests/dev-decisions-demo.html):
+// DEMO ONLY. Serves the 「ACBでできること・これから」 screen demo (tests/roadmap-demo.html):
 //
-//   cd client && npx vite -c tests/demo/dev-decisions/vite.config.ts --port 4193 --host 127.0.0.1 --strictPort
-//   → http://127.0.0.1:4193/tests/dev-decisions-demo.html   (?step=0..6 starts further into the story)
+//   cd client && npx vite -c tests/demo/roadmap/vite.config.ts --port 4193 --host 127.0.0.1 --strictPort
+//   → http://127.0.0.1:4193/tests/roadmap-demo.html   (?step=0..7 starts further into the story)
 //
 // The preview pages' renderer-only config (tests/ui/vite.config.ts) plus one middleware: the demo package's ui/
-// files under /__plugin/engineering-decisions/0.1.0/ui/ with the frame's real CSP (pluginFrameCsp, as acb-plugin://
+// files under /__plugin/whats-next/0.1.0/ui/ with the frame's real CSP (pluginFrameCsp, as acb-plugin://
 // answers in the app), and ui/tokens.css made from the app's design tokens (a real package carries a copy).
 import { defineConfig, mergeConfig, type Plugin } from 'vite'
 import fs from 'node:fs'
@@ -14,9 +14,9 @@ import base from '../../ui/vite.config'
 import { pluginFrameCsp } from '../../../shared/plugin-bridge'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const UI = path.resolve(here, '../../fixtures/plugins/dev-decisions-demo/ui')
+const UI = path.resolve(here, '../../fixtures/plugins/roadmap-demo/ui')
 const TOKENS = path.resolve(here, '../../../../shared/design-tokens')
-const BASE = '/__plugin/engineering-decisions/0.1.0/ui/'
+const BASE = '/__plugin/whats-next/0.1.0/ui/'
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' }
 
 function pluginFiles(): Plugin {
@@ -25,7 +25,7 @@ function pluginFiles(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`)
-        if (url.pathname === '/__fixture/dev-decisions-demo/plugin.yaml') {
+        if (url.pathname === '/__fixture/roadmap-demo/plugin.yaml') {
           res.setHeader('Content-Type', 'text/plain; charset=utf-8')
           res.end(fs.readFileSync(path.join(UI, '..', 'plugin.yaml')))
           return
