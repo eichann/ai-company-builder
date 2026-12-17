@@ -48,7 +48,7 @@ import { createAgentConnection, type AgentHost } from './agents/registry'
 import { AGENTS, isAgentId, modelHasLargeContext, type AgentId, type OwnTools } from '../shared/agents/registry'
 import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
-import { carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import { carryFromConsultation, carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
 import { subagentInstruction } from '../shared/agents/subagents'
@@ -103,7 +103,7 @@ export interface ChatServerConfig extends AgentHost {
   runAppCommand?: (sessionId: string, companyId: string, commandId: string, args: unknown, signal?: AbortSignal) => Promise<AppCommandAnswer>
   /** Where to listen; 0 = any free port (tests running in parallel). Default: the first free port of 3300–3399. */
   listenPort?: number
-  createReferences?: (company: string, id: string, signal: AbortSignal) => ReferenceTools
+  createReferences?: (company: string, id: string, signal: AbortSignal, onRead?: (consultationId: string) => void) => ReferenceTools
   /**
    * Read-only company files for this turn (company-files/tools.ts): the tools
    * and the system-prompt paragraph that tells the AI when to use them.
@@ -142,7 +142,7 @@ export interface ChatServerConfig extends AgentHost {
    * I16c): it is marked as having read one, every turn. A throw counts as yes. Absent: never.
    */
   carriesPrivateReads?: (companyId: string, conversationId: string) => boolean
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink; onConsultationRead?: (consultationId: string) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -593,8 +593,6 @@ export async function startChatServer(config: ChatServerConfig) {
 
     const authenticationError = connection.authenticationError()
     if (authenticationError) return c.json({ error: authenticationError }, 401)
-    const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal) : undefined
-    if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const companyGuard = companyId && companyRootPath ? await Promise.resolve(config.getWriteGuard?.(companyId, companyRootPath)).catch(() => undefined) : undefined
     let writeGuard = companyGuard
     // What this conversation has read from private folders (private-read-guard.ts).
@@ -613,6 +611,14 @@ export async function startChatServer(config: ChatServerConfig) {
       try { carried = config.carriesPrivateReads(companyId, appSessionId) } catch { carried = true }
       if (carried) carryPrivateReads(privateState)
     }
+    // Every tool that reads another consultation's words reports it here (audit F17): its private-read mark comes along.
+    const onConsultationRead = (consultationId: string) => carryFromConsultation(privateState, consultationId, {
+      ...(companyId && config.carriesPrivateReads ? { carried: (id: string) => config.carriesPrivateReads!(companyId, id) } : {}),
+      // Unknown private folders (offline, no context) count as some: fails closed.
+      mayReadPrivate: () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 },
+    })
+    const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal, onConsultationRead) : undefined
+    if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const createdCompanyFiles = !aiTurnStep && connection.ownsConversation && companyId ? config.createCompanyFiles?.(companyId, companyRootPath, c.req.raw.signal) : undefined
     const companyFiles = createdCompanyFiles && {
       ...createdCompanyFiles,
@@ -750,6 +756,7 @@ export async function startChatServer(config: ChatServerConfig) {
         // The app's own cards (app-card.ts: approval, mail draft, 「まとめて片づける案」, 「伝える」, …), never the AI's text;
         // what a card's press does is its own (its IPC and the server), never decided here.
         onAppCard: part => injector.push(part),
+        onConsultationRead,
       }, c.req.raw.signal)).catch(() => ({ unavailable: 'unknown' as const })) ?? { unavailable: 'unknown' as const }
       : undefined
     const allRecords = prepared && !('unavailable' in prepared) ? prepared : undefined

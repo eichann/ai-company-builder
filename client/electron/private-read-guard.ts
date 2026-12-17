@@ -94,6 +94,28 @@ export function privateReadStateIfAny(appSessionId: string): PrivateReadState | 
   return conversations.get(appSessionId)
 }
 
+/**
+ * A turn read words of another consultation of the member (its original text or memo — `read_consultation` —, its last
+ * answer — とまり's `tomari_handed_results`; audit F17, 2026-12-17): what that consultation read from private folders
+ * comes along as the carried mark, so this conversation asks before a public write or a send as that one would. The one
+ * place every such read reports to (chat-server.ts `onConsultationRead`). Known for a consultation this run tracked
+ * (opened, or seeded from its messages), or one that carries the mark itself (`carried`: とまり's finishing; a throw
+ * counts as read). **Not known** (not opened since the app started: its tool calls are not in the stored history) →
+ * carried whenever the member may read a private folder at all (`mayReadPrivate`; fails closed), never for a member who
+ * reads none.
+ */
+export function carryFromConsultation(state: PrivateReadState, otherId: string, opts: { carried?: (conversationId: string) => boolean; mayReadPrivate: () => boolean }): void {
+  const other = conversations.get(otherId)
+  let reads = hasReadPrivate(other)
+  if (!reads && opts.carried) {
+    try { reads = opts.carried(otherId) } catch { reads = true }
+  }
+  if (!reads && !other?.seeded) {
+    try { reads = opts.mayReadPrivate() } catch { reads = true }
+  }
+  if (reads) carryPrivateReads(state)
+}
+
 /** Forget a conversation (new chat / tab closed / history deleted). */
 export function forgetPrivateReads(appSessionId: string): void {
   conversations.delete(appSessionId)
