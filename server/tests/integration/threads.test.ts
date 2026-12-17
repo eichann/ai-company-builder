@@ -755,12 +755,24 @@ describe('a meeting time the AI chose for a reply goes with the draft to the cal
       const d = await aiDraft(id, { schedule: SLOT })
       expect(d.schedule).toEqual(SLOT)
       expect(d.scheduleOnCalendar).toBe(false)
-      // Another member reading her draft is never told (only her own draft carries it).
       await send(d.id)
       expect(scheduleRow(id)?.start_ms ?? null).toBeNull()
     } finally {
       await services.workSwitches.set(sato, { switch: 'autoRun', on: true })
     }
+  })
+
+  it('a second message came in the thread: her reply is not read as an answer of hers, so the card promises nothing (audit H04)', async () => {
+    const id = await asking()
+    const k = n
+    expect(services.inbox.receive(CO, 'th-sato', {
+      channel: 'email', messageId: `<slot${k}b@acme.example>`, references: [`<slot${k}@acme.example>`], threadRef: `gmail:thslot000${k}`, sourceRef: `gmail:slot${k}b`,
+      occurredAt: ts(), subject: 'Re: 打ち合わせの日程', from: { address: CLIENT }, to: [{ address: GOOGLE_SEED.member }],
+    })).toBe('continued')
+    const d = await aiDraft(id, { schedule: SLOT })
+    expect(d.scheduleOnCalendar).toBe(false)
+    await send(d.id)
+    expect(scheduleRow(id)).toBeNull()
   })
 
   it('a time only the drafting AI gives, of its form, one the calendar step would take: else refused, nothing made', async () => {

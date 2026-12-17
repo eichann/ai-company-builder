@@ -246,7 +246,7 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
 }
 
 /** A version without `schedule` settles nothing: the one field an update gives again although it did not change. */
-const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give the same schedule again (a version without it settles no time).'
+const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give schedule again — the time the reply accepts now (the same one unless the member changed it); leave it out only when the reply no longer accepts a time (a version without it settles none).'
 
 const SHOWN_INSTRUCTION: Record<OutboundMailState, string> = {
   draft: 'Shown again to the member as a new card here; nothing was changed. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. Change it only if the member asks (mail_draft_update with this version as expectedVersion).',
