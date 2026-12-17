@@ -3,7 +3,7 @@
 // use (「使う機能」) is not offered. The server decides and answers `show` / `runs`; this only shows and asks.
 import { SpinnerGap } from '@phosphor-icons/react'
 import { Callout, Card, SectionHeader, Switch } from '../../../shared/ui/primitives'
-import { RECORD_SWITCHES } from '../../../../../shared/core/record-switches'
+import { RECORD_SWITCHES, REQUIRED_WORK_NOTE } from '../../../../../shared/core/record-switches'
 import type { CompanyFeatures } from '../../../../../shared/core/features'
 import {
   MEETINGS_HIDDEN_TEXT, MEETINGS_OFF_TEXT, RECORD_SWITCH_FEATURE, RECORD_SWITCH_NAMES, RECORD_SWITCHES_UNSUPPORTED_TEXT,
@@ -61,6 +61,7 @@ export function RecordSwitchesSection({ companyId, features }: { companyId: stri
                     </div>
                     {s.value === 'hidden' && <p data-meetings-hidden className="text-small text-text-muted">{MEETINGS_HIDDEN_TEXT}</p>}
                     {s.value === 'off' && <p data-meetings-off className="text-small text-text-muted">{MEETINGS_OFF_TEXT}</p>}
+                    {s.requiredRuns === true && <p data-required-runs className="text-small text-text-muted">{REQUIRED_WORK_NOTE}</p>}
                   </fieldset>
                 )
               }
@@ -69,6 +70,8 @@ export function RecordSwitchesSection({ companyId, features }: { companyId: stri
                   <div className="min-w-0 flex-1">
                     <p className="text-body font-medium">{RECORD_SWITCH_NAMES[w]}</p>
                     <p className="mt-0.5 text-small leading-relaxed text-text-muted">オフにすると出なくなるもの：{WHAT[w]}</p>
+                    {/* F20: the server says so only while the switch is off and work the company requires still runs for them. */}
+                    {s.requiredRuns === true && <p data-required-runs className="mt-1 text-small text-text-muted">{REQUIRED_WORK_NOTE}</p>}
                   </div>
                   <Switch on={s.value === 'on'} label={RECORD_SWITCH_NAMES[w]} disabled={busy !== null} onToggle={() => void change(w, s.value === 'on' ? 'off' : 'on')} className="" />
                 </div>

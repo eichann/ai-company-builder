@@ -64,6 +64,10 @@ export interface TaskSettingsRepository {
   /** A member's own 「使う記録」 as stored (JSON, only what they chose), null when they never chose. */
   memberRecordSwitches(userId: string): string | null
   saveMemberRecordSwitches(userId: string, choices: string, at: string): void
+  /** Work the company marked as required (必須): kind × id (services/record-switch-work.ts). */
+  requiredWork(): Array<{ kind: 'job' | 'plugin-step'; id: string }>
+  /** Mark (true) or unmark (false) one work as required. */
+  setRequiredWork(kind: 'job' | 'plugin-step', id: string, required: boolean, by: string, at: string): void
 
   /** Every standing (not removed) absence of the company that has not ended before `day` (`until >= day`), soonest first. */
   absencesFrom(day: string): StoredAbsence[]
