@@ -3,12 +3,14 @@
  * shapes (RecordQueryResult, RecordDetail, the engine's refusals with their codes) so a screen written
  * against it meets the same answers on staging. It is a small stand-in for the record engine, not a copy:
  * it follows the engine's order of checks for an action (missing → no such action → `via` → version → state
- * → who → note → arguments) and stops there — no acceptance, delegates, audiences or notices. What it cannot
- * know (who really holds a role in a company, a type's `who_unless`, `link:` who-entries) it answers on the
- * safe side and the preview says so; staging is where a plugin meets the real engine.
+ * → who (with `who_unless`) → note → arguments and their values → version; a correction that changes nothing
+ * writes nothing) and stops there — no acceptance, delegates, audiences, notices, record links or decisions sent
+ * with an action (accepted, not checked), no ledger provenance. What it cannot know (who really holds a role in a
+ * company, `link:` who-entries) it answers on the safe side; staging is where a plugin meets the real engine.
+ * tests/world.test.ts holds it to the engine's answers on the cases the bridge contract test cannot see.
  */
 import {
-  roleOfWho, viaOf,
+  actionWho, isCorrection, roleOfWho, viaOf,
   type ActionDef, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, type SampleRecord } from './sample-data'
@@ -24,7 +26,21 @@ const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (
 
 interface Row { rec: SampleRecord; version: number; updatedAt: string }
 
-export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; state: 'waiting' }
+export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; state: 'pending' }
+
+/** An argument's value as the engine accepts it (record-engine/values.ts `checkValue`, the kinds a plugin's action uses), else null. */
+function argValue(kind: string, v: unknown, options: string[] | undefined): string | number | boolean | null {
+  switch (kind) {
+    case 'text': return typeof v === 'string' && v.length <= 500 ? v.normalize('NFC') : null
+    case 'long_text': return typeof v === 'string' && v.length <= 20_000 ? v.normalize('NFC') : null
+    case 'number': return typeof v === 'number' && Number.isFinite(v) ? v : null
+    case 'boolean': return typeof v === 'boolean' ? v : null
+    case 'date': return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?$/.test(v) ? v : null
+    case 'datetime': return typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null
+    case 'choice': return typeof v === 'string' && (options ?? []).includes(v) ? v : null
+    default: return typeof v === 'string' && v.length <= 200 ? v : null
+  }
+}
 
 export const SAMPLE_COMPANY = 'sample-company'
 
@@ -35,7 +51,7 @@ export function holdersOf(entry: string, rec: SampleRecord | null, data: SampleD
   if (entry === 'admin') return data.people.filter(p => p.role === 'owner' || p.role === 'admin').map(p => p.id)
   if (entry === 'dept_manager') return data.people.filter(p => p.deptManager).map(p => p.id)
   const role = roleOfWho(entry)
-  if (role !== null) return [...(data.roles?.[role] ?? [])]
+  if (role !== null) { const held = data.roles?.[role]; return Array.isArray(held) ? [...held] : [] }
   const v = rec?.fields?.[entry]
   return typeof v === 'string' ? [v] : []
 }
@@ -71,6 +87,23 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       if (!types.has(q.type)) return refuse('bad-request', `Unknown type ${q.type}`)
       list = list.filter(r => r.rec.type === q.type)
     }
+    // The query service's refusals (server/src/services/records.ts): unknown states, non-server fields, ordering on
+    // a field that is not a date, date-and-time or number.
+    const def = typeof q.type === 'string' ? types.get(q.type) : undefined
+    if (def) {
+      const states = q.state === undefined ? [] : Array.isArray(q.state) ? q.state : [q.state]
+      if (!states.every(s => def.states.includes(s as string))) return refuse('bad-request', `Unknown state of ${q.type as string}`)
+      for (const f of Object.keys((q.fields ?? {}) as object)) {
+        if (def.fields[f]?.source !== 'server') return refuse('bad-request', `Field ${f} is not a server field of ${q.type as string}`)
+      }
+      const ordered = [
+        ...Object.entries((q.fields ?? {}) as Record<string, unknown>).filter(([, w]) => w !== null && typeof w === 'object' && !Array.isArray(w) && !('in' in w)).map(([f]) => f),
+        ...(q.sort && typeof q.sort === 'object' ? [(q.sort as { field?: string }).field ?? ''] : []),
+      ]
+      if (ordered.some(f => def.fields[f]?.source !== 'server' || !['date', 'datetime', 'number'].includes(def.fields[f].kind))) {
+        return refuse('bad-request', `${ordered.join(', ')} must be date, date-and-time or number fields of ${q.type as string}`)
+      }
+    }
     if (q.state !== undefined) {
       const states = Array.isArray(q.state) ? q.state : [q.state]
       list = list.filter(r => states.includes(r.rec.state))
@@ -94,8 +127,14 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       list = list.filter(r => typeof l.name === 'string' && typeof l.id === 'string' && linkIds(r.rec, l.name).includes(l.id))
     }
     if (q.linkedTo && typeof q.linkedTo === 'object') {
-      const id = (q.linkedTo as { id?: string }).id
-      list = list.filter(r => Object.values(r.rec.links ?? {}).flat().includes(id as string) || linkIdsTo(id as string).includes(r.rec.id))
+      // Both directions, one or two hops, the start itself left out (records.ts `linkedTo`).
+      const { id, hops } = q.linkedTo as { id?: string; hops?: number }
+      if (typeof id !== 'string' || !rows.has(id)) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
+      const neighbours = (of: string) => [...Object.values(rows.get(of)?.rec.links ?? {}).flat(), ...linkIdsTo(of)]
+      const reached = new Set(neighbours(id))
+      if (hops === 2) for (const n of [...reached]) for (const m of neighbours(n)) reached.add(m)
+      reached.delete(id)
+      list = list.filter(r => reached.has(r.rec.id))
     }
     if (typeof q.text === 'string' && q.text !== '') list = list.filter(r => r.rec.title.includes(q.text as string))
     if (q.sort && typeof q.sort === 'object') {
@@ -151,16 +190,27 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const note = b.note === undefined ? '' : b.note
     if (typeof note !== 'string') return refuse('bad-request', 'note: text')
     if (action.from && !action.from.includes(row.rec.state)) return refuse('conflict', 'いまの状態ではこの操作はできません', 'ACTION_NOT_ALLOWED_IN_STATE', { state: row.rec.state })
-    const allowed = action.who.some(w => holdersOf(w, row.rec, data).includes(member.userId) || (w === 'ai' && actor.kind === 'ai'))
+    const allowed = actionWho(action, row.rec.fields ?? {}).some(w => holdersOf(w, row.rec, data).includes(member.userId) || (w === 'ai' && actor.kind === 'ai'))
     if (!allowed) return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
     if (action.note === 'required' && note.trim() === '') return refuse('bad-request', 'この操作にはひとことのメモが要ります', 'NOTE_REQUIRED')
     const rawArgs = (b.args ?? {}) as Record<string, unknown>
     for (const k of Object.keys(rawArgs)) if (!(k in action.args)) return refuse('bad-request', `Unknown argument ${k}`)
-    for (const name of Object.keys(action.args)) if (rawArgs[name] === undefined || rawArgs[name] === null) return refuse('bad-request', `${name} is required`, 'ARG_REQUIRED')
+    const args: Record<string, string | number | boolean> = {}
+    for (const [name, kind] of Object.entries(action.args)) {
+      if (rawArgs[name] === undefined || rawArgs[name] === null) return refuse('bad-request', `${name} is required`, 'ARG_REQUIRED')
+      const v = argValue(kind, rawArgs[name], def.fields[name]?.options)
+      if (v === null) return refuse('bad-request', `${name}: a ${kind} value${kind === 'choice' ? ` (${(def.fields[name]?.options ?? []).join(' / ')})` : ''}`, 'BAD_VALUE')
+      args[name] = v
+    }
     if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
     const changes: Array<{ field: string; before: unknown; after: unknown }> = []
     const fields = { ...(row.rec.fields ?? {}) }
-    for (const [name, v] of Object.entries(rawArgs)) { changes.push({ field: name, before: fields[name] ?? null, after: v }); fields[name] = v as string }
+    for (const [name, v] of Object.entries(args)) {
+      if ((fields[name] ?? null) !== v) changes.push({ field: name, before: fields[name] ?? null, after: v })
+      fields[name] = v
+    }
+    // A correction that changes nothing: no entry, no new version (act.ts).
+    if (isCorrection(action) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
     const fromState = row.rec.state
     if (action.to) row.rec.state = action.to
     row.rec.fields = fields
@@ -175,8 +225,16 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
     const rec = recordId ? rows.get(recordId)?.rec ?? null : null
     if (!use.who.some(w => holdersOf(w, rec, data).includes(member.userId))) return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
+    const input = (body ?? {}) as Record<string, unknown>
+    const row = recordId ? rows.get(recordId) : undefined
+    if (row && input.expectedVersion !== undefined && input.expectedVersion !== row.version) {
+      return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
+    }
+    // One pending request per operation, record and input: asking again answers the first (approvals.ts).
+    const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
+    if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
     const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
-    const a: ApprovalRequest = { id, operation, recordId, input: (body ?? {}) as Record<string, unknown>, requestedBy: member.userId, state: 'waiting' }
+    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, state: 'pending' }
     approvals.set(id, a)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
   }

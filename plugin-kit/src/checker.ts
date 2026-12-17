@@ -22,7 +22,7 @@
  */
 import {
   BRIDGE_OPS, aiTurnStates, roleOfWho, validatePluginPackage, viaOf,
-  type PluginManifest, type TypeDefinition,
+  type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
@@ -85,8 +85,10 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
 }
 
 const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
-/** A person may run it: `who` names something other than the AI. */
-const humanWho = (who: string[]): boolean => who.some(w => w !== 'ai')
+/** A person may run it: `who` names someone other than the AI or the system, and a person's screen may call it. */
+const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && viaOf(a).some(v => v === 'screen' || v === 'plugin')
+/** The fields through which a record is someone's turn (plugin-steps.ts: an `ai_turn` step runs for its assignee or next actor). */
+const TURN_FIELDS = ['assignee', 'next_actor']
 
 /** Dead ends, unreachable states, AI turns nobody can take back, steps that never start. */
 export function flowFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
@@ -96,8 +98,14 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
     // A type without actions (a 相手, a reference list) is not a flow: nothing waits on it.
     if (actions.length === 0) continue
     const leaves = (s: string) => actions.some(a => fromStates(t, a.from).includes(s) && a.to !== null && a.to !== s)
+    // Reachable: walked from where records start (a loop of states nothing enters is not reached).
     const reached = new Set<string>([...(t.initial ? [t.initial] : []), ...(t.createStates ?? [])])
-    for (const a of actions) if (a.to) reached.add(a.to)
+    for (let grew = true; grew;) {
+      grew = false
+      for (const a of actions) {
+        if (a.to && !reached.has(a.to) && fromStates(t, a.from).some(s => reached.has(s))) { reached.add(a.to); grew = true }
+      }
+    }
     for (const s of t.states) {
       if (!t.final.includes(s) && !leaves(s)) {
         out.push({ rule: 'dead-end', severity: 'error', where: `types/${name}.md: ${s}`, message: `状態「${s}」は終わりの状態ではないのに、ここから動く操作がありません。仕事がここで止まったままになります（final に入れるか、出ていく操作を足してください）` })
@@ -108,17 +116,18 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
     }
     const aiStates = aiTurnStates(t)
     for (const s of aiStates) {
-      const byPerson = actions.some(a => fromStates(t, a.from).includes(s) && humanWho(a.who))
-      if (!byPerson) {
-        out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `types/${name}.md: ${s}`, message: `状態「${s}」は AI の番ですが、人がここで取れる操作がありません。AI が止まったとき、人が引き取れません（who に担当などを含む操作を足してください）` })
+      // A person takes the work back: an action they can run from a screen that moves the record out of the AI's state.
+      const takeBack = actions.some(a => fromStates(t, a.from).includes(s) && byAPerson(a) && a.to !== null && a.to !== s)
+      if (!takeBack) {
+        out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `types/${name}.md: ${s}`, message: `状態「${s}」は AI の番ですが、人がこの状態から先へ動かす操作がありません。AI が止まったとき、人が引き取れません（who に担当などの人を入れ、via に screen か plugin を含み、to で別の状態へ移る操作を足してください）` })
       }
     }
   }
   for (const [sname, step] of Object.entries(manifest.steps)) {
     if (step.start !== 'ai_turn') continue
     const t = Object.prototype.hasOwnProperty.call(types, step.for.type) ? types[step.for.type] : null
-    if (t && !aiTurnStates(t).has(step.for.state)) {
-      out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `plugin.yaml: steps.${sname}`, message: `手順「${step.label}」は AI の番で始まりますが、状態「${step.for.state}」は AI の番になりません（who: [ai] だけの操作がその状態から出ていません）。この手順は自動では始まりません` })
+    if (t && !TURN_FIELDS.some(f => t.fields[f]?.kind === 'person')) {
+      out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `plugin.yaml: steps.${sname}`, message: `手順「${step.label}」は AI の番で始まりますが、型「${step.for.type}」に担当（assignee）も次に動く人（next_actor）の欄もありません。だれの PC の AI も始めません` })
     }
   }
   return out
@@ -147,7 +156,8 @@ export function roleFindings(manifest: PluginManifest, types: Record<string, Typ
       out.push({ rule: 'role-unassigned', severity: 'warning', where, message: `役割「${role}」を持つ人を見本データで確かめられません（--data で見本の会社を渡してください）` })
       continue
     }
-    const holders = (data.roles?.[role] ?? []).filter(h => data.people.some(p => p.id === h))
+    const held = data.roles?.[role]
+    const holders = (Array.isArray(held) ? held : []).filter(h => data.people.some(p => p.id === h))
     if (holders.length === 0) {
       out.push({ rule: 'role-unassigned', severity: 'error', where, message: `役割「${manifest.roles[role].label}」（${role}）を見本の会社で持つ人がいません。この役割の承認や番は誰にも届きません（見本データの roles に人を入れてください。本番では会社の管理画面で割り当てます）` })
     }
@@ -167,9 +177,10 @@ export function settingFindings(manifest: PluginManifest, pkg: PackageFiles): Fi
   const texts = [...Object.values(pkg.steps), ...pkg.files.filter(f => /\.(?:html|js|mjs|json)$/.test(f.path)).map(f => Buffer.from(f.bytes).toString('utf8'))]
   for (const [name, s] of Object.entries(manifest.settings)) {
     const mentioned = texts.some(t => new RegExp(`\\b${name}\\b`).test(t))
+    // Nowhere mentioned: dead weight the FDE can act on (warning). Mentioned: only the core's gap (info).
     out.push({
       rule: 'setting-unread',
-      severity: 'warning',
+      severity: mentioned ? 'info' : 'warning',
       where: `plugin.yaml: settings.${name}`,
       message: mentioned
         ? `設定「${s.label}」: いまの本体は会社の設定値をまだ読みません（手順書・画面が言及していても、値は届きません）`
@@ -216,6 +227,13 @@ const NETWORK_PATTERNS: Array<{ re: RegExp; what: string }> = [
   { re: /\bimport\s*\(\s*['"`]https?:/, what: '外の場所からの読み込み' },
 ]
 
+/** A script with its comments blanked (line numbers kept), so a comment's `fetch()` or example call is not read as code. */
+export function withoutComments(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:'"`\\])\/\/[^\n]*/gm, (m, pre: string) => pre + ' '.repeat(m.length - pre.length))
+}
+
 export function uiFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>, pkg: PackageFiles): Finding[] {
   const out: Finding[] = []
   const pluginActionsViaPlugin = new Map<string, boolean>()
@@ -246,13 +264,14 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
       }
     }
     if (!isScript) continue
+    const code = withoutComments(text)
     for (const p of NETWORK_PATTERNS) {
-      const m = p.re.exec(text)
+      const m = p.re.exec(code)
       if (m) out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index)}`, message: p.what })
     }
     // The kit's own bridge part defines `call`; it makes no call of its own.
     if (f.path === 'ui/acb-bridge.js') continue
-    for (const c of uiCalls(f.path, text)) {
+    for (const c of uiCalls(f.path, code)) {
       const where = `${c.file}:${c.line}`
       if (c.op === null) {
         out.push({ rule: 'ui-op', severity: 'info', where, message: '操作名が文字で書かれていないため、ここでは確かめられません（acb-kit test-ui で実際に呼んで確かめます）' })
@@ -262,9 +281,12 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         out.push({ rule: 'ui-op', severity: 'error', where, message: `「${c.op}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })
         continue
       }
-      const lit = (key: string) => new RegExp(`\\b${key}\\s*:\\s*['"\`]([A-Za-z0-9_]+)['"\`]`).exec(c.args)?.[1] ?? null
+      // `key: 'x'`, `'key': 'x'` and `"key":"x"` alike.
+      const lit = (key: string) => new RegExp(`(?:^|[\\s{,])['"]?${key}['"]?\\s*:\\s*['"\`]([A-Za-z0-9_]+)['"\`]`).exec(c.args)?.[1] ?? null
       if (c.op === 'records.query') {
         const type = lit('type')
+        const extra = /(?:^|[\s{,])['"]?(implements|linkedToFile|contains|finishedSince|files)['"]?\s*:/.exec(c.args)?.[1]
+        if (extra) out.push({ rule: 'ui-op', severity: 'error', where, message: `records.query の「${extra}」は画面からは使えません（使えるのは type / state / fields / linkedTo / link / sort / text / limit / offset / countOnly）` })
         if (type !== null && !Object.prototype.hasOwnProperty.call(types, type)) out.push({ rule: 'ui-op', severity: 'error', where, message: `型「${type}」はこのプラグインの型ではありません。画面から探せるのは ${Object.keys(types).join(' / ')} だけです` })
       }
       if (c.op === 'records.act') {

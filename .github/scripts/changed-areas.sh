@@ -145,11 +145,12 @@ MODEL=(
   server/src/services/google-drive-view.ts server/src/services/google-client.ts
 )
 # The FDE's plugin kit (plugin-kit/): its own code and sample, the public contracts it imports, and the server's
-# bridge gate and shelf reader its contract test runs the fake against (check-areas.mjs follows the imports).
+# bridge gate and shelf reader its contract test runs the fake against (check-areas.mjs follows the imports), and
+# the core trees its boundary test reads from disk (no core file may import the kit) — a Linux job of ~2 minutes.
 KIT=(
-  plugin-kit/ shared/core/ shared/types/ shared/design-tokens/primitives.css shared/design-tokens/theme.css
-  client/shared/plugin-bridge.ts client/shared/plugin-bridge-ops.ts
-  server/src/services/plugin-bridge.ts server/src/services/outcome.ts server/src/adapters/plugin-shelf.ts
+  plugin-kit/ shared/
+  client/shared/ client/electron/ client/src/
+  server/src/ admin/src/ admin/app/
 )
 
 pathspecs() {

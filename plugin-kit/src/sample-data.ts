@@ -62,9 +62,15 @@ export function sampleDataProblems(data: SampleData, manifest: PluginManifest, t
     if (!['owner', 'admin', 'member'].includes(p.role)) out.push(`${p.id}: role は owner / admin / member のどれかです`)
   }
   if (!people.has(data.viewer)) out.push(`viewer「${data.viewer}」は people にいません`)
-  for (const [role, holders] of Object.entries(data.roles ?? {})) {
+  if (data.roles !== undefined && (typeof data.roles !== 'object' || data.roles === null || Array.isArray(data.roles))) out.push('roles は { 役割: [人の id, …] } の形で書いてください')
+  else for (const [role, holders] of Object.entries(data.roles ?? {})) {
     if (!Object.prototype.hasOwnProperty.call(manifest.roles, role)) out.push(`roles の「${role}」は plugin.yaml の roles にありません`)
-    for (const h of holders ?? []) if (!people.has(h)) out.push(`役割「${role}」の「${h}」は people にいません`)
+    if (!Array.isArray(holders)) { out.push(`役割「${role}」は人の id の並び（[...]）で書いてください`); continue }
+    for (const h of holders) if (!people.has(h)) out.push(`役割「${role}」の「${h}」は people にいません`)
+  }
+  // Every record section is shown on the sample's records: one without a record of its type is never tested.
+  for (const s of manifest.ui?.recordSections ?? []) {
+    if (!data.records.some(r => r?.type === s.type)) out.push(`画面「${s.label}」（${s.entry}）は型「${s.type}」の記録に出ますが、見本データにその記録がありません。見本に1件足してください（画面のテストが走りません）`)
   }
   for (const [name, value] of Object.entries(data.settings ?? {})) {
     const s = Object.prototype.hasOwnProperty.call(manifest.settings, name) ? manifest.settings[name] : undefined

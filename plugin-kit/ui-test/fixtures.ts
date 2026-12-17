@@ -77,13 +77,14 @@ export async function watch(page: Page, server: PreviewServer): Promise<Kit> {
   return kit
 }
 
-export const test = base.extend<{ kit: Kit }, { server: PreviewServer }>({
-  server: [async ({}, use) => {
+// A fresh sample company per test: a test that acts on a record never changes what the next one sees.
+export const test = base.extend<{ kit: Kit; server: PreviewServer }>({
+  server: async ({}, use) => {
     const { dir, data } = pluginUnderTest()
     const server = await startPreviewServer(loadPlugin(dir, data))
     await use(server)
     await server.close()
-  }, { scope: 'worker' }],
+  },
   kit: async ({ page, server }, use) => {
     server.bridge.log.length = 0
     await use(await watch(page, server))

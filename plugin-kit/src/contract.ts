@@ -16,7 +16,7 @@ export {
 export type { PluginManifest, PluginPackage, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
 export { roleOfWho, PLUGIN_ACTORS } from '../../shared/core/plugin-declaration'
 export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plugin-flow-declaration'
-export { aiTurnStates, viaOf, isMoneyField, RECORD_TITLE_ARG } from '../../shared/core/record-types'
+export { aiTurnStates, viaOf, isMoneyField, RECORD_TITLE_ARG, actionWho, isCorrection } from '../../shared/core/record-types'
 export type { TypeDefinition, ActionDef, FieldDef, FieldKind } from '../../shared/core/record-types'
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE } from '../../shared/core/records'

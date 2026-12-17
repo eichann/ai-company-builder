@@ -33,12 +33,19 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
   return { pos, flags }
 }
 
-/** The sample beside the folder (`<id>.sample.json`), when `--data` is not given. */
+/**
+ * The sample beside the folder when `--data` is not given: the version's own (`<id>@<version>.sample.json`, kept with
+ * a released version so it keeps passing after the current sample moves on), else the current one (`<id>.sample.json`).
+ */
 function dataFor(dir: string, given: string | true | undefined): string | null {
   if (typeof given === 'string') return given
-  const id = dir.replace(/\/+$/, '').split('/').pop()?.split('@')[0]
-  const beside = join(dirname(resolve(dir)), `${id}.sample.json`)
-  return existsSync(beside) ? beside : null
+  const folder = dir.replace(/\/+$/, '').split('/').pop() ?? ''
+  const id = folder.split('@')[0]
+  for (const name of [`${folder}.sample.json`, `${id}.sample.json`]) {
+    const beside = join(dirname(resolve(dir)), name)
+    if (existsSync(beside)) return beside
+  }
+  return null
 }
 
 const MARK: Record<Finding['severity'], string> = { error: '✗ 直す', warning: '! 確かめる', info: '・ 参考' }

@@ -68,8 +68,8 @@ test('ai-turn-no-human: an AI turn nobody can take back', () => {
   assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('after_meeting')))
 })
 
-test('ai-turn-no-human: an ai_turn step on a state that is never the AI\'s turn', () => {
-  const r = variant({ 'plugin.yaml': [['for: { type: deal, state: after_meeting }', 'for: { type: deal, state: open }']] })
+test('ai-turn-no-human: an ai_turn step on a type with no assignee or next actor', () => {
+  const r = variant({ 'plugin.yaml': [['for: { type: deal, state: after_meeting }', 'for: { type: customer, state: active }']] })
   assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('reflect_meeting')))
 })
 
@@ -124,4 +124,46 @@ test('uiCalls reads literal ops and names a dynamic one', () => {
   const calls = uiCalls('ui/a.js', "acb.call('records.get', { recordId })\nacb.call(op, {})")
   assert.equal(calls[0].op, 'records.get')
   assert.equal(calls[1].op, null)
+})
+
+test('the kit sample passes --strict (no warning either): the plugin-repo CI starts green', () => {
+  const r = checkFolder(SAMPLE_DIR, SAMPLE_DATA)
+  assert.deepEqual(r.findings.filter(f => f.severity !== 'info'), [])
+})
+
+test('dead-end: a loop of states nothing enters from the start is unreachable', () => {
+  const r = variant({ 'types/deal.md': [
+    ['states: [open, after_meeting, won, lost]', 'states: [open, after_meeting, won, lost, parked, waiting]'],
+    [/^ {2}reopen:/m, '  park:                 { label: 寝かせる, from: [waiting], to: parked, who: [assignee] }\n  unpark:               { label: 起こす, from: [parked], to: waiting, who: [assignee] }\n  reopen:'],
+  ] })
+  const w = warnings(r.findings, 'dead-end').map(f => f.where)
+  assert.ok(w.some(x => x.endsWith('parked')) && w.some(x => x.endsWith('waiting')), JSON.stringify(w))
+})
+
+test('ai-turn-no-human: a person action that does not move the record on does not count', () => {
+  const r = variant({ 'types/deal.md': [[/^ {2}take_back:.*$/m, '  take_back:            { label: 自分で反映する, from: [after_meeting], who: [assignee], args: { next_step: text }, via: [screen, plugin] }']] })
+  assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('after_meeting')))
+})
+
+test('ui-network / ui-op: comments are not code, quoted keys and refused query keys are read', () => {
+  const r = variant({ 'ui/index.js': [
+    ['async function load() {', "// fetch() is not used here; acb.call('records.delete') neither\nasync function load() {"],
+    ["action: 'meeting_held'", '"action":"reopen"'],
+    ["{ type: 'deal', state", "{ type: 'deal', implements: 'bundle', state"],
+  ] })
+  assert.deepEqual(errors(r.findings, 'ui-network'), [])
+  const ops = errors(r.findings, 'ui-op').map(f => f.message)
+  assert.ok(!ops.some(m => m.includes('records.delete')))
+  assert.ok(ops.some(m => m.includes('reopen')))
+  assert.ok(ops.some(m => m.includes('implements')))
+})
+
+test('sample-data: a record section with no record of its type, and roles not written as a list', () => {
+  const r = variant({}, d => {
+    d.records = (d.records as Array<{ type: string }>).filter(x => x.type !== 'deal')
+    d.roles = { sales_manager: 'u-ogawa' }
+  })
+  const msgs = errors(r.findings, 'sample-data').map(f => f.message)
+  assert.ok(msgs.some(m => m.includes('案件の進み')))
+  assert.ok(msgs.some(m => m.includes('sales_manager')))
 })

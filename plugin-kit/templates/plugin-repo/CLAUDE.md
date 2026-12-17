@@ -13,8 +13,9 @@ The core app is not changed here. The kit (`plugin-kit/` of the public core, ver
   steps/<name>.md          a step's procedure (what the AI does in that state)
   ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit
 <id>.sample.json           the sample company: people, roles, settings, records (fictional names only)
+<id>@<version>.sample.json optional: a released version's own sample, kept when the current one moves on
 tests/ui/*.spec.ts         optional screen tests (Playwright, on the kit's fixtures)
-.acb-core-ref              the core commit or tag the kit is taken from
+.acb-core-ref              the core commit (40-character id) the kit is taken from
 ```
 
 ## Commands (from the core checkout)
@@ -34,7 +35,7 @@ node plugin-kit/bin/acb-kit.mjs test-ui <path>/<id>@<version> [--specs tests/ui]
 - A screen may run an action only if its type lists `plugin` in `via`; an operation only as an
   approval request, and only if its use lists `plugin` in `via`.
 - Every state that is not final needs a way out; a state where the AI holds the turn needs an action a
-  person can take there.
+  person can take there that moves the record on (who: a person, via: screen or plugin, to: another state).
 - Every role the flow uses must have a holder in the sample company.
 - Settings are declared but the core does not read them yet: do not rely on a setting's value.
 - To change a released version, copy the folder to a new version and change that.
