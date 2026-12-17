@@ -316,19 +316,23 @@ export function concernedReadingOf(companyData: CompanyDataSource, approval: Pic
       const of = [...new Set(ids.map(id => receipts.get(id)).filter((m): m is string => !!m && !mails.has(m)))]
       if (of.length > 0) decideMails(of)
     }
-    const readingOfReceipt = (id: string): MailReading | 'other' => {
+    /** `ownWork`: a 返事のお願い of this member's (its assignee) — theirs to finish, read as its mail whatever came in. */
+    const readingOfReceipt = (id: string, ownWork = false): MailReading | 'other' => {
       if (!receipts.has(id)) decideReceipts([id])
       const of = receipts.get(id)
       if (!of) return 'other'
-      return receiptReading(mails.get(of) ?? null, reached.has(id), received.has(id))
+      return receiptReading(mails.get(of) ?? null, reached.has(id), received.has(id) && !ownWork)
     }
     /** Per 返事のお願い: the 「やりとり」 it was made from (its `interaction` link), or null. */
     const derivedFrom = new Map<string, string | null>()
+    /** The 返事のお願い this member is the assignee of. */
+    const ownDerived = new Set<string>()
     const decideDerived = (ids: string[]): void => {
       for (let i = 0; i < ids.length; i += PRIME_CHUNK) {
         const chunk = ids.slice(i, i + PRIME_CHUNK)
         for (const id of chunk) derivedFrom.set(id, null)
         for (const l of records.linksFrom(chunk)) if (l.name === MAIL_RECEIPT_TYPE && l.targetId && !derivedFrom.get(l.sourceId)) derivedFrom.set(l.sourceId, l.targetId)
+        for (const f of records.stateFields(chunk, ['assignee'])) if (f.values.assignee === member.userId) ownDerived.add(f.recordId)
       }
       const from = [...new Set(ids.map(id => derivedFrom.get(id)).filter((m): m is string => !!m && !receipts.has(m)))]
       if (from.length > 0) decideReceipts(from)
@@ -342,7 +346,9 @@ export function concernedReadingOf(companyData: CompanyDataSource, approval: Pic
       if (MAIL_DERIVED_TYPES.includes(row.type)) {
         if (!derivedFrom.has(row.id)) decideDerived([row.id])
         const from = derivedFrom.get(row.id)
-        return from ? readingOfReceipt(from) : 'other'
+        // Its assignee (the sender, whose 返事待ち it is) keeps it: their own AI reads the thread only with their own
+        // mailbox, so nothing of a reply that did not reach them is written on it (Codex review of F01).
+        return from ? readingOfReceipt(from, ownDerived.has(row.id)) : 'other'
       }
       return 'other'
     }

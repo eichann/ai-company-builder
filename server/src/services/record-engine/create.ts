@@ -122,6 +122,36 @@ export function creating(ctx: EngineContext) {
   }
 
   /**
+   * Whether a body links a record the member reads that carries a received message's words (`MESSAGE_SOURCE_TYPES`):
+   * what the AI makes from it is the member's own (`create` decides; records.md "Where the AI puts a request").
+   */
+  function linksMessage(member: Member, body: Record<string, unknown>): boolean {
+    const opened = open(member)
+    const links = body.links
+    if (!opened || typeof links !== 'object' || links === null || Array.isArray(links)) return false
+    const ids = Object.values(links as Record<string, unknown>).flatMap(v => (Array.isArray(v) ? v : [v]))
+      .filter((v): v is string => typeof v === 'string' && RECORD_ID_RE.test(v))
+    return ids.length > 0 && opened.records.byIds(ids).some(r => MESSAGE_SOURCE_TYPES.includes(r.type) && opened.reader.record(r))
+  }
+
+  /**
+   * The AI's defaults (`aiPlacement`), except for what it makes from a message: no screen hint and no department of the
+   * member's — nothing said is the member's own (a business plugin's type, which cannot be, is left for `create` to
+   * refuse); only a place the AI said itself reaches `create`, which refuses it (Codex review of F02).
+   */
+  function aiDefaults(member: Member, body: unknown): unknown {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return aiPlacement(member, body)
+    const b = body as Record<string, unknown>
+    if (!linksMessage(member, b)) return aiPlacement(member, body)
+    const { defaultFolder: _f, defaultPlace: _p, ...rest } = b
+    void _f; void _p
+    const said = [rest.folder, rest.place, rest.members, rest.personal].some(v => v !== undefined && v !== null)
+    const opened = open(member)
+    const plugin = !!opened && opened.records.typeVersions().some(t => t.name === rest.type && t.source === 'plugin')
+    return aiPlacement(member, said || plugin ? rest : { ...rest, personal: true })
+  }
+
+  /**
    * The member's AI names nobody else (とまり design D7, piece U4; records.md "Where the AI puts a request"): a person
    * field (担当・確かめる人・頼んだ人・責任者…) holding another member would make the record reach them with nobody having
    * pressed anything, so it is refused before the engine checks or writes anything (403 `AI_ASKS_BY_CARD`); the member asks
@@ -200,7 +230,7 @@ export function creating(ctx: EngineContext) {
      */
     async checkPlace(member: Member, body: unknown, byAi = false): Promise<Outcome<null>> {
       if (!deps.folderExists) return ok(null)
-      const placed = byAi ? aiPlacement(member, body) : body
+      const placed = byAi ? aiDefaults(member, body) : body
       if (typeof placed !== 'object' || placed === null || Array.isArray(placed)) return ok(null)
       const raw = (placed as Record<string, unknown>).folder
       const f = typeof raw === 'string' ? normalizeRepoPath(raw) : null
@@ -238,7 +268,7 @@ export function creating(ctx: EngineContext) {
       if (others) return others
       const off = deps.ownAiMakes?.(member, actor, madeOf(body)) ?? null
       if (off) return off
-      return api.create(member, actor, messageDue(member, aiPlacement(member, body)))
+      return api.create(member, actor, messageDue(member, aiDefaults(member, body)))
     },
 
     /**

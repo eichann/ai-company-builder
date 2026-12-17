@@ -309,7 +309,11 @@ received mail is never narrowed by it (below). Words and levels: `shared/core/ma
   **everyone else at most as a stub** (the sender and the sent mail's other parties too, and every reader of the place
   under A; nothing where the mail itself shows nothing). One rule, `receiptReading(asMail, reached, received)`
   (`shared/core/mail-visibility.ts`), applied in `concernedReadingOf`, so every road above gets it. A 「やりとり」 with only
-  our own message on it (「返事を待つ」) reads as its mail. The sent mail itself (`outbound_message`) is unchanged.
+  our own message on it (「返事を待つ」) reads as its mail. **One exception, for work**: a 返事のお願い whose assignee is the
+  viewer (the sender's own 返事待ち) is read in full by them although the reply did not reach them — it is theirs to finish,
+  and their own AI reads the thread only with their own mailbox (Codex review of F01); the 「やりとり」 itself stays a stub
+  for them. The sent mail itself (`outbound_message`) is unchanged. Test: `outbound-mail.test.ts` 「their reply is its
+  recipients' alone」, 「a reply that did not reach the sender」 (mutation-checked).
 - **「初めての相手」** (`firstTime` on recipients) counts only the sends the asker reads in full (`sentDomainsFor`):
   a send kept from them by the setting never shows through as 「この相手には送ったことがある」.
 - **The mail's own API follows the setting** (`openable` in `services/outbound-mail.ts`): `GET /outbound/:id` (also

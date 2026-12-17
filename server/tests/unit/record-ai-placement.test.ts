@@ -418,6 +418,8 @@ describe('what the AI makes from a message that came in is the member’s own (F
     const records = source.forCompany('a').records
     for (const [name, text, src] of [
       ['inquiry_memo', '---\nlabel: 問い合わせメモ\nversion: 1\nstorage: server\nlinks:\n  from_mail: { label: もとのメール, target: interaction, cardinality: one }\nstates: [open]\n---\n', 'file'],
+      // A company's まとまり (the AI's default for one is the member's department: not for one made from a message).
+      ['inquiry_case', '---\nlabel: 問い合わせの件\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 責任者, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\nlinks:\n  from_mail: { label: もとのメール, target: interaction, cardinality: one }\nstates: [open, done]\nfinal: [done]\n---\n', 'file'],
       ['lead', '---\nlabel: 見込み\nversion: 1\nstorage: server\nlinks:\n  source: { label: もと, target: reply_request, cardinality: one }\nstates: [open]\n---\n', 'plugin'],
     ] as const) {
       const t = parseTypeFile(name, text)
@@ -465,12 +467,14 @@ describe('what the AI makes from a message that came in is the member’s own (F
         const plugin = records.typeVersions().some(t => t.name === name && t.source === 'plugin')
         const body = { type: name, title: 'x', links: { [linkName]: sources[target] } }
         expect(eng().createByAi(m('u-alice'), AI, { ...body, folder: 'コンテンツ' }), `${name}.${linkName} with a folder`).toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
-        const r = eng().createByAi(m('u-alice'), AI, body)
+        // The department on screen is no reason to widen it (a まとまり's default is the member's department).
+        const r = eng().createByAi(m('u-alice'), AI, { ...body, defaultFolder: 'コンテンツ' })
         if (plugin) expect(r, `${name}.${linkName}`).toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
-        else if (r.ok) expect(r.value.placed, `${name}.${linkName}`).toMatchObject({ personal: true })
-        else expect(r.body, `${name}.${linkName}`).not.toMatchObject({ code: 'PLACE_REQUIRED' })
+        else expect(r.ok && r.value.placed, `${name}.${linkName}: ${JSON.stringify(r)}`).toMatchObject({ personal: true })
       }
     }
-    expect(paths).toEqual(expect.arrayContaining(['task.interaction', 'inquiry_memo.from_mail', 'lead.source']))
+    expect(paths).toEqual(expect.arrayContaining(['task.interaction', 'inquiry_memo.from_mail', 'inquiry_case.from_mail', 'lead.source']))
+    // The screen's department is no reason either: still the member's own.
+    expect(eng().createByAi(m('u-alice'), AI, { type: 'task', title: 'x', defaultFolder: 'コンテンツ', links: { interaction: msg } })).toMatchObject({ ok: true, value: { placed: { personal: true } } })
   })
 })

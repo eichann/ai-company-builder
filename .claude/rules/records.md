@@ -1761,7 +1761,9 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   kind that carries a received message's words (`MESSAGE_SOURCE_TYPES` in `shared/core/core-types.ts`: `interaction`,
   `reply_request`) — however the link is named or typed (an origin link, a company's or a plugin's own link, an interface
   link) — the record is **owner-only (本人だけ)**, before any inheritance (a まとまり's place, a meeting's list). A folder, a
-  list, `place: "company"` or a type that cannot be owner-only (a business plugin's) → 400 `FROM_MESSAGE_OWN_ONLY`
+  list, `place: "company"` or a type that cannot be owner-only (a business plugin's) → 400 `FROM_MESSAGE_OWN_ONLY`. The
+  screen's hints (`defaultFolder` / `defaultPlace`, a まとまり's default department) are dropped first (`aiDefaults`), so
+  only a place the AI itself named is refused; nothing said → the member's own
   (`AI_FROM_MESSAGE_OWN_ONLY`, naming nothing), nothing written. The member widens it afterwards with 「部署に出す」; a
   person's own create keeps its rules. Test (an enumeration of every type in force whose link can reach a message, so a
   new type or link cannot skip it — mutation-checked): `record-ai-placement.test.ts` 「what the AI makes from a message…」.
