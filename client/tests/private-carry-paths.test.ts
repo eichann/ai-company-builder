@@ -245,12 +245,12 @@ function companyWithPrivate() {
 }
 
 /** Codex: a turn of a marked conversation, the member's answer `approve` (undefined: nobody to ask). */
-async function codexTurn(state: PrivateReadState, context: PrivateReadContext, approve: boolean | undefined, during?: (rpc: FakeRpc, steer: SteerTarget | undefined) => void | Promise<void>) {
+async function codexTurn(state: PrivateReadState, context: PrivateReadContext, approve: boolean | undefined, during?: (rpc: FakeRpc, steer: SteerTarget | undefined) => void | Promise<void>, whileAsked?: () => void) {
   const rpc = new FakeRpc()
   const asked: Array<string | undefined> = []
   const connection = createCodexConnection({
     getShellEnv: () => ({}),
-    ...(approve !== undefined ? { requestToolApproval: async (_n: string, _i: Record<string, unknown>, _id: string, _app?: string, reason?: string) => { asked.push(reason); return { approved: approve } } } : {}),
+    ...(approve !== undefined ? { requestToolApproval: async (_n: string, _i: Record<string, unknown>, _id: string, _app?: string, reason?: string) => { asked.push(reason); whileAsked?.(); return { approved: approve } } } : {}),
   }, () => rpc)
   let steer: SteerTarget | undefined
   const steering = { attach: (t: SteerTarget) => { steer = t }, detach: () => {} }
@@ -334,6 +334,14 @@ const AGENT_KINDS: Record<AgentId, () => Promise<void>> = {
     assert.deepEqual(byApproval.rpc.replies.find(r => r.id === 'ap1')?.result, { decision: 'decline' })
     assert.deepEqual(byApproval.asked, [], 'the member was not asked to allow a write after the mark')
     assert.ok(byApproval.rpc.replies.some(r => r.method === 'turn/interrupt'))
+    // Marked while the member was deciding on a write: declined after all, and the turn stops.
+    const meanwhile = createPrivateReadState()
+    const byWait = await codexTurn(meanwhile, context, true, async rpc => {
+      rpc.onMessage({ id: 'ap2', method: 'item/fileChange/requestApproval', params: { threadId: 'thread-a', itemId: 'f2', availableDecisions: ['accept', 'decline'] } })
+      for (let i = 0; i < 5; i++) await tick()
+    }, () => { meanwhile.folders.add('経理') })
+    assert.deepEqual(byWait.rpc.replies.find(r => r.id === 'ap2')?.result, { decision: 'decline' })
+    assert.ok(byWait.rpc.replies.some(r => r.method === 'turn/interrupt'))
     // The output of a command naming a private file marks it too.
     const listed = createPrivateReadState()
     const byOutput = await codexTurn(listed, context, true, rpc => {

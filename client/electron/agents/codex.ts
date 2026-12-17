@@ -275,6 +275,13 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             toolEvents?.decide(typeof params.itemId === 'string' ? params.itemId : undefined, approvalTool === 'Bash' ? { tool: 'Bash', input: { command: params.command } } : { tool: 'Write' }, 'stopped')
             approved.approved = false
           } else recordCodexApproval(toolEvents, message.method, params, { asked, approved: approved.approved })
+          // Marked while the member was deciding (another tool, words relayed in): declined, and the turn stops.
+          if (privateTurn().ask) {
+            const declinable = params.availableDecisions as unknown[] | undefined
+            rpc?.send({ id: message.id, result: { decision: !declinable || declinable.includes('decline') ? 'decline' : 'cancel' } })
+            stopForPrivateRead()
+            return
+          }
           const decisions = params.availableDecisions as unknown[] | undefined
           const decision = approved.approved && (!decisions || decisions.includes('accept')) ? 'accept'
             : !decisions || decisions.includes('decline') ? 'decline' : 'cancel'
@@ -284,6 +291,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
           const { answer, closed } = !title && request.appSessionId && config.requestInteraction
             ? await askInteraction(message, description) : { answer: { approved: false }, closed: false }
           if (ended || closed) return
+          if (privateTurn().ask) { rpc?.send({ id: message.id, result: { permissions: {}, scope: 'turn' } }); stopForPrivateRead(); return }
           const requested = params.permissions as Record<string, unknown>
           const permissions = description.supported && 'approved' in answer && answer.approved
             ? Object.fromEntries(Object.entries(requested).filter(([, value]) => value != null)) : {}
