@@ -762,12 +762,12 @@ describe('a meeting time the AI chose for a reply goes with the draft to the cal
     }
   })
 
-  it('a second message came in the thread: her reply is not read as an answer of hers, so the card promises nothing (audit H04)', async () => {
+  it('a second message came in the thread from someone her reply does not go to: not an answer of hers, so the card promises nothing (audit H04)', async () => {
     const id = await asking()
     const k = n
     expect(services.inbox.receive(CO, 'th-sato', {
       channel: 'email', messageId: `<slot${k}b@acme.example>`, references: [`<slot${k}@acme.example>`], threadRef: `gmail:thslot000${k}`, sourceRef: `gmail:slot${k}b`,
-      occurredAt: ts(), subject: 'Re: 打ち合わせの日程', from: { address: CLIENT }, to: [{ address: GOOGLE_SEED.member }],
+      occurredAt: ts(), subject: 'Re: 打ち合わせの日程', from: { address: 'someone-else@client.example' }, to: [{ address: GOOGLE_SEED.member }],
     })).toBe('continued')
     const d = await aiDraft(id, { schedule: SLOT })
     expect(d.scheduleOnCalendar).toBe(false)

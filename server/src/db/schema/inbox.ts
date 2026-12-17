@@ -108,3 +108,14 @@ export function migrateInboxArchiveColumns(conn: Database.Database): void {
   if (!has('inbox_messages').has('reporter_id')) conn.exec('ALTER TABLE inbox_messages ADD COLUMN reporter_id TEXT')
   if (!has('inbox_connections').has('left_cursor')) conn.exec('ALTER TABLE inbox_connections ADD COLUMN left_cursor TEXT')
 }
+
+/**
+ * 2026-12-17 (inbox.md "A meeting time settled by her reply"): `from_digest`, who wrote each mail that came in — a digest of
+ * its normalized From, never the address (the record's from_address is the first message's only) — so her reply can be
+ * known to answer the newest one. NULL for our own messages, chat, and rows from before. Added here only (never in the CREATE): every database, new or
+ * upgraded, then has the same table (`jobs-schema.test.ts`, `run-subjects-schema.test.ts`).
+ */
+export function migrateInboxMessageSender(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(inbox_messages)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('from_digest')) conn.exec('ALTER TABLE inbox_messages ADD COLUMN from_digest TEXT')
+}

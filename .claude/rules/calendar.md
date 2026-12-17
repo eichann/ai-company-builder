@@ -170,9 +170,9 @@ calendar, checked through ACB's own tool — never an outside tool (a chat once 
   call this tool for a scheduling message; `chosen` travels with the draft (`schedule`), is put on her calendar after she
   sends that version unedited when the reading's conditions hold (the card says beforehand: `scheduleOnCalendar`), and her calendar is read again (`busyBetween`) right before the event is made — anything
   over the slot by then → none made, and she is told.
-- Not here: proposals hold nothing (no tentative holds) and settle nothing. Their pick is not put either as a rule: one
-  time is read per 来た連絡, and the proposals reply was already read (`inbox.md` "A meeting time settled by her reply";
-  consistency audit 2026-12-17 M03). Their times all past / too far / not
+- Not here: proposals hold nothing (no tentative holds) and settle nothing; their pick is checked with this tool and
+  settled by the confirmation (owner request 2026-12-17, `inbox.md` "A meeting time the AI chose for a reply"). Their
+  times all past / too far / not
   readable: `outcome: 'unreadable'`, a note that never says 「こちらの都合が合わない」 (`CANDIDATES_NOTE`, audit H06).
 - Integration test: `server/tests/integration/calendar-busy.test.ts` (own calendar only, a colleague's never, no
   permission → `not-connected` with no Google call; accepted + tentative merged, private and all-day taken, declined and
