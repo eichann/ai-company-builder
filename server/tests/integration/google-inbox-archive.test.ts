@@ -230,6 +230,26 @@ describe('「済んだメールを Gmail でもアーカイブする」: opt-in,
     expect((await services.googleClient.request(CO, 'ga-sato', { api: 'gmail', method: 'POST', path: `/gmail/v1/users/me/messages/${id}/modify`, scope: MODIFY, body: { addLabelIds: ['INBOX'] }, operation: 'test' })).ok).toBe(true)
     expect(inboxOf(SATO, thread)).toBe(true)
   })
+
+  it('the guard reads what is sent: an INBOX-label body beside other bytes, or one written out as another label, is refused with nothing sent', async () => {
+    const { thread, id } = deliver(SATO, '2026-11-06T23:30:00.000Z', '守るもの（バイト）')
+    const before = fake.requests.length
+    const wider = new TextEncoder().encode(JSON.stringify({ removeLabelIds: ['INBOX'], addLabelIds: ['TRASH'] }))
+    for (const contentType of ['application/json', 'message/rfc822']) {
+      const r = await services.googleClient.request(CO, 'ga-sato', {
+        api: 'gmail', method: 'POST', path: `/gmail/v1/users/me/messages/${id}/modify`, scope: MODIFY, operation: 'test',
+        body: { removeLabelIds: ['INBOX'] }, rawBody: { contentType, bytes: wider },
+      })
+      expect(r, contentType).toMatchObject({ ok: false, kind: 'not-sent', reason: 'call-not-allowed' })
+    }
+    // A body that reads as the archive but is written out as something else (its `toJSON`): judged as written.
+    const disguised = { removeLabelIds: Object.assign(['INBOX'], { toJSON: () => ['INBOX', 'UNREAD'] }) }
+    expect(await services.googleClient.request(CO, 'ga-sato', {
+      api: 'gmail', method: 'POST', path: `/gmail/v1/users/me/messages/${id}/modify`, scope: MODIFY, operation: 'test', body: disguised,
+    })).toMatchObject({ ok: false, kind: 'not-sent', reason: 'call-not-allowed' })
+    expect(fake.requests.length).toBe(before)
+    expect(fake.threadLabels(SATO, thread)).toEqual([['INBOX']])
+  })
 })
 
 describe('the server clock and the member\'s own closes', () => {

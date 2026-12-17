@@ -86,8 +86,12 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
   const reads: string[] = []
   /** Every search's form as sent (test assertions only). */
   const searches: Array<Record<string, string>> = []
-  /** Faults: the next searches answer 429 with this Retry-After (seconds). */
-  const faults = { searchRateLimited: 0, retryAfter: 30, retryAfters: [] as number[] }
+  /**
+   * Faults: the next searches answer 429 with this Retry-After (seconds). The next posts are made (Slack took them) and
+   * then answered otherwise, one way per entry of `afterPost`: `500` an error status, `dropped` the connection closed with
+   * no answer, `garbled` a 200 that is not Slack's JSON.
+   */
+  const faults = { searchRateLimited: 0, retryAfter: 30, retryAfters: [] as number[], afterPost: [] as Array<'500' | 'dropped' | 'garbled'> }
   /** A message as Slack answers it: with its author's workspace. */
   const withTeam = (m: FakeSlackMessage) => {
     const author = seed.users.find(u => u.id === m.user)
@@ -210,6 +214,14 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
     // A reply joins its thread (what conversations.replies answers next).
     const thread = f.thread_ts ? (seed.threads ?? []).find(t => t.teamId === teamId && t.channel === f.channel && t.ts === f.thread_ts) : undefined
     thread?.messages.push({ ts, user: by, text: f.text })
+    const after = faults.afterPost.shift()
+    if (after === '500') return c.json({ ok: false, error: 'internal_error' }, 500)
+    if (after === 'garbled') return c.body('<html>upstream</html>', 200, { 'content-type': 'text/html' })
+    if (after === 'dropped') {
+      const socket = (c.env as { incoming?: { socket?: { destroy(): void } } } | undefined)?.incoming?.socket
+      socket?.destroy()
+      return c.body(null, 204)
+    }
     return c.json({ ok: true, channel: f.channel, ts })
   })
 

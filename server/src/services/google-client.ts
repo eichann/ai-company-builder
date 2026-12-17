@@ -631,9 +631,13 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       if (!host) return notSent('bad-path')
       const path = pathWithQuery(req)
       if (!path) return notSent('bad-path')
+      // The guards read the JSON that will be sent, not the value handed in (a value's `toJSON` could make it say
+      // something else once written out).
+      const jsonText = req.rawBody || req.body === undefined ? undefined : JSON.stringify(req.body)
+      const sentBody: unknown = jsonText === undefined ? undefined : JSON.parse(jsonText)
       // The one place every Gmail call passes (owner decision 2026-11-05): `gmail.modify` only ever
       // takes a thread out of the inbox or puts it back; no other Gmail write but a send.
-      if (!gmailCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: req.rawBody ? undefined : req.body, query: req.query, rawContentType: req.rawBody?.contentType })) {
+      if (!gmailCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: sentBody, query: req.query, rawContentType: req.rawBody?.contentType })) {
         return notSent('call-not-allowed')
       }
       // `drive.metadata.readonly` (the relay's owner lookup, B-H1) reads one file's owners, nothing else.
@@ -641,9 +645,9 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       // `documents` (the relay's Docs calls, U2') reads one Doc or sends one batchUpdate; no Docs write under another scope.
       if (!docsCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope })) return notSent('call-not-allowed')
       // `calendar.events` (予定を入れる) creates or deletes one event of ACB's own, never a guest; no calendar write under another scope.
-      if (!calendarCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: req.rawBody ? null : req.body, query: req.query })) return notSent('call-not-allowed')
+      if (!calendarCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: req.rawBody ? null : sentBody, query: req.query })) return notSent('call-not-allowed')
       const isRead = req.method === 'GET'
-      const body = req.rawBody ? req.rawBody.bytes : req.body === undefined ? null : new TextEncoder().encode(JSON.stringify(req.body))
+      const body = req.rawBody ? req.rawBody.bytes : jsonText === undefined ? null : new TextEncoder().encode(jsonText)
       const contentType = req.rawBody ? req.rawBody.contentType : 'application/json'
       let retriedAfter401 = false
       for (let attempt = 0; ; attempt++) {
