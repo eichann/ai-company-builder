@@ -521,7 +521,7 @@ the actions and the 案件 → 「つながっているもの」, 経緯 (`botto
 (`renderSource`: the thread around it and the reply draft). Beside its title, where a task has 完了
 (owner FB #20, `IncomingActions` in `RecordDetails.tsx`, `IncomingDetailView.close` decided in main
 for the member): on a 確認待ち message that is theirs the main button **［済んだ］** (`settle`) and in
-「…」 **［取り込まない］** (`drop` → やることにしなかった一覧), each at the card's version with
+「…」 **［取り込まない］** (`drop`: 「やることから外しました」 — `SET_ASIDE_WORDS`; the app has no list of these, so the words name none), each at the card's version with
 ［取り消す］ after; once they closed it 「済んだ」 and **［元に戻す］** (the undo of that entry). An open
 返事のお願い of it is not ended by ［済んだ］: a line says to press ［もう返した］ there. On a 届いた message (the AI's
 turn) that is the member's own — owner-only, theirs as assignee — unless the AI works on it now (a run with a live claim;

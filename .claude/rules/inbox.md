@@ -491,7 +491,7 @@ the thread again with the member's own permission (`threadUnreadable`, lane A's 
 `SOURCE_GONE_REASONS` `not-found` / `no-thread` — the message moves to **やることにしなかった** (`excluded`; owner decision
 2026-12-10: with no subject, summary or original there is nothing anyone can decide; ledger action `judge`, actor the inbox
 `acb:inbox`, note `SOURCE_GONE_CLOSED_NOTE`, nobody told) and is listed in 「AI が済ませたもの」 as `source_gone` with
-「決めることに戻す」 (`decide-list.md`). One a person put into 届いた (`putBackByPerson`: that press, an undo) is never taken out
+「やることに戻す」 (`decide-list.md`). One a person put into 届いた (`putBackByPerson`: that press, an undo) is never taken out
 again: it goes to them as 確認待ち (note `SOURCE_GONE_NOTE`, told `intake_unsure`). Both at the version read before the thread
 was asked (anything that moved it meanwhile wins). Every other reason (not connected, turned off, stopped, `unavailable`) and a thread that reads keep
 today's retry; so do a run left `waiting_reconcile` (the finished run's `state` reaches `afterFailedRun`) and `no-thread` on

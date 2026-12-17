@@ -3,7 +3,7 @@ import { FEATURE_OFF_DETAIL, FEATURE_OFF_NOTE } from '../../../../../shared/core
 import { useState, type ReactNode } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
 import type { MakePrivateOffer, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
-import { CALM, ONLY_YOU } from '../../../../shared/thing-words'
+import { CALM, ONLY_YOU, SET_ASIDE_WORDS } from '../../../../shared/thing-words'
 import { bundleDoneWords, incomingNeedsReply, meetingSeenWords, type BundleAction } from '../../../../shared/record-details'
 import { consultationLinks, type ConsultPress, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
 import { LinkedColumn, type LinkedDrop } from '../../../shared/ui/LinkedColumn'
@@ -156,7 +156,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   }
   // A 来た連絡's ［済んだ］ / ［取り込まない］ / ［対応済みにする］, a 返事のお願い's ［終わりにする］ / ［もう返した］, at the version
   // shown (a run of the AI that wrote meanwhile makes it refused: the card reads again); 取り消す undoes that one entry.
-  const DONE_WORDS = { settle: '済んだにしました', handle: '対応済みにしました', drop: 'やることにしなかった一覧に移しました', close: '終わりにしました', replied_elsewhere: '「もう返した」で終わりにしました' } as const
+  const DONE_WORDS = { settle: '済んだにしました', handle: '対応済みにしました', drop: SET_ASIDE_WORDS.done, close: '終わりにしました', replied_elsewhere: '「もう返した」で終わりにしました' } as const
   // The ones that end it (its tab and automatic consultations close); 取り込まない only moves it aside.
   const ENDING_ACTIONS = new Set<keyof typeof DONE_WORDS>(['settle', 'handle', 'close', 'replied_elsewhere'])
   const act = async (action: keyof typeof DONE_WORDS) => {

@@ -64,7 +64,7 @@ export function notifiedOf(raw: unknown): InsightsNotified {
 
 /**
  * The notification one review gives on this PC, and the record after it — or null: nothing to show (the server did
- * not allow one, outside working hours, the day's 2 used, nothing new to this PC, the watch off).
+ * not allow one, outside working hours, the day's limit used, nothing new to this PC, the watch off).
  */
 export function insightsDesktopDecision(companyId: string, reviewed: InsightsReviewed, before: InsightsNotified, perDay: number = INSIGHTS_DESKTOP_PER_DAY):
   { notice: { title: string; body: string }; record: InsightsNotified } | null {

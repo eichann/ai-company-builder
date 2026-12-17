@@ -177,8 +177,10 @@ type, state, field or column.
   (`DecideReads.aiDone`), IPC `inbox:decideAiDone` — only for the company whose 決めること has an answer (the switch on), else
   `none`, and an older server's 404 is `none` (the entry hidden). The renderer reads it again each time main read
   決めること (`inbox:decideChanged`; no clock), and draws 「AI が済ませたもの n件」 at the bottom of 決めること
-  (`AiDoneList`, closed at first; demo 第3.1版 F7): a row opens the contact's card (`card.open`), 「決めることに戻す」 sends
-  `tasks:act` with the listed action and version, 「返事が要る」 the IPC `inbox:needsReply` with the listed version — its line
+  (`AiDoneList`, closed at first; demo 第3.1版 F7): a row opens the contact's card (`card.open`), 「やることに戻す」 sends
+  `tasks:act` with the listed action and version — its line says what happens next from the member's 「自動で進める」 read
+  after the press (`aiTurns:settings`; on → 「やることに戻しました。AI がもう一度見ます…」, off or unreadable → 「…AI が見るのは
+  「自動で進める」がオンのときです。」, `takeUpWords`; never 決めること, where 届いた is not: audit 12-17 H08) with ［連絡を開く］ —, 「返事が要る」 the IPC `inbox:needsReply` with the listed version — its line
   「返事のお願いにしました。AI が下書きを用意します」 (自動で進める off: 「…決めることから返事を書けます」) with ［連絡を開く］ and
   ［取り消す］ = the 返事のお願い's `drop` with the note 「返事が要るを取り消しました」 at the version the press answered (then
   「返事のお願いを取り消しました」; the row does not come back: work was made from it) — `ALREADY_MADE` says 「もう返事のお願いに

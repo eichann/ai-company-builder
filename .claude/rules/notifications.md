@@ -689,8 +689,9 @@ one piece.
     `contactId` or a 来た連絡 → `card.open` contact (「連絡」1枚), anything else → the record's card in the middle (TaskCard /
     RecordCard). Nothing is decided from a row. ↑ ↓ over the rows (`useWorkThrough`, list key `decide`). Nothing left:
     「決めることはありません」; more than the server's 200: one line with the total. **No 「見た。あとでやる」 and no 「あとで」 yet**
-    (the server's table comes later). **「AI が済ませたもの」 is not here**: 「やることにしなかった一覧」 has no screen in the app to reuse
-    (`inbox.md` "Not yet").
+    (the server's table comes later). **「AI が済ませたもの」 is at its bottom** (what the AI or intake closed without asking:
+    `decide-list.md` "What the AI dealt with by itself", below). What the member set aside themselves (`drop`) has no list in
+    the app: its words say 「やることから外しました」 and offer ［取り消す］, never a list (`SET_ASIDE_WORDS`, `thing-words.ts`).
   - **「お知らせ」**: today's 受け箱 (`useInboxSlot`'s place, handed in by AppShell, its input `asNotices`: 新着, 確認したもの,
     meetings, drafts, browser plans, their cards and keys), a dot on the tab (memo 60, below; Codex review 2 #10: nothing today's 受け箱
     shows is lost by the switch, but the due coming up — below). **One plain list** (owner FB 2026-12-02 「入れ子で散らかって見える」): no heading of its own,
@@ -740,7 +741,7 @@ one piece.
   に確かめたときのものです。」; before any answer 「まだ読めていません…」. A failure never switches screens. Items are read strictly
   (`decideAnswerOf`): a kind or come-back this app does not know, a malformed id, a key that is not `record:<its id>` is
   dropped; a `contactId` is used only when well formed.
-- **「AI が済ませたもの」** at the bottom of 決めること (the member's own messages the AI closed without asking, 「決めることに戻す」):
+- **「AI が済ませたもの」** at the bottom of 決めること (the member's own messages the AI closed without asking, 「やることに戻す」):
   `decide-list.md` "What the AI dealt with by itself"; IPC `inbox:decideAiDone`, read again on each `inbox:decideChanged`.
 - **やること while on**: `tasks-ui.md` "The list with the new 受け箱"; ⑦'s marks from the same answer by record id
   (`rowMarksOf`), never from a field of the record.
@@ -809,8 +810,9 @@ put away (要らない). The rules (which records, which thresholds, the key, th
   the 90-day forgetting (the app-wide `client_activity` middleware still notes the app's build on every API request,
   as for any GET: `server.md`). What a review would add now stays in `pending` and `review.due` says one is due.
   **The review (見直し) is `POST /me/insights-review`** (session only; same checks; no body): when one is due
-  (working hours, not absent, 30 minutes since the last) it puts the new ones at the head (≤ 3, ≤ 9 new a
-  day), counts the review and the day's Mac notification (≤ 2), then forgets marks past 90 days, and answers as
+  (working hours, not absent, 30 minutes since the last) it puts the new ones at the head (≤ 3, the member's `freshPerDay` new a
+  day — default 9), counts the review and the day's Mac notification (the member's `desktopPerDay`, default 2: "The Mac
+  notification" below), then forgets marks past 90 days, and answers as
   GET plus `review.fresh` / `review.desktop`. Compare-and-set on `last_review_at`: pressed twice, or by two PCs,
   within one window it counts once and writes nothing more. A cross-site POST arrives without the Lax cookie
   (401); the server has no separate CSRF / Origin check for POSTs (CORS + SameSite=Lax is the boundary today).
@@ -891,7 +893,9 @@ How とまり is used, for the owner and admins: **per-metric day totals only**,
   code-shaped (`^[a-z][a-z0-9_]{0,47}$`, so no sentence rides in a key), more than 200 keys, a count over
   `TOMARI_COUNT_MAX` (10,000; `ai_tokens_k` 1,000,000) → 400 `BAD_TOMARI_COUNTS`, nothing written. A code-shaped one
   this build does not know is dropped (a newer app may send more). Check order body → switch → day. While the
-  member's 「気づき」 is off (とまり comes with it) → 409 `TOMARI_OFF`. The day must be in `tomariReportDays` —
+  member's 「気づき」 is off → 409 `TOMARI_COUNTS_NOT_TAKEN` (「とまりの数は、「気づきを出す」がオンの人からだけ受け取ります。」: the
+  report's own condition — とまり itself is shown by the member's 「とまりを使う」 on their PC, which the server cannot see, so
+  the words never say とまり is off; audit 12-17 M06). The day must be in `tomariReportDays` —
   yesterday back `TOMARI_REPORT_LATE_DAYS` (3) company days (a PC closed over a weekend still sends Friday's) — else
   409 `TOMARI_COUNT_DAY_CLOSED` (today, the future, older). **One report per member and day**: the first is taken
   (`counted: true`), a retry or a second PC adds nothing (`counted: false`). **An owner's or admin's report adds
@@ -1042,7 +1046,9 @@ the server's; the app draws the answer.
   cards, no fold): the character `idle` and 「いまは気になることはありません」, the check time, ［見張っているもの］ and the always-small
   line. Not confirmed → the character `stale` and honest words (`insightsQuietHeadline`, `client/shared/insights.ts`):
   never checked yet (no `checkedAt`) → 「まだ確かめられていません」 with `INSIGHTS_NOT_CHECKED_LINE` 「まだサーバーで確かめられて
-  いません。気になることがあるかどうかは、つながってから分かります」 and no check time; off line since the last check →
+  いません。気になることがあるかどうかは、つながってから分かります」 and no check time; found but kept for a later review (the
+  answer's `pending`: the day's or the review's limit) → 「いま出すものはありません。見つかったものは、あとで出します」 (audit 12-17
+  H12: never 「気になることはありません」 then); off line since the last check →
   「気になることは見つかっていません」 with the check time and 「14:05 からサーバーにつながっていません…」. After the last card is
   put away the quiet row stays (the optional reason under it).
   Read when the company comes on screen, when main says it changed, and when the panel's spot comes into view
@@ -1058,12 +1064,16 @@ the server's; the app draws the answer.
   mutation-checked.
 - **The Mac notification** (stage 1 PR 1-3, design §2-5 D3 / D4, §5-2; `features/insights/desktop.ts`): only from a review's
   answer that was kept (watch.ts `onReviewed`: the `POST …/insights-review` answered for the era, company and session that
-  asked — never a GET's, a failed review's or a stale one), when the server allows one (`review.desktop`: it counts ≤ 2
-  a member and company day, inside working hours of a business day, not absent, compare-and-set — so of two PCs only
-  the one that made the review may notify). On top of that, this PC: each insight once (`<userData>/insights-notified.json`,
-  `<companyId>/<key>` and the day's count — no text; kept across a restart); at most `INSIGHTS_DESKTOP_PER_DAY` (2) a
-  company day **on this PC, all companies together** (stricter than the server's per company; an answer of an earlier day
-  than the one remembered counts as used up, so the count never starts again backwards); only inside 9:00–18:00 of
+  asked — never a GET's, a failed review's or a stale one), when the server allows one (`review.desktop`, inside working
+  hours of a business day, not absent, compare-and-set — so of two PCs only the one that made the review may notify).
+  **How many a day** (one place, audit 12-17 M07): the member's `desktopPerDay` (設定 → AI に任せること → 「気づきを出す」, kept
+  on their PC per account × company and sent with each read and review — `InsightTuning`, `shared/core/insights.ts`),
+  **default 2** (`INSIGHT_LIMITS.desktopPerDay`), **0–5** (`INSIGHT_TUNING_LIMITS.desktopPerDay`); the server counts it per
+  member and **company** day, and this PC counts again in one record **for all companies together** (the company on
+  screen's value is the limit, so with two companies the PC's count may stop one first; an answer of an earlier day than
+  the one remembered counts as used up, so the count never starts again backwards). On top of that, this PC: each insight
+  once (`<userData>/insights-notified.json`, `<companyId>/<key>` and the day's count — no text; kept across a restart);
+  only inside 9:00–18:00 of
   the answer's `checkedAt` (the server's company time, never this PC's clock); only keys among the answer's items at the
   head, of a kind not muted; nothing while unreached or off. The record is written before the notification is shown,
   and not written → not shown (lost rather than twice). **Words** `insightsDesktopNotice` (`shared/core/insight-words.ts`,
@@ -1101,8 +1111,8 @@ the server's; the app draws the answer.
   checked before any request, forwarded, re-read; the notices watcher's `onWatch` / `onChangeFound`; the work
   switches' `onSwitches` (failed, another session's or an older answer not told); a 401 on the review; the server's
   clock for working hours; a press answered after a sign-in — each guard mutation-checked),
-  `client/tests/insights-desktop.test.ts` (the Mac notification: no title, name, customer, id or key in its words; ≤ 2 a
-  day on this PC by the server's day, a new day again; once per insight across a restart, per company; quiet hours by
+  `client/tests/insights-desktop.test.ts` (the Mac notification: no title, name, customer, id or key in its words; the day's
+  limit on this PC by the server's day, a new day again; once per insight across a restart, per company; quiet hours by
   the server's answer; only what the server allowed, at the head, not muted, not off or unreached; not remembered → not
   shown; only a review's kept answer is told — mutation-checked), `client/tests/ipc-insights.test.ts` (through the real
   main.ts: the session only in the request, never in the answer; a bad press reaches no server; a sign-out drops it).

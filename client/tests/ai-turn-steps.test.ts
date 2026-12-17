@@ -361,7 +361,10 @@ test('a scheduling reply: her calendar through calendar_free_slots first; only c
     assert.match(m, /書く前に calendar_free_slots で私のカレンダーを確かめる/)
     assert.match(m, /chosen が返ったら[^\n]*schedule: \{ date, start, end \}/)
     assert.match(m, /proposals が返ったら[^\n]*schedule は付けない/)
-    assert.match(m, /read: false[^\n]*（要確認：日程）[^\n]*prep_summary にカレンダーを読めなかった理由/)
+    assert.match(m, /read: false[^\n]*（要確認：日程）[^\n]*カレンダーを読めなかった理由/)
+    // M04 (audit 12-17): the reason goes in the field of the operation that ends the run — check_reply ends with
+    // hand_over, whose field is `note`; `prep_summary` belongs to finish_prep alone.
+    assert.match(m, /read: false[^\n]*finish_prep なら prep_summary、hand_over なら note/)
     // The always-draft rule stays.
     assert.match(m, /必ず下書きを作ってから渡す/)
   }
