@@ -120,7 +120,7 @@ export function createRecordSwitchWork(deps: RecordSwitchWorkDeps) {
         continue
       }
       const job = h.jobs.find(m.id)
-      if (!job || job.state === 'retired' || job.approvedVersion === null) continue
+      if (!job || job.state !== 'active' || job.approvedVersion === null) continue
       const version = h.jobs.version(job.id, job.approvedVersion)
       if (!version || version.actingUserId !== userId) continue
       kinds.add('tasks')

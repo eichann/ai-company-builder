@@ -109,6 +109,8 @@ function aiRun(step: string): string {
 }
 const aiCreates = (runId: string) => services.recordEngine.createByAi(alice(), { kind: 'ai', source: 'claude-code', conversationId: 'conv-rw', runId }, { type: 'task', title: '次の一手', fields: { assignee: 'rw-alice' } }) as Json
 
+const toldToHoldBack = (runId: string) => (ok(services.records.types(alice(), runId)).onlyWhenAsked ?? []).includes('tasks')
+
 /** One automatic path: what the company would mark (null: built in, never required), and one attempt — did it run? */
 interface Scenario { prepare(): Promise<{ work: { kind: RequiredWorkKind; id: string } | null; attempt(): Promise<boolean> }> }
 
@@ -120,6 +122,8 @@ const SCENARIOS: Record<AutomaticWorkPath, Scenario | { walkedIn: string }> = {
         work: null,
         async attempt() {
           const r = aiCreates(run)
+          // What the run's AI is told agrees: held back exactly when the server would refuse (records/tools.ts).
+          expect(toldToHoldBack(run)).toBe(!r.ok)
           if (r.ok) return true
           expect(r.body.code).toBe('RECORD_SWITCH_OFF')
           return false
@@ -134,6 +138,8 @@ const SCENARIOS: Record<AutomaticWorkPath, Scenario | { walkedIn: string }> = {
         work: { kind: 'plugin-step', id: 'rw-sales__follow_up' },
         async attempt() {
           const r = aiCreates(run)
+          // What the run's AI is told agrees: held back exactly when the server would refuse (records/tools.ts).
+          expect(toldToHoldBack(run)).toBe(!r.ok)
           if (r.ok) return true
           expect(r.body.code).toBe('RECORD_SWITCH_OFF')
           return false
@@ -206,6 +212,9 @@ const SCENARIOS: Record<AutomaticWorkPath, Scenario | { walkedIn: string }> = {
           // The clock's look at a waiting one ends it first (its conditions, as an absence); a claim then finds it gone.
           expect(r).toMatchObject({ status: 409, body: { code: 'JOB_TURN_GONE' } })
           expect(occOf(occ)).toEqual({ state: 'skipped', outcome_code: 'RECORD_SWITCH_OFF' })
+          // No occurrence notice; the watch's chain stops once and its responsible person is told (as for an absence).
+          expect(occurrenceNotices()).toEqual([])
+          expect(db.prepare("SELECT user_id FROM notifications WHERE company_id = ? AND kind = 'job_chain_stopped'").all(CO)).toContainEqual({ user_id: 'rw-alice' })
           return false
         },
       }
@@ -301,6 +310,9 @@ describe('the member\'s note (requiredRuns)', () => {
       // The admin's own switch: the job is not theirs.
       ok(services.recordSwitches.setMine(member('rw-admin', 'admin'), { switch: 'tasks', value: 'off' }) as Parameters<typeof ok>[0])
       expect((services.recordSwitches.mine(member('rw-admin', 'admin')) as Json).switches.tasks.requiredRuns).toBeUndefined()
+      // A paused job does not run: no note.
+      ok(services.jobs.pause(owner(), job) as Parameters<typeof ok>[0])
+      expect(tasks().requiredRuns).toBeUndefined()
       mark('job', job, false)
       expect(tasks().requiredRuns).toBeUndefined()
     } finally { setTasks('on') }

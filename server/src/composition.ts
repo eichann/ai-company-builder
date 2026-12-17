@@ -83,7 +83,7 @@ import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
 import { createRecordSwitchNotices } from './services/record-switch-notices'
-import { createOwnAiMakes } from './services/own-ai-makes'
+import { createOwnAiMakes, workOfRun } from './services/own-ai-makes'
 import { AI_MADE_RECORD_SWITCHES, type RecordSwitch } from '../shared/core/record-switches'
 import { slackFeaturesOf } from './services/slack-client'
 
@@ -628,7 +628,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     notify: notifyRecords,
     recordChanged,
   })
-  const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: meetingsRunFor })
+  const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: (c, u) => meetingsRunFor(c, u) && recordRuns(c, u, 'tasks'),
+  })
   // The content store's eraser: only the server clock's retention run here (no route; records.md).
   const contentEraser = sqliteRecordContentEraser(conn)
   const decisions = createDecisionService({
@@ -822,7 +823,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    onlyWhenAsked: member => AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)),
+    // A run of required work (F20) is not told to hold back the kinds the company requires it to make.
+    onlyWhenAsked: (member, runId) => {
+      const work = runId ? workOfRun(shared.companyData, member.companyId, runId) : null
+      return AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)
+        && (work === null || recordSwitchWork.stops(member.companyId, member.userId, s, work)))
+    },
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
   })

@@ -32,6 +32,14 @@ export interface OwnAiMakes {
   (member: Member, actor: { kind: string; runId?: string | null }, made: { type: unknown; assignee?: unknown; meetingId?: unknown; interactionId?: unknown }): Refusal | null
 }
 
+/** The automatic work a run is (built-in step, plugin step), or null: a run of anything else is not gated here. */
+export function workOfRun(companyData: CompanyDataSource, companyId: string, runId: string): AutomaticWork | null {
+  const run = companyData.forCompany(companyId).aiRuns.byId(runId)
+  if (!run) return null
+  return coreStepCreateTypes(run.step) !== undefined ? { kind: 'built-in' }
+    : run.subject.kind === 'record' && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
+}
+
 export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {
   /** A meeting other members are on too (a missing one counts as none). */
   function sharedMeeting(companyId: string, member: Member, meetingId: unknown): boolean {
@@ -51,10 +59,7 @@ export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {
   return (member, actor, made) => {
     const which = recordSwitchOfType(made.type)
     if (which === null || !isAiMadeRecordSwitch(which) || actor.kind !== 'ai' || !actor.runId) return null
-    const run = deps.companyData.forCompany(member.companyId).aiRuns.byId(actor.runId)
-    if (!run) return null
-    const work: AutomaticWork | null = coreStepCreateTypes(run.step) !== undefined ? { kind: 'built-in' }
-      : run.subject.kind === 'record' && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
+    const work = workOfRun(deps.companyData, member.companyId, actor.runId)
     if (work === null || !deps.stops(member.companyId, member.userId, which, work)) return null
     if (departmentMessage(member.companyId, made.interactionId)) return null
     const forSomeone = typeof made.assignee === 'string' && made.assignee !== ''

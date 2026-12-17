@@ -439,7 +439,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
           const why = events.recheck(handle, occ, definition)
           if (why) return end('skipped', why, null, job, acting)
         }
-        // 「使う記録」 (F20): the responsible person turned やること off and the job is not required — skipped, not told.
+        // 「使う記録」 (F20): the responsible person turned やること off and the job is not required — skipped, no occurrence
+        // notice (an event job's chain stops once and is told, as for an absence: they choose the next watched やること).
         if (deps.tasksStopFor?.(companyId, definition.actingUser, job.id)) return end('skipped', 'RECORD_SWITCH_OFF', null, job, acting)
         // Absent that day (D5): nobody runs it for them.
         const day = dayOf(occ)

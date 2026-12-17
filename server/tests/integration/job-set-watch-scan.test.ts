@@ -391,6 +391,17 @@ describe('the guards (T4 / T6 / T21 / §3 ②)', () => {
     }
   })
 
+  it('やること off (F20): reading her meeting makes no 「議事録を確認する」 for her; back on, the next reading does', async () => {
+    const set = (value: string) => ok(services.recordSwitches.setMine(alice(), { switch: 'tasks', value }) as Parameters<typeof ok>[0])
+    const made = (id: string) => db.prepare('SELECT id FROM records WHERE company_id = ? AND id = ?').get(CO, id) !== undefined
+    try {
+      set('off')
+      expect(made(await read(meeting()))).toBe(false)
+      set('on')
+      expect(made(await read(meeting()))).toBe(true)
+    } finally { set('on') }
+  })
+
   it('the meeting first read before the acceptance (its review made later or not): before_acceptance, never made', async () => {
     const m1 = meeting()
     const early = await read(m1)
