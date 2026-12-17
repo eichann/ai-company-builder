@@ -79,13 +79,19 @@ export function createRecordSwitchWork(deps: RecordSwitchWorkDeps) {
     decide(companyId, userId, which, work) === 'stopped'
 
   /** The automatic plugin steps of the company's business plugins that are on: `<pluginId>__<step>` and its label. */
-  function pluginSteps(companyId: string): Array<{ id: string; name: string }> {
-    const out: Array<{ id: string; name: string }> = []
+  function pluginSteps(companyId: string): Array<{ id: string; name: string; byItself: boolean }> {
+    const out: Array<{ id: string; name: string; byItself: boolean }> = []
     for (const i of handle(companyId).plugins.installs()) {
       if (!i.enabled) continue
       const m = deps.shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
       if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
-      for (const [name, step] of Object.entries(m.steps)) out.push({ id: `${i.pluginId}__${name}`, name: `${m.label}：${step.label}` })
+      const settings = handle(companyId).pluginSteps.stepSettings(i.pluginId)
+      for (const [name, step] of Object.entries(m.steps)) {
+        // Runs by itself now (an AI's turn, or a person's step the company starts by itself: plugin-steps.ts); a person's
+        // button may still be marked ahead of its automatic start, but no member is told it runs.
+        const byItself = step.start === 'ai_turn' || (step.start === 'person' && settings[name]?.autoStart === true)
+        out.push({ id: `${i.pluginId}__${name}`, name: `${m.label}：${step.label}`, byItself })
+      }
     }
     return out
   }
@@ -116,7 +122,7 @@ export function createRecordSwitchWork(deps: RecordSwitchWorkDeps) {
     const h = handle(companyId)
     for (const m of marked) {
       if (m.kind === 'plugin-step') {
-        if (pluginSteps(companyId).some(s => s.id === m.id)) kinds.add('tasks')
+        if (pluginSteps(companyId).some(s => s.id === m.id && s.byItself)) kinds.add('tasks')
         continue
       }
       const job = h.jobs.find(m.id)

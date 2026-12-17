@@ -385,6 +385,13 @@ describe('「使う記録」 (F20, record-switch-work.test.ts): a step run by it
     try {
       expect(workTurns()).toEqual([])
       expect(await claimWork()).toMatchObject({ ok: false, body: { code: 'NOT_AI_TURN' } })
+      // A person's button marked required runs nothing by itself: no note — until the company starts it by itself.
+      mark('sample-sales__propose', true)
+      expect(services.recordSwitches.mine(member).switches.tasks.requiredRuns).toBeUndefined()
+      expect(services.pluginSteps.setStepSettings(owner, 'sample-sales', 'propose', { autoStart: true }).ok).toBe(true)
+      expect(services.recordSwitches.mine(member).switches.tasks.requiredRuns).toBe(true)
+      expect(services.pluginSteps.setStepSettings(owner, 'sample-sales', 'propose', { autoStart: false }).ok).toBe(true)
+      mark('sample-sales__propose', false)
       // Another step's mark does not reach it; its own does (the admin's list names it).
       mark('sample-sales__reflect_meeting', true)
       expect(workTurns()).toEqual([])
