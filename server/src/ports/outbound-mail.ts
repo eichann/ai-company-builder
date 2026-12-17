@@ -104,9 +104,9 @@ export interface OutboundMailRepository {
    * Drafts not finished (never sent or discarded), with no send under way, unknown or sent (a send row `sent` before
    * its mail was marked finished — a stop between the two writes), that still
    * keep some file's bytes and whose content has not changed since `before` (no version made at or
-   * after it): retention of idle drafts' files (outbound-mail.md "Retention").
+   * after it): retention of idle drafts' files (outbound-mail.md "Retention"). By message id after `after` (paging).
    */
-  idleDraftsWithFiles(before: string, limit: number): string[]
+  idleDraftsWithFiles(before: string, after: string, limit: number): string[]
 
   /** Addresses a person typed for this draft (「あなたが入力」). */
   typedRecipients(messageId: string): OutboundRecipientRow[]

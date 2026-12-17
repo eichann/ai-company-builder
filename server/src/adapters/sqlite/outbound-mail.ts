@@ -129,15 +129,15 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         WHERE company_id = ? AND message_id = ? AND bytes IS NOT NULL AND sha256 NOT IN (SELECT value FROM json_each(?))`)
         .run(at, companyId, messageId, JSON.stringify(keep)).changes
     },
-    idleDraftsWithFiles(before, limit) {
+    idleDraftsWithFiles(before, after, limit) {
       return (conn.prepare(`SELECT DISTINCT a.message_id FROM outbound_mail_attachments a
         JOIN outbound_mails m ON m.company_id = a.company_id AND m.message_id = a.message_id
-        WHERE a.company_id = ? AND a.bytes IS NOT NULL AND m.finished_at IS NULL
+        WHERE a.company_id = ? AND a.bytes IS NOT NULL AND m.finished_at IS NULL AND a.message_id > ?
           AND NOT EXISTS (SELECT 1 FROM outbound_mail_versions v
             WHERE v.company_id = a.company_id AND v.message_id = a.message_id AND v.created_at >= ?)
           AND NOT EXISTS (SELECT 1 FROM outbound_sends s
             WHERE s.company_id = a.company_id AND s.message_id = a.message_id AND s.outcome IN ('sending', 'unknown', 'sent'))
-        ORDER BY a.message_id LIMIT ?`).all(companyId, before, limit) as Array<{ message_id: string }>).map(r => r.message_id)
+        ORDER BY a.message_id LIMIT ?`).all(companyId, after, before, limit) as Array<{ message_id: string }>).map(r => r.message_id)
     },
 
     typedRecipients(messageId) {
