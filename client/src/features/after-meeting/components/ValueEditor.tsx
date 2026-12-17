@@ -10,7 +10,7 @@ export function ValueEditor({ item, stages, disabled, onChange }: { item: DraftI
   const kind = editorOf(item)
   const label = `${item.取引} の ${item.項目}`
   if (kind === 'stage' && stages) {
-    const value = typeof item.値 === 'string' ? item.値 : String(item.値)
+    const value = typeof item.値 === 'string' ? item.値 : ''
     return (
       <select aria-label={label} className={FIELD} disabled={disabled} value={value} onChange={e => onChange(e.target.value)}>
         {!stages.includes(value) && <option value={value}>{value || '（選んでください）'}</option>}

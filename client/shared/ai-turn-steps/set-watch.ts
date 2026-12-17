@@ -124,14 +124,17 @@ export function isDayValue(v: unknown): v is string {
 }
 /**
  * The one place that decides what kind of value an item takes (H10, 2026-12-17: the editor chose by 項目 while the checks did
- * not, so a 金額 written as text showed an empty field and was still applied). `day`: the outside close date; `money`: 金額, a
- * number; `months`: 計上月, `[{ 月, 金額 }]`; `any`: the file's general shape. 金額 / 計上月 on either target (the editor's rule).
+ * not, so a 金額 written as text showed an empty field and was still applied). Only the outside system's fixed items have a
+ * fixed kind — `day` 受注予定日, `money` 金額 (a number), `months` 計上月 (`[{ 月, 金額 }]`), `text` 確度・次のアクション・商談の記録;
+ * a coefficient sheet line is named by its company and keeps the file's general shape (`any`: the editor follows the value).
  */
-export type SetItemValueKind = 'day' | 'money' | 'months' | 'any'
+export type SetItemValueKind = 'day' | 'money' | 'months' | 'text' | 'any'
 export function setItemValueKind(target: unknown, item: unknown): SetItemValueKind {
-  if (target === SET_WATCH_OUTSIDE_TARGET && item === SET_WATCH_CLOSE_DATE) return 'day'
+  if (target !== SET_WATCH_OUTSIDE_TARGET) return 'any'
+  if (item === SET_WATCH_CLOSE_DATE) return 'day'
   if (item === '金額') return 'money'
   if (item === '計上月') return 'months'
+  if (item === '確度' || item === '次のアクション' || item === '商談の記録') return 'text'
   return 'any'
 }
 /** A value of the item's kind (`any`: always). */
@@ -139,19 +142,22 @@ export function setItemValueFits(kind: SetItemValueKind, v: unknown): boolean {
   if (kind === 'day') return isDayValue(v)
   if (kind === 'money') return typeof v === 'number' && Number.isFinite(v)
   if (kind === 'months') return Array.isArray(v)
+  if (kind === 'text') return typeof v === 'string'
   return true
 }
-const MONEY_TEXT_RE = /^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/
+const MONEY_TEXT_RE = /^-?(?:\d{1,3}(?:,\d{3})+|\d+)$/
+const WIDE_DIGITS: Record<string, string> = { '０': '0', '１': '1', '２': '2', '３': '3', '４': '4', '５': '5', '６': '6', '７': '7', '８': '8', '９': '9', '，': ',', '－': '-' }
 /**
- * A value made the item's kind when it plainly is one: a 金額 written as text of digits (「100,000」「１０００００円」) becomes the
- * number. Anything else is returned as it was — the card then names the problem and does not apply it (never a guess).
+ * A value made the item's kind when it plainly is one: a 金額 written as whole yen in digits — ASCII or full-width, commas
+ * between thousands, 円 at the end (「100,000」「１００，０００円」) — becomes that number. Anything else (decimals, 万, other
+ * digit-like characters) is returned as it was: the card names the problem and does not apply it (never a guess).
  */
 export function normalizeSetItemValue<T>(kind: SetItemValueKind, v: T): T | number {
   if (kind !== 'money' || typeof v !== 'string') return v
-  const t = v.normalize('NFKC').trim().replace(/円$/, '').trim()
+  const t = v.trim().replace(/[０-９，－]/g, c => WIDE_DIGITS[c]).replace(/円$/, '')
   if (!MONEY_TEXT_RE.test(t)) return v
   const n = Number(t.replace(/,/g, ''))
-  return Number.isFinite(n) ? n : v
+  return Number.isSafeInteger(n) ? n : v
 }
 export const SET_WATCH_UPDATE_TARGETS = [SET_WATCH_OUTSIDE_TARGET, '係数表'] as const
 /** The largest update proposals' file read (a few dozen short items). */
@@ -177,6 +183,7 @@ const VALUE_KIND_ASK: Record<Exclude<SetItemValueKind, 'any'>, string> = {
   day: `「${SET_WATCH_CLOSE_DATE}」の「値」は日付 "YYYY-MM-DD"（例："2026-12-15"）にしてください。`,
   money: '「{項目}」の「値」は数（例：300000）にしてください。文や単位は書けません。',
   months: '「{項目}」の「値」は [{ "月": "YYYY-MM", "金額": 数 }] にしてください。',
+  text: '「{項目}」の「値」は文（"…"）にしてください。',
 }
 
 /**

@@ -8,7 +8,7 @@ import {
   type ApplyEntry, type DealChoice, type HandedItem, type ItemStatus, type SetUpdateItem, type SetUpdateValue, type UpdateTarget,
 } from '../../../shared/after-meeting'
 import { outsideTitle, OUTSIDE_TITLE_NOTE } from '../../../../shared/core/outside-text'
-import { SET_WATCH_CLOSE_DATE, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, isDayValue, setItemValueKind } from '../../../shared/ai-turn-steps/set-watch'
+import { SET_WATCH_CLOSE_DATE, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, isDayValue, normalizeSetItemValue, setItemValueKind } from '../../../shared/ai-turn-steps/set-watch'
 import { BUNDLE_PROPOSAL_TOOL_NAME } from '../../../shared/minutes-app'
 /** The outside system's stored write target and its name on this card (set-watch.ts: one place each). */
 export { SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET }
@@ -59,9 +59,11 @@ export function draftsFrom(items: readonly SetUpdateItem[], applies: readonly Ap
   for (const a of applies) {
     for (const h of a.items ?? []) {
       const key = itemKey(h)
+      // What an earlier press handed on is received like the AI's file (an older build handed a 金額 as text on).
+      const 値 = normalizeSetItemValue(setItemValueKind(h.書き先, h.項目), h.値)
       const at = out.findIndex(d => d.key === key)
-      if (at >= 0) out[at] = { ...out[at], 値: h.値 }
-      else out.push({ key, 書き先: h.書き先, 取引: h.取引, 項目: h.項目, 値: h.値, proposed: null, on: true, shareReason: false, shareQuote: false })
+      if (at >= 0) out[at] = { ...out[at], 値 }
+      else out.push({ key, 書き先: h.書き先, 取引: h.取引, 項目: h.項目, 値, proposed: null, on: true, shareReason: false, shareQuote: false })
     }
   }
   return out
@@ -83,9 +85,14 @@ export function edited(d: DraftItem): boolean {
  * Each month with its year, as it will be written: 「2027年12月 300,000」.
  */
 export function valueText(v: SetUpdateValue): string {
-  if (typeof v === 'number') return v.toLocaleString('ja-JP')
+  if (typeof v === 'number') return numberText(v)
   if (typeof v === 'string') return v
-  return v.map(x => `${monthText(x.月)} ${Number.isFinite(x.金額) ? x.金額.toLocaleString('ja-JP') : '（金額なし）'}`).join('・')
+  return v.map(x => `${monthText(x.月)} ${Number.isFinite(x.金額) ? numberText(x.金額) : '（金額なし）'}`).join('・')
+}
+
+/** Every digit kept (`toLocaleString` alone rounds to three decimals: 0.0001 read 「0」). */
+function numberText(n: number): string {
+  return n.toLocaleString('ja-JP', { maximumFractionDigits: 20 })
 }
 
 function monthText(month: string): string {
@@ -100,8 +107,8 @@ export function editorOf(d: Pick<DraftItem, '書き先' | '項目' | '値'>): 's
   if (kind === 'day') return 'date'
   if (kind === 'months') return 'months'
   if (kind === 'money') return 'number'
-  if (Array.isArray(d.値)) return 'months'
-  if (typeof d.値 === 'number') return 'number'
+  if (kind !== 'text' && Array.isArray(d.値)) return 'months'
+  if (kind !== 'text' && typeof d.値 === 'number') return 'number'
   if (d.項目 === '商談の記録' || (typeof d.値 === 'string' && d.値.length > 60)) return 'long'
   return 'text'
 }
@@ -116,6 +123,7 @@ export function valueProblem(v: SetUpdateValue, of?: Pick<DraftItem, '書き先'
   if (kind === 'day') return isDayValue(v) ? null : '日付を選んでください。'
   if (kind === 'money' && typeof v !== 'number') return `金額は数字で入れてください（いまの値「${shown(v)}」は数字として読めません）。`
   if (kind === 'months' && !Array.isArray(v)) return `計上月は月と金額の組で入れてください（いまの値「${shown(v)}」は月と金額として読めません）。`
+  if (kind === 'text' && typeof v !== 'string') return `文で入れてください（いまの値「${shown(v)}」は文ではありません）。`
   if (typeof v === 'number') return Number.isFinite(v) ? null : '数字を入れてください。'
   if (typeof v === 'string') return v.trim().length === 0 ? '値を入れてください。' : v.length > 2000 ? '2000字までにしてください。' : null
   if (v.length === 0) return '計上月を1つ以上入れてください。'

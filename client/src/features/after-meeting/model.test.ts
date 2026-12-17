@@ -193,20 +193,36 @@ test('H10 金額 and 計上月: digits made a number where the card receives the
     assert.equal(valueProblem(d.値, d), null)
     assert.match(applyAsk({ pressId: 'a-0123456789abcdef', folder: 'a/.personal/b/c', meetingId: null, minutesDocVersion: null, items: itemsToApply([d], statusOf(EMPTY_MARK)) }), new RegExp(`"値": ${number}`))
   }
-  for (const [項目, 書き先, written] of [['金額', 'hubspot', '30万円'], ['金額', 'hubspot', '未定'], ['金額', '係数表', '1,0,0'], ['計上月', 'hubspot', '2027-12'], ['計上月', '係数表', 300000]] as const) {
-    const [d] = received(file(written, 項目, 書き先))
-    assert.equal(d.値, written, 'kept as written, never guessed')
-    assert.equal(editorOf(d), 項目 === '金額' ? 'number' : 'months', 'the editor follows the item')
+  for (const [項目, written, editor] of [['金額', '30万円', 'number'], ['金額', '未定', 'number'], ['金額', '10⁵円', 'number'], ['金額', '①200円', 'number'], ['金額', '1000.5', 'number'],
+    ['金額', '1,0,0', 'number'], ['計上月', '2027-12', 'months'], ['計上月', 300000, 'months'], ['確度', 3, 'stage'], ['次のアクション', [{ 月: '2027-01', 金額: 1 }], 'text']] as const) {
+    const [d] = received(file(written, 項目))
+    assert.deepEqual(d.値, written, 'kept as written, never guessed')
+    assert.equal(editorOf(d), editor, 'the editor follows the item')
     const problem = valueProblem(d.値, d)
-    assert.ok(problem && problem.includes(String(written)), `${項目} ${written}: the editor says why, naming the value`)
-    assert.deepEqual(itemsToApply([d], statusOf(EMPTY_MARK)), [], `${項目} ${written}: never handed on`)
+    assert.ok(problem && problem.includes(typeof written === 'object' ? '2027-01' : String(written)), `${項目} ${String(written)}: the editor says why, naming the value`)
+    assert.deepEqual(itemsToApply([d], statusOf(EMPTY_MARK)), [], `${項目} ${String(written)}: never handed on`)
   }
   // A value the member types into the empty field is applied as typed.
   const [d] = received(file('未定'))
   assert.equal(itemsToApply([{ ...d, 値: 250000 }], statusOf(EMPTY_MARK)).length, 1)
+  // A coefficient sheet line is the company's own name: its value keeps the file's general shape, and its editor follows it.
+  for (const [項目, 値, editor] of [['金額', [{ 月: '2027-12', 金額: 100 }], 'months'], ['計上月', 300000, 'number'], ['金額', '未定', 'text']] as const) {
+    const [s] = received(file(値, 項目, '係数表'))
+    assert.deepEqual(s.値, 値)
+    assert.equal(editorOf(s), editor)
+    assert.equal(valueProblem(s.値, s), null)
+  }
+  // What an older build's press handed on as text is received the same way (not 「直しました」, still applicable).
+  const r = readProposalFile(file(100000))
+  assert.ok('items' in r)
+  const [again] = draftsFrom(r.items, [{ id: 'a-0000000000000001', kind: 'apply', at: '2026-11-24T00:00:00Z', keys: [], items: [{ 書き先: 'hubspot', 取引: '123', 項目: '金額', 値: '100,000' }] }])
+  assert.equal(again.値, 100000)
+  assert.equal(edited(again), false)
 })
 
-test('H11 every place that shows a month shows its year, as it will be written', () => {
+test('H11 every place that shows a month shows its year and every digit, as it will be written', () => {
   // The card, the AI's value beside an edit, the last check before an apply and the coefficient sheet's undo read this one line.
   assert.equal(valueText([{ 月: '2027-12', 金額: 300000 }, { 月: '2028-01', 金額: 1200 }]), '2027年12月 300,000・2028年1月 1,200')
+  assert.equal(valueText([{ 月: '2027-12', 金額: 0.0001 }]), '2027年12月 0.0001')
+  assert.equal(valueText(1234.5678), '1,234.5678')
 })
