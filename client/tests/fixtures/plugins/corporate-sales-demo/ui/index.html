@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>案件</title>
+<!-- tokens.css: the app's design tokens (shared/design-tokens primitives + theme), copied into the package. -->
+<link rel="stylesheet" href="./tokens.css">
+<link rel="stylesheet" href="./app.css">
+<script src="./bridge.js"></script>
+<!-- Optional parts the owner has not approved yet: each is one file + one line here, removable alone. -->
+<script src="./slot-ai-cost.js"></script>
+<script src="./slot-next-meeting-check.js"></script>
+<script src="./slides.js"></script>
+<script src="./app.js"></script>
+</head>
+<body>
+<div id="app" aria-busy="true"><p class="muted pad">読み込んでいます…</p></div>
+<div id="slides" hidden></div>
+</body>
+</html>

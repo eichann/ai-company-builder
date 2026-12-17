@@ -1,0 +1,20 @@
+# DEMO ONLY (法人営業の画面の見本, 2026-12-17). A stand-in for the 法人営業 business plugin with a
+# screen (`ui:`), for the demo page client/tests/corporate-sales-demo.html. The real package lives
+# in its own private repository and has no screen yet; this declaration carries only what the
+# demo's screen needs (the deal type, the tab and a deal card section) and is read with the app's
+# own parser (screensOfPackage). Its ui/ files only call the bridge; the PROPOSED ops they call are
+# answered on the demo path only (client/tests/demo/corporate-sales/proposed-ops.ts).
+id: corporate-sales
+label: 法人営業
+version: 0.5.0
+kind: official
+contract: 2
+description: 法人営業の案件と顧客（画面の見本）
+types: [deal, customer]
+
+ui:
+  bridge: 1
+  tab: { label: 案件, icon: Briefcase, entry: ui/index.html }
+  peek: { implements: request, state_group: mine }
+  record_sections:
+    - { type: deal, label: 議事録から書いたもの, entry: ui/index.html }
