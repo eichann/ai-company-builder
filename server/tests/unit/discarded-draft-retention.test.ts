@@ -9,7 +9,9 @@
  *   loses its body 30 days after it, and the inbox's three ways do too; a draft brought back keeps it;
  * - the clock is the move into the ending, not a later write that changes no state;
  * - a draft that ended is not idle: its files stay until its body goes (an undo inside the 30 days finds them);
- * - a put-away draft whose body is gone is not offered for ［戻す］ on the contact's card.
+ * - a put-away draft whose body is gone is not offered for ［戻す］ on the contact's card;
+ * - an ended draft whose body went another way (an operator's erasure) is idle again, so its files still go;
+ * - a draft brought back after the pass read it is kept (asked again inside the deletion's transaction).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -96,12 +98,12 @@ function move(id: string, to: string | null, action = 'test_move') {
   if (!r.ok) throw new Error(r.reason)
 }
 
-/** The mail service's retention, its clock `days` after now. */
-function cleanupAfter(days: number) {
+/** The mail service's retention, its clock `days` after now (`companyData`: another view of the same database). */
+function cleanupAfter(days: number, companyData: CompanyDataSource = source) {
   const later = nowMs + days * DAY
   const clock = { nowMs: () => later, now: () => new Date(later).toISOString() }
   return createOutboundMailService({
-    dailySendLimit: 300, companyData: source, transactions: sqliteTransactions(conn), clock, ids: { newId: () => 'x', newToken: () => 'x' },
+    dailySendLimit: 300, companyData, transactions: sqliteTransactions(conn), clock, ids: { newId: () => 'x', newToken: () => 'x' },
     writer, roleOf: () => 'member', digest: () => '', members: () => [], meetingAttendees: async () => null,
     bundleContacts: async () => ({ ok: false, reason: 'x' }), mail: {} as never, companyIds: () => ['a'],
     payloads: { clearBodies: () => {} } as never,
@@ -227,5 +229,35 @@ describe('retention reaches every way a draft ends', () => {
     cleanupAfter(31)
     expect(bodyGone(put)).toBe(true)
     expect(ok(contacts.view(m('u-alice'), id)).tidiedDrafts).toBeUndefined()
+  })
+
+  it('an ended draft whose body went another way (an operator\'s erasure) is idle again: its files still go', () => {
+    const d = draft(null)
+    move(d, 'discarded')
+    handle().outbound.markBodyDeleted(d, at(1))
+    cleanupAfter(1)
+    expect(handle().outbound.attachment(d, 'f'.repeat(64))?.bytes).toBeNull()
+  })
+
+  it('a draft brought back after the pass read it is kept: asked again inside the deletion\'s transaction', () => {
+    const d = draft(null)
+    move(d, 'discarded')
+    move(d, 'draft')
+    // The pass's first read still sees it discarded (another process brought it back right after).
+    let first = true
+    const stale: CompanyDataSource = {
+      ...source,
+      forCompany: (co: string) => {
+        const h = source.forCompany(co)
+        return { ...h, records: { ...h.records, states: (ids: string[]) => {
+          const rows = h.records.states(ids)
+          if (!first) return rows
+          first = false
+          return rows.map(r => ({ ...r, state: 'discarded' }))
+        } } } as typeof h
+      },
+    } as CompanyDataSource
+    expect(cleanupAfter(31, stale).deleted).toBe(0)
+    expect(bodyGone(d)).toBe(false)
   })
 })

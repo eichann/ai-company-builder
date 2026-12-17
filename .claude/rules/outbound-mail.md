@@ -688,7 +688,10 @@ subject, Gmail id, state, ledger and the files' names, sizes and sha256 stay. Th
 `SERVICE_TRANSITIONS.outbound_message` and the inbox's three ways, made without the finish; the clock; an ended draft's
 files kept until then; the card — each mutation-checked). In the same run, a draft not finished whose newest
 version is older than 90 days loses its files' bytes only ("Attachments"; `idleDraftsWithFiles`) — never one whose record
-ended (its files go with its body).
+ended while its body is kept (its files go with its body; one whose body went another way, an operator's erasure, is idle
+again). The ended-draft pass reads the ledger only for a record already in an ending state, and asks again inside the
+deletion's transaction (a draft brought back meanwhile is kept). A file's words say the 90-day rule when it went before the
+ended mail's 30 days were over.
 Both passes pick only what still has something to delete, so a second run changes nothing; the run is
 synchronous (no request interleaves between finding and deleting). Logged as counts only.
 
