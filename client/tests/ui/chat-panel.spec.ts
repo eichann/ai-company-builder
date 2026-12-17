@@ -143,6 +143,48 @@ test.describe('a running turn', () => {
     await expect(page.getByRole('button', { name: '停止' })).toHaveCount(0)
   })
 
+  // Owner's screenshot (0.8.x, 2026-12-17): a model that sends its thinking `omitted` streams reasoning blocks with no
+  // words, and each became a 「考えたこと」 that opened onto nothing.
+  test('thinking with no words: 「考えています…」 while it is the latest part, then no 「考えたこと」 and no fold for it', async ({ page }) => {
+    await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+    await send(page, '見積もりを比べて')
+    await turnStarted(page)
+    await chat(page, c => { c.send({ type: 'reasoning-start', id: 'r1' }) })
+    await expect(page.getByRole('button', { name: '考えています…' })).toBeVisible()
+    await chat(page, c => {
+      c.send({ type: 'reasoning-end', id: 'r1' })
+      c.send({ type: 'reasoning-start', id: 'r2' })
+      c.send({ type: 'reasoning-delta', id: 'r2', delta: '  ' })
+      c.send({ type: 'reasoning-end', id: 'r2' })
+      c.send({ type: 'text-start', id: 't1' }); c.text('t1', 'A社のほうが安いです。'); c.send({ type: 'text-end', id: 't1' })
+    })
+    await expect(page.getByText('A社のほうが安いです。')).toBeVisible()
+    await expect(page.getByRole('button', { name: '考えています…' }), 'an empty one is gone once something follows').toHaveCount(0)
+    await expect(page.getByRole('button', { name: '考えたこと' }), 'not even while the reply is written').toHaveCount(0)
+    await chat(page, c => c.finish())
+    await expect(page.getByRole('button', { name: '停止' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '考えたこと' })).toHaveCount(0)
+    await expect(page.locator('[data-work-summary]'), 'nothing to fold: an answer alone').toHaveCount(0)
+
+    // With work beside it: the line names only the work, and opened it shows no empty 「考えたこと」.
+    await send(page, 'もう一度')
+    await turnStarted(page)
+    await chat(page, c => {
+      c.send({ type: 'reasoning-start', id: 'r3' }); c.send({ type: 'reasoning-end', id: 'r3' })
+      c.send({ type: 'tool-input-available', toolCallId: 'f1', toolName: 'Read', dynamic: true, providerExecuted: true, input: { file_path: '/tmp/acb-preview/営業部/見積.md' } })
+      c.send({ type: 'tool-output-available', toolCallId: 'f1', dynamic: true, providerExecuted: true, output: 'ok' })
+      c.send({ type: 'reasoning-start', id: 'r4' }); c.send({ type: 'reasoning-delta', id: 'r4', delta: '単価を比べる' }); c.send({ type: 'reasoning-end', id: 'r4' })
+      c.send({ type: 'text-start', id: 't2' }); c.text('t2', 'やはりA社です。'); c.send({ type: 'text-end', id: 't2' })
+      c.finish()
+    })
+    const summary = page.locator('[data-work-summary]')
+    await expect(summary).toHaveText(/^ファイルを 1 件読みました（開く）$/)
+    await summary.click()
+    await expect(page.getByRole('button', { name: '考えたこと' }), 'only the one with words').toHaveCount(1)
+    await page.getByRole('button', { name: '考えたこと' }).click()
+    await expect(page.getByText('単価を比べる')).toBeVisible()
+  })
+
   test('tool rows read in plain Japanese: the app\'s labels, repeated calls counted, a member\'s own tool muted, no raw ids', async ({ page }) => {
     await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
     await send(page, '決まったことを残して')

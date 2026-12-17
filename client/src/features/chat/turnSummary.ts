@@ -1,6 +1,6 @@
 import type { UIMessage } from 'ai'
 import { manyLine } from '../../../shared/tool-display'
-import { SUBAGENT_TOOL_NAMES, toolRowOf, type ToolRow } from './toolRows'
+import { SUBAGENT_TOOL_NAMES, hasThinkingWords, toolRowOf, type ToolRow } from './toolRows'
 
 /**
  * A finished reply's work in one line (「記録を 3 件読み、メールの下書きを 1 件作りました」; the chat UI memo of 2026-12-16,
@@ -69,7 +69,7 @@ export function turnSummaryOf(parts: readonly Part[], notes: number): TurnSummar
   const failed = all.filter(didNotWork).length
   const done = rows.filter(row => !didNotWork(row) && row.state === 'output-available')
   const unfinished = rows.filter(row => !didNotWork(row) && row.state !== 'output-available').length
-  const thinking = parts.some(part => part.type === 'reasoning' && !!part.text.trim())
+  const thinking = parts.some(hasThinkingWords)
   if (rows.length === 0 && !thinking && notes === 0) return null
   const others = [thinking ? '考えたこと' : '', notes > 0 ? `作業メモ（${notes}）` : ''].filter(Boolean).join('と')
   const base = done.length > 0 ? workSentence(done) : failed + unfinished > 0 ? '' : others
