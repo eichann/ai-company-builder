@@ -50,6 +50,10 @@ services:
       # (comma-separated). Policy: operator (default; the only one so far).
       - OPERATOR_USER_IDS=${OPERATOR_USER_IDS:-}
       - COMPANY_CREATION_POLICY=${COMPANY_CREATION_POLICY:-operator}
+      # Plugin signatures (plugin-trust.md "P3"): required (the default) = a plugin package is used for a
+      # company only when that company's signed list carries it; not-required = as before (until the lists
+      # are signed). Any other value stops the api at start.
+      - PLUGIN_SIGNATURES=${PLUGIN_SIGNATURES:-required}
       # Limits on receiving members' syncs: most one sync sends, least free disk (default 20GB / 10GB).
       - PUSH_MAX_SIZE=${PUSH_MAX_SIZE:-}
       - PUSH_MIN_FREE_DISK=${PUSH_MIN_FREE_DISK:-}

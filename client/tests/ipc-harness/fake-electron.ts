@@ -140,6 +140,7 @@ const readyPromise = new Promise<void>(resolve => { fake.ready = resolve })
 
 export const app = {
   isPackaged: false,
+  getVersion: () => '0.0.0-test',
   requestSingleInstanceLock: () => true,
   // main.ts applies the Blink settings at load (electron-adapter.ts applyBlinkSettings); no renderer here.
   commandLine: { appendSwitch: () => {} },

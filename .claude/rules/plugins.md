@@ -340,8 +340,8 @@ upgrade:                                 # where work pinned to an older version
   ed25519`, `key_id`, `value` (base64) over `pluginSignedMessage(id, version, fingerprint)`.
   Shape-checked on the shelf and kept as `ShelfPackage.signature`; **not verified and not
   trusted** — verification (a public key the app carries) comes before packages go to outside
-  companies. The planned verification is a signed list per company instead (`plugin-trust.md`;
-  P1 has the format and the checks, nothing enforces them yet).
+  companies. The verification in force is a signed release certificate per version and a signed
+  list per company instead (`plugin-trust.md`; enforced by P3 / P4 once switched on).
 
 - **Contract 3** keeps all of this (`contract >= PLUGIN_CONTRACT_V2` everywhere; flow keys, `ui/`, the
   signature slot, fingerprint v2 — a contract-1 package keeps v1).
@@ -778,7 +778,8 @@ browser:
   [{ id, version, fingerprint, use }]` (`DistributedPlugin`, `shared/types/plugins.ts`) from
   `services/plugin-distribution.ts` `pluginsFor`: every **contract-2 business plugin the company
   turned on** whose package may be used now — on the shelf for this company, not stopped by the
-  operator, the fingerprint (v2) the company chose — as `current`, plus older versions some work is
+  operator, the fingerprint (v2) the company chose, and (P3, `PLUGIN_SIGNATURES` required) in the
+  company's signed, fresh list (`plugin-trust.md` "P3") — as `current`, plus older versions some work is
   pinned to as `pinned` (§5-9; the `pinnedVersions` dependency, bound to C5's stored pins of open work, `plugin-steps.md`:
   listed only while on the shelf with the pinned fingerprint). **The operator's stop overrides
   pins** and turning the plugin off lists nothing. Contract-1 packages and connectors have nothing
@@ -803,8 +804,9 @@ browser:
   company listed, and the fingerprint each folder was verified against. Wired in
   `features/agent-control/wire.ts` on the policy store's `onPolicy` (each answer, 304 included);
   an answer without `plugins` (an older server) or with a malformed one changes nothing
-  (`client/shared/plugin-packages.ts`). `pluginPackages.folderOf(company, id, version)` is what C5
-  runs steps from.
+  (`client/shared/plugin-packages.ts`). Nothing reads a kept folder but the gate (P4,
+  `plugin-trust.md` "P4": `keptPackage` → a trusted in-memory copy); C5's step procedures, the
+  screens and `acb-plugin://` all read from that copy.
 - Tests: `server/tests/integration/plugin-distribution.test.ts` (what is listed and to whom, the
   files and their fingerprint, 404 for anything not listed, the stop, a replaced package, pins, the
   type-extension conflict), `client/tests/plugin-packages.test.ts` (strict parse, paths and the
@@ -1361,14 +1363,17 @@ cd server && node --import tsx src/cli/collect-plugins.ts --fingerprint <package
 - Test: `server/tests/unit/plugin-collect.test.ts` (tag content byte for byte and the shelf's own
   fingerprint, refusal on a differing fingerprint with nothing written, no replacing a version,
   prune only unlisted packages, strict lock).
-- **Signing** (`plugin-trust.md`; P2, nothing enforced yet): the owner signs each company's list
-  from the same lock — `cd server && node --import tsx src/cli/plugin-trust.ts sign-targets --trust
-  <trust repo main> --company <id> --server <PUBLIC_URL> --lock <plugins.lock> --packages <id@ver,…>
-  --key <targets key .pub> --key-id <id>` (Secretive signs, Touch ID). Each package's tag commit
-  must be reachable from its repository's `main` (the reviewed merge) and its folder's fingerprint
-  v2 at the tag must equal the lock's; a package for every company goes into every company's list.
-  The daily freshness documents and the server's copy: `plugin-trust.md` "P2", `deployment.md`
-  "Plugin trust documents".
+- **Signing** (`plugin-trust.md`; enforced by P3 / P4 once switched on): a release is certified once,
+  for every company, from the same lock — `cd server && node --import tsx src/cli/plugin-trust.ts
+  sign-packages --trust <trust repo main> --lock <plugins.lock> --packages <id@ver,…> --key <key .pub>
+  --key-id <id>` (Secretive signs: **one Touch ID for all the releases named**). Each package's tag
+  commit must be reachable from its repository's `main` (the reviewed merge) and its folder's
+  fingerprint v2 at the tag must equal the lock's; releases with different `available_to` are
+  certified separately. A company's list (`sign-targets --company <id> … --allow <plugin>=<signer>…`)
+  is re-signed only to allow or drop a plugin, change whose certificates count, raise a floor or
+  revoke a version — not for a new version. Which version a company runs is its install (the
+  server's setting). The daily freshness documents and the server's copy: `plugin-trust.md` "P2",
+  `deployment.md` "Plugin trust documents".
 
 ## A company's install, mapping and history (P4, `services/plugins.ts`)
 

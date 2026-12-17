@@ -3,17 +3,21 @@
  * steps"). They hold no key: `--key` is a key file, or a public key file whose key the ssh agent
  * holds (Secretive, 1Password, the Actions job's agent; set SSH_AUTH_SOCK). Never run in the api.
  *
- *   node --import tsx src/cli/plugin-trust.ts check-key --key <key.pub> --role targets|freshness|root
+ *   node --import tsx src/cli/plugin-trust.ts check-key --key <key.pub> --role targets|packages|freshness|root
  *   node --import tsx src/cli/plugin-trust.ts sign-root --root <root.json> --key <file> --key-id <id> --out <root/N.json>
  *        [--predecessor <root/N-1.json>]   (a rotation: a key of the version before may sign too)
- *   node --import tsx src/cli/plugin-trust.ts sign-targets --trust <trust repo main> --company <id> --server <PUBLIC_URL>
- *        --lock <plugins.lock> --packages <id@ver,…> [--floor <id>=<ver> …] --key <key.pub> --key-id <id> [--days 90] [--main main]
+ *   node --import tsx src/cli/plugin-trust.ts sign-packages --trust <trust repo main> --lock <plugins.lock>
+ *        --packages <id@ver,…> --key <key.pub> --key-id <id> [--main main]        (one signature for every release named)
+ *   node --import tsx src/cli/plugin-trust.ts sign-targets --trust <trust repo main> --server <PUBLIC_URL>
+ *        --company <id>|all [--company <id> …] [--allow <plugin>=<signer>,<signer> …] [--disallow <plugin> …]
+ *        [--floor <plugin>=<ver> …] [--revoke <plugin>@<ver> …] --key <key.pub> --key-id <id> [--days 90]
+ *        (one signature per company; with no change it renews the lists)
  *   node --import tsx src/cli/plugin-trust.ts sign-freshness --lists <trust repo main> --out <freshness checkout>
  *        --server <PUBLIC_URL> --key <file> --key-id <id> [--company <id> …] [--days 3]
  *   node --import tsx src/cli/plugin-trust.ts install --main <main checkout> --freshness <freshness checkout>
  *        --dir <PLUGINS_DIR> --server <PUBLIC_URL> [--allow-empty yes]
  *
- * sign-freshness and install exit 1 when a company was refused (the others are done): the timer alerts.
+ * sign-targets, sign-freshness and install exit 1 when a company was refused (the others are done): the timer alerts.
  *
  * Output is names, versions and refusal reasons only — never a key or a signature.
  */
@@ -21,7 +25,7 @@ import { readFile } from 'fs/promises'
 import { resolve } from 'path'
 import { parsePluginsLock } from '../adapters/plugin-collect'
 import {
-  TrustToolError, checkSigningKey, installTrust, reviewedPackage, signFreshness, signRoot, signTargets,
+  TrustToolError, checkSigningKey, installTrust, reviewedPackage, signFreshness, signPackages, signRoot, signTargets,
 } from '../adapters/plugin-trust-tools'
 
 function options(argv: string[]): Map<string, string[]> {
@@ -35,9 +39,22 @@ function options(argv: string[]): Map<string, string[]> {
   return out
 }
 
+/** The options each command takes: any other is refused before anything is signed or written (a typo never renews a list unchanged). */
+const COMMAND_OPTIONS: Record<string, readonly string[]> = {
+  'check-key': ['key', 'role'],
+  'sign-root': ['root', 'key', 'key-id', 'out', 'predecessor'],
+  'sign-packages': ['trust', 'lock', 'packages', 'key', 'key-id', 'main'],
+  'sign-targets': ['trust', 'server', 'company', 'allow', 'disallow', 'floor', 'revoke', 'key', 'key-id', 'days'],
+  'sign-freshness': ['lists', 'out', 'server', 'company', 'key', 'key-id', 'days'],
+  install: ['main', 'freshness', 'dir', 'server', 'allow-empty'],
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv
   const o = options(rest)
+  const known = Object.prototype.hasOwnProperty.call(COMMAND_OPTIONS, command) ? COMMAND_OPTIONS[command] : null
+  const unknown = known ? [...o.keys()].filter(n => !known.includes(n)) : []
+  if (unknown.length > 0) throw new TrustToolError(`${command}: unknown option ${unknown.map(n => `--${n}`).join(', ')}`)
   const one = (name: string): string => {
     const v = o.get(name)
     if (!v || v.length !== 1) throw new TrustToolError(`${command}: --${name} is required once`)
@@ -59,27 +76,45 @@ async function main(argv: string[]): Promise<number> {
         `; ${r.complete ? 'COMPLETE' : 'not complete yet'}`)
       return 0
     }
-    case 'sign-targets': {
+    case 'sign-packages': {
       const lock = parsePluginsLock(await readFile(resolve(one('lock')), 'utf8'))
-      const wanted = one('packages').split(',').map(s => s.trim()).filter(Boolean)
-      const packages = []
-      for (const pkg of wanted) {
+      const releases = []
+      for (const pkg of one('packages').split(',').map(s => s.trim()).filter(Boolean)) {
         const entry = lock.find(e => e.pkg === pkg)
         if (!entry) throw new TrustToolError(`${pkg} is not in the lock`)
-        packages.push(await reviewedPackage(entry, { main: maybe('main') }))
+        releases.push(await reviewedPackage(entry, { main: maybe('main') }))
         console.log(`reviewed   ${pkg}`)
       }
-      const floors = Object.fromEntries((o.get('floor') ?? []).map(f => {
-        const [id, version] = f.split('=')
-        if (!id || !version) throw new TrustToolError('--floor is <id>=<version>')
-        return [id, version]
-      }))
+      const r = await signPackages({ trustDir: resolve(one('trust')), releases, keyFile: resolve(one('key')), keyId: one('key-id') })
+      console.log(`certified  ${r.releases.join(', ')} (${r.file})`)
+      return 0
+    }
+    case 'sign-targets': {
+      const pairs = (name: string): Array<[string, string]> => (o.get(name) ?? []).map(f => {
+        const at = f.indexOf('=')
+        if (at <= 0 || at === f.length - 1) throw new TrustToolError(`--${name} is <plugin>=<value>`)
+        return [f.slice(0, at), f.slice(at + 1)]
+      })
+      const companies = o.get('company') ?? []
+      if (companies.length === 0) throw new TrustToolError('sign-targets: --company <id> (or all) is required')
       const r = await signTargets({
-        trustDir: resolve(one('trust')), companyId: one('company'), server: one('server'), packages, floors,
+        trustDir: resolve(one('trust')), server: one('server'),
+        companies: companies.includes('all') ? 'all' : companies,
+        change: {
+          allow: Object.fromEntries(pairs('allow').map(([id, signers]) => [id, signers.split(',').map(s => s.trim()).filter(Boolean)])),
+          disallow: o.get('disallow') ?? [],
+          floor: Object.fromEntries(pairs('floor')),
+          revoke: (o.get('revoke') ?? []).map(t => {
+            const at = t.lastIndexOf('@')
+            if (at <= 0) throw new TrustToolError('--revoke is <plugin>@<version>')
+            return { id: t.slice(0, at), version: t.slice(at + 1) }
+          }),
+        },
         keyFile: resolve(one('key')), keyId: one('key-id'), days: maybe('days') ? Number(maybe('days')) : undefined,
       })
-      console.log(`signed     company ${one('company')} list v${r.version}`)
-      return 0
+      for (const s of r.signed) console.log(`signed     company ${s.companyId} list v${s.version}`)
+      for (const f of r.refused) console.error(`REFUSED    company ${f.companyId}: ${f.reason}`)
+      return r.refused.length > 0 ? 1 : 0
     }
     case 'sign-freshness': {
       const r = await signFreshness({
@@ -100,7 +135,7 @@ async function main(argv: string[]): Promise<number> {
       return r.refused.length > 0 ? 1 : 0
     }
     default:
-      console.error('Usage: plugin-trust.ts check-key | sign-root | sign-targets | sign-freshness | install … (see the header of src/cli/plugin-trust.ts)')
+      console.error('Usage: plugin-trust.ts check-key | sign-root | sign-packages | sign-targets | sign-freshness | install … (see the header of src/cli/plugin-trust.ts)')
       return 2
   }
 }

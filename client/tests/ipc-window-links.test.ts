@@ -76,12 +76,12 @@ test('a plugin\'s frame cannot navigate, and its window.open never reaches the b
     main.emit('will-frame-navigate', { url, isMainFrame: false, frame: { url: frameUrl }, preventDefault: () => { prevented = true } })
     return prevented
   }
-  const page = 'acb-plugin://planning/0.1.0/ui/index.html'
+  const page = 'acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ui/index.html'
   assert.equal(frameNavigate('', page), false)
-  for (const url of ['acb-plugin://planning/0.1.0/ui/b.html', 'acb-plugin://other/1.0.0/ui/index.html', 'https://example.com/', 'file:///etc/passwd']) {
+  for (const url of ['acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ui/b.html', 'acb-plugin://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/ui/index.html', 'https://example.com/', 'file:///etc/passwd']) {
     assert.equal(frameNavigate(page, url), true, url)
   }
-  assert.equal(frameNavigate('', 'acb-plugin://planning/0.1.0/plugin.yaml'), true)
+  assert.equal(frameNavigate('', 'acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/plugin.yaml'), true)
 
   fake.openedExternal.length = 0
   assert.deepEqual(main.windowOpenHandler?.({ url: 'https://example.com/', referrer: { url: page } } as { url: string }), { action: 'deny' })
@@ -109,7 +109,7 @@ test('a frame showing a srcdoc never navigates away from it; a new srcdoc, plugi
   assert.equal(frameNavigate('about:blank', 'https://evil.example/', { parentUrl: 'about:srcdoc' }), true)
   assert.equal(frameNavigate('about:blank', 'https://evil.example/', { initiatorUrl: 'about:srcdoc' }), true)
   assert.equal(frameNavigate('', 'about:srcdoc', { parentUrl: 'about:srcdoc' }), false)
-  for (const url of ['https://evil.example/x', 'http://127.0.0.1:3001/', 'about:blank', 'data:text/html,x', 'file:///etc/passwd', 'acb-plugin://planning/0.1.0/ui/index.html', 'javascript:alert(1)']) {
+  for (const url of ['https://evil.example/x', 'http://127.0.0.1:3001/', 'about:blank', 'data:text/html,x', 'file:///etc/passwd', 'acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ui/index.html', 'javascript:alert(1)']) {
     assert.equal(frameNavigate('about:srcdoc', url), true, url)
   }
   assert.equal(frameNavigate('about:srcdoc', 'about:srcdoc'), false, 'the app gives it a new reply')
@@ -118,6 +118,6 @@ test('a frame showing a srcdoc never navigates away from it; a new srcdoc, plugi
   // The PDF preview's frame navigates itself (Chromium's viewer).
   assert.equal(frameNavigate('', 'local-file:///Users/me/会社/資料.pdf'), false)
   assert.equal(frameNavigate('local-file:///Users/me/会社/資料.pdf', 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html'), false)
-  assert.equal(frameNavigate('', 'acb-plugin://planning/0.1.0/ui/index.html'), false)
-  assert.equal(frameNavigate('acb-plugin://planning/0.1.0/ui/index.html', 'https://example.com/'), true)
+  assert.equal(frameNavigate('', 'acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ui/index.html'), false)
+  assert.equal(frameNavigate('acb-plugin://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ui/index.html', 'https://example.com/'), true)
 })

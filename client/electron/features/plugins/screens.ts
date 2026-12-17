@@ -2,10 +2,11 @@
 // "The four slots"):
 //   plugins:screens   the screens of the plugins a company lists now and this app keeps, verified
 //
-// Read from each kept package's own `plugin.yaml` through the same check as every file the frame
-// is served (protocol.ts: listed for this company now, the folder equal to its fingerprint), so a
-// plugin turned off, a version the operator stopped (no longer listed) or a folder that does not
-// match shows no slot. Only the `current` version of each plugin has screens; a `pinned` one is
+// Read from each kept package's own `plugin.yaml` in the trusted copy the gate makes (gate.ts, P4:
+// listed for this company now, the bytes equal to its fingerprint, and — when signatures are
+// required — in the company's signed, fresh list), so a plugin turned off, a version the operator
+// stopped (no longer listed), a folder that does not match or a package the list does not carry
+// shows no slot. Each screen carries the copy's ref (`plugin.frame`), the frames' address. Only the `current` version of each plugin has screens; a `pinned` one is
 // kept for the steps of older work only. Only the main window may ask.
 
 import { COMPANY_ID_RE } from '../../../../shared/core/plugin-declaration-rules'
@@ -24,7 +25,7 @@ import type { IpcRegistrar } from '../../ipc/registrar'
  * and whose every frame entry is a file of the verified package has any;
  * anything else answers null (no slot).
  */
-export function screensOfPackage(ref: PluginPackageRef, manifestText: string, files: ReadonlySet<string>): PluginScreens | null {
+export function screensOfPackage(ref: PluginPackageRef, manifestText: string, files: ReadonlySet<string>, frame: string): PluginScreens | null {
   const parsed = parsePluginManifest(manifestText)
   if (!parsed.ok) return null
   const m = parsed.value
@@ -34,7 +35,7 @@ export function screensOfPackage(ref: PluginPackageRef, manifestText: string, fi
   const entries = [...(ui.tab ? [ui.tab.entry] : []), ...ui.recordSections.map(s => s.entry), ...ui.fileActions.map(a => a.entry)]
   // The shelf checked this already; a kept folder that lacks one is not the package the company chose.
   if (entries.some(e => !files.has(e))) return null
-  return { plugin: { id: m.id, version: m.version }, label: m.label, tab: ui.tab, peek: ui.peek, recordSections: ui.recordSections, fileActions: ui.fileActions }
+  return { plugin: { id: m.id, version: m.version, frame }, label: m.label, tab: ui.tab, peek: ui.peek, recordSections: ui.recordSections, fileActions: ui.fileActions }
 }
 
 export interface PluginScreensDeps {
@@ -42,8 +43,8 @@ export interface PluginScreensDeps {
   listed: (companyId: string) => Promise<DistributedPlugin[] | null>
   /** Settles when the packages being fetched are kept (or not). */
   settled: () => Promise<void>
-  /** A kept package's verified declaration and files for this company, or null (protocol.ts `declaration`). */
-  declaration: (companyId: string, ref: PluginPackageRef) => Promise<{ manifest: string; files: Set<string> } | null>
+  /** A package's declaration, files and the ref of its trusted copy for this company, or null (protocol.ts `declaration`). */
+  declaration: (companyId: string, ref: PluginPackageRef) => Promise<{ manifest: string; files: Set<string>; frame: string } | null>
   isMainWindow: (senderId: number) => boolean
   settleTimeoutMs?: number
 }
@@ -61,7 +62,7 @@ export function createPluginScreens(deps: PluginScreensDeps) {
       for (const p of listed) {
         const ref = { id: p.id, version: p.version }
         const kept = await deps.declaration(companyId, ref)
-        const s = kept ? screensOfPackage(ref, kept.manifest, kept.files) : null
+        const s = kept ? screensOfPackage(ref, kept.manifest, kept.files, kept.frame) : null
         if (s) screens.push(s)
       }
       return { success: true, screens }

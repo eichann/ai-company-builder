@@ -7,6 +7,7 @@
 import { companyExtensionConflicts, type PluginManifest, type PluginMapping } from '../../shared/core/plugins'
 import { canonicalTypeJson, compareTypeDefinitions, storedTypeDefinition, type TypeDefinition } from '../../shared/core/record-types'
 import type { PluginProblem } from '../../shared/types/plugins'
+import type { PluginSignatures } from './plugin-signatures'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { Transactions } from '../ports/transactions'
@@ -131,6 +132,8 @@ export interface PluginServiceDeps {
   /** An install's change re-reads and writes in one synchronous transaction after its awaits (SERVERCORE-4). */
   transactions: Transactions
   shelf: PluginShelf
+  /** P3: a package is used for a company only when its signed list carries it (`plugin-signatures.ts`). */
+  signatures: PluginSignatures
   /** The company's broker key `keyId`, or null (another company's key id finds nothing). */
   companyKey: (companyId: string, keyId: string) => PluginKeyInfo | null
   isMember: (companyId: string, userId: string) => boolean

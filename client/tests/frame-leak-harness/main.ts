@@ -27,6 +27,7 @@ import path from 'node:path'
 import { applyBlinkSettings, closeAppSessionExits, createAppPages, guardEverySession, keepAppPageInWindow, registerLocalFileScheme, servePluginFiles } from '../../electron/electron-adapter'
 import { docProxyScript } from '../../electron/doc-view'
 import { startRefusingProxy } from '../../electron/browser-window'
+import { createPluginGate } from '../../electron/features/plugins/gate'
 import { createPluginFileServer } from '../../electron/features/plugins/protocol'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
 import { pluginFingerprintV2Listing } from '../../../shared/core/plugin-fingerprint'
@@ -424,6 +425,7 @@ async function measure(read: () => Promise<Record<string, unknown> | null>, leav
  * A kept, verified package served by the real server (checked against its fingerprint), from the moment the app is
  * ready — as main.ts does —, and a page of it asked for at once: a guarded run answers it only after the exits are closed.
  */
+const PROBE_REF = 'f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0'
 function servePluginPackage() {
   const folder = path.join(dir, 'pkg', 'probe@1.0.0')
   fs.mkdirSync(path.join(folder, 'ui'), { recursive: true })
@@ -439,9 +441,15 @@ function servePluginPackage() {
   }
   for (const [p, c] of Object.entries(files)) fs.writeFileSync(path.join(folder, p), c)
   const fingerprint = sha(pluginFingerprintV2Listing(Object.entries(files).map(([p, c]) => ({ path: p, sha256: sha(c) }))))
-  servePluginFiles(createPluginFileServer({ packages: { keptPackage: (id, version) => id === 'probe' && version === '1.0.0' ? { folder, fingerprint } : null }, log: { warn: () => {} } }), exitsClosed)
-  return app.whenReady()
-    .then(() => session.defaultSession.fetch('acb-plugin://probe/1.0.0/ui/index.html'))
+  // The gate (P4) as main makes it: the probe's trusted copy under a fixed ref (main's is random), no signatures required.
+  const gate = createPluginGate({
+    packages: { keptPackage: (id, version) => id === 'probe' && version === '1.0.0' ? { folder, fingerprint } : null },
+    trust: null, who: () => 'u1', newRef: () => PROBE_REF, timers: false, log: { warn: () => {}, info: () => {} },
+  })
+  servePluginFiles(createPluginFileServer({ gate }), exitsClosed)
+  return gate.open('c1', { id: 'probe', version: '1.0.0' })
+    .then(() => app.whenReady())
+    .then(() => session.defaultSession.fetch(`acb-plugin://${PROBE_REF}/ui/index.html`))
     .then(r => ({ status: r.status, afterExitsClosed: cfg.appSessionGuarded ? proxyReadyAt > 0 && Date.now() >= proxyReadyAt : null }))
     .catch(e => ({ status: 0, afterExitsClosed: String(e) }))
 }
@@ -453,7 +461,7 @@ async function pluginFrame(win: BrowserWindow, file: string) {
     const onFrame = (_e: unknown, isMain: boolean) => { if (!isMain) { win.webContents.off('did-frame-finish-load', onFrame); resolve() } }
     win.webContents.on('did-frame-finish-load', onFrame)
   })
-  const src = `acb-plugin://probe/1.0.0/ui/${file}`
+  const src = `acb-plugin://${PROBE_REF}/ui/${file}`
   await win.webContents.executeJavaScript(`(() => { document.querySelectorAll('iframe').forEach(f => f.remove()); const f = document.createElement('iframe'); f.src = ${JSON.stringify(src)}; f.sandbox = 'allow-scripts'; f.allow = ''; f.referrerPolicy = 'no-referrer'; f.style.cssText = 'width:400px;height:300px'; document.body.appendChild(f); return true })()`)
   await Promise.race([loaded, wait(10_000)])
   return () => win.webContents.mainFrame.frames.find(f => f.url === src)

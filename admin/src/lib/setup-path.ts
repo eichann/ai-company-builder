@@ -68,7 +68,7 @@ export function connectorRows(c: PluginListItem | null, keys: BrokerKeySummary[]
   const rows: SetupRow[] = []
   rows.push({ id: 'connector-install', label: `つなぎ先「${label}」を入れる`, state: cInstall ? 'done' : 'todo', place: KEY,
     hint: `「${label}」の版と鍵を選んで使い始めます。` })
-  const versionDone = !!cInstall && versionFits && cInstall.problem !== 'not-on-shelf' && cInstall.problem !== 'package-changed'
+  const versionDone = !!cInstall && versionFits && cInstall.problem !== 'not-on-shelf' && cInstall.problem !== 'package-changed' && cInstall.problem !== 'not-signed'
   rows.push({ id: 'connector-version', label: 'つなぎ先の版を選ぶ', place: KEY,
     state: !cInstall ? 'waiting' : versionDone ? 'done' : 'todo', ...(cInstall ? { note: cInstall.version } : { note: '入れたあと' }),
     hint: 'この業務が使える版を選び直します。' })
@@ -198,7 +198,7 @@ export function runningIssues(business: PluginListItem, connector: PluginListIte
   const out: Array<{ id: string; problem: string; kind: 'plugin' | 'route'; label: string }> = []
   for (const [who, item] of [['business', business], ['connector', connector]] as const) {
     const p = item?.install?.problem
-    if (p === 'stopped' || p === 'package-changed') out.push({ id: `${who}:${p}`, problem: p, kind: 'plugin', label: shownPackage(item!)?.label ?? item!.id })
+    if (p === 'stopped' || p === 'package-changed' || p === 'not-signed') out.push({ id: `${who}:${p}`, problem: p, kind: 'plugin', label: shownPackage(item!)?.label ?? item!.id })
   }
   for (const r of routes) {
     if (r.problem === 'daily-cap-reached' || r.problem === 'poll-failed' || r.problem === 'backup-not-allowed') out.push({ id: `route:${r.work}`, problem: r.problem, kind: 'route', label: r.label })

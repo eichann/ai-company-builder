@@ -10,6 +10,7 @@
  * - The files are read again on every call (the operator's install swaps them): a new freshness
  *   document changes the marker, so it reaches the apps at their next policy refresh.
  * - No `trust/` = no marker (an app then changes nothing) and an empty answer.
+ * - A release certificate whose releases are not on this company's shelf is not handed out.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -39,7 +40,9 @@ beforeAll(async () => {
   process.env.PUBLIC_URL = 'https://acb.example/'
   shelf = makeTempDir('acb-pt-shelf-')
   const trust = join(shelf, 'trust')
-  for (const sub of ['root', 'targets', 'freshness']) mkdirSync(join(trust, sub), { recursive: true })
+  for (const sub of ['root', 'targets', 'freshness', 'packages']) mkdirSync(join(trust, sub), { recursive: true })
+  // names plugins c1's list allows, but none of its releases is on the shelf: never handed out
+  writeFileSync(join(trust, 'packages', 'lstep@0.3.0.3-releases.json'), text('p-batch'))
   writeFileSync(join(trust, 'root', '1.json'), text('root-v1'))
   writeFileSync(join(trust, 'targets', 'company-c1.json'), text('t-c1-v5'))
   writeFileSync(join(trust, 'freshness', 'company-c1.json'), text('f-c1-v5'))
@@ -69,13 +72,13 @@ const documents = async (s: typeof services, m: typeof c1Member) => {
 
 describe('each company gets its own signed documents', () => {
   it('a member of c1 gets the chain, c1\'s list and its freshness', async () => {
-    expect(await documents(services, c1Member)).toEqual({ roots: [DOCS['root-v1']], targets: DOCS['t-c1-v5'], freshness: DOCS['f-c1-v5'] })
+    expect(await documents(services, c1Member)).toEqual({ roots: [DOCS['root-v1']], targets: DOCS['t-c1-v5'], freshness: DOCS['f-c1-v5'], packages: [] })
   })
 
   it('c2 (no list of its own) gets the chain only — never c1\'s; with c2\'s list, only c2\'s', async () => {
-    expect(await documents(services, c2Member)).toEqual({ roots: [DOCS['root-v1']], targets: null, freshness: null })
+    expect(await documents(services, c2Member)).toEqual({ roots: [DOCS['root-v1']], targets: null, freshness: null, packages: [] })
     writeFileSync(join(shelf, 'trust', 'targets', 'company-c2.json'), text('t-c2-v5'))
-    expect(await documents(services, c2Member)).toEqual({ roots: [DOCS['root-v1']], targets: DOCS['t-c2-v5'], freshness: null })
+    expect(await documents(services, c2Member)).toEqual({ roots: [DOCS['root-v1']], targets: DOCS['t-c2-v5'], freshness: null, packages: [] })
     expect((await documents(services, c1Member)).targets).toEqual(DOCS['t-c1-v5'])
     rmSync(join(shelf, 'trust', 'targets', 'company-c2.json'))
   })
@@ -94,6 +97,6 @@ describe('each company gets its own signed documents', () => {
 
   it('no trust/ folder: no marker in the policy and an empty answer', async () => {
     expect((await servicesWithout.agentPolicy.policyFor(c1Member)).pluginTrust).toBeUndefined()
-    expect(await documents(servicesWithout, c1Member)).toEqual({ roots: [], targets: null, freshness: null })
+    expect(await documents(servicesWithout, c1Member)).toEqual({ roots: [], targets: null, freshness: null, packages: [] })
   })
 })

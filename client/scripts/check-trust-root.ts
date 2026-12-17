@@ -5,10 +5,11 @@
  *   cd client && npx tsx scripts/check-trust-root.ts
  *
  * Run by `pnpm build` before anything is built and by electron-builder's `beforePack`
- * (`scripts/before-pack.mjs`). While `RELEASE_REQUIRES_PRODUCTION_ROOT` is false (until the
- * enforcement PR): a missing production root is a loud warning and the build goes on, carrying
- * the development root (the app reports `root: 'development'`, so nothing is enforced on it).
- * When it is true: exit 1, the build is not made.
+ * (`scripts/before-pack.mjs`). `RELEASE_REQUIRES_PRODUCTION_ROOT` follows `production.json`
+ * (P4): while it is the placeholder a missing production root is a loud warning and the build
+ * goes on, carrying the development root (the app reports `root: 'development'`, so nothing is
+ * enforced on it). Once the owner's ceremony replaced it, any problem with it (an invalid or
+ * expired root) is exit 1: the build is not made.
  */
 import { nodePluginTrustCrypto } from '../electron/features/plugins/trust-crypto'
 import { RELEASE_REQUIRES_PRODUCTION_ROOT, bakedTrustRoot, releaseTrustRootProblem } from '../electron/features/plugins/trust-roots'

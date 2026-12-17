@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { readFile } from 'fs/promises'
 import path from 'path'
 import { createAiTurnClaims, type AiTurnClaimsDeps } from '../electron/features/ai-turns/claims'
 import { createProcedureReader } from '../electron/features/ai-turns/procedures'
@@ -161,7 +162,7 @@ test('the procedure on this PC: the pinned package file only inside its folder; 
     writeFileSync(path.join(dir, 'secret.md'), 'outside')
     const gitCalls: string[][] = []
     const read = createProcedureReader({
-      folderOf: (c, id, v) => (c === COMPANY && id === 'sample-sales' && v === '0.1.0' ? folder : null),
+      packageFile: async (c, id, v, file) => (c === COMPANY && id === 'sample-sales' && v === '0.1.0' ? readFile(path.join(folder, file)).then(b => new Uint8Array(b), () => null) : null),
       git: async (_root, args) => { gitCalls.push(args); return '# 会社の手順（固定した版）\n' },
     })
     const pin = PLUGIN_PIN as PluginStepProcedurePin

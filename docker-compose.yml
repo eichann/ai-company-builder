@@ -53,6 +53,10 @@ services:
       # (comma-separated). Policy: operator (default; the only one so far).
       - OPERATOR_USER_IDS=${OPERATOR_USER_IDS:-}
       - COMPANY_CREATION_POLICY=${COMPANY_CREATION_POLICY:-operator}
+      # Plugin signatures (plugin-trust.md "P3"): required (the default) = a plugin package is used for a
+      # company only when that company's signed list carries it; not-required = as before (until the lists
+      # are signed). Any other value stops the api at start.
+      - PLUGIN_SIGNATURES=${PLUGIN_SIGNATURES:-required}
       # Where members download the desktop app (https only; shown on the invitation page).
       - APP_DOWNLOAD_URL=${APP_DOWNLOAD_URL:-}
       # The oldest desktop app answered (major.minor.patch, e.g. 0.8.0); empty = every app.

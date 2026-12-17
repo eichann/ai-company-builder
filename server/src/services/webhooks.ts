@@ -38,6 +38,7 @@ import { requireFullAccess, type Member } from './access'
 import { webhookSealContext, type BrokerVault } from './broker-vault'
 import { ok, refuse, type Outcome } from './outcome'
 import type { PluginShelf } from './plugin-shelf'
+import { signedAskOf, type PluginSignatures } from './plugin-signatures'
 
 /** Events one endpoint takes in a minute. */
 export const OUTSIDE_PER_MINUTE = 120
@@ -86,6 +87,8 @@ export interface WebhookDeps {
   publicUrl(): string
   /** Warnings: reason codes and ids only, never a body, header or secret. Default console. */
   log?: Pick<Console, 'warn'>
+  /** P3 (plugin-trust.md): the connector's version must be in the company's signed list, like every other use of it. */
+  signatures: Pick<PluginSignatures, 'allows'>
 }
 
 type Signature = NonNullable<NonNullable<PluginManifest['calling']>['signature']>
@@ -116,10 +119,12 @@ export function createWebhooks(deps: WebhookDeps) {
   }
 
   /** The switches, after the signature: the endpoint, the connector's own, the operator's stop file. */
-  async function stopped(row: WebhookEndpointRow, c: Connector): Promise<WebhookEndpointProblem | null> {
+  async function stopped(companyId: string, row: WebhookEndpointRow, c: Connector): Promise<WebhookEndpointProblem | null> {
     if (!row.enabled) return 'off'
     if (!c.install.enabled) return 'connector-off'
     if (await shelf.isStopped(c.install.pluginId, c.install.version)) return 'connector-stopped'
+    const found = shelf.find(companyId, c.install.pluginId, c.install.version)
+    if (!found || !(await deps.signatures.allows(companyId, signedAskOf(found)))) return 'not-signed'
     return null
   }
 
@@ -155,7 +160,7 @@ export function createWebhooks(deps: WebhookDeps) {
     if (!c.ok) return c.problem
     const current = await open(companyId, row.id, secretsOf(companyId, row.id)?.current ?? null)
     if (current === null || webhookSecretKey(current) === null) return 'secret-unreadable'
-    return stopped(row, c.c)
+    return stopped(companyId, row, c.c)
   }
 
   const urlOf = (endpointId: string) => `${deps.publicUrl().replace(/\/+$/, '')}/api/webhooks/${encodeURIComponent(endpointId)}`
@@ -268,7 +273,7 @@ export function createWebhooks(deps: WebhookDeps) {
       if (matched === null) return refused()
 
       // Signed by this endpoint's own secret: from here the answers may say why.
-      const off = await stopped(row, c)
+      const off = await stopped(companyId, row, c)
       if (off) return stop()
 
       let parsed: unknown

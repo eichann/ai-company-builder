@@ -1,24 +1,28 @@
 /**
  * `<PLUGINS_DIR>/trust/` on disk (ports/plugin-trust.ts, `.claude/rules/plugin-trust.md` "P2"):
- * `root/<version>.json`, `targets/company-<id>.json`, `freshness/company-<id>.json`, put there by
+ * `root/<version>.json`, `targets/company-<id>.json`, `freshness/company-<id>.json` and the release
+ * certificates `packages/<name>.json` (every company's alike), put there by
  * the operator's tool (`cli/plugin-trust.ts install`), which swaps `trust` (a symbolic link to a
  * dot folder) in one rename. Read again on every call, like `stopped`; nothing here writes.
  *
  * - A company's file name is built only by `companyTrustFiles` (a company id the core accepts):
  *   no other company's file can be named from a request.
  * - Only `trust` itself may be a link (the install's swap). Every step below it is `lstat`ed: the
- *   three folders must be real folders and every file a plain file (no link anywhere), at most
- *   1 MiB each, at most `MAX_TRUST_ROOTS` roots. Anything else is left out and its path reported.
+ *   folders must be real folders and every file a plain file (no link anywhere), at most
+ *   1 MiB each, at most `MAX_TRUST_ROOTS` roots and `MAX_TRUST_CERTIFICATES` certificates
+ *   (`packages/` may be missing: no certificate yet). Anything else is left out and its path reported.
  * - `stamp(companyId)`: the same places' `lstat` (no reads), so the service reads and verifies again
  *   only when something changed.
  */
 import { lstat, readdir, readFile, realpath, stat } from 'fs/promises'
 import { join } from 'path'
-import { MAX_TRUST_ROOTS, TRUST_ROOT_FILE_RE, companyTrustFiles } from '../../shared/core/plugin-trust-distribution'
+import {
+  MAX_TRUST_CERTIFICATES, MAX_TRUST_ROOTS, TRUST_CERTIFICATE_FILE_RE, TRUST_ROOT_FILE_RE, companyTrustFiles,
+} from '../../shared/core/plugin-trust-distribution'
 import type { PluginTrustFiles } from '../ports/plugin-trust'
 
 const MAX_TRUST_FILE_BYTES = 1024 * 1024
-const SUBFOLDERS = ['root', 'targets', 'freshness'] as const
+const SUBFOLDERS = ['root', 'targets', 'freshness', 'packages'] as const
 
 class NotPlain extends Error {}
 
@@ -72,15 +76,32 @@ export function diskPluginTrustFiles(pluginsDir: string | null): PluginTrustFile
           if (text !== null) roots.push(text)
         } catch { problems.push(`root/${name}`) }
       }
+      // The certificates are all or nothing: one left out could be the one that conflicts with another
+      // (a release two certificates say differently never runs), so any certificate that cannot be read,
+      // or more than MAX_TRUST_CERTIFICATES, hands out none.
+      let packages: string[] = []
+      let certNames: string[] = []
+      let certsWhole = true
+      if (ok.packages) {
+        try { certNames = (await readdir(join(base, 'packages'))).filter(n => TRUST_CERTIFICATE_FILE_RE.test(n)).sort() } catch { problems.push('packages/'); certsWhole = false }
+      }
+      if (certNames.length > MAX_TRUST_CERTIFICATES) { problems.push(`packages/ (more than ${MAX_TRUST_CERTIFICATES})`); certNames = []; certsWhole = false }
+      for (const name of certNames) {
+        try {
+          const text = await readPlain(join(base, 'packages', name))
+          if (text !== null) packages.push(text)
+        } catch { problems.push(`packages/${name}`); certsWhole = false }
+      }
+      if (!certsWhole) packages = []
       const files = companyTrustFiles(companyId)
-      if (!files) return { roots, targets: null, freshness: null, problems }
+      if (!files) return { roots, targets: null, freshness: null, packages, problems }
       const one = async (rel: string): Promise<string | null> => {
         if (!ok[rel.split('/')[0]]) return null
         try { return await readPlain(join(base, ...rel.split('/'))) } catch { problems.push(rel); return null }
       }
       const targets = await one(files.targets)
       const freshness = await one(files.freshness)
-      return { roots, targets, freshness, problems }
+      return { roots, targets, freshness, packages, problems }
     },
     async stamp(companyId) {
       if (!pluginsDir) return 'none'
@@ -90,6 +111,9 @@ export function diskPluginTrustFiles(pluginsDir: string | null): PluginTrustFile
       let names: string[] = []
       try { names = (await readdir(join(base, 'root'))).sort() } catch { /* stamped as missing */ }
       for (const n of names.slice(0, MAX_TRUST_ROOTS + 1)) parts.push(`${n}=${await statLine(join(base, 'root', n))}`)
+      let certs: string[] = []
+      try { certs = (await readdir(join(base, 'packages'))).sort() } catch { /* stamped as missing */ }
+      for (const n of certs.slice(0, MAX_TRUST_CERTIFICATES + 1)) parts.push(`packages/${n}=${await statLine(join(base, 'packages', n))}`)
       const files = companyTrustFiles(companyId)
       if (files) for (const rel of [files.targets, files.freshness]) parts.push(`${rel}=${await statLine(join(base, ...rel.split('/')))}`)
       return parts.join('|')

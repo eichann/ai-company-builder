@@ -4,7 +4,7 @@
  * fixtures signed by real `ssh-keygen -Y sign` (`scripts/plugin-trust-fixtures.ts`; test keys
  * only). Every guard here is mutation-checked: removing or inverting it fails the test named for it.
  * The names follow the design's checks (A signatures and root shape, B root history, C the list,
- * D a stolen signing key, H freshness).
+ * D a stolen signing key, H freshness, P release certificates — one signature per release).
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,7 +13,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { nodePluginTrustCrypto as C } from '../electron/features/plugins/trust-crypto'
 import {
-  acceptFreshness, acceptTargets, bakedRoot, codeMayRunUntil, serializeTrustState, startTrust, stepRoot, updateTrustRoot,
+  acceptFreshness, acceptTargets, bakedRoot, certifiedReleases, codeMayRunUntil, openCertificate, packageMayRun, serializeTrustState,
+  signedPackageProblem, startTrust, stepRoot, updateTrustRoot,
   type AcceptedList, type TrustContext, type TrustState,
 } from '../../shared/core/plugin-trust'
 import {
@@ -97,7 +98,7 @@ describe('A. signatures, key types and the root shape', () => {
   it('A5 an edited signed text is refused', () => {
     const env = doc('t-c1-v5')
     const p = JSON.parse(env.signed)
-    p.packages.push({ ...p.packages[0], id: 'evil', tag: 'evil@0.3.0' })
+    p.plugins.evil = { signers: ['test-packages-a'] }
     refusedWith(acceptTargets(start(), { ...env, signed: JSON.stringify(p, null, 1) }, CTX, C), 'threshold')
   })
 
@@ -349,9 +350,10 @@ describe('C. the company\'s list', () => {
     refusedWith(acceptTargets(t.state, doc('t-c1-v7-issued-back'), CTX, C), 'issued-went-back')
   })
 
-  it('C11 one id@version listed twice is refused; a key the app does not know refuses the list', () => {
-    refusedWith(acceptTargets(start(), doc('t-c1-duplicate'), CTX, C), 'duplicate-package')
+  it('C11 a plugin with no trusted signer, a key the app does not know, or the old shape (versions in the list) refuses the list', () => {
+    refusedWith(acceptTargets(start(), doc('t-c1-bad-grant'), CTX, C), 'targets-shape')
     refusedWith(acceptTargets(start(), doc('t-c1-extra-key'), CTX, C), 'targets-shape')
+    refusedWith(acceptTargets(start(), doc('t-c1-old-shape'), CTX, C), 'targets-shape')
   })
 
   it('C12 a list signed by the freshness key (another role) is refused', () => {
@@ -520,7 +522,8 @@ describe('review fixes', () => {
     assert.ok(rootProblem({ ...root, roles: { ...root.roles, '': { keys: ['test-root-1'], threshold: 1 } } }))
     assert.ok(rootProblem({ ...root, roles: { ...root.roles, targets: { ...root.roles.targets, '': 1 } } }))
     const list = payload('t-c1-v5')
-    assert.equal(parseTargets({ ...list, packages: [{ ...list.packages[0], '': 1 }] }).ok, false)
+    assert.equal(parseTargets({ ...list, plugins: { ...list.plugins, lstep: { ...list.plugins.lstep, '': 1 } } }).ok, false)
+    assert.equal(parseTargets({ ...list, plugins: { ...list.plugins, '': { signers: ['test-packages-a'] } } }).ok, false)
     const fresh = payload('f-c1-v5')
     assert.equal(parseFreshness({ ...fresh, targets: { ...fresh.targets, '': 1 } }).ok, false)
   })
@@ -598,5 +601,93 @@ describe('review fixes', () => {
     const st = startTrust(doc('root-v1'), { record: '{broken' }, C)
     assert.ok(st.problem)
     assert.ok(updateTrustRoot(st, [doc('root-v2')], C).problem)
+  })
+})
+
+describe('P. release certificates: one signature per release, the company list says which plugins and whose', () => {
+  const PROBE = payload('p-probe').packages[0] as { id: string; version: string; fingerprint: string }
+  const ask = { id: PROBE.id, version: PROBE.version, fingerprint: PROBE.fingerprint }
+  const list = (name: string) => payload(name)
+  const index = (state: TrustState, ...names: string[]) => certifiedReleases(state, names.map(doc), NOW, C)
+
+  it('P1 a certificate opens only under root\'s packages role and namespace; a key in both targets and packages signs either', () => {
+    assert.deepEqual(ok(openCertificate(start(), doc('p-probe'), C)).signers, ['test-packages-a'])
+    assert.deepEqual(ok(openCertificate(start(), doc('p-probe-by-targets-a'), C)).signers, ['test-targets-a'])
+    refusedWith(openCertificate(start(), doc('p-probe-by-b'), C), 'threshold')
+    refusedWith(openCertificate(start(), doc('p-probe-targets-ns'), C), 'threshold')
+    refusedWith(openCertificate(start(), doc('p-probe-twice'), C), 'packages-shape')
+    // a list is never a certificate, nor a certificate a list (namespaces)
+    refusedWith(openCertificate(start(), doc('t-c1-probe'), C), 'threshold')
+  })
+
+  it('P2 a root may put one key in targets and packages, but no other pair of roles', () => {
+    assert.equal(rootProblem(payload('root-v1')), null)
+    const r = payload('root-v1')
+    r.roles.packages.keys.push('test-fresh-a')
+    assert.match(rootProblem(r) ?? '', /two roles/)
+    const t = payload('root-v1')
+    t.roles.packages.keys.push('test-root-3')
+    assert.match(rootProblem(t) ?? '', /two roles|key type/)
+  })
+
+  it('P3 the package rule, in order: not in the list, revoked, below the floor, not certified, conflicting, other bytes, untrusted signer, app too old', () => {
+    const idx = index(start(), 'p-probe')
+    assert.equal(signedPackageProblem(list('t-c1-probe'), idx, ask), null)
+    assert.equal(signedPackageProblem(list('t-c1-probe-dropped'), idx, ask), 'not-in-list')
+    assert.equal(signedPackageProblem(list('t-c2-probe-less'), idx, ask), 'not-in-list')
+    assert.equal(signedPackageProblem(list('t-c1-probe-revoked'), idx, ask), 'revoked')
+    assert.equal(signedPackageProblem(list('t-c1-probe-floor'), idx, ask), 'below-floor')
+    assert.equal(signedPackageProblem(list('t-c1-probe'), index(start()), ask), 'not-signed')
+    assert.equal(signedPackageProblem(list('t-c1-probe'), idx, { ...ask, version: '1.0.9' }), 'not-signed')
+    assert.equal(signedPackageProblem(list('t-c1-probe'), index(start(), 'p-probe', 'p-probe-other'), ask), 'conflicting-signatures')
+    assert.equal(signedPackageProblem(list('t-c1-probe'), idx, { ...ask, fingerprint: '0'.repeat(64) }), 'other-fingerprint')
+    // the list trusts test-packages-a for the probe; a certificate by another packages key does not count
+    assert.equal(signedPackageProblem(list('t-c1-probe'), index(start(), 'p-probe-by-targets-a'), ask), 'untrusted-signer')
+    const lstep = { id: 'lstep', version: '0.3.0', fingerprint: 'a'.repeat(64) }
+    const batch = index(start(), 'p-batch')
+    assert.equal(signedPackageProblem(list('t-c1-probe'), batch, lstep, '1.39.0'), 'app-too-old')
+    assert.equal(signedPackageProblem(list('t-c1-probe'), batch, lstep, '1.40.0'), null)
+    assert.equal(signedPackageProblem(list('t-c1-probe'), batch, lstep), null)
+  })
+
+  it('P4 one certificate certifies a batch with one signature; the same entry from two certificates gathers both signers', () => {
+    const batch = index(start(), 'p-batch')
+    assert.deepEqual([...batch.releases.keys()].sort(), ['kuro-ops@1.0.0', 'lstep@0.3.0', 'trust-probe@1.0.0'])
+    assert.equal(doc('p-batch').signatures.length, 1)
+    const both = index(start(), 'p-probe', 'p-probe-by-targets-a').releases.get('trust-probe@1.0.0')
+    assert.deepEqual([...(both?.signers ?? [])].sort(), ['test-packages-a', 'test-targets-a'])
+    // a certificate that does not open counts for nothing
+    assert.equal(index(start(), 'p-probe-by-b').releases.size, 0)
+  })
+
+  it('P5 no release under a halted or expired root; an index of another root is not used', () => {
+    const halted = updateTrustRoot(start(), [doc('root-v2'), doc('root-v2-conflict')], C)
+    assert.ok(halted.halted)
+    assert.equal(index(halted, 'p-probe').releases.size, 0)
+    // halted under a root that would still verify the certificate: nothing either
+    assert.equal(index({ ...start(), halted: { version: 1, reason: 'conflict' } }, 'p-probe').releases.size, 0)
+    assert.equal(certifiedReleases(start(), [doc('p-probe')], at('2027-11-21T00:00:01Z'), C).releases.size, 0)
+    const t = ok(acceptTargets(start(), doc('t-c1-probe'), CTX, C))
+    const f = ok(acceptFreshness(t.state, doc('f-c1-probe'), t.list, CTX, C))
+    assert.ok(ok(packageMayRun(f.state, t.list, f.freshness, index(f.state, 'p-probe'), CTX, ask)).until > NOW)
+    refusedWith(packageMayRun(f.state, t.list, f.freshness, null, CTX, ask), 'not-signed')
+    const otherRoot = { ...index(f.state, 'p-probe'), root: '0'.repeat(64) }
+    refusedWith(packageMayRun(f.state, t.list, f.freshness, otherRoot, CTX, ask), 'not-signed')
+    refusedWith(packageMayRun(f.state, t.list, null, index(f.state, 'p-probe'), CTX, ask), 'no-freshness')
+  })
+
+  it('P6 freshness names the newest root: a root that moved on stops code until a freshness naming it arrives', () => {
+    const { state, list: v5, freshness } = v5WithFreshness()
+    refusedWith(acceptFreshness(state, doc('f-c1-v5-no-root'), v5, CTX, C), 'freshness-shape')
+    const moved = updateTrustRoot(state, [doc('root-v2-keeps-keys')], C)
+    assert.equal(moved.root.document.version, 2)
+    refusedWith(codeMayRunUntil(moved, v5, freshness, CTX), 'other-root')
+    refusedWith(acceptFreshness(moved, doc('f-c1-v5-n2'), v5, CTX, C), 'other-root')
+    refusedWith(acceptFreshness(moved, doc('f-c1-v5-root2-other-text'), v5, CTX, C), 'other-root')
+    const f2 = ok(acceptFreshness(moved, doc('f-c1-v5-root2'), v5, CTX, C))
+    ok(codeMayRunUntil(f2.state, v5, f2.freshness, CTX))
+    // the mark's root survives a restart
+    const again = startTrust(doc('root-v1'), serializeTrustState(f2.state), C)
+    ok(codeMayRunUntil(again, v5, f2.freshness, CTX))
   })
 })

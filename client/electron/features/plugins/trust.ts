@@ -12,15 +12,19 @@
  *   changed): `GET /api/companies/:companyId/plugin-trust` with the member's session, parsed
  *   strictly, taken in with the app's own clock (`takeCompanyTrust`), the new state written before
  *   it is used (a failed write keeps the previous state in memory too). One at a time.
- * - **P2 enforces nothing**: `status(companyId)` answers what P4 will ask (`codeMayRunUntil`), and
- *   no package is refused because of it yet. Logs carry codes and company ids only.
+ * - **P4 asks** `packageMayRun(companyId, pkg)` (the gate, `gate.ts`, only when this build carries
+ *   the production root): `codeMayRunUntil` and the package against the accepted list (plugin named,
+ *   not revoked, not below the floor) and the release certificates handed with it, verified under the
+ *   newest root (`certifiedReleases`, kept per company and built again when the root moved): the
+ *   exact fingerprint, a signer the list trusts for the plugin, this app's version. Logs carry codes
+ *   and company ids only.
  */
 import {
-  codeMayRunUntil, serializeTrustState, startTrust,
-  type AcceptedFreshness, type AcceptedList, type TrustState,
+  certifiedReleases, codeMayRunUntil, packageMayRun, serializeTrustState, startTrust, type SignedPackageAsk,
+  type AcceptedFreshness, type AcceptedList, type ReleaseIndex, type TrustState,
 } from '../../../../shared/core/plugin-trust'
 import { parsePluginTrustDocuments, takeCompanyTrust, trustServerOf } from '../../../../shared/core/plugin-trust-distribution'
-import type { TrustResult } from '../../../../shared/core/plugin-trust-documents'
+import type { SignedEnvelope, TrustResult } from '../../../../shared/core/plugin-trust-documents'
 import type { PluginTrustCrypto } from '../../../../shared/core/plugin-trust-sshsig'
 import type { TrustFiles } from './trust-store'
 
@@ -37,6 +41,8 @@ export interface PluginTrustDeps {
   fetchDocuments: (companyId: string) => Promise<unknown | null>
   now?: () => number
   log?: Pick<Console, 'warn' | 'info'>
+  /** This app's version, for a release's `min_app_version` (unset: not compared). */
+  appVersion?: string
 }
 
 export type RefreshOutcome =
@@ -48,7 +54,11 @@ export function createPluginTrust(deps: PluginTrustDeps) {
   const log = deps.log ?? console
   const now = deps.now ?? (() => Date.now())
   let state: TrustState | null | undefined // undefined: not started; null: this build has no usable root
-  const handles = new Map<string, { list: AcceptedList | null; freshness: AcceptedFreshness | null }>()
+  const handles = new Map<string, {
+    list: AcceptedList | null; freshness: AcceptedFreshness | null
+    /** The certificates handed with the list, and their index under the root it was last built with. */
+    certificates: SignedEnvelope[]; index: ReleaseIndex | null
+  }>()
   let chain: Promise<unknown> = Promise.resolve()
 
   const key = (server: string, companyId: string) => JSON.stringify([server, companyId])
@@ -98,7 +108,9 @@ export function createPluginTrust(deps: PluginTrustDeps) {
     const before = handles.get(k)
     // A refused document keeps the handle accepted before: `codeMayRunUntil` asks the record whether
     // it is still current (a newer list, a rotated key or a freshness bound to another list refuses).
-    handles.set(k, { list: taken.list ?? before?.list ?? null, freshness: taken.freshness ?? before?.freshness ?? null })
+    // Certificates come with an accepted list; with none accepted now, the ones handed with the earlier list stay.
+    const certificates = taken.list ? taken.certificates : before?.certificates ?? []
+    handles.set(k, { list: taken.list ?? before?.list ?? null, freshness: taken.freshness ?? before?.freshness ?? null, certificates, index: null })
     for (const n of taken.notes) log.info(`[plugin-trust] company=${companyId}: ${n}`)
     return { ok: true, settled: !taken.retry, notes: taken.notes }
   }
@@ -118,6 +130,17 @@ export function createPluginTrust(deps: PluginTrustDeps) {
       if (!server) return { ok: false, code: 'no-server' }
       const h = handles.get(key(server, companyId))
       return codeMayRunUntil(current, h?.list ?? null, h?.freshness ?? null, { server, companyId, now: now() })
+    },
+    /** P4: until when this package (its exact fingerprint) may run for this company, or why not. */
+    packageMayRun(companyId: string, pkg: SignedPackageAsk): TrustResult<{ until: number }> | { ok: false; code: 'no-trust' | 'no-server' } {
+      const current = loaded()
+      if (!current) return { ok: false, code: 'no-trust' }
+      const server = trustServerOf(deps.serverUrl())
+      if (!server) return { ok: false, code: 'no-server' }
+      const h = handles.get(key(server, companyId))
+      // Verified once per root: a root that moved on (another company's refresh) builds the index again.
+      if (h && (!h.index || h.index.root !== current.root.sha256)) h.index = certifiedReleases(current, h.certificates, now(), deps.crypto)
+      return packageMayRun(current, h?.list ?? null, h?.freshness ?? null, h?.index ?? null, { server, companyId, now: now() }, pkg, deps.appVersion)
     },
     /**
      * The start's or the last root update's note, the halt, whether the records were lost once and

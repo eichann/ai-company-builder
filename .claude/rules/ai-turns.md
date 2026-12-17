@@ -467,7 +467,7 @@ ceiling, the first message).
   (no type action); the claim's `run.procedure.pin` names the pinned procedure; `GET
   /me/plugin-steps/records/:id` gives the step it runs (tools narrowed by the pinned version, the
   procedure file). The text is read on this PC (`procedures.ts`): the pinned package's
-  `steps/<name>.md` inside `pluginPackages.folderOf` (only a version this company lists now), or the
+  `steps/<name>.md` of the package's trusted copy (the gate, `plugin-trust.md` "P4": only a version this company lists now), or the
   company Skill's `SKILL.md` from the pinned tree (`cat-file blob <tree>:SKILL.md`, no lazy fetch;
   the company folder comes with the claim, validated by `AllowedRoots`). Not on this PC → the run
   is finished `temporary` `PROCEDURE_NOT_HERE` (tried later) and nothing is sent. The claim answers

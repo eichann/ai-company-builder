@@ -40,7 +40,7 @@ import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
 import { diskPluginShelf } from './adapters/plugin-shelf'
-import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams } from './lib/config'
+import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, pluginSignatureMode, publicUrl, pushLimits, type PluginSignatureMode, type PracticeUpstreams } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
@@ -158,7 +158,7 @@ import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
 import { googleCalendarWritable } from './services/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
 import { wireInboxLane } from './composition/inbox'
-import { wirePluginsLane } from './composition/plugins'
+import { wirePluginSignatures, wirePluginsLane } from './composition/plugins'
 import { wireGoogle } from './composition/google'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
@@ -213,6 +213,8 @@ export interface ServiceOptions {
   pluginsDir?: string | null
   /** Plugin trust's clock (tests: a fixed time; default the system clock). */
   pluginTrustNow?: () => number
+  /** P3's switch (default: `PLUGIN_SIGNATURES`, lib/config.ts `pluginSignatureMode`). */
+  pluginSignatures?: PluginSignatureMode
   /** The approved browser connector combinations (default: shared/browser-connectors/approved.json). */
   browserConnectors?: BrowserConnectorCatalog
   /** The opened list of maps and lines (default: shared/browser-connectors/opened.json). */
@@ -634,10 +636,18 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Connector plugins (milestone 3): the shelf is shared and read only; installs are behind the company handle.
   const pluginShelf = createPluginShelf(diskPluginShelf(options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR))
+  // Plugin trust: the signed lists (P2) and P3's check of a package against them (plugin-trust.md "P3").
+  const { pluginTrust, pluginSignatures } = wirePluginSignatures({
+    pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl,
+    visible: (companyId, id, version) => pluginShelf.find(companyId, id, version) !== null,
+    visibleRevision: () => pluginShelf.revision(),
+    nowMs: options.pluginTrustNow ?? (() => shared.clock.nowMs()), mode: options.pluginSignatures ?? pluginSignatureMode(),
+  })
   const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
+    signatures: pluginSignatures,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
       const row = repos.brokerKeys.find(companyId, keyId)
@@ -875,6 +885,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
     shelf: pluginShelf,
+    signatures: pluginSignatures,
     readsIncoming: readIncoming.on,
     takesIncoming: (companyId, userId) => readIncoming.on(companyId, userId) && recordRuns(companyId, userId, 'messages'),
     // The inbox (lane B) is built below: called only after construction.
@@ -952,7 +963,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
-    pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
+    pluginTrust, pluginSignatures,
   })
   // lanes ▲
 

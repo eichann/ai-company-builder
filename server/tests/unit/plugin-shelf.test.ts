@@ -55,7 +55,10 @@ describe('plugin shelf', () => {
     mkdirSync(join(root, 'trust', 'root'), { recursive: true })
 
     const shelf = createPluginShelf(diskPluginShelf(root))
+    expect(shelf.revision()).toBe(0)
     const result = await shelf.load()
+    // each load is a new revision: plugin trust judges its certificates again (plugin-trust-serve F5)
+    expect(shelf.revision()).toBe(1)
     expect(result.loaded).toEqual(['sample-crm@0.1.0', 'sample-sales@0.1.0'])
     const refused = Object.fromEntries(result.refused.map(r => [r.dir, r.reason]))
     expect(Object.keys(refused).sort()).toEqual(['Not A Package', 'bad-key@0.1.0', 'linked@0.1.0', 'sample-crm@9.9.9', 'with-code@0.1.0'])

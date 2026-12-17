@@ -77,12 +77,12 @@ test('the store keeps what a company lists, removes what no company lists, and n
     const folder = path.join(dir, 'sample-flow@0.2.0')
     assert.equal(fs.readFileSync(path.join(folder, 'ui', 'assets', 'app.js'), 'utf8'), 'console.log(1)\n')
     assert.deepEqual(fetched, ['co1:sample-flow@0.2.0']) // kept and verified: not fetched again
-    assert.equal(store.folderOf('co1', 'sample-flow', '0.2.0'), folder)
+    assert.equal(store.keptPackage('sample-flow', '0.2.0', 'co1')?.folder, folder)
 
     // co1 turns it off: still listed by co2, so kept; not this company's any more.
     await store.sync('co1', [])
     assert.equal(fs.existsSync(folder), true)
-    assert.equal(store.folderOf('co1', 'sample-flow', '0.2.0'), null)
+    assert.equal(store.keptPackage('sample-flow', '0.2.0', 'co1'), null)
     // co2 turns it off too (or the operator stopped it): removed.
     await store.sync('co2', [])
     assert.equal(fs.existsSync(folder), false)
@@ -91,7 +91,7 @@ test('the store keeps what a company lists, removes what no company lists, and n
     next = { ok: false, reason: 'fingerprint does not match' }
     await store.sync('co1', [ENTRY])
     assert.deepEqual(fs.readdirSync(dir).filter(n => n !== 'index.json'), [])
-    assert.equal(store.folderOf('co1', 'sample-flow', '0.2.0'), null)
+    assert.equal(store.keptPackage('sample-flow', '0.2.0', 'co1'), null)
 
     // The same version listed with another fingerprint: the old folder does not stay as if it were it.
     next = { ok: true, files: FILES }

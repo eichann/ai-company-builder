@@ -52,6 +52,8 @@ import { createToolApprovals, registerAgentInteractionsIpc } from './features/ag
 import { requestFromOwner } from './features/agent-interactions/owner'
 import { wireAgentControl } from './features/agent-control/wire'
 import { wirePluginTrust } from './features/plugins/trust-wire'
+import { createPluginGate } from './features/plugins/gate'
+import { pluginSignaturesRequired } from './features/plugins/trust-roots'
 import { registerSettingsIpc } from './features/settings/ipc'
 import { registerServerAddressIpc } from './features/settings/server-address-ipc'
 import { createServerChangeConfirm } from './services/server-address'
@@ -485,14 +487,24 @@ const pushSignals = createPushSignalFanout({
 lifecycle.beforeQuit(() => pushSignals.stop())
 
 // The AI policy, the emergency stop (M2) and the AI action log (M1): features/agent-control.
+const pluginTrust = wirePluginTrust({ userDataDir, serverUrl: getServerApiUrl, session, packaged: app.isPackaged, appVersion: app.getVersion() })
 const agentControl = wireAgentControl({
   serverUrl: getServerApiUrl, session, userDataDir, home: os.homedir(), turns: () => chatTurns, lifecycle,
   onRecords: companyId => pushSignals.records(companyId),
   onNotifications: companyId => pushSignals.notifications(companyId),
   onPluginsChanged: companyId => appWindow.send('plugins:changed', { companyId }),
-  // Plugin trust P2: the signed lists, kept under <userData>/trust; nothing enforced yet (plugin-trust.md).
-  pluginTrust: wirePluginTrust({ userDataDir, serverUrl: getServerApiUrl, session, packaged: app.isPackaged }),
+  // Plugin trust P2: the signed lists, kept under <userData>/trust (plugin-trust.md).
+  pluginTrust,
 })
+// P4, the one gate before any package code or screen (plugin-trust.md "P4"): every screen file, declaration and step
+// procedure comes from its trusted copy; signatures are required when this build carries the production root.
+const pluginGate = createPluginGate({
+  packages: { keptPackage: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) },
+  trust: pluginSignaturesRequired(pluginTrust.health().root) ? pluginTrust : null,
+  who: () => { const user = session.userId(); return user ? `${user}\0${getServerApiUrl()}` : null },
+  onDropped: companyId => appWindow.send('plugins:changed', { companyId }),
+})
+lifecycle.beforeQuit(() => pluginGate.stop())
 // 「議事録が届きました」 (features/minutes): checked with the session here, only while Google may read minutes.
 const minutes = createMinutesChecker({
   baseUrl: getServerApiUrl,
@@ -755,7 +767,7 @@ const recordsApi = createRecordsApi({
 // window; main claims the server's execution run and the record by its version, and settles it afterwards.
 // A business plugin's step's pinned procedure (plugin-steps.md): the package C2 keeps, or the company Skill's tree.
 const readPluginProcedure = createProcedureReader({
-  folderOf: (companyId, pluginId, version) => agentControl.pluginPackages.folderOf(companyId, pluginId, version),
+  packageFile: async (companyId, pluginId, version, file) => (await pluginGate.open(companyId, { id: pluginId, version }))?.files.get(file) ?? null,
   git: (gitRoot, args) => appGit.create(gitRoot, { GIT_NO_LAZY_FETCH: '1' }).raw(args),
 })
 // git for a job's new-files check (no lazy fetch: what is not here is not looked at).
@@ -852,12 +864,15 @@ registerAiTurnsIpc(ipc, {
 // lane A ▼
 registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
-// A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
-const pluginFiles = createPluginFileServer({ packages: { keptPackage: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) } })
+// A plugin's screen (plugin-frame.md): acb-plugin://<ref> from the gate's trusted copies only, and its bridge.
+const pluginFiles = createPluginFileServer({ gate: pluginGate })
 servePluginFiles(pluginFiles, appSessionExitsClosed)
 registerPluginBridgeIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
-  keeps: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
+  opened: (frame, id, version, companyId) => {
+    const copy = pluginGate.resolve(frame)
+    return copy !== null && copy.companyId === companyId && copy.id === id && copy.version === version
+  },
 })
 // The four slots' screens (A6): only verified packages the company lists now.
 registerPluginScreensIpc(ipc, {
@@ -1349,6 +1364,8 @@ const auth = registerAuthIpc(ipc, {
     insights.stop()
     // Signals still waiting were the previous account's.
     pushSignals.stop()
+    // The plugin copies opened for this account (their refs already answer nothing to another: P4's `who`).
+    pluginGate.forgetAll()
     // Another account must not find this one's consultations on screen.
     chatWindows.closeAll()
     // …nor this one's site logins (「ブラウザ操作」).

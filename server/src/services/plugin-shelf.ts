@@ -38,6 +38,8 @@ import type { PluginShelfSource } from '../ports/plugins'
 export interface ShelfPackage {
   pkg: PluginPackage
   fingerprint: string
+  /** Fingerprint v2 whatever the contract: what a company's signed list names (plugin-trust.md "P3"). */
+  fingerprintV2: string
   /** The package's recommended mapping as written (a company's first mapping version), or null. */
   recommendedMapping: string | null
   /** Contract 2: `steps/<file>.md` → its text (what the app is handed, C2). */
@@ -51,6 +53,8 @@ export interface ShelfPackage {
 export interface PluginShelf {
   /** (Re)read the shelf; returns what was loaded and what was refused. */
   load(): Promise<{ loaded: string[]; refused: Array<{ dir: string; reason: string }> }>
+  /** How many times the shelf was loaded: what depends on `find` (plugin trust's certificates) is read again after a load. */
+  revision(): number
   /** Every version of every package this company may use, by id then version. */
   packagesFor(companyId: string): ShelfPackage[]
   /** One version of a package, if this company may use it. */
@@ -77,6 +81,7 @@ const stops = (list: readonly string[], pluginId: string, version: string): bool
 
 export function createPluginShelf(source: PluginShelfSource): PluginShelf {
   let packages: ShelfPackage[] = []
+  let loads = 0
   let lastStopped: readonly string[] = []
   let stopReads = 0
   let stopSeenAt = 0
@@ -106,11 +111,13 @@ export function createPluginShelf(source: PluginShelfSource): PluginShelf {
         next.push({
           pkg: checked.value,
           fingerprint: m.contract >= PLUGIN_CONTRACT_V2 ? files.fingerprintV2 : files.fingerprint,
+          fingerprintV2: files.fingerprintV2,
           recommendedMapping: files.mapping, steps: files.steps, ui: files.ui, signature,
         })
       }
       next.sort((a, b) => a.pkg.manifest.id.localeCompare(b.pkg.manifest.id) || comparePluginVersions(a.pkg.manifest.version, b.pkg.manifest.version))
       packages = next
+      loads++
       return { loaded: next.map(p => `${p.pkg.manifest.id}@${p.pkg.manifest.version}`), refused }
     },
     packagesFor(companyId) {
@@ -119,6 +126,7 @@ export function createPluginShelf(source: PluginShelfSource): PluginShelf {
     find(companyId, pluginId, version) {
       return packages.find(p => p.pkg.manifest.id === pluginId && p.pkg.manifest.version === version && usableBy(p, companyId)) ?? null
     },
+    revision: () => loads,
     async isStopped(pluginId, version) {
       const asked = ++stopReads
       const list = await source.stopped()

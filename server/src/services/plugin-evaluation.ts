@@ -15,6 +15,7 @@ import type { PluginProblem } from '../../shared/types/plugins'
 import type { PluginInstallRow } from '../ports/plugins'
 import { AUTO_CREATE_PREFIX, type ActivePlugin, type PluginServiceDeps } from './plugin-service-common'
 import type { ShelfPackage } from './plugin-shelf'
+import { signedAskOf } from './plugin-signatures'
 import { currentTypes } from './record-index'
 
 /** A plugin that runs with nothing to connect (a connector by itself, a business plugin inside ACB only): `active` is null. */
@@ -46,8 +47,8 @@ export const activeOf = (business: PluginInstallRow, connector: PluginInstallRow
   fingerprint: `${business.fingerprint}+${connector.fingerprint}`, businessFingerprint: business.fingerprint, connectionId: connector.connectionId, accountId: connector.accountId,
 })
 
-export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyData' | 'shelf' | 'companyKey' | 'isMember'>) {
-  const { companyData, shelf } = deps
+export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyData' | 'shelf' | 'signatures' | 'companyKey' | 'isMember'>) {
+  const { companyData, shelf, signatures } = deps
 
   /**
    * The checks only the server can make (beyond the package's own rules):
@@ -101,6 +102,9 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     if (!collectingFacts && !install.enabled) return { problem: 'off', found: null }
     if (!found) return { problem: 'not-on-shelf', found: null }
     if (found.fingerprint !== install.fingerprint) return { problem: 'package-changed', found: null }
+    // P3: the company's signed, fresh list must carry this exact package (plugin-trust.md "P3"); like a stop, it
+    // does not hold back collecting the facts of a write already sent.
+    if (!collectingFacts && !(await signatures.allows(companyId, signedAskOf(found)))) return { problem: 'not-signed', found: null }
     return { problem: null, found }
   }
 

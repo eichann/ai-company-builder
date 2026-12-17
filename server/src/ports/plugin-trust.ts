@@ -6,8 +6,8 @@ import type { CompanyTrustTexts } from '../../shared/core/plugin-trust-distribut
 
 export interface PluginTrustFiles {
   /**
-   * The root files and this one company's list and freshness document, as
-   * texts. Null when no `trust/` folder is set up (no `PLUGINS_DIR`, or no
+   * The root files, this one company's list and freshness document, and the
+   * release certificates (`packages/`, every company's alike), as texts. Null when no `trust/` folder is set up (no `PLUGINS_DIR`, or no
    * `trust/` in it). A file or folder that cannot be read safely is left out
    * (null / not in `roots`) and named in `problems` (path only).
    */

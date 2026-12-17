@@ -75,7 +75,7 @@ declared, every event field typed, and **still on the connection the secret was 
 `connection/renew` nothing is taken — `problem: connection-changed` — until a new secret binds the new connection,
 and the old secret gets no grace there) → headers, window, one `v1` signature made with the current secret or the one
 before it while its grace lasts (each compared in constant time) → switches: the endpoint's `enabled`, the connector
-install's `enabled`, the operator's stop file → `webhook-id` = envelope id, the envelope → **after the last await, in
+install's `enabled`, the operator's stop file, the company's signed list (P3, `plugin-trust.md`: problem `not-signed`) → `webhook-id` = envelope id, the envelope → **after the last await, in
 one synchronous stretch**: the endpoint, its sealed secrets and the install are read again (a stop, a revocation, a
 new connection or a connector switched off while the delivery waited wins: 503 / 401; a normal rotation does not,
 the matched secret still signs) → one transaction (`take`): a second delivery (same plugin, connection, outside id) →

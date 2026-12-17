@@ -11,7 +11,7 @@ import { scheduleServerClock } from './lib/server-clock-schedule'
 import { startLoadLog } from './lib/load-log'
 import { services } from './composition'
 import { CLOCK_INTERVAL_MS } from './services/server-clock'
-import { minAppVersion, PRACTICE_UPSTREAMS, pushLimits } from './lib/config'
+import { minAppVersion, pluginSignatureMode, PRACTICE_UPSTREAMS, pushLimits } from './lib/config'
 import { app } from './app'
 import { sizeText } from '../shared/core/push-limits'
 
@@ -27,6 +27,14 @@ import { sizeText } from '../shared/core/push-limits'
 {
   const { maxPushBytes, minFreeDiskBytes } = pushLimits()
   console.log(`Push limits: ${sizeText(maxPushBytes)} per push, refused below ${sizeText(minFreeDiskBytes)} free disk`)
+}
+
+// Plugin signatures (plugin-trust.md "Enforcement"): a mistyped value stops the start here; turning the check off is
+// said at every start.
+if (pluginSignatureMode() === 'not-required') {
+  console.warn('Plugin signatures: NOT required (PLUGIN_SIGNATURES=not-required) — packages are used without div\'s signed list. Remove the setting once the lists are signed.')
+} else {
+  console.log('Plugin signatures: required (a package is used only when its company\'s signed list carries it)')
 }
 
 // Initialize database

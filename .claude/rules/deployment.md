@@ -124,8 +124,17 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
   the host or the operator's machine with `gh` signed in, against the operator's `plugins.lock`
   (fingerprint v2 per package; refuses on any mismatch). Then restart the api. Details: `plugins.md`
   "Where packages come from".
-- **Plugin trust documents** (`PLUGINS_DIR/trust/`, `plugin-trust.md` "P2"; nothing enforced yet):
-  the signed root, each company's list and its freshness document, read by the api on every
+- **Plugin signatures** (`PLUGIN_SIGNATURES`, `plugin-trust.md` "P3" / "Enforcement"): unset or
+  `required` → the shelf offers a company only the versions its signed, fresh list carries;
+  `not-required` → as before P3; anything else → the api does not start. **Until the owner's key
+  ceremony, production's `.env` must say `PLUGIN_SIGNATURES=not-required` before this version is
+  deployed** (else every plugin stops: there are no signed lists yet). Remove the line (and restart the
+  api) only after "versions on the shelf not in a list: 0": no `[plugins] signatures: would refuse …`
+  line in the api's log (`not-required` logs each package that would be refused, once an hour). Staging
+  sets `not-required` in its compose file. The api logs the mode at start.
+- **Plugin trust documents** (`PLUGINS_DIR/trust/`, `plugin-trust.md` "P2"; the shelf enforces them
+  when `PLUGIN_SIGNATURES` is required):
+  the signed root, the release certificates, each company's list and its freshness document, read by the api on every
   request (no restart). Filled only by `server/src/cli/plugin-trust.ts install` on the host (not in
   the api container), from two checkouts of the owner's private trust repository (its `main` and
   `freshness` branches; read-only deploy key; never name the repository here). An **hourly timer**
@@ -139,7 +148,8 @@ Self-hosting guides (English and Japanese, published): `docs/self-hosting/`. Ful
 
   It swaps the `trust` link in one rename. It refuses (and changes nothing) when a checkout's
   folder is missing or unreadable, when there is no company list (`--allow-empty yes` to hand out
-  none on purpose), when a root version already installed is missing, or when no company verifies;
+  none on purpose), when a root version already installed is missing, or when no company verifies
+  (a new root goes in only with freshness documents naming it: run the freshness workflow right after a root change);
   a single company that does not verify keeps its installed documents (or is left out) and the
   command exits 1, so the timer's failure mail fires. Freshness documents live ≤ 3 days, so a timer stopped for
   that long stops every company's plugin code once P4 enforces (the api logs

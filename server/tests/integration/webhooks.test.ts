@@ -302,6 +302,15 @@ describe('the public mouth', () => {
     writeFileSync(join(shelfDir, 'stopped'), `${PLUGIN}\n`)
     try { await expectStopped() } finally { rmSync(join(shelfDir, 'stopped'), { force: true }) }
     expect((await send()).status).toBe(200)
+
+    // P3 (plugin-trust.md): the connector's version not in the company's signed list takes nothing, like a stop.
+    clearEvents()
+    const signed = vi.spyOn(services.pluginSignatures, 'allows').mockResolvedValue(false)
+    try {
+      await expectStopped()
+      expect(await problem()).toBe('not-signed')
+    } finally { signed.mockRestore() }
+    expect((await send()).status).toBe(200)
   })
 
   it('takes nothing for a connector whose package changed, or that moved to another outside account until a new secret', async () => {

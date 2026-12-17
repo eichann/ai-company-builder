@@ -22,6 +22,9 @@ process.env.BROKER_KEY_CHECK = 'off'
 // Pushes in tests do not depend on how full the machine's disk is; the floor's own tests set it
 // (tests/integration/push-limits.test.ts, with the free space faked).
 process.env.PUSH_MIN_FREE_DISK = '1MB'
+// Plugin signatures (plugin-trust.md "P3") are required by default; the suite's shelves carry no signed lists, so
+// the tests of the switch pass `pluginSignatures: 'required'` to createServices themselves (plugin-signatures.test.ts).
+process.env.PLUGIN_SIGNATURES = 'not-required'
 
 // Create repos directory (some routes check this at import time)
 mkdirSync(join(testDataDir, 'repos'), { recursive: true })

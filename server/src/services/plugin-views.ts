@@ -13,6 +13,7 @@ import type { PluginEvaluation } from './plugin-evaluation'
 import { connectorRequired, type PluginServiceDeps } from './plugin-service-common'
 import { closesRelay } from './plugin-relay-scope'
 import type { ShelfPackage } from './plugin-shelf'
+import { signedAskOf } from './plugin-signatures'
 
 function packageView(p: ShelfPackage, stopped: boolean, connector: ShelfPackage | null): PluginPackageView {
   const m = p.pkg.manifest
@@ -48,7 +49,7 @@ const scopeView = (entries: PluginReadScopeEntry[]): PluginReadScopeView =>
   ({ departmentIds: entries.filter(e => e.type === 'department').map(e => e.id), userIds: entries.filter(e => e.type === 'user').map(e => e.id) })
 
 export function createPluginViews(
-  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf'> & { evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseForCompany'> },
+  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf' | 'signatures'> & { evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseForCompany'> },
 ) {
   const { companyData, shelf, evaluation } = deps
 
@@ -59,6 +60,9 @@ export function createPluginViews(
   async function listItem(companyId: string, pluginId: string, install: PluginInstallRow | null): Promise<PluginListItem> {
     const versions: PluginPackageView[] = []
     for (const p of shelf.packagesFor(companyId).filter(p => p.pkg.manifest.id === pluginId)) {
+      // P3: a version the company's signed list does not carry is not offered (plugin-trust.md "P3") — except the one
+      // installed, still shown so its page keeps its role and says why it stopped (`not-signed`); choosing it again is refused.
+      if (p.pkg.manifest.version !== install?.version && !(await deps.signatures.allows(companyId, signedAskOf(p)))) continue
       const uses = p.pkg.manifest.uses
       versions.push(packageView(p, await shelf.isStopped(pluginId, p.pkg.manifest.version), uses ? newest(companyId, uses.connector.id) : null))
     }

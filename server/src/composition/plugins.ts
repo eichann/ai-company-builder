@@ -17,7 +17,9 @@ import type { PluginStepRuns } from '../services/run-subjects'
 import type { ApprovalRoleHolders } from '../services/approvals'
 import { createPluginRunGate } from '../services/plugin-ai-tools'
 import { createPluginDistribution } from '../services/plugin-distribution'
-import { createPluginTrustService } from '../services/plugin-trust'
+import { createPluginTrustService, type PluginTrustService } from '../services/plugin-trust'
+import { createPluginSignatures, type PluginSignatures } from '../services/plugin-signatures'
+import type { PluginSignatureMode } from '../lib/config'
 import { diskPluginTrustFiles } from '../adapters/plugin-trust-files'
 import { nodePluginTrustCrypto } from '../adapters/plugin-trust-crypto'
 import { createPluginRoleService } from '../services/plugin-roles'
@@ -29,18 +31,34 @@ import type { Member } from '../services/access'
 import type { Outcome } from '../services/outcome'
 import type { ActorInput, AfterActionListener, RoleHolders } from '../services/record-engine/types'
 
+/**
+ * Plugin trust's server half, built before the plugin service (which asks P3's check): each company's signed list
+ * and freshness document from <PLUGINS_DIR>/trust/ (P2: handed to that company's members only), and P3's check of a
+ * package against it with the one switch `PLUGIN_SIGNATURES` (plugin-trust.md "P3").
+ */
+export function wirePluginSignatures(deps: {
+  pluginsDir: string | null; publicUrl: () => string; nowMs: () => number; mode: PluginSignatureMode; log?: Pick<Console, 'warn'>
+  /** May this company see this release (the shelf: on it and `available_to`): which release certificates it is handed. */
+  visible: (companyId: string, id: string, version: string) => boolean
+  visibleRevision: () => number
+}) {
+  const pluginTrust = createPluginTrustService({
+    files: diskPluginTrustFiles(deps.pluginsDir), crypto: nodePluginTrustCrypto, clock: { nowMs: deps.nowMs }, publicUrl: deps.publicUrl,
+    visible: deps.visible, visibleRevision: deps.visibleRevision,
+  })
+  const pluginSignatures = createPluginSignatures({ required: deps.mode === 'required', lists: pluginTrust, nowMs: deps.nowMs, log: deps.log })
+  return { pluginTrust, pluginSignatures }
+}
+
 export interface PluginsLaneDeps {
   conn: Database.Database
   companyData: CompanyDataSource
   clock: Clock
   pluginShelf: PluginShelf
   agentPolicy: Pick<AgentPolicyService, 'usePlugins' | 'usePluginTrust'>
-  /** The shelf's folder (`PLUGINS_DIR`): its `trust/` holds the signed lists (plugin-trust.md "P2"). */
-  pluginsDir: string | null
-  /** This server's public URL as the signed documents name it (lib/config.ts `publicUrl`). */
-  publicUrl: () => string
-  /** The clock plugin trust judges times with (tests pass their own; default the lane's clock). */
-  pluginTrustNow?: () => number
+  /** Plugin trust (`wirePluginSignatures`): the documents handed to apps, and P3's check of a package. */
+  pluginTrust: PluginTrustService
+  pluginSignatures: PluginSignatures
   recordEngine: {
     useRoles(r: RoleHolders): void
     useAfterAction(f: AfterActionListener): void
@@ -80,14 +98,11 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   // C2 「配る道」: the packages the members' apps keep, listed in their agent policy (pinned versions of open work too).
   const pluginDistribution = createPluginDistribution({
     companyData: deps.companyData, shelf: deps.pluginShelf, pinnedVersions: (companyId, pluginId) => pluginSteps.pinnedVersions(companyId, pluginId), isMember: deps.isMember,
+    signatures: deps.pluginSignatures,
   })
   deps.agentPolicy.usePlugins(pluginDistribution)
-  // Plugin trust P2: each company's signed list and freshness document from <PLUGINS_DIR>/trust/,
-  // checked with the core's rules and handed only to that company's members (nothing enforced yet).
-  const pluginTrust = createPluginTrustService({
-    files: diskPluginTrustFiles(deps.pluginsDir), crypto: nodePluginTrustCrypto,
-    clock: { nowMs: deps.pluginTrustNow ?? (() => deps.clock.nowMs()) }, publicUrl: deps.publicUrl,
-  })
+  // Plugin trust P2: the signed documents handed to the members' apps with their agent policy.
+  const pluginTrust = deps.pluginTrust
   deps.agentPolicy.usePluginTrust(pluginTrust)
   // C3 「役割」: the one resolution of business roles' holders, for the engine's `who` and the approvers.
   const pluginRoles = createPluginRoleService({
@@ -103,5 +118,5 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
   const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf })
-  return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust }
+  return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust, pluginSignatures: deps.pluginSignatures }
 }
