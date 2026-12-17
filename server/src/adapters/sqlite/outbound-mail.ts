@@ -82,6 +82,11 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         WHERE company_id = ? AND finished_at IS NOT NULL AND finished_at < ? AND body_deleted_at IS NULL
         ORDER BY finished_at, message_id LIMIT ?`).all(companyId, before, limit) as MailRow[]).map(toMail)
     },
+    unfinishedWithBody(after, limit) {
+      return (conn.prepare(`SELECT ${MAIL_COLUMNS} FROM outbound_mails
+        WHERE company_id = ? AND finished_at IS NULL AND body_deleted_at IS NULL AND message_id > ?
+        ORDER BY message_id LIMIT ?`).all(companyId, after, limit) as MailRow[]).map(toMail)
+    },
     markBodyDeleted(messageId, at) {
       conn.prepare('UPDATE outbound_mails SET body_deleted_at = ? WHERE company_id = ? AND message_id = ? AND body_deleted_at IS NULL').run(at, companyId, messageId)
     },

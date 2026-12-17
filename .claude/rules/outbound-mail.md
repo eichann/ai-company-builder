@@ -674,10 +674,15 @@ the reason shown, no open, no ［確かめて送る］; a stale card's refused s
 ## Retention (§9 q9)
 
 `cleanupBodies` at startup + every 24 h (`lib/mail-body-retention.ts`, one run per server, each
-company through its handle): a mail `sent` or `discarded` more than 30 days ago loses its body —
+company through its handle): a mail `sent` or `discarded` more than 30 days ago loses its body — the mail service's
+own finish (`finished_at`: sent, the person's 「捨てる」) or, for a draft that ended any other way (the inbox putting a
+reply draft away — 「もう返した」, her reply seen, the flow moved on — or any later writer), its record in an ending state
+(`ENDED_STATES` = the type's final states) unchanged for 30 days (a draft brought back is kept; drafts ended before
+this rule are reached the same way, no clean-up step) —
 the fixed payloads' canonical text (`clearBodies`) and its attachments' bytes; the hash, recipients,
 subject, Gmail id, state, ledger and the files' names, sizes and sha256 stay. The view says
-`bodyDeleted` (and each file `bytesDeleted`). In the same run, a draft not finished whose newest
+`bodyDeleted` (and each file `bytesDeleted`). Test: `outbound-mail.test.ts` 「retention reaches every way a draft
+ends」 (walks every transition into an ending of `SERVICE_TRANSITIONS.outbound_message`; mutation-checked). In the same run, a draft not finished whose newest
 version is older than 90 days loses its files' bytes only ("Attachments"; `idleDraftsWithFiles`).
 Both passes pick only what still has something to delete, so a second run changes nothing; the run is
 synchronous (no request interleaves between finding and deleting). Logged as counts only.

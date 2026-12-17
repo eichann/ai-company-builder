@@ -72,6 +72,8 @@ import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../..
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
+/** A draft's record in one of these has ended (the type's final states): its body goes `MAIL_BODY_RETENTION_DAYS` later. */
+export const ENDED_STATES: ReadonlySet<string> = new Set(['sent', 'discarded'])
 /**
  * How long the files' bytes of a draft nobody changed stay on the server (owner decision 2026-12-14,
  * audit 2026-12-05 中12: no size quota, but no copy kept forever). Counted from the draft's last
@@ -1728,18 +1730,34 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       let draftFiles = 0
       for (const companyId of deps.companyIds()) {
         const outbound = companyData.forCompany(companyId).outbound
+        const clear = (messageId: string) => {
+          deps.transactions.run(() => {
+            deps.payloads.clearBodies(companyId, KIND, [messageId])
+            // The files' bytes go with the body; their names, sizes and sha256 stay in the versions.
+            outbound.deleteAttachmentBytes(messageId, at)
+            outbound.markBodyDeleted(messageId, at)
+          })
+          deleted++
+        }
         for (;;) {
           const due = outbound.finishedBefore(cutoff, CLEANUP_CHUNK)
-          for (const m of due) {
-            deps.transactions.run(() => {
-              deps.payloads.clearBodies(companyId, KIND, [m.messageId])
-              // The files' bytes go with the body; their names, sizes and sha256 stay in the versions.
-              outbound.deleteAttachmentBytes(m.messageId, at)
-              outbound.markBodyDeleted(m.messageId, at)
-            })
-            deleted++
-          }
+          for (const m of due) clear(m.messageId)
           if (due.length < CLEANUP_CHUNK) break
+        }
+        // A draft that ended without the mail service's finish — the inbox put it away (「もう返した」, her reply seen in
+        // the thread, the flow moved on) or any other writer: its record says it ended (`ENDED_STATES`), and the time it
+        // last changed starts the clock (a draft brought back meanwhile is a draft again and kept). Every way a draft
+        // ends goes through a record transition, so this covers them all, also those ended before this rule.
+        const records = companyData.forCompany(companyId).records
+        for (let after = ''; ;) {
+          const page = outbound.unfinishedWithBody(after, CLEANUP_CHUNK)
+          const states = new Map(records.states(page.map(m => m.messageId)).map(r => [r.recordId, r]))
+          for (const m of page) {
+            const r = states.get(m.messageId)
+            if (r && r.state !== null && ENDED_STATES.has(r.state) && r.updatedAt < cutoff) clear(m.messageId)
+          }
+          if (page.length < CLEANUP_CHUNK) break
+          after = page[page.length - 1].messageId
         }
         // Rows are per draft (company, message, sha256): the same file in another draft is that draft's own copy, judged by its own clock.
         for (;;) {

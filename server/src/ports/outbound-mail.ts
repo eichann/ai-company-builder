@@ -82,6 +82,11 @@ export interface OutboundMailRepository {
   setFinished(messageId: string, at: string | null): void
   /** Drafts finished before `before` whose body is not yet deleted. */
   finishedBefore(before: string, limit: number): OutboundMailRow[]
+  /**
+   * Mails not marked finished whose body is still kept, by message id after `after` (paging): the ones a draft's end
+   * reached without the mail service's finish (the inbox putting a reply draft away) are judged by their record.
+   */
+  unfinishedWithBody(after: string, limit: number): OutboundMailRow[]
   markBodyDeleted(messageId: string, at: string): void
 
   insertVersion(row: OutboundVersionRow): void
