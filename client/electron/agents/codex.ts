@@ -27,7 +27,7 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { checkInstalledCodex, type CodexVersionCheck } from './codex-version'
 import { withoutBrokerEnv } from '../../shared/broker-env'
-import { decidePrivateTurn, noteToolInput, noteToolResult, privateConfirmMessage, recordPrivateTurnConsent } from '../private-read-guard'
+import { carryPrivateReads, decidePrivateCommand, decidePrivateTurn, foldersNamedFrom, noteToolInput, noteToolResult, privateConfirmMessage, privateFoldersToHold, privateUnheldMessage, recordPrivateTurnConsent } from '../private-read-guard'
 import { agentShortLabel } from '../../shared/agents/registry'
 import { CODEX_SANDBOX_PROFILE, SANDBOX_MESSAGES, codexSandboxConfig } from '../../shared/agents/sandbox-policy'
 import { compactionTokens } from '../../shared/agents/context-compaction'
@@ -266,9 +266,15 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             rpc?.send({ id: message.id, result: { decision: !decisions || decisions.includes('decline') ? 'decline' : 'cancel' } })
             return
           }
+          // A command to run outside the enclosure that may read a private folder, in a conversation not marked yet: the
+          // member is asked before it runs (one question, for the command and what may follow it; owner decision 2026-12-17).
+          const command = typeof params.command === 'string' ? params.command : Array.isArray(params.command) ? params.command.join(' ') : ''
+          const commandCwd = typeof params.cwd === 'string' ? params.cwd : request.workingDirectory
+          const privateAsk = approvalTool === 'Bash' && privateReads
+            ? decidePrivateCommand(privateReads.context, privateReads.state, command, commandCwd, agentShortLabel('codex')) : { ask: false as const }
           const asked = !title && !!config.requestToolApproval
           const approved = !title && config.requestToolApproval
-            ? await config.requestToolApproval(message.method === 'item/commandExecution/requestApproval' ? 'Bash' : 'Write', params, crypto.randomUUID(), request.appSessionId)
+            ? await config.requestToolApproval(approvalTool, params, crypto.randomUUID(), request.appSessionId, privateAsk.ask ? privateConfirmMessage(privateAsk) : undefined)
             : { approved: false }
           // Stopped while the member was deciding: declined after all.
           if (approved.approved && stoppedKindOf(approvalTool)) {
@@ -285,8 +291,24 @@ function createModel(config: Config, request: Request, title = false, createRpc:
           const decisions = params.availableDecisions as unknown[] | undefined
           const decision = approved.approved && (!decisions || decisions.includes('accept')) ? 'accept'
             : !decisions || decisions.includes('decline') ? 'decline' : 'cancel'
+          // It runs now and may read a private folder: marked (kept), and allowed for the rest of the conversation.
+          if (privateAsk.ask && decision === 'accept' && privateReads) {
+            const named = foldersNamedFrom(privateReads.context, command, commandCwd)
+            if (named.length > 0) for (const folder of named) privateReads.state.folders.add(folder)
+            else carryPrivateReads(privateReads.state)
+            recordPrivateTurnConsent(privateReads.state)
+          }
           rpc?.send({ id: message.id, result: { decision } })
         } else if (message.method === 'item/permissions/requestApproval') {
+          // More permissions (to read or write past the enclosure) may reach a private folder: anything counts.
+          const privateAsk = privateReads ? decidePrivateCommand(privateReads.context, privateReads.state, '*', request.workingDirectory, agentShortLabel('codex')) : { ask: false as const }
+          if (privateAsk.ask) {
+            const allowed = !title && config.requestToolApproval && request.appSessionId
+              ? await whileMemberAnswers(() => config.requestToolApproval!('Codex', {}, crypto.randomUUID(), request.appSessionId, privateConfirmMessage(privateAsk)))
+              : { approved: false }
+            if (ended) return
+            if (!allowed.approved || !privateReads) { rpc?.send({ id: message.id, result: { permissions: {}, scope: 'turn' } }); return }
+          }
           const description = describePermissions(params.permissions, params.reason, params.cwd)
           const { answer, closed } = !title && request.appSessionId && config.requestInteraction
             ? await askInteraction(message, description) : { answer: { approved: false }, closed: false }
@@ -295,6 +317,11 @@ function createModel(config: Config, request: Request, title = false, createRpc:
           const requested = params.permissions as Record<string, unknown>
           const permissions = description.supported && 'approved' in answer && answer.approved
             ? Object.fromEntries(Object.entries(requested).filter(([, value]) => value != null)) : {}
+          // Given: it may read a private folder now — marked (kept), and allowed for the rest of the conversation.
+          if (privateAsk.ask && privateReads && Object.keys(permissions).length > 0) {
+            carryPrivateReads(privateReads.state)
+            recordPrivateTurnConsent(privateReads.state)
+          }
           rpc?.send({ id: message.id, result: { permissions, scope: 'turn' } })
         } else if (message.method === 'item/tool/requestUserInput') {
           if (title || !request.appSessionId || !config.requestInteraction) { abort(); return }
@@ -332,6 +359,22 @@ function createModel(config: Config, request: Request, title = false, createRpc:
               if (!answer.approved) throw new Error(`${asked.message}${CODEX_PRIVATE_READ_DECLINED}`)
               recordPrivateTurnConsent(privateReads!.state)
             }
+            // Not marked: the private folders are kept unreadable for this turn (the thread's permission profile below), so
+            // a command that reads one asks first (`answerRequest`). Not known which they are: asked now instead.
+            const held = privateReads && request.workingDirectory ? privateFoldersToHold(privateReads.context, privateReads.state) : []
+            const askUnheld = async () => {
+              const message = privateUnheldMessage(agentShortLabel('codex'))
+              const answer = config.requestToolApproval && request.appSessionId
+                ? await whileMemberAnswers(() => config.requestToolApproval!('Codex', {}, crypto.randomUUID(), request.appSessionId, privateConfirmMessage({ message })))
+                : { approved: false }
+              if (ended) return false
+              if (!answer.approved) throw new Error(`${message}${CODEX_PRIVATE_READ_DECLINED}`)
+              // It may read one now, unseen: marked (kept with the consultation), and allowed for the rest of it.
+              carryPrivateReads(privateReads!.state)
+              recordPrivateTurnConsent(privateReads!.state)
+              return true
+            }
+            if (held === null && !(await askUnheld())) return
             // The key broker's variables for this consultation (turnEnv) replace any of the same names.
             // A working folder has no `.git`: without this Codex reads only the folder it starts in.
             const rootOverride = request.projectRootMarker ? [`project_root_markers=${JSON.stringify([request.projectRootMarker])}`] : []
@@ -462,17 +505,18 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             // 「AI の囲い」 enforce (agent-sandbox.md): the app's permission profile
             // instead of the legacy `sandbox` mode (any legacy mode switches profiles off).
             const sandboxed = !title && !!request.workingDirectory && request.sandbox?.mode === 'enforce'
+            const holding = !title && Array.isArray(held) ? held : []
             // With the app's web research, Codex's own web search is off for this thread.
             const threadConfig = {
               ...(Object.keys(mcpServers).length > 0 ? { mcp_servers: mcpServers } : {}),
               // No sub-agents: their calls would go past the emergency stop's check and the action log (codex-overrides.ts).
               ...(title ? {} : CODEX_NO_SUBAGENTS),
               ...(webResearchMcp ? { web_search: 'disabled' } : {}),
-              ...(sandboxed ? codexSandboxConfig(request.sandbox!.resolved) : {}),
+              ...(sandboxed ? holdingPrivate(codexSandboxConfig(request.sandbox!.resolved), holding) : holding.length > 0 ? holdingPrivate({}, holding) : {}),
               // 「とまりが覚え直すまでの長さ」, counted over the whole context (design §4-4); thread/start and thread/resume both take it.
               ...(compactionLimit ? { model_auto_compact_token_limit: compactionLimit, model_auto_compact_token_limit_scope: 'total' } : {}),
             }
-            const legacySandbox = sandboxed ? {} : { sandbox: !title && request.workingDirectory ? 'workspace-write' : 'read-only' }
+            const legacySandbox = sandboxed || holding.length > 0 ? {} : { sandbox: !title && request.workingDirectory ? 'workspace-write' : 'read-only' }
             const params = { ...(Object.keys(threadConfig).length > 0 ? { config: threadConfig } : {}), model: selected.id, modelProvider: 'openai', cwd: request.workingDirectory || os.tmpdir(), ...legacySandbox, approvalPolicy: title ? 'never' : 'on-request', approvalsReviewer: 'user', developerInstructions: system || undefined }
             const result = await rpc.request<{ thread: { id: string }; activePermissionProfile?: { id?: unknown } | null }>(request.resumeId ? 'thread/resume' : 'thread/start', request.resumeId ? { ...params, threadId: request.resumeId, excludeTurns: true } : { ...params, ephemeral: title }).catch(error => {
               if (request.resumeId && error instanceof Error && error.message.trim() === `no rollout found for thread id ${request.resumeId}`) throw new MissingAgentSession(request.resumeId)
@@ -494,6 +538,8 @@ function createModel(config: Config, request: Request, title = false, createRpc:
               const id = `sandbox-notice-${crypto.randomUUID()}`
               emit({ type: 'text-start', id }); emit({ type: 'text-delta', id, delta: `※ ${SANDBOX_MESSAGES.startFailedRecordOnly}\n\n` }); emit({ type: 'text-end', id })
             }
+            // The private folders could not be kept unreadable (an older Codex, a config that overrides the profile): asked now.
+            if (holding.length > 0 && (result.activePermissionProfile?.id ?? null) !== CODEX_SANDBOX_PROFILE && !(await askUnheld())) return
             const input: Array<{ type: 'text'; text: string; text_elements: never[] } | { type: 'image'; url: string }> = []
             for (const message of options.prompt) {
               if (message.role === 'system' || message.role === 'tool') continue
@@ -518,6 +564,18 @@ function createModel(config: Config, request: Request, title = false, createRpc:
   }
   return model
 }
+/**
+ * The thread's permission profile with the private folders denied (private-read-guard.ts `privateFoldersToHold`): the
+ * company's enclosure when it is on, else the workspace's own (`:workspace`, what the legacy `workspace-write` gives).
+ */
+function holdingPrivate(config: Record<string, unknown>, held: readonly string[]): Record<string, unknown> {
+  const permissions = (config.permissions ?? {}) as Record<string, { extends?: string; filesystem?: Record<string, string> } & Record<string, unknown>>
+  const profile = permissions[CODEX_SANDBOX_PROFILE] ?? { extends: ':workspace' }
+  const filesystem = { ...(profile.filesystem ?? {}) }
+  for (const folder of held) filesystem[folder] = 'deny'
+  return { ...config, default_permissions: CODEX_SANDBOX_PROFILE, permissions: { ...permissions, [CODEX_SANDBOX_PROFILE]: { ...profile, filesystem } } }
+}
+
 export function createCodexConnection(config: Config, createRpc: RpcFactory = defaultRpc, checkVersion: CodexVersionCheck = versionCheckFor(createRpc)): AgentConnection {
   return {
     id: 'codex', ownsConversation: true, authenticationError: () => process.platform === 'win32' ? CODEX_WINDOWS_UNSUPPORTED : undefined,

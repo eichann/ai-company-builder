@@ -146,6 +146,7 @@ import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
 import { createInsightTuning } from './features/insights/tuning'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
+import { createPrivateMarksStore } from './private-marks-store'
 import { createTomariStore, type TomariMemberStore } from './features/tomari/store'
 import { createTomariSession, tomariConversationId } from './features/tomari/session'
 import { fileChatAttentionStore, registerChatAttentionIpc } from './features/chat-attention/ipc'
@@ -1036,9 +1037,16 @@ registerRelayCardIpc(ipc, {
   showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId),
 })
 // とまり's hand-offs to consultations started behind the shown one (T7), only where とまり is shown (the gate).
+// The private-read mark kept with each consultation (restart, closed tab; とまり's hand-offs named after 「全部忘れる」).
+const privateMarks = createPrivateMarksStore({ dir: () => path.join(userDataDir(), 'private-marks'), userId: session.userId })
 const tomariHandoffs = createTomariHandoffs({
   store: tomariStore,
   starts: hiddenStarts,
+  handedTo: (companyId, conversationId) => {
+    const userId = session.userId()
+    if (!userId) throw new Error('nobody signed in')
+    privateMarks.addSource(companyId, conversationId, tomariConversationId(userId, companyId))
+  },
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   finished: handle => { void tomariMemos.make(handle, 'handoffFinished') },
   every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
@@ -1657,6 +1665,7 @@ app.whenReady().then(async () => {
       // Words とまり put into a consultation (hand-off, 「伝える」) and the handed ones' words in とまり's 「渡した仕事の今」:
       // their private-read mark comes along (chat-server.ts `wordsFrom`; a throw counts as words from one not known).
       wordsFrom: (companyId, conversationId, messages) => tomariSession.wordsFrom(companyId, conversationId, messages),
+      privateMarks,
       stepWriteArea: (companyId, conversationId) => {
         // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
         // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).

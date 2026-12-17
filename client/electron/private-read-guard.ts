@@ -9,9 +9,9 @@
  * into a public place of the company, or sends anything out (web, MCP).
  *
  * Multi-layered, never complete: a write through Bash that this file cannot
- * parse, a read through a script, or a conversation resumed after the app
- * restarted (the tracking lives in memory, re-seeded from the visible tool
- * calls of the conversation) can slip past. The server keeps the private
+ * parse, or a read through a script, can slip past. The mark itself is kept
+ * with the consultation (chat-server.ts `privateMarks`), so it holds after the
+ * app restarts or the tab is closed; the member's 許可 lives in memory only. The server keeps the private
  * folder's contents out of the company repository either way (RESERVED_PATH);
  * this guard is about copies the member did not intend.
  *
@@ -49,6 +49,13 @@ export interface PrivateReadState {
    * in memory, so a conversation reopened after the app restarted asks once more.
    */
   consented?: Set<PrivateAskKind>
+  /**
+   * Told whenever a folder is added (chat-server.ts keeps the mark with the consultation, private-marks-store.ts, so it
+   * holds after the app restarts or the tab is closed). The one place a mark is noticed: every mark goes through `folders`.
+   */
+  onMarked?: () => void
+  /** The mark could not be kept yet (its last write failed): held in memory meanwhile (chat-server.ts). */
+  unkept?: boolean
 }
 
 /** What a question is about: a write to a public place, or something sent out. Consent is per kind. */
@@ -60,7 +67,22 @@ export function recordPrivateConsent(state: PrivateReadState, kind: PrivateAskKi
   state.consented.add(kind)
 }
 
-export const createPrivateReadState = (): PrivateReadState => ({ folders: new Set() })
+/** `folders`, telling its state when something new is added (`onMarked`); a throw there never undoes the mark. */
+class MarkedFolders extends Set<string> {
+  constructor(private readonly added: () => void) { super() }
+  override add(folder: string): this {
+    const fresh = !this.has(folder)
+    super.add(folder)
+    if (fresh) { try { this.added() } catch { /* kept in memory either way */ } }
+    return this
+  }
+}
+
+export const createPrivateReadState = (): PrivateReadState => {
+  const state: PrivateReadState = { folders: new Set() }
+  state.folders = new MarkedFolders(() => state.onMarked?.())
+  return state
+}
 
 /**
  * The mark of private reads carried over from other conversations (とまり's finishing, made from consultations that read
@@ -157,7 +179,7 @@ export function noteToolInput(ctx: PrivateReadContext | undefined, state: Privat
     const command = typeof toolInput?.command === 'string' ? toolInput.command : ''
     const inCwd = cwd ? privateFolderOfPath(ctx, cwd) : null
     if (inCwd) state.folders.add(inCwd)
-    for (const folder of foldersNamedIn(ctx, command)) state.folders.add(folder)
+    for (const folder of foldersNamedFrom(ctx, command, cwd)) state.folders.add(folder)
   }
 }
 
@@ -180,6 +202,24 @@ export function foldersNamedIn(ctx: PrivateReadContext, text: string): string[] 
     }
     return at(0)
   })
+}
+
+/**
+ * Private folders `text` names from the company's top (`foldersNamedIn`) or from `cwd` — a command run in a private
+ * folder's parent names it by its last part(s) (`cat 給与/a.csv` in `経理`).
+ */
+export function foldersNamedFrom(ctx: PrivateReadContext, text: string, cwd?: string): string[] {
+  const named = new Set(foldersNamedIn(ctx, text))
+  const from = cwd ? repoRelativePath(ctx.root, cwd) : null
+  const folders = ctx.getPrivateFolders()
+  if (from && folders && text) {
+    const base = `${from.normalize('NFC')}/`
+    const below = folders.filter(f => f.normalize('NFC').toLowerCase().startsWith(base.toLowerCase()))
+    const rel = (f: string) => f.normalize('NFC').slice(base.length)
+    const hit = foldersNamedIn({ root: ctx.root, getPrivateFolders: () => below.map(rel) }, text)
+    for (const f of below) if (hit.includes(rel(f))) named.add(f)
+  }
+  return [...named]
 }
 
 /** Text of a tool result, whatever shape the SDK hands back. */
@@ -436,4 +476,48 @@ function askFor(ctx: PrivateReadContext, toolName: string, toolInput: Record<str
   const mcp = /^mcp__(.+?)__/.exec(toolName)
   if (mcp && !APP_MCP_SERVERS.includes(mcp[1])) return askSend(sendOutMessage(toolName))
   return { ask: false }
+}
+
+/** Ways a command reaches files it does not name: patterns, variables, substitutions, `..`/`~`, moving, searching below. */
+const REACHES_UNSEEN = /[*?[\]$`~]|\.\.|(^|[\s;&|(])(cd|pushd|find|grep\s+-[a-zA-Z]*[rR]|rg|ag|ack|ls\s+-[a-zA-Z]*R|du|tree|tar|zip|rsync|cp\s+-[a-zA-Z]*[rRa]|xargs|git)(\s|$)/
+
+/**
+ * Before an agent of `decidePrivateTurn` reads a private folder at all (owner decision 2026-12-17): a command it asks to
+ * run outside its enclosure (where the private folders are kept unreadable, agents/codex.ts) is asked first when it may
+ * read one — it names one from the top or from where it runs, runs inside one, or could reach one in ways not read here
+ * (patterns, variables, moving elsewhere, a search below, a script). Unknown private folders: every command. Once the
+ * conversation is marked, `decidePrivateTurn` decides instead. A member who reads no private folder is never asked.
+ */
+export function decidePrivateCommand(ctx: PrivateReadContext | undefined, state: PrivateReadState | undefined, command: string, cwd: string | undefined, agentLabel: string): PrivateWriteDecision {
+  if (!ctx || hasReadPrivate(state)) return { ask: false }
+  const folders = ctx.getPrivateFolders()
+  if (folders && folders.length === 0) return { ask: false }
+  const reads = !folders
+    || (!!cwd && privateFolderOfPath(ctx, cwd) !== null)
+    || foldersNamedFrom(ctx, command, cwd).length > 0
+    || REACHES_UNSEEN.test(command) || RUNS_BODY.test(command)
+  return reads ? { ask: true, kind: 'write', message: privateCommandMessage(command, agentLabel) } : { ask: false }
+}
+
+
+/** The member decides before an agent that cannot be held away from private folders this turn goes on. */
+export function privateUnheldMessage(agentLabel: string): string {
+  return `${agentLabel} が非公開フォルダの中を読まないように囲えませんでした。読んだ場合、そのあと公開の場所への書き込みや外部への送信が確認なしに行われるおそれがあります。続けてよいか確認してください。`
+}
+
+export function privateCommandMessage(command: string, agentLabel: string): string {
+  return `「${short(command)}」は非公開フォルダの中を読むかもしれません。${agentLabel} は、読んだあとの公開の場所への書き込みや外部への送信を 1 つずつ確認できません。続けると、非公開の内容が確認なしで公開の場所に書かれたり外部に送られたりするおそれがあります。続けてよいか確認してください。`
+}
+
+/**
+ * The private folders to keep unreadable for an agent of `decidePrivateTurn` this turn (absolute paths): none needed
+ * (`[]`: no private folder, or the conversation already marked — it asked), or null when they are not known (the agent
+ * cannot be held: the member is asked before the turn, `privateUnheldMessage`).
+ */
+export function privateFoldersToHold(ctx: PrivateReadContext | undefined, state: PrivateReadState | undefined): string[] | null {
+  if (!ctx || hasReadPrivate(state)) return []
+  const folders = ctx.getPrivateFolders()
+  if (!folders) return null
+  const root = ctx.root.replace(/[\\/]+$/, '')
+  return folders.map(f => `${root}/${f.normalize('NFC')}`)
 }
