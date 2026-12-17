@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS } from '../../../shared/core/decide-list'
 
 const SRC = join(__dirname, '../../src')
 /** Who may import each new module (paths under server/src). */
@@ -33,5 +34,24 @@ describe('「決めること」 is imported only where it is wired', () => {
       }
     }
     for (const mod of Object.keys(ALLOWED)) expect(found[mod].sort(), mod).toEqual([...ALLOWED[mod]].sort())
+  })
+})
+
+describe('every row of 「決めること」 is classified by the one rule (design 型の型の入れ替え §9-4)', () => {
+  const service = readFileSync(join(SRC, 'services/decide-list.ts'), 'utf8')
+
+  it('the server writes no kind, come-back or detail of its own: each row\'s are the verdict of `decisionKindOf`', () => {
+    const words = [...DECIDE_KINDS, ...COME_BACKS, ...DECIDE_DETAILS].join('|')
+    const literal = new RegExp(String.raw`\b(?:kind|back|detail)\s*:\s*['"\x60](?:${words})['"\x60]`, 'g')
+    expect(service.match(literal) ?? []).toEqual([])
+    // Every candidate — a turn, a department's message, a stopped run's record — becomes a row only through this one call.
+    expect(service.match(/\bdecisionKindOf\(/g)?.length).toBe(1)
+  })
+
+  it('no row source reaches a part of the rule past its order (⑦, or another type\'s first arrival, on their own)', () => {
+    for (const file of files(SRC)) {
+      const imports = readFileSync(file, 'utf8').match(/^import[^;]*?from\s+'[^']+'/gms) ?? []
+      expect(imports.filter(i => /\b(?:comeBackOf|workArrivalOf)\b/.test(i)), relative(SRC, file)).toEqual([])
+    }
   })
 })

@@ -113,7 +113,8 @@ describe('a file of the member’s PC is theirs alone', () => {
       expect(historyText(who, t.id)).not.toContain('転職')
       // The entry that only linked alice's file says nothing to others: not there at all.
       expect(ok(engine.history(m(who), t.id)).entries.map(e => e.action)).toEqual(['create'])
-      expect(JSON.stringify(ok(engine.atVersion(m(who), t.id, '2')))).not.toContain('転職')
+      // …nor its version: its origin would say who changed it (records.md "Links in 経緯 and versions").
+      expect(engine.atVersion(m(who), t.id, '2')).toMatchObject({ ok: false, body: { code: 'VERSION_NOT_FOUND' } })
     }
   })
 

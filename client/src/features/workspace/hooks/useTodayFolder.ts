@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { DepartmentConfig } from '../../../types'
-import { ensureTodayFolder, todayFolderCandidates, todayFolderDepartment, todayFolderPath, usableTodayFolderShape, type TodayFolderChoice } from '../../../../shared/today-folder'
+import { ensureTodayFolder, shapesReplacedOn, todayFolderCandidates, todayFolderDay, todayFolderDepartment, todayFolderPath, usableTodayFolderShape, type TodayFolderChoice } from '../../../../shared/today-folder'
 import { todayFolderSetting } from '../../../shared/lib/todayFolderSetting'
 import { todayFolderFs } from '../api'
 import { useMyAffiliation } from './useMyAffiliation'
@@ -75,18 +75,19 @@ export function useTodayFolder(
   const department = choice.department
   const choose = useCallback((id: string | null) => { if (companyId) todayFolderSetting.set(companyId, id) }, [companyId])
   const shape = useSyncExternalStore(todayFolderSetting.subscribe, () => (companyId ? todayFolderSetting.getShape(companyId) : null))
-  const previousShape = useSyncExternalStore(todayFolderSetting.subscribe, () => (companyId ? todayFolderSetting.getPreviousShape(companyId) : null))
+  const replacedShapes = useSyncExternalStore(todayFolderSetting.subscribe, () => (companyId ? todayFolderSetting.getReplacedShapes(companyId) : null))
   const chooseShape = useCallback((value: string | null) => { if (companyId) todayFolderSetting.setShape(companyId, value) }, [companyId])
-  // A folder of today that is already there in another shape (one this member used before, or the old
-  // standard): kept for the rest of the day, so a day's files are never split (todayFolderCandidates).
+  // A folder of today that is already there in another shape (any this member replaced today, or a
+  // preset): kept for the rest of the day, so a day's files are never split (todayFolderCandidates).
   const findExisting = useCallback(async (now: number): Promise<string | null> => {
     if (!department || !rootPath) return null
     const fs = todayFolderFs()
-    for (const folder of todayFolderCandidates(department.folder, now, { shape, previousShape })) {
+    const replacedToday = shapesReplacedOn(replacedShapes, todayFolderDay(now))
+    for (const folder of todayFolderCandidates(department.folder, now, { shape, replacedToday })) {
       try { if (await fs.exists(`${rootPath}/${folder}`)) return folder } catch { /* not there */ }
     }
     return null
-  }, [department, rootPath, shape, previousShape])
+  }, [department, rootPath, shape, replacedShapes])
   const planned = department ? todayFolderPath(department.folder, Date.now(), { shape }) : null
   const existingKey = planned && rootPath ? `${rootPath}\n${planned}` : ''
   const subscribeToExisting = useCallback(

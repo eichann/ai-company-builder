@@ -11,6 +11,7 @@
  * - where it lives: under the app's data folder, which every enclosed turn is denied, never in a company folder.
  */
 import test from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -369,7 +370,7 @@ test('the chat server asks before the agent starts, with no sandbox for the API 
   const facts: AiTurnFacts[] = []
   let keyReads = 0
   let keyReadsAtGate = -1
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'api-key', getApiKey: () => { keyReads++; return 'k' }, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     beforeAiTurn: async turn => { facts.push(turn); keyReadsAtGate = keyReads; return false },
@@ -560,7 +561,7 @@ test('a managed `sandbox` (or a managed file that cannot be read) counts as "may
 test('the chat server tells the gate an enforce Claude turn\'s working folder and that its sandbox may be off', async () => {
   const { startChatServer } = await import('../electron/chat-server')
   const facts: AiTurnFacts[] = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     managedSandboxPresent: () => true,

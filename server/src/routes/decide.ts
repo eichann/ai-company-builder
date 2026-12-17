@@ -4,7 +4,8 @@
  * shared/types/decide-list.ts.
  *
  *   GET /me/decide         → DecideListAnswer (the member's own, built now; writes nothing);
- *                            `?include=handed` adds 頼まれごと (an app that does not ask gets what it always got)
+ *                            `?include=handed` adds the member's other tasks (頼まれごと); another type's work that
+ *                            first came to the member is listed to every app (decide-list.md)
  *   GET /me/decide/ai-done → AiDoneAnswer (「AI が済ませたもの」: the member's own messages the AI closed; writes nothing)
  */
 import { Hono } from 'hono'

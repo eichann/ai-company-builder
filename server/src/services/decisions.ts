@@ -34,7 +34,6 @@ import { nameKey, normalizeRepoPath, isSameOrAncestorPath } from '../../shared/c
 import { findPrivateScope, resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
-import { INTERFACES } from '../../shared/core/record-types'
 import type { RecordSummary } from '../../shared/types/records'
 import type { IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -46,12 +45,15 @@ import { MEETING_OUTPUT_REUSED_NOTE } from '../../shared/core/meeting-outputs'
 import { slotQuote } from '../../shared/core/source-slot-candidates'
 import { neutralizeOutsideText } from '../../shared/core/outside-text'
 import { decideSlot, slotScope } from './source-slot-candidates'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import { ASSIGNEE_CANNOT_READ, listReadsSources, restrictedPlaceOf, type ActorInput, type ServiceRecordWriter } from './record-engine'
 import { currentTypes } from './record-index'
 import { RECORDS_DISABLED, recordSummaries } from './records'
+import { implementsInterface, interfaceDef } from '../../shared/core/record-types'
 
 export interface DecisionServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   writer: ServiceRecordWriter
   tokenDigest: TokenDigest
@@ -156,21 +158,21 @@ export function createDecisionService(deps: DecisionServiceDeps) {
       if (b.folder !== undefined && typeof b.folder !== 'string') return bad('folder: a department folder')
 
       // Links: readable records of the type the link names (`bundle`: of any type implementing it).
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const rawLinks = (b.links ?? {}) as Record<string, unknown>
       if (typeof rawLinks !== 'object' || rawLinks === null || Array.isArray(rawLinks)) return bad('links: { bundle?, meeting?, approval? }')
       const links: Record<string, string> = {}
       const linked: RecordRow[] = []
       const types = currentTypes(records)
       const fits = (name: string, type: string) => (name === 'bundle'
-        ? types.get(type)?.definition.implements.includes('bundle') === true
+        ? implementsInterface(types.get(type)?.definition, 'bundle')
         : type === name)
       for (const [name, value] of Object.entries(rawLinks)) {
         if (!['bundle', 'meeting', 'approval'].includes(name)) return bad(`links: ${name} is not a link of a decision`)
         if (value === undefined || value === null) continue
         const row = typeof value === 'string' && RECORD_ID_RE.test(value) ? records.byIds([value]).find(r => r.removedAt === null && reader.record(r)) : undefined
         if (!row || !fits(name, row.type)) {
-          return bad(`links.${name}: a ${name === 'bundle' ? `${INTERFACES.bundle.label} (bundle)` : name} record you can read`, 'BAD_LINK')
+          return bad(`links.${name}: a ${name === 'bundle' ? `${interfaceDef('bundle')?.label} (bundle)` : name} record you can read`, 'BAD_LINK')
         }
         links[name] = row.id
         linked.push(row)
@@ -225,7 +227,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
           slot: { sourceId: links.meeting as string, linkName: 'meeting', kind: 'decision' }, title, quote, serialKey: givenKey ?? null, scope: slotScope(actor),
         })
         if (slot.kind === 'existing') {
-          return ok({ record: recordSummaries(records, [slot.row]).get(slot.row.id) as RecordSummary, created: false, reused: true, note: slot.note })
+          return ok({ record: recordSummaries(records, [slot.row], undefined, undefined, reader).get(slot.row.id) as RecordSummary, created: false, reused: true, note: slot.note })
         }
         if (slot.id !== null) id = slot.id
         key = slot.key !== null ? `${links.meeting}:${slot.key}` : undefined
@@ -240,7 +242,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
           ...(records.find(id) ? [id] : []),
         ]
         const row = records.byIds([...new Set(earlier)]).find(r => reader.record(r))
-        if (row) return ok({ record: recordSummaries(records, [row]).get(row.id) as RecordSummary, created: false, reused: true, note: MEETING_OUTPUT_REUSED_NOTE })
+        if (row) return ok({ record: recordSummaries(records, [row], undefined, undefined, reader).get(row.id) as RecordSummary, created: false, reused: true, note: MEETING_OUTPUT_REUSED_NOTE })
         if (earlier.length > 0) id = newRecordId('decision', deps.ids.newToken().slice(0, 16))
       }
 
@@ -264,7 +266,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
       if (made.reason === 'bad-place') return bad(DECISION_PLACE_REFUSED.error, DECISION_PLACE_REFUSED.code)
       // The same key at the same moment: the other call made it.
       const row = records.byIds([id]).find(r => reader.record(r))
-      if (made.reason === 'exists' && row) return ok({ record: recordSummaries(records, [row]).get(row.id) as RecordSummary, created: false })
+      if (made.reason === 'exists' && row) return ok({ record: recordSummaries(records, [row], undefined, undefined, reader).get(row.id) as RecordSummary, created: false })
       return bad('決めたことを記録できませんでした', 'DECISION_REFUSED')
     },
   }

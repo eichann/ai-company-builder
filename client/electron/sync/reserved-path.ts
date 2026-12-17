@@ -2,12 +2,13 @@
 //
 // The server reserves every private folder's path in the company repository
 // for everyone (stage 3a): a push adding or changing anything at or under one
-// is rejected with [RESERVED_PATH], each path followed by a reason line that
-// names the folder exactly as the pusher typed it:
+// is rejected with [RESERVED_PATH], each path followed by a reason line —
+// since 2026-12-13 one generic line naming no folder; older servers named the
+// folder exactly as the pusher typed it (both are read):
 //
 //     [RESERVED_PATH] 使えない名前のフォルダが含まれています
 //       - 人事/評価/メモ.md
-//           （『人事/評価』というフォルダ名は使えません。別の名前にしてください。）
+//           （この場所は使えません。別の名前のフォルダに保存してください。）
 //
 // It happens when a member who cannot see a private folder (or their chat
 // AI) creates a folder of the same name. Sync resolves it without a dialog,
@@ -29,7 +30,8 @@
 import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
-import { ProtectedConfigRecoveryError } from '../protected-config'
+import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
+import { ProtectedConfigRecoveryError, treeEntryAt } from '../protected-config'
 import { reservedPathMessage } from '../../../shared/types/private-folders'
 import { moveInto, pruneEmptyUp } from './private-folders'
 import { pathPrefixes } from './path-check'
@@ -38,6 +40,8 @@ import type { BackupReason } from '../../shared/backup-reasons'
 
 export const RESERVED_PATH_MARKER = '[RESERVED_PATH]'
 export const RESERVED_PATH_REASON = 'reserved_path' satisfies BackupReason
+/** The server's one reason line since 2026-12-13: the same for every refused path, naming no folder. */
+export const RESERVED_PATH_GENERIC_REASON = '（この場所は使えません。別の名前のフォルダに保存してください。）'
 
 export function isReservedPathRejection(errorMessage: string): boolean {
   return errorMessage.includes(RESERVED_PATH_MARKER)
@@ -78,6 +82,9 @@ export function parseReservedPathRejection(errorMessage: string): ReservedReject
     if (m && last !== null) {
       out.folderOf[last] = m[1]
       if (!out.reasons.includes(trimmed)) out.reasons.push(trimmed)
+    } else if (trimmed === RESERVED_PATH_GENERIC_REASON && last !== null && !out.reasons.includes(trimmed)) {
+      // Servers since 2026-12-13 name no folder (private-folders.md "Names never leak").
+      out.reasons.push(trimmed)
     }
   }
   return out
@@ -174,7 +181,7 @@ export async function holdBackReservedPaths(options: {
   writeMetadata(backupPath, { timestamp: options.now.toISOString(), folders, files, note: 'a folder name that cannot be used in the company folder; not shared — save these under another name' })
   const unstage = files.filter(f => stagedNew.has(f))
   for (let i = 0; i < unstage.length; i += 200) {
-    await git.raw(['rm', '--cached', '--sparse', '--quiet', '--ignore-unmatch', '--', ...unstage.slice(i, i + 200)])
+    await git.raw(['rm', '--cached', '--sparse', '--quiet', '--ignore-unmatch', '--', ...literalPathspecs(unstage.slice(i, i + 200))])
   }
   for (const { entry } of matched) {
     moveInto(path.join(repoPath, entry), path.join(backupPath, entry))
@@ -224,14 +231,38 @@ export async function untrackReservedPaths(options: {
     throw new ProtectedConfigRecoveryError('サーバーの最新状態を取り込めていないため、自動で外せませんでした。もう一度同期してください。')
   }
 
+  // Look everything up before changing anything: a lookup that fails stops
+  // here (treeEntryAt), with every file still in place.
+  const blobs: Array<{ file: string; mode: string; oid: string }> = []
+  for (const file of paths) {
+    const entry = await treeEntryAt(git, localHead, file)
+    // None: only an intermediate commit had it, the squash drops it.
+    if (!entry) continue
+    // A folder (or a nested repository) there now holds work that cannot be
+    // backed up as one file: removing it would lose it.
+    if (entry.type !== 'blob') {
+      throw new ProtectedConfigRecoveryError(`「${file}」は自動で外せない形で変更されています。管理者に相談してください。`)
+    }
+    blobs.push({ file, mode: entry.mode, oid: entry.oid })
+  }
+  // An exact move into the folder: the path it came from, which the server
+  // still has with the same content and the index lacks (the squash keeps the index).
+  const moveBacks: Array<{ file: string; oid: string }> = []
+  if (blobs.length > 0) {
+    const oids = new Set(blobs.map(b => b.oid))
+    const deleted = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', upstreamHash]))
+      .split('\0').filter(Boolean)
+    for (const file of deleted) {
+      if (paths.includes(file)) continue
+      const entry = await treeEntryAt(git, upstreamHash, file)
+      if (entry && oids.has(entry.oid)) moveBacks.push({ file, oid: entry.oid })
+    }
+  }
+
   // 1. Back up the member's version (binary-safe, from the commit).
   const backedUp: string[] = []
   const movedOids = new Set<string>()
-  for (const file of paths) {
-    const entry = (await git.raw(['ls-tree', '-z', localHead, '--', file]).catch(() => '')).split('\0')[0]
-    if (!entry) continue // only an intermediate commit had it: the squash drops it
-    const [mode, type, oid] = entry.slice(0, entry.indexOf('\t')).split(' ')
-    if (type !== 'blob') continue
+  for (const { file, mode, oid } of blobs) {
     const dest = path.join(backupPath, file)
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     const content: Buffer = await git.binaryCatFile(['-p', oid])
@@ -254,43 +285,36 @@ export async function untrackReservedPaths(options: {
     note: 'rejected by the server: a folder name that cannot be used in the company folder; not shared — save these under another name',
   })
 
-  const squashedMessages = (await git.raw(['log', '--format=%s', `${upstreamHash}..${localHead}`]))
-    .split('\n').map(s => s.trim()).filter(Boolean)
-
   // 2. Squash, 3. drop the paths from the commit and from disk.
   await git.raw(['reset', '--soft', upstreamHash])
   for (const file of paths) {
-    await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', file])
-    if (keepOnDisk(file)) continue
+    await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', literalPathspec(file)])
+    // Only what was just backed up leaves the disk: a file (or link), never a
+    // folder made there since.
+    if (keepOnDisk(file) || !backedUp.includes(file)) continue
     const full = path.join(repoPath, file)
-    fs.rmSync(full, { recursive: true, force: true })
+    if (fs.lstatSync(full, { throwIfNoEntry: false })?.isDirectory()) continue
+    fs.rmSync(full, { force: true })
     pruneEmptyUp(path.dirname(full), repoPath)
   }
 
-  // 4. An exact move into the folder: put the file back where it was.
+  // 4. An exact move into the folder: put the file back where it was (decided
+  //    in moveBacks before anything changed).
   const restoredMoves: string[] = []
-  if (movedOids.size > 0) {
-    const deleted = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', upstreamHash]))
-      .split('\0').filter(Boolean)
-    for (const file of deleted) {
-      if (paths.includes(file)) continue
-      const entry = (await git.raw(['ls-tree', '-z', upstreamHash, '--', file]).catch(() => '')).split('\0')[0]
-      const oid = entry ? entry.slice(0, entry.indexOf('\t')).split(' ')[2] : ''
-      if (oid && movedOids.has(oid) && !fs.existsSync(path.join(repoPath, file))) {
-        await git.raw(['checkout', upstreamHash, '--', file])
-        movedOids.delete(oid)
-        restoredMoves.push(file)
-      }
-    }
+  for (const { file, oid } of moveBacks) {
+    if (!movedOids.has(oid) || fs.existsSync(path.join(repoPath, file))) continue
+    await git.raw(['checkout', upstreamHash, '--', literalPathspec(file)])
+    movedOids.delete(oid)
+    restoredMoves.push(file)
   }
 
   // 5. Commit what is left.
   let committed = false
   const remaining = (await git.raw(['diff', '--cached', '--name-only', '-z', upstreamHash])).replace(/\0/g, '')
   if (remaining) {
-    const subject = squashedMessages.length === 1 ? squashedMessages[0] : 'Sync from AI Company Builder'
-    const body = squashedMessages.length > 1 ? `\n\n${squashedMessages.map(m => `- ${m}`).join('\n')}` : ''
-    await git.commit(`${subject}${body}\n\n（使えない名前のフォルダのファイルは共有対象から外しました）`)
+    // A fixed subject, never the squashed commits' messages: an AI-written message may name the private folder these
+    // files were refused for, and it would reach everyone in the company's history (audit 2026-12-05 中18).
+    await git.commit('Sync from AI Company Builder\n\n（使えない名前のフォルダのファイルは共有対象から外しました）')
     committed = true
   }
   return { files: backedUp, folders, backupPath, reasons: rejection.reasons, committed, restoredMoves }

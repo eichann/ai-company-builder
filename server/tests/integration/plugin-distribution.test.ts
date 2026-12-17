@@ -129,6 +129,32 @@ describe('the agent policy lists the packages the app keeps', () => {
     expect(got.value.fingerprint).toBe(fingerprintOf('0.2.0'))
   })
 
+  it('turned off, or the member removed, while the files are read: nothing is handed out (follow-up round 3)', async () => {
+    const real = services.pluginShelf.files.bind(services.pluginShelf)
+    const during = async (meanwhile: () => void) => {
+      const spy = vi.spyOn(services.pluginShelf, 'files').mockImplementationOnce(async (...a: Json[]) => {
+        const r = await (real as (...x: Json[]) => Promise<Json>)(...a)
+        meanwhile()
+        return r
+      })
+      try { return await services.pluginDistribution.packageFor(member, 'sample-flow', '0.2.0') } finally { spy.mockRestore() }
+    }
+    try {
+      expect(await during(() => db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-flow'").run(CO)))
+        .toMatchObject({ ok: false, kind: 'not-found' })
+    } finally {
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-flow'").run(CO)
+    }
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, member.userId) as Json
+    try {
+      expect(await during(() => db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, member.userId)))
+        .toMatchObject({ ok: false, kind: 'not-found' })
+    } finally {
+      db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    }
+    expect((await services.pluginDistribution.packageFor(member, 'sample-flow', '0.2.0')).ok).toBe(true)
+  })
+
   it('anything not listed is the same 404 as nothing: another company, another version, a connector, a contract-1 plugin', async () => {
     const missing = await services.pluginDistribution.packageFor(member, 'no-such-plugin', '0.1.0')
     expect(missing).toMatchObject({ ok: false, kind: 'not-found', body: { code: 'PLUGIN_NOT_FOUND' } })
@@ -161,7 +187,7 @@ describe('the agent policy lists the packages the app keeps', () => {
     const { createPluginDistribution } = await import('../../src/services/plugin-distribution')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     let pins = [{ version: '0.1.0', fingerprint: fingerprintOf('0.1.0') }]
-    const pinned = createPluginDistribution({ companyData: sqliteCompanyData(db), shelf: services.pluginShelf, pinnedVersions: () => pins })
+    const pinned = createPluginDistribution({ companyData: sqliteCompanyData(db), shelf: services.pluginShelf, pinnedVersions: () => pins, isMember: () => true })
     expect(await pinned.pluginsFor(CO)).toEqual([
       { id: 'sample-flow', version: '0.1.0', fingerprint: fingerprintOf('0.1.0'), use: 'pinned' },
       { id: 'sample-flow', version: '0.2.0', fingerprint: fingerprintOf('0.2.0'), use: 'current' },

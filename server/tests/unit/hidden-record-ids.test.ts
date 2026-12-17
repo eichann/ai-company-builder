@@ -101,12 +101,13 @@ beforeEach(() => {
     members: () => [],
   })
   mail = createOutboundMailService({
-    companyData: source, transactions, clock, ids, writer,
+    dailySendLimit: 300,
+    companyData: source, transactions, clock, ids, writer, roleOf: (_co: string, userId: string) => (PEOPLE.includes(userId) ? 'member' : null),
     payloads: createFixedPayloads({ companyData: source, clock }),
     digest: t => createHash('sha256').update(t).digest('hex'),
     members: () => PEOPLE.map(u => ({ userId: u, email: `${u}@acme.example`, name: u })),
-    meetingAttendees: async () => [{ email: 'tanaka@client.example', name: '田中', organizer: false }],
-    bundleContacts: async () => ({ ok: true, contacts: [] }),
+    meetingAttendees: async () => ({ attendees: [{ email: 'tanaka@client.example', name: '田中', organizer: false }], still: () => true }),
+    bundleContacts: async () => ({ ok: true, contacts: [], still: () => true }),
     mail: {
       senderAccount: async (_co: string, userId: string) => ({ ok: true, account: `${userId}@acme.example` }),
       send: async () => ({ ok: true, status: 200, json: { id: `g${tick}`, threadId: `t${tick}` } }),

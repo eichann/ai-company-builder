@@ -10,6 +10,7 @@ import { approvalReasonProblem, type ApprovalFieldChange, type ApproverSpec, typ
 import { acbToExternal, approverFor, effectiveFieldPolicy, externalToAcb, type AcbValue } from '../../shared/core/plugins'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
+import { withNow, type Precheck } from './plugin-connector'
 import { closingFieldsOf, createPolicy, notAuto, placeOf, type OperationChecks } from './plugin-operation-checks'
 import {
   conflict, isObj, isoOf, notActive, notFound, operationOff, rawOf, stripTitle,
@@ -24,7 +25,7 @@ import { RECORDS_DISABLED } from './records'
 export function createOperationApprovals(
   deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStopped'> & {
     checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
-    records: Pick<OperationRecords, 'newRow' | 'view'>
+    records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
     sending: Pick<OperationSending, 'readOutside' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
     serialised: Serialised
   },
@@ -45,7 +46,7 @@ export function createOperationApprovals(
      */
     async prepareApproval(
       member: Member, actor: OperationActor, pluginId: string, recordId: string | null, operation: string, input: unknown,
-    ): Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null }>> {
+    ): Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>> {
       // Inside a step's run a request needs the step's `approvals` (C4), checked before anything else.
       const gate = await checks.approvalStepRefusal(member, actor, pluginId)
       if (gate) return gate
@@ -75,7 +76,7 @@ export function createOperationApprovals(
         if (!account.ok) return conflict(words(member.companyId, pluginId).accountUnconfirmable, 'ACCOUNT_CHANGED', { reason: account.reason })
         return ok({
           payload: { ...head(plugin), accountId: account.accountId, record: null, object: op.object, externalId: null, changes: [], create: { title: given.fields.title as string, properties: given.properties } },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, still: () => precheck.now?.() ?? null,
         })
       }
 
@@ -100,7 +101,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: valuesOf(member.companyId, recordId).version }, object: op.object,
             externalId: link.externalId, changes: [], create: { title: typeof given.fields.title === 'string' ? given.fields.title : '', properties: given.properties },
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, still: () => precheck.now?.() ?? null,
         })
       }
 
@@ -121,12 +122,14 @@ export function createOperationApprovals(
       if (!translated.ok) return refuse('bad-request', '書き戻せない値があります（何も変えていません）', { code: 'BAD_VALUE', errors: translated.errors })
       const current = valuesOf(member.companyId, recordId)
       if (current.version !== b.expectedVersion) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: current.version })
-      return serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
+      return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED')
         const properties = Object.keys(translated.properties)
         const outside = await sending.readOutside(member.companyId, plugin, link.object, link.externalId, properties, precheck)
         if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
+        // The precheck again before the answer is written into the record (Codex follow-up round 3).
+        if (precheck.now?.()) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values
@@ -148,9 +151,9 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: now.version }, object: link.object,
             externalId: link.externalId, changes, create: null,
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing), folder: place,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing), folder: place, still: () => precheck.now?.() ?? null,
         })
-      })
+      }), true)
     },
 
     /**
@@ -168,8 +171,15 @@ export function createOperationApprovals(
      */
     async executeApproved(
       approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null },
-      payload: PluginApprovalPayload, reason: string,
+      payload: PluginApprovalPayload, reason: string, approverNow: () => boolean = () => true,
     ): Promise<Outcome<OperationView>> {
+      // The approver lost the right while something was awaited: nothing sent, the request stays pending (no operation).
+      const approverGone = () => refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
+      // Every precheck also asks the approver, synchronously, right before each request leaves (`withNow`).
+      // Stopped before it left by the approver's re-check (`asApproved`'s own reason): nothing was sent, so the request
+      // stays pending rather than failed (Codex follow-up rounds 1–2; an outside refusal is not this).
+      const stoppedForApprover = (o: { state: string; reason: string | null }) => o.state === 'failed' && o.reason === 'approver-changed'
+      const asApproved = (p: Precheck): Precheck => withNow(p, () => p.now?.() ?? (approverNow() ? null : 'approver-changed'))
       const reasonProblem = approvalReasonProblem(reason)
       if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
       if (!isObj(payload) || payload.v !== 1 || payload.kind !== 'plugin_operation' || !isObj(payload.plugin)) return refuse('bad-request', 'payload: a plugin operation (v1)')
@@ -184,6 +194,7 @@ export function createOperationApprovals(
       if (!companyData.forCompany(companyId).records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const active = await plugins.active(companyId, payload.plugin.id)
       if (!active.ok) return notActive(active.problem, words(companyId, payload.plugin.id))
+      if (!approverNow()) return approverGone()
       const plugin = active.plugin
       if (plugin.version !== payload.plugin.version || plugin.fingerprint !== payload.plugin.fingerprint || plugin.mappingVersion !== payload.mappingVersion
         || plugin.connectionId !== payload.connectionId || (plugin.accountId !== null && plugin.accountId !== payload.accountId)) {
@@ -201,9 +212,10 @@ export function createOperationApprovals(
         const place = plugin.mapping.objects[op.object]?.visibleToFolder ?? ''
         if (!checks.newRecordReadable(member, plugin.pluginId, place) || !checks.mayRunAt(member, actor, op.who, {}, place, { pluginId: plugin.pluginId, recordId: null })) return refuse('forbidden', 'お願いした人には、もうこの操作をする権限がありません', { code: 'NOT_ALLOWED' })
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
-        const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', true)
+        const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', true))
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId }, payload.accountId)
+        if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
         return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', words(companyId, payload.plugin.id).notSent, { code: 'WRITE_FAILED' })) : sent
       }
 
@@ -222,8 +234,9 @@ export function createOperationApprovals(
         if (!payload.create) return refuse('bad-request', 'payload: a create')
         if (valuesOf(companyId, recordId).version !== payload.record!.version) return conflict('承認のあとで記録が変わったため、送っていません。もう一度お願いしてください', 'VERSION_CONFLICT')
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
-        const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op) !== 'off')
+        const precheck = asApproved(precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op) !== 'off'))
         const account = await importer.verifyAccount(companyId, plugin, precheck)
+        if (!approverNow()) return approverGone()
         if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         // The ACB words of what is sent, from the payload's raw content (for the operation record and card).
         const fields: Record<string, AcbValue> = {}
@@ -237,6 +250,7 @@ export function createOperationApprovals(
         row0.written = JSON.stringify({ ...payload.create.properties, [op.correlationProperty as string]: row0.id })
         repo.insertOperation(row0)
         const settled = await sending.sendCreate(companyId, plugin, row0, link.externalId, precheck, decided)
+        if (stoppedForApprover(settled)) return approverGone()
         return settled.state === 'failed'
           ? refuse('conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
           : ok(records.view(companyId, settled))
@@ -247,13 +261,17 @@ export function createOperationApprovals(
       const names = payload.changes.map(c => c.field)
       const stillWritable = (p: ActivePlugin) => names.every(f => effectiveFieldPolicy(p, p.mapping, operation, f) !== 'off')
       if (!stillWritable(plugin)) return refuse('bad-request', 'いまは書き戻さない欄が含まれています（何も変えていません）', { code: 'FIELD_NOT_WRITABLE' })
-      const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, stillWritable)
+      const precheck = asApproved(precheckFor(member, actor, plugin, op.who, recordId, place, stillWritable))
       const externalId = link.externalId
       return serialised(`${companyId}|${plugin.connectionId}|${link.object}|${externalId}`, async () => {
         const account = await importer.verifyAccount(companyId, plugin, precheck)
+        if (!approverNow()) return approverGone()
         if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         const props = payload.changes.map(c => c.property)
         const outside = await sending.readOutside(companyId, plugin, link.object, externalId, props, precheck)
+        if (!approverNow()) return approverGone()
+        // The whole precheck again before the answer is written into the record (the plugin off, a renewed connection).
+        if (outside && precheck.now?.()) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         if (!outside) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         importer.applyOne(companyId, plugin, link.accountId, link.object, outside, {}, null)
         const now = rawOf(outside.properties, props)
@@ -270,6 +288,8 @@ export function createOperationApprovals(
         })
         repo.insertOperation(row0)
         const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true })
+        // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).
+        if (stoppedForApprover(settled)) return approverGone()
         return settled.state === 'failed'
           ? refuse(settled.reason === 'rate-limited' ? 'rate-limited' : 'conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
           : ok(records.view(companyId, settled))

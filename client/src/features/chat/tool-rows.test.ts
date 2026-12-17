@@ -10,6 +10,7 @@ import {
   toolRowOf,
   toolRowPropsEqual,
   visibleRunItems,
+  parallelSubagents,
   type AgentItem,
   type PlanItem,
   type RunItem,
@@ -106,6 +107,20 @@ test('runs collapse only above the threshold and keep the tail and running rows 
   const split = planParts([...long.slice(0, 20), text(''), ...long.slice(20, 30), text('区切り'), ...long.slice(30)])
   assert.deepEqual(split.map(p => p.kind), ['run', 'part', 'run'])
   assert.equal((split[0] as RunItem).items.length, 30)
+})
+
+// Thinking sent `omitted` comes as reasoning parts with no words between calls: live they split the calls into separate
+// rows, which the restored history (no empty thinking kept) then grouped differently (Codex review).
+test('thinking with no words does not split a run of calls, but stays as the last part (「考えています…」)', () => {
+  const reasoning = (t: string): Part => ({ type: 'reasoning', text: t })
+  const read = (id: string) => tool(id, 'Read', 'output-available', { input: { file_path: `/x/${id}.md` } })
+  const plan = planParts([read('r1'), reasoning(''), read('r2'), reasoning(' \n'), read('r3'), text('答え')])
+  assert.deepEqual(plan.map(p => p.kind), ['run', 'part'])
+  const items = (plan[0] as RunItem).items
+  assert.deepEqual(items.map(i => i.kind), ['same'], 'grouped as the restored history groups them')
+  assert.deepEqual(planParts([read('r1'), reasoning('単価を比べる'), read('r2')]).map(p => p.kind), ['run', 'part', 'run'])
+  const thinkingNow = planParts([read('r1'), reasoning('')])
+  assert.deepEqual(thinkingNow.map(p => p.kind), ['run', 'part'])
 })
 
 test('Codex / api-key messages without parent metadata stay flat and in order', () => {
@@ -220,4 +235,18 @@ test('a row never shows a raw tool id: the stream\'s line, else the built-in one
   assert.equal(toolRowOf(tool('s', 'Skill', 'output-available', { input: { skill: 'proposal' } }))!.line.detail, 'proposal')
   const errored = toolRowOf(tool('c', 'Read', 'output-error', { errorText: 'ENOENT: no such file /Users/x/.ssh/id_rsa' }))!
   assert.deepEqual(errored.failure, { reason: undefined }, 'a raw English error is never shown as the reason')
+})
+
+// Sub-agents side by side (chat-and-agents.md "Sub-agents"): one line says how many and how many still work, so a
+// split read stays one glance; a single sub-agent's own row says it already.
+test('sub-agents side by side in one run are counted with those still working; one alone is not', () => {
+  const run = (parts: Part[]) => (planParts(parts).find(i => i.kind === 'run') as RunItem).items
+  const three = run([
+    tool('a1', 'Agent', 'output-available', { input: { description: 'A' } }),
+    tool('a2', 'Task', 'input-available', { input: { description: 'B' } }),
+    tool('a3', 'Agent', 'input-available', { input: { description: 'C' } }),
+    tool('r1', 'Read', 'output-available', { parent: 'a2' }),
+  ])
+  assert.deepEqual(parallelSubagents(three), { total: 3, running: 2 })
+  assert.equal(parallelSubagents(run([tool('a1', 'Agent', 'input-available'), tool('g', 'Grep', 'output-available')])), null)
 })

@@ -102,9 +102,7 @@ installElectronAPI({
     remove(p)
     return { success: true }
   },
-  copyFromExternal: async (from, to) => { calls.push(['copyFromExternal', from, to]); add(to, false); return { success: true } },
-  // Electron's preload tells a dropped File's place on disk (webUtils.getPathForFile); Chromium does not.
-  getPathForFile: file => `/Users/demo/Downloads/${file.name}`,
+  copyFromExternal: async (file, to) => { calls.push(['copyFromExternal', `/Users/demo/Downloads/${file.name}`, to]); add(to, false); return { success: true } },
   // A name a private folder this member cannot read already uses (the server knows).
   reservedPathRefusal: async p => (split(p)[1] === '人事評価' ? '「人事評価」という名前は使えません。別の名前にしてください。' : null),
   getMyPrivateFolders: async () => ({ success: true, folders: FOLDERS }),

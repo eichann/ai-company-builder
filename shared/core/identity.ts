@@ -88,18 +88,32 @@ export interface MatchCandidate {
   domain: string | null
   /** Split off by a person: never a target of automatic matching. */
   held: boolean
+  /** Its type carries the mark 「自動でまとめる」 now (`record-types.ts` `autoMatchesIdentity`). */
+  marked: boolean
 }
 
 export type AutoMatch = { identityId: string; how: 'email' | 'domain' } | null
 
 /**
+ * **The one rule of who may be put together, or found, by keys alone** (design 2026-12-13 §9-5: 「両側」で見る): both
+ * sides' types carry the mark. One side is not enough — a marked 顧客 would otherwise join an unmarked 受講生 through
+ * the address a family shares. Every automatic merge (`autoMatch`) and every expansion of an address into the groups
+ * it names (the server's `resolveAddress`) asks it; anything else is a candidate a person approves
+ * (`server/tests/unit/identity-match-paths.test.ts` lists the paths).
+ */
+export function autoMatchAllowed(source: { marked: boolean }, target: { marked: boolean }): boolean {
+  return source.marked && target.marked
+}
+
+/**
  * The identity a new 相手 joins automatically, or null (a new identity of its
  * own): the same address first, then the same company domain; same kind only;
- * a member a person split off is never a target. Candidates come oldest first;
- * the first match wins.
+ * a member a person split off is never a target, nor one `autoMatchAllowed` refuses
+ * (an unmarked record on either side: it stays alone, a candidate). Candidates come
+ * oldest first; the first match wins.
  */
-export function autoMatch(keys: IdentityKeys, candidates: readonly MatchCandidate[]): AutoMatch {
-  const live = candidates.filter(c => !c.held && c.kind === keys.kind)
+export function autoMatch(keys: IdentityKeys & { marked: boolean }, candidates: readonly MatchCandidate[]): AutoMatch {
+  const live = candidates.filter(c => !c.held && c.kind === keys.kind && autoMatchAllowed(keys, c))
   if (keys.email !== null) {
     const byEmail = live.find(c => c.email === keys.email)
     if (byEmail) return { identityId: byEmail.identityId, how: 'email' }
@@ -109,6 +123,58 @@ export function autoMatch(keys: IdentityKeys, candidates: readonly MatchCandidat
     if (byDomain) return { identityId: byDomain.identityId, how: 'domain' }
   }
   return null
+}
+
+/** A member of one identity as the reader's view of it is drawn (`readableGroup`). */
+export interface GroupMember {
+  recordId: string
+  kind: IdentityKind | null
+  email: string | null
+  domain: string | null
+  held: boolean
+  /** Automatic matching took it (stored: its type carried the mark when it joined, or since — server `catchUp`). */
+  marked: boolean
+}
+
+/**
+ * Whether two members are tied by their keys alone — what automatic matching would put together (`autoMatchAllowed`
+ * on both members' marks, neither held, the same kind, and the same address or the same company domain, never a
+ * free-mail one). Anyone reading both records can tell this for themselves.
+ */
+export function keysTie(a: GroupMember, b: GroupMember): boolean {
+  if (a.held || b.held || a.kind !== b.kind || !autoMatchAllowed(a, b)) return false
+  if (a.email !== null && a.email === b.email) return true
+  return a.kind === 'company' && a.domain !== null && a.domain === b.domain && !isFreeMailDomain(a.domain)
+}
+
+/**
+ * **What a reader is told is one 相手** (identity.md "What a reader is told"): of one identity's members **the reader
+ * reads** (`members`), those tied to `start` through readable members only — by their keys (`keysTie`) or by a person's
+ * approval of two of them (`approvals`: approved proposals, both sides read). A member the identity holds only through a
+ * record the reader cannot read is not with them for this reader: its being the same 相手 is that record's to tell.
+ * Returns the record ids reached, `start` included (empty when `start` is not among `members`).
+ */
+export function readableGroup(members: readonly GroupMember[], approvals: ReadonlyArray<readonly [string, string]>, start: string): Set<string> {
+  const byId = new Map(members.map(m => [m.recordId, m]))
+  if (!byId.has(start)) return new Set()
+  const approved = new Map<string, string[]>()
+  for (const [a, b] of approvals) {
+    if (!byId.has(a) || !byId.has(b)) continue
+    approved.set(a, [...(approved.get(a) ?? []), b])
+    approved.set(b, [...(approved.get(b) ?? []), a])
+  }
+  // Members by address and by domain: only those sharing a key can be tied (`keysTie` decides), so each step looks at those.
+  const byKey = new Map<string, GroupMember[]>()
+  for (const m of members) for (const k of [m.email && `e:${m.email}`, m.domain && `d:${m.domain}`]) if (k) byKey.set(k, [...(byKey.get(k) ?? []), m])
+  const reached = new Set([start])
+  const queue = [start]
+  for (let i = 0; i < queue.length; i++) {
+    const at = byId.get(queue[i])!
+    const sharing = [at.email && `e:${at.email}`, at.domain && `d:${at.domain}`].flatMap(k => (k ? byKey.get(k) ?? [] : []))
+    const next = [...(approved.get(at.recordId) ?? []), ...sharing.filter(o => !reached.has(o.recordId) && keysTie(at, o)).map(o => o.recordId)]
+    for (const id of next) if (!reached.has(id)) { reached.add(id); queue.push(id) }
+  }
+  return reached
 }
 
 /** How a member came to be in its identity. */
@@ -262,6 +328,10 @@ export interface IdentityProposalView {
 
 /** One 相手's identity as the caller may see it: only records the caller can read. */
 export interface IdentityView {
+  /**
+   * The caller's group, named by its first record id (identity.md "What a reader is told"): never the stored identity
+   * id, which two records tied only through one the caller cannot read would share.
+   */
   identityId: string
   kind: IdentityKind | null
   members: IdentityMemberView[]

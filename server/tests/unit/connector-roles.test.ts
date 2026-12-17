@@ -123,7 +123,7 @@ describe('core roles: declarations', () => {
   it('Drive is not a role, and unknown operations or capabilities are refused at registration', () => {
     const bad = (s: Partial<RoleServing> & { role: string }) => roleServingProblems([{ operations: ['read'], capabilities: [], ...s } as RoleServing])
     expect(bad({ role: 'drive' })).not.toEqual([])
-    expect(bad({ role: 'calendar', operations: ['write'] })).not.toEqual([])
+    expect(bad({ role: 'calendar', operations: ['send'] })).not.toEqual([])
     expect(bad({ role: 'mail', capabilities: ['transcript'] })).not.toEqual([])
     expect(bad({ role: 'chat', operations: [] })).not.toEqual([])
     expect(roleServingProblems([...GOOGLE, ...SLACK])).toEqual([])

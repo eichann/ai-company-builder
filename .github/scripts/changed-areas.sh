@@ -41,7 +41,7 @@ SYNC=(
   client/electron/sync/ client/electron/protected-config.ts client/electron/write-guard.ts
   client/shared/auto-sync.ts client/shared/sparse-paths.ts client/shared/temp-save-file.ts client/shared/office-lock-files.ts
   client/shared/skill-leftovers.ts client/shared/skill-shelf.ts client/shared/write-access.ts client/shared/sync-notice-text.ts
-  client/shared/large-file-limit.ts
+  client/shared/large-file-limit.ts client/shared/git-pathspec.ts
   client/tests/sync/ client/tests/sync-harness/
   client/package.json ':(glob)client/tsconfig*.json'
   server/src/lib/push-check/ server/src/lib/git-exec.ts server/src/lib/git-server/
@@ -52,7 +52,7 @@ SYNC=(
   shared/core/write-access.ts shared/core/yaml-lite.ts
   shared/core/connector-roles.ts shared/core/names.ts shared/core/plugin-step-runs.ts
   shared/core/skill-autorun.ts shared/core/skill-shelf.ts shared/core/secret-patterns.ts
-  shared/core/client-version.ts
+  shared/core/client-version.ts shared/core/push-limits.ts shared/core/local-folders.ts
   shared/types/private-folders.ts shared/package.json shared/tsconfig.json
   shared/testing/
   .github/scripts/sync-shard.mjs
@@ -110,7 +110,7 @@ UI=(
 PERF=(
   client/tests/perf/ client/electron/company-watcher.ts client/electron/git-search.ts
   client/electron/chat-history-store.ts client/electron/chat-history-archive.ts client/electron/features/chat-history/auto-archive.ts client/electron/sync/
-  client/shared/agents/ client/shared/chat-history-summary.ts client/shared/consultation-links.ts client/shared/sparse-paths.ts client/shared/task-consult.ts
+  client/shared/agents/ client/shared/chat-history-summary.ts client/shared/consultation-links.ts client/shared/sparse-paths.ts client/shared/git-pathspec.ts client/shared/task-consult.ts
   client/shared/own-words.ts client/shared/relay.ts client/shared/automatic-start.ts
   client/src/features/chat/ client/src/features/files/ client/src/shared/lib/
   ':(glob)client/tsconfig*.json' client/package.json shared/core/paths.ts
@@ -125,8 +125,7 @@ UNIVERSAL=(client/scripts/universal-git.mjs client/package.json)
 # token CSS and the app bridge) and ADMIN (globals.css imports the tokens and the admin bridge):
 # keep it covered there if those lists ever narrow `shared/`.
 # staging/: the staging kit's helpers, tested by server/tests/unit/staging-kit.test.ts.
-# The rollback floor's pin and its cross-build check (deployment.md "Rolling back production") run in the server job.
-SERVER=(server/ shared/ staging/ manual/ manual-admin/ .github/rollback-floor-commit .github/set-watch-line-before-commit .github/scripts/rollback-floor-check.sh)
+SERVER=(server/ shared/ staging/ admin/Dockerfile docker-compose.yml docs/self-hosting/docker-compose.production.yml manual/ manual-admin/)
 # manual-admin/ and the app's screens (client/src, client/shared): admin-guide-pages.test.ts checks the
 # administrator guide's pictures and the ［names］ it cites against the admin console and the app.
 ADMIN=(admin/ shared/ manual-admin/ client/src/ client/shared/)

@@ -11,6 +11,7 @@ import type { RecordDetail } from '../../shared/types/records'
 import { cardFields } from './record-views'
 import { TOPIC_RECORD_RE } from './task-consult'
 import { stateWord, thingName } from './thing-words'
+import { implementsInterface } from '../../shared/core/record-types'
 
 /** A dropped record as the member's message keeps it (its bubble says it went to the AI). */
 export interface DroppedRecordRef { id: string; title: string; word: string }
@@ -90,7 +91,7 @@ export function droppedRecordSummary(detail: RecordDetail & { people?: Record<st
   const recs = detail.links.filter(l => l.record)
   const bundle = recs.find(l => l.direction === 'out' && l.name === 'bundle')
   if (bundle?.record) lines.push(`- まとまり：${thingOf(bundle.record, types)}『${bundle.record.title}』（${bundle.record.id}）`)
-  const counterparts = recs.filter(l => l !== bundle && (l.name === 'counterpart' || types.get(l.record!.type)?.implements.includes('counterpart')))
+  const counterparts = recs.filter(l => l !== bundle && (l.name === 'counterpart' || implementsInterface(types.get(l.record!.type), 'actor')))
   if (counterparts.length) lines.push(`- 相手：${counterparts.slice(0, MAX_RECORDS).map(l => `『${l.record!.title}』（${l.record!.id}）`).join('、')}`)
   const others = recs.filter(l => l !== bundle && !counterparts.includes(l))
   if (others.length) {

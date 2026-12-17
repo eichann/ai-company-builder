@@ -41,6 +41,7 @@ import type { PluginShelf } from '../services/plugin-shelf'
 import { createSlackNames } from '../services/slack-names'
 import { createSlackNotices } from '../services/slack-notices'
 import { createThreadService } from '../services/threads'
+import type { ConcernedReading } from '../services/record-access'
 import { createGoogleSentSamples } from '../services/google-writing'
 import { createSlackSentSamples } from '../services/slack-writing'
 import { createAcbSends } from '../services/acb-sends'
@@ -50,7 +51,7 @@ import type { ConnectorRoleChoiceRepository } from '../ports/connector-roles'
 import { createConnectorRoles } from '../services/connector-roles'
 import { createRoleProviders } from '../services/connector-role-providers'
 import { createCoreConnectors } from '../services/core-connectors'
-import { createGoogleCalendar } from '../services/google-calendar'
+import { createGoogleCalendar, createGoogleCalendarWriter } from '../services/google-calendar'
 import type { GoogleClient } from '../services/google-client'
 import type { GoogleConnector } from '../services/google-connector'
 import { createGoogleMail, googleMailInboxSource } from '../services/google-mail'
@@ -68,8 +69,9 @@ export function replyAsIncoming(r: ReplySent) {
     sourceRef: r.sourceRef,
     occurredAt: r.occurredAt,
     from: { address: r.from, memberId: r.userId },
-    to: [],
+    to: r.to.map(address => ({ address })),
     outgoing: true,
+    sentFromAcb: true,
   }
 }
 
@@ -97,6 +99,7 @@ export function wireCoreConnectors(deps: CoreConnectorsWiringDeps) {
   const roleProviders = createRoleProviders(connectorRoles, {
     google: {
       calendar: createGoogleCalendar({ request, internalDomain: companyId => companyData.forCompany(companyId).connectors.client()?.domain ?? null }),
+      calendarWriter: createGoogleCalendarWriter({ request }),
       meetings: createGoogleMeetings(request),
       mailReader: googleMail,
       mailSender: googleMail,
@@ -113,6 +116,8 @@ export type CoreConnectorsWiring = ReturnType<typeof wireCoreConnectors>
 
 export interface ConnectorsLaneDeps {
   conn: Database.Database
+  /** Who reads an approval request or a draft (services/record-access.ts `CONCERNED_TYPES`): 元のスレッド's record. */
+  concerned: ConcernedReading
   core: CoreConnectorsWiring
   companyData: CompanyDataSource
   accounts: AccountDirectory
@@ -240,6 +245,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
   // The card's 元のスレッド (outbound-mail.md "Replies"): read now through the roles, with the viewer's own permission.
   const threads = createThreadService({
     companyData,
+    concerned: deps.concerned,
     mailReader: deps.core.roleProviders.mailReader,
     chatReader: deps.core.roleProviders.chatReader,
     emailOf,

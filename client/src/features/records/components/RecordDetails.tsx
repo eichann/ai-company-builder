@@ -48,7 +48,9 @@ function Items({ records }: { records: RecordViewSummary[] }) {
 /** The thin line under a meeting's title: when, who attended, whose it is. */
 export function MeetingLine({ m }: { m: MeetingDetailView }) {
   const at = when(m.at)
-  const people = [...m.attendees, ...(m.externalCount > 0 ? [`社外 ${m.externalCount}人`] : [])]
+  // external_count counts listed addresses outside the company's Google domain, not "people outside the company":
+  // a member invited by another address counts too, so the words say what was counted.
+  const people = [...m.attendees, ...(m.externalCount > 0 ? [`会社のアドレス以外の人 ${m.externalCount}人`] : [])]
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-gray-500 dark:text-zinc-400">
       {at && <span className="inline-flex items-center gap-1"><CalendarBlank size={12} className="text-sky-500" />{at}</span>}

@@ -11,6 +11,8 @@
 
 import * as z from 'zod/mini'
 
+import { MAIL_VISIBILITY_LEVELS } from '../../../shared/core/mail-visibility'
+import type { MailVisibilityView } from '../../../shared/types/mail-visibility'
 import type { AbsenceCreated, MemberAbsencesView } from '../../../shared/types/absences'
 import type {
   AgentEventPage,
@@ -407,6 +409,9 @@ export const agentStopSchema = topLevel<AgentStopView>({ active: list, history: 
 // 「もう一方の AI に聞く」 (shared/types/second-opinion.ts)
 export const secondOpinionSchema = topLevel<SecondOpinionView>({ allowed: bool, updatedAt: nullableStr, updatedByName: nullableStr })
 
+// 「送ったメールを見られる人」 (shared/types/mail-visibility.ts)
+export const mailVisibilitySchema = topLevel<MailVisibilityView>({ level: z.enum(MAIL_VISIBILITY_LEVELS), updatedAt: nullableStr, updatedByName: nullableStr })
+
 // 「記録とやることの一覧を使う」 (shared/types/records.ts)
 export const recordSettingsSchema = topLevel<RecordSettings>({ enabled: bool, updatedAt: nullableStr })
 
@@ -466,7 +471,7 @@ export const jobListSchema = topLevel<JobList>({ stopped: z.boolean(), canManage
 export const jobOccurrencesSchema = topLevel<{ occurrences: JobOccurrenceView[] }>({ occurrences: z.array(z.unknown()) })
 export const jobsStopSchema = topLevel<{ stopped: boolean }>({ stopped: z.boolean() })
 // An event-triggered job's start record (jobs.md "Event-triggered jobs"): the records the admin reads, from the query.
-export const jobStartChoicesSchema = topLevel<RecordQueryResult>({ total: z.number(), records: z.array(z.unknown()) })
+export const jobStartChoicesSchema = topLevel<RecordQueryResult>({ total: z.number(), records: z.array(z.unknown()), more: z.optional(z.literal(true)) })
 // 「もう一度」 (jobs.md, B PR 5b)
 export const jobRetrySchema = topLevel<JobRetryResult>({ occurrence: obj })
 export const jobReconcileSchema = topLevel<{ occurrenceId: string }>({ occurrenceId: str })

@@ -7,7 +7,7 @@
  * - a proposal body never carries control characters or an unbounded reason.
  */
 import { describe, expect, it } from 'vitest'
-import { companyDomainOfAddress, identityKeysOf, IDENTITY_REASON_MAX, readIdentityProposal, rejudgeDomainOnlyMerges, type RejudgeMember } from '../../../shared/core/identity'
+import { companyDomainOfAddress, identityKeysOf, IDENTITY_REASON_MAX, keysTie, readIdentityProposal, rejudgeDomainOnlyMerges, type RejudgeMember } from '../../../shared/core/identity'
 
 describe('free-mail domains', () => {
   it('are never a company domain, however written', () => {
@@ -22,6 +22,19 @@ describe('free-mail domains', () => {
     expect(identityKeysOf({ counterpart_kind: 'company', domain: ' WWW.A-Corp.example ' }).domain).toBe('a-corp.example')
     expect(identityKeysOf({ counterpart_kind: 'company', domain: 'notgmail.com' }).domain).toBe('notgmail.com')
     expect(companyDomainOfAddress('x@a-corp.example')).toBe('a-corp.example')
+  })
+})
+
+describe('keysTie (what automatic matching ties)', () => {
+  const at = (o: Partial<Parameters<typeof keysTie>[0]>) => ({ recordId: 'r', kind: 'company' as const, email: null, domain: null, held: false, marked: true, ...o })
+  it('ties the same address or company domain between marked members of one kind only', () => {
+    expect(keysTie(at({ email: 'a@x.example' }), at({ email: 'a@x.example' }))).toBe(true)
+    expect(keysTie(at({ domain: 'x.example' }), at({ domain: 'x.example' }))).toBe(true)
+    // A company and a person with one address are not one.
+    expect(keysTie(at({ email: 'a@x.example' }), at({ kind: 'person', email: 'a@x.example' }))).toBe(false)
+    expect(keysTie(at({ domain: 'gmail.com' }), at({ domain: 'gmail.com' }))).toBe(false)
+    expect(keysTie(at({ email: 'a@x.example', marked: false }), at({ email: 'a@x.example' }))).toBe(false)
+    expect(keysTie(at({ email: 'a@x.example', held: true }), at({ email: 'a@x.example' }))).toBe(false)
   })
 })
 

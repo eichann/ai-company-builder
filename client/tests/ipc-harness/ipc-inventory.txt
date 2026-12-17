@@ -2,6 +2,7 @@ contract.events agent-interaction:closed
 contract.events agent-interaction:request
 contract.events app:closeRequested
 contract.events appCommand:request
+contract.events appUpdate:required
 contract.events browser:changed
 contract.events chat-server:info
 contract.events chat:hiddenStart
@@ -51,6 +52,7 @@ contract.invoke appCommand:respond
 contract.invoke appLink:acceptServer
 contract.invoke appLink:dismissServer
 contract.invoke appLink:serverOffer
+contract.invoke appUpdate:state
 contract.invoke approvals:approve
 contract.invoke approvals:get
 contract.invoke approvals:sameAs
@@ -97,6 +99,7 @@ contract.invoke chat-server:getInfo
 contract.invoke chat:hiddenClaim
 contract.invoke chat:hiddenStatus
 contract.invoke chat:markOwnWords
+contract.invoke chatAttention:report
 contract.invoke chatHistory:archive
 contract.invoke chatHistory:archivedAbout
 contract.invoke chatHistory:archivedList
@@ -164,6 +167,7 @@ contract.invoke fs:createFile
 contract.invoke fs:delete
 contract.invoke fs:exists
 contract.invoke fs:move
+contract.invoke fs:openCompanyFolder
 contract.invoke fs:openVideo
 contract.invoke fs:readDirectory
 contract.invoke fs:readDirectoryTree
@@ -215,10 +219,13 @@ contract.invoke inbox:decideAiDone
 contract.invoke inbox:decideWatch
 contract.invoke inbox:finishContact
 contract.invoke inbox:needsReply
+contract.invoke inbox:restoreDraft
 contract.invoke inbox:undoContact
 contract.invoke insights:mark
 contract.invoke insights:refresh
+contract.invoke insights:setTuning
 contract.invoke insights:state
+contract.invoke insights:tuning
 contract.invoke jobProposals:candidate
 contract.invoke jobProposals:createSetWatch
 contract.invoke jobProposals:discard
@@ -383,8 +390,6 @@ contract.invoke tomari:settings
 contract.invoke tomari:shown
 contract.invoke tomari:view
 contract.invoke tool-approval-response
-contract.invoke tools:start
-contract.invoke tools:stop
 contract.invoke viewers:canOpen
 contract.invoke viewers:get
 contract.invoke voice:cancel
@@ -542,7 +547,7 @@ contract.type ElectronAPI.connectGoogleAll = connectGoogleAll: Invoke<'google:co
 contract.type ElectronAPI.connectSlack = connectSlack: Invoke<'slack:connect'>
 contract.type ElectronAPI.continueStep = continueStep: Invoke<'pluginSteps:continue'>
 contract.type ElectronAPI.continueTomari = continueTomari: Invoke<'tomari:continue'>
-contract.type ElectronAPI.copyFromExternal = copyFromExternal: Invoke<'fs:copyFromExternal'>
+contract.type ElectronAPI.copyFromExternal = copyFromExternal: (file: File, destPath: string) => Promise<FileOpResult>
 contract.type ElectronAPI.copyItem = copyItem: Invoke<'fs:copy'>
 contract.type ElectronAPI.createBundle = createBundle: Invoke<'tasks:createBundle'>
 contract.type ElectronAPI.createCompany = createCompany: Invoke<'api:createCompany'>
@@ -586,6 +591,7 @@ contract.type ElectronAPI.getAgentInteractions = getAgentInteractions: Invoke<'a
 contract.type ElectronAPI.getAiTurnStopConfirmed = getAiTurnStopConfirmed: Invoke<'aiTurns:stopConfirmed'>
 contract.type ElectronAPI.getApiKeyStatus = getApiKeyStatus: Invoke<'config:getApiKeyStatus'>
 contract.type ElectronAPI.getAppLinkServerOffer = getAppLinkServerOffer: Invoke<'appLink:serverOffer'>
+contract.type ElectronAPI.getAppUpdateRequired = getAppUpdateRequired: Invoke<'appUpdate:state'>
 contract.type ElectronAPI.getApproval = getApproval: Invoke<'approvals:get'>
 contract.type ElectronAPI.getArchivedChatSessions = getArchivedChatSessions: Invoke<'chatHistory:archivedList'>
 contract.type ElectronAPI.getArchivedChatSessionsAbout = getArchivedChatSessionsAbout: Invoke<'chatHistory:archivedAbout'>
@@ -622,6 +628,7 @@ contract.type ElectronAPI.getGoogleRelay = getGoogleRelay: Invoke<'google:relay'
 contract.type ElectronAPI.getGoogleStatus = getGoogleStatus: Invoke<'google:status'>
 contract.type ElectronAPI.getHandedConsultations = getHandedConsultations: Invoke<'tomari:handedConsultations'>
 contract.type ElectronAPI.getHandoff = getHandoff: Invoke<'handoff:get'>
+contract.type ElectronAPI.getInsightTuning = getInsightTuning: Invoke<'insights:tuning'>
 contract.type ElectronAPI.getInsightsState = getInsightsState: Invoke<'insights:state'>
 contract.type ElectronAPI.getInviteChoices = getInviteChoices: Invoke<'minutes:inviteChoices'>
 contract.type ElectronAPI.getJobCandidate = getJobCandidate: Invoke<'jobProposals:candidate'>
@@ -642,7 +649,6 @@ contract.type ElectronAPI.getNotificationSettings = getNotificationSettings: Inv
 contract.type ElectronAPI.getNotificationsState = getNotificationsState: Invoke<'notifications:state'>
 contract.type ElectronAPI.getOutboundMail = getOutboundMail: Invoke<'outboundMail:get'>
 contract.type ElectronAPI.getOutboundMailRecipients = getOutboundMailRecipients: Invoke<'outboundMail:recipients'>
-contract.type ElectronAPI.getPathForFile = getPathForFile: (file: File) => string
 contract.type ElectronAPI.getPermissionMode = getPermissionMode: Invoke<'config:getPermissionMode'>
 contract.type ElectronAPI.getPluginScreens = getPluginScreens: Invoke<'plugins:screens'>
 contract.type ElectronAPI.getPreviousChatVersions = getPreviousChatVersions: Invoke<'chatHistory:previousVersions'>
@@ -723,6 +729,7 @@ contract.type ElectronAPI.observeTomariHandoff = observeTomariHandoff: Invoke<'t
 contract.type ElectronAPI.onAgentInteraction = onAgentInteraction: Subscribe<'agent-interaction:request'>
 contract.type ElectronAPI.onAgentInteractionClosed = onAgentInteractionClosed: Subscribe<'agent-interaction:closed'>
 contract.type ElectronAPI.onAppCommandRequest = onAppCommandRequest: Subscribe<'appCommand:request'>
+contract.type ElectronAPI.onAppUpdateRequired = onAppUpdateRequired: Subscribe<'appUpdate:required'>
 contract.type ElectronAPI.onBrowserChanged = onBrowserChanged: Subscribe<'browser:changed'>
 contract.type ElectronAPI.onChatHistoryChanged = onChatHistoryChanged: Subscribe<'chatHistory:changed'>
 contract.type ElectronAPI.onChatServerInfo = onChatServerInfo: Subscribe<'chat-server:info'>
@@ -753,6 +760,7 @@ contract.type ElectronAPI.onWriteAccessChanged = onWriteAccessChanged: Subscribe
 contract.type ElectronAPI.openBrowserSite = openBrowserSite: Invoke<'browser:open'>
 contract.type ElectronAPI.openChatWindow = openChatWindow: Invoke<'chatWindow:open'>
 contract.type ElectronAPI.openClaudeSignInPage = openClaudeSignInPage: Invoke<'claudeSignIn:openPage'>
+contract.type ElectronAPI.openCompanyFolder = openCompanyFolder: Invoke<'fs:openCompanyFolder'>
 contract.type ElectronAPI.openCompanySkillBackup = openCompanySkillBackup: Invoke<'skillShelf:openBackup'>
 contract.type ElectronAPI.openDocView = openDocView: Invoke<'docView:open'>
 contract.type ElectronAPI.openDocViewDriveVideo = openDocViewDriveVideo: Invoke<'docView:openDriveVideo'>
@@ -794,6 +802,7 @@ contract.type ElectronAPI.removeAbsence = removeAbsence: Invoke<'absences:remove
 contract.type ElectronAPI.removeOutboundMailAttachment = removeOutboundMailAttachment: Invoke<'outboundMail:removeAttachment'>
 contract.type ElectronAPI.removeWritingStyle = removeWritingStyle: Invoke<'writingStyle:remove'>
 contract.type ElectronAPI.renameItem = renameItem: Invoke<'fs:rename'>
+contract.type ElectronAPI.reportChatAttention = reportChatAttention: Invoke<'chatAttention:report'>
 contract.type ElectronAPI.reportChatWindowStatus = reportChatWindowStatus: Invoke<'chatWindow:reportStatus'>
 contract.type ElectronAPI.reportHeldChatSessions = reportHeldChatSessions: (...args: SendArgs<'chatHistory:holding'>) => void
 contract.type ElectronAPI.reportHiddenStatus = reportHiddenStatus: Invoke<'chat:hiddenStatus'>
@@ -807,6 +816,7 @@ contract.type ElectronAPI.respondAgentInteraction = respondAgentInteraction: Inv
 contract.type ElectronAPI.respondToolApproval = respondToolApproval: Invoke<'tool-approval-response'>
 contract.type ElectronAPI.restoreChatSession = restoreChatSession: Invoke<'chatHistory:restore'>
 contract.type ElectronAPI.restoreCompanySkill = restoreCompanySkill: Invoke<'skillShelf:restoreCompany'>
+contract.type ElectronAPI.restoreContactDraft = restoreContactDraft: Invoke<'inbox:restoreDraft'>
 contract.type ElectronAPI.restorePreviousChatVersion = restorePreviousChatVersion: Invoke<'chatHistory:restorePrevious'>
 contract.type ElectronAPI.resumeJob = resumeJob: Invoke<'jobs:resume'>
 contract.type ElectronAPI.retryAiTurn = retryAiTurn: Invoke<'aiTurns:retry'>
@@ -841,6 +851,7 @@ contract.type ElectronAPI.setDocViewZoom = setDocViewZoom: Invoke<'docView:setZo
 contract.type ElectronAPI.setGoogleArchive = setGoogleArchive: Invoke<'google:setArchive'>
 contract.type ElectronAPI.setGoogleDrive = setGoogleDrive: Invoke<'google:setDrive'>
 contract.type ElectronAPI.setGoogleRelay = setGoogleRelay: Invoke<'google:setRelay'>
+contract.type ElectronAPI.setInsightTuning = setInsightTuning: Invoke<'insights:setTuning'>
 contract.type ElectronAPI.setJobRepeatAsk = setJobRepeatAsk: Invoke<'jobRepeatAsks:set'>
 contract.type ElectronAPI.setMeetingAutoRead = setMeetingAutoRead: Invoke<'minutes:setAutoRead'>
 contract.type ElectronAPI.setMeetingAutoSeries = setMeetingAutoSeries: Invoke<'minutes:autoSeries'>
@@ -873,10 +884,8 @@ contract.type ElectronAPI.startBrowserRecording = startBrowserRecording: Invoke<
 contract.type ElectronAPI.startClaudeSignIn = startClaudeSignIn: Invoke<'claudeSignIn:start'>
 contract.type ElectronAPI.startDrag = startDrag: (...args: SendArgs<'fs:startDrag'>) => void
 contract.type ElectronAPI.startPersonStep = startPersonStep: Invoke<'pluginSteps:start'>
-contract.type ElectronAPI.startTool = startTool: Invoke<'tools:start'>
 contract.type ElectronAPI.stopBrowserRecording = stopBrowserRecording: Invoke<'browserRecording:stop'>
 contract.type ElectronAPI.stopDrivePick = stopDrivePick: Invoke<'tasks:cancelDrivePick'>
-contract.type ElectronAPI.stopTool = stopTool: Invoke<'tools:stop'>
 contract.type ElectronAPI.submitJobProposal = submitJobProposal: Invoke<'jobProposals:submit'>
 contract.type ElectronAPI.suggestTaskTags = suggestTaskTags: Invoke<'tasks:suggestTags'>
 contract.type ElectronAPI.toggleSkillNurturing = toggleSkillNurturing: Invoke<'skills:toggleNurturing'>
@@ -1011,6 +1020,7 @@ contract.type IpcEventChannels.'agent-interaction:closed' = 'agent-interaction:c
 contract.type IpcEventChannels.'agent-interaction:request' = 'agent-interaction:request': [request: AgentInteractionRequest]
 contract.type IpcEventChannels.'app:closeRequested' = 'app:closeRequested': []
 contract.type IpcEventChannels.'appCommand:request' = 'appCommand:request': [request: AppCommandRequest]
+contract.type IpcEventChannels.'appUpdate:required' = 'appUpdate:required': [info: AppUpdateRequired]
 contract.type IpcEventChannels.'browser:changed' = 'browser:changed': [change: { companyId: string }]
 contract.type IpcEventChannels.'chat-server:info' = 'chat-server:info': [info: ChatServerInfo]
 contract.type IpcEventChannels.'chat:hiddenStart' = 'chat:hiddenStart': [request: HiddenStartRequest]
@@ -1061,6 +1071,7 @@ contract.type IpcInvokeChannels.'appCommand:respond' = 'appCommand:respond': { a
 contract.type IpcInvokeChannels.'appLink:acceptServer' = 'appLink:acceptServer': { args: [shown: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'appLink:dismissServer' = 'appLink:dismissServer': { args: []; result: void }
 contract.type IpcInvokeChannels.'appLink:serverOffer' = 'appLink:serverOffer': { args: []; result: { server: string } | null }
+contract.type IpcInvokeChannels.'appUpdate:state' = 'appUpdate:state': { args: []; result: AppUpdateRequired | null }
 contract.type IpcInvokeChannels.'approvals:approve' = 'approvals:approve': { args: [companyId: string, approvalId: string, hash: string, reason: string]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'approvals:get' = 'approvals:get': { args: [companyId: string, approvalId: string]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'approvals:sameAs' = 'approvals:sameAs': { args: [companyId: string, approvalId: string, recordId: string, linkMeeting: boolean]; result: ApprovalResult }
@@ -1107,6 +1118,7 @@ contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': {
 contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
 contract.type IpcInvokeChannels.'chat:hiddenStatus' = 'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
 contract.type IpcInvokeChannels.'chat:markOwnWords' = 'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
+contract.type IpcInvokeChannels.'chatAttention:report' = 'chatAttention:report': { args: [companyId: string, report: ChatAttentionReport]; result: void }
 contract.type IpcInvokeChannels.'chatHistory:archive' = 'chatHistory:archive': { args: [companyId: string, sessionIds: string[]]; result: string[] }
 contract.type IpcInvokeChannels.'chatHistory:archivedAbout' = 'chatHistory:archivedAbout': { args: [companyId: string, recordIds: string[]]; result: ChatSessionSummary[] }
 contract.type IpcInvokeChannels.'chatHistory:archivedList' = 'chatHistory:archivedList': { args: [companyId: string, options: { limit: number; linked?: boolean }]; result: ArchivedList }
@@ -1149,7 +1161,7 @@ contract.type IpcInvokeChannels.'config:setApiKey' = 'config:setApiKey': { args:
 contract.type IpcInvokeChannels.'config:setAuthMode' = 'config:setAuthMode': { args: [mode: AuthMode]; result: boolean }
 contract.type IpcInvokeChannels.'config:setBrowserOperatorToolset' = 'config:setBrowserOperatorToolset': { args: [toolset: BrowserOperatorToolset]; result: boolean }
 contract.type IpcInvokeChannels.'config:setPermissionMode' = 'config:setPermissionMode': { args: [mode: PermissionMode]; result: boolean }
-contract.type IpcInvokeChannels.'config:setServerUrl' = 'config:setServerUrl': { args: [url: string]; result: boolean }
+contract.type IpcInvokeChannels.'config:setServerUrl' = 'config:setServerUrl': { args: [url: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'config:validateServerUrl' = 'config:validateServerUrl': { args: [url: string]; result: ServerUrlValidation }
 contract.type IpcInvokeChannels.'dialog:selectDirectory' = 'dialog:selectDirectory': { args: []; result: string | null }
 contract.type IpcInvokeChannels.'docView:close' = 'docView:close': { args: [viewId: number, keepPlace?: boolean]; result: void }
@@ -1174,6 +1186,7 @@ contract.type IpcInvokeChannels.'fs:createFile' = 'fs:createFile': { args: [path
 contract.type IpcInvokeChannels.'fs:delete' = 'fs:delete': { args: [path: string]; result: FileOpResult }
 contract.type IpcInvokeChannels.'fs:exists' = 'fs:exists': { args: [path: string]; result: boolean }
 contract.type IpcInvokeChannels.'fs:move' = 'fs:move': { args: [sourcePath: string, destPath: string]; result: FileOpResult }
+contract.type IpcInvokeChannels.'fs:openCompanyFolder' = 'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string } }
 contract.type IpcInvokeChannels.'fs:openVideo' = 'fs:openVideo': { args: [path: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'fs:readDirectory' = 'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
 contract.type IpcInvokeChannels.'fs:readDirectoryTree' = 'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
@@ -1225,10 +1238,13 @@ contract.type IpcInvokeChannels.'inbox:decideAiDone' = 'inbox:decideAiDone': { a
 contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null, handed?: boolean]; result: void }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
 contract.type IpcInvokeChannels.'inbox:needsReply' = 'inbox:needsReply': { args: [companyId: string, recordId: string, expectedVersion: number]; result: NeedsReplyAnswer }
+contract.type IpcInvokeChannels.'inbox:restoreDraft' = 'inbox:restoreDraft': { args: [companyId: string, interactionId: string, draftId: string, expectedVersion: number]; result: DraftRestoreAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
 contract.type IpcInvokeChannels.'insights:mark' = 'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
 contract.type IpcInvokeChannels.'insights:refresh' = 'insights:refresh': { args: [companyId: string]; result: InsightsState }
+contract.type IpcInvokeChannels.'insights:setTuning' = 'insights:setTuning': { args: [companyId: string, tuning: InsightTuning]; result: InsightTuning | null }
 contract.type IpcInvokeChannels.'insights:state' = 'insights:state': { args: [companyId: string]; result: InsightsState }
+contract.type IpcInvokeChannels.'insights:tuning' = 'insights:tuning': { args: [companyId: string]; result: InsightTuning | null }
 contract.type IpcInvokeChannels.'jobProposals:candidate' = 'jobProposals:candidate': { args: [companyId: string, candidateId: string]; result: JobCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:createSetWatch' = 'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:discard' = 'jobProposals:discard': { args: [companyId: string, candidateId: string]; result: JobCandidateDiscardResult }
@@ -1393,8 +1409,6 @@ contract.type IpcInvokeChannels.'tomari:settings' = 'tomari:settings': { args: [
 contract.type IpcInvokeChannels.'tomari:shown' = 'tomari:shown': { args: [companyId: string]; result: boolean }
 contract.type IpcInvokeChannels.'tomari:view' = 'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
 contract.type IpcInvokeChannels.'tool-approval-response' = 'tool-approval-response': { args: [toolUseId: string, approved: boolean]; result: boolean }
-contract.type IpcInvokeChannels.'tools:start' = 'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
-contract.type IpcInvokeChannels.'tools:stop' = 'tools:stop': { args: [toolPath: string]; result: StopToolResult }
 contract.type IpcInvokeChannels.'viewers:canOpen' = 'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
 contract.type IpcInvokeChannels.'viewers:get' = 'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
 contract.type IpcInvokeChannels.'voice:cancel' = 'voice:cancel': { args: [requestId: string]; result: void }
@@ -1466,19 +1480,9 @@ contract.type SparseUncommittedChangesResult = export interface SparseUncommitte
 contract.type SparseUncommittedChangesResult.error = error?: string
 contract.type SparseUncommittedChangesResult.files = files: string[]
 contract.type SparseUncommittedChangesResult.success = success: boolean
-contract.type StartToolResult = export interface StartToolResult { }
-contract.type StartToolResult.alreadyRunning = alreadyRunning?: boolean
-contract.type StartToolResult.error = error?: string
-contract.type StartToolResult.pid = pid?: number
-contract.type StartToolResult.port = port?: number
-contract.type StartToolResult.success = success: boolean
-contract.type StopToolResult = export interface StopToolResult { }
-contract.type StopToolResult.error = error?: string
-contract.type StopToolResult.message = message?: string
-contract.type StopToolResult.success = success: boolean
 contract.type SyncArgs = export type SyncArgs<C extends SyncChannel> = IpcSyncChannels[C]['args']
 contract.type SyncChannel = export type SyncChannel = keyof IpcSyncChannels
-contract.type SyncErrorType = export type SyncErrorType = | 'network' | 'auth' | 'conflict' | 'locked' | 'push_failed' | 'protected_config' | 'write_denied' | 'personal_path' | 'local_only_path' | 'reserved_path' | 'needs_member' | 'file_open' | 'unknown' | (string & Record<never, never>)
+contract.type SyncErrorType = export type SyncErrorType = | 'network' | 'auth' | 'conflict' | 'locked' | 'push_failed' | 'protected_config' | 'write_denied' | 'personal_path' | 'local_only_path' | 'reserved_path' | 'needs_member' | 'file_open' | 'unknown' | 'push_too_large' | (string & Record<never, never>)
 contract.type SyncResult = export type SyncResult<C extends SyncChannel> = IpcSyncChannels[C]['result']
 contract.type ToolApprovalRequest = export interface ToolApprovalRequest { }
 contract.type ToolApprovalRequest.appSessionId = appSessionId?: string
@@ -1515,6 +1519,7 @@ main.handle appCommand:respond @ features/app-commands/ipc.ts (requestId: string
 main.handle appLink:acceptServer @ features/app-link/ipc.ts (shown?: unknown)
 main.handle appLink:dismissServer @ features/app-link/ipc.ts ()
 main.handle appLink:serverOffer @ features/app-link/ipc.ts ()
+main.handle appUpdate:state @ features/app-update/ipc.ts ()
 main.handle approvals:approve @ features/approvals/ipc.ts (companyId, approvalId, hash, reason)
 main.handle approvals:get @ features/approvals/ipc.ts (companyId, approvalId)
 main.handle approvals:sameAs @ features/approvals/ipc.ts (companyId, approvalId, recordId, linkMeeting)
@@ -1561,6 +1566,7 @@ main.handle chat-server:getInfo @ main.ts ()
 main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
 main.handle chat:hiddenStatus @ features/chat/hidden-starts.ts (startId: unknown, status: unknown)
 main.handle chat:markOwnWords @ features/chat/own-words-ipc.ts (companyId: unknown, conversationId: unknown, text: unknown)
+main.handle chatAttention:report @ features/chat-attention/ipc.ts (companyId, raw)
 main.handle chatHistory:archive @ features/chat-history/ipc.ts (companyId: string, sessionIds: string[])
 main.handle chatHistory:archivedAbout @ features/chat-history/ipc.ts (companyId: string, recordIds: string[])
 main.handle chatHistory:archivedList @ features/chat-history/ipc.ts (companyId: string, options: { limit?: unknown; linked?: unknown })
@@ -1603,8 +1609,8 @@ main.handle config:setApiKey @ features/settings/ipc.ts (apiKey: string)
 main.handle config:setAuthMode @ features/settings/ipc.ts (mode: 'claude-code' | 'codex' | 'api-key')
 main.handle config:setBrowserOperatorToolset @ features/settings/ipc.ts (toolset: BrowserOperatorToolset)
 main.handle config:setPermissionMode @ features/settings/ipc.ts (mode: PermissionMode)
-main.handle config:setServerUrl @ features/settings/ipc.ts (url: string)
-main.handle config:validateServerUrl @ features/settings/ipc.ts (url: string)
+main.handle config:setServerUrl @ features/settings/server-address-ipc.ts (url: string)
+main.handle config:validateServerUrl @ features/settings/server-address-ipc.ts (url: string)
 main.handle dialog:selectDirectory @ features/fs/ipc.ts ()
 main.handle docView:close @ features/doc-frames/ipc.ts (viewId, keepPlace)
 main.handle docView:findQuote @ features/doc-frames/ipc.ts (viewId, index)
@@ -1628,6 +1634,7 @@ main.handle fs:createFile @ features/fs/ipc.ts (filePath: string, content: strin
 main.handle fs:delete @ features/fs/ipc.ts (targetPath: string)
 main.handle fs:exists @ features/fs/ipc.ts (targetPath: string)
 main.handle fs:move @ features/fs/ipc.ts (sourcePath: string, destinationPath: string)
+main.handle fs:openCompanyFolder @ features/fs/ipc.ts (companyId: string, folder: string)
 main.handle fs:openVideo @ features/fs/ipc.ts (filePath: string)
 main.handle fs:readDirectory @ features/fs/ipc.ts (dirPath: string)
 main.handle fs:readDirectoryTree @ features/fs/ipc.ts (dirPath: string, maxDepth: number = 2)
@@ -1679,10 +1686,13 @@ main.handle inbox:decideAiDone @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId, handed)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle inbox:needsReply @ features/inbox/contact-ipc.ts (companyId, interactionId, expectedVersion)
+main.handle inbox:restoreDraft @ features/inbox/contact-ipc.ts (companyId, interactionId, draftId, expectedVersion)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle insights:mark @ features/insights/ipc.ts (companyId, key, input)
 main.handle insights:refresh @ features/insights/ipc.ts (companyId)
+main.handle insights:setTuning @ features/insights/ipc.ts (companyId, next)
 main.handle insights:state @ features/insights/ipc.ts (companyId)
+main.handle insights:tuning @ features/insights/ipc.ts (companyId)
 main.handle jobProposals:candidate @ features/jobs/proposals.ts (companyId, candidateId)
 main.handle jobProposals:createSetWatch @ features/jobs/proposals.ts (companyId, choice)
 main.handle jobProposals:discard @ features/jobs/proposals.ts (companyId, candidateId)
@@ -1774,7 +1784,7 @@ main.handle relay:requeue @ features/relay/ipc.ts (relayId: unknown, companyId: 
 main.handle relay:settle @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown)
 main.handle relay:withdraw @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sourceSessionId: unknown)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
-main.handle shell:openExternal @ features/tools/ipc.ts (url: string)
+main.handle shell:openExternal @ features/shell/ipc.ts (url: string)
 main.handle skillAsk:ask @ features/skill-shelf/asks.ts (rootPath: string, skillPath: string)
 main.handle skillAsk:place @ features/skill-shelf/asks.ts (rootPath: string, approvalId: string, hash: string, reason: string)
 main.handle skillAsk:state @ features/skill-shelf/asks.ts (rootPath: string, skillPath: string)
@@ -1847,8 +1857,6 @@ main.handle tomari:settings @ features/tomari/ipc.ts ()
 main.handle tomari:shown @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tomari:view @ features/tomari/conversation-ipc.ts (companyId)
 main.handle tool-approval-response @ features/agent-interactions/ipc.ts (toolUseId: string, approved: boolean)
-main.handle tools:start @ features/tools/ipc.ts (unsafeToolPath: string, startCommand: string = 'dev', companyId?: string)
-main.handle tools:stop @ features/tools/ipc.ts (toolPath: string)
 main.handle viewers:canOpen @ features/viewers/ipc.ts (companyId, companyPath, userIds)
 main.handle viewers:get @ features/viewers/ipc.ts (companyId, query)
 main.handle voice:cancel @ voice-input.ts (id: string)
@@ -1874,6 +1882,7 @@ main.on tomari:flushSession @ features/tomari/conversation-ipc.ts (companyId, ch
 main.send agent-interaction:${event} @ main.ts
 main.send app:closeRequested @ main.ts
 main.send appCommand:request @ features/app-commands/ipc.ts
+main.send appUpdate:required @ main.ts
 main.send browser:changed @ main.ts
 main.send chat-server:info @ main.ts
 main.send chat:hiddenStart @ main.ts
@@ -1982,7 +1991,7 @@ preload continueStep : (companyId: string, recordId: string, companyRoot?: strin
 preload continueTomari -> invoke tomari:continue($0, $1)
 preload continueTomari : (companyId: string, conversationId: string) => Promise<boolean>
 preload copyFromExternal -> invoke fs:copyFromExternal($0, $1)
-preload copyFromExternal : (sourcePath: string, destPath: string) => Promise<FileOpResult>
+preload copyFromExternal : (file: File, destPath: string) => Promise<FileOpResult>
 preload copyItem -> invoke fs:copy($0, $1)
 preload copyItem : (sourcePath: string, destPath: string) => Promise<FileOpResult>
 preload createBundle -> invoke tasks:createBundle($0, $1)
@@ -2069,6 +2078,8 @@ preload getApiKeyStatus -> invoke config:getApiKeyStatus()
 preload getApiKeyStatus : () => Promise<ApiKeyStatus>
 preload getAppLinkServerOffer -> invoke appLink:serverOffer()
 preload getAppLinkServerOffer : () => Promise<{ server: string; } | null>
+preload getAppUpdateRequired -> invoke appUpdate:state()
+preload getAppUpdateRequired : () => Promise<AppUpdateRequired | null>
 preload getApproval -> invoke approvals:get($0, $1)
 preload getApproval : (companyId: string, approvalId: string) => Promise<ApprovalResult>
 preload getArchivedChatSessions -> invoke chatHistory:archivedList($0, $1)
@@ -2141,6 +2152,8 @@ preload getHandedConsultations -> invoke tomari:handedConsultations($0)
 preload getHandedConsultations : (companyId: string) => Promise<string[]>
 preload getHandoff -> invoke handoff:get($0, $1)
 preload getHandoff : (company: string, id: string) => Promise<HandoffView>
+preload getInsightTuning -> invoke insights:tuning($0)
+preload getInsightTuning : (companyId: string) => Promise<InsightTuning | null>
 preload getInsightsState -> invoke insights:state($0)
 preload getInsightsState : (companyId: string) => Promise<InsightsState>
 preload getInviteChoices -> invoke minutes:inviteChoices($0, $1)
@@ -2181,8 +2194,6 @@ preload getOutboundMail -> invoke outboundMail:get($0, $1)
 preload getOutboundMail : (companyId: string, messageId: string) => Promise<OutboundMailResult>
 preload getOutboundMailRecipients -> invoke outboundMail:recipients($0, $1)
 preload getOutboundMailRecipients : (companyId: string, messageId: string) => Promise<OutboundMailResult>
-preload getPathForFile -> (no IPC)
-preload getPathForFile : (file: File) => string
 preload getPermissionMode -> invoke config:getPermissionMode()
 preload getPermissionMode : () => Promise<"auto" | "default" | "bypassPermissions">
 preload getPluginScreens -> invoke plugins:screens($0)
@@ -2343,6 +2354,8 @@ preload onAgentInteractionClosed -> on agent-interaction:closed(<fn>) ; removeLi
 preload onAgentInteractionClosed : (callback: (request: AgentInteractionRequest) => void) => () => void
 preload onAppCommandRequest -> on appCommand:request(<fn>) ; removeListener appCommand:request(<fn>)
 preload onAppCommandRequest : (callback: (request: AppCommandRequest) => void) => () => void
+preload onAppUpdateRequired -> on appUpdate:required(<fn>) ; removeListener appUpdate:required(<fn>)
+preload onAppUpdateRequired : (callback: (info: AppUpdateRequired) => void) => () => void
 preload onBrowserChanged -> on browser:changed(<fn>) ; removeListener browser:changed(<fn>)
 preload onBrowserChanged : (callback: (change: { companyId: string; }) => void) => () => void
 preload onChatHistoryChanged -> on chatHistory:changed(<fn>) ; removeListener chatHistory:changed(<fn>)
@@ -2403,6 +2416,8 @@ preload openChatWindow -> invoke chatWindow:open($0, $1)
 preload openChatWindow : (sessionId: string, request: ChatWindowOpenRequest) => Promise<ChatWindowOpenResult>
 preload openClaudeSignInPage -> invoke claudeSignIn:openPage()
 preload openClaudeSignInPage : () => Promise<boolean>
+preload openCompanyFolder -> invoke fs:openCompanyFolder($0, $1)
+preload openCompanyFolder : (companyId: string, folder: string) => Promise<{ success: boolean; error?: string | undefined; }>
 preload openCompanySkillBackup -> invoke skillShelf:openBackup($0, $1)
 preload openCompanySkillBackup : (rootPath: string, skillPath: string) => Promise<SimpleResult>
 preload openDocView -> invoke docView:open($0, $1)
@@ -2485,6 +2500,8 @@ preload removeWritingStyle -> invoke writingStyle:remove($0, $1, $2)
 preload removeWritingStyle : (companyId: string, connectorId?: string | null | undefined, audience?: WritingAudience | null | undefined) => Promise<WritingStyleResult>
 preload renameItem -> invoke fs:rename($0, $1)
 preload renameItem : (oldPath: string, newPath: string) => Promise<FileOpResult & { newPath?: string | undefined; }>
+preload reportChatAttention -> invoke chatAttention:report($0, $1)
+preload reportChatAttention : (companyId: string, report: ChatAttentionReport) => Promise<void>
 preload reportChatWindowStatus -> invoke chatWindow:reportStatus($0)
 preload reportChatWindowStatus : (status: ChatWindowStatus) => Promise<boolean>
 preload reportHeldChatSessions -> send chatHistory:holding($0, $1, $2, $3)
@@ -2511,6 +2528,8 @@ preload restoreChatSession -> invoke chatHistory:restore($0, $1)
 preload restoreChatSession : (companyId: string, sessionId: string) => Promise<"missing" | "restored" | "active" | "deleted">
 preload restoreCompanySkill -> invoke skillShelf:restoreCompany($0, $1)
 preload restoreCompanySkill : (rootPath: string, skillPath: string) => Promise<SkillShelfRestoreResult>
+preload restoreContactDraft -> invoke inbox:restoreDraft($0, $1, $2, $3)
+preload restoreContactDraft : (companyId: string, interactionId: string, draftId: string, expectedVersion: number) => Promise<DraftRestoreAnswer>
 preload restorePreviousChatVersion -> invoke chatHistory:restorePrevious($0, $1)
 preload restorePreviousChatVersion : (companyId: string, key: string) => Promise<string | null>
 preload resumeJob -> invoke jobs:resume($0, $1)
@@ -2579,6 +2598,8 @@ preload setGoogleDrive -> invoke google:setDrive($0, $1)
 preload setGoogleDrive : (companyId: string, on: boolean) => Promise<GoogleStatusResult>
 preload setGoogleRelay -> invoke google:setRelay($0, $1, $2)
 preload setGoogleRelay : (companyId: string, on: boolean, service?: "sheets" | "docs" | undefined) => Promise<GoogleRelayResult>
+preload setInsightTuning -> invoke insights:setTuning($0, $1)
+preload setInsightTuning : (companyId: string, tuning: InsightTuning) => Promise<InsightTuning | null>
 preload setJobRepeatAsk -> invoke jobRepeatAsks:set($0, $1)
 preload setJobRepeatAsk : (companyId: string, on: boolean) => Promise<JobRepeatAskSetting>
 preload setMeetingAutoRead -> invoke minutes:setAutoRead($0, $1)
@@ -2594,7 +2615,7 @@ preload setPrivateFolderMembers : (companyId: string, scopeId: string, input: Se
 preload setRecordSwitch -> invoke recordSwitches:set($0, $1, $2)
 preload setRecordSwitch : (companyId: string, which: "tasks" | "meetings" | "messages" | "replyRequests" | "decisions" | "projects", value: RecordSwitchValue) => Promise<RecordSwitchesResult>
 preload setServerUrl -> invoke config:setServerUrl($0)
-preload setServerUrl : (url: string) => Promise<boolean>
+preload setServerUrl : (url: string) => Promise<SimpleResult>
 preload setSlackFeature -> invoke slack:setFeature($0, $1, $2)
 preload setSlackFeature : (companyId: string, feature: "read" | "reply" | "notices" | "own_history", on: boolean) => Promise<SlackStatusResult>
 preload setTomariMemoLine -> invoke tomari:setMemoLine($0, $1, $2)
@@ -2643,14 +2664,10 @@ preload startDrag -> send fs:startDrag($0)
 preload startDrag : (filePath: string) => void
 preload startPersonStep -> invoke pluginSteps:start($0, $1, $2, $3, $4)
 preload startPersonStep : (companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string | undefined) => Promise<PluginStepStartResult>
-preload startTool -> invoke tools:start($0, $1, $2)
-preload startTool : (toolPath: string, startCommand?: string | undefined, companyId?: string | undefined) => Promise<StartToolResult>
 preload stopBrowserRecording -> invoke browserRecording:stop($0)
 preload stopBrowserRecording : (companyId: string) => Promise<BrowserRecordingResult>
 preload stopDrivePick -> invoke tasks:cancelDrivePick($0)
 preload stopDrivePick : (companyId: string) => Promise<{ stopped: boolean; }>
-preload stopTool -> invoke tools:stop($0)
-preload stopTool : (toolPath: string) => Promise<StopToolResult>
 preload submitJobProposal -> invoke jobProposals:submit($0, $1, $2)
 preload submitJobProposal : (companyId: string, candidateId: string, fingerprint: string) => Promise<JobProposalResult>
 preload suggestTaskTags -> invoke tasks:suggestTags($0, $1, $2)

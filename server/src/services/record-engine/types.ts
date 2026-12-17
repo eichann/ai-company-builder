@@ -1,3 +1,4 @@
+import type { ConcernedReading } from '../record-access'
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import type { OwnAiMakes } from '../own-ai-makes'
 import type { ActionVia } from '../../../shared/core/record-types'
@@ -9,7 +10,7 @@ import type { RecordAudience } from '../../ports/records'
 import type { RecordFileWriter } from '../../ports/record-files'
 import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
-import type { Refusal } from '../outcome'
+import { refuse, type Refusal } from '../outcome'
 import type { AcceptanceQuestion } from '../task-acceptance'
 
 /**
@@ -26,6 +27,8 @@ export interface RoleHolders {
 
 export interface RecordEngineDeps {
   companyData: CompanyDataSource
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does through the engine. */
+  concerned?: ConcernedReading
   transactions: Transactions
   clock: Clock
   ids: IdGenerator
@@ -196,7 +199,19 @@ export interface ActorInput {
    * a person. Only with it may the AI run an `ai_on_request` action; its count is the per-turn cap.
    */
   askedTurn?: { tokenId: string } | null
+  /**
+   * For the AI: whether the credential it acts by (its record token) still holds now — synchronous, from the route
+   * (routes/record-ai-auth.ts `aiActor`). A service that awaited something asks it before anything leaves for the
+   * outside and before a write (`actorGone`); absent (a person, a server service) = nothing to ask.
+   */
+  held?: () => boolean
 }
+
+/** The actor's credential was lost since the request was let in (`ActorInput.held` answered false): fail closed. */
+export const actorGone = (actor: { held?: () => boolean } | null | undefined): boolean => !!actor?.held && !actor.held()
+
+/** The answer when `actorGone`: the record token's own 401, nothing of what was read or prepared. */
+export const credentialGone = (): Refusal => refuse('unauthorized', 'Unauthorized', { code: 'UNAUTHORIZED' })
 
 /**
  * Where a call comes from, as an action's `via` names it (shared/core/record-types.ts

@@ -133,6 +133,12 @@ const LATER_TABLES = [
   'record_migration_runs',
   'record_migration_made',
   'record_migration_destinations',
+  // outbound-mail.md "Who reads a sent mail".
+  'mail_visibility_settings',
+  // outbound-mail.md "Who reads a sent mail": who a received message on a sent mail's 「やりとり」 reached.
+  'inbox_message_reached',
+  // inbox.md "A meeting time settled by her reply": the calendar event a reply's time became.
+  'inbox_schedules',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
@@ -147,6 +153,10 @@ const LATER_INDEXES = [
   'record_audience_subjects_group_gone',
   'record_audience_subjects_department_gone',
   'record_audience_subjects_member_gone',
+  // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
+  'idx_outbound_mails_receipt',
+  // outbound-mail.md "Daily send limit": a member's sends of a company day.
+  'idx_outbound_sends_user_day',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
@@ -165,6 +175,12 @@ const LATER_COLUMNS: Record<string, string[]> = {
   plugin_step_requests: ['done_by_job TEXT'],
   // identity.md "Approving": the two groups as proposed.
   identity_proposals: ['members_seen TEXT'],
+  // identity.md "The mark": whether a member joined carrying the mark (NULL: from before, reads as marked).
+  identity_members: ['marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
+  // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
+  outbound_mails: ['receipt_id TEXT'],
+  // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
+  inbox_messages: ['from_digest TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)

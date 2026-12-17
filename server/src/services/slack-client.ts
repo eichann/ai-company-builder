@@ -37,9 +37,9 @@ import type { ConnectorGrantRow } from '../ports/connectors'
 import type { Clock } from '../ports/clock'
 import type { HmacSigner, SlackDataSource } from '../ports/slack'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
-import type { BrokerVault, ConnectorSecretContext } from './broker-vault'
-import { grantSealContext } from './member-oauth'
+import { grantSealContext, slackAppSealContext, type BrokerVault } from './broker-vault'
 import { isPracticeSlackSecret, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
+import { readLimited } from '../lib/read-limited'
 
 export { isSlackFeature, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
 export const SLACK_AUTHORIZE_PATH = '/oauth/v2/authorize'
@@ -113,11 +113,6 @@ export function slackFeaturesOf(scopes: readonly string[]): SlackFeature[] {
   return SLACK_FEATURES.filter(f => SLACK_FEATURE_SCOPES[f].every(has))
 }
 
-/** Where a Slack app secret is sealed: bound to the company and the secret's name. */
-export function slackAppSealContext(companyId: string, which: 'client-secret' | 'signing-secret' | 'bot-token'): ConnectorSecretContext {
-  return { purpose: 'acb-slack-app', companyId, id: which }
-}
-
 const HEADERS_TIMEOUT_MS = 30_000
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024
 /** Slack's own rule: a request older (or newer) than 5 minutes is refused (replay). */
@@ -135,10 +130,10 @@ export type SlackResult =
     /**
      * not-sent: nothing left ACB; refused: Slack answered `ok: false` or a 4xx
      * (`slackError`); rate-limited / server-error: 429 / 5xx; unknown: a write
-     * whose answer was lost — it may have been applied (never re-send blindly).
+     * whose answer was lost or was not Slack's own — it may have been applied (never re-send blindly).
      */
     kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'
-    reason: SlackStopReason | UpstreamFailure | 'answer-too-large' | 'refused' | 'rate-limited' | 'server-error'
+    reason: SlackStopReason | UpstreamFailure | 'answer-too-large' | 'unreadable-answer' | 'refused' | 'rate-limited' | 'server-error'
     status?: number
     /** Slack's short error code (`channel_not_found`, `invalid_auth`), never more. */
     slackError?: string
@@ -182,20 +177,6 @@ const METHOD_RE = /^[a-z]+(\.[a-zA-Z]+)+$/
 const SLACK_ID_RE = /^[A-Z0-9]{2,32}$/
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-async function readBody(body: AsyncIterable<Uint8Array>): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > MAX_ANSWER_BYTES) return null
-    chunks.push(chunk)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
-}
-
 function slackErrorOf(json: unknown): string | undefined {
   const e = isObj(json) ? json.error : undefined
   return typeof e === 'string' && /^[a-z_]{1,60}$/.test(e) ? e : undefined
@@ -238,12 +219,12 @@ export function createSlackClient(deps: SlackClientDeps) {
     }
     if (token) headers.authorization = `Bearer ${token}`
     const sent = await deps.upstream.send({
-      host: SLACK_HOST, method: 'POST', path: `/api/${method}`, headers,
+      host: SLACK_HOST, method: 'POST', path: `/api/${method}`, headers, credentialHeaders: token ? ['authorization'] : [],
       body: (async function* () { yield body })(),
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
     if (!sent.ok) return { failure: sent.reason }
-    const bytes = await readBody(sent.response.body).catch(() => null)
+    const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
     if (!bytes) return { failure: 'answer-too-large' }
     let json: unknown = null
     try { json = bytes.byteLength ? JSON.parse(new TextDecoder().decode(bytes)) as unknown : null } catch { json = null }
@@ -279,6 +260,11 @@ export function createSlackClient(deps: SlackClientDeps) {
     const good = answer.status === 200 && isObj(answer.json) && answer.json.ok === true
     deps.record(companyId, logUser, { operation: req.operation, host: SLACK_HOST, status: answer.status, ok: good })
     if (good) return { ok: true, json: answer.json as Record<string, unknown> }
+    // A write answered 2xx with something that is not Slack's own answer (no `ok`: a proxy's page, a cut body) may have
+    // been done: it is `unknown`, never a refusal the person could press past and post again.
+    if (req.write && answer.status >= 200 && answer.status < 300 && !(isObj(answer.json) && typeof answer.json.ok === 'boolean')) {
+      return { ok: false, kind: 'unknown', reason: 'unreadable-answer', status: answer.status }
+    }
     const slackError = slackErrorOf(answer.json)
     const extra = { status: answer.status, ...(slackError ? { slackError } : {}) }
     if (answer.status === 429) {

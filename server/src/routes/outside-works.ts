@@ -20,31 +20,23 @@
  *     POST /:workId/write    (an act token) { input } — the server fills the subject and the version read
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
 import { aiActs, aiReads, companyMember, serviceBody, type CompanyEnv, type RecordTokenEnv } from './guards'
 import { aiActor } from './record-ai-auth'
-import { refusal } from './respond'
+import { answerNoStore, refusal } from './respond'
 
 const { outsideWorks, outsideWorkCounts, outsidePolls } = services
-
-function answer<T>(c: Context, result: Outcome<T>) {
-  c.header('Cache-Control', 'no-store')
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
 
 export const outsideWorksRoute = new Hono<CompanyEnv>()
 
 outsideWorksRoute.post('/plugins/:pluginId/outside-works', companyMember, serviceBody, async (c) =>
-  answer(c, await outsideWorks.create(c.var.member, c.req.param('pluginId'), c.var.body)))
+  answerNoStore(c, await outsideWorks.create(c.var.member, c.req.param('pluginId'), c.var.body)))
 
 outsideWorksRoute.post('/plugins/:pluginId/polls/:poll/run', companyMember, async (c) =>
-  answer(c, await outsidePolls.run(c.var.member, c.req.param('pluginId'), c.req.param('poll'))))
+  answerNoStore(c, await outsidePolls.run(c.var.member, c.req.param('pluginId'), c.req.param('poll'))))
 
 // The responsible member's app (outside-works.md "The responsible member's PC"): its works to run, and the claim of one.
-outsideWorksRoute.get('/me/outside-work-turns', companyMember, async (c) => answer(c, await outsideWorks.turns(c.var.member)))
+outsideWorksRoute.get('/me/outside-work-turns', companyMember, async (c) => answerNoStore(c, await outsideWorks.turns(c.var.member)))
 
 outsideWorksRoute.post('/outside-work-claims', companyMember, serviceBody, async (c) => {
   const result = await outsideWorks.claim(c.var.member, c.var.body, c.req.header('X-ACB-Client-Version') ?? null)
@@ -54,36 +46,36 @@ outsideWorksRoute.post('/outside-work-claims', companyMember, serviceBody, async
 })
 
 outsideWorksRoute.get('/outside-works', companyMember, (c) =>
-  answer(c, outsideWorks.list(c.var.member, c.req.query('scope'), { pluginId: c.req.query('pluginId'), before: c.req.query('before') })))
+  answerNoStore(c, outsideWorks.list(c.var.member, c.req.query('scope'), { pluginId: c.req.query('pluginId'), before: c.req.query('before') })))
 
-outsideWorksRoute.get('/outside-work-routes', companyMember, async (c) => answer(c, await outsideWorks.routes(c.var.member)))
+outsideWorksRoute.get('/outside-work-routes', companyMember, async (c) => answerNoStore(c, await outsideWorks.routes(c.var.member)))
 
 // How the event-started works ended, per kind and company day, as they stand now (owners / admins; never a person).
-outsideWorksRoute.get('/outside-work-counts', companyMember, async (c) => answer(c, await outsideWorkCounts.counts(c.var.member, c.req.query('days'))))
+outsideWorksRoute.get('/outside-work-counts', companyMember, async (c) => answerNoStore(c, await outsideWorkCounts.counts(c.var.member, c.req.query('days'))))
 
 outsideWorksRoute.put('/plugins/:pluginId/works/:work/route', companyMember, serviceBody, async (c) =>
-  answer(c, await outsideWorks.setRoute(c.var.member, c.req.param('pluginId'), c.req.param('work'), c.var.body)))
+  answerNoStore(c, await outsideWorks.setRoute(c.var.member, c.req.param('pluginId'), c.req.param('work'), c.var.body)))
 
-outsideWorksRoute.post('/outside-works/:workId/close', companyMember, async (c) => answer(c, await outsideWorks.close(c.var.member, c.req.param('workId'))))
+outsideWorksRoute.post('/outside-works/:workId/close', companyMember, async (c) => answerNoStore(c, await outsideWorks.close(c.var.member, c.req.param('workId'))))
 
-outsideWorksRoute.get('/outside-works/:workId', companyMember, async (c) => answer(c, await outsideWorks.get(c.var.member, c.req.param('workId'))))
+outsideWorksRoute.get('/outside-works/:workId', companyMember, async (c) => answerNoStore(c, await outsideWorks.get(c.var.member, c.req.param('workId'))))
 
-outsideWorksRoute.post('/outside-works/:workId/reconcile', companyMember, async (c) => answer(c, await outsideWorks.reconcile(c.var.member, c.req.param('workId'))))
+outsideWorksRoute.post('/outside-works/:workId/reconcile', companyMember, async (c) => answerNoStore(c, await outsideWorks.reconcile(c.var.member, c.req.param('workId'))))
 
 export const recordsAiOutsideWorksRoute = new Hono<RecordTokenEnv>()
 
 recordsAiOutsideWorksRoute.post('/:workId/read', aiReads, async (c) => {
   const h = c.var.holder
-  return answer(c, await outsideWorks.read(h.member, aiActor(h), c.req.param('workId')))
+  return answerNoStore(c, await outsideWorks.read(h.member, aiActor(c, h), c.req.param('workId')))
 })
 
 // A read around the work its kind declares (outside-works.md "Reads around a work"): only from the work's own run.
 recordsAiOutsideWorksRoute.post('/:workId/context/:name', aiReads, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await outsideWorks.context(h.member, aiActor(h), c.req.param('workId'), c.req.param('name'), c.var.body))
+  return answerNoStore(c, await outsideWorks.context(h.member, aiActor(c, h), c.req.param('workId'), c.req.param('name'), c.var.body))
 })
 
 recordsAiOutsideWorksRoute.post('/:workId/write', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await outsideWorks.write(h.member, aiActor(h), c.req.param('workId'), c.var.body))
+  return answerNoStore(c, await outsideWorks.write(h.member, aiActor(c, h), c.req.param('workId'), c.var.body))
 })

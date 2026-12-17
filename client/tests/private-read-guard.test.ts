@@ -244,7 +244,7 @@ test('Claude chat with web research: the tool is offered and allowed, the CLI we
   const { connection, read } = capture({ getPermissionMode: () => 'default', requestToolApproval: async () => ({ approved: false }) })
   connection.createChatModel({ appSessionId: 'conv-w', workingDirectory: ROOT, webResearch: webTools })
   const options = read()
-  assert.deepEqual(options.settings, { permissions: { deny: ['WebFetch', 'WebSearch'] } })
+  assert.deepEqual(options.settings.permissions, { deny: ['WebFetch', 'WebSearch'] })
   assert.ok(options.allowedTools.includes('mcp__acb_web__web_research'))
   assert.ok(options.mcpServers.acb_web)
   // Not asked (no private read): canUseTool lets it run without a prompt.
@@ -254,7 +254,7 @@ test('Claude chat with web research: the tool is offered and allowed, the CLI we
   // Without web research: today's behaviour (no deny, no tool, asked like any other MCP tool).
   const plain = capture({ getPermissionMode: () => 'default', requestToolApproval: async () => ({ approved: false }) })
   plain.connection.createChatModel({ appSessionId: 'conv-p', workingDirectory: ROOT })
-  assert.equal(plain.read().settings, undefined)
+  assert.equal(plain.read().settings?.permissions, undefined)
   assert.equal(plain.read().mcpServers, undefined)
   const asked = await plain.read().canUseTool('mcp__acb_web__web_research', { question: 'q' }, { toolUseID: 'w2' })
   assert.equal(asked.behavior, 'deny')

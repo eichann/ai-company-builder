@@ -10,8 +10,11 @@
  *   else waits for the person's ［伝える］, which approves exactly the words it showed (`relayAuthorized`).
  * - A relayed message is the app's, never the person's own request: it reaches the target as its own next turn, marked
  *   (`RelayMark`), sent like `appSent`, and `latestMemberText` never reads it — so the target's AI gains no power.
- * - Never into a running turn: the target's tab waits for its turn to end (`relayTabStep`), the chat server refuses one
- *   that arrives while a turn of that consultation is open.
+ * - Never into a running turn as a message: the target's tab waits for its turn to end (`relayTabStep`), the chat server
+ *   refuses one that arrives while a turn of that consultation is open. The one exception goes by another door: words the
+ *   person explicitly asked to tell the consultation they named (`relayMaySteer`, owner decision 2026-12-17 A) are pushed
+ *   into its running turn by main (steering), shown there as 「とまりから（あなたの頼み）」 under the relay's own id
+ *   (`steeredRelayMark`); when that turn cannot take them they wait for the next turn as before.
  * - One id per relay; the target's message carries it in its own id (`relayMessageId`), which every version of the app
  *   keeps — the same id is never delivered twice, and 「届いたか分からない」 is settled by looking for it.
  * - Never to the consultation the words come from, never to an automatic one (`relayTargetRefusal`): no loops.
@@ -52,7 +55,6 @@ export interface RelayMark {
 
 /** Most relays one turn of the AI may start, and to one target (design §5-5 「1つの番で伝える回数」). */
 export const RELAY_PER_TURN = 3
-export const RELAY_PER_TARGET_PER_TURN = 1
 /** Longest words passed on (a relay is a short instruction; a document goes as a file, not as words). */
 export const RELAY_MAX_CHARS = 2_000
 /** Longest text quoted from other consultations' results or questions, sent along as data. */
@@ -68,6 +70,22 @@ export function relayMessageId(mark: RelayMark): string {
 }
 
 const MESSAGE_ID_RE = /^relay-([a-z]+)-([A-Za-z0-9_-]{1,64})$/
+
+/**
+ * Words pushed into a running turn (`relayMaySteer`) are kept in that reply as a steering record (`shared/steer.ts`)
+ * whose id is the relay's message id — chosen by main, never by the renderer or the AI — and its part id is this.
+ */
+export function relaySteerPartId(mark: RelayMark): string {
+  return `steer-${relayMessageId(mark)}`
+}
+
+/** A steering record (`SteerRecord`) that is a relay pushed into the running turn: its mark, by its id; else null. */
+export function steeredRelayMark(record: { id?: unknown }): RelayMark | null {
+  return relayMarkOfId(record.id)
+}
+
+/** How a push into a running turn went (chat-turns.ts `steerRelay`): `unsure` when the agent could not tell. */
+export type RelaySteerStatus = 'delivered' | 'not-delivered' | 'unavailable' | 'unsure'
 
 /** The mark a message id carries, or null. */
 export function relayMarkOfId(messageId: unknown): RelayMark | null {
@@ -275,6 +293,74 @@ function withLines(text: string): string {
   return text.normalize('NFC').replace(/\s+/gu, run => (run.includes('\n') ? '\n' : ' ')).trim()
 }
 
+/** The person's request to pass the words on, said in their own words: 「…に伝えて」「…って言っといて」「…に知らせて」. */
+/**
+ * The request to tell, as an affirmative allow-list (never a list of negations: 「伝えてはダメ」「伝えてある」「伝えてもいい？」
+ * are none of these): 伝えて／言って／知らせて, 〜といて／ておいて／とけ, with ください／ほしい／くれ／お願い and a final particle.
+ */
+const TELL_REQUEST = '(?:伝え|言っ|知らせ)(?:ておいて|ておけ|といて|とけ|て)(?:ください|下さい|ほしい|欲しい|くれ|お願いします|お願い)?'
+/** Form A, between the name and the words: only 「の相談に、」 and its like (nothing else may come between). */
+const TELL_NAME_TO_WORDS = /^(?:の相談|の件|のほう|の方)?[にへ]?も?[、,，\s]*[「『"“]?$/u
+/** Form A: <name>に、<words>」と伝えて — what follows the words is only the quote's end, と／って and the request. */
+const TELL_AFTER_WORDS = new RegExp(`^[」』"”]?[、,，\\s]*(?:と|って|とか)?[、,，\\s]*${TELL_REQUEST}[ねよなー〜～!！\\s]*$`, 'u')
+/** Form B: <name>に伝えて：<words> — the request right after the name, the words last. */
+const TELL_BEFORE_WORDS = new RegExp(`^(?:の相談|の件|のほう|の方)?[にへ]?も?[、,，\\s]*${TELL_REQUEST}(?:[：:、,，\\s]+[「『"“]?|[「『"“])$`, 'u')
+const TELL_END_OF_WORDS = /^[」』"”]?[ねよ!！\s]*$/u
+/**
+ * What may come before the name in its sentence: nothing, a pointer to it (さっきの・あの・例の…) or a call. An allow-list:
+ * a time (「明日」「あとで」), a condition (「承認が下りた時だけ」「もし」) or anything else there makes it the next turn.
+ */
+const TELL_BEFORE_NAME = /^(?:[、,，\s]|さっきの|先ほどの|あの|その|例の|今の|いまの|とまり|ねえ|じゃあ|では)*$/u
+const QUOTE_OPEN = /[「『“]/gu
+const QUOTE_CLOSE = /[」』”]/gu
+
+/**
+ * Whether the person explicitly asked that the words be told to the consultation they named (owner decision
+ * 2026-12-17 A: 「〇〇の相談に伝えて」) — the one case words may go **into that consultation's running turn** (Claude
+ * streaming input, Codex `turn/steer`) instead of waiting for its next one. Only the person's own words passed on
+ * (`own-words` authority, never とまり's wording, never with a quote, never a press of とまり's proposal). In every place
+ * the name (`naming`, verbatim) occurs in their texts of this turn, its sentence — not a question, the name not inside a
+ * quotation — holds the words passed on and the affirmative request to tell them, in one of two shapes: 「<name>に、<words>
+ * と伝えて」 (`TELL_NAME_TO_WORDS`, `TELL_AFTER_WORDS`) or 「<name>に伝えて：<words>」 (`TELL_BEFORE_WORDS`); before the name
+ * only a pointer or a call (`TELL_BEFORE_NAME`: never a time or a condition). Anything else: the words go as the target's
+ * next turn, as before (the safe side — steering only changes when they arrive, never whether).
+ */
+export function relayMaySteer(words: string, authority: RelayAuthority | null | undefined, body: { quote?: string; wording?: unknown } = {}): boolean {
+  if (!authority || authority.kind !== 'own-words' || body.quote !== undefined || body.wording !== undefined) return false
+  if (typeof words !== 'string' || typeof authority.naming !== 'string' || !isOwnWordsFragment(authority.naming, authority.ownWords)) return false
+  const naming = withLines(authority.naming)
+  const said = withLines(words).trim()
+  if (!naming || naming.includes('\n') || !said || said.includes('\n')) return false
+  let found = false
+  for (const raw of authority.ownWords.texts) {
+    const text = withLines(raw)
+    for (let at = text.indexOf(naming); at !== -1; at = text.indexOf(naming, at + 1)) {
+      let sentenceStart = 0
+      for (let i = at - 1; i >= 0; i--) if (SENTENCE_EDGE.test(text[i])) { sentenceStart = i + 1; break }
+      const rest = text.slice(at + naming.length)
+      const restEnd = rest.search(SENTENCE_EDGE)
+      // A question (「伝えてもいい？」) asks, it does not ask to tell.
+      if (restEnd !== -1 && /[？?]/u.test(rest[restEnd])) return false
+      const before = text.slice(sentenceStart, at)
+      // The name inside a quotation (counted from the text's start: a quotation may hold sentences): an example or
+      // someone else's words, not the request.
+      const upTo = text.slice(0, at)
+      if ((upTo.match(QUOTE_OPEN)?.length ?? 0) > (upTo.match(QUOTE_CLOSE)?.length ?? 0)) return false
+      const after = restEnd === -1 ? rest : rest.slice(0, restEnd)
+      const w = after.indexOf(said)
+      // The words passed on must be in this very request (not in another sentence: 「…と伝えて。<words>は私のメモ」).
+      if (w === -1) return false
+      const between = after.slice(0, w)
+      const post = after.slice(w + said.length)
+      const shaped = (TELL_NAME_TO_WORDS.test(between) && TELL_AFTER_WORDS.test(post))
+        || (TELL_BEFORE_WORDS.test(between) && TELL_END_OF_WORDS.test(post))
+      if (!shaped || !TELL_BEFORE_NAME.test(before)) return false
+      found = true
+    }
+  }
+  return found
+}
+
 /** Whether `words` may go to `targetId` now; false = a proposal the person presses (never sent by itself). */
 export function relayAuthorized(words: string, targetId: string, authority: RelayAuthority | null | undefined, consultations: readonly { id: string; title: string }[]): boolean {
   if (!authority || typeof words !== 'string' || words.trim() === '' || words.length > RELAY_MAX_CHARS) return false
@@ -349,6 +435,11 @@ export interface RelayOffer {
    * 「閉じた相談には、本人が［伝える］を押したときだけ開き直して届けます」). Without a press, such a one is not delivered.
    */
   reopen: boolean
+  /**
+   * Main pushed it into the running turn first and the AI did not read it before that turn ended: the reply's part that
+   * shows it (`data-steer`, this id) leaves before it goes as the next turn, so it is never shown twice. Additive.
+   */
+  unreadSteerPartId?: string
 }
 
 /** A relay offer as received over IPC, with exactly the known fields, or null. */
@@ -358,7 +449,9 @@ export function readRelayOffer(value: unknown): RelayOffer | null {
   const mark = readRelayMark(v.mark)
   if (!mark || v.relayId !== mark.id || typeof v.companyId !== 'string' || typeof v.sessionId !== 'string'
     || v.messageId !== relayMessageId(mark) || typeof v.text !== 'string' || typeof v.reopen !== 'boolean') return null
-  return { relayId: mark.id, companyId: v.companyId, sessionId: v.sessionId, mark, messageId: v.messageId, text: v.text, reopen: v.reopen }
+  // Only the part of this very relay (`relaySteerPartId`): an offer never names another part to take away.
+  const unread = v.unreadSteerPartId === relaySteerPartId(mark) ? { unreadSteerPartId: v.unreadSteerPartId as string } : {}
+  return { relayId: mark.id, companyId: v.companyId, sessionId: v.sessionId, mark, messageId: v.messageId, text: v.text, reopen: v.reopen, ...unread }
 }
 
 /**

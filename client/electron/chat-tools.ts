@@ -9,6 +9,8 @@ import { agentEnv } from './agents/agent-env'
 import { withoutBrokerEnv } from '../shared/broker-env'
 import { categorizeTool, type GuardReason, type ToolDecision, type ToolEventTracker } from '../shared/agent-events'
 import { AGENT_STOP_MESSAGES, type ToolStopCheck } from '../shared/agent-stop'
+import { AllowedRoots } from './allowed-roots'
+import { readVerifiedDir, withVerifiedFile, writeVerifiedFile } from './verified-files'
 
 // Approval callback type (optional, injected from chat-server)
 export type RequestApproval = (
@@ -27,6 +29,33 @@ function validatePath(filePath: string, workingDirectory: string): string {
     throw new Error(`Access denied: path "${filePath}" is outside working directory`)
   }
   return resolved
+}
+
+/**
+ * Where this turn's file tools may open things (Codex audit #6, 2026-12-13). The name check above
+ * alone followed links: a link in the company folder to another company's copy, a former member's,
+ * or ~ was read for the AI. `companyRoot`: the turn's company folder; `allowed`: the places the app
+ * lets the member open now (main's AllowedRoots).
+ */
+export interface ToolPlaces {
+  companyRoot?: string
+  allowed?: { validate(inputPath: string): string }
+}
+
+/**
+ * Throws unless `absolute` — where it is opened, every link resolved (an ancestor's too) — stays
+ * inside the company folder (the folder itself when `base` is not inside it) and the app's places.
+ * The same check as the renderer's paths (allowed-roots.ts): its refusal is LINK_ESCAPE_MESSAGE.
+ * Asked right before each open. Residual: a link swapped between this check and the open.
+ */
+function openCheck(base: string, places: ToolPlaces = {}): (absolute: string) => void {
+  const company = places.companyRoot ? path.resolve(places.companyRoot) : undefined
+  const bound = new AllowedRoots()
+  bound.add(company && (base === company || base.startsWith(company + path.sep)) ? company : base)
+  return absolute => {
+    bound.validate(absolute)
+    places.allowed?.validate(absolute)
+  }
 }
 
 // ============================================================================
@@ -74,17 +103,13 @@ function logCall(events: ToolEventTracker | undefined, tool: string, input: Reco
  * Only a regular file (a folder or device answers with an error).
  */
 export async function readFileHead(absPath: string, maxBytes: number): Promise<string> {
-  const stat = await fs.stat(absPath)
-  if (!stat.isFile()) throw new Error(`Not a file: ${path.basename(absPath)}`)
-  const handle = await fs.open(absPath, 'r')
-  try {
+  // Opened bound to its real location (verified-files.ts): no link swapped in, no hard link.
+  return withVerifiedFile(absPath, async (handle, stat) => {
     const buf = Buffer.alloc(Math.min(stat.size, maxBytes + 1))
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0)
     const text = buf.subarray(0, Math.min(bytesRead, maxBytes)).toString('utf-8')
     return bytesRead > maxBytes || stat.size > maxBytes ? `${text}\n... (truncated)` : text
-  } finally {
-    await handle.close()
-  }
+  })
 }
 
 function truncate(text: string, maxBytes: number): string {
@@ -118,36 +143,8 @@ const executeCommandSchema = z.object({
   command: z.string().describe('Shell command to execute'),
 })
 
-// ============================================================================
-// Skill Tools (read-only, scoped to skill folder)
-// ============================================================================
-
-const readSkillFileSchema = z.object({
-  path: z.string().describe(
-    'File path relative to the skill folder. Examples: "rules/format-rules.md", "references/sample.csv"'
-  ),
-})
-
-export function createSkillTools(skillFolderPath: string, events?: ToolEventTracker, toolStop?: ToolStopCheck) {
-  return {
-    readSkillFile: tool({
-      description:
-        'Read a file from the current skill folder (rules/, references/, scripts/). ' +
-        'Path is relative to the skill folder root.',
-      inputSchema: readSkillFileSchema,
-      execute: async ({ path: filePath }) => {
-        const log = logCall(events, 'readSkillFile', { path: filePath }, skillFolderPath, toolStop)
-        log.refuseIfStopped()
-        return log.run(async () => {
-          const absPath = validatePath(filePath, skillFolderPath)
-          return readFileHead(absPath, 50_000)
-        })
-      },
-    }),
-  }
-}
-
-export function createFileSystemTools(workingDirectory: string, requestApproval?: RequestApproval, writeGuard?: WriteGuard, events?: ToolEventTracker, turnEnv?: Record<string, string>, toolStop?: ToolStopCheck) {
+export function createFileSystemTools(workingDirectory: string, requestApproval?: RequestApproval, writeGuard?: WriteGuard, events?: ToolEventTracker, turnEnv?: Record<string, string>, toolStop?: ToolStopCheck, places?: ToolPlaces) {
+  const opens = openCheck(path.resolve(workingDirectory), places)
   return {
     readFile: tool({
       description:
@@ -158,6 +155,7 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
         log.refuseIfStopped()
         return log.run(async () => {
           const absPath = validatePath(filePath, workingDirectory)
+          opens(absPath)
           return readFileHead(absPath, 50_000) // 50 KB limit
         })
       },
@@ -173,6 +171,7 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
         // Read-only folder: refuse before asking the member to approve it. Without a guard, git's own
         // folder is still refused (write-guard.ts decideGitDirWrite).
         const absolute = validatePath(filePath, workingDirectory)
+        opens(absolute)
         const guarded = writeGuard ? checkWritePath(writeGuard, absolute) : decideGitDirWrite('Write', { file_path: absolute }, workingDirectory)
         if (guarded?.deny) { log.decide('guard-denied', guarded.code); throw new Error(guarded.message) }
         // Record files: state & co. only through the record tools (records.md).
@@ -189,8 +188,12 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
         }
         return log.run(async () => {
           const absPath = validatePath(filePath, workingDirectory)
+          // Again: the member's approval may have taken minutes.
+          opens(absPath)
           await fs.mkdir(path.dirname(absPath), { recursive: true })
-          await fs.writeFile(absPath, content, 'utf-8')
+          // The folder made may have been swapped meanwhile: checked again, then a new file renamed over the name.
+          opens(absPath)
+          await writeVerifiedFile(absPath, content)
           return `File written: ${filePath}`
         })
       },
@@ -205,7 +208,8 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
         log.refuseIfStopped()
         return log.run(async () => {
           const absPath = validatePath(dirPath, workingDirectory)
-          const entries = await fs.readdir(absPath, { withFileTypes: true })
+          opens(absPath)
+          const entries = await readVerifiedDir(absPath)
           const items = entries
             .filter((e) => !e.name.startsWith('.'))
             .map((e) => ({

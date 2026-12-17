@@ -251,7 +251,9 @@ export function createOperationSending(
     row0.written = JSON.stringify({ ...input.properties, [op.correlationProperty as string]: row0.id })
     companyData.forCompany(member.companyId).plugins.insertOperation(row0)
     const settled = await sendCreate(member.companyId, plugin, row0, null, precheck, { note: how.note || undefined, decision: how.decision })
-    return deps.answerFor(member, settled)
+    // Answered to the approver who executed it (approvals.ts `approve`), who saw the request: the approval must learn what
+    // was sent whatever the requester reads now, so it is not checked against the requester here.
+    return deps.answerFor(member, settled, false)
   }
 
   // ── archives (the undo of a create) ──

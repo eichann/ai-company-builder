@@ -164,6 +164,10 @@ function configEntries(options: GitFactoryOptions, hooksDir: string): string[] {
     'protocol.https.allow=always',
     'protocol.http.allow=always',
     'protocol.file.allow=always',
+    // The login's token is for this computer's server only (sync-guards.md "The token goes only to this
+    // computer's server"): git follows no redirect, so a server can never send it on to another host,
+    // where git would ask for (and the helper print) the token again.
+    'http.followRedirects=false',
     ...(options.extraConfig ?? []),
   ]
 }

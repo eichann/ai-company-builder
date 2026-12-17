@@ -147,7 +147,7 @@ const planView = (id: string): BrowserPlanView => ({
 
 const PLAN_STATES = { subscribe: subscribePlanStates, version: planStatesVersion }
 
-// `?contact=own|draft|waiting|other|made|conflict|changed|archived`: 「連絡」1枚 (inbox.md "One contact") — a 来た連絡 and its 返事のお願い, each
+// `?contact=own|draft|stale|tidied|waiting|other|made|conflict|changed|archived`: 「連絡」1枚 (inbox.md "One contact") — a 来た連絡 and its 返事のお願い, each
 // with a notice; a fake server keeps the two records like the real one (one finish ends both, its undo brings both back,
 // `conflict` refuses the finish as 「先に変えた」). What a press sent shows in `#acted`. Synthetic data only.
 const CONTACT = params.get('contact')
@@ -159,6 +159,10 @@ function sceneContact(scene: string): ContactView {
   const interaction: ContactView['interaction'] = { id: IID, title: 'A社 見積のご相談', state: 'unsure', version: 7, assignee: 'u-me', maySettle: true }
   switch (scene) {
     case 'draft': return { interaction, replyRequests: [{ ...reply, drafts: [{ id: 'outbound_message-prev01a', version: 2 }] }], tasks: [] }
+    // One flow, one card (inbox.md): her own draft, out of date since a newer message came (「古いかも」)…
+    case 'stale': return { interaction, replyRequests: [{ ...reply, drafts: [{ id: 'outbound_message-prev01a', version: 2, stale: true }] }], tasks: [] }
+    // …and the AI's draft the flow put away (［戻す］ brings it back).
+    case 'tidied': return { interaction, replyRequests: [{ ...reply, state: 'preparing' }], tasks: [], tidiedDrafts: [{ id: 'outbound_message-tidy01a', version: 3 }] }
     // The AI is still writing the reply's draft (none yet): the card's box is empty and says so.
     case 'preparing': return { interaction, replyRequests: [{ ...reply, state: 'preparing' }], tasks: [] }
     case 'waiting': return { interaction: { ...interaction, state: 'handled', maySettle: false }, replyRequests: [{ ...reply, state: 'waiting_reply', waitUntil: '2026-12-05' }], tasks: [] }
@@ -188,7 +192,7 @@ const CONTACT_DRAFT_ID = 'outbound_message-prev01a'
 // `&risky=first|files`: the reply goes to an address never written to before, or carries a file (the confirm step).
 const RISKY = params.get('risky')
 const contactDraft: OutboundMailView = {
-  id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example',
+  id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example', byMe: true,
   to: [{ ref: `r${'9'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'thread', firstTime: false }], cc: [],
   subject: 'Re: 見積のご相談', body: '鈴木様\n\nお問い合わせありがとうございます。\n20名分の見積を、金曜日までにお送りします。\n\n阿部',
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-12-01T02:00:00Z',
@@ -367,6 +371,13 @@ function Preview() {
     undoContactFinish: async (_companyId, _id, input) => { setActed(`undo ${JSON.stringify(input)}`); return undoOnServer(input) },
     // `?contact=archived`: ACB archived the mail in Gmail right after the 「済んだ」 (its note follows the finish's entry 8).
     getContactArchived: async (_companyId, _id, afterVersion) => ({ success: true, stays: CONTACT === 'archived' && afterVersion === 8 }),
+    // `?contact=tidied`: ［戻す］ puts the draft back in 下書き at the version the card read.
+    restoreContactDraft: async (_companyId, _id, draftId, expectedVersion) => {
+      setActed(`restore ${draftId} ${expectedVersion}`)
+      if (!contactNow?.tidiedDrafts?.some(d => d.id === draftId && d.version === expectedVersion)) return { success: false, offline: false, gone: false, code: 'NOT_TIDIED', part: null, error: 'この下書きは、もう片付けたときのままではありません。画面を読み直してください' }
+      contactNow = { ...contactNow, tidiedDrafts: undefined }
+      return { success: true, result: { draftId, state: 'draft', version: expectedVersion + 1 } }
+    },
   })
   useKeybindings()
   const notices = useNotices('co-preview')

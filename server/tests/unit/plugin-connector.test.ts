@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { parsePluginManifest } from '../../shared/core/plugins'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { createPluginConnector } from '../../src/services/plugin-connector'
+import { withNow, createPluginConnector } from '../../src/services/plugin-connector'
 import type { UpstreamClient, UpstreamRequest } from '../../src/ports/upstream'
 import type { ActivePlugin } from '../../src/services/plugins'
 
@@ -69,6 +69,42 @@ describe('the connector', () => {
       expect(await connector.call('co', plugin, bad, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'undeclared-call' })
     }
     expect(sent).toHaveLength(1)
+  })
+
+  it('the caller\'s check is the last await before the send: access taken away while the key is read stops it (Codex round 1)', async () => {
+    const sent: UpstreamRequest[] = []
+    let allowed = true
+    const connector = createPluginConnector({
+      upstream: { async send(req) { sent.push(req); return { ok: false, reason: 'refused' } } },
+      reveal: async () => { await Promise.resolve(); allowed = false; return KEY },
+      credential: () => ({ header: 'authorization', value: k => `Bearer ${k}` }),
+      sleep: async () => {}, nowMs: () => 1,
+    })
+    const r = await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1000000001', query: {} }, async () => (allowed ? null : 'not-allowed'))
+    expect(r).toEqual({ ok: false, kind: 'not-sent', reason: 'not-allowed' })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('a typed write: access taken away while the host is looked up stops it (the precheck\'s synchronous part asked after DNS)', async () => {
+    const reached: UpstreamRequest[] = []
+    let allowed = true
+    const connector = createPluginConnector({
+      upstream: {
+        async send(req) {
+          await Promise.resolve() // the host lookup
+          allowed = false
+          if (req.beforeRequest?.() ?? null) return { ok: false, reason: 'stopped' }
+          reached.push(req)
+          return { ok: true, response: { status: 200, headers: [], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
+        },
+      },
+      reveal: async () => KEY,
+      credential: () => ({ header: 'authorization', value: k => `Bearer ${k}` }),
+      sleep: async () => {}, nowMs: () => 1,
+    })
+    const r = await connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1000000001', body: { properties: {} } }, withNow(async () => null, () => (allowed ? null : 'not-allowed')))
+    expect(r.ok).toBe(false)
+    expect(reached).toHaveLength(0)
   })
 
   it('reads: a 429 waits (Retry-After, capped) and retries; 5xx retried; at most 3 retries', async () => {

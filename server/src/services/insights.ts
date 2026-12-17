@@ -29,11 +29,13 @@
 import { insightWords } from '../../shared/core/insight-words'
 import { fromEnoughMembers, SMALL_GROUP_FLOOR } from '../../shared/core/small-group-floor'
 import {
-  findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_LIMITS, isInsightActedAction, isInsightDismissReason, isInsightKind, isInsightSnooze,
-  parseInsightKey, parseInsightMuteKey, reviewDecision, snoozeUntil, type Insight, type InsightKind, type InsightReview,
+  defaultInsightTuning, findInsights, INSIGHT_COUNTS_DAYS, INSIGHT_KINDS, INSIGHT_LIMITS, INSIGHT_ORIGINS, INSIGHT_READ_STATES, INSIGHT_TUNING_MAX_LENGTH, insightReadsOn, isInsightActedAction,
+  isInsightDismissReason, isInsightKind, isInsightSnooze, parseInsightKey, parseInsightMuteKey, readInsightTuning, reviewDecision, snoozeUntil,
+  type Insight, type InsightKind, type InsightReads, type InsightReview, type InsightTuning,
 } from '../../shared/core/insights'
 import { companyNow } from '../../shared/core/calendar'
 import { WAIT_OVER } from '../../shared/core/core-types'
+import { implementsInterface } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { TaskSettings } from '../../shared/core/task-settings'
 import type { InsightCountRow, InsightCountsAnswer, InsightItem, InsightMarkAnswer, InsightMuteAnswer, InsightsAnswer } from '../../shared/types/insights'
@@ -43,18 +45,20 @@ import type { InsightMarkChange, InsightMarkRow } from '../ports/insights'
 import type { RecordAccessRow } from '../ports/records'
 import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
 
 export const INSIGHTS_OFF = { error: '気づきはいまオフになっています。設定でオンにすると使えます。', code: 'INSIGHTS_OFF' } as const
 export const INSIGHT_NOT_FOUND = { error: 'この気づきは見つかりませんでした。', code: 'INSIGHT_NOT_FOUND' } as const
 export const INSIGHT_MARKS_FULL = { error: '気づきの印が多すぎます。しばらくしてからもう一度お試しください。', code: 'INSIGHT_MARKS_FULL' } as const
 export const INSIGHT_COUNTS_FORBIDDEN = 'Only owners and admins can see the insight counts'
+export const BAD_INSIGHT_TUNING = { error: '気づきの細かい設定が正しくありません。アプリを最新にしてから、設定を確かめてください。', code: 'BAD_INSIGHT_TUNING' } as const
 export const BAD_INSIGHT_KEY = { error: '気づきの指定が正しくありません。', code: 'BAD_INSIGHT_KEY' } as const
 export const BAD_INSIGHT_BODY = {
   snooze: { error: '後回しの期間は「明日の朝まで」か「来週の月曜まで」から選んでください。', code: 'BAD_INSIGHT_SNOOZE' },
   dismiss: { error: '要らない理由の指定が正しくありません。', code: 'BAD_INSIGHT_REASON' },
   acted: { error: '押したボタンの指定が正しくありません。', code: 'BAD_INSIGHT_ACTION' },
+  checked: { error: '「確認した」には何も付けずに送ってください。', code: 'BAD_INSIGHT_CHECKED' },
   mute: { error: '止める気づきの種類の指定が正しくありません。', code: 'BAD_INSIGHT_MUTE' },
 } as const
 
@@ -64,10 +68,12 @@ const SCAN_MAX = 5000
 export const MARKS_PER_MEMBER = 2000
 /** The member's newest notices read for the evidence 「〇〇にお知らせ済み」. */
 const NOTICES_READ = 500
-/** The types the stage-1 rules look at: the reply kinds' (`WAIT_OVER`) and the asked kinds' (`task`). */
+/** The types the rules look at: the reply kinds' (`WAIT_OVER`), the asked kinds' and a meeting's tasks (`task`). */
 const ASKED_TYPE = 'task'
 
 export interface InsightServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   /** The member's own switch 「気づき」 (services/work-switches.ts `isOn(…, 'insights')`). */
@@ -93,39 +99,90 @@ const parseFields = (json: string | undefined): Record<string, unknown> => {
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
+/** What one reader gathered: the rows the member reads, and how many the scan looked at (for `record_cap`). */
+interface Gathered { rows: RecordAccessRow[]; scanned: number }
+const NONE: Gathered = { rows: [], scanned: 0 }
+
 export function createInsightService(deps: InsightServiceDeps) {
   const handleOf = (member: Member) => deps.companyData.forCompany(member.companyId)
 
-  /** The records the rules may look at: the member's own turns given back and what they asked others, read through their reader. */
-  function recordsFor(member: Member): { records: unknown[]; scanCapped: boolean } {
+  /**
+   * The records the rules may look at, gathered by one reader per `InsightReads` the member's kinds that are on need —
+   * each through the member's own reader (`visible`) before anything about a record is looked at.
+   */
+  function recordsFor(member: Member, tuning: InsightTuning): { records: unknown[]; scanCapped: boolean } {
     const handle = handleOf(member)
     const records = handle.records
     const types = currentTypes(records)
-    const reader = recordReader(member, handle.scopes.listWithRules())
-    const visible = (rows: RecordAccessRow[]) => ({ rows: rows.filter(r => reader.record(r) && !deps.typeOff(member.companyId, r.type)), scanned: rows.length })
-    const none = { rows: [], scanned: 0 }
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+    const visible = (rows: RecordAccessRow[]): Gathered => ({ rows: rows.filter(r => reader.record(r) && !deps.typeOff(member.companyId, r.type)), scanned: rows.length })
+    /** The records of one type in the states the rules read, where `field` names the member. */
+    const byState = (of: { type: string; states: readonly string[] }, field: string): Gathered => !types.has(of.type) ? NONE
+      : visible(records.candidates({ types: [of.type], states: [...of.states], fields: [{ name: field, values: [member.userId] }] }, SCAN_MAX))
+    const bundleTypesOf = () => [...types.entries()].filter(([, t]) => implementsInterface(t.definition, 'bundle')).map(([name]) => name)
+    const openStates = (type: string) => {
+      const def = types.get(type)?.definition
+      return def ? def.states.filter(s => !def.final.includes(s)) : []
+    }
 
-    const replyTypes = Object.keys(WAIT_OVER).filter(t => types.has(t))
-    const replyStates = [...new Set(replyTypes.flatMap(t => [WAIT_OVER[t].personTurn, WAIT_OVER[t].aiTurn]))]
-    const mine = replyTypes.length === 0 ? none : visible(records.candidates({
-      types: replyTypes, states: replyStates, fields: [{ name: 'assignee', values: [member.userId] }],
-    }, SCAN_MAX))
-    const task = types.get(ASKED_TYPE)?.definition
-    const openTaskStates = task ? task.states.filter(s => !task.final.includes(s)) : []
-    const asked = openTaskStates.length === 0 ? none : visible(records.candidates({
-      types: [ASKED_TYPE], states: openTaskStates, fields: [{ name: 'requested_by', values: [member.userId] }],
-    }, SCAN_MAX))
+    /** One reader per thing the kinds read (`INSIGHT_READS`); a new kind reading something new adds one here. */
+    const READERS: Record<InsightReads, () => Gathered> = {
+      // The clock's given-back turns where the member is the assignee.
+      given_back: () => {
+        const replyTypes = Object.keys(WAIT_OVER).filter(t => types.has(t))
+        const replyStates = [...new Set(replyTypes.flatMap(t => [WAIT_OVER[t].personTurn, WAIT_OVER[t].aiTurn]))]
+        return replyTypes.length === 0 ? NONE : visible(records.candidates({
+          types: replyTypes, states: replyStates, fields: [{ name: 'assignee', values: [member.userId] }],
+        }, SCAN_MAX))
+      },
+      // The open やること the member asked (someone else: the rules check the assignee).
+      asked: () => {
+        const states = openStates(ASKED_TYPE)
+        return states.length === 0 ? NONE : visible(records.candidates({
+          types: [ASKED_TYPE], states, fields: [{ name: 'requested_by', values: [member.userId] }],
+        }, SCAN_MAX))
+      },
+      // The pending 承認のお願い waiting on the member: their `next_actor`, else (none set) their `assignee` — the rule's
+      // own order (`approvalWaiting`), so the two never disagree.
+      approvals: () => {
+        const of = INSIGHT_READ_STATES.approval
+        if (!types.has(of.type)) return NONE
+        const actor = records.candidates({ types: [of.type], states: [...of.states], fields: [{ name: 'next_actor', values: [member.userId] }] }, SCAN_MAX)
+        const assigned = records.candidates({ types: [of.type], states: [...of.states], fields: [{ name: 'assignee', values: [member.userId] }, { name: 'next_actor', values: [null] }] }, SCAN_MAX)
+        const got = visible([...actor, ...assigned])
+        return { rows: got.rows, scanned: Math.max(actor.length, assigned.length) }
+      },
+      // The 返事のお願い the member owes (their turn, or their AI preparing the reply).
+      unanswered: () => byState(INSIGHT_READ_STATES.replyOwed, 'assignee'),
+      // The open やること assigned to the member (the rules keep those with a meeting origin).
+      meeting_tasks: () => byState(INSIGHT_READ_STATES.taskUntouched, 'assignee'),
+      // The open まとまり (any type implementing `bundle`) the member is 責任者 of.
+      bundles: () => {
+        const bundleTypes = bundleTypesOf()
+        const states = [...new Set(bundleTypes.flatMap(openStates))]
+        if (bundleTypes.length === 0 || states.length === 0) return NONE
+        // A deal of a connection that was replaced is no 案件 of today's (plugins.md "Old connection"): never stalled.
+        const old = new Set(handle.plugins.oldConnectionRecordIds())
+        const got = visible(records.candidates({ types: bundleTypes, states, fields: [{ name: 'owner', values: [member.userId] }] }, SCAN_MAX))
+        return { rows: got.rows.filter(r => !old.has(r.id)), scanned: got.scanned }
+      },
+    }
+    const gathered = insightReadsOn(tuning).map(r => READERS[r]())
     // A query that filled its scan may have left readable records unread: said as `record_cap`, never how many.
-    const scanCapped = mine.scanned >= SCAN_MAX || asked.scanned >= SCAN_MAX
+    const scanCapped = gathered.some(g => g.scanned >= SCAN_MAX)
     const seen = new Set<string>()
     // One more than a read looks at, so the rules can say `record_cap`.
-    const rows = [...mine.rows, ...asked.rows].filter(r => !seen.has(r.id) && (seen.add(r.id), true)).slice(0, INSIGHT_LIMITS.recordsPerRead + 1)
+    const rows = gathered.flatMap(g => g.rows).filter(r => !seen.has(r.id) && (seen.add(r.id), true)).slice(0, INSIGHT_LIMITS.recordsPerRead + 1)
     if (rows.length === 0) return { records: [], scanCapped }
     const ids = rows.map(r => r.id)
     const states = new Map(records.states(ids).map(s => [s.recordId, s]))
 
-    // The AI's drafts each record links (`prepared`), only those the member reads.
-    const preparedLinks = records.linksFrom(ids).filter(l => l.name === 'prepared' && l.targetId !== null)
+    // The AI's drafts each record links (`prepared`), only those the member reads; the origins the rules ask about, only
+    // when the member reads what they point to (a meeting they do not read is never said to be there).
+    const outLinks = records.linksFrom(ids)
+    const preparedLinks = outLinks.filter(l => l.name === 'prepared' && l.targetId !== null)
+    const originLinks = outLinks.filter(l => INSIGHT_ORIGINS.includes(l.name) && l.targetId !== null)
+    const originsRead = new Set(records.byIds([...new Set(originLinks.map(l => l.targetId as string))]).filter(r => reader.record(r)).map(r => r.id))
     const targets = new Map(records.byIds([...new Set(preparedLinks.map(l => l.targetId as string))]).filter(r => reader.record(r)).map(r => [r.id, r]))
     const targetStates = new Map(records.states([...targets.keys()]).map(s => [s.recordId, s]))
 
@@ -141,6 +198,8 @@ export function createInsightService(deps: InsightServiceDeps) {
         fields: parseFields(state?.fields),
         ledger: records.ledger(r.id).map(e => ({ version: e.version, action: e.action, actorId: e.actorId, at: e.at, fromState: e.fromState, toState: e.toState })),
         prepared,
+        origins: [...new Set(originLinks.filter(l => l.sourceId === r.id && originsRead.has(l.targetId as string)).map(l => l.name))],
+        bundle: !!def && implementsInterface(def, 'bundle'),
       }
     }) }
   }
@@ -180,7 +239,7 @@ export function createInsightService(deps: InsightServiceDeps) {
   function reads(member: Member, recordId: string): boolean {
     const handle = handleOf(member)
     if (!handle.records.settings().enabled) return false
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     return handle.records.byIds([recordId]).some(r => reader.record(r) && !deps.typeOff(member.companyId, r.type))
   }
 
@@ -208,15 +267,15 @@ export function createInsightService(deps: InsightServiceDeps) {
     return ok({ key: row.key, state: row.state === 'surfaced' ? 'acted' : row.state, snoozeUntil: row.snoozeUntil })
   }
 
-  function build(member: Member, writeReview: boolean): InsightsAnswer {
+  function build(member: Member, writeReview: boolean, tuning: InsightTuning): InsightsAnswer {
     if (!deps.insightsOn(member.companyId, member.userId)) return empty()
     const handle = handleOf(member)
     if (!handle.records.settings().enabled) return empty()
     const nowMs = deps.clock.nowMs()
     const timeZone = deps.timeZoneOf(member.companyId)
     const companyHolidays = deps.settingsOf(member.companyId).companyHolidays.map(h => h.date)
-    const read = recordsFor(member)
-    const found = findInsights({ memberId: member.userId, nowMs, timeZone, companyHolidays, records: read.records, notices: noticesFor(member) })
+    const read = recordsFor(member, tuning)
+    const found = findInsights({ memberId: member.userId, nowMs, timeZone, companyHolidays, records: read.records, notices: noticesFor(member), tuning })
     if (read.scanCapped && !found.coverage.includes('record_cap')) found.coverage.push('record_cap')
     // Ids only (server.md "Request log"): which company and member, never a title or a record.
     if (found.coverage.includes('partial')) console.warn(`[insights] some records of company ${member.companyId} could not be judged for user ${member.userId}; left out and said`)
@@ -230,6 +289,7 @@ export function createInsightService(deps: InsightServiceDeps) {
       const decision = reviewDecision({
         nowMs, timeZone, companyHolidays, absentToday, insights: found.items,
         marks: marks.filter(m => parseInsightMuteKey(m.key) === null).map(markForRules), mutedKinds, surfaces,
+        perDay: { fresh: tuning.freshPerDay, desktop: tuning.desktopPerDay },
       })
       return { decision, surfaces, mutedKinds }
     }
@@ -266,6 +326,7 @@ export function createInsightService(deps: InsightServiceDeps) {
       pending: decision.pending,
       review: { due: dueNow, fresh: reviewed ? decision.fresh : [], desktop: reviewed && decision.desktop },
       mutedKinds,
+      watching: INSIGHT_KINDS.filter(k => tuning.kinds[k].on),
     }
   }
 
@@ -274,8 +335,27 @@ export function createInsightService(deps: InsightServiceDeps) {
      * GET …/me/insights: the member's own, built now. **Writes nothing** (a GET never does: another site could
      * make the browser send one): what a review would add is left in `pending` and said by `review.due`.
      */
-    list(member: Member): InsightsAnswer {
-      return build(member, false)
+    list(member: Member, tuning: InsightTuning = defaultInsightTuning()): InsightsAnswer {
+      return build(member, false, tuning)
+    },
+
+    /**
+     * The member's tuning as the app sent it (owner decision 2026-12-15: kept in their app, never here): a GET's
+     * `tuning` query (JSON text) or the review's body `{ tuning }`. Left out → the defaults; anything `readInsightTuning`
+     * refuses (out of bounds, an unknown key, not JSON, too long) → 400 `BAD_INSIGHT_TUNING`, nothing read or written.
+     */
+    tuningOf(raw: { query?: string | undefined; body?: unknown }): Outcome<InsightTuning> {
+      const bad = refuse('bad-request', BAD_INSIGHT_TUNING.error, { code: BAD_INSIGHT_TUNING.code })
+      let value: unknown
+      if (raw.query !== undefined) {
+        if (raw.query.length > INSIGHT_TUNING_MAX_LENGTH) return bad
+        try { value = JSON.parse(raw.query) as unknown } catch { return bad }
+      } else if (raw.body !== undefined) {
+        if (!isObject(raw.body) || Object.keys(raw.body).some(k => k !== 'tuning')) return bad
+        value = raw.body.tuning
+      }
+      const tuning = readInsightTuning(value)
+      return tuning ? ok(tuning) : bad
     },
 
     /**
@@ -284,8 +364,8 @@ export function createInsightService(deps: InsightServiceDeps) {
      * allowance; else nothing is written and the answer is GET's. Compare-and-set on the last review, so two PCs
      * (or the same press twice) within one window count once.
      */
-    review(member: Member): InsightsAnswer {
-      return build(member, true)
+    review(member: Member, tuning: InsightTuning = defaultInsightTuning()): InsightsAnswer {
+      return build(member, true, tuning)
     },
 
     /** POST …/me/insights/:key/snooze { until } — 後回し until tomorrow's 09:00 or next Monday's. */
@@ -303,6 +383,19 @@ export function createInsightService(deps: InsightServiceDeps) {
         const reason = body === null || body === undefined ? undefined : isObject(body) ? body.reason : null
         if (reason !== undefined && !isInsightDismissReason(reason)) return refuse('bad-request', BAD_INSIGHT_BODY.dismiss.error, { code: BAD_INSIGHT_BODY.dismiss.code })
         return ok({ state: 'dismissed', reason: reason ?? null })
+      })
+    },
+
+    /**
+     * POST …/me/insights/:key/checked (no body, or `{}`) — 確認した (owner decision 2026-12-15): put away as 要らない is,
+     * without a reason, counted apart from it (`INSIGHT_CHECKED_REASON`).
+     */
+    checked(member: Member, key: unknown, body: unknown): Outcome<InsightMarkAnswer> {
+      return mark(member, key, () => {
+        if (body !== undefined && !(isObject(body) && Object.keys(body).length === 0)) {
+          return refuse('bad-request', BAD_INSIGHT_BODY.checked.error, { code: BAD_INSIGHT_BODY.checked.code })
+        }
+        return ok({ state: 'checked' })
       })
     },
 
@@ -336,7 +429,8 @@ export function createInsightService(deps: InsightServiceDeps) {
       for (const r of handleOf(member).insights.dailyCounts(from, to)) {
         if (!fromEnoughMembers(r.members) || !isInsightKind(r.kind)) continue
         const at = `${r.day} ${r.kind}`
-        const row = rows.get(at) ?? { day: r.day, kind: r.kind, surfaced: null, acted: null, snoozed: null, dismissed: null }
+        // 確認した (`checked`) is added only when it has a figure: the field is additive (an admin build before it never reads it).
+        const row: InsightCountRow = rows.get(at) ?? { day: r.day, kind: r.kind, surfaced: null, acted: null, snoozed: null, dismissed: null }
         row[r.event] = r.count
         rows.set(at, row)
       }

@@ -17,6 +17,7 @@
 import { join } from 'path'
 import { GOOGLE_HOSTS } from '../../shared/core/google'
 import { SLACK_HOSTS } from '../../shared/core/slack'
+import { MIN_APP_VERSION_RE } from '../../shared/core/client-version'
 
 export const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), 'data')
 export const REPOS_DIR = process.env.REPOS_DIR || join(DATA_DIR, 'repos')
@@ -91,6 +92,24 @@ export const BROKER_KEY_CHECK = process.env.BROKER_KEY_CHECK?.trim().toLowerCase
 export const BROKER_DAY_UTC_OFFSET_MINUTES = Number.isFinite(Number(process.env.BROKER_DAY_UTC_OFFSET_MINUTES)) && process.env.BROKER_DAY_UTC_OFFSET_MINUTES
   ? Number(process.env.BROKER_DAY_UTC_OFFSET_MINUTES)
   : 540
+
+/** A member's sends through ACB per company day when `MAIL_DAILY_SEND_LIMIT` says nothing usable (owner decision 2026-12-14). */
+export const MAIL_DAILY_SEND_LIMIT_DEFAULT = 300
+
+/**
+ * How many sends (mails and Slack replies, outbound-mail.md "Daily send limit") one member may start per company day:
+ * `MAIL_DAILY_SEND_LIMIT` (1–100000), else the default — never unlimited. Read once when the app is built.
+ */
+export function mailDailySendLimit(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  return wholeNumberSetting(env, 'MAIL_DAILY_SEND_LIMIT', 1, 100_000, MAIL_DAILY_SEND_LIMIT_DEFAULT)
+}
+
+/** A whole-number env setting within min–max; anything else (unset, blank, a typo, out of range) is the fallback. */
+function wholeNumberSetting(env: Readonly<Record<string, string | undefined>>, name: string, min: number, max: number, fallback: number): number {
+  const raw = env[name]
+  const n = Number(raw)
+  return raw !== undefined && raw.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback
+}
 
 /**
  * Who may create companies: `operator` (default), later `approved` /
@@ -295,6 +314,19 @@ export function appDownloadUrl(env: NodeJS.ProcessEnv = process.env): string | n
 }
 
 /**
+ * The oldest desktop app this server still answers (`MIN_APP_VERSION`, e.g. `0.8.0`; server.md "The minimum app
+ * version"). Unset or empty = off (every app answered, as before). Anything but `major.minor.patch` throws: index.ts
+ * reads it at start, so a mistyped value stops the server instead of locking every member out or doing nothing.
+ * Read per call (tests set it).
+ */
+export function minAppVersion(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  const raw = env.MIN_APP_VERSION?.trim()
+  if (!raw) return null
+  if (!MIN_APP_VERSION_RE.test(raw)) throw new Error('MIN_APP_VERSION must be major.minor.patch (e.g. 0.8.0), or empty for no minimum')
+  return raw
+}
+
+/**
  * `TRUSTED_PROXIES`: the peers whose `X-Forwarded-For` names the client (default loopback). Read by the webhook
  * intake's and the Slack events' address limits and by sign-in's per-address limit (lib/address-limit.ts
  * `withClientAddress`): one list, so every limit counts a client the same way (deployment.md).
@@ -317,15 +349,39 @@ export function trustedProxies(env: Readonly<Record<string, string | undefined>>
 export function webhookAddressLimits(env: Readonly<Record<string, string | undefined>> = process.env): {
   failuresPerMinute: number; requestsPerMinute: number; maxAddresses: number; trustedProxies: string[]
 } {
-  const read = (name: string, min: number, max: number, fallback: number) => {
-    const raw = env[name]
-    const n = Number(raw)
-    return raw !== undefined && raw.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback
-  }
+  const read = (name: string, min: number, max: number, fallback: number) => wholeNumberSetting(env, name, min, max, fallback)
   return {
     failuresPerMinute: read('ACB_WEBHOOK_FAILURES_PER_MINUTE', 1, 100_000, 60),
     requestsPerMinute: read('ACB_WEBHOOK_REQUESTS_PER_MINUTE', 1, 1_000_000, 600),
     maxAddresses: read('ACB_WEBHOOK_LIMIT_ADDRESSES', 100, 1_000_000, 10_000),
     trustedProxies: trustedProxies(env),
   }
+}
+
+/**
+ * The limits on receiving a push (push-check.md "Limits on receiving", owner decision 2026-12-14):
+ * - `PUSH_MAX_SIZE` (default `20GB`): one push's data at most; git-http hands it to every receive-pack as
+ *   `receive.maxInputSize`, so git stops reading there (chunked uploads included) and nothing lands.
+ * - `PUSH_MIN_FREE_DISK` (default `10GB`): no push is received while the disk holding REPOS_DIR has less free.
+ * A size is a whole number with an optional unit `KB` / `MB` / `GB` / `TB` (1024-based; no unit = bytes), above 0
+ * (git reads 0 as "no limit"). Anything else throws: index.ts reads it at start, so a typo stops the server instead of
+ * leaving pushes unlimited. Read per call (tests set their own).
+ */
+export function pushLimits(env: Readonly<Record<string, string | undefined>> = process.env): { maxPushBytes: number; minFreeDiskBytes: number } {
+  return {
+    maxPushBytes: sizeSetting(env, 'PUSH_MAX_SIZE', 20 * GIB),
+    minFreeDiskBytes: sizeSetting(env, 'PUSH_MIN_FREE_DISK', 10 * GIB),
+  }
+}
+
+const SIZE_UNITS: Record<string, number> = { '': 1, B: 1, KB: 1024, MB: MIB, GB: GIB, TB: 1024 * GIB }
+
+function sizeSetting(env: Readonly<Record<string, string | undefined>>, name: string, fallback: number): number {
+  const raw = env[name]?.trim()
+  if (!raw) return fallback
+  const m = /^(\d+)\s*([A-Za-z]*)$/.exec(raw)
+  const unit = m ? SIZE_UNITS[m[2].toUpperCase()] : undefined
+  const bytes = m && unit !== undefined ? Number(m[1]) * unit : NaN
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error(`${name} must be a size above 0 such as 20GB or 500MB, or empty for the default`)
+  return bytes
 }

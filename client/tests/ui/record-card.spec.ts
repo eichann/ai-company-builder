@@ -10,7 +10,7 @@ test('a meeting: the summary as its body, 決めたこと and やること apart
   const card = page.getByTestId('record-card')
   const body = card.getByRole('article')
   await expect(body.getByRole('region', { name: '要約' })).toContainText('窓口を2つから3つに増やす方向で合意')
-  await expect(card).toContainText('参加 佐藤・阿部・社外 2人')
+  await expect(card).toContainText('参加 佐藤・阿部・会社のアドレス以外の人 2人')
   await expect(card.locator('[data-seen]')).toHaveText('営業部のみんな')
   await expect(body.getByRole('region', { name: '決めたこと' })).toContainText('窓口は3つにする')
   await expect(body.getByRole('region', { name: 'やること' })).toContainText('宿題 4')

@@ -1,5 +1,5 @@
-import React, { memo, useMemo } from 'react'
-import Markdown from 'react-markdown'
+import React, { lazy, memo, Suspense, useMemo } from 'react'
+import Markdown, { defaultUrlTransform } from 'react-markdown'
 import { useAppStore } from '../../../stores/appStore'
 import { chatMarkdownSafety } from '../chatMarkdownSafety'
 import { splitMarkdownBlocks } from '../markdownBlocks'
@@ -9,6 +9,7 @@ import { diagramOf } from '../diagrams'
 import { ChatPageCard } from './ChatPageCard'
 import { pageCardOf } from '../pageCards'
 import { CHAT_MARKDOWN_CLASS } from '../richReply'
+import { keepRecordMentions, recordMentionOf } from '../../../../shared/record-mentions'
 
 interface MarkdownMessageProps {
   content: string
@@ -17,11 +18,18 @@ interface MarkdownMessageProps {
 type Components = Record<string, unknown>
 
 const remarkPlugins = [...chatMarkdownSafety.remarkPlugins]
+// A record the AI names (`acb-record:<id>`) keeps its address to reach RecordMention; every other one is checked as before.
+const urlTransform = keepRecordMentions(defaultUrlTransform)
+// Loaded with the first reply that names a record (the startup bundle's budget); until then it reads 「記録」 as while asked.
+const RecordMention = lazy(() => import('./RecordMention').then(m => ({ default: m.RecordMention })))
+const MENTION_LOADING = <span data-record-mention="pending" className="text-text-muted">記録</span>
 
 function makeComponents(isDark: boolean, highlight: boolean, rootPath: string | undefined): Components {
   return {
     ...chatMarkdownSafety.components,
     a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+      const mention = recordMentionOf(href)
+      if (mention) return <Suspense fallback={MENTION_LOADING}><RecordMention recordId={mention.recordId} /></Suspense>
       // A link to an HTML page of the company folder is a card that shows it in the HTML viewer (pageCards.ts).
       const card = pageCardOf(href, rootPath)
       if (card) return <ChatPageCard card={card}>{children}</ChatPageCard>
@@ -72,7 +80,7 @@ function makeComponents(isDark: boolean, highlight: boolean, rootPath: string | 
 const MarkdownBlockView = memo(function MarkdownBlockView({ text, components }: { text: string; components: Components }) {
   return (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    <Markdown remarkPlugins={remarkPlugins} skipHtml={chatMarkdownSafety.skipHtml} components={components as any}>
+    <Markdown remarkPlugins={remarkPlugins} skipHtml={chatMarkdownSafety.skipHtml} urlTransform={urlTransform} components={components as any}>
       {text}
     </Markdown>
   )

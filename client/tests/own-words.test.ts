@@ -9,6 +9,7 @@
  * - a fragment counts as the person's own words only when it is verbatim in one of their texts of this turn.
  */
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import { createOwnWordsMarks, isSendPress } from '../electron/features/chat/own-words'
@@ -146,7 +147,7 @@ test('a line the app inserted is never the person\'s latest words', () => {
 async function chatTurn(body: Record<string, unknown>, marks?: ReturnType<typeof createOwnWordsMarks>) {
   const { startChatServer } = await import('../electron/chat-server')
   const asked: Array<boolean | undefined> = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),

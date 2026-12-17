@@ -27,6 +27,8 @@ export interface InsightsState {
   /** Found, waiting for the next review (見直し) to be added. */
   pending: number
   mutedKinds: InsightKind[]
+  /** The kinds the server looked for (the member's tuning; an older server: those on by default). */
+  watching: InsightKind[]
   /**
    * The server could not be reached since `checkedAt` (off line, or it failed): what is shown is that answer, kept;
    * the panel says so (`insightsUncheckedLines`) and offers to open only.
@@ -35,13 +37,15 @@ export interface InsightsState {
 }
 
 export const NO_INSIGHTS: InsightsState = Object.freeze({
-  available: false, checkedAt: '', coverage: [], items: [], pending: 0, mutedKinds: [], unreached: false,
+  available: false, checkedAt: '', coverage: [], items: [], pending: 0, mutedKinds: [], watching: [], unreached: false,
 }) as InsightsState
 
 /** A card's press the server keeps (the member's own; it never changes a record). */
 export type InsightMarkInput =
   | { mark: 'snooze'; until: InsightSnooze }
   | { mark: 'dismiss'; reason?: InsightDismissReason }
+  /** 確認した: put away as 要らない is, no reason, counted apart (server `…/checked`). */
+  | { mark: 'checked' }
   | { mark: 'acted'; action: InsightActedAction }
 
 export type InsightMarkResult =
@@ -54,13 +58,17 @@ export type InsightMarkResult =
  */
 export const INSIGHTS_SWITCH_TEXT =
   '返事が来ていない・頼んだことが引き受けられていないなど、止まったままのものを、受け箱のいちばん上の「気づき」で知らせます。' +
-  '見るのはあなたが見られる記録だけで、何かを変えることはありません。新しく見つかると Mac の通知が出ます（1日2回まで、営業日の 9:00〜18:00）。' +
+  '見るのはあなたが見られる記録だけで、何かを変えることはありません。新しく見つかると Mac の通知が出ます（初めは1日2回まで、営業日の 9:00〜18:00）。' +
+  'オンにすると、出す種類・何日たったら出すか・1日の数を下で変えられます（このパソコンだけに残ります）。' +
   'この設定はあなただけのものです。'
 
 export const INSIGHTS_OFFLINE_TEXT = 'サーバーにつながらないため、いまは気づきの印を付けられません。'
 
 /** No answer of the server's check yet (it could not be reached): nothing is known, so nothing is said to be fine. */
 export const INSIGHTS_NOT_CHECKED_LINE = 'まだサーバーで確かめられていません。気になることがあるかどうかは、つながってから分かります'
+
+/** The kinds watched now: what the server looked for, without the ones the member muted (「この種類は出さない」). */
+export const insightsWatching = (state: InsightsState): InsightKind[] => state.watching.filter(k => !state.mutedKinds.includes(k))
 
 /**
  * The head row's line when no card is shown (design §2-4: never only 「いまは気になることはありません」 — the check time and
@@ -69,6 +77,7 @@ export const INSIGHTS_NOT_CHECKED_LINE = 'まだサーバーで確かめられ�
  */
 export function insightsQuietHeadline(state: InsightsState): string {
   if (!state.checkedAt) return 'まだ確かめられていません'
+  if (insightsWatching(state).length === 0) return '見張っている種類がありません'
   if (state.unreached) return '気になることは見つかっていません'
   return insightsHeadline(0)
 }

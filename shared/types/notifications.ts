@@ -51,6 +51,12 @@ export const NOTIFICATION_KINDS = [
   // with ［元に戻す］. An app released before it shows the server's text, without the button.
   'mail_left_inbox',
   'mail_archived',
+  // A meeting time her own reply settled, put on her own calendar (owner decision 2026-12-16, inbox.md "A meeting time
+  // settled by her reply"), with ［元に戻す］ (the event deleted). An app released before it shows the server's text.
+  'calendar_added',
+  // No event put for that time: her calendar had something else over it by then (owner decision 2026-12-16, inbox.md
+  // "A meeting time the AI chose for a reply"). A line only, no undo. An app released before it shows the server's text.
+  'calendar_not_added',
   // ── lane B ▲
   // lane C ▼ (reserved: role_unassigned)
   // ── lane C ▲
@@ -112,6 +118,12 @@ export const NOTIFICATION_KINDS = [
   // else its assignee; never final, the AI's turn or a proposal) who can read it, at most once per record × recipient × company day (key `nudged:<record>:<day>`). No
   // text is stored: built when read. An app released before it keeps it (it has a record) and shows the server's text.
   'nudged',
+  // The server refused a member's sync (push-check.md "Limits on receiving"): its disk was under the floor (key
+  // `push_refused:disk_low:<day>`, once per company day) or one push was over the size limit (key
+  // `push_refused:too_large:<day>:<member>`, the member its actor). To owners / admins only, about no record; built when
+  // read. An app built before it drops it (its watcher keeps a notice about no record only for the kinds it knows):
+  // owners / admins see it once their app is updated; the refusal itself does not depend on it.
+  'push_refused',
   'others',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
@@ -144,6 +156,8 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   replied_done: 'あなたが返事をしたので、AI がやることを完了にした',
   mail_left_inbox: 'Gmail でアーカイブしたメールを、ACB でも閉じた',
   mail_archived: 'ACB で済んだメールを、Gmail でもアーカイブした',
+  calendar_added: '返事で決まった打ち合わせの日時を、あなたのカレンダーに入れた',
+  calendar_not_added: '返事で決まった日時に別の予定が入っていたので、カレンダーには入れなかった',
   // ── lane B ▲
   // lane C ▼
   // ── lane C ▲
@@ -162,6 +176,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   company_restored: '会社のデータをバックアップから戻したため、自動の仕事を止めた（管理者だけ）',
   browser_shape_changed: 'ブラウザ操作で管理者の確かめが要る（サイトの形・Skill。管理者だけ）',
   nudged: '担当していることについて、社内の人から催促が届いた',
+  push_refused: 'サーバーが同期を受け取れなかった（空き容量・一度に送れる量。管理者だけ）',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
 
@@ -190,6 +205,8 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   replied_done: true,
   mail_left_inbox: true,
   mail_archived: true,
+  calendar_added: true,
+  calendar_not_added: true,
   // ── lane B ▲
   // lane C ▼
   // ── lane C ▲
@@ -208,6 +225,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   company_restored: true,
   browser_shape_changed: true,
   nudged: true,
+  push_refused: true,
   others: false,
 }
 
@@ -219,11 +237,12 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
  * Notices whose row offers ［元に戻す］: the undo of exactly the entry they tell of (the server refuses
  * when something changed since). `replied_done`: the member's own AI completed their task;
  * `mail_left_inbox` / `mail_archived`: the inbox closed a mail / archived it in the mailbox (its
- * assignee may undo those: `UNDO_BY_ASSIGNEE`).
+ * assignee may undo those: `UNDO_BY_ASSIGNEE`); `calendar_added`: a meeting time her reply settled put on her calendar
+ * (its undo deletes the event).
  */
-export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived']
+export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']
 
-export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed']
+export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused']
 
 /** A scheduled job's occurrence notices (jobs.md "Notices"): key `<kind>:<job id>:<occurrence id>`. */
 export const JOB_OCCURRENCE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['job_expired', 'job_skipped', 'job_failed']

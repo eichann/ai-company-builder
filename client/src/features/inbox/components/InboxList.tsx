@@ -12,6 +12,7 @@ import { useIsNarrowerThan } from '../../../shared/hooks/useIsNarrowerThan'
 import { shortDue, type RowButton } from '../../../../shared/notifications-app'
 import { countText, type InboxFilter, type InboxItem, type InboxTone } from '../model'
 import { foldKinds, INBOX_KINDS, type InboxKind, type InboxSections } from '../workModel'
+import { shortWhen } from '../../../shared/lib/shortWhen'
 
 /**
  * The chips switch what is shown; they carry no count for あなた待ち and 新着 (owner decision 2026-11-28, 11番-7): those two
@@ -143,13 +144,6 @@ export function InboxRow({ item, buttons = [], current, onOpen, onSeen, onButton
       </span>
     </li>
   )
-}
-
-/** 「9:08」 today, else 「12/1」 (this PC's clock: it only says when). */
-function shortWhen(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toDateString() === new Date().toDateString() ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : `${d.getMonth() + 1}/${d.getDate()}`
 }
 
 interface LineProps {

@@ -354,6 +354,7 @@ const api: Partial<ElectronAPI> = {
   exists: async (path: string) => path === ROOT || path === OTHER_ROOT || path in DISK || path in FILES,
   // Opening a company registers its folder (the title bar's switch, features/company/reopen.ts).
   registerAllowedRoot: async (folder: string) => { record('registerAllowedRoot', [folder]); return { success: true } },
+  openCompanyFolder: async (companyId: string, folder: string) => { record('openCompanyFolder', [companyId, folder]); return { success: true } },
   // 「ブラウザ操作」 ships switched off: the real screen's inbox must never read the plans (agent-browser.md).
   listBrowserPlans: async (companyId: string) => { record('listBrowserPlans', [companyId]); return { ok: true, inbox: { plans: [], unsure: [] } } },
   getCompanies: async () => {
@@ -801,7 +802,7 @@ if (params.get('insights')) {
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const insightsState = (): InsightsState => mode === 'off'
     ? NO_INSIGHTS
-    : { available: true, checkedAt: mode === 'unchecked' ? '' : `${today}T${mode === 'offline' || mode === 'empty-offline' ? '14:05' : '14:30'}`, coverage: [], items, pending: 0, mutedKinds: [], unreached: mode === 'offline' || mode === 'empty-offline' || mode === 'unchecked' }
+    : { available: true, checkedAt: mode === 'unchecked' ? '' : `${today}T${mode === 'offline' || mode === 'empty-offline' ? '14:05' : '14:30'}`, coverage: [], items, pending: 0, mutedKinds: [], watching: mode === 'empty-none-watched' ? [] : ['nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted'], unreached: mode === 'offline' || mode === 'empty-offline' || mode === 'unchecked' }
   Object.assign(api, {
     getInsightsState: async (companyId: string) => { record('getInsightsState', [companyId]); return insightsState() },
     refreshInsights: async (companyId: string) => { record('refreshInsights', [companyId]); return insightsState() },

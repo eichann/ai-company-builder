@@ -97,11 +97,12 @@ test('Claude Code: a read-only turn has only its read and question tools (an all
   connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x', ownTools: 'read' })
   const tomari = options()
   // An allowlist: a tool a newer CLI adds (Monitor, PowerShell …) is not given by default.
-  assert.deepEqual([...tomari.tools].sort(), ['AskUserQuestion', 'Glob', 'Grep', 'Read', 'ToolSearch'])
-  assert.deepEqual(tomari.tools, [...CLAUDE_READ_ONLY_TOOLS])
+  // …and the sub-agent tool, held to its read-only helper (tests/subagents.test.ts).
+  assert.deepEqual([...tomari.tools].sort(), ['Agent', 'AskUserQuestion', 'Glob', 'Grep', 'Read', 'Task', 'ToolSearch'])
+  assert.deepEqual(tomari.tools, [...CLAUDE_READ_ONLY_TOOLS, 'Agent', 'Task'])
   assert.equal(tomari.strictMcpConfig, true, 'the member\'s connectors, .mcp.json and plugins\' MCP servers are not loaded')
   const deny: string[] = tomari.settings.permissions.deny
-  for (const name of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch', 'Skill', 'Task', 'Agent']) assert.ok(deny.includes(name), name)
+  for (const name of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch', 'Skill']) assert.ok(deny.includes(name), name)
   // An ordinary turn keeps everything.
   connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x' })
   const ordinary = options()

@@ -53,6 +53,11 @@ export interface SlackSignal {
   senderName: string | null
   /** From a channel shared with another organisation (Slack Connect) or a sender of another workspace: an outside message. */
   external: boolean
+  /**
+   * `own` only: whom the member's message mentions (Slack user ids; a user group as `!subteam:<id>`, @channel / @here /
+   * @everyone as `!<name>`) — whether it is her reply to the one who wrote (`shared/core/reply-seen.ts`). Ids only.
+   */
+  mentions?: string[]
 }
 
 export type SlackEventAnswer =
@@ -78,6 +83,11 @@ export interface SlackEventsDeps {
   names?: Pick<SlackNames, 'nameOf'>
   /** Warnings (reason codes and ids only); default console. */
   log?: Pick<Console, 'warn'>
+}
+
+/** User groups and @channel / @here / @everyone a message names (`<!subteam^S…>`, `<!here>`): ids and fixed words only. */
+function groupMentionsOf(text: string): string[] {
+  return [...text.matchAll(/<!(subteam\^[A-Z0-9]{2,32}|channel|here|everyone)(\|[^>]*)?>/g)].map(m => `!${m[1].replace('^', ':')}`)
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -134,7 +144,7 @@ export function createSlackEvents(deps: SlackEventsDeps) {
     const self = sender && (isDm || threaded) ? memberOf(companyId, sender) : null
     if (self) {
       members.add(self)
-      out.push({ ...base, userId: self, kind: 'own' })
+      out.push({ ...base, userId: self, kind: 'own', mentions: [...new Set([...mentioned.filter(u => u !== sender), ...groupMentionsOf(text)])] })
     }
     for (const [slackUser, kind] of kinds) {
       const userId = memberOf(companyId, slackUser)

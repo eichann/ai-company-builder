@@ -45,3 +45,21 @@ export interface CalendarUpcoming {
   events: CalendarUpcomingEvent[]
   reason: CalendarTodayReason | null
 }
+
+/**
+ * `GET /api/records-ai/calendar/busy?from=&to=` — when the member is taken in [from, to) on their own calendar,
+ * read now (nothing stored), for the AI's `calendar_free_slots` (`calendar.md` "Free slots for the AI"). The times
+ * only: never a title, a place, attendees or an id. Not being able to read is not an error: `busy` is empty and
+ * `reason` says why — and then no time may be called free.
+ */
+export interface CalendarBusyView {
+  /** The span read, ISO 8601 UTC. */
+  from: string
+  to: string
+  timeZone: string
+  /** Taken times, sorted, overlapping ones merged; ISO 8601 UTC. */
+  busy: Array<{ start: string; end: string }>
+  /** The company's own holidays within the span (weekends and public holidays are the rule's own). */
+  companyHolidays: string[]
+  reason: CalendarTodayReason | null
+}

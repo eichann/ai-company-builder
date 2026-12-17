@@ -29,14 +29,19 @@ import type { AddressInfo } from 'net'
 import { serve, type ServerType } from '@hono/node-server'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
+import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
-const currentUser = vi.hoisted(() => ({ id: null as string | null }))
+// `of`: each request's user, fixed at its first read (the answer gate reads it again after the handler; requests overlap here).
+const currentUser = vi.hoisted(() => ({ id: null as string | null, of: new WeakMap<Request, string | null>() }))
 vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@example.com`, name: currentUser.id, image: null, emailVerified: true } : null),
+  getUserFromRequest: vi.fn().mockImplementation(async (req: Request) => {
+    if (!currentUser.of.has(req)) currentUser.of.set(req, currentUser.id)
+    const id = currentUser.of.get(req)
+    return id ? { id: id, email: `${id}@example.com`, name: id, image: null, emailVerified: true } : null
+  }),
   getUsersByIds: vi.fn().mockReturnValue(new Map()),
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
@@ -75,6 +80,7 @@ const ACK = ['confidence', 'next_step']
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, services: any, db: any
 let fake: FakeHubSpot
+const arrival: { on: ((method: string, path: string) => void) | null } = { on: null }
 let server: ServerType
 let kekDir: string, shelfDir: string
 const owner = { companyId: CO, userId: 'ap-owner', role: 'owner' }
@@ -115,7 +121,8 @@ async function aiAsksAmount(externalId: string, amount: number, note = '先方�
 beforeAll(async () => {
   fake = createFakeHubSpot()
   fake.addKey(KEY)
-  server = serve({ fetch: fake.app.fetch, port: 0, hostname: '127.0.0.1' })
+  // Each request as it arrives, before the fake answers it (a race test acts there: arrival.on).
+  server = serve({ fetch: (req: Request, ...rest: unknown[]) => { arrival.on?.(req.method, new URL(req.url).pathname); return (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest) }, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
   const port = (server.address() as AddressInfo).port
   kekDir = makeTempDir('acb-ap-kek-')
@@ -383,6 +390,203 @@ describe('precedents and materials', () => {
   })
 })
 
+describe('every other road to a record (security review 2026-12-13 #1, #2, #8)', () => {
+  it('someone who reads the folder but is not among a request\'s people finds it on no road: query, count, item, history, the deal\'s links', async () => {
+    const { approval, deal } = await aiAsksAmount('1000000001', 1700000)
+    // ap-boss2 reads 営業部 (rule r4) but neither asked nor qualifies: the request's own API already says 404.
+    expect((await person('ap-boss2', 'GET', `/${approval.id}`)).status).toBe(404)
+    const outsider = await tokenFor('ap-boss2')
+    const viaAi = await call({ token: outsider, method: 'POST', path: '/api/records-ai/query', body: { type: 'approval' } })
+    expect(viaAi.status).toBe(200)
+    expect(JSON.stringify(viaAi.body)).not.toContain(approval.id)
+    expect(viaAi.body.data.total ?? viaAi.body.data.records.length).toBe(0)
+    const missing = await call({ token: outsider, method: 'GET', path: '/api/records-ai/item/approval-0000000000000000' })
+    expect(await call({ token: outsider, method: 'GET', path: `/api/records-ai/item/${approval.id}` })).toEqual(missing)
+    expect((await call({ token: outsider, method: 'GET', path: `/api/records-ai/item/${approval.id}/history` })).status).toBe(missing.status)
+    const viaSession = await call({ user: 'ap-boss2', method: 'POST', path: `/api/companies/${CO}/records/query`, body: { type: 'approval' } })
+    expect(JSON.stringify(viaSession.body)).not.toContain(approval.id)
+    expect((await call({ user: 'ap-boss2', method: 'GET', path: `/api/companies/${CO}/records/item/${approval.id}` })).status).toBe(404)
+    // The deal it is about is read by ap-boss2: its links (an approval's 'bundle' back link) never name the request.
+    const dealSeen = await call({ user: 'ap-boss2', method: 'GET', path: `/api/companies/${CO}/records/item/${deal}` })
+    expect(dealSeen.status).toBe(200)
+    expect(JSON.stringify(dealSeen.body)).not.toContain(approval.id)
+    // Its people do find it: the requester's AI and the approver.
+    const own = await call({ token: await tokenFor('ap-member'), method: 'POST', path: '/api/records-ai/query', body: { type: 'approval' } })
+    expect(JSON.stringify(own.body)).toContain(approval.id)
+    expect(JSON.stringify((await call({ user: 'ap-boss', method: 'POST', path: `/api/companies/${CO}/records/query`, body: { type: 'approval' } })).body)).toContain(approval.id)
+  })
+
+  it('a card\'s precedents are only requests its viewer may open themselves — not every one in a folder they read (counts too)', async () => {
+    const { approval } = await aiAsksAmount('1000000010', 640000)
+    const seen = async (user: string) => (await person(user, 'GET', `/${approval.id}`)).body.data.approval.precedents
+    const before = await seen('ap-member')
+    expect(before.total).toBeGreaterThan(0)
+    // One earlier request becomes someone else's (asked by and of the admin): the member reads its folder, not it.
+    const other = before.items[0].approvalId as string
+    const fieldsBefore = (db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, other) as Json).fields as string
+    const theirs = { ...JSON.parse(fieldsBefore), requested_by: 'ap-admin', assignee: 'ap-admin', next_actor: null }
+    db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(JSON.stringify(theirs), CO, other)
+    try {
+      const after = await seen('ap-member')
+      expect(after.total).toBe(before.total - 1)
+      expect(after.items.map((p: Json) => p.approvalId)).not.toContain(other)
+      expect(JSON.stringify(after)).not.toContain(other)
+      // 営業部's manager qualifies to approve it and still sees (and counts) it.
+      expect((await seen('ap-boss')).items.map((p: Json) => p.approvalId)).toContain(other)
+    } finally {
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(fieldsBefore, CO, other)
+    }
+  })
+
+  it('a request whose record its viewer no longer reads shows no values of it (the change is left out)', async () => {
+    const { approval, deal } = await aiAsksAmount('1000000002', 2100000)
+    expect((await person('ap-member', 'GET', `/${approval.id}`)).body.data.approval.changes).toHaveLength(1)
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('ap-s-hidden', ?, '営業部/秘', 'folder', ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r7', 'ap-s-hidden', 'user', 'ap-member', 0, 0, ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r8', 'ap-s-hidden', 'user', 'ap-boss', 1, 1, ?)`).run(CO, ts())
+    const before = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json).folder
+    db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run('営業部/秘', CO, deal)
+    try {
+      const card = (await person('ap-member', 'GET', `/${approval.id}`)).body.data.approval
+      expect(card.recordId).toBeNull()
+      expect(card.changes).toEqual([])
+      expect(JSON.stringify(card)).not.toMatch(/2,?100,?000/)
+      // Nor in the requester's list line.
+      const line = (await person('ap-member', 'GET', '?scope=mine')).body.data.approvals.find((x: Json) => x.id === approval.id)
+      expect(line.summary).not.toMatch(/2,?100,?000/)
+      // The approver still reads the deal and sees the change.
+      expect((await person('ap-boss', 'GET', `/${approval.id}`)).body.data.approval.changes).toHaveLength(1)
+      // The approver loses it too: no values, and approving it is refused (what they cannot see they cannot approve).
+      db.prepare("UPDATE scope_rules SET can_read = 0, can_write = 0 WHERE company_id = ? AND id = 'ap-r8'").run(CO)
+      const blind = (await person('ap-boss', 'GET', `/${approval.id}`)).body.data.approval
+      expect(blind.changes).toEqual([])
+      const before = patches()
+      const refused = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: blind.hash, reason: '妥当' })
+      expect(refused).toMatchObject({ status: 403, body: { code: 'TARGET_UNREADABLE', error: '対象の記録を読めないので、承認できません。依頼した人に確かめてください' } })
+      expect(patches()).toBe(before)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
+      // Sending it back stays open.
+      expect((await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '中身を確かめられません' })).status).toBe(200)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'sent_back' })
+    } finally {
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
+    }
+  })
+})
+
+describe('the approver loses the record while it is sent (authorization review follow-up)', () => {
+  it('the approval is settled, but its answer carries no operation — no values of a record the approver no longer reads', async () => {
+    const { approval, deal } = await aiAsksAmount('1000000002', 2300000)
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('ap-s-gone', ?, '営業部/去', 'folder', ?)`).run(CO, ts())
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r9', 'ap-s-gone', 'user', 'ap-boss', 0, 0, ?)`).run(CO, ts())
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r10', 'ap-s-gone', 'user', 'ap-member', 1, 1, ?)`).run(CO, ts())
+    const before = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json).folder
+    arrival.on = method => {
+      if (method !== 'PATCH') return
+      arrival.on = null
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run('営業部/去', CO, deal)
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(fake.deal('1000000002')!.properties.amount).toBe('2300000')
+      expect(r.body.data?.operation ?? r.body.operation).toBeUndefined()
+      expect(JSON.stringify(r.body)).not.toMatch(/2,?300,?000/)
+      expect(stateOf(approval.id).state).not.toBe('pending')
+    } finally {
+      arrival.on = null
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
+    }
+  })
+
+  it('the approver removed from the company while it is sent: no card and no operation (Codex follow-up round 1)', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1700000)
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-boss') as Json
+    arrival.on = method => {
+      if (method !== 'PATCH') return
+      arrival.on = null
+      db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-boss')
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(JSON.stringify(r.body)).not.toMatch(/1,?700,?000/)
+      expect(r.body.data?.approval).toBeUndefined()
+    } finally {
+      arrival.on = null
+      db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    }
+  })
+
+  it('the approver removed while the outside record is read before the write: nothing is sent (follow-up round 3)', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1800000)
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-boss') as Json
+    const writes = () => fake.requests.filter(r => r.method === 'PATCH').length
+    const n = writes()
+    let read = false
+    arrival.on = (method, path) => {
+      if (method !== 'GET' || !path.endsWith('/deals/1000000001')) return
+      arrival.on = null
+      read = true
+      db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-boss')
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(read).toBe(true)
+      expect(writes()).toBe(n)
+      expect(fake.deal('1000000001')!.properties.amount).not.toBe('1800000')
+      expect(JSON.stringify(r.body)).not.toMatch(/1,?800,?000/)
+    } finally {
+      arrival.on = null
+      db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    }
+  })
+
+  it('the approver removed right before the write leaves: nothing sent, the request stays pending (Codex follow-up round 3)', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1900000)
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-boss') as Json
+    const writes = () => fake.requests.filter(r => r.method === 'PATCH').length
+    const n = writes()
+    // After the outside read and its check: the next plugin read (the send's own check) is followed by the removal.
+    let armed = false
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...a: Json[]) => {
+      const r = await (real as (...x: Json[]) => Promise<Json>)(...a)
+      if (armed) { armed = false; db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-boss') }
+      return r
+    })
+    arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; armed = true } }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(writes()).toBe(n)
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      expect(stateOf(approval.id).state).toBe('pending')
+    } finally {
+      arrival.on = null
+      spy.mockRestore()
+      db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    }
+  })
+
+  it('refused by the outside system after it was sent: the refusal carries no operation for an approver who lost the record', async () => {
+    const { approval, deal } = await aiAsksAmount('1000000002', 2400000)
+    const before = (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json).folder
+    arrival.on = method => {
+      if (method !== 'PATCH') return
+      arrival.on = null
+      fake.faults.failNext(1, 400)
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run('営業部/去', CO, deal)
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      expect(r.body.operation).toBeUndefined()
+      expect(JSON.stringify(r.body)).not.toMatch(/2,?400,?000/)
+    } finally {
+      arrival.on = null
+      db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
+    }
+  })
+})
+
 describe('another company (CROSS)', () => {
   it('another company\'s request id is the same 404 there, and nothing changes', async () => {
     const { approval } = await aiAsksAmount('1000000001', 1600000)
@@ -513,6 +717,8 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
   })
 
   it('名寄せ: a 相手 record of the same company domain (not imported, no HubSpot id) finds the same deals', async () => {
+    // The imported 顧客 says it is a company: a domain stands for a company only (identity.md "Kinds", agy 2026-12-14).
+    db.prepare("UPDATE record_state SET fields = json_set(fields, '$.counterpart_kind', 'company') WHERE company_id = ? AND record_id IN (SELECT id FROM records WHERE company_id = ? AND type = 'customer')").run(CO, CO)
     // Another 相手 record with the company's domain, outside any HubSpot link.
     const typeVersion = (db.prepare("SELECT type_version FROM records WHERE company_id = ? AND type = 'customer' LIMIT 1").get(CO) as Json).type_version
     const id = 'customer-apsamedomain00001'
@@ -523,6 +729,173 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     const approval = await aiAsksNewDeal(meetingWith(id), '新規開拓プランY')
     expect(approval.similar.items.map((x: Json) => x.recordId)).toEqual(expect.arrayContaining([recordOf('1000000001'), recordOf('1000000002')]))
     expect(approval.similar.items.every((x: Json) => x.matchedBy === 'counterpart')).toBe(true)
+  })
+
+  it('名寄せ: a 相手 the member cannot read leads to nothing — not its group, not its domain', async () => {
+    const typeVersion = (db.prepare("SELECT type_version FROM records WHERE company_id = ? AND type = 'customer' LIMIT 1").get(CO) as Json).type_version
+    const id = 'customer-aphiddendomain001'
+    db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL)')
+      .run(CO, id, 'customer', typeVersion, 'ap-boss', 'サンプル社（社長のメモ）', '', ts(), ts())
+    db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)')
+      .run(CO, id, 'active', JSON.stringify({ domain: 'a-corp.example', counterpart_kind: 'company' }), ts())
+    const approval = await aiAsksNewDeal(meetingWith(id), '新規開拓プランV')
+    expect(approval.similar.items.filter((x: Json) => x.matchedBy === 'counterpart')).toEqual([])
+  })
+
+  it('the same domain: the first 相手 found are those the member reads — unreadable ones never push a readable one out', async () => {
+    const tv = (type: string) => (db.prepare('SELECT type_version FROM records WHERE company_id = ? AND type = ? LIMIT 1').get(CO, type) as Json).type_version
+    const insert = (id: string, type: string, owner: string | null, title: string, at: string, fields: Json, state: string) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL)')
+        .run(CO, id, type, tv(type), owner ? null : '営業部', owner, title, '', at, at)
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, state, JSON.stringify(fields), at)
+    }
+    const domain = { domain: 'z-corp.example', counterpart_kind: 'company' }
+    insert('customer-apzcorpfirst001', 'customer', null, 'ゼット社', ts(), domain, 'active')
+    // An older 相手 of the same company the member reads, with its deal; then more unreadable ones than one search takes, newer.
+    // (Older, but not older than its type: a record made before its type was stored would not carry the type's mark.)
+    const older = (db.prepare("SELECT MIN(created_at) AS at FROM record_types WHERE company_id = ? AND name = 'customer'").get(CO) as Json).at as string
+    insert('customer-apzcorpolder001', 'customer', null, 'ゼット社（名刺）', older, domain, 'active')
+    insert('deal-apzcorpdeal000001', 'deal', null, 'ゼット社の研修', older, { assignee: 'ap-member' }, 'proposal')
+    db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, 'deal-apzcorpdeal000001', 'customer', 'customer-apzcorpolder001')
+    for (let i = 0; i < 60; i++) insert(`customer-apzcorphidden${String(i).padStart(3, '0')}`, 'customer', 'ap-boss', `ゼット社（社長のメモ ${i}）`, ts(), domain, 'active')
+    const approval = await aiAsksNewDeal(meetingWith('customer-apzcorpfirst001'), '新規開拓プランW')
+    expect(approval.similar.items.map((x: Json) => [x.recordId, x.matchedBy])).toContainEqual(['deal-apzcorpdeal000001', 'counterpart'])
+  })
+
+  it('the same domain never starts from, nor reaches, a 相手 a person split off (held)', async () => {
+    const tv = (type: string) => (db.prepare('SELECT type_version FROM records WHERE company_id = ? AND type = ? LIMIT 1').get(CO, type) as Json).type_version
+    const insert = (id: string, type: string, fields: Json, state: string) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?, NULL)')
+        .run(CO, id, type, tv(type), '営業部', id, '', ts(), ts())
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, state, JSON.stringify(fields), ts())
+    }
+    const hold = (id: string, domain: string) => db.prepare(`INSERT INTO identity_members (company_id, record_id, identity_id, kind, email, domain, held, how, joined_at, joined_by)
+      VALUES (?, ?, ?, 'company', NULL, ?, 1, 'split', ?, 'ap-member')`).run(CO, id, `idn-${id}`, domain, ts())
+    const withDeal = (customer: string, deal: string) => {
+      insert(deal, 'deal', { assignee: 'ap-member' }, 'proposal')
+      db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, deal, 'customer', customer)
+    }
+    // A held 相手 is where the meeting starts: its domain leads nowhere.
+    insert('customer-apheldseed00001', 'customer', { domain: 'y-corp.example', counterpart_kind: 'company' }, 'active')
+    hold('customer-apheldseed00001', 'y-corp.example')
+    insert('customer-apysamedomain001', 'customer', { domain: 'y-corp.example', counterpart_kind: 'company' }, 'active')
+    withDeal('customer-apysamedomain001', 'deal-apysamedomain00001')
+    const a = await aiAsksNewDeal(meetingWith('customer-apheldseed00001'), '新規開拓プランU')
+    expect(a.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apysamedomain00001')
+    // A held 相手 of the same domain is not reached.
+    insert('customer-apxcorpseed00001', 'customer', { domain: 'x-corp.example', counterpart_kind: 'company' }, 'active')
+    insert('customer-apxcorpheld00001', 'customer', { domain: 'x-corp.example', counterpart_kind: 'company' }, 'active')
+    hold('customer-apxcorpheld00001', 'x-corp.example')
+    withDeal('customer-apxcorpheld00001', 'deal-apxcorpheld000001')
+    const b = await aiAsksNewDeal(meetingWith('customer-apxcorpseed00001'), '新規開拓プランT')
+    expect(b.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apxcorpheld000001')
+  })
+
+  it('the same domain reaches only 相手 whose types both carry the mark 「自動でまとめる」 (design 2026-12-13 §9-5)', async () => {
+    // A 相手 type without the mark (auto_match: false): its records share a domain without being one.
+    const guest = parseTypeFile('guest', '---\nlabel: ゲスト\nversion: 1\nimplements: [actor]\nauto_match: false\nstorage: server\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n')
+    if (!guest.ok) throw new Error(guest.errors.join())
+    db.prepare("INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, 'guest', 1, ?, 'file', NULL, ?)").run(CO, canonicalTypeJson(guest.definition), ts())
+    const tv = (type: string) => type === 'guest' ? 1 : (db.prepare('SELECT type_version FROM records WHERE company_id = ? AND type = ? LIMIT 1').get(CO, type) as Json).type_version
+    const insert = (id: string, type: string, fields: Json, state: string) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?, NULL)')
+        .run(CO, id, type, tv(type), '営業部', id, '', ts(), ts())
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, state, JSON.stringify(fields), ts())
+    }
+    const withDeal = (actor: string, deal: string) => {
+      insert(deal, 'deal', { assignee: 'ap-member' }, 'proposal')
+      db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, deal, 'customer', actor)
+    }
+    const domain = { domain: 'w-corp.example', counterpart_kind: 'company' }
+    // From a marked 顧客: an unmarked ゲスト of its domain is not reached, a marked 顧客 is.
+    insert('customer-apwcorpseed00001', 'customer', domain, 'active')
+    insert('guest-apwcorpguest000001', 'guest', domain, 'active')
+    withDeal('guest-apwcorpguest000001', 'deal-apwcorpguest00001')
+    insert('customer-apwcorpother0001', 'customer', domain, 'active')
+    withDeal('customer-apwcorpother0001', 'deal-apwcorpother00001')
+    // A person with the company's domain is not the company (identity.md "Kinds").
+    insert('customer-apwcorpperson001', 'customer', { domain: 'w-corp.example', counterpart_kind: 'person' }, 'active')
+    withDeal('customer-apwcorpperson001', 'deal-apwcorpperson0001')
+    const a = await aiAsksNewDeal(meetingWith('customer-apwcorpseed00001'), '新規開拓プランS')
+    const found = a.similar.items.map((x: Json) => x.recordId)
+    expect(found).toContain('deal-apwcorpother00001')
+    expect(found).not.toContain('deal-apwcorpguest00001')
+    expect(found).not.toContain('deal-apwcorpperson0001')
+    // While the 顧客 type carries no mark, a 顧客 made then is not reached by its domain; once the mark is back it is
+    // (owner 2026-12-14: the mark applies to every record of the type).
+    const latest = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'customer' ORDER BY version DESC LIMIT 1").get(CO) as { version: number; definition: string }
+    db.prepare("INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, 'customer', ?, ?, 'file', NULL, ?)")
+      .run(CO, latest.version + 1, JSON.stringify({ ...JSON.parse(latest.definition), autoMatch: false }), ts())
+    insert('customer-apwcorpolder0001', 'customer', domain, 'active')
+    withDeal('customer-apwcorpolder0001', 'deal-apwcorpolder00001')
+    const off = await aiAsksNewDeal(meetingWith('customer-apwcorpseed00001'), '新規開拓プランP')
+    expect(off.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apwcorpolder00001')
+    db.prepare("DELETE FROM record_types WHERE company_id = ? AND name = 'customer' AND version = ?").run(CO, latest.version + 1)
+    const c = await aiAsksNewDeal(meetingWith('customer-apwcorpseed00001'), '新規開拓プランQ')
+    expect(c.similar.items.map((x: Json) => x.recordId)).toContain('deal-apwcorpolder00001')
+    // From the unmarked ゲスト: its own deal only, never the 顧客 of its domain.
+    const b = await aiAsksNewDeal(meetingWith('guest-apwcorpguest000001'), '新規開拓プランR')
+    const fromGuest = b.similar.items.filter((x: Json) => x.matchedBy === 'counterpart').map((x: Json) => x.recordId)
+    expect(fromGuest).toEqual(['deal-apwcorpguest00001'])
+  })
+
+  it('名寄せ: two 相手 the member reads, one only through a record they cannot read, are not one (agy 2026-12-14)', async () => {
+    const tv = (db.prepare("SELECT type_version FROM records WHERE company_id = ? AND type = 'customer' LIMIT 1").get(CO) as Json).type_version
+    const insert = (id: string, owner: string | null, fields: Json) => {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL)')
+        .run(CO, id, 'customer', tv, owner ? null : '営業部', owner, id, '', ts(), ts())
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, 'active', JSON.stringify(fields), ts())
+    }
+    // The boss's own record joins first (oldest id): its domain is the seed's, its address the other's.
+    insert('customer-apvcorp0hidden01', 'ap-boss', { domain: 'v-corp.example', email: 'ops@v-corp-ops.example', counterpart_kind: 'company' })
+    insert('customer-apvcorpseed00001', null, { domain: 'v-corp.example', counterpart_kind: 'company' })
+    insert('customer-apvcorpzother001', null, { domain: 'v-corp-ops.example', email: 'ops@v-corp-ops.example', counterpart_kind: 'company' })
+    insert('deal-apvcorpother00001', null, { assignee: 'ap-member' })
+    db.prepare("UPDATE records SET type = 'deal', type_version = (SELECT type_version FROM records WHERE company_id = ? AND type = 'deal' AND id != 'deal-apvcorpother00001' LIMIT 1) WHERE company_id = ? AND id = 'deal-apvcorpother00001'").run(CO, CO)
+    db.prepare("UPDATE record_state SET state = 'proposal' WHERE company_id = ? AND record_id = 'deal-apvcorpother00001'").run(CO)
+    db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, ?, 0, ?, NULL)').run(CO, 'deal-apvcorpother00001', 'customer', 'customer-apvcorpzother001')
+    const a = await aiAsksNewDeal(meetingWith('customer-apvcorpseed00001'), '新規開拓プランV2')
+    expect(db.prepare('SELECT COUNT(DISTINCT identity_id) AS n FROM identity_members WHERE company_id = ? AND record_id LIKE ?').get(CO, 'customer-apvcorp%')).toEqual({ n: 1 })
+    expect(a.similar.items.map((x: Json) => x.recordId)).not.toContain('deal-apvcorpother00001')
+  })
+
+  /** While the approval service awaits its plugin (composition's `plugin`), `meanwhile` happens once. */
+  async function duringApprovalPluginRead<T>(meanwhile: () => void, act: () => Promise<T>): Promise<T> {
+    const real = services.plugins.active.bind(services.plugins)
+    let fired = false
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Parameters<typeof real>) => {
+      if (!fired && args[2]?.collectingFacts && (new Error().stack ?? '').includes('composition.ts')) { fired = true; meanwhile() }
+      return real(...args)
+    })
+    try { return await act() } finally { spy.mockRestore(); expect(fired).toBe(true) }
+  }
+  const approvalCount = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'").get(CO) as Json).n
+
+  it('the AI\'s token revoked while the request\'s plugin is read: no request is made (the requester asked again)', async () => {
+    const before = approvalCount()
+    const token = await tokenFor('ap-member')
+    const r = await duringApprovalPluginRead(
+      () => db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND user_id = ? AND revoked_at IS NULL').run(new Date().toISOString(), CO, 'ap-member'),
+      () => call({
+        token, method: 'POST', path: '/api/records-ai/plugins/sample-sales/create/create_deal',
+        body: { title: '取り消し後の新規', fields: { next_step: '提案書を送る' }, note: '議事録で相談があったため' },
+      }))
+    expect(r.status).toBe(401)
+    expect(approvalCount()).toBe(before)
+  })
+
+  it('「同じ」 by a member removed while the plugin is read: nothing changes', async () => {
+    const approval = await aiAsksNewDeal(meetingWith(customerOf('2000000001')), '新規開拓プランR')
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-member') as Json
+    try {
+      const r = await duringApprovalPluginRead(
+        () => db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-member'),
+        () => person('ap-member', 'POST', `/${approval.id}/same-as`, { recordId: recordOf('1000000001') }))
+      expect(r.status).toBe(404)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'pending', version: 1 })
+    } finally {
+      db.prepare('INSERT OR REPLACE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.user_id, row.company_id, row.role, row.created_at, row.updated_at)
+    }
   })
 
   it('「同じ」: the requester ends the request without creating anything; the meeting now belongs to that deal', async () => {

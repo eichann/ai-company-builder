@@ -12,6 +12,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { loadMain, commitRepo, git, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
+import { OWNER_BEFORE_UPDATE, readPrivateScopesCache } from '../electron/sync/private-folders'
+import type { ChatSession } from '../shared/chat-history'
 
 let h: MainHarness
 let root: string
@@ -23,7 +25,7 @@ before(async () => {
   outside = h.companyDir('outside')
   commitRepo(h.base, outside, { 'secret.txt': 'outside' })
   root = h.companyDir('acme')
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
 })
 after(() => h.shutdown())
 
@@ -235,11 +237,11 @@ test('git:inspectCompanyFolder: online decision; offline only a clone of this co
   const url = serverRepo('inspect', { '営業/a.md': 'a' })
   h.server.on('GET', '/api/git/repos/co-i', { json: { success: true, data: { companyId: 'co-i', httpsUrl: url } } })
   const empty = h.companyDir('inspect-empty')
-  await h.invoke('fs:registerAllowedRoot', empty)
+  await h.allowRoot(empty)
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', empty, 'co-i'), { success: true, decision: { action: 'firstSetup' } })
   const busy = h.companyDir('inspect-busy')
   writeFiles(busy, { 'mine.txt': 'mine' })
-  await h.invoke('fs:registerAllowedRoot', busy)
+  await h.allowRoot(busy)
   const refused = await h.invoke<{ success: boolean; decision: { action: string; reason: string } }>('git:inspectCompanyFolder', busy, 'co-i')
   assert.deepEqual([refused.success, refused.decision.action, refused.decision.reason], [true, 'refuse', 'notEmpty'])
 
@@ -248,12 +250,76 @@ test('git:inspectCompanyFolder: online decision; offline only a clone of this co
   const clone = h.companyDir('inspect-clone')
   commitRepo(h.base, clone, { 'a.md': 'a' })
   git(h.base, clone, ['remote', 'add', 'origin', `${SERVER_URL}/api/git-http/co-i.git`])
-  await h.invoke('fs:registerAllowedRoot', clone)
+  await h.allowRoot(clone)
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', clone, 'co-i'), { success: true, offline: true, decision: { action: 'existingClone' } })
   const offlineMessage = 'サーバーに接続できませんでした。インターネット接続を確認して、もう一度お試しください。'
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', clone, 'co-other'), { success: false, error: offlineMessage })
   assert.deepEqual(await h.invoke('git:inspectCompanyFolder', empty, 'co-i'), { success: false, error: offlineMessage })
   h.server.offline = false
+})
+
+// Codex review 2026-12-13 #1 #7: the company selector's way in (a folder picked, then set up) rewrote the folder's
+// identity before anything asked whose its older files were, and never handed the history over.
+test('git:setupCompanyRemote of a folder an older app used: settled before its identity becomes this account\'s', async () => {
+  const url = serverRepo('older-setup', { 'README.md': 'r' })
+  h.server.on('GET', '/api/git/repos/co-y', { json: { success: true, data: { companyId: 'co-y', httpsUrl: url } } })
+  h.server.on('GET', '/api/companies/co-y/departments', { json: { success: true, data: [] } })
+  const olderApp = (name: string, email: string) => {
+    const dir = h.companyDir(name)
+    git(h.base, h.base, ['clone', '-q', url, dir])
+    git(h.base, dir, ['config', 'user.email', email])
+    // The private folders' list an older app kept: no owner.
+    fs.writeFileSync(path.join(dir, '.git', 'acb-private-scopes.json'), JSON.stringify({ companyId: 'co-y', version: '1', fetchedAt: '2026-01-01T00:00:00Z', scopes: [] }))
+    const session: ChatSession = {
+      id: 'old-y', companyId: 'co-y', title: '前からの相談', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+      messages: [{ id: 'm1', role: 'user', content: '前から', timestamp: '2026-01-01T00:00:00Z' }],
+    }
+    writeFiles(path.join(h.userData, 'chat-history'), { 'co-y.json': JSON.stringify({ sessions: [session], deletedSessionIds: [] }) })
+    return dir
+  }
+
+  const theirs = olderApp('older-theirs', 'u-before@example.com')
+  await h.signInAs('u-after', ['co-y'])
+  await h.allowRoot(theirs)
+  assert.equal((await h.invoke<{ success: boolean }>('git:setupCompanyRemote', theirs, 'co-y')).success, true)
+  assert.equal(git(h.base, theirs, ['config', 'user.email']).trim(), 'u-after@example.com')
+  assert.equal(readPrivateScopesCache(theirs)?.owner, OWNER_BEFORE_UPDATE, 'decided while the identity was still the earlier account\'s')
+  assert.deepEqual(await h.invoke('chatHistory:getSummaries', 'co-y'), [])
+
+  const mine = olderApp('older-mine', 'u-same-setup@example.com')
+  await h.signInAs('u-same-setup', ['co-y'])
+  await h.allowRoot(mine)
+  assert.equal((await h.invoke<{ success: boolean }>('git:setupCompanyRemote', mine, 'co-y')).success, true)
+  assert.deepEqual((await h.invoke<Array<{ title: string }>>('chatHistory:getSummaries', 'co-y')).map(x => x.title), ['前からの相談'])
+  assert.notEqual(readPrivateScopesCache(mine)?.owner, OWNER_BEFORE_UPDATE)
+  // Signing in and out closed every folder: the rest of this file works in `root` again.
+  await h.invoke('auth:signOut')
+  await h.allowRoot(root)
+})
+
+test('git:setupCompanyRemote offline on this company\'s clone: settled before the screen goes on (history from before the update included)', async () => {
+  const url = serverRepo('offline-clone', { 'README.md': 'r' })
+  const dir = h.companyDir('offline-clone-here')
+  git(h.base, h.base, ['clone', '-q', url, dir])
+  git(h.base, dir, ['remote', 'set-url', 'origin', `${SERVER_URL}/api/git-http/co-z.git`])
+  git(h.base, dir, ['config', 'user.email', 'u-offline@example.com'])
+  const session: ChatSession = {
+    id: 'old-z', companyId: 'co-z', title: 'オフライン前の相談', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    messages: [{ id: 'm1', role: 'user', content: '前から', timestamp: '2026-01-01T00:00:00Z' }],
+  }
+  writeFiles(path.join(h.userData, 'chat-history'), { 'co-z.json': JSON.stringify({ sessions: [session], deletedSessionIds: [] }) })
+  await h.signInAs('u-offline', ['co-z'])
+  await h.allowRoot(dir)
+  h.server.offline = true
+  try {
+    const result = await h.invoke<{ success: boolean }>('git:setupCompanyRemote', dir, 'co-z')
+    assert.equal(result.success, false, 'offline: the screen goes on with the clone')
+    assert.deepEqual((await h.invoke<Array<{ title: string }>>('chatHistory:getSummaries', 'co-z')).map(x => x.title), ['オフライン前の相談'], 'handed over before the history shows')
+  } finally {
+    h.server.offline = false
+  }
+  await h.invoke('auth:signOut')
+  await h.allowRoot(root)
 })
 
 test('git:setupCompanyRemote: join (full or picked departments), owner first push, refusals', async () => {
@@ -263,7 +329,7 @@ test('git:setupCompanyRemote: join (full or picked departments), owner first pus
   h.server.on('GET', '/api/companies/co-x/departments', { json: { success: true, data: [{ folder: '営業' }, { folder: '開発' }, { folder: 'a/b' }] } })
   const setup = async (name: string, companyId: string, selected?: string[]) => {
     const dir = h.companyDir(name)
-    await h.invoke('fs:registerAllowedRoot', dir)
+    await h.allowRoot(dir)
     return { dir, result: await h.invoke<Record<string, unknown>>('git:setupCompanyRemote', dir, companyId, selected) }
   }
 
@@ -289,7 +355,7 @@ test('git:setupCompanyRemote: join (full or picked departments), owner first pus
   h.server.on('GET', '/api/git/repos/co-o', { json: { success: true, data: { companyId: 'co-o', httpsUrl: ownerUrl } } })
   const owner = h.companyDir('owner')
   writeFiles(owner, { '営業/plan.md': 'p' })
-  await h.invoke('fs:registerAllowedRoot', owner)
+  await h.allowRoot(owner)
   assert.deepEqual(await h.invoke('git:setupCompanyRemote', owner, 'co-o'), { success: true, remoteUrl: ownerUrl, cloned: false, message: `Git remote configured: ${ownerUrl}` })
   assert.equal(fs.readFileSync(path.join(owner, '.gitignore'), 'utf-8'), '.DS_Store\n*.log\nnode_modules/\n.backups/\n.workspace/\n# Secrets — never sync (local only)\n.env\n.env.*\n!.env.example\n!.env.sample\n')
   assert.equal(git(h.base, h.base, ['--git-dir', ownerUrl.slice('file://'.length), 'log', '--format=%s', '--all']).trim(), 'Initial commit')
@@ -297,7 +363,7 @@ test('git:setupCompanyRemote: join (full or picked departments), owner first pus
   // Refusals change nothing in the folder.
   const busy = h.companyDir('setup-busy')
   writeFiles(busy, { 'mine.txt': 'mine' })
-  await h.invoke('fs:registerAllowedRoot', busy)
+  await h.allowRoot(busy)
   const refused = await h.invoke<{ success: boolean; refused: boolean; error: string }>('git:setupCompanyRemote', busy, 'co-x')
   assert.deepEqual([refused.success, refused.refused, typeof refused.error], [false, true, 'string'])
   assert.deepEqual(fs.readdirSync(busy), ['mine.txt'])
@@ -322,6 +388,29 @@ test('「元に戻す」 of a root _metadata.json keeps the member\'s version be
   assert.deepEqual(kept?.files, ['_metadata.json'])
   assert.equal((await h.invoke<{ success: boolean }>('backup:restore', repo, kept!.id, '_metadata.json')).success, true)
   assert.equal(fs.readFileSync(path.join(repo, '_metadata.json'), 'utf-8'), '{"mine":true}\n')
+})
+
+test('「元に戻す」 of a file whose name reads as a pattern puts back that file only (audit 2026-12-05 中18)', async () => {
+  const repo = path.join(root, 'revert-pattern-name')
+  commitRepo(h.base, repo, { 'note[1].md': 'shared\n', 'note1.md': 'shared\n', 'a*.md': 'shared\n', 'ab.md': 'shared\n' })
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.backups/\n')
+  for (const name of ['note[1].md', 'note1.md', 'a*.md', 'ab.md']) fs.writeFileSync(path.join(repo, name), 'mine\n')
+  fs.rmSync(path.join(repo, 'ab.md'))
+  assert.deepEqual(await h.invoke('git:revertFile', repo, 'note[1].md', 'modified'), { success: true })
+  assert.deepEqual(await h.invoke('git:revertFile', repo, 'a*.md', 'modified'), { success: true })
+  assert.equal(fs.readFileSync(path.join(repo, 'note[1].md'), 'utf-8'), 'shared\n')
+  assert.equal(fs.readFileSync(path.join(repo, 'a*.md'), 'utf-8'), 'shared\n')
+  // The look-alikes keep the member's work: unchanged, and a deleted one stays deleted.
+  assert.equal(fs.readFileSync(path.join(repo, 'note1.md'), 'utf-8'), 'mine\n')
+  assert.equal(fs.existsSync(path.join(repo, 'ab.md')), false)
+  // A new file named like a pattern, already staged: only it leaves the index, a shared look-alike stays shared.
+  commitRepo(h.base, repo, { 'nx.md': 'shared\n' }, 'nx')
+  fs.writeFileSync(path.join(repo, 'n*.md'), 'new\n')
+  git(h.base, repo, ['add', '--', ':(literal)n*.md'])
+  assert.deepEqual(await h.invoke('git:revertFile', repo, 'n*.md', 'added'), { success: true })
+  assert.equal(fs.existsSync(path.join(repo, 'n*.md')), false)
+  assert.equal(git(h.base, repo, ['ls-files', '--', ':(literal)n*.md']).trim(), '', 'the new file left the index')
+  assert.equal(git(h.base, repo, ['ls-files', '--', 'nx.md']).trim(), 'nx.md')
 })
 
 test('backup:list / backup:restore: both backup places, newest first, private ids, no way out of either', async () => {

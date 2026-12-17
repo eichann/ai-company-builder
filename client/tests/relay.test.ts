@@ -12,6 +12,7 @@
  *   message is never the person's own words (no `memberTurn`), and never enters a running turn (409).
  */
 import { test, after } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -317,7 +318,7 @@ const ENTER = { type: 'keyDown', key: 'Enter', meta: true }
 async function chatServer(cliPath: string, marks?: ReturnType<typeof createOwnWordsMarks>) {
   const { startChatServer } = await import('../electron/chat-server')
   const asked: Array<boolean | undefined> = []
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => cliPath, listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
@@ -376,7 +377,7 @@ test('words relayed while another request of the consultation is still being pre
   const { startChatServer } = await import('../electron/chat-server')
   let release!: () => void
   const held = new Promise<null>(resolve => { release = () => resolve(null) })
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),

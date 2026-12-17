@@ -18,8 +18,11 @@
  * - **Cost**: proportional to the member's own open turns (plus pages of what they cannot read); ledger rows are
  *   read only for records in the member's turn, at most `TURN_ENTRIES_MAX` each, no note or content; titles only for
  *   the items answered.
- * - **頼まれごと only when asked for** (`handed`): without it the answer is byte for byte what it was, and with it they
- *   are the first cut at `DECIDE_MAX`, so they never push a decision out.
+ * - **The member's other tasks only when asked for** (`handed`): without it no other `task` is added; 頼まれごと are
+ *   the first cut at `DECIDE_MAX`, so they never push a decision out.
+ * - **Another type's work that first came to the member** (design 型の型の入れ替え §9-4): the same candidates, read check
+ *   and ledger rows as every other row; the rule is the core's (`workArrivalOf` through `decisionKindOf`), and its rows
+ *   are 頼まれごと (`detail: handed`): cut first.
  */
 import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/record-origin'
 import {
@@ -30,13 +33,13 @@ import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
 import { SKILL_SHARE_OPERATION } from '../../shared/core/approvals'
 import { turnHolder } from '../../shared/core/record-turns'
-import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository, RecordStateFieldsRow } from '../ports/records'
 import type { Member } from './access'
-import { linkAllowed, recordReader } from './record-access'
+import { linkAllowed, recordReader, type ConcernedReading } from './record-access'
 import { memberReads, seenWorkFrom } from './message-work'
 import { currentTypes } from './record-index'
 
@@ -48,13 +51,15 @@ export const FIRST_ROWS = 5
 /** Rows per page of a candidate read (a page is read, checked, then the next). */
 export const DECIDE_PAGE = 500
 /** The fields the rule reads from a record's state (short ones only). */
-const FIELDS = ['assignee', 'next_actor', TASK_KIND_FIELD, 'due', 'requested_by'] as const
+const FIELDS = ['assignee', 'next_actor', TASK_KIND_FIELD, 'due', 'requested_by', 'waiting_on'] as const
 /** The link a reply request names its contact by (core `reply_request` → `interaction`, origin). */
 const CONTACT_LINK = MESSAGE_TYPE
 const REPLY_REQUEST_TYPE = 'reply_request'
 const TASK_TYPE = 'task'
 
 export interface DecideListDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   /** Whom the member covers today (services/absences.ts, the one resolution point). */
@@ -68,12 +73,13 @@ interface Candidate {
   department: boolean
 }
 
-/** Every page of a candidate query, each row kept only when `keep` says so (the read check). */
-function readAll(records: RecordRepository, filter: RecordCandidateFilter, keep: (r: RecordAccessRow) => boolean): RecordAccessRow[] {
+/** Every page of a candidate query, each row kept only when `keep` says so (the read check, `prime`d a page at a time). */
+function readAll(records: RecordRepository, filter: RecordCandidateFilter, keep: (r: RecordAccessRow) => boolean, prime: (rows: readonly RecordAccessRow[]) => void): RecordAccessRow[] {
   const out: RecordAccessRow[] = []
   let after: string | null = null
   for (;;) {
     const page = records.candidatePage(filter, after, DECIDE_PAGE)
+    prime(page)
     for (const r of page) if (keep(r)) out.push(r)
     if (page.length < DECIDE_PAGE) return out
     after = page[page.length - 1].id
@@ -106,7 +112,7 @@ export function createDecideListService(deps: DecideListDeps) {
       const records = handle.records
       if (!records.settings().enabled) return { available: false, items: [], total: 0, coverage: [], checkedAt }
 
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const old = new Set(handle.plugins.oldConnectionRecordIds())
       const types = currentTypes(records)
       const defOf = (type: string): TypeDefinition | undefined => types.get(type)?.definition
@@ -114,7 +120,7 @@ export function createDecideListService(deps: DecideListDeps) {
       // The read check, before anything else is looked at.
       const reads = (r: RecordAccessRow) => !old.has(r.id) && usable(r.type) && reader.record(r)
 
-      const requestTypes = [...types].filter(([name, t]) => t.definition.implements.includes('request') && usable(name))
+      const requestTypes = [...types].filter(([name, t]) => implementsInterface(t.definition, 'work') && usable(name))
       const people = [member.userId, ...deps.actsFor(member.companyId, member.userId).filter(u => u !== member.userId)]
       const candidates = new Map<string, Candidate>()
       const add = (row: RecordAccessRow, department = false) => {
@@ -129,12 +135,12 @@ export function createDecideListService(deps: DecideListDeps) {
           const none = noTurnStates(t.definition)
           return t.definition.states.filter(s => !none.has(s))
         }))]
-        for (const r of readAll(records, { types: names, states, fields: [{ name: 'next_actor', values: people }], notOwnerOnlyOfOthers: member.userId }, reads)) add(r)
-        for (const r of readAll(records, { types: names, states, fields: [{ name: 'assignee', values: people }, { name: 'next_actor', values: [null] }], notOwnerOnlyOfOthers: member.userId }, reads)) add(r)
+        for (const r of readAll(records, { types: names, states, fields: [{ name: 'next_actor', values: people }], notOwnerOnlyOfOthers: member.userId }, reads, reader.prime)) add(r)
+        for (const r of readAll(records, { types: names, states, fields: [{ name: 'assignee', values: people }, { name: 'next_actor', values: [null] }], notOwnerOnlyOfOthers: member.userId }, reads, reader.prime)) add(r)
       }
       // ② for the department: unclaimed messages the member reads (inbox.md "Routing": never a private folder or owner-only).
       if (types.has(MESSAGE_TYPE) && usable(MESSAGE_TYPE)) {
-        for (const r of readAll(records, { types: [MESSAGE_TYPE], states: [UNCLAIMED_STATE], notOwnerOnlyOfOthers: member.userId }, reads)) add(r, true)
+        for (const r of readAll(records, { types: [MESSAGE_TYPE], states: [UNCLAIMED_STATE], notOwnerOnlyOfOthers: member.userId }, reads, reader.prime)) add(r, true)
       }
       // ⑦ stopped: the member's own open runs waiting for a person, every page; their records through the same check.
       const runsByRecord = new Map<string, DecideRun[]>()
@@ -151,8 +157,10 @@ export function createDecideListService(deps: DecideListDeps) {
       }
       const stoppedIds = [...runsByRecord.keys()].filter(id => !candidates.has(id))
       for (let i = 0; i < stoppedIds.length; i += DECIDE_PAGE) {
-        for (const r of records.byIds(stoppedIds.slice(i, i + DECIDE_PAGE))) {
-          if (defOf(r.type)?.implements.includes('request') && reads(r)) add(r)
+        const rows = records.byIds(stoppedIds.slice(i, i + DECIDE_PAGE))
+        reader.prime(rows)
+        for (const r of rows) {
+          if (implementsInterface(defOf(r.type), 'work') && reads(r)) add(r)
         }
       }
 
@@ -263,7 +271,7 @@ export function createDecideListService(deps: DecideListDeps) {
       if (!records.settings().enabled) return none
       const types = currentTypes(records)
       if (!types.has(MESSAGE_TYPE) || deps.typeOff(member.companyId, MESSAGE_TYPE)) return none
-      const reads = memberReads(member, handle, deps.typeOff)
+      const reads = memberReads(member, handle, deps.typeOff, deps.concerned)
       const since = new Date(deps.clock.nowMs() - AI_DONE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
       // The member's own closed messages changed within the window (a close inside it changed the record then, so its
@@ -272,7 +280,7 @@ export function createDecideListService(deps: DecideListDeps) {
       const rows = readAll(records, {
         types: [MESSAGE_TYPE], states: [...AI_DONE_STATES], fields: [{ name: 'assignee', values: [member.userId] }],
         changedSince: since, notOwnerOnlyOfOthers: member.userId,
-      }, reads)
+      }, reads, () => {}) // messages: not a concerned type, nothing to prime
       const ids = rows.map(r => r.id)
       const facts = new Map<string, RecordStateFieldsRow>()
       for (let i = 0; i < ids.length; i += DECIDE_PAGE) {

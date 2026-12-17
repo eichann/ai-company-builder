@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { serverFromAppLink, appLinkInArgs } from '../electron/features/app-link/link.ts'
-import { APP_LINK_ALREADY_SET, APP_LINK_CHANGED, APP_LINK_NO_OFFER, APP_LINK_NOT_ACB, registerAppLinkIpc } from '../electron/features/app-link/ipc.ts'
+import { APP_LINK_ALREADY_SET, APP_LINK_CHANGED, APP_LINK_DECLINED, APP_LINK_NO_OFFER, APP_LINK_NOT_ACB, registerAppLinkIpc } from '../electron/features/app-link/ipc.ts'
 import type { IpcRegistrar } from '../electron/ipc/registrar.ts'
 
 const link = (server: string) => `ai-company-builder://open?server=${encodeURIComponent(server)}`
@@ -45,14 +45,15 @@ test('a launch argument is found among the others', () => {
   assert.equal(appLinkInArgs(['/app', 'https://a.example']), null)
 })
 
-function harness(options: { server?: string; acb?: boolean } = {}) {
+function harness(options: { server?: string; acb?: boolean; yes?: boolean } = {}) {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn), on: () => {} } as unknown as IpcRegistrar
-  const state = { server: options.server ?? '', checked: [] as string[] }
+  const state = { server: options.server ?? '', checked: [] as string[], asked: [] as string[] }
   const links = registerAppLinkIpc(ipc, {
     currentServer: () => state.server,
     saveServer: origin => { state.server = origin },
     checkServer: async origin => { state.checked.push(origin); return options.acb ?? true },
+    confirm: async origin => { state.asked.push(origin); return options.yes ?? true },
   })
   const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({ sender: {} }, ...args)
   return { links, state, call }
@@ -71,7 +72,16 @@ test('the address is used only after the member pressed ログイン with it on 
   assert.deepEqual(await h.call('appLink:acceptServer', 'https://acb.example.com'), { success: true })
   assert.equal(h.state.server, 'https://acb.example.com')
   assert.deepEqual(h.state.checked, ['https://acb.example.com'])
+  assert.deepEqual(h.state.asked, ['https://acb.example.com'], 'main asked the member, naming the address')
   assert.equal(await h.call('appLink:serverOffer'), null)
+})
+
+test('the renderer\'s press alone never saves the link\'s address: the member declining main\'s question keeps the app without a server', async () => {
+  const h = harness({ yes: false })
+  h.links.offer(link('https://acb.example.com'))
+  assert.deepEqual(await h.call('appLink:acceptServer', 'https://acb.example.com'), { success: false, error: APP_LINK_DECLINED })
+  assert.deepEqual(h.state.asked, ['https://acb.example.com'])
+  assert.equal(h.state.server, '')
 })
 
 test('a refused link, a server that is not ACB, or つながない leaves the app without a server', async () => {

@@ -12,6 +12,7 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire } from '../ports/connector-wire'
 import type { Transactions } from '../ports/transactions'
+import type { Member } from './access'
 import { refuse } from './outcome'
 import type { PluginConnector } from './plugin-connector'
 import type { PluginImportService } from './plugin-import'
@@ -43,6 +44,8 @@ export interface OperationActor {
   runGeneration?: number | null
   /** For a person: the plugin screen the call came through (the bridge, plan 4b B6; never a body). */
   via?: LedgerVia | null
+  /** For the AI: its token still holds now (`ActorInput.held`); asked in every precheck's synchronous part. */
+  held?: () => boolean
 }
 
 /** An operation record as its record's readers see it (contract: shared/types/plugins.ts). */
@@ -66,6 +69,8 @@ export interface PluginOperationDeps {
   managedFolders: (companyId: string, userId: string) => string[]
   /** The company's whole AI is stopped (M2). */
   aiStopped: (companyId: string) => boolean
+  /** The 相手 records the member is told are one with these (services/identities.ts `sameActor`); absent: none widened. */
+  sameActor?: (member: Member, recordIds: string[]) => string[]
 }
 
 export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

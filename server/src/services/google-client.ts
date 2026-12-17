@@ -33,15 +33,15 @@
  * practice value is never sent (`practice-real-secret`).
  */
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
-import { GOOGLE_API_HOSTS, GOOGLE_AUTHORIZE_PATH, GOOGLE_SCOPE, docsCallAllowed, driveMetadataCallAllowed, gmailCallAllowed, googleCallFeature, googleCompanyFeatureOn, isPracticeGoogleSecret, type GoogleApi, type GoogleFeature } from '../../shared/core/google'
+import { GOOGLE_API_HOSTS, GOOGLE_AUTHORIZE_PATH, GOOGLE_SCOPE, calendarCallAllowed, docsCallAllowed, driveMetadataCallAllowed, gmailCallAllowed, googleCallFeature, googleCompanyFeatureOn, isPracticeGoogleSecret, type GoogleApi, type GoogleFeature } from '../../shared/core/google'
 import { isDriveId, isDrivePickerTokenScope } from '../../shared/core/google-drive'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorGrantRow, ConnectorRepository } from '../ports/connectors'
 import type { Clock } from '../ports/clock'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
-import type { BrokerVault } from './broker-vault'
-import { grantSealContext } from './member-oauth'
+import { googleClientSealContext, grantSealContext, type BrokerVault } from './broker-vault'
 import { logError } from '../lib/error-log'
+import { readLimited } from '../lib/read-limited'
 
 const HEADERS_TIMEOUT_MS = 30_000
 /** A video range's whole answer (headers and body) must arrive within this; then the call is aborted. */
@@ -229,20 +229,6 @@ export interface GoogleClientDeps {
   readIncoming: { allowed(companyId: string): boolean; on(companyId: string, userId: string): boolean }
 }
 
-async function readBody(body: AsyncIterable<Uint8Array>): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > MAX_ANSWER_BYTES) return null
-    chunks.push(chunk)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
-}
-
 /** The first `limit` bytes of an answer (the rest is not read). */
 async function readSome(body: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array> {
   const out = new Uint8Array(limit)
@@ -289,7 +275,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     const client = handle.client()
     const sealed = handle.clientSecret()
     if (!client || !sealed) return { stop: 'not-configured' }
-    const secret = await deps.brokerVault.openConnector({ purpose: 'acb-google-client', companyId, id: 'google-client' }, sealed)
+    const secret = await deps.brokerVault.openConnector(googleClientSealContext(companyId), sealed)
     if (deps.practiceGoogle && !isPracticeGoogleSecret(secret)) return { stop: 'practice-real-secret' }
     return { clientId: client.clientId, secret }
   }
@@ -300,11 +286,13 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     const sent = await deps.upstream.send({
       host: GOOGLE_API_HOSTS.oauth, method: 'POST', path,
       headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.byteLength), accept: 'application/json', 'accept-encoding': 'identity' },
+      // The client secret is in the form body, checked for the practice copy by the caller (`clientFor`).
+      credentialHeaders: [],
       body: (async function* () { yield body })(),
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
     if (!sent.ok) return { failure: sent.reason }
-    const bytes = await readBody(sent.response.body).catch(() => null)
+    const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
     if (!bytes) return { failure: 'answer-too-large' }
     return { status: sent.response.status, json: parseJson(bytes) ?? null }
   }
@@ -421,6 +409,21 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     /** Forget every cached access token of a member (a grant ended or was replaced). */
     forget,
 
+    /**
+     * Whether a member call needing `scope` could go out now, read with no await: the company's client on, the member a
+     * member, their grant active and the scope granted and not turned off (`grantStop`, `scopeStop`: the same checks as
+     * every call). For a caller that read something with the member's own permission and answers after another await
+     * (authorization review follow-up round 3: a meeting's attendees offered after the calendar grant was revoked).
+     * The operator's stop (read from a file, awaited) is not asked here.
+     */
+    callableNow(companyId: string, userId: string, scope: string): boolean {
+      const connectors = deps.companyData.forCompany(companyId).connectors
+      const client = connectors.client()
+      if (!client || !client.enabled || !deps.isMember(companyId, userId)) return false
+      const grant = connectors.grant('google', userId)
+      return grantStop(grant) === null && scopeStop(companyId, connectors, grant!, scope) === null
+    },
+
     /** Forget every cached access token of a company (the client changed, stop-all). */
     forgetCompany(companyId: string): void {
       const prefix = `${companyId}|`
@@ -454,11 +457,11 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       if (deps.practiceGoogle && !isPracticeGoogleSecret(accessToken)) return null
       const sent = await deps.upstream.send({
         host: GOOGLE_API_HOSTS.userinfo, method: 'GET', path: '/oauth2/v3/userinfo',
-        headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json', 'accept-encoding': 'identity' },
+        headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json', 'accept-encoding': 'identity' }, credentialHeaders: ['authorization'],
         body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
       })
       if (!sent.ok || sent.response.status !== 200) return null
-      const bytes = await readBody(sent.response.body).catch(() => null)
+      const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
       const json = bytes ? parseJson(bytes) : null
       if (!json || typeof json !== 'object') return null
       const j = json as Record<string, unknown>
@@ -574,7 +577,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
 
         const sent = await deps.upstream.send({
           host, method: 'GET', path,
-          headers: { authorization: `Bearer ${token.token}`, accept: '*/*', 'accept-encoding': 'identity', range: `bytes=${req.start}-${req.end}` },
+          headers: { authorization: `Bearer ${token.token}`, accept: '*/*', 'accept-encoding': 'identity', range: `bytes=${req.start}-${req.end}` }, credentialHeaders: ['authorization'],
           body: null, allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         })
         connectors.touchGrant('google', userId, deps.clock.now())
@@ -630,17 +633,23 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       if (!host) return notSent('bad-path')
       const path = pathWithQuery(req)
       if (!path) return notSent('bad-path')
+      // The guards read the JSON that will be sent, not the value handed in (a value's `toJSON` could make it say
+      // something else once written out).
+      const jsonText = req.rawBody || req.body === undefined ? undefined : JSON.stringify(req.body)
+      const sentBody: unknown = jsonText === undefined ? undefined : JSON.parse(jsonText)
       // The one place every Gmail call passes (owner decision 2026-11-05): `gmail.modify` only ever
       // takes a thread out of the inbox or puts it back; no other Gmail write but a send.
-      if (!gmailCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: req.rawBody ? undefined : req.body, query: req.query, rawContentType: req.rawBody?.contentType })) {
+      if (!gmailCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: sentBody, query: req.query, rawContentType: req.rawBody?.contentType })) {
         return notSent('call-not-allowed')
       }
       // `drive.metadata.readonly` (the relay's owner lookup, B-H1) reads one file's owners, nothing else.
       if (!driveMetadataCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, query: req.query })) return notSent('call-not-allowed')
       // `documents` (the relay's Docs calls, U2') reads one Doc or sends one batchUpdate; no Docs write under another scope.
       if (!docsCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope })) return notSent('call-not-allowed')
+      // `calendar.events` (予定を入れる) creates or deletes one event of ACB's own, never a guest; no calendar write under another scope.
+      if (!calendarCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: req.rawBody ? null : sentBody, query: req.query })) return notSent('call-not-allowed')
       const isRead = req.method === 'GET'
-      const body = req.rawBody ? req.rawBody.bytes : req.body === undefined ? null : new TextEncoder().encode(JSON.stringify(req.body))
+      const body = req.rawBody ? req.rawBody.bytes : jsonText === undefined ? null : new TextEncoder().encode(jsonText)
       const contentType = req.rawBody ? req.rawBody.contentType : 'application/json'
       let retriedAfter401 = false
       for (let attempt = 0; ; attempt++) {
@@ -662,7 +671,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
         const headers: Record<string, string> = { authorization: `Bearer ${token.token}`, accept: 'application/json', 'accept-encoding': 'identity' }
         if (body) { headers['content-type'] = contentType; headers['content-length'] = String(body.byteLength) }
         const sent = await deps.upstream.send({
-          host, method: req.method, path, headers,
+          host, method: req.method, path, headers, credentialHeaders: ['authorization'],
           body: body ? (async function* () { yield body })() : null,
           allowPrivateHosts: [], signal: req.signal ?? new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         })
@@ -676,7 +685,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           if (!isRead || before) return failure
         } else {
           const { status } = sent.response
-          const bytes = await readBody(sent.response.body).catch(() => null)
+          const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
           if (!req.recordedByCaller) deps.record(companyId, userId, { operation: req.operation, api: req.api, host, status, ok: status >= 200 && status < 300 })
           if (!bytes && req.signal?.aborted) return { ok: false, kind: isRead ? 'not-sent' : 'unknown', reason: 'aborted', status }
           if (!bytes) return { ok: false, kind: isRead ? 'server-error' : 'unknown', reason: 'answer-too-large', status }

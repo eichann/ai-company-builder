@@ -442,8 +442,3 @@ export function retainFileTreeModels(companyRoot: string): void {
 export function applyEventsToFileTreeModels(events: ReadonlyArray<ChangeEvent>): void {
   for (const model of models.values()) model.applyEvents(events)
 }
-
-/** For tests. */
-export function clearFileTreeModels(): void {
-  models.clear()
-}

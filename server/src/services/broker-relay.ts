@@ -33,6 +33,7 @@ import {
   BROKER_NO_KEY_PLACEHOLDER,
   brokerNoKeyMessage,
   BROKER_TOKEN_PREFIX,
+  brokerCountsStreamUsage,
   brokerRelayReadOnlyAllows,
   builtinBrokerService,
   builtinHostsOutside,
@@ -51,6 +52,7 @@ import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { BrokerGrant, BrokerTokenHolder, BrokerTokenRefusal, BrokerTokenService } from './broker-tokens'
 import type { BrokerVault } from './broker-vault'
 import type { KeyBrokerService } from './key-broker'
+import { readLimited } from '../lib/read-limited'
 
 export interface BrokerRelayDeps {
   brokerTokens: BrokerTokenService
@@ -297,18 +299,52 @@ function modelOf(decodedPath: string, json: unknown): string | null {
   return null
 }
 
-async function readAll(body: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > limit) return null
-    chunks.push(chunk)
+/**
+ * Whether a body starts like JSON (its first byte that is not a space, a line break or a BOM is `{` or `[`), with the
+ * body still whole to read or forward. Only the first chunks are read.
+ */
+async function startsLikeJson(body: AsyncIterable<Uint8Array>): Promise<{ json: boolean; body: AsyncIterable<Uint8Array> }> {
+  const it = body[Symbol.asyncIterator]()
+  const seen: Uint8Array[] = []
+  let json: boolean | null = null
+  while (json === null) {
+    const next = await it.next()
+    if (next.done) break
+    seen.push(next.value)
+    for (const b of next.value) {
+      if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d || b === 0xef || b === 0xbb || b === 0xbf) continue
+      json = b === 0x7b || b === 0x5b
+      break
+    }
   }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
+  const rest = (async function* () {
+    yield* seen
+    for (;;) {
+      const next = await it.next()
+      if (next.done) return
+      yield next.value
+    }
+  })()
+  return { json: json === true, body: rest }
+}
+
+/**
+ * A streamed request on a path whose answer tells the tokens only when asked (`brokerCountsStreamUsage`), asking for
+ * them: `stream_options.include_usage: true` put first in the object, the rest of the text unchanged (no number is
+ * read and written again, so an int64 `seed` keeps its digits); `unchanged` when nothing needs to change (not
+ * streamed, already asked). A body that names `stream_options` without `include_usage: true` is `cannot`: the relay
+ * refuses it rather than write the script's options again (a second copy of the field could say false, and writing
+ * the parsed body again would round long numbers).
+ */
+function askingStreamUsage(text: string, json: unknown): { asked: string } | 'unchanged' | 'cannot' {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return 'unchanged'
+  const body = json as Record<string, unknown>
+  if (body.stream !== true) return 'unchanged'
+  const options = body.stream_options as { include_usage?: unknown } | null | undefined
+  if (options && typeof options === 'object' && options.include_usage === true) return 'unchanged'
+  if ('stream_options' in body) return 'cannot'
+  const at = text.indexOf('{')
+  return { asked: `${text.slice(0, at + 1)}"stream_options":{"include_usage":true},${text.slice(at + 1)}` }
 }
 
 /** Counts bytes on the way and stops past the limit (the relay then answers 413). */
@@ -327,6 +363,15 @@ function replaceAll(text: string, secrets: string[]): string {
   let out = text
   for (const s of secrets) if (s) out = out.split(s).join('[hidden]')
   return out
+}
+
+/**
+ * A chunk of a Gemini resumable upload: sent to the upload's own URL (`/upload/…?upload_id=`), it carries the file's
+ * bytes, never a model call. The one test of it (the token-less continuation, the model check's exemption).
+ */
+function geminiUploadId(service: string, rawPath: string, query: URLSearchParams): string | null {
+  const id = query.get('upload_id')
+  return service === 'gemini' && id && rawPath.startsWith('/upload/') ? id : null
 }
 
 /** How long an upload session the relay started may continue without a token (Gemini resumable uploads). */
@@ -352,8 +397,8 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
     uploads.set(id, { token, until: now + UPLOAD_SESSION_MS })
   }
   const uploadToken = (service: string, rawPath: string, query: URLSearchParams): string | null => {
-    const id = query.get('upload_id')
-    if (service !== 'gemini' || !id || !rawPath.startsWith('/upload/')) return null
+    const id = geminiUploadId(service, rawPath, query)
+    if (!id) return null
     const s = uploads.get(id)
     return s && s.until > Date.now() ? s.token : null
   }
@@ -514,7 +559,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
        * it (the model, the daily caps) and once more right before forwarding with the grant read again (4b): an
        * admin who narrowed them meanwhile is obeyed. Answers the host and hosts, or the refusal.
        */
-      const limits = (g: BrokerGrant, stage: 'before-body' | 'after-body' | 'again', model?: string | null):
+      const limits = (g: BrokerGrant, stage: 'before-body' | 'after-body' | 'again', model?: string | null, unreadable = false):
         { refusal: RelayAnswer } | { host: string; hosts: string[] } => {
         const no = (answer: RelayAnswer) => ({ refusal: answer })
         const first = stage === 'before-body'
@@ -562,6 +607,11 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
           }
         }
         if (!first) {
+          // A key that names its models: a body that may name one and cannot be read (compressed, JSON that does not
+          // parse) is refused, never forwarded unchecked (audit 2026-12-05 中6: gzip or broken JSON passed the check).
+          if (models.length > 0 && model == null && unreadable) {
+            return no(jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵は使えるモデルが決まっていますが、送る内容を読めないため確かめられません（圧縮しない JSON で送ってください）。', g))
+          }
           if (models.length > 0 && model != null && !models.includes(normalizeBrokerModel(model) ?? '')) {
             return no(jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', `この鍵では、モデル「${normalizeBrokerModel(model) ?? '?'}」は使えません。`, g))
           }
@@ -590,16 +640,48 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       let body: AsyncIterable<Uint8Array> | null = req.body
       let json: unknown = null
       let tooLarge = false
-      if (body && /json/i.test(contentType)) {
-        const bytes = await readAll(body, Math.min(JSON_BUFFER_LIMIT, deps.maxRequestBytes))
+      // Whether the body could name a model the relay cannot read: compressed, or JSON (by its type, or for a key that
+      // names its models by how it starts, whatever its type says) that does not parse. A key with a model list refuses it.
+      // A Gemini resumable upload's chunk is the file's own bytes (whatever they look like, a JSON file too), never a
+      // model call: it streams unread.
+      const encoding = (req.headers.find(([n]) => n === 'content-encoding')?.[1] ?? '').trim().toLowerCase()
+      const fileChunk = geminiUploadId(req.service, rawPath, query) !== null
+      // A path whose streamed answer counts its tokens only when asked (OpenAI's Chat Completions): read whatever the
+      // type says, so the relay can ask; unreadable → refused below (audit 2026-12-05 中7: streams were counted as 0).
+      const countsUsage = !fileChunk && brokerCountsStreamUsage(builtin, req.method, path.decoded)
+      let unreadable = false
+      // The body's length once the relay asked for the usage (the client's content-length no longer holds).
+      let rewrittenLength: number | null = null
+      let readAsJson = !fileChunk && (countsUsage || /json/i.test(contentType))
+      if (!fileChunk && body && encoding !== '' && encoding !== 'identity') {
+        unreadable = true
+        readAsJson = false
+      } else if (!fileChunk && body && !readAsJson && grant.destinations.models.length > 0 && !modelOf(path.decoded, null)) {
+        const peeked = await startsLikeJson(body)
+        body = peeked.body
+        readAsJson = peeked.json
+      }
+      if (body && readAsJson) {
+        const bytes = await readLimited(body, Math.min(JSON_BUFFER_LIMIT, deps.maxRequestBytes))
         if (!bytes) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
-        try { json = JSON.parse(new TextDecoder().decode(bytes)) } catch { json = null }
-        body = (async function* () { yield bytes })()
+        const text = new TextDecoder().decode(bytes)
+        // An empty body (a POST or DELETE without one: the server hands a stream of nothing) names no model.
+        try { json = JSON.parse(text) } catch { json = null; unreadable = text.trim() !== '' }
+        const asking = countsUsage ? askingStreamUsage(text, json) : 'unchanged'
+        if (asking === 'cannot') {
+          return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', '使った量を数えるため、stream_options を付けるときは include_usage を true にして送ってください。', grant)
+        }
+        const sent = asking === 'unchanged' ? bytes : new TextEncoder().encode(asking.asked)
+        if (asking !== 'unchanged') rewrittenLength = sent.byteLength
+        body = (async function* () { yield sent })()
       } else if (body) {
         body = bounded(body, deps.maxRequestBytes, () => { tooLarge = true })
       }
       const model = modelOf(path.decoded, json)
       if (model) meta.model = normalizeBrokerModel(model) ?? undefined
+      if (countsUsage && unreadable) {
+        return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', '送る内容を読めないため、使った量を数えられません（圧縮しない JSON で送ってください）。', grant)
+      }
 
       // 4. The real key, in the service's one header; our token stays here.
       const day = deps.dayOf(deps.nowMs())
@@ -608,7 +690,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         prunedFor = day
         brokerKeys.pruneUsage(deps.dayOf(deps.nowMs() - 40 * 86_400_000))
       }
-      const withBody = limits(grant, 'after-body', model)
+      const withBody = limits(grant, 'after-body', model, unreadable)
       if ('refusal' in withBody) return withBody.refusal
 
       const secret = await brokerVault.reveal(grant.companyId, grant.keyId)
@@ -621,6 +703,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         headers[name] = headers[name] ? `${headers[name]}, ${value}` : value
       }
       headers['accept-encoding'] = 'identity'
+      if (rewrittenLength !== null) headers['content-length'] = String(rewrittenLength)
       if (relay) headers[relay.header] = relayCredentialValue(relay.format, secret)
       else if (builtin?.credential === 'authorization') headers.authorization = `Bearer ${secret}`
       else if (builtin) headers[builtin.credential] = secret
@@ -636,7 +719,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       if (!again.ok) return tokenRefusal(again.reason, target.label, req.service)
       if (again.grant.keyId !== grant.keyId) return tokenRefusal('no-key', target.label, req.service)
       if (deps.companyStopped?.(grant.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', grant)
-      const now = limits(again.grant, 'again', model)
+      const now = limits(again.grant, 'again', model, unreadable)
       if ('refusal' in now) return now.refusal
       if (now.host !== host) return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵の送り先が変わりました。もう一度送ってください。', grant)
 
@@ -649,6 +732,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         method: req.method,
         path: `${basePath}${path.path}${search ? `?${search}` : ''}`,
         headers,
+        credentialHeaders: relay ? [relay.header] : builtin ? [builtin.credential] : [],
         body: counted,
         allowPrivateHosts: keyBroker.internalHosts(grant.companyId),
         signal: AbortSignal.any([req.signal, timeout]),
@@ -689,7 +773,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       if (redirectRefused) return jsonError(502, 'ACB_REDIRECT_REFUSED', '送り先が、許可されていない場所への転送を返したため止めました。', grant)
 
       if (res.status >= 400) {
-        const bytes = await readAll(res.body, ERROR_BODY_LIMIT).catch(() => null)
+        const bytes = await readLimited(res.body, ERROR_BODY_LIMIT).catch(() => null)
         const text = replaceAll(bytes ? new TextDecoder().decode(bytes) : '', [secret, token])
         return { status: res.status, headers: out.filter(([n]) => n !== 'content-length'), body: new TextEncoder().encode(text), grant }
       }

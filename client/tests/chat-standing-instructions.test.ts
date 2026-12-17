@@ -3,6 +3,7 @@
 // Without the split, a Claude Code chat would lose ACB's tool and safety paragraphs, or carry the tab of the moment
 // in its system prompt.
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,11 +14,11 @@ import { RICH_HTML_EXAMPLES } from '../shared/reply-style'
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }
 
-async function turnOf(body: Record<string, unknown>) {
+async function turnOf(body: Record<string, unknown>, extraConfig: Record<string, unknown> = {}) {
   const { startChatServer } = await import('../electron/chat-server')
   let request: { standingInstructions?: string } | undefined
   let system = ''
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
@@ -35,6 +36,7 @@ async function turnOf(body: Record<string, unknown>) {
         })
       },
     }),
+    ...extraConfig,
   } as never)
   try {
     const res = await fetch(`http://127.0.0.1:${server.port}/api/chat`, {
@@ -58,6 +60,16 @@ test('a consultation: ACB\'s standing rules reach the agent\'s own slot, the wor
   const none = await turnOf({})
   assert.doesNotMatch(none.system, /全社共通の画面/)
   assert.match(none.system, /全社の話と決めつけないでください/)
+})
+
+// Owner decision 2026-12-16 (calendar.md "Free slots for the AI"): a chat asked for free time used the member's own outside
+// MCP tool and failed. Every consultation is told ACB's own tools come first; an automatic step (only ACB's tools) is not.
+test('every consultation is told to use ACB\'s tools first for the calendar, mail and records; an automatic step is not', async () => {
+  const { standing } = await turnOf({})
+  assert.match(standing, /まず ACB の道具/)
+  assert.match(standing, /calendar_free_slots/)
+  const noFolder = await turnOf({ workingDirectory: undefined })
+  assert.match(noFolder.standing, /まず ACB の道具/)
 })
 
 // 「返事の形」 (reply-style.ts): ふつう adds nothing to what the AI is told; リッチ one line with the turn (so switching
@@ -148,4 +160,20 @@ test('the API key\'s default system prompt never asks the model to write out its
   const { buildSystemPrompt } = await import('../electron/features/chat/system-prompt')
   const prompt = buildSystemPrompt('/tmp/company')
   assert.doesNotMatch(prompt, /<think>|思考過程|思考には/)
+})
+
+// Sub-agents (chat-and-agents.md "Sub-agents", owner 2026-12-17): the AI is told when to split its reading into helpers,
+// in words that follow the conversation's own tools — never offering a sub-agent the turn cannot start.
+test('sub-agents: an ordinary consultation is told when to use them, a read-only one only its helper, a held one and other agents nothing', async () => {
+  const ordinary = await turnOf({})
+  assert.match(ordinary.standing, /【手分けして調べる（サブエージェント）】/)
+  assert.doesNotMatch(ordinary.standing, /acb-reader/)
+  const readOnly = await turnOf({}, { ownToolsOf: () => 'read' })
+  assert.match(readOnly.standing, /subagent_type: "acb-reader"/)
+  const held = await turnOf({}, { ownToolsOf: () => 'files' })
+  assert.doesNotMatch(held.standing, /サブエージェント/)
+  const unknown = await turnOf({}, { ownToolsOf: () => { throw new Error('unreadable') } })
+  assert.doesNotMatch(unknown.standing, /サブエージェント/)
+  const apiKey = await turnOf({ authMode: 'api-key' })
+  assert.doesNotMatch(apiKey.standing + apiKey.system, /サブエージェント/)
 })

@@ -4,6 +4,7 @@
 // with their argument and result types, and `api` must implement the whole
 // `ElectronAPI`. Methods name their arguments (no `...args`), so what each one
 // forwards stays visible (tests/ipc-harness records it).
+import type { ChatAttentionReport } from '../shared/chat-attention'
 import type {
   ElectronAPI, EventChannel, EventPayload, InvokeArgs, InvokeChannel, InvokeResult,
   SendArgs, SendChannel, SyncArgs, SyncChannel, SyncResult,
@@ -48,6 +49,7 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 import type { TomariSettingsChange } from '../shared/tomari-settings'
 import type { ContactFinishRequest, ContactUndoRequest } from '../shared/contact-card'
 import type { InsightMarkInput } from '../shared/insights'
+import type { InsightTuning } from '../../shared/core/insights'
 // lane B ▲
 // lane C ▼
 import type { BrowserConfirmResult } from '../shared/browser-plans'
@@ -134,6 +136,7 @@ const api: ElectronAPI = {
   // File system operations
   selectDirectory: () => invoke('dialog:selectDirectory'),
   registerAllowedRoot: (path: string) => invoke('fs:registerAllowedRoot', path),
+  openCompanyFolder: (companyId: string, folder: string) => invoke('fs:openCompanyFolder', companyId, folder),
   readDirectory: (path: string) => invoke('fs:readDirectory', path),
   readDirectoryTree: (path: string, maxDepth?: number) => invoke('fs:readDirectoryTree', path, maxDepth ?? 2),
   readFile: (path: string) => invoke('fs:readFile', path),
@@ -166,8 +169,16 @@ const api: ElectronAPI = {
   deleteItem: (path: string) => invoke('fs:delete', path),
   renameItem: (oldPath: string, newPath: string) => invoke('fs:rename', oldPath, newPath),
   moveItem: (sourcePath: string, destPath: string) => invoke('fs:move', sourcePath, destPath),
-  copyFromExternal: (sourcePath: string, destPath: string) => invoke('fs:copyFromExternal', sourcePath, destPath),
-  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  // The one way main reads a file outside the company folder (a Finder drop, copied in). Where that file lies comes
+  // only from Electron, for a File the OS handed the page — never a path the page names (audit 2026-12-05 #2: a script
+  // in the page copied ~/.ssh in, then read the copy). A path string, a File made in the page or anything else
+  // sends nothing (Electron throws for what is not a File, answers '' for one with no place on disk).
+  copyFromExternal: (file: File, destPath: string) => {
+    let sourcePath = ''
+    try { sourcePath = webUtils.getPathForFile(file) } catch { sourcePath = '' }
+    if (!sourcePath) return Promise.resolve({ success: false, error: 'Finder から入れたファイルではないため、取り込めません。' })
+    return invoke('fs:copyFromExternal', sourcePath, destPath)
+  },
   copyItem: (sourcePath: string, destPath: string) => invoke('fs:copy', sourcePath, destPath),
   getStats: (path: string) => invoke('fs:stat', path),
 
@@ -402,11 +413,7 @@ const api: ElectronAPI = {
   toggleSkillNurturing: (skillMdPath: string, makeNurturing: boolean) =>
     invoke('skills:toggleNurturing', skillMdPath, makeNurturing),
 
-  // Tools (Web apps in skills)
-  startTool: (toolPath: string, startCommand?: string, companyId?: string) =>
-    invoke('tools:start', toolPath, startCommand, companyId),
-  stopTool: (toolPath: string) =>
-    invoke('tools:stop', toolPath),
+  // Opening a link in the member's browser
   openExternal: (url: string) =>
     invoke('shell:openExternal', url),
 
@@ -434,6 +441,8 @@ const api: ElectronAPI = {
   getAppLinkServerOffer: () => invoke('appLink:serverOffer'),
   acceptAppLinkServer: (shown: string) => invoke('appLink:acceptServer', shown),
   dismissAppLinkServer: () => invoke('appLink:dismissServer'),
+  getAppUpdateRequired: () => invoke('appUpdate:state'),
+  onAppUpdateRequired: callback => subscribe('appUpdate:required', callback),
   getAgentEnvPassthrough: () => invoke('config:getAgentEnvPassthrough'),
   setAgentEnvPassthrough: (names: string[]) => invoke('config:setAgentEnvPassthrough', names),
 
@@ -570,13 +579,17 @@ const api: ElectronAPI = {
   finishContact: (companyId: string, interactionId: string, input: ContactFinishRequest) => invoke('inbox:finishContact', companyId, interactionId, input),
   undoContactFinish: (companyId: string, interactionId: string, input: ContactUndoRequest) => invoke('inbox:undoContact', companyId, interactionId, input),
   getContactArchived: (companyId: string, interactionId: string, afterVersion: number) => invoke('inbox:contactArchived', companyId, interactionId, afterVersion),
+  restoreContactDraft: (companyId: string, interactionId: string, draftId: string, expectedVersion: number) => invoke('inbox:restoreDraft', companyId, interactionId, draftId, expectedVersion),
   getInsightsState: (companyId: string) => invoke('insights:state', companyId),
   refreshInsights: (companyId: string) => invoke('insights:refresh', companyId),
   markInsight: (companyId: string, key: string, input: InsightMarkInput) => invoke('insights:mark', companyId, key, input),
+  getInsightTuning: (companyId: string) => invoke('insights:tuning', companyId),
+  setInsightTuning: (companyId: string, tuning: InsightTuning) => invoke('insights:setTuning', companyId, tuning),
   onInsightsChanged: callback => subscribe('insights:changed', callback),
   isTomariShown: (companyId: string) => invoke('tomari:shown', companyId),
   openTomari: (companyId: string) => invoke('tomari:open', companyId),
   setTomariOnScreen: (companyId: string | null) => invoke('tomari:onScreen', companyId),
+  reportChatAttention: (companyId: string, report: ChatAttentionReport) => invoke('chatAttention:report', companyId, report),
   getTomariSession: (companyId: string, conversationId: string) => invoke('tomari:getSession', companyId, conversationId),
   saveTomariSession: (companyId: string, session: ChatSession) => invoke('tomari:saveSession', companyId, session),
   flushTomariSession: (companyId: string, session: ChatSession) => {

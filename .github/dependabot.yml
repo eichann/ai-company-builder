@@ -70,3 +70,46 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # Base images are pinned by digest (deployment.md "Docker Compose", audit 2026-12-05 中19); these keep the pins fresh.
+  # Node majors are bumped by hand with the code (Node 20 → 22 is its own topic).
+  - package-ecosystem: docker
+    directories:
+      - "/server"
+      - "/admin"
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(docker)"
+    labels:
+      - dependencies
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+    groups:
+      base-images:
+        patterns: ["*"]
+
+  - package-ecosystem: docker-compose
+    directories:
+      - "/"
+      - "/staging"
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(docker)"
+    labels:
+      - dependencies
+    groups:
+      compose-images:
+        patterns: ["*"]

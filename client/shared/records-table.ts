@@ -9,6 +9,7 @@ import type { RecordFieldValue, RecordSummary } from '../../shared/types/records
 import { fieldText, MACHINERY_FIELDS, stateLabel } from './record-views'
 import { memberIds } from './record-details'
 import { thingName } from './thing-words'
+import { fieldLabel, implementsInterface } from '../../shared/core/record-types'
 
 /** One page per call: the server's largest page. 「さらに読む」 asks for the next one. */
 export const RECORDS_TABLE_PAGE = 200
@@ -84,12 +85,12 @@ export function columnsOf(def: TypeDefinition): RecordsTableColumn[] {
   return declared
     .map(([field, f], i) => ({ field, f, i }))
     .sort((a, b) => rank(a.field) - rank(b.field) || a.i - b.i)
-    .map(({ field, f }, n) => ({ field, label: f.label, kind: f.kind, shown: n < SHOWN_AT_FIRST }))
+    .map(({ field, f }, n) => ({ field, label: fieldLabel(def, field), kind: f.kind, shown: n < SHOWN_AT_FIRST }))
 }
 
 /** The kinds in the order people meet them: やること, the 案件・プロジェクト kinds, 会議, 決めたこと, then the rest. */
 export function kindsOf(defs: readonly TypeDefinition[]): RecordsTableKind[] {
-  const rank = (d: TypeDefinition) => d.name === 'task' ? 0 : d.implements.includes('bundle') ? 1 : d.name === 'meeting' ? 2 : d.name === 'decision' ? 3 : 4
+  const rank = (d: TypeDefinition) => d.name === 'task' ? 0 : implementsInterface(d, 'bundle') ? 1 : d.name === 'meeting' ? 2 : d.name === 'decision' ? 3 : 4
   return [...defs]
     .sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label, 'ja'))
     .map(d => ({ name: d.name, label: thingName({ type: d.name, typeLabel: d.label, implements: d.implements, state: null }) }))

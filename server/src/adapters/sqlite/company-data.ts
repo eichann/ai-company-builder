@@ -22,6 +22,7 @@ import { sqliteRecordRepository } from './records'
 import { sqliteRecordMigrationRepository } from './record-migrations'
 import { sqliteScopeRepository } from './scopes'
 import { sqliteSecondOpinionSettingRepository } from './second-opinion'
+import { sqliteMailVisibilityRepository } from './mail-visibility'
 import { sqliteSecurityAlertRepository } from './security-alerts'
 import { sqliteSkillUseRepository } from './skill-uses'
 import { sqliteInsightRepository } from './insights'
@@ -104,6 +105,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         insights: sqliteInsightRepository(conn, companyId),
         tomariCounts: sqliteTomariCountRepository(conn, companyId),
         secondOpinion: sqliteSecondOpinionSettingRepository(conn, companyId),
+        mailVisibility: sqliteMailVisibilityRepository(conn, companyId),
         securityAlerts: sqliteSecurityAlertRepository(conn, companyId),
         skillShelf: sqliteSkillShelfRepository(conn, companyId),
         // Lanes (server.md "Lane markers"): add only right under your lane's ▼.

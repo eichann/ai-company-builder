@@ -19,7 +19,10 @@ import { createAppGit, ensureAskPass } from '../electron/services/app-git'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const posix = process.platform !== 'win32'
-const EXPECTED = posix ? '#!/bin/sh\necho "$GIT_TOKEN"\n' : '@echo %GIT_TOKEN%\r\n'
+// POSIX: the pass only for this computer's server (git-token-server.test.ts tries it against real servers).
+const EXPECTED = posix
+  ? '#!/bin/sh\nfor server in $GIT_TOKEN_SERVERS; do\n  case "$1" in\n    *" for \'$server\': "|*" for \'${server%%://*}://"*"@${server#*://}\': ")\n      printf \'%s\\n\' "$GIT_TOKEN"\n      exit 0 ;;\n  esac\ndone\nexit 1\n'
+  : '@echo %GIT_TOKEN%\r\n'
 
 function withDir(run: (appGitDir: string) => void | Promise<void>) {
   const base = makeTempDir('acb-askpass-')
@@ -70,7 +73,7 @@ test('the app\'s git is given the checked helper', () => withDir(async appGitDir
     const helper = ensureAskPass(appGitDir)
     writeFileSync(helper, 'tampered')
     // Building the app's git checks the helper first (the tampered one never reaches git).
-    const git = createAppGit({ token: () => 'tok', appGitDir: () => appGitDir }).create(repo)
+    const git = createAppGit({ token: () => 'tok', serverUrl: () => 'https://acb.example.com', appGitDir: () => appGitDir }).create(repo)
     assert.equal(readFileSync(helper, 'utf8'), EXPECTED)
     await git.init()
   } finally {

@@ -28,7 +28,7 @@ test('a company without the shared folder opens in a plain folder with its depar
   // The working folder sits inside some other repository on disk: git run there would act on that one.
   const parent = h.companyDir('parent-none')
   commitRepo(h.base, parent, { 'README.md': 'someone else\'s project\n' })
-  await h.invoke('fs:registerAllowedRoot', parent)
+  await h.allowRoot(parent)
   const folder = path.join(parent, 'ノーフォルダ商事')
 
   assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', folder, 'co-none'), { success: true })
@@ -73,7 +73,7 @@ test('a company without the shared folder opens in a plain folder with its depar
 
 test('only an exact `none` from the server opens a working folder: a git company or an older server\'s answer is refused, nothing made', async () => {
   const parent = h.companyDir('parent-kinds')
-  await h.invoke('fs:registerAllowedRoot', parent)
+  await h.allowRoot(parent)
   for (const [id, kind] of [['co-git', 'git'], ['co-old', undefined], ['co-odd', 'None']] as const) {
     company(id, kind)
     const folder = path.join(parent, id)
@@ -87,7 +87,7 @@ test('a synced company folder (it holds .git) is never made a working folder, an
   company('co-none2', 'none')
   const folder = h.companyDir('synced')
   commitRepo(h.base, folder, { '営業部/a.md': 'a\n' })
-  await h.invoke('fs:registerAllowedRoot', folder)
+  await h.allowRoot(folder)
   assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', folder, 'co-none2'), { success: false, error: SYNCED_FOLDER_MESSAGE })
   const log = await h.invoke<{ success: boolean; commits: unknown[] }>('git:log', folder, '', 5)
   assert.equal(log.success, true)
@@ -101,7 +101,7 @@ test('a plugin step that needs a company Skill says plainly that such a company 
   await h.invoke('auth:signIn', 'me@example.com', 'pw', SERVER_URL)
   company('co-none4', 'none')
   const parent = h.companyDir('parent-step')
-  await h.invoke('fs:registerAllowedRoot', parent)
+  await h.allowRoot(parent)
   const folder = path.join(parent, 'step')
   assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', folder, 'co-none4'), { success: true })
   h.server.on('POST', /\/me\/plugin-steps\/records\/.*\/start$/, { status: 409, json: { success: false, error: '会社のスキルが見つかりません。.claude/skills/ に置いて同期してから、もう一度ためしてください', code: 'STEP_SKILL_MISSING' } })
@@ -109,7 +109,7 @@ test('a plugin step that needs a company Skill says plainly that such a company 
   // A git company keeps the server's own words.
   const synced = h.companyDir('synced-step')
   commitRepo(h.base, synced, { 'a.md': 'a\n' })
-  await h.invoke('fs:registerAllowedRoot', synced)
+  await h.allowRoot(synced)
   const gitAnswer = await h.invoke<{ ok: boolean; error?: string }>('pluginSteps:start', 'co-git', 'deal-0a1b2c3d4e5f', 'sample-sales', 'prepare', synced)
   assert.match(gitAnswer.error ?? '', /置いて同期して/)
   await h.invoke('auth:signOut')
@@ -118,7 +118,7 @@ test('a plugin step that needs a company Skill says plainly that such a company 
 test('探す and Cmd+P work in a working folder that is no repository at all (they read the disk, not git)', async () => {
   company('co-none3', 'none')
   const parent = h.companyDir('parent-plain')
-  await h.invoke('fs:registerAllowedRoot', parent)
+  await h.allowRoot(parent)
   const folder = path.join(parent, 'plain')
   assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', folder, 'co-none3'), { success: true })
   writeFiles(folder, { '営業部/メモ.md': '一行目\n二行目 ベータ\n' })

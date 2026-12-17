@@ -179,6 +179,22 @@ describe('index: type definitions', () => {
     expect(kinds).toContain('type_version')
   })
 
+  it('an interface’s new name (work / actor / artifact) is taken like its old one, and both come back as written', () => {
+    const withLink = (version: number, iface: string) => DEAL_TYPE(version, '[open, won, lost, paused]').replace('links:\n', `links:\n  maker: { label: 作った人, interface: ${iface}, cardinality: one }\n`)
+    const deal = () => {
+      const types = service.types(owner('a'))
+      if (!types.ok) throw new Error('types')
+      return types.value.types.find(t => t.definition.name === 'deal')!
+    }
+    push('a', { '.acb/types/deal.md': withLink(2, 'actor') })
+    expect(deal().versions).toEqual([1, 2])
+    expect(deal().definition.links.maker).toMatchObject({ target: 'actor', targetIsInterface: true })
+    push('a', { '.acb/types/deal.md': withLink(3, 'counterpart') })
+    expect(deal().versions).toEqual([1, 2, 3])
+    expect(deal().definition.links.maker).toMatchObject({ target: 'counterpart', targetIsInterface: true })
+    expect(source.forCompany('a').records.problems(50).filter(p => p.kind === 'invalid_type')).toEqual([])
+  })
+
   it('an additive change with a higher version is the new version; records keep theirs', () => {
     push('a', { '.acb/types/deal.md': DEAL_TYPE(2, '[open, won, lost, paused]') })
     const types = service.types(owner('a'))

@@ -42,6 +42,7 @@ import type { RecordRepository } from './records'
 import type { RecordMigrationRepository } from './record-migrations'
 import type { ScopeRepository } from './scopes'
 import type { SecondOpinionSettingRepository } from './second-opinion'
+import type { MailVisibilityRepository } from './mail-visibility'
 import type { SecurityAlertRepository } from './security-alerts'
 import type { SkillUseRepository } from './skill-uses'
 import type { InsightRepository } from './insights'
@@ -118,6 +119,8 @@ export interface CompanyData {
   readonly tomariCounts: TomariCountRepository
   /** 「もう一方の AI に聞く」: allowed for this company or not (ports/second-opinion.ts). */
   readonly secondOpinion: SecondOpinionSettingRepository
+  /** Who reads a sent mail: 案件のメンバー全員 / 当事者だけ（送ったことだけ） / 当事者だけ (ports/mail-visibility.ts). */
+  readonly mailVisibility: MailVisibilityRepository
   /** 「気になる動き」: alerts, their setting, download counters, and the rules' reads (ports/security-alerts.ts). */
   readonly securityAlerts: SecurityAlertRepository
   /** The Skill shelf of a company without the shared folder: Skills, instruction texts, rule files and their versions (ports/skill-shelf.ts). */

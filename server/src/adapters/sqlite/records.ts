@@ -459,6 +459,10 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         .all(companyId) as Array<{ name: string; version: number; definition: string; source: 'file' | 'core' | 'plugin'; commit_sha: string | null; created_at: string }>)
         .map(r => ({ name: r.name, version: r.version, definition: r.definition, source: r.source, commitSha: r.commit_sha, createdAt: r.created_at }))
     },
+    typeCounts() {
+      return conn.prepare('SELECT type, COUNT(*) AS count FROM records WHERE company_id = ? AND removed_at IS NULL GROUP BY type ORDER BY type')
+        .all(companyId) as Array<{ type: string; count: number }>
+    },
     insertTypeVersion(row: RecordTypeRow) {
       conn.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(companyId, row.name, row.version, row.definition, row.source, row.commitSha, row.createdAt)

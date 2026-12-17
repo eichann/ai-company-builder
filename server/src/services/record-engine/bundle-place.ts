@@ -15,9 +15,9 @@
  */
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import type { ScopeWithRules } from '../../../shared/core/permissions'
-import { INTERFACES, type LinkDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { implementsInterface, interfaceDef, type LinkDef, type TypeDefinition } from '../../../shared/core/record-types'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository } from '../../ports/records'
-import { audienceUserIds, listedUserIds, recordReader } from '../record-access'
+import { audienceUserIds, BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 
 /** A record's place that is wider than its parent's (400; names no place, so no private name leaks). The task's words; `followWords` for other types. */
@@ -79,7 +79,7 @@ export function placeWithin(
     if (role !== null) people.push({ userId: id, role })
   }
   return people.every(p => {
-    const reader = recordReader({ companyId, userId: p.userId, role: p.role }, scopes)
+    const reader = recordReader({ companyId, userId: p.userId, role: p.role }, scopes, BY_PLACE)
     return !reader.record(task) || reader.record(bundle)
   })
 }
@@ -121,7 +121,7 @@ export function followLinkName(def: TypeDefinition): string | null {
 /** Is `row` a live record the link may hold as a parent (of its type, or implementing its interface)? */
 function parentFits(types: ReturnType<typeof currentTypes>, link: LinkDef, row: { type: string; removedAt: string | null }): boolean {
   if (row.removedAt !== null) return false
-  return link.targetIsInterface ? types.get(row.type)?.definition.implements.includes(link.target) === true : row.type === link.target
+  return link.targetIsInterface ? implementsInterface(types.get(row.type)?.definition, link.target) : row.type === link.target
 }
 
 /**
@@ -137,7 +137,7 @@ export function followLinkMisses(records: RecordRepository, link: LinkDef, targe
 
 /** One answer whether the parent does not exist, cannot be read or is of another kind (nothing about it leaks). */
 export function followLinkRefusal(records: RecordRepository, name: string, link: LinkDef) {
-  const label = link.targetIsInterface ? (INTERFACES[link.target]?.label ?? link.target) : (currentTypes(records).get(link.target)?.definition.label ?? link.target)
+  const label = link.targetIsInterface ? (interfaceDef(link.target)?.label ?? link.target) : (currentTypes(records).get(link.target)?.definition.label ?? link.target)
   return { error: `つながり「${link.label}」には、あなたが見られる「${label}」の記録だけをつなげます`, code: 'BAD_LINK', link: name }
 }
 

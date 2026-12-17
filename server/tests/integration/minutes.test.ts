@@ -299,6 +299,34 @@ describe('discovery', () => {
     // 名寄せ: the outside participants' company is the meeting's 相手 even without a まとまり (never a まとまり without a click).
     const customer = (db.prepare("SELECT id FROM records WHERE company_id = ? AND type = 'customer'").get(CO) as Json).id as string
     expect(linkOf(salesId, 'counterpart')).toBe(customer)
+    // An attendee's domain finds a 相手 only of a type carrying the mark 「自動でまとめる」 (design 2026-12-13 §9-5, agy 2026-12-14):
+    // with it taken off, the 顧客's 案件 are not offered by the domain.
+    const latest = db.prepare("SELECT version, definition, source FROM record_types WHERE company_id = ? AND name = 'customer' ORDER BY version DESC LIMIT 1").get(CO) as { version: number; definition: string; source: string }
+    db.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)')
+      .run(CO, 'customer', latest.version + 1, JSON.stringify({ ...JSON.parse(latest.definition), autoMatch: false }), latest.source, '2026-11-06T00:00:00.000Z')
+    try {
+      const off = await textOf('mn-sato', salesId)
+      expect(off.status, off.text).toBe(200)
+      expect(off.body.data.candidates.map((c: Json) => c.title)).toEqual([])
+    } finally {
+      db.prepare("DELETE FROM record_types WHERE company_id = ? AND name = 'customer' AND version = ?").run(CO, latest.version + 1)
+    }
+    // Newer 顧客 of the same domain that only someone else reads never push the readable one's 案件 out (cut after the read
+    // check: records.md "No leaks"; Codex review 2026-12-14).
+    const cust = db.prepare("SELECT r.id, r.type_version, s.fields FROM records r JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id WHERE r.company_id = ? AND r.type = 'customer' LIMIT 1").get(CO) as { id: string; type_version: number; fields: string }
+    const hiddenIds = Array.from({ length: 200 }, (_, i) => `customer-mnhidden${String(i).padStart(5, '0')}`)
+    for (const id of hiddenIds) {
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL)')
+        .run(CO, id, 'customer', cust.type_version, 'mn-yamada', id, '', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, 'active', cust.fields, '2099-01-01T00:00:00.000Z')
+    }
+    try {
+      const crowded = await textOf('mn-sato', salesId)
+      expect(crowded.body.data.candidates.map((c: Json) => c.title).sort()).toEqual(['生成AI研修 2期（株式会社サンプル）', '研修導入（株式会社サンプル）'])
+    } finally {
+      for (const table of ['identity_members', 'record_state']) db.prepare(`DELETE FROM ${table} WHERE company_id = ? AND record_id LIKE 'customer-mnhidden%'`).run(CO)
+      db.prepare("DELETE FROM records WHERE company_id = ? AND id LIKE 'customer-mnhidden%'").run(CO)
+    }
     const t = await textOf('mn-sato', salesId)
     expect(t.status, t.text).toBe(200)
     expect(t.body.data.bundle).toBeNull()
@@ -432,6 +460,50 @@ describe('the text', () => {
     const missing = await textOf('mn-sato', 'meeting-nosuch000001')
     expect(other.status).toBe(404)
     expect(other.body).toEqual(missing.body)
+  })
+
+  it('access taken away while Google is read: no text leaves — the meeting\'s list and the AI\'s token are asked again after (second authorization review #1)', async () => {
+    /** Starts a read with every Google call slowed, and runs `revoke` once Google has answered at least once. */
+    async function revokedMidRead(read: () => Promise<{ status: number; body: Json; text: string }>, revoke: () => void) {
+      const seen = google.requests.length
+      google.faults.delayMs = 150
+      try {
+        const pending = read()
+        for (let i = 0; i < 200 && google.requests.length === seen; i++) await new Promise(r => setTimeout(r, 10))
+        expect(google.requests.length).toBeGreaterThan(seen)
+        revoke()
+        return await pending
+      } finally { google.faults.delayMs = 0 }
+    }
+    const listed = () => db.prepare('SELECT user_id FROM record_viewers WHERE company_id = ? AND record_id = ?').all(CO, salesId) as Json[]
+    expect(listed().map(r => r.user_id)).toContain('mn-tanaka')
+
+    // Tanaka taken off the meeting's list while his read is out: the same 404 as a meeting he never saw.
+    const before = db.prepare('SELECT * FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ?').get(CO, salesId, 'mn-tanaka') as Json
+    const fields = (db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, salesId) as Json).fields
+    const off = await revokedMidRead(() => textOf('mn-tanaka', salesId), () => {
+      db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ?').run(CO, salesId, 'mn-tanaka')
+      db.prepare("UPDATE record_state SET fields = json_set(fields, '$.attendees', '[]', '$.assignee', NULL) WHERE company_id = ? AND record_id = ?").run(CO, salesId)
+    })
+    // Put back first, so a failure here leaves the next tests as they expect.
+    db.prepare('INSERT INTO record_viewers (company_id, record_id, user_id, added_at, added_by) VALUES (?, ?, ?, ?, ?)').run(CO, salesId, 'mn-tanaka', before.added_at, before.added_by)
+    db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(fields, CO, salesId)
+    expect([off.status, off.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
+    expect(off.text).not.toContain('会議メモ')
+
+    // The AI's token revoked while its read is out (the member pressed 止める, signed out…): nothing leaves.
+    const token = await tokenFor('mn-sato', 'conv-revoked-mid-read')
+    const gone = await revokedMidRead(() => call(null, 'GET', `/api/records-ai/minutes/${salesId}/text?paged=1`, undefined, token), () => {
+      db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = 'conv-revoked-mid-read'").run(ts(), CO)
+    })
+    expect([gone.status, gone.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
+    expect(gone.text).not.toContain('会議メモ')
+    // Signed out while the read is out (still a member): the session is asked again, nothing leaves.
+    const signedOut = await revokedMidRead(() => textOf('mn-tanaka', salesId), () => { currentUser.id = null })
+    expect([signedOut.status, signedOut.body.code]).toEqual([404, 'RECORD_NOT_FOUND'])
+    expect(signedOut.text).not.toContain('会議メモ')
+    // Nothing taken away: the same reads answer.
+    expect((await textOf('mn-tanaka', salesId)).status).toBe(200)
   })
 
   it('the minutes\' text is in no table, log line or other answer', () => {
@@ -629,6 +701,28 @@ describe('for the thank-you mail (G8)', () => {
     expect(external).toEqual([GOOGLE_SEED.customerSuzuki, GOOGLE_SEED.customerYamaguchi])
     expect(r.value.find((a: Json) => a.email === GOOGLE_SEED.member)).toMatchObject({ organizer: true, external: false })
     expect((await services.minutes.meetingAttendees(CO, 'mn-yamada', 'member', salesId)).ok).toBe(false)
+  })
+
+  it('no longer one of the meeting\'s people once the calendar answered: nothing is handed out (authorization review follow-up)', async () => {
+    const state = db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, salesId) as Json
+    const viewers = db.prepare('SELECT * FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ?').all(CO, salesId, 'mn-sato') as Json[]
+    google.faults.delayMs = 400
+    try {
+      // The fake records a request only once answered: the change is made while the calendar's answer is held.
+      const pending = services.minutes.meetingAttendees(CO, 'mn-sato', 'member', salesId)
+      await new Promise(r => setTimeout(r, 100))
+      const fields = JSON.parse(state.fields)
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(JSON.stringify({ ...fields, assignee: 'mn-yamada', attendees: null }), CO, salesId)
+      db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ?').run(CO, salesId, 'mn-sato')
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(JSON.stringify(r)).not.toContain(GOOGLE_SEED.customerSuzuki)
+    } finally {
+      google.faults.delayMs = 0
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(state.fields, CO, salesId)
+      for (const v of viewers) db.prepare(`INSERT OR IGNORE INTO record_viewers (${Object.keys(v).join(', ')}) VALUES (${Object.keys(v).map(() => '?').join(', ')})`).run(...Object.values(v))
+    }
+    expect((await services.minutes.meetingAttendees(CO, 'mn-sato', 'member', salesId)).ok).toBe(true)
   })
 })
 

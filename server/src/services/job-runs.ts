@@ -51,9 +51,13 @@ import type { JobService } from './jobs'
 import { notInStep } from './not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ServiceCreateInput, ServiceRecordWriter } from './record-engine'
+import type { ConcernedReading } from './record-access'
+import { runRefReader } from './run-refs'
 
 export interface JobRunDeps {
   companyData: CompanyDataSource
+  /** Who reads an approval request or a draft (record-access.ts): what earlier runs made is shown by it. */
+  concerned?: ConcernedReading
   transactions: Transactions
   clock: Clock
   ids: Pick<IdGenerator, 'newId'>
@@ -417,7 +421,11 @@ export function createJobRuns(deps: JobRunDeps) {
     const runIds = new Set(f.handle.aiRuns.runsOf({ kind: 'occurrence', id: f.occ.id }).map(r => r.id))
     const files = new Set<string>()
     const made: JobMadeBefore[] = []
-    for (const m of madeBefore(f.handle, f.occ.id)) {
+    // Each earlier output's id only while the responsible person reads it now (second authorization review #4): the
+    // retried AI is told that something of that kind was made, never the id of what they lost.
+    const refs = runRefReader(member, f.handle, deps.concerned)
+    for (const shown of madeBefore(f.handle, f.occ.id)) {
+      const m: JobMadeBefore = shown.ref && !refs.shows(shown.ref) ? { ...shown, ref: null } : shown
       const file = place && m.ref && deps.places?.madeFile ? deps.places.madeFile(member, place, m.ref, runIds) : null
       if (!file) { made.push(m); continue }
       if (files.has(file.id)) continue
@@ -629,8 +637,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     /**
-     * Whether a run of an occurrence is a missing run for the member (`ai-runs.ts` `ownRun`): a frozen occurrence's (a later
-     * build's shape), and an event occurrence's unless it is a PC's of schema 3 whose record the member reads now (⑥;
+     * Whether a run of an occurrence is a missing run for the member (`ai-runs.ts` `ownRun`): an event occurrence's unless it is a PC's of schema 3 whose record the member reads now (⑥;
      * stage 4-0.1 / 4a hid every one: none had a PC run).
      */
     hides(member, run) {

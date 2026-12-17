@@ -420,14 +420,6 @@ const QUOTES: readonly [string, string][] = [['「', '」'], ['『', '』'], ['�
 const comparable = (text: string) => text.normalize('NFC').replace(/\s+/gu, ' ').trim()
 
 /**
- * Where `words` is in `text` (both compared as `isOwnWordsFragment` does), or -1. The first place: a fragment found in
- * several places is judged at each by `tomariFinishAsks`.
- */
-export function tomariFinishAt(text: string, words: string): number {
-  return comparable(text).indexOf(comparable(words))
-}
-
-/**
  * Whether a finishing must wait for the member's press even when everything finished (I13): the fragment sits inside
  * quotes, or its sentence has a condition or a negation near it (`FINISH_TURNING`), at any place it occurs; or it writes
  * the whole company folder (no real area to hold it to, D-N5).

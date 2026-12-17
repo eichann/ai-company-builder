@@ -84,7 +84,7 @@ export function PrivateFoldersView() {
           <p className="text-muted-foreground">
             見られる人のAIは、中身を読んで公開の場所に書くことができます。アプリでは非公開フォルダに鍵のマークが付きます。
           </p>
-          {!isAdmin && <p className="text-muted-foreground">あなたが管理役を務める部署の中だけで作成・変更できます。</p>}
+          {!isAdmin && <p className="text-muted-foreground">あなたが管理役を務める部署の中だけで作成できます。変更できるのは、あなたも見られる人に入っているフォルダだけです。</p>}
         </div>
       </div>
 

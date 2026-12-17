@@ -491,6 +491,24 @@ describe('the AI puts a PDF / HTML into a picked folder', () => {
     }
   })
 
+  it('a consultation\'s token revoked while Google is asked before the upload: nothing uploaded, 401 (follow-up round 3)', async () => {
+    const { services } = await import('../../src/composition')
+    const token = await tokenFor('m-sato', 'act')
+    const before = google.uploads().length
+    const real = services.googleClient.request.bind(services.googleClient)
+    let seen = false
+    const spy = vi.spyOn(services.googleClient, 'request').mockImplementation(async (companyId, userId, req) => {
+      if (req.operation === 'drive.permissions.list' && !seen) { seen = true; db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = ?").run(new Date().toISOString(), CO, `conv-drive-${tokenTurns}`) }
+      return real(companyId, userId, req)
+    })
+    try {
+      const r = await ai(token, 'POST', '/put', putBody({ name: '取り消し後.pdf' }))
+      expect(seen).toBe(true)
+      expect(r.status).toBe(401)
+      expect(google.uploads().length).toBe(before)
+    } finally { spy.mockRestore() }
+  })
+
   it('inside an execution run: a re-claim, a lease run out or a stop while the folder was looked up sends nothing (records.md "Execution runs")', async () => {
     const { services } = await import('../../src/composition')
     const member = { companyId: CO, userId: 'm-sato', role: 'member' as const }
@@ -501,14 +519,14 @@ describe('the AI puts a PDF / HTML into a picked folder', () => {
     const actor = { kind: 'ai' as const, conversationId: 'conv-drive', runId, runGeneration: 1 }
     const receipts = () => db.prepare('SELECT COUNT(*) AS n FROM google_drive_puts WHERE company_id = ? AND run_id = ?').get(CO, runId).n
     /** While the put makes the Google call `operation` (by default: who sees the folder, after the token's check), `meanwhile` happens first. */
-    const during = async (meanwhile: () => void, name: string, operation = 'drive.permissions.list', body: Record<string, unknown> = putBody({ name })) => {
+    const during = async (meanwhile: () => void, name: string, operation = 'drive.permissions.list', body: Record<string, unknown> = putBody({ name }), as: Record<string, unknown> = actor) => {
       const real = services.googleClient.request.bind(services.googleClient)
       let seen = false
       const spy = vi.spyOn(services.googleClient, 'request').mockImplementation(async (companyId, userId, req) => {
         if (req.operation === operation && !seen) { seen = true; meanwhile() }
         return real(companyId, userId, req)
       })
-      try { return await services.googleDrive.put(member, actor, body) } finally { spy.mockRestore() }
+      try { return await services.googleDrive.put(member, as, body) } finally { spy.mockRestore() }
     }
     const reclaim = () => db.prepare('UPDATE ai_runs SET generation = 2 WHERE company_id = ? AND id = ?').run(CO, runId)
     const giveBack = () => db.prepare('UPDATE ai_runs SET generation = 1 WHERE company_id = ? AND id = ?').run(CO, runId)
@@ -517,6 +535,11 @@ describe('the AI puts a PDF / HTML into a picked folder', () => {
     // Another PC re-claimed the run (its generation moved on).
     const reclaimed = await during(reclaim, '引き受け直された.pdf')
     expect(reclaimed).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'RUN_SUPERSEDED' } })
+    giveBack()
+    // A re-claim also ends the run's token: the run's own answer still comes first (Codex follow-up round 3).
+    let held = true
+    const reclaimedHeld = await during(() => { reclaim(); held = false }, '引き受け直された2.pdf', 'drive.permissions.list', putBody({ name: '引き受け直された2.pdf' }), { ...actor, held: () => held })
+    expect(reclaimedHeld).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'RUN_SUPERSEDED' } })
     giveBack()
     // The lease ran out (another step of the record may claim it now).
     const lease = db.prepare('SELECT claim_expires_at AS e FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, runId).e
@@ -1038,8 +1061,11 @@ describe('HTML and JSON are read as text; the AI reads back its own puts without
     google.pick(CLIENT_ID, GOOGLE_SEED.member, [GOOGLE_SEED.handNotesPdf])
     await keepDrivePicks(call, CO, 'm-sato', { mode: 'files', ids: [GOOGLE_SEED.handNotesPdf] })
     const at = ts()
+    // The run's record is one its member reads (a run whose record they do not read is a missing run: ai-runs `ownRun`).
+    db.prepare(`INSERT INTO records (company_id, id, type, scope_id, path, folder, personal_owner, title, created_at, updated_at)
+      VALUES (?, 'task-drive-read', 'task', NULL, NULL, NULL, NULL, '実行の記録', ?, ?)`).run(CO, at, at)
     db.prepare(`INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, device_id, conversation_id, claim_expires_at, created_at, updated_at)
-      VALUES (?, 'run-drive-read', 'record', 'rec-drive-read', 'ai', 'm-sato', 'running', 1, 'device-aaaa', 'conv-drive', ?, ?, ?)`)
+      VALUES (?, 'run-drive-read', 'record', 'task-drive-read', 'ai', 'm-sato', 'running', 1, 'device-aaaa', 'conv-drive', ?, ?, ?)`)
       .run(CO, new Date(Date.now() + 3_600_000).toISOString(), at, at)
     const r = await call({ user: 'm-sato', method: 'POST', path: `${C}/me/record-tokens`, body: { conversationId: 'conv-drive', agent: 'claude-code', scope: 'act', run: { id: 'run-drive-read', generation: 1 } } })
     expect(r.status, r.text).toBe(201)
@@ -1051,6 +1077,7 @@ describe('HTML and JSON are read as text; the AI reads back its own puts without
     }
     expect(google.requests.length).toBe(calls)
     db.prepare("DELETE FROM ai_runs WHERE company_id = ? AND id = 'run-drive-read'").run(CO)
+    db.prepare("DELETE FROM records WHERE company_id = ? AND id = 'task-drive-read'").run(CO)
     // The consultation's token still reads both.
     expect((await ai(await tok('m-sato', 'read'), 'POST', '/read', { fileId: made.fileId })).status).toBe(200)
   })

@@ -6,7 +6,8 @@ import { ok, refuse, type Outcome } from '../outcome'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
 import { evidenceToShow, scrubEvidence } from './evidence'
-import { personalPathsSeen, scrubLedger, scrubLinkValue } from './personal-links'
+import { linksShown, scrubLedger, scrubLinkValue } from './personal-links'
+import { sourceFieldsView } from '../source-fields'
 
 export function ledgerReading(ctx: EngineContext) {
   const { open } = ctx
@@ -14,15 +15,28 @@ export function ledgerReading(ctx: EngineContext) {
     history(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause }> }> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const row = RECORD_ID_RE.test(recordId) ? opened.records.byIds([recordId]).find(r => opened.reader.record(r)) : undefined
+      const row = RECORD_ID_RE.test(recordId) ? opened.records.byIds([recordId]).find(r => opened.reader.record(r) || opened.reader.stub(r)) : undefined
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      // 「送ったことだけ」 (outbound-mail.md "Who reads a sent mail"): who did what when, and the states — no note (a reason
+      // may quote the mail), no field's value, no evidence.
+      if (!opened.reader.record(row)) {
+        return ok({ entries: opened.records.ledger(row.id).map(e => ({
+          ...e, note: '', changes: [], attachments: [], decision: null, receipt: null, runId: e.runId ?? null, cause: ledgerCause(e),
+        })) })
+      }
       // Who caused each change: a person, their AI in a consultation, an automated run, the server, outside (records.md).
       const ledger = opened.records.ledger(row.id)
-      // Another member's `.personal/` links are not there for this one (records.md "Links into .personal/").
-      const seen = personalPathsSeen(member.userId, row, ledger, opened.records.linksFrom([row.id]))
+      // Another member's `.personal/` links, and targets the detail would not show this reader now, are not
+      // there for them (records.md "Links into .personal/", "Links in 経緯 and versions").
+      const shown = linksShown(member.userId, row, ledger, opened.records.linksFrom([row.id]), opened.reader, opened.records)
       // 判断の材料 and attached versions as this reader may see them now (records.md "Evidence"; stored entries unchanged).
       const check = evidenceToShow(opened.reader, opened.records)
-      return ok({ entries: scrubEvidence(scrubLedger(ledger, seen), member.userId, check).map(e => ({ ...e, runId: e.runId ?? null, cause: ledgerCause(e) })) })
+      // A source's values (the minutes quote, a similar candidate, a slot key) by the source's read rule now (source-fields.ts).
+      const sources = sourceFieldsView(opened.records, opened.reader)
+      return ok({ entries: scrubEvidence(scrubLedger(ledger, shown), member.userId, check).map(e => ({
+        ...sources.entry(row, e),
+        runId: e.runId ?? null, cause: ledgerCause(e),
+      })) })
     },
 
     /** The record's server values as they were at `version` (§13.11). */
@@ -36,13 +50,17 @@ export function ledgerReading(ctx: EngineContext) {
       const latest = ledger.length > 0 ? ledger[ledger.length - 1].version : 0
       if (!Number.isInteger(n) || n < 1 || n > latest) return refuse('not-found', 'その版はありません', { code: 'VERSION_NOT_FOUND' })
       const entry = ledger.find(e => e.version === n) as LedgerEntry
+      const shown = linksShown(member.userId, row, ledger, opened.records.linksFrom([row.id]), opened.reader, opened.records)
+      // A version whose change 経緯 leaves out for this reader is not there for them either: its origin
+      // (who, which consultation) would tell of the hidden change (records.md "Links in 経緯 and versions").
+      if (scrubLedger([entry], shown).length === 0) return refuse('not-found', 'その版はありません', { code: 'VERSION_NOT_FOUND' })
       const origin: VersionOrigin = {
         action: entry.action, actorId: entry.actorId, actorKind: entry.actorKind, at: entry.at,
         proposedBy: entry.proposedBy, conversationId: entry.conversationId,
       }
       const replayed = replayRecordState(ledger, n)
-      const seen = personalPathsSeen(member.userId, row, ledger, opened.records.linksFrom([row.id]))
-      const fields = Object.fromEntries(Object.entries(replayed.fields).map(([k, v]) => [k, k.startsWith('links.') ? scrubLinkValue(v, seen) : v]))
+      const sources = sourceFieldsView(opened.records, opened.reader)
+      const fields = sources.project(row, Object.fromEntries(Object.entries(replayed.fields).map(([k, v]) => [k, k.startsWith('links.') ? scrubLinkValue(v, shown) : v])))
       return ok({ ...replayed, fields, origin })
     },
   }

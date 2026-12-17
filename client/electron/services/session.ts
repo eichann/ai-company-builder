@@ -18,6 +18,11 @@ export interface Session {
   setUserId(id: string): void
   /** The Better Auth session token for git's HTTPS credentials ('' when none). */
   gitToken(): string
+  /**
+   * The sign-in's generation: a new one at every sign-in and sign-out (new cookies, or none). What was asked
+   * under one generation is not used under another (electron/account-scope.ts).
+   */
+  generation(): number
 }
 
 /**
@@ -47,22 +52,26 @@ export function createSession(): Session {
   // Session cookie storage (in-memory for the session)
   let authCookies: string[] = []
   let user: string | null = null
+  let generation = 0
   return {
     cookies: () => authCookies,
     update(cookies) {
       if (cookies.length > 0) {
         authCookies = cookies
         user = null
+        generation++
       }
     },
     clear() {
       authCookies = []
       user = null
+      generation++
     },
     userId: () => user,
     setUserId(id) {
       if (authCookies.length > 0 && id) user = id
     },
     gitToken: () => extractSessionToken(authCookies),
+    generation: () => generation,
   }
 }

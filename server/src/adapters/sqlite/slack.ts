@@ -5,7 +5,7 @@
  */
 import type Database from 'better-sqlite3'
 import type { SealedSecret } from '../../ports/secret-cipher'
-import type { SlackAppRow, SlackAppSecret, SlackChangeRow, SlackDataSource, SlackRepository } from '../../ports/slack'
+import type { SlackAppRow, SlackAppSecret, SlackChangeRow, SlackDataSource, SlackRepository, SlackSecretRewrap } from '../../ports/slack'
 
 type AppRow = {
   team_id: string; client_id: string; client_secret_last4: string; bot_user_id: string | null; has_bot: number; enabled: number
@@ -113,4 +113,27 @@ export function sqliteSlackRepository(conn: Database.Database, companyId: string
 
 export function sqliteSlackData(conn: Database.Database): SlackDataSource {
   return { forCompany: companyId => sqliteSlackRepository(conn, companyId) }
+}
+
+/**
+ * Every company's sealed Slack app secrets, for the operator's re-wrap under a new KEK (broker-vault.ts `rewrapAll`,
+ * cli/rotate-broker-kek.ts): the control plane, like the broker keys'.
+ */
+export function sqliteSlackSecretRewrap(conn: Database.Database): SlackSecretRewrap {
+  const text = (s: SealedSecret) => JSON.stringify(s)
+  return {
+    all() {
+      const rows = conn.prepare('SELECT company_id, client_secret_sealed, signing_secret_sealed, bot_token_sealed FROM slack_apps')
+        .all() as Array<Record<string, string | null> & { company_id: string }>
+      return rows.flatMap(r => (Object.keys(SECRET_COLUMN) as SlackAppSecret[]).flatMap(which => {
+        const value = r[SECRET_COLUMN[which]]
+        return value ? [{ companyId: r.company_id, which, sealed: JSON.parse(value) as SealedSecret }] : []
+      }))
+    },
+    save(secret, next) {
+      const column = SECRET_COLUMN[secret.which]
+      return conn.prepare(`UPDATE slack_apps SET ${column} = ? WHERE company_id = ? AND ${column} = ?`)
+        .run(text(next), secret.companyId, text(secret.sealed)).changes === 1
+    },
+  }
 }

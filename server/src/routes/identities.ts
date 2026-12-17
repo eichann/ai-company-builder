@@ -10,19 +10,12 @@
  *   POST /identities/proposals/:proposalId/approve | /reject
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answer } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const identitiesRoute = new Hono()
 const { identities } = services
-
-function answer<T>(c: Context, r: Outcome<T>, status: 200 | 201 = 200) {
-  if (!r.ok) return refusal(c, r)
-  return c.json({ success: true, data: r.value }, status)
-}
 
 identitiesRoute.get('/identities/records/:recordId', companyMember, async (c) => {
   const m = c.var.member

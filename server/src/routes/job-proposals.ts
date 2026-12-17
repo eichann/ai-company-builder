@@ -21,18 +21,11 @@
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answer, refusal } from './respond'
 import { aiActs, aiReads, companyMember, serviceBody } from './guards'
-import type { Context } from 'hono'
 import { JOB_SCHEMAS_HEADER, parseJobSchemasHeader } from '../../shared/core/jobs'
 
 const { jobProposals } = services
-
-function answer<T>(c: Context, result: Outcome<T>, status: 200 | 201 = 200) {
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value }, status)
-}
 
 export const jobProposalsAiRoute = new Hono()
 

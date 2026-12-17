@@ -1,6 +1,7 @@
 import { LinkedColumn } from '../../../shared/ui/LinkedColumn'
 import { useFileRecords } from '../hooks/useFileRecords'
 import { recordRow } from './linkRows'
+import { PARTIAL_RESULTS_NOTE } from '../../../../shared/record-views'
 
 interface Props {
   companyId: string
@@ -20,5 +21,8 @@ export function FileConnections({ companyId, companyPath }: Props) {
       </section>
     )
   }
-  return <LinkedColumn rows={result.records.map(r => recordRow(r))} />
+  return (
+    <LinkedColumn rows={result.records.map(r => recordRow(r))}
+      notice={result.more ? <p data-links-partial className="text-caption font-normal text-text-muted">{PARTIAL_RESULTS_NOTE}</p> : undefined} />
+  )
 }

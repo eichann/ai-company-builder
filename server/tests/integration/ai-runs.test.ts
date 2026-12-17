@@ -123,6 +123,69 @@ describe('claiming a record’s AI step', () => {
   })
 })
 
+describe('a run whose record its member no longer reads (security review 2026-12-13 #11)', () => {
+  it('is in neither the list nor the detail: no record, consultation or operation target is answered', async () => {
+    const id = await preparingTask('読めなくなる下ごしらえ')
+    const made = await claim('u-bob', id, 'device-hide')
+    expect(made.status).toBe(201)
+    const runId = made.body.data.run.id as string
+    expect((await session('u-bob', 'GET', '/ai-runs')).body.data.runs.map((r: Json) => r.id)).toContain(runId)
+    expect((await session('u-bob', 'GET', `/ai-runs/${runId}`)).status).toBe(200)
+    // The task becomes someone else's own (持ち主だけ): bob reads it no more.
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('u-carol', CO, id)
+    try {
+      const list = await session('u-bob', 'GET', '/ai-runs')
+      expect(list.status).toBe(200)
+      expect(JSON.stringify(list.body)).not.toContain(runId)
+      expect(JSON.stringify(list.body)).not.toContain(id)
+      const missing = await session('u-bob', 'GET', '/ai-runs/run-does-not-exist')
+      expect(await session('u-bob', 'GET', `/ai-runs/${runId}`)).toEqual(missing)
+      // Every other route of theirs too answers the missing run (Codex round 1 on #1203): nothing of it comes back.
+      const gen = made.body.data.run.generation
+      for (const [path, body] of [
+        ['renew', { generation: gen }], ['finish', { generation: gen, outcome: 'done' }], ['retry', undefined], ['operations/k1/reconcile', { done: true }],
+      ] as const) {
+        const none = await session('u-bob', 'POST', `/ai-runs/run-does-not-exist/${path}`, body)
+        const r = await session('u-bob', 'POST', `/ai-runs/${runId}/${path}`, body)
+        expect(r, path).toEqual(none)
+        expect(JSON.stringify(r.body)).not.toContain(id)
+      }
+      const bind = await session('u-bob', 'POST', '/me/record-tokens', { conversationId: made.body.data.run.conversationId, agent: 'claude-code', scope: 'act', run: { id: runId, generation: gen } })
+      expect(bind).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
+    } finally {
+      db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, id)
+    }
+  })
+})
+
+describe('an operation\'s target its member no longer reads (security review 2026-12-13 #11)', () => {
+  it('the run is shown, the operation\'s ref to that record is not (list and detail)', async () => {
+    const id = await preparingTask('参照を隠す下ごしらえ')
+    const run = (await claim('u-bob', id, 'device-refs')).body.data.run
+    const token = await runToken('u-bob', run)
+    const made = await ai(token, 'POST', '/item', { type: 'task', title: '先方に確認する', fields: { assignee: 'u-bob' } }, 'make-ref-1')
+    expect(made.status).toBe(201)
+    const target = made.body.data.record.id as string
+    const opOf = async () => {
+      const detail = (await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body.data.run
+      const listed = (await session('u-bob', 'GET', '/ai-runs')).body.data.runs.find((r: Json) => r.id === run.id)
+      return [detail.operations.find((o: Json) => o.key === 'make-ref-1'), listed.operations.find((o: Json) => o.key === 'make-ref-1')]
+    }
+    for (const op of await opOf()) expect(op.ref).toEqual({ kind: 'record', id: target })
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('u-carol', CO, target)
+    try {
+      for (const op of await opOf()) expect(op).toMatchObject({ key: 'make-ref-1', state: 'done', ref: null })
+      // The run's own answers to its member hide it too (renew answers the run's view).
+      const renewed = await session('u-bob', 'POST', `/ai-runs/${run.id}/renew`, { generation: run.generation })
+      expect(renewed.status).toBe(200)
+      expect(renewed.body.data.run.operations.find((o: Json) => o.key === 'make-ref-1').ref).toBeNull()
+      expect(JSON.stringify((await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body)).not.toContain(target)
+    } finally {
+      db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, target)
+    }
+  })
+})
+
 describe('one run per record', () => {
   it('a live claim of one step refuses another step of the same record, naming neither; once that claim expired, the other step may run', async () => {
     const id = await preparingTask('ひとつの記録に二つの手順')
@@ -255,6 +318,47 @@ describe('idempotency keys on outside operations within a run', () => {
     expect(again).toMatchObject({ status: 200, body: { data: { replayed: true, operationKey: 'create-followup-1', ref: { kind: 'record', id: first.body.data.record.id } } } })
     expect(count()).toBe(n0 + 1)
     expect(await ai(token, 'POST', '/item', { ...body, title: '別の用件' }, 'create-followup-1')).toMatchObject({ status: 409, body: { code: 'OPERATION_KEY_REUSED' } })
+    // Second authorization review #4: a replay is answered for the reader as they are now. Once what it made is no longer
+    // theirs to read, the replay is the ordinary missing-record answer — never the stored id — and changes nothing.
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('u-owner', CO, first.body.data.record.id)
+    const hidden = await ai(token, 'POST', '/item', body, 'create-followup-1')
+    expect(hidden).toMatchObject({ status: 404, body: { code: 'RECORD_NOT_FOUND' } })
+    expect(JSON.stringify(hidden.body)).not.toContain(first.body.data.record.id)
+    expect(count()).toBe(n0 + 1)
+    db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, first.body.data.record.id)
+    // The token revoked after the guard read it (while the body was read): the replay is not answered from the guard's read.
+    const auth = services.recordAiTokens.authenticate.bind(services.recordAiTokens)
+    let seen = 0
+    const spy = vi.spyOn(services.recordAiTokens, 'authenticate').mockImplementation((header) => {
+      const r = auth(header)
+      if (++seen === 1) db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND run_id = ?').run(ts(), CO, run.id)
+      return r
+    })
+    try {
+      const revoked = await ai(token, 'POST', '/item', body, 'create-followup-1')
+      expect(revoked.status).toBe(401)
+      expect(JSON.stringify(revoked.body)).not.toContain(first.body.data.record.id)
+    } finally {
+      spy.mockRestore()
+      db.prepare('UPDATE record_ai_tokens SET revoked_at = NULL WHERE company_id = ? AND run_id = ?').run(CO, run.id)
+    }
+    // The run's route grant taken away after the guard asked it (a job's hard deadline, its step moved on): asked again
+    // before the key is used (authorization review follow-up) — the replay is not answered, nothing new is made.
+    const granted = services.aiRuns.routeRefusal.bind(services.aiRuns)
+    let asked = 0
+    const grant = vi.spyOn(services.aiRuns, 'routeRefusal').mockImplementation((...a: Parameters<typeof granted>) => {
+      const r = granted(...a)
+      return ++asked === 1 ? r : { ok: false, kind: 'forbidden', body: { error: 'x', code: 'NOT_IN_STEP' } }
+    })
+    try {
+      const outOfGrant = await ai(token, 'POST', '/item', body, 'create-followup-1')
+      expect(outOfGrant).toMatchObject({ status: 403, body: { code: 'NOT_IN_STEP' } })
+      expect(JSON.stringify(outOfGrant.body)).not.toContain(first.body.data.record.id)
+      expect(asked).toBe(2)
+    } finally {
+      grant.mockRestore()
+    }
+    expect(count()).toBe(n0 + 1)
     // A refused request had no effect: its key may be used again.
     expect((await ai(token, 'POST', '/item', { type: 'nope', title: 'x' }, 'create-2')).status).toBe(400)
     expect((await ai(token, 'POST', '/item', body, 'create-2')).status).toBe(201)
@@ -262,11 +366,93 @@ describe('idempotency keys on outside operations within a run', () => {
   })
 })
 
+describe('a consultation\'s token read again before it writes (Codex follow-up round 1)', () => {
+  async function consultationToken(user: string) {
+    const r = await session(user, 'POST', '/me/record-tokens', { conversationId: 'conv-consult', agent: 'claude-code', scope: 'act' })
+    if (r.status !== 201) throw new Error(JSON.stringify(r.body))
+    return r.body.data.token as string
+  }
+  const count = (title: string) => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND title = ?').get(CO, title) as { n: number }).n
+  const revokeAll = () => db.prepare("UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = 'conv-consult'").run(ts(), CO)
+
+  it('revoked after the guard read it (while the body was read): nothing is made', async () => {
+    const token = await consultationToken('u-bob')
+    const auth = services.recordAiTokens.authenticate.bind(services.recordAiTokens)
+    let seen = 0
+    const spy = vi.spyOn(services.recordAiTokens, 'authenticate').mockImplementation((header) => {
+      const r = auth(header)
+      if (++seen === 1) revokeAll()
+      return r
+    })
+    try {
+      const r = await ai(token, 'POST', '/item', { type: 'task', title: '取り消された後の相談', fields: { assignee: 'u-bob' } })
+      expect(r.status).toBe(401)
+      expect(count('取り消された後の相談')).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
+  it('revoked after the guard read it, while the body was read: a query, an action, an undo and a file link answer 401 and change nothing (follow-up round 3)', async () => {
+    const id = await preparingTask('本文の読み込み中に取り消し')
+    const auth = services.recordAiTokens.authenticate.bind(services.recordAiTokens)
+    const revokedMeanwhile = async (method: string, path: string, body: unknown) => {
+      const token = await consultationToken('u-bob')
+      let seen = 0
+      const spy = vi.spyOn(services.recordAiTokens, 'authenticate').mockImplementation((header) => {
+        const r = auth(header)
+        if (++seen === 1) revokeAll()
+        return r
+      })
+      try { return await ai(token, method, path, body) } finally { spy.mockRestore() }
+    }
+    const version = () => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as { version: number }).version
+    const v = version()
+    const query = await revokedMeanwhile('POST', '/query', { type: 'task' })
+    expect(query.status).toBe(401)
+    expect(JSON.stringify(query.body)).not.toContain('本文の読み込み中に取り消し')
+    expect((await revokedMeanwhile('POST', `/item/${id}/actions/set_tags`, { expectedVersion: v, args: { tags: ['取消後'] } })).status).toBe(401)
+    expect((await revokedMeanwhile('POST', `/item/${id}/undo`, { expectedVersion: v })).status).toBe(401)
+    expect((await revokedMeanwhile('POST', `/item/${id}/file-links`, { path: '取消後/メモ.md', expectedVersion: v })).status).toBe(401)
+    expect(version()).toBe(v)
+  })
+
+  it('revoked while the place was checked: nothing is made', async () => {
+    const token = await consultationToken('u-bob')
+    const real = services.recordEngine.checkPlace.bind(services.recordEngine)
+    const spy = vi.spyOn(services.recordEngine, 'checkPlace').mockImplementation(async (member, body, byAi) => { const r = await real(member, body, byAi); revokeAll(); return r })
+    try {
+      const r = await ai(token, 'POST', '/item', { type: 'task', title: '置き場所の確認中に取り消し', fields: { assignee: 'u-bob' } })
+      expect(r.status).toBe(401)
+      expect(count('置き場所の確認中に取り消し')).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+})
+
+describe('a write the caller may no longer see the answer of still holds its key (second authorization review #3)', () => {
+  it('a refused answer that says something was sent keeps the key: the same key never sends again', async () => {
+    const id = await preparingTask('外に書いたあと見えなくなった')
+    const run = (await claim('u-bob', id, 'device-effect')).body.data.run
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: run.generation, target: null }
+    let sent = 0
+    // What answerFor gives someone who lost the record while the write went out: the missing-record answer, and the effect apart.
+    const exec = async () => {
+      sent++
+      return { status: 404, body: { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }, effect: { state: 'done' as const, ref: { kind: 'plugin-operation', id: 'op-sent-1' } } }
+    }
+    const request = { method: 'POST', path: '/x', body: { a: 1 } }
+    expect(await services.aiRuns.keyed(caller, 'write-1', request, 'plugin-operation', exec)).toMatchObject({ status: 404 })
+    expect((db.prepare('SELECT state, ref_kind, ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ?').get(CO, run.id, 'write-1') as Json))
+      .toMatchObject({ state: 'done', ref_kind: 'plugin-operation', ref_id: 'op-sent-1' })
+    // Asked again with the same key: a replay (here unreadable → the missing-record answer), never a second send.
+    expect(await services.aiRuns.keyed(caller, 'write-1', request, 'plugin-operation', exec)).toMatchObject({ status: 404 })
+    expect(sent).toBe(1)
+  })
+})
+
 describe('「結果が分からない」 blocks resuming until reconciled', () => {
   it('an operation in flight when another PC takes over: no resume, no second send, until a person says what happened', async () => {
     const id = await preparingTask('HubSpot に記録する')
     const a = (await claim('u-bob', id, 'device-aaaa')).body.data.run
-    const callerA = { companyId: CO, userId: 'u-bob', runId: a.id, generation: 1 }
+    const callerA = { companyId: CO, userId: 'u-bob', role: 'member', runId: a.id, generation: 1 }
     const request = { method: 'POST', path: '/x', body: { meeting: 1 } }
     let sends = 0
     let answerLate!: (v: { status: number; body: unknown }) => void
@@ -295,7 +481,7 @@ describe('「結果が分からない」 blocks resuming until reconciled', () =
   it('a lost answer makes the run wait for reconciliation even when the app says it is done', async () => {
     const id = await preparingTask('お礼メールの下書き')
     const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
-    const caller = { companyId: CO, userId: 'u-bob', runId: run.id, generation: 1 }
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: 1 }
     let sends = 0
     await services.aiRuns.keyed(caller, 'k1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sends++; return { status: 500, body: null } })
     const again = await services.aiRuns.keyed(caller, 'k1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sends++; return { status: 200, body: {} } })
@@ -343,6 +529,14 @@ describe('the fence again at the write (records.md "Execution runs": "Fenced at 
     expect(count('期限切れの後に作る')).toBe(0)
     // Both refusals are 4xx: the keys are free, nothing waits for a person.
     expect(opRows(a.id)).toEqual([])
+  })
+
+  it('an action whose AI token is gone by the write is not written, a consultation\'s included (Codex follow-up round 3)', async () => {
+    const id = await preparingTask('書く時に資格を確かめる')
+    const before = await ledger(id)
+    const gone = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-gone', runId: null, runGeneration: null, held: () => false }
+    expect(await services.recordEngine.act(bob, gone, id, 'set_tags', { expectedVersion: 1, args: { tags: ['資格切れ'] } })).toMatchObject({ ok: false, kind: 'unauthorized' })
+    expect(await ledger(id)).toEqual(before)
   })
 
   it('an action, a create or a file link of the AI in a run: refused at the write once the lease ran out or the run moved on, or while the AI is stopped; nothing in the ledger', async () => {
@@ -409,7 +603,7 @@ describe('an operation of unknown result holds every new outside operation of it
   it('another key is refused (nothing sent) until a person reconciles; a done key still answers its replay', async () => {
     const id = await preparingTask('結果が分からない間は次を送らない')
     const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
-    const caller = { companyId: CO, userId: 'u-bob', runId: run.id, generation: 1 }
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: 1 }
     let sends = 0
     const send = (key: string, status = 200) => services.aiRuns.keyed(caller, key, { method: 'POST', path: `/x/${key}`, body: {} }, 'plugin-operation', async () => { sends++; return { status, body: {} } })
     expect((await send('done-1')).status).toBe(200)
@@ -429,7 +623,7 @@ describe('an operation of unknown result holds every new outside operation of it
   it('a key confirmed not done is not run again while another operation of the run is unknown', async () => {
     const id = await preparingTask('確かめた後でも、ほかが分からない間は送らない')
     const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
-    const caller = { companyId: CO, userId: 'u-bob', runId: run.id, generation: 1 }
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: 1 }
     let sends = 0
     const send = (key: string, status = 200) => services.aiRuns.keyed(caller, key, { method: 'POST', path: `/x/${key}`, body: {} }, 'plugin-operation', async () => { sends++; return { status, body: {} } })
     expect((await send('first', 502)).status).toBe(502)

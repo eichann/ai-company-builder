@@ -85,6 +85,22 @@ export interface SandboxHost {
   toolDirs?: readonly string[]
   /** The ACB server's host name: always reachable (sync, company files, the key broker later). */
   serverHost?: string
+  /** Where the agent CLIs keep their settings when moved (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`; absolute or `~/`). */
+  agentConfigDirs?: { codex?: string; claude?: string }
+}
+
+/**
+ * The agents' own logins (audit 2026-12-05 中13), in the folder each CLI keeps its settings in — `CODEX_HOME`,
+ * `CLAUDE_CONFIG_DIR` when set (`SandboxHost.agentConfigDirs`), else `~/.codex`, `~/.claude`. The CLI reads them
+ * itself, outside the sandbox; a command or the Read tool never needs them. (On a Mac Claude Code keeps its login in
+ * the Keychain, denied above.)
+ */
+export function agentLoginFiles(dirs: SandboxHost['agentConfigDirs']): string[] {
+  // The default folders always (a login left there from before the move is still a login), and the moved ones.
+  return unique([
+    ...['~/.codex', dirs?.codex].map(dir => dir ? `${trimSlash(dir)}/auth.json` : undefined),
+    ...['~/.claude', dirs?.claude].map(dir => dir ? `${trimSlash(dir)}/.credentials.json` : undefined),
+  ])
 }
 
 /** The policy with every path absolute and every list merged and de-duplicated. */
@@ -127,7 +143,7 @@ function unique(values: Iterable<string | undefined>): string[] {
 /** Merge the company setting with this computer's facts. */
 export function resolveSandbox(settings: Pick<AgentSandboxSettings, 'allowedDomains' | 'deniedReadPaths'>, host: SandboxHost): ResolvedSandbox {
   const expand = (value: string) => expandHomePath(value, host.home)
-  const fixed = unique([...SECRET_READ_PATHS.map(expand), ...(host.appDataDirs ?? []).map(expand)])
+  const fixed = unique([...SECRET_READ_PATHS, ...agentLoginFiles(host.agentConfigDirs), ...(host.appDataDirs ?? [])].map(expand))
   const denyRead = unique([...fixed, ...settings.deniedReadPaths.map(expand)])
   // The company folder and the tools must stay readable when the company
   // denies a folder around them: re-allow one only when such a denied place
@@ -268,16 +284,18 @@ export function commandHosts(command: string): string[] {
 /** What enforce would refuse about a call: a host outside the list, or a read of a denied place. */
 export type SandboxConcern = 'host' | 'read'
 
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'View', 'ListDirectory', 'readFile', 'listDirectory'])
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'View', 'ListDirectory', 'readFile', 'listDirectory', 'readSkillFile'])
 const COMMAND_TOOLS = new Set(['Bash', 'executeCommand'])
 
 /**
  * Would `enforce` refuse this call? Commands: a named host the list does not
  * allow, or a denied place spelled in the command (absolute, `~/`, `$HOME/`).
- * Read tools: a path inside a denied place. Best effort (a script can reach
- * anything) — this marks the log in observe mode; enforcing is the CLI's job.
+ * Read tools: a path inside a denied place — a relative one from the tool's
+ * working folder `cwd` (the API key's tools name paths that way). Best effort
+ * (a script can reach anything) — this marks the log in observe mode;
+ * enforcing is the CLI's job.
  */
-export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: unknown, home: string): SandboxConcern | undefined {
+export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: unknown, home: string, cwd?: string): SandboxConcern | undefined {
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
   if (COMMAND_TOOLS.has(tool)) {
     const command = Array.isArray(value.command) ? value.command.filter(w => typeof w === 'string').join(' ') : typeof value.command === 'string' ? value.command : ''
@@ -290,7 +308,8 @@ export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: u
   }
   if (READ_TOOLS.has(tool)) {
     const raw = [value.file_path, value.path, value.notebook_path].find((v): v is string => typeof v === 'string' && v.length > 0)
-    const path = raw ? expandHomePath(raw, home) : undefined
+    const named = raw ? expandHomePath(raw, home) ?? (cwd?.startsWith('/') ? `${cwd}/${raw}` : undefined) : undefined
+    const path = named ? lexicalPath(named) : undefined
     if (path && resolved.denyRead.some(place => isSameOrInside(path, place))) return 'read'
   }
   return undefined

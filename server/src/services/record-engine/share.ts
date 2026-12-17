@@ -25,6 +25,7 @@ import {
 } from './bundle-place'
 import { pathKey } from '../../../shared/core/paths'
 import { similarInSlot } from '../source-slot-candidates'
+import { implementsInterface } from '../../../shared/core/record-types'
 
 /** The ledger action of sharing an owner-only or members-only record to a folder. */
 export const SHARE_ACTION = 'share'
@@ -78,7 +79,7 @@ export function sharing(ctx: EngineContext) {
   function mayWiden(member: Member, def: { implements: readonly string[] }, fields: Record<string, unknown>): boolean {
     if (FULL_ACCESS_ROLES.has(member.role)) return true
     if (fields.assignee === member.userId) return true
-    if (def.implements.includes('bundle') && fields.owner === member.userId) return true
+    if (implementsInterface(def, 'bundle') && fields.owner === member.userId) return true
     return deps.managedFolders(member.companyId, member.userId).length > 0
   }
 
@@ -171,7 +172,7 @@ export function sharing(ctx: EngineContext) {
       if (typeof current.fields.reviewer === 'string' && !canRead(member.companyId, current.fields.reviewer, place)) {
         return bad(REVIEWER_CANNOT_READ, 'REVIEWER_CANNOT_READ')
       }
-      if (def.implements.includes('bundle') && typeof current.fields.owner === 'string' && !canRead(member.companyId, current.fields.owner, place)) {
+      if (implementsInterface(def, 'bundle') && typeof current.fields.owner === 'string' && !canRead(member.companyId, current.fields.owner, place)) {
         return bad(OWNER_CANNOT_READ, 'OWNER_CANNOT_READ')
       }
       if (expected !== current.version) return conflict(STALE, 'VERSION_CONFLICT', { version: current.version })
@@ -204,7 +205,7 @@ export function sharing(ctx: EngineContext) {
       changed(member.companyId, row.id)
       const meetingId = def.links.meeting?.target === 'meeting' ? records.linksFrom([row.id]).find(l => l.name === 'meeting' && l.targetId)?.targetId ?? null : null
       const similar = meetingId ? similarInSlot(records, r => reader.record(r), { slot: { sourceId: meetingId, linkName: 'meeting', kind: row.type }, title: row.title, self: row.id }) : null
-      return ok({ record: summaryOf(records, row.id), entry, ...(similar ? { similar } : {}) })
+      return ok({ record: summaryOf(records, row.id, reader), entry, ...(similar ? { similar } : {}) })
     },
 
     /**
@@ -275,7 +276,7 @@ export function sharing(ctx: EngineContext) {
         throw err
       }
       changed(member.companyId, row.id)
-      return ok({ record: summaryOf(records, row.id), entry, added, addedSets })
+      return ok({ record: summaryOf(records, row.id, recordReader(member, handle.scopes.listWithRules(), deps.concerned)), entry, added, addedSets })
     },
 
     /**
@@ -339,8 +340,8 @@ export function sharing(ctx: EngineContext) {
       })
       if (!written) return conflict(STALE, 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
-      const still = records.byIds([row.id]).find(r => recordReader(member, handle.scopes.listWithRules()).record(r))
-      return ok({ record: still ? summaryOf(records, row.id) : null, entry, removed: removed.users, removedSets: removed.sets })
+      const still = records.byIds([row.id]).find(r => recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(r))
+      return ok({ record: still ? summaryOf(records, row.id, recordReader(member, handle.scopes.listWithRules(), deps.concerned)) : null, entry, removed: removed.users, removedSets: removed.sets })
     },
 
     /**

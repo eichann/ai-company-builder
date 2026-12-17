@@ -9,6 +9,7 @@
 
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { Session } from '../../services/session'
+import { pinAccount, stillCurrent, type AccountPin } from '../../account-scope'
 
 export interface AuthDeps {
   session: Session
@@ -17,7 +18,7 @@ export interface AuthDeps {
   /** After sign-out (also offline): drop everything cached for the old session. */
   onSignedOut: () => void
   /** The server confirmed who is signed in (/api/me, after sign-in and when the session is restored). */
-  onSignedIn?: (userId: string) => void
+  onSignedIn?: (userId: string, email: string | null) => void
 }
 
 // Pressing again would be refused the same way (the screen keeps its address): opening the app again shows the saved one.
@@ -39,7 +40,23 @@ function extractResponseMessageFromJson(data: unknown): string | undefined {
   return undefined
 }
 
-export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSignedOut, onSignedIn }: AuthDeps): void {
+export interface AuthControls {
+  /** The same as auth:signOut: tell the server (best effort), then forget the session here. */
+  signOut(): Promise<unknown>
+}
+
+const SIGN_OUT_TIMEOUT_MS = 5_000
+
+export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSignedOut, onSignedIn }: AuthDeps): AuthControls {
+  // A sign-in or sign-up answer is kept only for the sign-in it was asked in (electron/account-scope.ts, one rule):
+  // after a sign-out — also before this computer's server changes — or on another server, its cookies are not kept.
+  // No account in the pin: an /api/me confirming the earlier sign-in meanwhile does not end this one.
+  const source = { serverUrl, cookies: session.cookies, generation: session.generation }
+  const keepCookies = (asked: AccountPin, cookies: string[]): boolean => {
+    if (!stillCurrent(source, asked)) return false
+    session.update(cookies)
+    return true
+  }
   async function parseJsonResponseSafe(response: Response): Promise<{
     json: unknown | null
     nonJsonError?: string
@@ -62,8 +79,10 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
 
   // Auth API handlers
   ipc.handle('auth:signUp', async (_, email: string, password: string, name?: string) => {
+    const asked = pinAccount(source)
+    const target = serverUrl()
     try {
-      const response = await fetch(`${serverUrl()}/api/auth/sign-up/email`, {
+      const response = await fetch(`${target}/api/auth/sign-up/email`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -72,8 +91,8 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
         body: JSON.stringify({ email, password, name: name || email.split('@')[0] }),
       })
 
-      // Store cookies from response
-      session.update(response.headers.getSetCookie())
+      // Store cookies from response (not when signed out or the server changed meanwhile)
+      if (!keepCookies(asked, response.headers.getSetCookie())) return { success: false, error: AUTH_SERVER_CHANGED }
 
       const { json, nonJsonError } = await parseJsonResponseSafe(response)
       if (nonJsonError) {
@@ -96,6 +115,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
   ipc.handle('auth:signIn', async (_, email: string, password: string, server: unknown) => {
     // One read: the password goes to exactly the server compared here.
     const target = serverUrl()
+    const asked = pinAccount(source)
     // The screen names the server it showed: none, anything saved since, or not a string sends nothing.
     if (!sameServer(server, target)) {
       console.warn('[auth] sign-in refused: the server on screen is not this computer\'s server')
@@ -111,8 +131,8 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
         body: JSON.stringify({ email, password }),
       })
 
-      // Store cookies from response
-      session.update(response.headers.getSetCookie())
+      // Store cookies from response (not when signed out or the server changed meanwhile)
+      if (!keepCookies(asked, response.headers.getSetCookie())) return { success: false, error: AUTH_SERVER_CHANGED }
 
       const { json, nonJsonError } = await parseJsonResponseSafe(response)
       if (nonJsonError) {
@@ -132,7 +152,9 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
     }
   })
 
-  ipc.handle('auth:signOut', async () => {
+  // Signed out on this computer even when the server cannot be told (offline): nothing here may
+  // keep using the old session. Also run before this computer's server changes (server-address-ipc.ts).
+  async function signOut(): Promise<{ success: boolean; error?: string }> {
     try {
       await fetch(`${serverUrl()}/api/auth/sign-out`, {
         method: 'POST',
@@ -141,18 +163,19 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
           'Origin': 'app://',
           'Cookie': session.cookies().join('; '),
         },
+        signal: AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS),
       })
       return { success: true }
     } catch (error) {
       console.error('Sign out error:', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     } finally {
-      // Signed out on this computer even when the server cannot be told
-      // (offline): nothing here may keep using the old session.
       session.clear()
       onSignedOut()
     }
-  })
+  }
+
+  ipc.handle('auth:signOut', () => signOut())
 
   ipc.handle('auth:getSession', async () => {
     try {
@@ -176,7 +199,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
         // Only for the cookies this request carried (a sign-in meanwhile replaced them).
         if (typeof data.data.id === 'string' && session.cookies() === cookies) {
           session.setUserId(data.data.id)
-          try { onSignedIn?.(data.data.id) } catch (error) { console.warn('[auth] after sign-in:', error instanceof Error ? error.message : 'unknown') }
+          try { onSignedIn?.(data.data.id, typeof data.data.email === 'string' ? data.data.email : null) } catch (error) { console.warn('[auth] after sign-in:', error instanceof Error ? error.message : 'unknown') }
         }
         return { success: true, user: data.data }
       }
@@ -247,4 +270,6 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
+
+  return { signOut }
 }

@@ -3,7 +3,6 @@
  * records later", owner decision 2026-11-02 「つなぐ・外す・新しく作るの動線」): the same shape as
  * linking files (./file-links.ts) for record links.
  */
-import { INTERFACES } from '../../../shared/core/record-types'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
@@ -22,6 +21,8 @@ import { followLinkName, followWords, NAMED_PERSON_CANNOT_READ, PLACE_NOT_FOR_TY
 import { linksNeedAudience } from './audience'
 import { placeOfRow } from './service-writer'
 import { listLedgerValue } from './members'
+import { implementsInterface, interfaceDef } from '../../../shared/core/record-types'
+import { linksShown, scrubLedger } from './personal-links'
 
 /** A link that says where the record came from (`origin: true`): history, never changed by hand. */
 export const LINK_IS_ORIGIN = { error: 'このつながりは、この記録がどこから来たかを表すので外せません', code: 'LINK_IS_ORIGIN' } as const
@@ -86,13 +87,13 @@ export function recordLinking(ctx: EngineContext) {
       let targetRow: RecordAccessRow | null = null
       if (op === 'link') {
         const t = records.byIds([target]).find(r => r.removedAt === null)
-        const fits = !!t && (l.targetIsInterface ? types.get(t.type)?.definition.implements.includes(l.target) === true : t.type === l.target)
+        const fits = !!t && (l.targetIsInterface ? implementsInterface(types.get(t.type)?.definition, l.target) : t.type === l.target)
         if (!t || !fits || !reader.record(t) || !linkAllowed(row, t)) {
           // One answer for another type, an unreadable record, another company's and a missing id.
-          const label = l.targetIsInterface ? (INTERFACES[l.target]?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
+          const label = l.targetIsInterface ? (interfaceDef(l.target)?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
           return refuse('bad-request', `つながり「${l.label}」には、あなたが見られる「${label}」の記録だけをつなげます`, { code: 'BAD_LINK', link: name })
         }
-        if (before.includes(target)) return ok({ record: summaryOf(records, row.id), entry: null, changed: false })
+        if (before.includes(target)) return ok({ record: summaryOf(records, row.id, reader), entry: null, changed: false })
         targetRow = t
         after = l.cardinality === 'one' ? [target] : [...before, target]
         if (after.length > MAX_LINK_TARGETS) return bad(`At most ${MAX_LINK_TARGETS} records per link`, 'TOO_MANY_LINKS')
@@ -177,7 +178,10 @@ export function recordLinking(ctx: EngineContext) {
       })
       if (!written) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
-      return ok({ record: summaryOf(records, row.id), entry, changed: true })
+      // The answer's entry as this member may see it: the link's other targets they do not read now left out
+      // (records.md "Links in 経緯 and versions"); the change they made is theirs, so it stays.
+      const shown = linksShown(member.userId, row, [entry], nextLinks, reader, records)
+      return ok({ record: summaryOf(records, row.id, reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] }, changed: true })
     },
   }
 }

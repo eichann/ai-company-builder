@@ -26,6 +26,7 @@ import type { EngineContext } from './context'
 import { bad, conflict, featureOffRefusal, FOLDER_NOT_PLACEABLE } from './refusals'
 import type { ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
+import { implementsInterface } from '../../../shared/core/record-types'
 
 /** The ledger action of moving a まとまり (and its やること) into its own private folder. */
 export const MAKE_PRIVATE_ACTION = 'make_private'
@@ -99,7 +100,7 @@ export function makingPrivate(ctx: EngineContext) {
     if (off) return off
     const types = currentTypes(records)
     const def = types.get(row.type)?.definition
-    if (!def || !def.implements.includes('bundle')) return bad(MAKE_PRIVATE_REFUSALS.notBundle.error, MAKE_PRIVATE_REFUSALS.notBundle.code)
+    if (!def || !implementsInterface(def, 'bundle')) return bad(MAKE_PRIVATE_REFUSALS.notBundle.error, MAKE_PRIVATE_REFUSALS.notBundle.code)
     // A business plugin's type (a deal): other records copy its place when they are made (approvals,
     // sent mail) and would not follow — only the company's own kinds for now.
     if (records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')) {
@@ -312,7 +313,7 @@ export function makingPrivate(ctx: EngineContext) {
       }
       changed(member.companyId, row.id)
       for (const t of wider) changed(member.companyId, t.id)
-      return ok({ record: summaryOf(records, row.id), entry, narrowed: wider.length })
+      return ok({ record: summaryOf(records, row.id, reader), entry, narrowed: wider.length })
     },
   }
 }

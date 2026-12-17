@@ -15,7 +15,9 @@
 // The per-handler failure values are pinned in ipc-fs.test.ts / ipc-git.test.ts.
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { loadMain, writeFiles, type MainHarness } from './ipc-harness/main-harness.ts'
 import { staticMainChannels } from './ipc-harness/inventory.ts'
 import { AllowedRoots } from '../electron/allowed-roots.ts'
@@ -88,7 +90,6 @@ const GUARDED: Record<string, { args: unknown[]; paths: number[]; fromChatWindow
   'claudeSignIn:start': { args: [IN], paths: [0] },
   'skills:makePrivate': { args: [IN, 'x/.claude/skills/s/'], paths: [0] },
   'skills:toggleNurturing': { args: [IN_FILE, true], paths: [0] },
-  'tools:start': { args: [IN, 'dev'], paths: [0] },
   'chatWindow:openFile': { args: [IN_FILE], paths: [0], fromChatWindow: true },
   'afterMeeting:read': { args: ['c1', IN, `occ.${'a'.repeat(32)}`], paths: [1] },
   'afterMeeting:note': { args: ['c1', IN, `occ.${'a'.repeat(32)}`, { kind: 'draft-dismissed' }], paths: [1] },
@@ -116,9 +117,9 @@ const EXEMPT: Record<string, Record<string, string>> = {
   'tomari:made': { root: 'the company folder on screen, taken only when it is exactly one of the registered roots (allowedRoots.rootOf) and its private-scopes record names the company; the files read or opened are company paths from とまり\'s own record, each checked there (no link, real path inside)' },
   'tomari:openMade': { root: 'the company folder on screen, taken only when it is exactly one of the registered roots (allowedRoots.rootOf) and its private-scopes record names the company; the files read or opened are company paths from とまり\'s own record, each checked there (no link, real path inside)' },
   'viewers:canOpen': { companyPath: 'a company path sent to the server (fileLinkPath-checked); nothing on this PC is read or written' },
-  'fs:registerAllowedRoot': { dirPath: 'adds a root (the company folder the member chose); nothing is read or written' },
-  'fs:copyFromExternal': { sourcePath: 'a Finder drop comes from outside by design; it is only read (copied), and checked against the drop rule' },
-  'tools:stop': { toolPath: 'only a key into the tools tools:start started (after validating); nothing on disk is touched' },
+  'fs:registerAllowedRoot': { dirPath: 'adds no new root: only a folder already inside one (validated in the handler, features/fs/company-roots.ts)' },
+  'fs:openCompanyFolder': { folder: 'opens a root only for the signed-in account\'s company and that company\'s own folder (features/fs/company-roots.ts; ipc-fs.test.ts 「roots: …」); nothing is read or written' },
+  'fs:copyFromExternal': { sourcePath: 'a Finder drop comes from outside by design: only from a File the member dropped (OUTSIDE_READS below), only read (copied), checked against the drop rule' },
   'backup:restore': { filePath: 'relative to the backup and the repository; both joined paths are checked' },
   'git:revertFile': { filePath: 'a repository pathspec; a new file is checked after joining' },
   'git:fileDiff': { filePath: 'a repository pathspec; a new file is checked after joining' },
@@ -149,6 +150,16 @@ const EXEMPT: Record<string, Record<string, string>> = {
   // lane C ▲
 }
 
+/**
+ * The channels whose path argument main reads OUTSIDE every company folder, and the one preload function that calls
+ * each. Such a path must come from Electron for a File the OS handed the page (a Finder drop), never from a string
+ * the page names: a script in the page (an XSS) otherwise reads any file of the member's account (audit 2026-12-05
+ * #2). preload-adapters.test.ts pins that a named path sends nothing.
+ */
+const OUTSIDE_READS: Record<string, { param: string; preload: string }> = {
+  'fs:copyFromExternal': { param: 'sourcePath', preload: 'copyFromExternal' },
+}
+
 const PATH_LIKE = /path|root|folder|dir/i
 
 /** Parameter names of a handler as written (`a: string, b?: X = 1` → a, b). */
@@ -172,7 +183,7 @@ before(async () => {
   h = await loadMain()
   root = h.companyDir('guard')
   writeFiles(root, { 'a.txt': 'a' })
-  await h.invoke('fs:registerAllowedRoot', root)
+  await h.allowRoot(root)
 })
 after(() => h.shutdown())
 
@@ -241,5 +252,16 @@ test('each guarded parameter reaches AllowedRoots.validate, and an outside path 
     })
   } finally {
     AllowedRoots.prototype.validate = original
+  }
+})
+
+test('a path main reads outside the company folders comes only from a dropped File, through its one preload function', () => {
+  const inventory = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc-harness/ipc-inventory.txt'), 'utf-8').split('\n')
+  for (const [channel, { param, preload }] of Object.entries(OUTSIDE_READS)) {
+    assert.ok(EXEMPT[channel]?.[param], `${channel} '${param}' reads outside the roots: it stays EXEMPT, with this reason`)
+    const callers = inventory.filter(line => line.startsWith('preload ') && line.split(' -> ')[1]?.split(' ; ').some(call => call.startsWith(`invoke ${channel}(`)))
+    assert.deepEqual(callers.map(line => line.split(' ')[1]), [preload], `${channel}: only ${preload} may call it`)
+    const type = inventory.find(line => line.startsWith(`preload ${preload} : `))
+    assert.match(type ?? '', /^preload \S+ : \([^:,()]+: File,/, `${preload} takes the dropped File, never a path the page names`)
   }
 })

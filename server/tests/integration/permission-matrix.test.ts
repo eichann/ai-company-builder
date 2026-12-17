@@ -76,6 +76,8 @@ interface World {
   sales: string // 営業部, managed by the manager; holds the private folder
   accounting: string // 経理部, no manager
   privateScope: string // 営業部/評価 (owner, admin, manager can read; the member cannot)
+  /** 営業部/人事面談: owners / admins only — the 営業部 manager does not read it, so may not know of it (owner decision 2026-12-13). */
+  hiddenScope: string
   /** A received (waiting) holding item of that private folder: its reviewers are owner, admin and the manager. */
   holdingItem: string
   salesScope: string
@@ -356,6 +358,9 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/private-folders', w => ({ path: `${C(w)}/private-folders` }), [200, 200, 403, 200, 404, 401]),
   r('GET /api/companies/:companyId/private-folders/:scopeId', w => ({ path: `${C(w)}/private-folders/${w.privateScope}` }), [200, 200, 404, 200, 404, 401]),
   r('PUT /api/companies/:companyId/private-folders/:scopeId/members', w => ({ path: `${C(w)}/private-folders/${w.privateScope}/members`, body: {} }), [400, 400, 404, 400, 404, 401]),
+  r('GET /api/companies/:companyId/private-folders/:scopeId', w => ({ path: `${C(w)}/private-folders/${w.hiddenScope}` }), [200, 200, 404, 404, 404, 401], 'one the manager does not read'),
+  r('PUT /api/companies/:companyId/private-folders/:scopeId/members', w => ({ path: `${C(w)}/private-folders/${w.hiddenScope}/members`, body: { viewers: 'x' } }), [400, 400, 404, 404, 404, 401], 'one the manager does not read (owners: a bad body, nothing changes)'),
+  r('POST /api/companies/:companyId/permissions/rules', w => ({ path: `${C(w)}/permissions/rules`, body: { path: '営業部/人事面談', subjectType: 'user', subjectId: USER.manager, canRead: false, canWrite: true, force: true } }), [400, 400, 403, 403, 404, 401], 'a rule on one the manager does not read: as for a folder that is not there (managers: force is owners\' and admins\'; owners: a write-only reader is refused)'),
   r('POST /api/companies/:companyId/private-folders/:scopeId/make-public', w => ({ path: `${C(w)}/private-folders/no-such-scope/make-public` }), [404, 404, 403, 403, 404, 401]),
   r('DELETE /api/companies/:companyId/private-folders/:scopeId', w => ({ path: `${C(w)}/private-folders/${w.privateScope}` }), [400, 400, 403, 403, 404, 401], 'no typed confirmation'),
   r('GET /api/companies/:companyId/me/private-folders', w => ({ path: `${C(w)}/me/private-folders` }), MEMBERS),
@@ -383,6 +388,8 @@ const MATRIX: Row[] = [
   // 「もう一方の AI に聞く」 (chat-and-agents.md "Asking the other AI"): owner/admin, like the other AI settings.
   r('GET /api/companies/:companyId/second-opinion', w => ({ path: `${C(w)}/second-opinion` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/second-opinion', w => ({ path: `${C(w)}/second-opinion`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/mail-visibility', w => ({ path: `${C(w)}/mail-visibility` }), [200, 200, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/mail-visibility', w => ({ path: `${C(w)}/mail-visibility`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
 
   // Task settings (tasks.md): every member reads, owner/admin change
   // The admin console's home: owner/admin; a department manager sees their departments' attention only
@@ -486,6 +493,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/insights-review', w => ({ path: `${C(w)}/me/insights-review` }), [200, 200, 200, 200, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/snooze', w => ({ path: `${C(w)}/me/insights/x/snooze`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/dismiss', w => ({ path: `${C(w)}/me/insights/x/dismiss`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/me/insights/:key/checked', w => ({ path: `${C(w)}/me/insights/x/checked`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/acted', w => ({ path: `${C(w)}/me/insights/x/acted`, body: {} }), [400, 400, 400, 400, 404, 401]),
   // 「決めること」 of the new inbox (decide-list.md): any member, their own only; read only.
   r('GET /api/companies/:companyId/me/decide', w => ({ path: `${C(w)}/me/decide` }), [200, 200, 200, 200, 404, 401]),
@@ -537,10 +545,11 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/broker/relay-services/:service', w => ({ path: `${C(w)}/broker/relay-services/matrix-svc`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('DELETE /api/companies/:companyId/broker/relay-services/:service', w => ({ path: `${C(w)}/broker/relay-services/no-such-service` }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/broker/settings', w => ({ path: `${C(w)}/broker/settings`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
-  r('POST /api/companies/:companyId/broker/stop-all', w => ({ path: `${C(w)}/broker/stop-all`, body: 'x' }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/me/broker-tokens', w => ({ path: `${C(w)}/me/broker-tokens`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('DELETE /api/companies/:companyId/me/broker-tokens/:tokenId', w => ({ path: `${C(w)}/me/broker-tokens/${w.memberToken}` }), [404, 404, 200, 404, 404, 401],
     'the member\'s token: only its holder ends it'),
+  // After the token rows: stopping every key also revokes every relay token of the company (key-broker.md), and rows run in order.
+  r('POST /api/companies/:companyId/broker/stop-all', w => ({ path: `${C(w)}/broker/stop-all`, body: 'x' }), [200, 200, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/me/broker-keys', w => ({ path: `${C(w)}/me/broker-keys` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/broker-keys/:service', w => ({ path: `${C(w)}/me/broker-keys/gemini`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('DELETE /api/companies/:companyId/me/broker-keys/:service', w => ({ path: `${C(w)}/me/broker-keys/no-such-service` }), [404, 404, 404, 404, 404, 401]),
@@ -686,6 +695,8 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/google/drive/trusted-folders', w => ({ path: `${C(w)}/me/google/drive/trusted-folders` }), MEMBERS, 'only the caller\'s own trusted folders (google-drive-audience.test.ts)'),
   r('DELETE /api/companies/:companyId/me/google/drive/trusted-folders/:folderId', w => ({ path: `${C(w)}/me/google/drive/trusted-folders/fake-folder-nosuch-0001` }), [404, 404, 404, 404, 404, 401], 'the member\'s own trust only (google-drive-audience.test.ts)'),
   r('GET /api/companies/:companyId/me/google/drive/view/:fileId', w => ({ path: `${C(w)}/me/google/drive/view/fake-video-nosuch-0001` }), [403, 403, 403, 403, 404, 401], 'session only; the member\'s own view pick (google-drive-stream.test.ts); Google is not set up here: GOOGLE_STOPPED'),
+  // The member's AI asks when the member is taken (calendar.md "Free slots for the AI"): its own calendar only, times only.
+  r('GET /api/records-ai/calendar/busy', () => ({ path: '/api/records-ai/calendar/busy' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('GET /api/records-ai/google/drive/status', () => ({ path: '/api/records-ai/google/drive/status' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/google/drive/read', () => ({ path: '/api/records-ai/google/drive/read', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/google/drive/put', () => ({ path: '/api/records-ai/google/drive/put', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
@@ -784,6 +795,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/inbox/items/:recordId/contact', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/contact` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/inbox/items/:recordId/finish', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/finish`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/inbox/items/:recordId/finish/undo', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/finish/undo`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/inbox/items/:recordId/drafts/:draftId/restore', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/drafts/outbound_message-nosuch01/restore`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/records-ai/inbox/items/:recordId', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/inbox/items/:recordId/judgement', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01/judgement', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/inbox/items/:recordId/reply-check', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01/reply-check', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
@@ -963,6 +975,7 @@ const CROSS: CrossRow[] = [
   // 気づき: a key names a record; another company's is a key about a record that exists nowhere.
   x('POST /api/companies/:companyId/me/insights/:key/snooze', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/snooze`, body: { until: 'tomorrow' } }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/me/insights/:key/dismiss', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/dismiss`, body: {} }), w => w.other.record, 'deal-nosuch01'),
+  x('POST /api/companies/:companyId/me/insights/:key/checked', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/checked`, body: {} }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/me/insights/:key/acted', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/acted`, body: { action: 'openRecord' } }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/records/item/:recordId/actions/:action', (w, id) => ({ path: `${C(w)}/records/item/${id}/actions/start`, body: { expectedVersion: 0 } }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/records/item/:recordId/undo', (w, id) => ({ path: `${C(w)}/records/item/${id}/undo`, body: { version: 1, expectedVersion: 1 } }), w => w.other.record, 'deal-nosuch01'),
@@ -1103,6 +1116,7 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/inbox/items/:recordId/contact', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/contact` }), w => w.other.record, 'interaction-nosuch01'),
   x('POST /api/companies/:companyId/inbox/items/:recordId/finish', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/finish`, body: { interaction: { expectedVersion: 1 }, replyRequest: { id: 'reply_request-nosuch01', expectedVersion: 1, action: 'close' } } }), w => w.other.record, 'interaction-nosuch01'),
   x('POST /api/companies/:companyId/inbox/items/:recordId/finish/undo', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/finish/undo`, body: { replyRequest: { id: 'reply_request-nosuch01', version: 2, expectedVersion: 2 } } }), w => w.other.record, 'interaction-nosuch01'),
+  x('POST /api/companies/:companyId/inbox/items/:recordId/drafts/:draftId/restore', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/drafts/outbound_message-nosuch01/restore`, body: { expectedVersion: 1 } }), w => w.other.record, 'interaction-nosuch01'),
   // lane B ▲
   // lane C ▼
   x('GET /api/companies/:companyId/plugins/:pluginId/package/:version', (w, id) => ({ path: `${C(w)}/plugins/${id}/package/0.1.0` }), w => w.other.plugin, 'no-such-plugin'),
@@ -1266,6 +1280,17 @@ function headersFor(role: Role): Record<string, string> {
   }
 }
 
+/** The body as text (an event stream: none — it is hung up on, as the app would). */
+async function bodyAs(role: Role, method: string, req: Req): Promise<string> {
+  const hangUp = new AbortController()
+  const res: Response = await app.request(`http://acb.test${req.path}${req.query ? `?${req.query}` : ''}`, { method, headers: headersFor(role), signal: hangUp.signal })
+  if (res.headers.get('content-type')?.startsWith('text/event-stream')) {
+    hangUp.abort()
+    return ''
+  }
+  return Buffer.from(await res.arrayBuffer()).toString('utf8')
+}
+
 async function send(role: Role, method: string, req: Req): Promise<number> {
   const headers: Record<string, string> = headersFor(role)
   const init: RequestInit = { method, headers }
@@ -1318,6 +1343,9 @@ async function seed(): Promise<World> {
   setPrivateFoldersClientCutoffForTests('20260101000000')
   const pf = await call('owner', 'POST', `/api/companies/${co}/private-folders`, {
     parentPath: '営業部', name: '評価', viewers: [USER.manager], editors: [], force: true,
+  })
+  const hiddenPf = await call('owner', 'POST', `/api/companies/${co}/private-folders`, {
+    parentPath: '営業部', name: '人事面談', viewers: [], editors: [], force: true,
   })
 
   const ruleOn = async (folder: string) => {
@@ -1530,7 +1558,7 @@ async function seed(): Promise<World> {
 
   return {
     co, sales, accounting,
-    privateScope: pf.scopeId, companyScope, holdingItem: 'holding-item-here-1',
+    privateScope: pf.scopeId, hiddenScope: hiddenPf.scopeId, companyScope, holdingItem: 'holding-item-here-1',
     salesScope: salesRules.scope, salesRule: salesRules.rule, salesEveryoneRule: salesRules.everyone,
     accountingScope: accountingRules.scope, accountingRule: accountingRules.rule, accountingEveryoneRule: accountingRules.everyone,
     key: (db.prepare('SELECT id FROM broker_keys WHERE company_id = ?').get(co) as { id: string }).id,
@@ -1672,6 +1700,25 @@ describe('permission matrix', () => {
     }
     expect(wrong, `Cross-company answers differ from not-found:\n${wrong.join('\n')}`).toEqual([])
     expect(await otherCompanyState(world), 'the other company changed').toEqual(before)
+  })
+
+  it('a department manager who does not read a private folder of their department never gets its name or id from any GET route', async () => {
+    // Inventory: every GET route of the application is in MATRIX (the first test), so a new list, count,
+    // search or history route is swept here the day it is added (owner decision 2026-12-13).
+    const leaks: string[] = []
+    let swept = 0
+    for (const row of MATRIX) {
+      if (!row.route.startsWith('GET ')) continue
+      const req = row.req(world)
+      if (req.path.includes(world.hiddenScope)) continue // the rows that name it: 404 above
+      const body = await bodyAs('manager', 'GET', req)
+      swept++
+      if (body.includes('人事面談') || body.includes(world.hiddenScope)) leaks.push(`${row.route}${row.why ? ` (${row.why})` : ''}: ${body.slice(0, 300)}`)
+    }
+    expect(swept).toBeGreaterThan(50)
+    expect(leaks, `A manager learned of a private folder they do not read:\n${leaks.join('\n')}`).toEqual([])
+    // The owner does see it (the sweep would pass vacuously otherwise).
+    expect(await bodyAs('owner', 'GET', { path: `${C(world)}/private-folders` })).toContain('人事面談')
   })
 
   it('each caller gets the expected status on every route', async () => {

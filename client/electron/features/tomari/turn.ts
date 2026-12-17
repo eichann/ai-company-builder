@@ -68,7 +68,7 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
       ...deps.reads(companyId),
       ...(deps.relay ? [tomariRelayTool(deps.relay, companyId, context)] : []),
       ...(deps.handoff ? [tomariHandoffTool(deps.handoff, companyId, context)] : []),
-      ...(deps.handedResults ? [tomariHandedResultsProvider(deps.handedResults)(companyId)] : []),
+      ...(deps.handedResults ? [tomariHandedResultsProvider(deps.handedResults)(companyId, context.onConsultationRead)] : []),
       // T8: asking another person is the member's press on a card; a 催促 is words the member copies (D8 stage 1).
       // ［まとめを聞く］'s turn only reads: no card that proposes asking or telling anyone either.
       ...(context.readOnly ? [] : [

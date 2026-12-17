@@ -16,6 +16,9 @@ export function findCodex(env: Record<string, string>): string {
   throw new Error('Codex CLIが見つかりません。npm install -g @openai/codex でインストールしてください。')
 }
 
+/** A request that was sent but never answered (timed out, or the connection closed under it): Codex may have taken it. */
+export class CodexRpcUnanswered extends Error {}
+
 export class CodexRpc {
   private child
   private lines
@@ -57,7 +60,7 @@ export class CodexRpc {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`Codex応答待ちがタイムアウトしました: ${method}`))
+        reject(new CodexRpcUnanswered(`Codex応答待ちがタイムアウトしました: ${method}`))
       }, 30_000)
       this.pending.set(id, { resolve: value => resolve(value as T), reject, timer })
       this.send({ id, method, params })
@@ -74,7 +77,7 @@ export class CodexRpc {
   close() {
     if (this.closed) return
     this.closed = true
-    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('Codex接続を終了しました。')) }
+    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new CodexRpcUnanswered('Codex接続を終了しました。')) }
     this.pending.clear()
     this.lines.close()
     this.child.stdin!.end()

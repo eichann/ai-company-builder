@@ -11,12 +11,11 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { PushRejectionRepository } from '../ports/push-rejections'
 import { computeAttention, type OverviewMember } from '../lib/overview'
 import {
-  canReadGate,
   compareScopePaths,
-
   findGoverningScope,
   FULL_ACCESS_ROLES,
   isSameOrAncestorPath,
+  scopesKnownTo,
   summarizeRules,
   writeAccessSummary,
   type ScopeRule,
@@ -130,10 +129,10 @@ export function createPermissionViewService(deps: PermissionViewDeps) {
           return refuse('forbidden', 'Only owners, admins and department managers can view permissions')
         }
         const roots = all.filter(s => s.departmentId !== null && managed.has(s.departmentId)).map(s => s.path)
-        // A read-restricted place (no shared folder) the manager cannot read, and every rule inside
-        // it, is left out: its name is not theirs to learn (server.md "Groups").
-        const hidden = all.filter(s => s.readRestricted === true && !canReadGate(s, member.userId, member.role))
-        visible = all.filter(s => roots.some(root => isSameOrAncestorPath(root, s.path)) && !hidden.some(h => isSameOrAncestorPath(h.path, s.path)))
+        // A gate the manager cannot read — a private folder of their department they are not a reader
+        // of, a read-restricted place (no shared folder) — and every rule inside it, is left out: its
+        // name is not theirs to learn (server.md "Groups"; owner decision 2026-12-13, isHiddenFrom).
+        visible = scopesKnownTo(all, member.userId, member.role).filter(s => roots.some(root => isSameOrAncestorPath(root, s.path)))
       }
 
       // What each scope would follow without rules of its own ("上の階層と同じ"):

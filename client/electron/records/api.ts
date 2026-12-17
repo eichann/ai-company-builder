@@ -16,6 +16,7 @@
  * the effect: the server answers what the first one made, which is read back
  * here so the AI's tools see the same answer.
  */
+import { pinAccount, stillCurrent, type AccountPin, type AccountSource } from '../account-scope'
 import { createHash } from 'crypto'
 import type { BoundRun } from './runs'
 import type { RecordToolsMissingReason } from '../../shared/record-tools-missing'
@@ -33,6 +34,12 @@ export const RECORDS_OFFLINE_MESSAGE = 'サーバーに接続できないため�
 export interface RecordsApiDeps {
   baseUrl: () => string
   cookies: () => string[]
+  /**
+   * The signed-in account and its sign-in (services/session.ts): a turn's token is asked, renewed and ended with the
+   * sign-in the turn began under, and never renewed once another one came (electron/account-scope.ts).
+   */
+  userId?: () => string | null
+  generation?: () => number
   fetch?: typeof fetch
   /** The execution run a consultation runs, if any (records/runs.ts). */
   runOf?: (companyId: string, conversationId: string) => BoundRun | null
@@ -166,6 +173,7 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
   const doFetch = deps.fetch ?? fetch
   const timeoutMs = deps.timeoutMs ?? 20_000
   const base = () => deps.baseUrl().replace(/\/+$/, '')
+  const source: AccountSource = { serverUrl: deps.baseUrl, cookies: deps.cookies, userId: deps.userId, generation: deps.generation }
 
   async function request(url: string, init: RequestInit, signal?: AbortSignal, ownTimeoutMs?: number): Promise<{ status: number; body: { data?: unknown; error?: string; code?: string; [extra: string]: unknown } }> {
     const timeout = AbortSignal.timeout(ownTimeoutMs ?? timeoutMs)
@@ -185,9 +193,9 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
   type Issued = { ok: true; token: string; tokenId: string; scope: 'read' | 'act'; memberTurn: boolean; expiresAtMs: number } | { ok: false; missing: RecordToolsMissingReason }
 
   /** POST …/me/record-tokens with the member's session. */
-  async function issue(companyId: string, ask: Record<string, unknown>): Promise<Issued> {
-    const root = base()
-    const cookies = deps.cookies()
+  async function issue(companyId: string, ask: Record<string, unknown>, pin: AccountPin): Promise<Issued> {
+    const root = pin.server
+    const cookies = pin.cookies
     if (!root || cookies.length === 0) return { ok: false, missing: 'signed-out' }
     let issued: { status: number; body: { data?: unknown; code?: string } }
     try {
@@ -213,16 +221,25 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
   }
 
   async function openTurnFor(companyId: string, opts: OpenTurnOptions): Promise<RecordTurnOpening> {
+    // The sign-in this turn begins under: its token is asked, renewed and ended with it alone.
+    const pin = pinAccount(source)
     const root = base()
     const run = deps.runOf?.(companyId, opts.conversationId) ?? null
     // A job's run without its run (taken away just now): never an ordinary token.
     if (opts.requireRun && !run) return { missing: 'no-run' }
     // A run has nobody present: never asked as a member's turn (the server drops it there too).
     const ask = { conversationId: opts.conversationId, agent: opts.agent, scope: opts.scope, ...(opts.memberTurn === true && !run && opts.scope === 'act' ? { memberTurn: true } : {}) }
-    const first = await onceMore(() => issue(companyId, run ? { ...ask, run } : ask),
+    const first = await onceMore(() => issue(companyId, run ? { ...ask, run } : ask, pin),
       outcome => !(outcome instanceof Error) && !outcome.ok && (outcome.missing === 'offline' || outcome.missing === 'server-error'),
       { quickMs: timeoutMs / 2, delayMs: deps.retryDelayMs ?? 500 })
     if (!first.ok) return { missing: first.missing }
+    // Answered after a sign-out or another sign-in: the token is the earlier sign-in's, used by nobody.
+    if (!stillCurrent(source, pin)) {
+      void request(`${root}/api/companies/${encodeURIComponent(companyId)}/me/record-tokens/${encodeURIComponent(first.tokenId)}`, {
+        method: 'DELETE', headers: { Cookie: pin.cookies.join('; ') },
+      }).catch(() => undefined)
+      return { missing: 'signed-out' }
+    }
     const conversationId = opts.conversationId
     let token = first.token
     let tokenId = first.tokenId
@@ -231,7 +248,7 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
     const revoke = async (id: string) => {
       try {
         await request(`${root}/api/companies/${encodeURIComponent(companyId)}/me/record-tokens/${encodeURIComponent(id)}`, {
-          method: 'DELETE', headers: { Cookie: deps.cookies().join('; ') },
+          method: 'DELETE', headers: { Cookie: pin.cookies.join('; ') },
         })
       } catch { /* it expires on its own */ }
     }
@@ -245,13 +262,15 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
     const renewable = opts.renewExpired === true && run === null
     let renewal: Promise<boolean> | null = null
     const renewedFrom = (used: string): Promise<boolean> => {
-      if (!renewable || closed) return Promise.resolve(false)
+      // Another sign-in since the turn began (a sign-out, another account): the turn's token is never renewed.
+      if (!renewable || closed || !stillCurrent(source, pin)) return Promise.resolve(false)
       if (token !== used) return Promise.resolve(true)
       if (renewal) return renewal.then(() => token !== used)
       if (!(Date.now() >= expiresAtMs - RENEW_SKEW_MS)) return Promise.resolve(false)
-      renewal = issue(companyId, { conversationId: ask.conversationId, agent: ask.agent, scope: ask.scope }).then(next => {
+      renewal = issue(companyId, { conversationId: ask.conversationId, agent: ask.agent, scope: ask.scope }, pin).then(next => {
         if (!next.ok) return false
-        if (closed) { void revoke(next.tokenId); return false }
+        // Closed meanwhile, or answered after another sign-in: never used.
+        if (closed || !stillCurrent(source, pin)) { void revoke(next.tokenId); return false }
         token = next.token
         tokenId = next.tokenId
         expiresAtMs = next.expiresAtMs
@@ -278,15 +297,22 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
         get memberTurn() { return first.memberTurn && run === null && !renewed },
         async call(method, path, body, signal, opts) {
           if (closed) throw new RecordsApiError('TURN_ENDED', 'この会話のターンは終わりました。')
+          // The turn began under a sign-in that is over (a sign-out, another account): nothing more goes out with it.
+          if (!stillCurrent(source, pin)) throw new RecordsApiError('TURN_ENDED', 'ログインし直したため、この会話のターンは終わりました。')
+          const ended = () => new RecordsApiError('TURN_ENDED', 'ログインし直したため、この会話のターンは終わりました。')
           if (method !== 'GET' && deps.beforeWrite) await deps.beforeWrite(conversationId).catch(() => undefined)
+          // The sign-in may have changed while waiting (Codex review 2026-12-13 round 2 #5): checked again just before sending.
+          if (closed || !stillCurrent(source, pin)) throw ended()
           const used = token
           let r = await send(method, path, body, signal, opts?.timeoutMs, used)
           if (r.status === 401 && r.body.code === TOKEN_INVALID && await renewedFrom(used)) {
+            if (!stillCurrent(source, pin)) throw ended()
             r = await send(method, path, body, signal, opts?.timeoutMs)
           }
           // Done before with the same request: read back what it made instead of doing it again.
           const replay = r.status === 200 && (r.body.data as { replayed?: unknown } | undefined)?.replayed === true
             ? replayReadPath(path, (r.body.data as { ref?: { kind?: unknown; id?: unknown } | null }).ref ?? null) : null
+          if (replay && !stillCurrent(source, pin)) throw ended()
           if (replay) r = await send('GET', replay, undefined, signal)
           if (run && (r.status < 200 || r.status >= 300)) {
             const code = typeof r.body.code === 'string' && /^[A-Z_]{1,60}$/.test(r.body.code) ? r.body.code : undefined
@@ -299,6 +325,8 @@ export function createRecordsApi(deps: RecordsApiDeps): RecordsApi {
             const { error, code, ...details } = r.body
             throw new RecordsApiError(code || `HTTP_${r.status}`, error || `HTTP ${r.status}`, details)
           }
+          // An answer that came back under another sign-in is not handed to this turn.
+          if (!stillCurrent(source, pin)) throw ended()
           return r.body.data
         },
         async close() {

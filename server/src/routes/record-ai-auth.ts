@@ -8,7 +8,9 @@
 import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { services } from '../composition'
+import { AI_RUN_STOPPED } from '../services/ai-runs'
 import { NOT_IN_STEP } from '../services/not-in-step'
+import type { Refusal } from '../services/outcome'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { noteRequestUser } from '../lib/request-log'
 import { refusal } from './respond'
@@ -40,10 +42,21 @@ export async function connectorRoleRefusal(c: Context, h: RecordTokenHolder, rol
 // The conversation and the execution run come from the token, never the body (a body's proposedBy / conversationId is ignored here).
 // The run's generation rides along so the engine and the Drive put fence the run again at the write (records.md "Execution runs").
 // `askedTurn`: only a member's turn's token, never one bound to a run (records.md "The AI at the member's request").
-export const aiActor = (h: RecordTokenHolder) => ({
+// `held`: the token as it is now (`tokenHeld`), asked by a service right before anything leaves for the outside and
+// after its last await before a write (record-engine/types.ts `ActorInput.held`; authorization review follow-up round 3).
+export const aiActor = (c: Context, h: RecordTokenHolder) => ({
   kind: 'ai' as const, source: h.agent, conversationId: h.conversationId, runId: h.run?.id ?? null, runGeneration: h.run?.generation ?? null,
   askedTurn: h.memberTurn && !h.run ? { tokenId: h.tokenId } : null,
+  held: () => tokenHeld(c, h),
 })
+
+/**
+ * Whether the token `h` still holds now — the same token, not revoked, its run not fenced or stopped, the route still
+ * in its run's grant, its member still a member (`holderAgain`, the one re-read). Synchronous: a service asks it after its awaits.
+ */
+export function tokenHeld(c: Context, h: RecordTokenHolder): boolean {
+  return !(holderAgain(c, h, 'read') instanceof Response)
+}
 
 /**
  * An outside operation (or a create) made within an execution run (S10b,
@@ -51,14 +64,66 @@ export const aiActor = (h: RecordTokenHolder) => ({
  * same key never repeats the effect (services/ai-runs.ts `keyed`). A
  * consultation's token (no run) is unchanged.
  */
-export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: () => Promise<Response>): Promise<Response> {
-  if (!h.run) return write()
+/**
+ * The record token's holder as it is now — the token, its run's fence and stop, its member, the run's route grant —
+ * or the refusal. The guard asks it at the start; a handler that awaited something outside asks it again before
+ * handing anything out (second authorization review #1), so access taken away meanwhile is seen.
+ */
+export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHolder | Response {
+  const holder = holderOf(c, needs)
+  if (holder instanceof Response) return holder
+  // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
+  if (holder.run) {
+    const route = `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
+    const refused = aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param())
+    if (refused) return c.json(refused.body, 403)
+  }
+  return holder
+}
+
+/** What a keyed write's refused answer did outside (`Refusal.effect`), noted by the route for `keyedWrite`; never answered. */
+const effects = new WeakMap<Context, NonNullable<Refusal['effect']>>()
+export function noteEffect(c: Context, outcome: { ok: boolean; effect?: Refusal['effect'] }): void {
+  if (!outcome.ok && outcome.effect) effects.set(c, outcome.effect)
+}
+
+/**
+ * The holder read again after an await inside a write route (the body, a place check): the same token, or the refusal.
+ * A run stopped meanwhile answers as the write fence does (403 `AI_STOPPED`, records.md "Fenced at the write": a 4xx,
+ * so a keyed write's key stays free), not the guard's 503 at the door.
+ */
+export function holderAgain(c: Context, h: RecordTokenHolder, needs: 'read' | 'act' = 'act'): RecordTokenHolder | Response {
+  const auth = recordAiTokens.authenticate(c.req.header('Authorization'))
+  if (!auth.ok && auth.body.code === AI_RUN_STOPPED.code) return c.json(auth.body, 403)
+  const now = recordTokenNow(c, needs)
+  if (now instanceof Response) return now
+  if (now.tokenId !== h.tokenId) return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+  return now
+}
+
+export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: (now: RecordTokenHolder) => Promise<Response>): Promise<Response> {
+  // The holder read again now — the token, its member and role, the run's fence and its route grant (`routeRefusal`, the
+  // job's hard deadline included) — since the body was awaited after the guard (authorization review follow-up): a replay
+  // answers in `keyed`'s first synchronous stretch for the holder as it is now, and the write gets that holder.
+  // A consultation's token (no run) is read again the same way, then writes with no key (Codex follow-up round 1).
+  const now = holderAgain(c, h)
+  if (now instanceof Response) return now
+  if (!h.run) return now.run ? c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401) : write(now)
+  if (!now.run || now.run.id !== h.run.id || now.run.generation !== h.run.generation) {
+    return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+  }
+  const run = now.run
   const answer = await aiRuns.keyed(
-    { companyId: h.member.companyId, userId: h.member.userId, runId: h.run.id, generation: h.run.generation },
+    {
+      companyId: now.member.companyId, userId: now.member.userId, role: now.member.role, runId: run.id, generation: run.generation,
+      // The record the URL acts on (an action's, a plugin operation's, a draft's): a replay checks it is still readable.
+      target: c.req.param('recordId') ?? c.req.param('messageId') ?? null,
+    },
     c.req.header('Idempotency-Key'), { method: c.req.method, path: c.req.path, body }, kind,
     async () => {
-      const res = await write()
-      return { status: res.status, body: await res.json().catch(() => null) }
+      const res = await write(now)
+      const effect = effects.get(c)
+      return { status: res.status, body: await res.json().catch(() => null), ...(effect ? { effect } : {}) }
     },
   )
   return c.json(answer.body as object, answer.status as ContentfulStatusCode)

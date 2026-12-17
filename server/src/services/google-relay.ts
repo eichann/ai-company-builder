@@ -39,6 +39,7 @@ import { requireFullAccess, type Member } from './access'
 import type { PersonRelay, PersonRelayCall, PersonRelayResult, RelayErrorCode } from './broker-relay'
 import type { GoogleClient, GoogleResult } from './google-client'
 import { ok, refuse, type Outcome } from './outcome'
+import { readLimited } from '../lib/read-limited'
 
 export const GOOGLE_RELAY_FORBIDDEN = 'Only owners and admins can manage the Google relay'
 /** The relay service's id under /api/broker/ and in `ACB_GOOGLE_*`. */
@@ -104,20 +105,6 @@ export function googleRelayOffered(companyData: CompanyDataSource, companyId: st
   const connectors = companyData.forCompany(companyId).connectors
   const client = connectors.client()
   return client?.enabled && servicesOn(connectors).length > 0 ? [GOOGLE_RELAY_BROKER_SERVICE] : []
-}
-
-async function readBody(body: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > limit) return null
-    chunks.push(chunk)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
 }
 
 /**
@@ -393,7 +380,7 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
         if (!call.body) return out(400, 'ACB_NOT_RELAYED', '書き込む内容（JSON）がありません。', meta)
         const declared = Number(call.headers.find(([n]) => n === 'content-length')?.[1] ?? NaN)
         if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return out(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', meta)
-        const bytes = await readBody(call.body, MAX_BODY_BYTES)
+        const bytes = await readLimited(call.body, MAX_BODY_BYTES)
         if (!bytes) return out(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', meta)
         bytesIn = bytes.byteLength
         try { json = JSON.parse(new TextDecoder().decode(bytes)) as unknown } catch { json = undefined }

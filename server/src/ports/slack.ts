@@ -28,6 +28,20 @@ export interface SlackAppRow {
 /** Which secret of the app. */
 export type SlackAppSecret = 'client-secret' | 'signing-secret' | 'bot-token'
 
+/** A sealed Slack app secret, for the operator's re-wrap under a new KEK (broker-vault.ts `rewrapAll`). */
+export interface SealedSlackSecret {
+  companyId: string
+  which: SlackAppSecret
+  sealed: SealedSecret
+}
+
+/** Every company's sealed Slack app secrets (the control plane, like the broker keys' re-wrap). */
+export interface SlackSecretRewrap {
+  all(): SealedSlackSecret[]
+  /** Write the re-wrapped secret only while the row still holds the one read: a secret replaced meanwhile wins. */
+  save(secret: SealedSlackSecret, next: SealedSecret): boolean
+}
+
 export interface SlackChangeRow {
   id: string
   action: string

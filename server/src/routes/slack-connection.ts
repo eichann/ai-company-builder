@@ -26,10 +26,8 @@
  * No answer ever carries a secret, a token or a code. Non-members get 404.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
+import { answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
 import { createSlackRoute } from './slack'
 
@@ -38,50 +36,44 @@ const { slackConnector } = services
 
 export const slackEventsRoute = createSlackRoute(services.slackEvents)
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  c.header('Cache-Control', 'no-store')
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
-
 slackRoute.get('/slack', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await slackConnector.adminView(member))
+  return answerNoStore(c, await slackConnector.adminView(member))
 })
 
 slackRoute.put('/slack/app', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await slackConnector.saveApp(member, c.var.body))
+  return answerNoStore(c, await slackConnector.saveApp(member, c.var.body))
 })
 
 slackRoute.put('/slack/enabled', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await slackConnector.setEnabled(member, c.var.body))
+  return answerNoStore(c, await slackConnector.setEnabled(member, c.var.body))
 })
 
 slackRoute.delete('/slack/grants/:userId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await slackConnector.stopGrant(member, c.req.param('userId')))
+  return answerNoStore(c, await slackConnector.stopGrant(member, c.req.param('userId')))
 })
 
 slackRoute.get('/me/slack', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await slackConnector.my(member))
+  return answerNoStore(c, await slackConnector.my(member))
 })
 
 slackRoute.post('/me/slack/connect', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await slackConnector.connect(member, c.var.body))
+  return answerNoStore(c, await slackConnector.connect(member, c.var.body))
 })
 
 slackRoute.put('/me/slack/features', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await slackConnector.setFeature(member, c.var.body))
+  return answerNoStore(c, await slackConnector.setFeature(member, c.var.body))
 })
 
-slackRoute.put('/me/slack/seen', companyMember, async (c) => answer(c, await slackConnector.markSeen(c.var.member)))
+slackRoute.put('/me/slack/seen', companyMember, async (c) => answerNoStore(c, await slackConnector.markSeen(c.var.member)))
 
 slackRoute.delete('/me/slack', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await slackConnector.disconnect(member))
+  return answerNoStore(c, await slackConnector.disconnect(member))
 })

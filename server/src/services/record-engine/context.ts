@@ -14,7 +14,7 @@ import type { RecordAccessRow, RecordRepository, RecordRow } from '../../ports/r
 import { logError } from '../../lib/error-log'
 import type { Member } from '../access'
 import type { Outcome } from '../outcome'
-import { recordReader, type RecordReader } from '../record-access'
+import { BY_PLACE, recordReader, type RecordReader } from '../record-access'
 import { recordSummaries } from '../records'
 import { bad, FOLDER_NOT_PLACEABLE } from './refusals'
 import type { ActorInput, AfterActionListener, RecordChange, RecordEngineDeps, RoleHolders } from './types'
@@ -35,7 +35,7 @@ export function engineContext(deps: RecordEngineDeps) {
   function open(member: Member): { records: RecordRepository; reader: RecordReader } | null {
     const handle = companyData.forCompany(member.companyId)
     if (!handle.records.settings().enabled) return null
-    return { records: handle.records, reader: recordReader(member, handle.scopes.listWithRules()) }
+    return { records: handle.records, reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned) }
   }
 
   /** The repository and repository-relative path of a record's file. */
@@ -55,7 +55,7 @@ export function engineContext(deps: RecordEngineDeps) {
   function canRead(companyId: string, userId: string, place: RecordAccessRow): boolean {
     const role = deps.roleOf(companyId, userId)
     if (role === null) return false
-    return recordReader({ companyId, userId, role }, companyData.forCompany(companyId).scopes.listWithRules()).record(place)
+    return recordReader({ companyId, userId, role }, companyData.forCompany(companyId).scopes.listWithRules(), BY_PLACE).record(place)
   }
 
   /**
@@ -111,7 +111,8 @@ export function engineContext(deps: RecordEngineDeps) {
     }
   }
 
-  const summaryOf = (records: RecordRepository, id: string) => recordSummaries(records, records.byIds([id])).get(id) as RecordSummary
+  /** The record as answered to the one acting: their reader decides what of a source they see (source-fields.ts); none = none of it. */
+  const summaryOf = (records: RecordRepository, id: string, reader: RecordReader | null = null) => recordSummaries(records, records.byIds([id]), undefined, undefined, reader).get(id) as RecordSummary
 
   return { deps, companyData, transactions, clock, open, fileOf, canRead, placeFolder, stateOf, historyLine, changed, tell, summaryOf, roles, useRoles, afterAction, useAfterAction }
 }

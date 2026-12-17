@@ -90,7 +90,7 @@ export const BUILTIN_CONNECTORS = {
     label: 'Google Workspace',
     summary: 'メンバーが自分で許可すると、予定・メール・Meet の議事録を ACB が読み、本人が確かめたメールを送れます。',
     servings: [
-      { role: 'calendar', operations: ['read'], capabilities: [] },
+      { role: 'calendar', operations: ['read', 'write'], capabilities: [] },
       { role: 'mail', operations: ['read', 'send'], capabilities: ['sent_samples'] },
       { role: 'meetings', operations: ['read'], capabilities: ['transcript', 'attendees'] },
     ],

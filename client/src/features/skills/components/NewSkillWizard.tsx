@@ -312,7 +312,7 @@ export function NewSkillWizard({
               </div>
 
               <div className="text-xs text-text-muted px-1">
-                {t('skillWizard.foldersCreated', '作成されるフォルダ:')} <span className="font-mono">rules/</span>, <span className="font-mono">references/</span>, <span className="font-mono">scripts/</span>, <span className="font-mono">tools/</span>
+                {t('skillWizard.foldersCreated', '作成されるフォルダ:')} <span className="font-mono">rules/</span>, <span className="font-mono">references/</span>, <span className="font-mono">scripts/</span>
               </div>
 
               <div className="flex items-start gap-3 p-3 rounded-card bg-info-bg border border-info-border">

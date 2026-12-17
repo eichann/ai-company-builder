@@ -25,7 +25,7 @@ import type { RecordAccessRow, RecordRow } from '../../src/ports/records'
 import type { Member } from '../../src/services/access'
 import { createDecisionService, type DecisionService } from '../../src/services/decisions'
 import { createNotificationService } from '../../src/services/notifications'
-import { listSubjectsOf, recordReader, recordReaders } from '../../src/services/record-access'
+import { BY_PLACE, listSubjectsOf, recordReader, recordReaders } from '../../src/services/record-access'
 import { createFixedPayloads } from '../../src/services/fixed-payloads'
 import { createOutboundMailService, type OutboundMailService } from '../../src/services/outbound-mail'
 import { createRecordEngine, createServiceRecordWriter, placeOfRow, restrictedPlaceOf, type ActorInput, type RecordEngine, type ServiceRecordWriter } from '../../src/services/record-engine'
@@ -37,6 +37,7 @@ import { createRecordService, type RecordService } from '../../src/services/reco
 import { createViewersService, type ViewersService } from '../../src/services/viewers'
 import { canReadPrivateScope, findPrivateScope, listIncludes, resolveAccess, type PermissionRepository, type ScopeWithRules } from '../../../shared/core/permissions'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-12-11T00:00:00.000Z'
 const CO = 'a'
@@ -69,7 +70,8 @@ function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
   return r.value
 }
 const code = (r: { ok: boolean; body?: unknown }) => (r.ok ? 'ok' : (r.body as { code?: string }).code)
-const readersOf = (id: string) => recordReaders(CO, row(id), USERS.flatMap(u => { const role = roleOf(CO, u); return role ? [{ userId: u, role }] : [] }), scopes())
+// Who reads its place (the audience and the list): an approval's or a draft's own people are approval-access.ts's.
+const readersOf = (id: string) => recordReaders(CO, row(id), USERS.flatMap(u => { const role = roleOf(CO, u); return role ? [{ userId: u, role }] : [] }), scopes(), BY_PLACE)
 
 /** An audience of `subjects` (`everyone`, `group:g`, `department:d-sales`, `user:u-bob`). */
 function audience(id: string, ...subjects: string[]): string {
@@ -98,24 +100,26 @@ beforeEach(() => {
   const ids = { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID().replace(/-/g, '') }
   const memberships = sqliteMembershipRepository(conn)
   const accounts = { byIds: (list: string[]) => new Map(list.map(id => [id, { email: `${id}@example.com`, name: id }])) }
-  notices = createNotificationService({ companyData: source, clock, ids, roleOf, accounts, push: () => {} })
+  const concerned = concernedOver(source)
+  notices = createNotificationService({ companyData: source, concerned, clock, ids, roleOf, accounts, push: () => {} })
   const base = {
     companyData: source, transactions: sqliteTransactions(conn), clock, ids, roleOf,
     isMember: (co: string, u: string) => roleOf(co, u) !== null,
     notify: (co: string, users: string[], change?: RecordChange) => { if (change) notices.recordChange(co, users, change) },
   }
-  engine = createRecordEngine({ ...base, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [] })
+  engine = createRecordEngine({ ...base, concerned, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [] })
   writer = createServiceRecordWriter(base)
-  service = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} } })
-  find = createRecordFind({ companyData: source })
-  viewers = createViewersService({ companyData: source, memberships, accounts: accounts as never })
-  decisions = createDecisionService({ companyData: source, writer, ids, roleOf, tokenDigest: { digest: (t: string) => createHash('sha256').update(t).digest('hex') } })
+  service = createRecordService({ companyData: source, concerned, clock, indexer: { schedule: async () => {} } })
+  find = createRecordFind({ companyData: source, concerned })
+  viewers = createViewersService({ companyData: source, concerned, memberships, accounts: accounts as never })
+  decisions = createDecisionService({ companyData: source, concerned, writer, ids, roleOf, tokenDigest: { digest: (t: string) => createHash('sha256').update(t).digest('hex') } })
   mail = createOutboundMailService({
+    dailySendLimit: 300,
     companyData: source, transactions: sqliteTransactions(conn), clock, ids, writer, roleOf,
     payloads: createFixedPayloads({ companyData: source, clock }), digest: t => createHash('sha256').update(t).digest('hex'),
     members: () => USERS.map(u => ({ userId: u, email: `${u}@acme.example`, name: u })),
-    meetingAttendees: async () => [{ email: 'tanaka@client.example', name: '田中', organizer: false }],
-    bundleContacts: async () => ({ ok: true, contacts: [] }),
+    meetingAttendees: async () => ({ attendees: [{ email: 'tanaka@client.example', name: '田中', organizer: false }], still: () => true }),
+    bundleContacts: async () => ({ ok: true, contacts: [], still: () => true }),
     mail: {
       senderAccount: async (_co: string, userId: string) => ({ ok: true, account: `${userId}@acme.example` }),
       send: async () => ({ ok: true, status: 200, json: { id: 'g1', threadId: 't1' } }),
@@ -369,6 +373,9 @@ describe('what is made from a record of an audience', () => {
   })
 
   it('after a 商談 whose people were chosen: the 決めたこと, the お礼メール and the sent mail’s やりとり are made, read by who is on its list AND in the audience — whoever joins or leaves later', async () => {
+    // The place rule is what is tested here: 「送ったメールを見られる人」 = 案件のメンバー全員, so the owner (not a party of
+    // the mail) reads it by place (outbound-mail.md "Who reads a sent mail").
+    source.forCompany(CO).mailVisibility.save({ level: 'place', updatedAt: TS, updatedBy: 'u-owner' })
     const d = deal('aud')
     const made = writer.create(CO, { type: 'meeting', title: '商談', members: ['u-bob', 'u-carol', 'u-owner'], state: 'received', fields: { assignee: 'u-bob' }, links: { bundle: [d] }, actor, quiet: true })
     if (!made.ok) throw new Error(made.reason)

@@ -15,7 +15,7 @@
  * Wired in composition/connectors.ts (A3); routes: routes/slack-connection.ts.
  */
 import { BUILTIN_CONNECTORS } from '../../shared/core/builtin-connectors'
-import { sameEmail } from '../../shared/core/google'
+import { sameEmail } from '../../shared/core/mail'
 import { isPracticeSlackSecret, PRACTICE_SLACK_CLIENT_SECRET_PREFIX, PRACTICE_SLACK_SIGNING_SECRET_PREFIX, SLACK_LISTED_FEATURES, SLACK_SETUP_FEATURES } from '../../shared/core/slack'
 import type { MySlack, SlackAdminView, SlackUnavailableReason } from '../../shared/types/slack'
 import type { AccountDirectory } from '../ports/accounts'
@@ -24,12 +24,12 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { RoleConnector } from '../ports/connector-roles'
 import type { SlackChangeRow, SlackDataSource } from '../ports/slack'
 import { requireFullAccess, type Member } from './access'
-import type { BrokerVault } from './broker-vault'
+import { slackAppSealContext, type BrokerVault } from './broker-vault'
 import type { MemberOAuth } from './member-oauth'
 import { slackEscape } from './slack-chat'
 import { ok, refuse, type Outcome } from './outcome'
 import {
-  isSlackFeature, normalizeSlackScopes, slackAppSealContext, slackFeaturesOf, slackScopesFor, SLACK_FEATURES,
+  isSlackFeature, normalizeSlackScopes, slackFeaturesOf, slackScopesFor, SLACK_FEATURES,
   type SlackClient, type SlackFeature, type SlackResult,
 } from './slack-client'
 

@@ -45,12 +45,13 @@ import { BROWSER_WORDS } from '../shared/browser-operation'
 import type { AgentSandboxSettings } from '../../shared/core/agent-sandbox'
 import { CHOICE_PART_TYPE, type ChoicePromptRecord, type ChoiceResult } from '../shared/choice-prompt'
 import { createAgentConnection, type AgentHost } from './agents/registry'
-import { AGENTS, isAgentId, modelHasLargeContext, type AgentId } from '../shared/agents/registry'
-import { createFileSystemTools, createSkillTools } from './chat-tools'
+import { AGENTS, isAgentId, modelHasLargeContext, type AgentId, type OwnTools } from '../shared/agents/registry'
+import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
-import { carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import { carryFromConsultation, carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
+import { subagentInstruction } from '../shared/agents/subagents'
 import { createChatTurns } from './chat-turns'
 import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
@@ -80,14 +81,29 @@ export interface AiTurnToolCeiling {
   builtinTools: string[]
 }
 
+/** What a request names of where its AI works: only a choice among the places main knows (features/chat/place.ts). */
+export interface ChatPlaceRequest { companyId?: unknown; companyRootPath?: unknown; workingDirectory?: unknown }
+/** Where a turn's AI works, as main decided it. */
+export interface ChatPlace { companyId: string; companyRoot: string; workingDirectory: string }
+/** The refusal of a turn whose place main does not know (the screen shows `error` as it is). */
+export const CHAT_PLACE_REFUSED_CODE = 'CHAT_PLACE_REFUSED'
+
 export interface ChatServerConfig extends AgentHost {
+  /**
+   * Where a turn's AI works, decided by main (features/chat/place.ts): the request's company, company folder and
+   * working folder only pick among the places main knows. null — or no decider at all — refuses the turn before
+   * anything of it starts; the turn then uses only what this answered (sandbox, write guard, tools, prompt).
+   */
+  chatPlace?: (request: ChatPlaceRequest) => Promise<ChatPlace | null>
+  /** The sentence a refused place shows. */
+  chatPlaceRefused?: string
   /** How a turn's agent is started; tests hand in a fake agent to see what the chat server gives it. Default: the registry's. */
   createConnection?: (id: AgentId, host: AgentHost) => AgentConnection
   /** Runs one of the app's AI commands in the window showing the consultation (features/app-commands/ipc.ts). */
   runAppCommand?: (sessionId: string, companyId: string, commandId: string, args: unknown, signal?: AbortSignal) => Promise<AppCommandAnswer>
   /** Where to listen; 0 = any free port (tests running in parallel). Default: the first free port of 3300–3399. */
   listenPort?: number
-  createReferences?: (company: string, id: string, signal: AbortSignal) => ReferenceTools
+  createReferences?: (company: string, id: string, signal: AbortSignal, onRead?: (consultationId: string) => void) => ReferenceTools
   /**
    * Read-only company files for this turn (company-files/tools.ts): the tools
    * and the system-prompt paragraph that tells the AI when to use them.
@@ -126,7 +142,7 @@ export interface ChatServerConfig extends AgentHost {
    * I16c): it is marked as having read one, every turn. A throw counts as yes. Absent: never.
    */
   carriesPrivateReads?: (companyId: string, conversationId: string) => boolean
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink; onConsultationRead?: (consultationId: string) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -162,6 +178,12 @@ export interface ChatServerConfig extends AgentHost {
    * absent = yes. False: the turn neither gets the tool nor is told of it.
    */
   secondOpinionOffered?: (conversationId: string) => boolean
+  /**
+   * The agent's own tools this conversation's turns have (turn-tools.ts: とまり's `read`, a held finishing's `files`);
+   * absent = `all`. Only what the AI is told about sub-agents follows it (chat-and-agents.md "Sub-agents"); the tools
+   * themselves are the connection's.
+   */
+  ownToolsOf?: (conversationId: string) => OwnTools
   /**
    * 「ブラウザ操作」's request (browser-request/tools.ts; agent-browser.md "The card, the IPC and the request
    * tool"): undefined while the switch is off (no opt-in on this PC) — then the tool does not exist. `onPlan` puts the
@@ -202,6 +224,11 @@ export interface ChatServerConfig extends AgentHost {
    * returns undefined when nothing is known — then nothing is blocked.
    */
   getWriteGuard?: (companyId: string, companyRoot: string) => Promise<WriteGuard | undefined>
+  /**
+   * The places the app lets the member open now (allowed-roots.ts AllowedRoots): the API key's file tools open nothing
+   * else, every link resolved (chat-tools.ts `ToolPlaces`). Absent = the turn's company folder alone bounds them.
+   */
+  localPaths?: { validate(inputPath: string): string }
   /**
    * The member's AI sandbox setting for this company and this computer's facts
    * (「AI の囲い」, sandbox-policy.ts); undefined = unknown (off this turn).
@@ -288,6 +315,13 @@ export function skillFileInstruction(): string {
  * Who reads the reply and where (chat-and-agents.md "What ACB tells the AI"): Claude Code's preset says its text is
  * shown in a terminal to a developer; ACB's members read it in the app and are not engineers.
  */
+/**
+ * Every consultation's standing line (owner decision 2026-12-16, calendar.md "Free slots for the AI"): the member's own
+ * outside tools (MCP servers) load in a chat too, and a request about the calendar went to one of them and failed. ACB's
+ * own tools read with the member's own permission through the server's gate, so they come first.
+ */
+export const ACB_TOOLS_FIRST_INSTRUCTION = '【道具の順番】カレンダー（予定・空き時間）、メール・来た連絡、会社の記録（やること・案件など）は、まず ACB の道具（acb_ で始まるもの。カレンダーの空きは calendar_free_slots）を使ってください。ほかのつなぎ先の道具は、ACB にその道具がないときだけ使ってください。'
+
 export const MEMBER_SCREEN_INSTRUCTION = '【返事の読み手】あなたの返事はターミナルではなく、AI Company Builder（ACB）のチャット画面に表示されます。読むのはエンジニアではない会社の社員です。Git・コマンド・プログラムの言葉を使わず、やさしい日本語で書いてください。'
 
 /**
@@ -433,13 +467,16 @@ export async function startChatServer(config: ChatServerConfig) {
 
   // POST /api/chat
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request body as parsed, read field by field below
-  const chatTurn = async (c: Context, body: any) => {
+  const chatTurn = async (c: Context, requested: any) => {
+    // Where this turn's AI works is main's decision, before anything of the turn starts (marks, the agent, the sandbox).
+    const place = config.chatPlace && requested && typeof requested === 'object' ? await config.chatPlace(requested).catch(() => null) : null
+    if (!place) return c.json({ error: config.chatPlaceRefused ?? 'この相談の会社フォルダを確かめられませんでした。', code: CHAT_PLACE_REFUSED_CODE }, 403)
+    const body = { ...requested, companyId: place.companyId, companyRootPath: place.companyRoot, workingDirectory: place.workingDirectory }
     const {
       messages,
       systemPrompt,
       workingDirectory,
       activeDepartment,
-      skillInfo,
       images,
       modelId,
       effort,
@@ -462,7 +499,6 @@ export async function startChatServer(config: ChatServerConfig) {
     }: ChatRequestOptions & {
       messages: UIMessage[]
       systemPrompt?: string
-      skillInfo?: { skillFolderPath: string }
     } = body
 
     const authMode = requestedAuthMode || config.getAuthMode()
@@ -530,6 +566,7 @@ export async function startChatServer(config: ChatServerConfig) {
           turnPrompt += `\n\nどの部署の話かは、話題・添付・開いているものから判断してください。分からなければユーザーの所属の部署の話とし、それでも分からなければ本人に聞いてください。全社の話と決めつけないでください。`
         }
       }
+      if (!aiTurnStep) finalSystemPrompt = `${finalSystemPrompt ? `${finalSystemPrompt}\n\n` : ''}${ACB_TOOLS_FIRST_INSTRUCTION}`
       if (referenceFiles && referenceFiles.length > 0) {
         const fileList = referenceFiles.map(p => `- ${p}`).join('\n')
         const refInstruction = `\n\n重要: ユーザーが以下のファイルを参照として添付しました。回答する前に、必ずこれらのファイルを読み込み、内容を踏まえて回答してください:\n${fileList}`
@@ -537,6 +574,7 @@ export async function startChatServer(config: ChatServerConfig) {
       }
     } else {
       finalSystemPrompt = (systemPrompt || config.buildSystemPrompt(workingDirectory)) + SECURITY_POLICY
+      if (!aiTurnStep) finalSystemPrompt += `\n\n${ACB_TOOLS_FIRST_INSTRUCTION}`
       // Its executeCommand runs the same clone / init guard (chat-tools.ts).
       if (workingDirectory) finalSystemPrompt += `\n\n${externalRepositoryInstruction(companyRootPath)}`
     }
@@ -555,8 +593,6 @@ export async function startChatServer(config: ChatServerConfig) {
 
     const authenticationError = connection.authenticationError()
     if (authenticationError) return c.json({ error: authenticationError }, 401)
-    const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal) : undefined
-    if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const companyGuard = companyId && companyRootPath ? await Promise.resolve(config.getWriteGuard?.(companyId, companyRootPath)).catch(() => undefined) : undefined
     let writeGuard = companyGuard
     // What this conversation has read from private folders (private-read-guard.ts).
@@ -575,6 +611,14 @@ export async function startChatServer(config: ChatServerConfig) {
       try { carried = config.carriesPrivateReads(companyId, appSessionId) } catch { carried = true }
       if (carried) carryPrivateReads(privateState)
     }
+    // Every tool that reads another consultation's words reports it here (audit F17): its private-read mark comes along.
+    const onConsultationRead = (consultationId: string) => carryFromConsultation(privateState, consultationId, {
+      ...(companyId && config.carriesPrivateReads ? { carried: (id: string) => config.carriesPrivateReads!(companyId, id) } : {}),
+      // Unknown private folders (offline, no context) count as some: fails closed.
+      mayReadPrivate: () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 },
+    })
+    const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal, onConsultationRead) : undefined
+    if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const createdCompanyFiles = !aiTurnStep && connection.ownsConversation && companyId ? config.createCompanyFiles?.(companyId, companyRootPath, c.req.raw.signal) : undefined
     const companyFiles = createdCompanyFiles && {
       ...createdCompanyFiles,
@@ -712,6 +756,7 @@ export async function startChatServer(config: ChatServerConfig) {
         // The app's own cards (app-card.ts: approval, mail draft, 「まとめて片づける案」, 「伝える」, …), never the AI's text;
         // what a card's press does is its own (its IPC and the server), never decided here.
         onAppCard: part => injector.push(part),
+        onConsultationRead,
       }, c.req.raw.signal)).catch(() => ({ unavailable: 'unknown' as const })) ?? { unavailable: 'unknown' as const }
       : undefined
     const allRecords = prepared && !('unavailable' in prepared) ? prepared : undefined
@@ -810,8 +855,9 @@ export async function startChatServer(config: ChatServerConfig) {
     const unnamedBelow = stepArea && typeof stepArea === 'object' && 'run' in stepArea && 'place' in stepArea && stepArea.place
       ? [`${stepArea.place}/.personal/${stepArea.folder}`] : undefined
     const toolEventContext = { companyId, companyRoot: companyRootPath, turnId: crypto.randomUUID(), department: activeDepartment?.folder, onFileCreated, ...(unnamedBelow ? { unnamedBelow } : {}) }
-    // 「AI の囲い」: the member's sandbox for this turn (agent-sandbox.md).
-    const sandboxInput = connection.ownsConversation && companyId && companyRootPath
+    // 「AI の囲い」: the member's sandbox for this turn (agent-sandbox.md). The API key too: its commands run as the
+    // member's OS user with no sandbox of their own, so enforce degrades — stopped by 「AI を使えなくする」, else marked.
+    const sandboxInput = companyId && companyRootPath
       ? await Promise.resolve(config.getAgentSandbox?.(companyId, companyRootPath)).catch(() => undefined) : undefined
     const sandboxDecision = sandboxInput ? decideTurnSandbox(sandboxInput.settings, sandboxInput.host, can.sandbox && sandboxPlatform(process.platform)) : undefined
     if (sandboxDecision && sandboxDecision.mode !== 'off' && sandboxDecision.degraded) {
@@ -824,6 +870,14 @@ export async function startChatServer(config: ChatServerConfig) {
       console.warn(`[agent-sandbox] ${authMode} cannot run the sandbox here; recording only this turn`)
     }
     if (sandboxDecision?.mode === 'enforce') finalSystemPrompt = (finalSystemPrompt || '') + SANDBOX_INSTRUCTIONS
+    // Sub-agents (chat-and-agents.md "Sub-agents"): when to split reading into helpers, by the turn's own tools. A turn
+    // whose tools cannot be told is not told (a narrowed turn's own check may throw: it narrows).
+    if (connection.ownsConversation && !aiTurnStep && can.subagents) {
+      let ownTools: OwnTools | undefined
+      try { ownTools = appSessionId ? config.ownToolsOf?.(appSessionId) ?? 'all' : 'all' } catch { ownTools = undefined }
+      const words = ownTools ? subagentInstruction(ownTools) : undefined
+      if (words) finalSystemPrompt = (finalSystemPrompt || '') + words
+    }
     // A browser login kept on this PC sits next to enclosed turns only (agent-browser.md "Keeping a login on disk"):
     // asked before this turn's agent starts, and again by an agent about to fall back to running without the sandbox.
     const beforeUnenclosed = async () => {
@@ -882,14 +936,13 @@ export async function startChatServer(config: ChatServerConfig) {
       }) : connection.createChatModel(modelRequest)
     } catch (error) { turn?.end('failed'); void records?.close(); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
 
-    // API key mode: add filesystem tools + optional skill tools
+    // API key mode: add filesystem tools
     const tools = (() => {
       if (connection.ownsConversation) return undefined
       const toolEvents = turnToolEvents(host, authMode, modelRequest)
-      const fsTools = workingDirectory ? createFileSystemTools(workingDirectory, config.requestToolApproval, writeGuard, toolEvents, turnEnv, turnStop?.toolStopped) : undefined
-      const skillTools = skillInfo?.skillFolderPath ? createSkillTools(skillInfo.skillFolderPath, toolEvents, turnStop?.toolStopped) : undefined
-      if (!fsTools && !skillTools) return undefined
-      return { ...fsTools, ...skillTools }
+      const places = { companyRoot: companyRootPath, allowed: config.localPaths }
+      const fsTools = workingDirectory ? createFileSystemTools(workingDirectory, config.requestToolApproval, writeGuard, toolEvents, turnEnv, turnStop?.toolStopped, places) : undefined
+      return fsTools
     })()
 
     let inputMessages = messages
@@ -1001,6 +1054,20 @@ export async function startChatServer(config: ChatServerConfig) {
       console.warn(`[chat-server] Turn refused by the provider's safety system (${own ? 'conversation starts afresh' : 'general words'})`)
       return refused.words
     }
+    // The provider no longer accepts the agent's sign-in (a revoked or expired login, an account removed from the
+    // company's organisation): the agent's words, which the chat answers with its sign-in card; told once.
+    let signInRejected: { words: string } | undefined
+    const signInTurn = { workingDirectory: workingDirectory || undefined, startedAt: Date.now() }
+    const signInWords = (error: unknown): string | undefined => {
+      if (signInRejected) return signInRejected.words
+      let words: string | undefined
+      try { words = connection.signInRejected?.(error, signInTurn) } catch { words = undefined }
+      if (!words) return undefined
+      signInRejected = { words }
+      console.warn('[chat-server] Turn failed: the provider does not accept the sign-in')
+      return words
+    }
+    const errorWords = (error: unknown): string | undefined => refusalWords(error) ?? signInWords(error)
     let result
     try { result = streamText({
       abortSignal: running.signal,
@@ -1019,12 +1086,17 @@ export async function startChatServer(config: ChatServerConfig) {
           agentSessionMap.set(appSessionId, { providerId: authMode, id: metadata.sessionId, modelId })
         }
       },
-      onFinish: () => release('finished'),
+      onFinish: ({ finishReason }) => {
+        release('finished')
+        // A turn the provider answered: its sign-in works (a rejection remembered earlier is forgotten).
+        if (!signInRejected && finishReason !== 'error') { try { connection.signInAccepted?.(signInTurn) } catch { /* side information only */ } }
+      },
       onAbort: () => release('failed'),
       onError: ({ error }) => {
         release()
-        console.error('[chat-server] Stream error:', error instanceof Error ? error.message : 'unknown')
-        refusalWords(error)
+        // A refused sign-in's words may carry the CLI's account details: logged by kind only.
+        const words = errorWords(error)
+        console.error('[chat-server] Stream error:', signInRejected && words === signInRejected.words ? 'the provider refused the sign-in' : error instanceof Error ? error.message : 'unknown')
       },
     }) } catch (error) { release(); throw error }
 
@@ -1038,7 +1110,7 @@ export async function startChatServer(config: ChatServerConfig) {
       ownsConversation: connection.ownsConversation,
       inject: injector,
       label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
-      onError: error => refusalWords(error) ?? (error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。'),
+      onError: error => errorWords(error) ?? (error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。'),
     })
   }
 
@@ -1164,6 +1236,6 @@ ${transcript}
 
   // `turns.abort` / `abortAll` stop running turns from the main process (monitoring M2);
   // `runningCount` lets automatic sync wait while the AI works.
-  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning, isBusy: chatTurns.isBusy } }
+  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning, isBusy: chatTurns.isBusy, steerRelay: chatTurns.steerRelay } }
 }
 

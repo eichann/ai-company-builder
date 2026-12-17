@@ -56,3 +56,50 @@ test('offline or refused: no broker variables this turn, and no token in the log
   assert.ok(h.logs.length > 0)
   assert.ok(!h.logs.join('\n').includes('acb_tok_'))
 })
+
+// Security review 2026-12-13 item 14: the cache's key had no account in it, and A's token asked before a sign-out was
+// kept when it answered after `clear()` — B, opening the same company, consultation and department, used it.
+function switching() {
+  let user = 'A'; let generation = 1; let cookies = ['s=A']
+  let n = 0
+  const waiting: Array<() => void> = []
+  let hold = false
+  const store = createBrokerTokenStore({
+    baseUrl: () => 'https://acb.test',
+    cookies: () => cookies,
+    userId: () => user,
+    generation: () => generation,
+    log: { warn: () => {} },
+    fetch: (async () => {
+      const mine = ++n
+      if (hold) await new Promise<void>(r => { waiting.push(r) })
+      return new Response(JSON.stringify({ data: {
+        enabled: true, token: T(mine), tokenId: `id${mine}`, expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+        services: [{ service: 'gemini', source: 'company' }], unavailable: [],
+      } }), { status: 200 })
+    }) as unknown as typeof fetch,
+  })
+  return { store, signInAs: (u: string) => { user = u; generation++; cookies = [`s=${u}`] }, hold: (v: boolean) => { hold = v }, waiting }
+}
+
+test('a token asked as A that answers after B signed in is used by nobody', async () => {
+  const h = switching()
+  const req = { companyId: 'co', conversationId: 'conv-1', department: '営業部' }
+  h.hold(true)
+  const pending = h.store.envFor(req)
+  await new Promise(r => setTimeout(r, 0))
+  h.store.clear()
+  h.signInAs('B')
+  h.waiting.shift()!()
+  assert.deepEqual(await pending, {}, 'the answer arrived for a sign-in that is over')
+  h.hold(false)
+  assert.equal((await h.store.envFor(req)).GEMINI_API_KEY, T(2), 'B gets a token of its own')
+})
+
+test('the same company, consultation and department under another account is another token', async () => {
+  const h = switching()
+  const req = { companyId: 'co', conversationId: 'conv-1', department: '営業部' }
+  assert.equal((await h.store.envFor(req)).GEMINI_API_KEY, T(1))
+  h.signInAs('B')
+  assert.equal((await h.store.envFor(req)).GEMINI_API_KEY, T(2))
+})

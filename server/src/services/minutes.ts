@@ -67,7 +67,19 @@ import { onList, recordReader, type RecordReader } from './record-access'
 import type { ServiceActor, ServiceRecordWriter } from './record-engine'
 import type { AfterActionListener } from './record-engine/types'
 import { currentTypes, ensureCoreTypes } from './record-index'
-import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+import { autoMatchAllowed } from '../../shared/core/identity'
+import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
+
+export interface MinutesTextOptions {
+  /** The caller hands the text to its AI in parts (minutes.md "Long minutes"). */
+  paged?: boolean
+  /**
+   * The caller's credential as it is now (its token, run and membership read again; null = gone), asked after
+   * Google answered and before anything leaves. Absent: the member given (a test, or a caller with nothing to re-read).
+   */
+  current?: () => Member | null | Promise<Member | null>
+}
 
 export interface MinutesMember {
   userId: string
@@ -342,10 +354,28 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     return row
   }
 
+  /**
+   * Who may have a meeting's minutes text, decided now: records and 会議と議事録 on, the meeting readable by the
+   * one read rule (`recordReader`), the member one of its people. `text` asks it before Google is read and again
+   * after, so text read under access taken away meanwhile never leaves (second authorization review #1).
+   */
+  function textAccess(member: Member, recordId: string) {
+    const handle = companyData.forCompany(member.companyId)
+    const records = handle.records
+    if (!records.settings().enabled) return disabled()
+    if (!featureOn(member.companyId)) return featureOff()
+    const reader = recordReader(member, handle.scopes.listWithRules())
+    const row = readableMeeting(handle, reader, recordId)
+    if (!row) return notFound()
+    const now = fieldsOf(records, row.id)
+    if (!isAttendee(row, now.fields, member.userId)) return refuse('forbidden', MINUTES_NOT_YOURS.error, { code: MINUTES_NOT_YOURS.code })
+    return ok({ handle, records, reader, row, now })
+  }
+
   /** The names of the types in force implementing an interface (`bundle`, `counterpart`). */
   function typesImplementing(handle: CompanyData, iface: string): Map<string, TypeDefinition> {
     const out = new Map<string, TypeDefinition>()
-    for (const [name, t] of currentTypes(handle.records)) if (t.definition.implements.includes(iface)) out.set(name, t.definition)
+    for (const [name, t] of currentTypes(handle.records)) if (implementsInterface(t.definition, iface)) out.set(name, t.definition)
     return out
   }
 
@@ -382,10 +412,14 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       })
     }
     let byDomain: RecordRow[] = []
-    const counterparts = [...typesImplementing(handle, 'counterpart').keys()]
+    // An attendee's domain stands for a 相手 only as automatic matching would take it (`autoMatchAllowed`, the address
+    // being the marked side): a 相手 of a type without the mark 「自動でまとめる」 is never found by its domain alone
+    // (design 2026-12-13 §9-5; identity.md "The mark").
+    const counterparts = [...typesImplementing(handle, 'counterpart')]
+      .filter(([, def]) => autoMatchAllowed({ marked: true }, { marked: autoMatchesIdentity(def) })).map(([name]) => name)
     if (externalDomains.length > 0 && counterparts.length > 0) {
-      const found = records.candidates({ types: counterparts, fields: [{ name: 'domain', values: externalDomains }] }, 200)
-        .filter(c => !old.has(c.id) && reader.record(c))
+      // The first 200 the member reads (cut after the read check: records.md "No leaks"; Codex review 2026-12-14).
+      const found = readableCandidates(records, { types: counterparts, fields: [{ name: 'domain', values: externalDomains }] }, c => !old.has(c.id) && reader.record(c), 200).rows
       const bundleIds = [...new Set(records.linksTo(found.map(c => c.id)).map(l => l.sourceId))]
       byDomain = open(records.byIds(bundleIds))
     }
@@ -981,6 +1015,18 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     return b.expectedVersion
   }
 
+  /**
+   * The right `meetingAttendees` reads the calendar with, asked synchronously (authorization review follow-up): records
+   * on, the meeting readable by this member (as `role` says — a caller that awaited reads the role again) and they
+   * attended it or it is theirs. Asked before and after every await of that read.
+   */
+  function attendsNow(companyId: string, userId: string, role: string, meetingId: string): boolean {
+    const handle = companyData.forCompany(companyId)
+    if (!handle.records.settings().enabled) return false
+    const row = readableMeeting(handle, recordReader({ companyId, userId, role }, handle.scopes.listWithRules()), meetingId)
+    return !!row && isAttendee(row, fieldsOf(handle.records, row.id).fields, userId)
+  }
+
   return {
     /**
      * The meetings the member attended that ACB recorded in [since, until) — a PC job's `new_meetings` check
@@ -1141,17 +1187,10 @@ export function createMinutesService(deps: MinutesServiceDeps) {
      * (`MINUTES_TEXT_PAGED_MAX`) and keeps the end of a document longer than that (its middle skipped
      * with a mark); without it an older app gets `MINUTES_TEXT_MAX`, end cut, as before.
      */
-    async text(member: Member, recordId: string, options: { paged?: boolean } = {}): Promise<Outcome<MinutesText>> {
-      const handle = companyData.forCompany(member.companyId)
-      const records = handle.records
-      if (!records.settings().enabled) return disabled()
-      if (!featureOn(member.companyId)) return featureOff()
-      const reader = recordReader(member, handle.scopes.listWithRules())
-      const row = readableMeeting(handle, reader, recordId)
-      if (!row) return notFound()
-      const now = fieldsOf(records, row.id)
-      if (!isAttendee(row, now.fields, member.userId)) return refuse('forbidden', MINUTES_NOT_YOURS.error, { code: MINUTES_NOT_YOURS.code })
-      const ref = parseRef(now.fields.source_ref)
+    async text(member: Member, recordId: string, options: MinutesTextOptions = {}): Promise<Outcome<MinutesText>> {
+      const before = textAccess(member, recordId)
+      if (!before.ok) return before
+      const ref = parseRef(before.value.now.fields.source_ref)
       if (!ref || ref.docs.length === 0) return refuse('conflict', 'この議事録の元の文書が分かりません。', { code: 'MINUTES_SOURCE_UNKNOWN' })
 
       const read = await (options.paged
@@ -1165,6 +1204,18 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       } catch (err) {
         if (err instanceof GoogleReadFailed) return googleRefusal(err)
         throw err
+      }
+      // Access may have been taken away while Google answered (second authorization review #1): asked again, as it is
+      // now — the caller's credential (token, run, session's membership) and the meeting's rules — before any text or
+      // meeting detail leaves. A credential gone answers as a missing record.
+      // Its last await (a session read again) comes before every check below: nothing is awaited after them.
+      const current = options.current ? await options.current() : member
+      if (!current || current.companyId !== member.companyId || current.userId !== member.userId) return notFound()
+      const after = textAccess(current, recordId)
+      if (!after.ok) return after
+      const { handle, records, reader, row, now } = after.value
+      if (now.fields.source_ref !== before.value.now.fields.source_ref) {
+        return refuse('conflict', 'この議事録の元の文書が分かりません。', { code: 'MINUTES_SOURCE_UNKNOWN' })
       }
 
       const names = new Map(deps.members(member.companyId).map(m => [m.userId, m.name]))
@@ -1536,6 +1587,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       return ok({ days: MEETING_ARRIVED_DAYS, items })
     },
 
+    attendsNow,
+
     /**
      * For the thank-you mail (G8): the meeting's attendees from the calendar,
      * read now with the member's own permission — the verified recipients'
@@ -1550,6 +1603,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       if (!row) return notFound()
       const now = fieldsOf(handle.records, row.id)
       if (!isAttendee(row, now.fields, userId)) return refuse('forbidden', MINUTES_NOT_YOURS.error, { code: MINUTES_NOT_YOURS.code })
+      // The calendar is awaited below: the same right is asked again before anything is answered (`attendsNow`).
       const ref = parseRef(now.fields.source_ref)
       if (!ref) return refuse('conflict', 'この議事録の元の会議が分かりません。', { code: 'MINUTES_SOURCE_UNKNOWN' })
       let event: MeetEvent | null
@@ -1560,6 +1614,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         throw err
       }
       if (!event) return refuse('gone', 'カレンダーにこの会議が見つかりません。', { code: 'MEETING_GONE' })
+      if (!attendsNow(companyId, userId, role, meetingId)) return notFound()
       const domain = handle.connectors.client()?.domain
       if (!domain) return refuse('forbidden', 'この会社では、いま Google につなげません（止められているか、まだ設定されていません）。', { code: 'GOOGLE_STOPPED' })
       return ok(event.attendees.map(a => ({ ...a, external: isExternalAddress(a.email, [domain]) })))

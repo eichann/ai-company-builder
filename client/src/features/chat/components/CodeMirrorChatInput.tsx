@@ -16,7 +16,8 @@ interface CodeMirrorChatInputProps {
   initialDraft?: string
   onDraftChange?: (text: string) => void
   keepCursor?: boolean
-  onSend: (text: string) => void
+  /** `now`: sent with ⌘Enter (not the button, not ⇧⌘Enter) — while the AI works, it asks to reach the running work now. */
+  onSend: (text: string, now: boolean) => void
   disabled: boolean
   placeholder: string
   /** A short line in the input's row (only while a suggestion is offered); the placeholder says how to send. */
@@ -64,13 +65,13 @@ export const CodeMirrorChatInput = memo(function CodeMirrorChatInput({
   const slash = useSlashCommands(slashCommands, editorViewRef)
   const { close: closeSlash, onDocChanged: slashDocChanged, handleKey: slashKey } = slash
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback((now = false) => {
     perfMark('chat.input.send_click')
     const view = editorViewRef.current
     if (!view || latest.current.disabled) return
     const value = view.state.doc.toString().trim()
     if (!value) return
-    latest.current.onSend(value)
+    latest.current.onSend(value, now)
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' } })
     view.focus()
   }, [latest])
@@ -94,7 +95,7 @@ export const CodeMirrorChatInput = memo(function CodeMirrorChatInput({
             return false
           }
           event.preventDefault()
-          handleSend()
+          handleSend(!event.shiftKey)
           return true
         },
         composition: composing => {
@@ -195,7 +196,7 @@ export const CodeMirrorChatInput = memo(function CodeMirrorChatInput({
           <div id={suggestionId} className="sr-only" aria-live="polite">{suggestion ? suggestionDescription(suggestion) : ''}</div>
         </div>
         <ComposerRow start={toolsStart} hint={hint} end={toolsEnd}>
-          <SendButton onClick={handleSend} disabled={disabled} />
+          <SendButton onClick={() => handleSend()} disabled={disabled} />
         </ComposerRow>
       </div>
     </div>

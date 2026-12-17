@@ -91,6 +91,11 @@ describe('errors', () => {
     }
   })
 
+  it('says a change from a page the server does not trust in the server\'s words (where to open the console), not as missing rights', () => {
+    const message = 'このページの住所からの操作は受け付けていません。サーバーに登録した住所（PUBLIC_URL）で管理画面を開き直してください。'
+    expect(describeError(new ApiError(403, message, { error: message, code: 'CROSS_SITE_REFUSED' }))).toBe(message)
+  })
+
   it('shows a failed company creation in the server\'s own words: nothing was kept, try again', () => {
     const message = '会社を作成できませんでした。途中までの内容は残していません。少し待ってから、もう一度お試しください。'
     const err = new ApiError(503, message, { error: message, code: 'COMPANY_CREATION_FAILED' })

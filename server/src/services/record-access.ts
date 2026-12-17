@@ -78,13 +78,74 @@ export function audienceUserIds(audience: RecordAudience | null | undefined): st
   return [...new Set((audience?.subjects ?? []).flatMap(s => (s.type === 'user' ? [s.id] : [...(s.memberIds ?? [])])))]
 }
 
+/**
+ * Types whose records are read by the people they concern, not by everyone at their place (records.md "Records
+ * read by the people they concern", security review 2026-12-13 #1): an approval request (its requester, approver,
+ * whoever qualifies…: `services/approval-access.ts`) and an outbound draft (its author). Their own API always asked
+ * that; every other road (search, counts, a record, the hub, history, back links, 決めること, notices, the AI's
+ * tools) only asked the place. Now `recordReader` asks it too, **at the candidate stage**: without the rule a record
+ * of such a type is one that does not exist (`recordReader`'s third argument).
+ */
+export const CONCERNED_TYPES: ReadonlySet<string> = new Set(['approval', 'outbound_message'])
+
+/**
+ * Whether the member is among the people a record of a `CONCERNED_TYPES` type concerns (asked only after its place).
+ * `prime` reads what the rule needs for many rows at once (a page of candidates: a few queries, not a few per row);
+ * `reads` of a row not primed reads it alone.
+ */
+export interface ConcernedCheck {
+  /** All of it: the record as it is. */
+  reads(row: RecordAccessRow): boolean
+  /**
+   * Only a reduced view of it (a sent mail's 「送ったことだけ」, outbound-mail.md "Who reads a sent mail"), for a row
+   * `reads` refused. Absent = never.
+   */
+  stub?(row: RecordAccessRow): boolean
+  prime(rows: readonly RecordAccessRow[]): void
+}
+export type ConcernedReading = (member: Member) => ConcernedCheck
+
+/**
+ * `recordReader`'s third argument for the few checks that ask about a **place** and nothing else — who may be handed
+ * work at a place, whether an approver reads a request's folder — and for the concerned types' own services, which
+ * ask the people afterwards. Never for an answer that shows a record.
+ */
+export const BY_PLACE = 'by-place' as const
+
+/**
+ * A sent mail's 「やりとり」 (its receipt) says what was sent, so it is read by the mail's rule — asked of the rule for
+ * every `interaction` (a received message is not a receipt and the rule reads it by its place alone). Like
+ * `CONCERNED_TYPES`, a road that hands in no rule reads no interaction at all: a new road that forgets the rule shows
+ * too little, never a sent mail's subject (tests/unit/record-access-default-deny.test.ts).
+ */
+export const MAIL_RECEIPT_TYPE = 'interaction'
+
+/**
+ * What is made from a 「やりとり」 and copies its subject into its own title: a 返事のお願い (the 返事待ち of a mail sent
+ * with 「返事を待つ」, or one made when their answer came). Made from a sent mail's receipt, it is read exactly as that
+ * receipt, so it too is asked of the rule — and unreadable on a road without it. (A task made from a message is written
+ * by its maker, not copied, and reads by its place.)
+ */
+export const MAIL_DERIVED_TYPES: readonly string[] = ['reply_request']
+
+/** Whether a record of this type is asked of the rule (`ConcernedReading`) after its place: unreadable without it. */
+export const asksRule = (type: string): boolean => CONCERNED_TYPES.has(type) || type === MAIL_RECEIPT_TYPE || MAIL_DERIVED_TYPES.includes(type)
+
 export interface RecordReader {
   record(row: RecordAccessRow): boolean
+  /**
+   * Readable only as a reduced view (`ConcernedCheck.stub`): `record` says false for it, so a road that does not ask
+   * this shows nothing of it; a road that shows records (search, counts, the item, the hub, history) asks it and shows
+   * the reduced view only (`services/records.ts` `recordSummaries`'s `reduced`).
+   */
+  stub(row: RecordAccessRow): boolean
+  /** Before asking `record` of many rows (a page of candidates): reads the concerned types' facts in one go. Optional to call. */
+  prime(rows: readonly RecordAccessRow[]): void
   /** A file of the company folder (a file link's target). */
   file(path: string): boolean
 }
 
-export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordReader {
+export function recordReader(member: Member, scopes: ScopeWithRules[], concerned?: ConcernedReading | typeof BY_PLACE): RecordReader {
   const perms: PermissionRepository = { getMemberRole: () => member.role, listScopes: () => scopes }
   const byId = new Map(scopes.map(s => [s.id, s]))
   const readable = (path: string) => resolveAccess(member.companyId, member.userId, path, perms).read
@@ -111,10 +172,36 @@ export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordRe
     if (findPrivateScope(scopes, r.path)) return false
     return readable(r.path)
   }
+  // Without the rule, a record of a concerned type is unreadable: a road that forgets it shows nothing too much.
+  const concerns: ConcernedCheck | null = concerned === BY_PLACE ? null : concerned ? concerned(member) : { reads: () => false, prime: () => {} }
+  // A 「やりとり」 may be a sent mail's (`MAIL_RECEIPT_TYPE`, outbound-mail.md "Who reads a sent mail"): asked of the
+  // rule like the concerned types, so a road without it reads no interaction at all (default deny, not by place).
+  const asks = (r: RecordAccessRow): boolean => asksRule(r.type)
   return {
-    record: r => inAudience(r.audience, member) && byPlace(r),
+    record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
+    stub: r => concerns !== null && !!concerns.stub && asks(r) && inAudience(r.audience, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
+    prime: rows => {
+      if (concerns === null) return
+      const of = rows.filter(asks)
+      if (of.length > 0) concerns.prime(of)
+    },
     file,
   }
+}
+
+/**
+ * A read check that can be primed: `readableCandidates` (records.ts) hands it each page of candidates before asking it
+ * row by row, so the concerned types' facts are read a page at a time (`RecordReader.prime`).
+ */
+export type KeepRow = ((r: RecordAccessRow) => boolean) & { prime?: (rows: readonly RecordAccessRow[]) => void }
+export function keepPrimed(reader: RecordReader, keep: (r: RecordAccessRow) => boolean): KeepRow {
+  return Object.assign((r: RecordAccessRow) => keep(r), { prime: reader.prime })
+}
+
+/** The rows, after `reader.prime` has read the concerned types' facts for all of them at once. */
+export function primed<T extends RecordAccessRow>(reader: RecordReader, rows: T[]): T[] {
+  reader.prime(rows)
+  return rows
 }
 
 /**
@@ -125,12 +212,35 @@ export function recordReader(member: Member, scopes: ScopeWithRules[]): RecordRe
  */
 export function recordReaders(
   companyId: string, row: RecordAccessRow, members: Array<{ userId: string; role: string }>, scopes: ScopeWithRules[],
+  concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
-  // With an audience: asked one by one (owner-only and members-only keep their own rule there too).
-  if (row.audience) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)
+  // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
+  if (row.audience || (concerned !== BY_PLACE && asksRule(row.type))) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
   if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
   if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)
+}
+
+/**
+ * Whether `member`, as their membership is **now**, reads record `recordId` now — for a service that awaited something
+ * outside after its first check (second authorization review #3): the role is read again (`roleOf`; none = no longer a
+ * member) and the record, its place and its list are read again; `recordReader` decides, as everywhere. A record
+ * removed meanwhile is not read.
+ */
+export function readsRecordNow(
+  handle: {
+    records: { byIds(ids: string[]): Array<RecordAccessRow & { removedAt: string | null }>; settings(): { enabled: boolean } }
+    scopes: { listWithRules(): ScopeWithRules[] }
+  },
+  member: Member, recordId: string, roleOf: (companyId: string, userId: string) => string | null,
+  concerned?: ConcernedReading,
+): boolean {
+  // The company's records switched off: nothing of a record is answered, as the record routes refuse (Codex round 2).
+  if (!handle.records.settings().enabled) return false
+  const role = roleOf(member.companyId, member.userId)
+  if (role === null) return false
+  const row = handle.records.byIds([recordId])[0]
+  return !!row && row.removedAt === null && recordReader({ ...member, role }, handle.scopes.listWithRules(), concerned).record(row)
 }
 
 /** May a link from `source` to `target` be shown or followed at all (for anyone)? */

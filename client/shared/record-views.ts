@@ -5,7 +5,7 @@
 import type { TypeRetirementReason } from '../../shared/core/type-retirement'
 import type { LinkedDriveFile } from './drive-links'
 import type { TypeDefinition } from '../../shared/core/record-types'
-import { parseTagsValue } from '../../shared/core/record-types'
+import { fieldLabel, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
 import { BUNDLE_PART_ENDED_ACTION, OUTSIDE_TIME_ACTION, WAIT_OVER_ACTION } from '../../shared/core/core-types'
 import { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
 import { fileLinkPath } from '../../shared/core/records'
@@ -18,11 +18,6 @@ import { aiAskedHistoryText } from './ai-asked'
 
 /** The four kinds people see (design §7-2), plus anything else a company defined. */
 export type RecordKind = 'bundle' | 'task' | 'decision' | 'interaction' | 'other'
-
-export const RECORD_KIND_LABELS: Record<RecordKind, string> = {
-  bundle: 'まとまり', task: 'やること', decision: '決めたこと', interaction: 'やりとり', other: 'そのほか',
-}
-export const RECORD_KIND_ORDER: RecordKind[] = ['bundle', 'task', 'decision', 'interaction', 'other']
 
 export const RECORD_VIEWS_OFFLINE_TEXT = 'サーバーにつながらないため、表示できません。つながってから開き直してください。'
 
@@ -50,9 +45,15 @@ export interface RecordViewSummary {
   minutesReview?: true
 }
 
-/** `available: false`: records are off for this company (nothing to show, no error). */
+/**
+ * The server read only as far as its scan budget (`more` on a query or 探す, records.md "No leaks"): what is shown may
+ * not be everything. Said wherever such results show.
+ */
+export const PARTIAL_RESULTS_NOTE = 'ほかにもある可能性があります（探す範囲の上限に達しました）'
+
+/** `available: false`: records are off for this company (nothing to show, no error). `more`: `PARTIAL_RESULTS_NOTE`. */
 export type RecordListResult =
-  | { success: true; available: boolean; total: number; records: RecordViewSummary[] }
+  | { success: true; available: boolean; total: number; records: RecordViewSummary[]; more?: true }
   | { success: false; offline: boolean; error: string }
 
 /** One record 探す found (`recordViews:find`): its row and what the tab narrows and labels by. */
@@ -68,7 +69,7 @@ export interface FindHitView {
 }
 
 export type FindResult =
-  | { success: true; available: boolean; total: number; hits: FindHitView[]; hubs: RecordFindHub[] }
+  | { success: true; available: boolean; total: number; hits: FindHitView[]; hubs: RecordFindHub[]; more?: true }
   | { success: false; offline: boolean; error: string }
 
 export type FindHomeResult =
@@ -235,7 +236,7 @@ export function recordKindOf(type: string, def?: Pick<TypeDefinition, 'implement
   if (type === 'task' || type === 'approval') return 'task'
   if (type === 'decision') return 'decision'
   if (type === 'interaction' || type === 'meeting' || type === 'outbound_message') return 'interaction'
-  if (def?.implements.includes('bundle')) return 'bundle'
+  if (implementsInterface(def, 'bundle')) return 'bundle'
   return 'other'
 }
 
@@ -259,7 +260,7 @@ export function summaryView(r: RecordSummary, def: TypeDefinition | undefined): 
     ...(r.membersOnly ? { membersOnly: true as const } : {}),
     ...(r.exceptionNotice ? { exception: true as const } : {}),
     thing: thingKindOf({ type: r.type, implements: def?.implements, state: r.state }),
-    ...(def?.implements.includes('request') && r.state !== null && def.final.includes(r.state) ? { finished: true as const } : {}),
+    ...(def && implementsInterface(def, 'work') && r.state !== null && def.final.includes(r.state) ? { finished: true as const } : {}),
     ...(r.fields.task_kind === 'minutes_review' ? { minutesReview: true as const } : {}),
   }
 }
@@ -286,7 +287,7 @@ export function cardFields(r: RecordSummary, def: TypeDefinition | undefined, pe
   for (const name of names) {
     if (HIDDEN_FIELDS.has(name) || !(name in r.fields)) continue
     const text = fieldText(def?.fields[name], r.fields[name], people)
-    if (text !== null) out.push({ label: def?.fields[name]?.label ?? name, value: text })
+    if (text !== null) out.push({ label: fieldLabel(def, name), value: text })
   }
   return out
 }

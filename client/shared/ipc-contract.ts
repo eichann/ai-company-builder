@@ -20,12 +20,14 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
 import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
 import type { AuthMode, CodexStatus } from './agent'
 import type { MyAffiliationAnswer } from '../../shared/types/task-settings'
 import type { StartupRendererReport } from './startup-timeline'
+import type { AppUpdateRequired } from './app-update'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
 import type { VoicePromptSettings } from './voice-prompt'
@@ -90,8 +92,9 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 // lane A ▲
 // lane B ▼
 import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings'
-import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
+import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest, DraftRestoreAnswer } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
+import type { InsightTuning } from '../../shared/core/insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView, TomariFinishPressResult, TomariSummaryAsk } from './tomari-asked'
 import type { TomariMadeOpenResult, TomariMadeShown } from './tomari-made'
@@ -253,6 +256,8 @@ export interface EnvStatusResult {
 export type SyncErrorType =
   | 'network' | 'auth' | 'conflict' | 'locked' | 'push_failed' | 'protected_config' | 'write_denied'
   | 'personal_path' | 'local_only_path' | 'reserved_path' | 'needs_member' | 'file_open' | 'unknown'
+  // One push over the server's size limit (push-check.md "Limits on receiving"): sending it again changes nothing.
+  | 'push_too_large'
   // Older or newer apps may send others; readers treat an unknown one as a plain failure.
   | (string & Record<never, never>)
 
@@ -476,8 +481,6 @@ export interface SkillsResult {
   error?: string
 }
 
-export interface StartToolResult { success: boolean; port?: number; pid?: number; alreadyRunning?: boolean; error?: string }
-export interface StopToolResult { success: boolean; message?: string; error?: string }
 
 export interface ClaudeCodeStatus {
   available: boolean
@@ -535,6 +538,8 @@ export interface IpcInvokeChannels {
   // File system (every path is checked against the allowed roots)
   'dialog:selectDirectory': { args: []; result: string | null }
   'fs:registerAllowedRoot': { args: [path: string]; result: { success: boolean } }
+  /** A remembered company folder opened again: the signed-in account's company, and that company's folder only. */
+  'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string } }
   'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
   'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
   'fs:readFile': { args: [path: string]; result: string | null }
@@ -894,8 +899,6 @@ export interface IpcInvokeChannels {
   'skillAsk:ask': { args: [rootPath: string, skillPath: string]; result: SkillAskResult }
   'skillAsk:place': { args: [rootPath: string, approvalId: string, hash: string, reason: string]; result: SkillPlaceResult }
   'skillShelf:openBackup': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
-  'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
-  'tools:stop': { args: [toolPath: string]; result: StopToolResult }
   'shell:openExternal': { args: [url: string]; result: SimpleResult }
 
   // Settings
@@ -914,12 +917,15 @@ export interface IpcInvokeChannels {
   'config:getBrowserOperatorToolset': { args: []; result: BrowserOperatorToolset }
   'config:setBrowserOperatorToolset': { args: [toolset: BrowserOperatorToolset]; result: boolean }
   'config:getServerUrl': { args: []; result: string | null }
-  'config:setServerUrl': { args: [url: string]; result: boolean }
+  // Main checks the address and asks the member in its own dialog before it changes (settings/server-address-ipc.ts)
+  'config:setServerUrl': { args: [url: string]; result: SimpleResult }
   'config:validateServerUrl': { args: [url: string]; result: ServerUrlValidation }
   // The server address from an invitation's 「アプリを開く」 link (features/app-link): offered, shown, accepted by the member
   'appLink:serverOffer': { args: []; result: { server: string } | null }
   'appLink:acceptServer': { args: [shown: string]; result: SimpleResult }
   'appLink:dismissServer': { args: []; result: void }
+  // The server refused this build as older than its minimum (features/app-update): null until it did
+  'appUpdate:state': { args: []; result: AppUpdateRequired | null }
   // Extra environment variable names passed to AI processes (agents/agent-env.ts), this computer only
   'config:getAgentEnvPassthrough': { args: []; result: string[] }
   'config:setAgentEnvPassthrough': { args: [names: string[]]; result: { names: string[]; invalid: string[]; denied: string[] } }
@@ -1045,11 +1051,17 @@ export interface IpcInvokeChannels {
   'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
   // After that ［取り消す］: whether the mail stays archived in Gmail (ACB's archive note after the finish's entry `afterVersion`).
   'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
+  // ［戻す］ of a reply draft the flow put away as out of date (inbox.md "One flow, one card").
+  'inbox:restoreDraft': { args: [companyId: string, interactionId: string, draftId: string, expectedVersion: number]; result: DraftRestoreAnswer }
   // 気づき (notifications.md "気づき in the app"): what main read for the company on screen, and a card's press.
   'insights:state': { args: [companyId: string]; result: InsightsState }
   /** The panel asks: read now when the answer is older than a minute, then answer it (another company: nothing). */
   'insights:refresh': { args: [companyId: string]; result: InsightsState }
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
+  /** The member's own tuning of 気づき for this company on this PC (the defaults when none); null = nobody signed in. */
+  'insights:tuning': { args: [companyId: string]; result: InsightTuning | null }
+  /** Keep a whole tuning (`readInsightTuning` decides; refused → null, nothing kept), then 気づき is read again with it. */
+  'insights:setTuning': { args: [companyId: string, tuning: InsightTuning]; result: InsightTuning | null }
   // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
   // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
   /** Whether anything of とまり shows for the member in this company (a member of it with 「とまりを使う」 on). */
@@ -1057,6 +1069,8 @@ export interface IpcInvokeChannels {
   'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
   /** とまり's conversation is the one shown in the main window's chat now (`companyId`), or none (null): T15's 「開いている間は鳴らさない」. */
   'tomari:onScreen': { args: [companyId: string | null]; result: void }
+  /** The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3, `chat-attention.ts`): ids only, main window only. */
+  'chatAttention:report': { args: [companyId: string, report: ChatAttentionReport]; result: void }
   'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
   'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
   'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
@@ -1177,6 +1191,8 @@ export interface IpcEventChannels {
   'writeAccess:changed': [data: { companyId: string; access: WriteAccess }]
   /** The received minutes of this company may have changed: re-read them (`minutes:notices`). */
   'minutes:changed': [data: { companyId: string }]
+  /** The server refused this build as older than its minimum: show 「アプリを新しくしてください」 (once per run). */
+  'appUpdate:required': [info: AppUpdateRequired]
   /** 「あなたの番」 or the notices of this company may have changed: re-read them (`notifications:state`). */
   'notifications:changed': [data: { companyId: string }]
   /**
@@ -1268,6 +1284,7 @@ export interface ElectronAPI {
   // File system
   selectDirectory: Invoke<'dialog:selectDirectory'>
   registerAllowedRoot: Invoke<'fs:registerAllowedRoot'>
+  openCompanyFolder: Invoke<'fs:openCompanyFolder'>
   readDirectory: Invoke<'fs:readDirectory'>
   /** maxDepth defaults to 2. */
   readDirectoryTree: (path: string, maxDepth?: number) => Promise<InvokeResult<'fs:readDirectoryTree'>>
@@ -1303,13 +1320,12 @@ export interface ElectronAPI {
   deleteItem: Invoke<'fs:delete'>
   renameItem: Invoke<'fs:rename'>
   moveItem: Invoke<'fs:move'>
-  copyFromExternal: Invoke<'fs:copyFromExternal'>
   /**
-   * Where a file dropped from Finder lies on this computer ('' for a file that has
-   * none). Not a channel: preload asks Electron (`webUtils.getPathForFile`; the
-   * renderer's `File.path` was removed in Electron 32).
+   * Copies a file the member dropped from Finder into the company folder. Takes the dropped File, not a path:
+   * preload asks Electron where it lies, so a script in the page cannot name a file elsewhere on the computer
+   * (audit 2026-12-05 #2); anything else answers `success: false` without reaching main.
    */
-  getPathForFile: (file: File) => string
+  copyFromExternal: (file: File, destPath: string) => Promise<FileOpResult>
   copyItem: Invoke<'fs:copy'>
   getStats: Invoke<'fs:stat'>
 
@@ -1335,9 +1351,7 @@ export interface ElectronAPI {
   makeSkillPrivate: Invoke<'skills:makePrivate'>
   toggleSkillNurturing: Invoke<'skills:toggleNurturing'>
 
-  // Tools (Web apps)
-  startTool: Invoke<'tools:start'>
-  stopTool: Invoke<'tools:stop'>
+  // Opening a link in the member's browser
   openExternal: Invoke<'shell:openExternal'>
 
   // Config
@@ -1363,6 +1377,8 @@ export interface ElectronAPI {
   getAppLinkServerOffer: Invoke<'appLink:serverOffer'>
   acceptAppLinkServer: Invoke<'appLink:acceptServer'>
   dismissAppLinkServer: Invoke<'appLink:dismissServer'>
+  getAppUpdateRequired: Invoke<'appUpdate:state'>
+  onAppUpdateRequired: Subscribe<'appUpdate:required'>
   getAgentEnvPassthrough: Invoke<'config:getAgentEnvPassthrough'>
   setAgentEnvPassthrough: Invoke<'config:setAgentEnvPassthrough'>
 
@@ -1663,13 +1679,17 @@ export interface ElectronAPI {
   finishContact: Invoke<'inbox:finishContact'>
   undoContactFinish: Invoke<'inbox:undoContact'>
   getContactArchived: Invoke<'inbox:contactArchived'>
+  restoreContactDraft: Invoke<'inbox:restoreDraft'>
   getInsightsState: Invoke<'insights:state'>
   refreshInsights: Invoke<'insights:refresh'>
   markInsight: Invoke<'insights:mark'>
+  getInsightTuning: Invoke<'insights:tuning'>
+  setInsightTuning: Invoke<'insights:setTuning'>
   onInsightsChanged: Subscribe<'insights:changed'>
   isTomariShown: Invoke<'tomari:shown'>
   openTomari: Invoke<'tomari:open'>
   setTomariOnScreen: Invoke<'tomari:onScreen'>
+  reportChatAttention: Invoke<'chatAttention:report'>
   getTomariSession: Invoke<'tomari:getSession'>
   saveTomariSession: Invoke<'tomari:saveSession'>
   flushTomariSession: (...args: SyncArgs<'tomari:flushSession'>) => ChatSaveReceipt

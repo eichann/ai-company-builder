@@ -11,7 +11,8 @@
  * - `cannotOpen` (who reads a record but not a file linked to it) is a count
  *   only, for a record and paths the caller reads;
  * - files are judged over the folders the caller can see: a private folder
- *   they cannot read is treated as not there (as company-files does), so a
+ *   or a read-restricted place they cannot read is treated as not there
+ *   (scopesKnownTo, as company-files does), so a
  *   path inside one is answered exactly like a path that does not exist —
  *   asking cannot tell that a folder is private, nor name it.
  *
@@ -22,7 +23,7 @@
  * an item are computed once per set of folders above it (items in the same
  * place share one answer), so a list of 200 rows costs a few evaluations.
  */
-import { canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, type ScopeWithRules } from '../../shared/core/permissions'
+import { findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, scopesKnownTo, type ScopeWithRules } from '../../shared/core/permissions'
 import { pathKey } from '../../shared/core/paths'
 import { VIEWERS_LIMITS, viewersLabel, type ViewersLabel } from '../../shared/core/viewers'
 import type { CanOpenAnswer, ViewersAnswer } from '../../shared/types/viewers'
@@ -32,10 +33,13 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader, type RecordReader } from './record-access'
+import { CONCERNED_TYPES, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
+import { implementsInterface } from '../../shared/core/record-types'
 
 export interface ViewersDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   memberships: MembershipRepository
   accounts: AccountDirectory
@@ -51,8 +55,9 @@ const NOBODY: CanOpenAnswer = Object.freeze({ canOpen: [], linkable: false }) as
  * inside one is judged exactly like a path that does not exist — asking cannot tell it is private, nor name it.
  */
 function visibleScopes(member: Member, all: ScopeWithRules[]): ScopeWithRules[] {
-  const hidden = all.filter(s => s.repoId !== null && !canReadPrivateScope(s, member.userId, member.role))
-  return all.filter(s => !hidden.some(h => isSameOrAncestorPath(h.path, s.path)))
+  // Every gate the member cannot read — a private folder, or a read-restricted place of a company without the shared
+  // folder — with everything inside it (shared/core isHiddenFrom: one rule for every path that must not tell a place exists).
+  return scopesKnownTo(all, member.userId, member.role)
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -94,13 +99,13 @@ export function createViewersService(deps: ViewersDeps) {
 
       const members = deps.memberships.listByCompany(member.companyId)
       const readers: Array<{ userId: string; reader: RecordReader }> = members.map(m => ({
-        userId: m.user_id, reader: recordReader({ companyId: member.companyId, userId: m.user_id, role: m.role }, scopes),
+        userId: m.user_id, reader: recordReader({ companyId: member.companyId, userId: m.user_id, role: m.role }, scopes, deps.concerned),
       }))
-      const caller = recordReader(member, scopes)
+      const caller = recordReader(member, scopes, deps.concerned)
       // Records are judged over every folder: a server record may now sit in a private folder (a 非公開
       // 案件・プロジェクト and its tasks, records.md "Private 案件・プロジェクト"), which `scopes` leaves out for a
       // non-reader — read through it, the record would look like everyone's.
-      const callerOverAll = recordReader(member, all)
+      const callerOverAll = recordReader(member, all, deps.concerned)
       const fullAccess = new Set(members.filter(m => FULL_ACCESS_ROLES.has(m.role)).map(m => m.user_id))
       const departments = handle.departments.list().map(d => ({ id: d.id, name: d.name, key: pathKey(d.folder) }))
       const departmentMembers = new Map<string, string[]>()
@@ -143,7 +148,7 @@ export function createViewersService(deps: ViewersDeps) {
         return value
       }
 
-      const bundleTypes = new Set([...currentTypes(handle.records).values()].filter(t => t.definition.implements.includes('bundle')).map(t => t.definition.name))
+      const bundleTypes = new Set([...currentTypes(handle.records).values()].filter(t => implementsInterface(t.definition, 'bundle')).map(t => t.definition.name))
       const out: ViewersAnswer = { records: {}, files: {} }
       for (const row of handle.records.byIds(recordIds)) {
         if (!callerOverAll.record(row)) continue
@@ -157,7 +162,9 @@ export function createViewersService(deps: ViewersDeps) {
         // Members-only (records.md "Members-only records"): its own list decides, never the place —
         // before the per-place cache, which would hand one record's readers to another.
         // One with an audience (records.md "Audiences") likewise: its readers are the place's and the audience's.
-        if (row.members !== null || row.audience !== null) {
+        // A record of a concerned type (an approval request, an outbound draft: record-access.ts `CONCERNED_TYPES`) too —
+        // read by its people, not its place — so a mixed batch never labels it with a task's readers or the other way.
+        if (row.members !== null || row.audience !== null || CONCERNED_TYPES.has(row.type)) {
           out.records[row.id] = viewersLabel({
             viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
             companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf,
@@ -222,11 +229,11 @@ export function createViewersService(deps: ViewersDeps) {
       if (path === null || isPersonalPath(path)) return ok(NOBODY)
       if (deps.hasCompanyFolder && !deps.hasCompanyFolder(member.companyId)) return ok(NOBODY)
       const scopes = visibleScopes(member, deps.companyData.forCompany(member.companyId).scopes.listWithRules())
-      if (!recordReader(member, scopes).file(path)) return ok(NOBODY)
+      if (!recordReader(member, scopes, deps.concerned).file(path)) return ok(NOBODY)
       const roles = new Map(deps.memberships.listByCompany(member.companyId).map(m => [m.user_id, m.role]))
       const canOpen = userIds.filter(userId => {
         const role = roles.get(userId)
-        return role !== undefined && recordReader({ companyId: member.companyId, userId, role }, scopes).file(path)
+        return role !== undefined && recordReader({ companyId: member.companyId, userId, role }, scopes, deps.concerned).file(path)
       })
       return ok({ canOpen, linkable: findPrivateScope(scopes, path) === null })
     },

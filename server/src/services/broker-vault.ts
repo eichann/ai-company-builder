@@ -15,7 +15,8 @@
  */
 import type { BrokerCipherState, BrokerKeyRepository, BrokerStatusReason } from '../ports/key-broker'
 import type { SealedSecret, SecretContext } from '../ports/secret-cipher'
-import type { ConnectorProvider } from '../ports/connectors'
+import type { ConnectorProvider, ConnectorSecretRewrap } from '../ports/connectors'
+import type { SlackAppSecret, SlackSecretRewrap } from '../ports/slack'
 import type { WebhookSecretRewrap } from '../ports/webhooks'
 
 export interface BrokerVaultDeps {
@@ -23,6 +24,10 @@ export interface BrokerVaultDeps {
   brokerCipher: BrokerCipherState
   /** Webhook endpoints' signing secrets (webhooks.md), re-wrapped with the keys by `rewrapAll`. */
   webhookSecrets?: WebhookSecretRewrap
+  /** The Google client secret and members' refresh tokens (member-oauth.md), re-wrapped with the keys. */
+  connectorSecrets?: ConnectorSecretRewrap
+  /** The Slack app's secrets (slack-connector.md), re-wrapped with the keys. */
+  slackSecrets?: SlackSecretRewrap
 }
 
 export class BrokerDisabledError extends Error {
@@ -48,6 +53,26 @@ export interface ConnectorSecretContext {
   companyId: string
   /** The row: `google-client`, the grant id, the state hash. */
   id: string
+}
+
+/** Where a member's refresh token is sealed: per provider, bound to the company and the grant. */
+export function grantSealContext(provider: ConnectorProvider, companyId: string, grantId: string): ConnectorSecretContext {
+  return { purpose: `acb-${provider}-grant`, companyId, id: grantId }
+}
+
+/** Where a Slack app secret is sealed: bound to the company and the secret's name. */
+export function slackAppSealContext(companyId: string, which: SlackAppSecret): ConnectorSecretContext {
+  return { purpose: 'acb-slack-app', companyId, id: which }
+}
+
+/** Where a webhook endpoint's signing secret is sealed (webhooks.md): bound to the company and the endpoint. */
+export function webhookSealContext(companyId: string, endpointId: string): ConnectorSecretContext {
+  return { purpose: 'acb-webhook-endpoint', companyId, id: endpointId }
+}
+
+/** Where the company's Google client secret is sealed. */
+export function googleClientSealContext(companyId: string): ConnectorSecretContext {
+  return { purpose: 'acb-google-client', companyId, id: 'google-client' }
 }
 
 function connectorSecretContext(c: ConnectorSecretContext): SecretContext {
@@ -102,8 +127,13 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
 
     /**
      * Re-wrap every data key not yet under the current KEK (rotation, KMS
-     * migration). Keys whose KEK is not loaded are counted as failed and left
-     * as they are.
+     * migration): the broker's keys, webhook secrets, the Google client secret,
+     * members' refresh tokens and the Slack app's secrets — everything sealed
+     * under the KEK except a sign-in started in the last 10 minutes (`oauth_pending`,
+     * single use: it fails and the member presses 「… で許可」 again). Secrets
+     * whose KEK is not loaded, and rows changed while it ran, are counted as
+     * failed and left as they are (run it again).
+     * The operator's command: cli/rotate-broker-kek.ts (key-broker.md "Rotating the KEK").
      */
     async rewrapAll(): Promise<{ rewrapped: number; current: number; failed: number }> {
       const c = cipher()
@@ -114,19 +144,38 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
         if (sealed.kekId === c.kekId) { current++; continue }
         try {
           const next = await c.rewrap(sealed, brokerSecretContext(companyId, keyId))
-          brokerKeys.rewrap(companyId, keyId, next.wrappedKey, next.kekId)
-          rewrapped++
+          // Replaced meanwhile: the new secret stays, counted as failed like the others below.
+          if (brokerKeys.rewrap(companyId, keyId, sealed, next.wrappedKey, next.kekId)) rewrapped++
+          else failed++
         } catch {
           failed++
         }
       }
-      // Webhook endpoints' signing secrets, current and previous, bound to their company and endpoint like a key.
-      for (const s of deps.webhookSecrets?.all() ?? []) {
+      // Webhook endpoints' signing secrets (current and previous) and the connections' secrets, each bound as when it
+      // was sealed. A row changed meanwhile (rotated, revoked, stopped) keeps its newer value — never overwritten — and
+      // counts as failed: it may still be under the previous KEK, so the operator runs the re-wrap again.
+      const others = [
+        ...(deps.webhookSecrets?.all() ?? []).map(s => ({
+          sealed: s.sealed,
+          context: webhookSealContext(s.companyId, s.endpointId),
+          save: (next: SealedSecret) => deps.webhookSecrets!.save(s.companyId, s.endpointId, s.which, s.sealed, next),
+        })),
+        ...(deps.connectorSecrets?.all() ?? []).map(s => ({
+          sealed: s.sealed,
+          context: s.kind === 'google-client' ? googleClientSealContext(s.companyId) : grantSealContext(s.provider, s.companyId, s.grantId),
+          save: (next: SealedSecret) => deps.connectorSecrets!.save(s, next),
+        })),
+        ...(deps.slackSecrets?.all() ?? []).map(s => ({
+          sealed: s.sealed,
+          context: slackAppSealContext(s.companyId, s.which),
+          save: (next: SealedSecret) => deps.slackSecrets!.save(s, next),
+        })),
+      ]
+      for (const s of others) {
         if (s.sealed.kekId === c.kekId) { current++; continue }
         try {
-          const next = await c.rewrap(s.sealed, connectorSecretContext({ purpose: 'acb-webhook-endpoint', companyId: s.companyId, id: s.endpointId }))
-          // Changed meanwhile (rotated / revoked): the newer secret stays; nothing to re-wrap here.
-          if (deps.webhookSecrets?.save(s.companyId, s.endpointId, s.which, s.sealed, next)) rewrapped++
+          if (s.save(await c.rewrap(s.sealed, connectorSecretContext(s.context)))) rewrapped++
+          else failed++
         } catch {
           failed++
         }

@@ -101,6 +101,8 @@ export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName
   const onSnooze = (card: InsightCard, until: InsightSnooze) =>
     void mark(card.key, { mark: 'snooze', until }, { status: SNOOZE_CHOICES.find(c => c.until === until)?.done ?? null, reasonFor: null })
   const onDismiss = (card: InsightCard) => void mark(card.key, { mark: 'dismiss' }, { status: null, reasonFor: card.key })
+  // 確認した: put away like 要らない, without asking why (owner decision 2026-12-15).
+  const onChecked = (card: InsightCard) => void mark(card.key, { mark: 'checked' }, { status: '確認済みにしました', reasonFor: null })
   const onReason = (reason: InsightDismissReason) => {
     if (shownPress.reasonFor) void mark(shownPress.reasonFor, { mark: 'dismiss', reason }, { status: '理由を残しました', reasonFor: null })
   }
@@ -115,7 +117,7 @@ export function useInsightsSlot({ companyId, onConsult, onOpenRecord, memberName
     // Seen with no card too: opening the inbox asks main to read again (it may have something new).
     return (
       <div ref={seen} data-insights-slot>
-        <InsightsPanel key={companyId} view={view} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss}
+        <InsightsPanel key={companyId} view={view} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} onChecked={onChecked}
           reasonFor={shownPress.reasonFor} onReason={onReason} onReasonClose={() => setPress(p => ({ ...p, reasonFor: null }))}
           error={shownPress.error} status={shownPress.status} character={character} characterPress={characterPress} talk={talk} asked={asked} />
       </div>

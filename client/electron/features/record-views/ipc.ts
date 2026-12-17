@@ -33,7 +33,9 @@ import type { AiRunView } from '../../../../shared/types/ai-runs'
 import type { ViewersAnswer, ViewersLabel } from '../../../../shared/types/viewers'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { originLineage, type RecordLineage } from '../../../shared/record-lineage'
+import { APP_UPDATE_REQUIRED_STATUS } from '../../../../shared/core/client-version'
 import { consultationTopicFrom, consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
+import { implementsInterface } from '../../../../shared/core/record-types'
 
 export interface RecordViewsDeps {
   baseUrl: () => string
@@ -136,7 +138,8 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     if (a && disabled(a)) return { success: true, available: false, total: 0, records: [] }
     if (a?.status !== 200) return failure(a)
     const result = a.json?.data as RecordQueryResult
-    return { success: true, available: true, total: result.total, records: result.records.map(r => summaryView(r, defs.get(r.type))) }
+    // 「続きあり」 from the server's scan budget is carried to the screen (PARTIAL_RESULTS_NOTE).
+    return { success: true, available: true, total: result.total, records: result.records.map(r => summaryView(r, defs.get(r.type))), ...(result.more === true ? { more: true as const } : {}) }
   }
 
   /**
@@ -154,8 +157,8 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     for (let i = 0; i < ids.length; i += MAX_RECORD_TOPIC_IDS) {
       const asked = ids.slice(i, i + MAX_RECORD_TOPIC_IDS)
       const a = await call(companyId, 'POST', '/records/topics', { ids: asked })
-      // Signed out: one read per record would only be refused 200 times.
-      if (a === null || a.status >= 500 || a.status === 401) return { kind: 'unreachable', answer: a }
+      // Signed out, or this app too old for the server (426): one read per record would only be refused 200 times.
+      if (a === null || a.status >= 500 || a.status === 401 || a.status === APP_UPDATE_REQUIRED_STATUS) return { kind: 'unreachable', answer: a }
       // Records turned off: nothing to show for any of them (the single read's answer too).
       if (disabled(a)) { for (const id of asked) topics[id] = null; continue }
       const got = a.status === 200 ? (a.json?.data as { topics?: unknown } | undefined)?.topics : undefined
@@ -183,7 +186,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       if (a && disabled(a)) return { success: true, available: false, total: 0, hits: [], hubs: [] }
       if (a?.status !== 200) return failure(a)
       const r = a.json?.data as RecordFindResult
-      return { success: true, available: true, total: r.total, hits: r.hits.map(h => findHitView(h, defs.get(h.record.type))), hubs: r.hubs }
+      return { success: true, available: true, total: r.total, hits: r.hits.map(h => findHitView(h, defs.get(h.record.type))), hubs: r.hubs, ...(r.more === true ? { more: true as const } : {}) }
     },
 
     async findHome(companyId: string, today: string, from: string, to: string): Promise<FindHomeResult> {
@@ -276,7 +279,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
           ? { label, record: summaryView(l.record, defs.get(l.record.type)), ...(l.direction === 'out' && l.name === 'bundle' ? { bundle: true as const } : {}), ...(l.direction === 'out' && l.name === 'counterpart' ? { counterpart: true as const } : {}), recordVersion: l.record.version, ...(removable ? { removable } : {}) }
           : { label, ...linkedPathOf({ ...l, path: l.path as string }, cannotOpen) }
       })
-      const isBundle = def?.implements.includes('bundle') ?? false
+      const isBundle = implementsInterface(def, 'bundle')
       // 「見るだけ」: its feature off, or its type retired by a migration — nothing to press (the server refuses any change).
       const viewOnly = recordTypeViewOnly(detail.record.type, features, retired)
       const retirement = retirementOf(detail.record.type, retired)

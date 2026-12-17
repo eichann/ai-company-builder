@@ -255,8 +255,21 @@ export function canReadGate(scope: ScopeWithRules, userId: string, role: string)
  */
 export function scopesKnownTo<T extends ScopeWithRules>(scopes: T[], userId: string, role: string): T[] {
   if (FULL_ACCESS_ROLES.has(role)) return scopes
-  const hidden = scopes.filter(s => isGate(s) && !canReadGate(s, userId, role))
-  return scopes.filter(s => !hidden.some(h => isSameOrAncestorPath(h.path, s.path)))
+  return scopes.filter(s => !isHiddenFrom(scopes, s.path, userId, role))
+}
+
+/**
+ * Is `path` at or inside a gate (private folder, read-restricted place) this member cannot read?
+ * Then nothing there is theirs to know of or to manage — not even as a department manager: managing a
+ * department never reaches into a private folder of it they are not a reader of (owner decision
+ * 2026-12-13; private-folders.md "Names never leak"). Every management check (private folders,
+ * holding, the permission editor and its lists) asks this one question. Owners / admins: never.
+ */
+export function isHiddenFrom(scopes: ScopeWithRules[], path: string, userId: string, role: string): boolean {
+  if (FULL_ACCESS_ROLES.has(role)) return false
+  const key = normalizeScopePath(path)
+  if (key === null) return true // not a place at all: fail closed
+  return scopes.some(s => isGate(s) && isSameOrAncestorPath(s.path, key) && !canReadGate(s, userId, role))
 }
 
 /** The private scope at or above `path`, or null (private folders do not nest). */

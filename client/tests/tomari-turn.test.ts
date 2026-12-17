@@ -9,6 +9,7 @@
  *   consultation gets the general words and keeps its session.
  */
 import { test, after } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
@@ -57,7 +58,7 @@ const REFUSAL = 'API Error: Opus 5.5\'s safeguards flagged this message (https:/
 async function chatTurn(narrowing: TurnNarrowing, agent: ReturnType<typeof fakeAgent>, appSessionId: string, texts: string[], extra: Record<string, unknown> = {}) {
   const { startChatServer } = await import('../electron/chat-server')
   let body = ''
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     createConnection: () => narrowedConnection(agent.connection, 'claude-code', narrowing),
@@ -182,6 +183,10 @@ test('the CLI\'s English refusal line never reaches the reply; every other text 
   assert.equal(textOf(refused), '調べます。')
   assert.equal(refused.filter(p => p.id === 'b').length, 0, 'the refusal block is gone whole')
   assert.equal(refused.at(-1)!.type, 'error', 'the error still ends the turn')
+  // An error before the line's text-end: the held line is dropped at the stream's end all the same.
+  const unclosed = await run([...block('a', '調べます。'), { type: 'text-start', id: 'b' }, { type: 'text-delta', id: 'b', delta: 'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}' }, { type: 'error' }])
+  assert.equal(textOf(unclosed), '調べます。')
+  assert.equal(unclosed.filter(p => p.id === 'b').length, 0, 'the refused login\'s line is gone whole')
 
   for (const text of ['APIの使い方を説明します', 'API Error: 529 overloaded', 'A', 'こんにちは']) {
     const passed = await run(block('t', ...[...text].map(c => c)))

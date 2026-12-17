@@ -52,12 +52,11 @@
  * Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
 import type { Outcome } from '../services/outcome'
 import { selfReportedProvenance } from '../services/record-engine'
-import { refusal } from './respond'
-import { companyMember, serviceBody } from './guards'
+import { answer, refusal } from './respond'
+import { companyMember, serviceBody, sessionMemberNow } from './guards'
 
 export const recordsRoute = new Hono()
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
@@ -65,11 +64,6 @@ const HUMAN = { kind: 'human' } as const
 /** A person's action, with the provenance their app reports (informational only, never authorizes: record-engine.ts). */
 const humanWith = (body: unknown) => ({ ...HUMAN, ...selfReportedProvenance(body) })
 const { records, recordEngine, recordAiTokens, decisions, meetingOutputs, bundleKinds, recordFind } = services
-
-function answer<T>(c: Context, result: Outcome<T>) {
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
 
 recordsRoute.get('/records/settings', companyMember, async (c) => {
   const member = c.var.member
@@ -116,7 +110,8 @@ recordsRoute.post('/records/find-home', companyMember, serviceBody, async (c) =>
 
 recordsRoute.get('/records/item/:recordId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await records.get(member, c.req.param('recordId')))
+  // The session read again after git answered (signed out meanwhile → the missing-record answer).
+  return answer(c, await records.get(member, c.req.param('recordId'), () => sessionMemberNow(c, member)))
 })
 
 recordsRoute.post('/records/topics', companyMember, serviceBody, async (c) => {
