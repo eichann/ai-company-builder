@@ -286,6 +286,8 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     const sent = await deps.upstream.send({
       host: GOOGLE_API_HOSTS.oauth, method: 'POST', path,
       headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.byteLength), accept: 'application/json', 'accept-encoding': 'identity' },
+      // The client secret is in the form body, checked for the practice copy by the caller (`clientFor`).
+      credentialHeaders: [],
       body: (async function* () { yield body })(),
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
@@ -455,7 +457,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       if (deps.practiceGoogle && !isPracticeGoogleSecret(accessToken)) return null
       const sent = await deps.upstream.send({
         host: GOOGLE_API_HOSTS.userinfo, method: 'GET', path: '/oauth2/v3/userinfo',
-        headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json', 'accept-encoding': 'identity' },
+        headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json', 'accept-encoding': 'identity' }, credentialHeaders: ['authorization'],
         body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
       })
       if (!sent.ok || sent.response.status !== 200) return null
@@ -575,7 +577,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
 
         const sent = await deps.upstream.send({
           host, method: 'GET', path,
-          headers: { authorization: `Bearer ${token.token}`, accept: '*/*', 'accept-encoding': 'identity', range: `bytes=${req.start}-${req.end}` },
+          headers: { authorization: `Bearer ${token.token}`, accept: '*/*', 'accept-encoding': 'identity', range: `bytes=${req.start}-${req.end}` }, credentialHeaders: ['authorization'],
           body: null, allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         })
         connectors.touchGrant('google', userId, deps.clock.now())
@@ -669,7 +671,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
         const headers: Record<string, string> = { authorization: `Bearer ${token.token}`, accept: 'application/json', 'accept-encoding': 'identity' }
         if (body) { headers['content-type'] = contentType; headers['content-length'] = String(body.byteLength) }
         const sent = await deps.upstream.send({
-          host, method: req.method, path, headers,
+          host, method: req.method, path, headers, credentialHeaders: ['authorization'],
           body: body ? (async function* () { yield body })() : null,
           allowPrivateHosts: [], signal: req.signal ?? new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         })
