@@ -144,7 +144,7 @@ export async function createInboxTools(access: RecordTurnAccess, signal?: AbortS
           }).strict(),
           z.object({ outcome: z.literal('none'), ask: z.number().int().min(1).optional() }).strict(),
           z.object({ outcome: z.literal('unclear'), ask: z.number().int().min(1).optional() }).strict(),
-          z.object({ outcome: z.literal('proposed'), ask: z.number().int().min(1).optional() }).strict(),
+          z.object({ outcome: z.literal('proposed'), ask: z.number().int().min(1).describe('item.replyCheck.schedule.ask をそのまま') }).strict(),
         ]).optional().describe('item.replyCheck.schedule があるときだけ：私の返事で打ち合わせの日時がちょうど1つ決まったか。one＝1つに決まり日・始まり・終わりが分かる／none＝日時の話ではない／unclear＝候補が2つ以上・終わりが分からない・時間帯が違うなど／proposed＝私が日時の候補を出しただけ（相手が選ぶのを待つ）'),
       }).strict(),
       description: '本人が自分で返事をしたあと、その連絡から作ったタスクを確かめた結果を記録する。done は完了にして本人に知らせる（本人は取り消せる）、open は「返事は済み」と書き残す。item.replyCheck.tasks にあるタスクだけ。アーカイブはしない。何も送らない。schedule は、返事で打ち合わせの日時が1つに決まったかの読み取り（ACB が本人のカレンダーにだけ入れる。招待は送らない）。\n' +

@@ -528,15 +528,21 @@ directly — her Sent mail, her Slack message: `continueThread`), ACB puts an ev
   their pick is settled by her next reply). Anything else — a time put, being put, refused, skipped, undone or replaced —
   is never read again (one event per 来た連絡). Then the 来た連絡 goes to 「返事のあとを確かめる」 (`replied`) even without a
   task, and the row `inbox_schedules` starts `reading` (from `proposed`: back to `reading` by compare-and-set, with one more
-  `ask`, so a second copy of the reply moves nothing and nothing read before counts). Without the permission nothing is
-  asked and nothing changes. **A mail answers the thread only when it goes to the writer of the newest mail that came
-  in** (`reachesSender`): each incoming mail keeps its writer (`inbox_messages.from_address`, normalized From, added
-  2026-12-17; null for our own, chat, and rows from before — then, with more than one message in, the writer is unknown
-  and her mail is no answer, as before). Before, only the first message's writer was known, so no reply after their
-  second mail counted (their pick is always a second mail).
+  `ask` and `createdAt` now, so a second copy of the reply moves nothing, nothing read before counts, and the time ACB sent
+  still settles it when her Sent copy came in first). Without the permission nothing is asked and nothing changes. **A
+  mail answers the thread only when it goes to the writer of the newest mail that came in and was written after it**
+  (`reachesSender`, `newestSenderOf`): each incoming mail keeps its writer (`inbox_messages.from_digest`: a sha256 digest of the
+  normalized From, never the address — the inbox's tables keep pointers and times only; added 2026-12-17; null for our own, chat, and rows from before — then, with more than one message in, the writer is
+  unknown and her mail is no answer, as before); a mail of hers written before their newest of several is no answer
+  either (a late-reported Sent mail never ends what their newer mail asks, also with 「終わりにする」). Before, only the
+  first message's writer was known, so no reply after their second mail counted (their pick is always a second mail).
+  **Their pick arriving while her AI still checks the proposals** (the 来た連絡 in 「返事のあとを確かめる」): when the check
+  answers `proposed`, nothing is open about it and their message is the newest, the 来た連絡 goes back to 届いた
+  (`continued`) for her AI to judge — never left unseen.
 - **Reading** (the `reply-check` step on her PC): `item.replyCheck.schedule { timeZone, ask }` asks it; `inbox_reply_check`'s
   `schedule` answers `{ outcome: one, ask, date, start, end, weekday? }` / `none` / `unclear` / `proposed` (her reply only
-  offered times: the row → `proposed`, silently, nothing put; a `proposed` read for an older `ask` → `skipped`, silently) —
+  offered times, with the `ask` it answers — required: the row → `proposed`, silently, nothing put; a `proposed` read for an
+  older `ask` → `skipped`, silently) —
   read from her reply in the context of the incoming mail, no guessing. **A stale reading is never put**: each further reply of hers while the row is
   `reading` (a correction: 「すみません、24日の間違いでした」) adds one to the row's `asked` (`askScheduleAgain`); a time whose
   `ask` (echoed from the view it read) is not the row's is taken as unclear (the quiet line, nothing put). The server takes it strictly (`parseScheduleReading`, else 400, nothing
@@ -603,8 +609,8 @@ A scheduling message is answered from the member's own free time, and the time h
   the time is a new hash, and a card shown before cannot send it. Shown on the card (「このまま送ると、12/23 10:00–10:30 を
   あなたのカレンダーに入れます…」, `OutboundMailView.schedule`) **only when sending it would** — `scheduleOnCalendar`, the
   inbox's `replyTimeWouldBePut` (the inbox on, the calendar writable, 自動で進める on, the 来た連絡 hers and 対応済み, no time read
-  before or only proposals (`mayReadTime`), a 返事のお願い she still owes on it — 準備中 / 対応中 —, for a mail the newest incoming
-  mail's writer among the draft's To / CC, and the time still one the rule takes now), on her own draft only; else 「この返事は 12/23 10:00–10:30 でお受けします。カレンダーには
+  before or only proposals (`mayReadTime`), a 返事のお願い she still owes on it — 準備中 / 対応中 —, for a mail both the 来た連絡's
+  sender and the newest incoming mail's writer among the draft's To / CC (as `addressedToSender` and `reachesSender` then judge), and the time still one the rule takes now), on her own draft only; else 「この返事は 12/23 10:00–10:30 でお受けします。カレンダーには
   入りません（…）。必要なら、ご自分で入れてください。」 (audit H04; absent — an older server, a stored card — the time alone, 「この返事は … でお受けします。」: neither promised nor denied; a card stored in a consultation keeps the forecast of when it was made, the task card reads it fresh). Accepted only from the AI, only on a reply to a 連絡,
   strictly `{ date, start, end }` (`parseDraftSchedule`) and a time `settledSlot` takes now (`draftScheduleSlot`), else 400
   `MAIL_INVALID`, nothing made. Every new version has its own: **a person's edit makes a version without one**, and so does

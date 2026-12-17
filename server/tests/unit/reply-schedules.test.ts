@@ -995,6 +995,59 @@ describe('their pick of the times her reply proposed', () => {
     expect(creates()).toHaveLength(1)
   })
 
+  it('her Sent mail of the confirmation seen first, ACB\'s word of the send after: the picked time still goes', async () => {
+    const { first, pick, id } = await picked()
+    const reply = confirmation(first, pick)
+    inbox.receive('a', 'u-alice', { ...reply, sentFromAcb: undefined } as never)
+    expect(handle().inbox.schedule(id)?.state).toBe('reading')
+    expect(inbox.receiveOwnReply('a', 'u-alice', reply, PICKED)).toBe('duplicate')
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+    expect(events.get(scheduleEventId('a', id))).toMatchObject({ startMs: SLOT_START, endMs: SLOT_END })
+  })
+
+  it('their pick arriving while her AI still checks the proposals: it goes back to her AI to judge, never left unseen', async () => {
+    const { first, id } = answered()
+    expect(stateOf(id).state).toBe('replied')
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z' }))
+    expect(stateOf(id).state).toBe('replied')
+    expect(ok(await check(id, { outcome: 'proposed', ask: 1 }))).toMatchObject({ schedule: 'proposed' })
+    expect(stateOf(id).state).toBe('received')
+  })
+
+  it('someone else of theirs picks: the card promises only for a reply to both the first writer and the picker, as is then seen', async () => {
+    const { first, id } = answered()
+    ok(await check(id, { outcome: 'proposed', ask: 1 }))
+    const pick = mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z', from: { address: 'sato@co-labo.example' } })
+    inbox.receive('a', 'u-alice', pick)
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'reply', reason: '日程の確定' }))
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['sato@co-labo.example'])).toBe(false)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example'])).toBe(false)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example', 'sato@co-labo.example'])).toBe(true)
+    // Each writer is kept as a digest, never the address (the inbox's tables hold pointers and times only).
+    const kept = handle().inbox.messagesOf(id).filter(x => x.direction === 'in').map(x => x.fromDigest)
+    expect(kept).toHaveLength(2)
+    expect(new Set(kept).size).toBe(2)
+    for (const k of kept) expect(k).toMatch(/^sha256:[0-9a-f]{64}$/)
+    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [pick.messageId], to: [{ address: 'sato@co-labo.example' }], occurredAt: '2026-12-16T02:30:00.000Z', sentFromAcb: true } as never), PICKED)
+    expect(handle().inbox.schedule(id)?.state).toBe('proposed')
+    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [pick.messageId], to: [{ address: 'kitano@co-labo.example' }, { address: 'sato@co-labo.example' }], occurredAt: '2026-12-16T02:40:00.000Z', sentFromAcb: true } as never), PICKED)
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+  })
+
+  it('a Sent mail of hers written before their newer mail ends nothing, also with 「社内の誰かが返信したとき」 = 終わりにする', () => {
+    ok(inbox.update(m('u-admin'), { memberReply: 'close' }))
+    const first = mail()
+    inbox.receive('a', 'u-alice', first)
+    const row = interactions().find(r => JSON.parse(stateOf(r.id).fields).message_id === first.messageId)!
+    const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' })).replyRequestId!
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T01:20:00.000Z' }))
+    inbox.receive('a', 'u-alice', sent(first, { occurredAt: '2026-12-16T01:10:00.000Z' }))
+    expect(stateOf(rr).state).not.toBe('closed')
+    expect(handle().inbox.schedule(row.id)).toBeNull()
+  })
+
   it('proposals read for a reading she was asked before another reply of hers: not taken (as a stale time)', async () => {
     const { first, id } = answered()
     inbox.receive('a', 'u-alice', sent(first, { occurredAt: '2026-12-16T01:40:00.000Z' }))

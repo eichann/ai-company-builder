@@ -249,7 +249,7 @@ export interface InboxReplyCheckRequest {
   expectedVersion: number
   tasks: Array<{ taskId: string; outcome: 'done' | 'open'; note?: string }>
   /** Only when the item view asked (`replyCheck.schedule`): `shared/core/reply-schedule.ts` `ScheduleReading`. */
-  schedule?: { outcome: 'one'; ask: number; date: string; start: string; end: string; weekday?: string } | { outcome: 'none'; ask?: number } | { outcome: 'unclear'; ask?: number } | { outcome: 'proposed'; ask?: number }
+  schedule?: { outcome: 'one'; ask: number; date: string; start: string; end: string; weekday?: string } | { outcome: 'none'; ask?: number } | { outcome: 'unclear'; ask?: number } | { outcome: 'proposed'; ask: number }
 }
 
 export interface InboxReplyCheckResult {

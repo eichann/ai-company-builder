@@ -176,7 +176,7 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
   outbound_mails: ['receipt_id TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
-  inbox_messages: ['from_address TEXT'],
+  inbox_messages: ['from_digest TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)

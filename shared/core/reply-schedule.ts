@@ -22,7 +22,7 @@ export type ScheduleReading =
    * Her reply offered times for them to choose (候補を出した): nothing is settled yet, and the reply that settles their pick
    * may be read later (`mayReadTime`).
    */
-  | { outcome: 'proposed'; ask?: number }
+  | { outcome: 'proposed'; ask: number }
 
 /** The shortest and longest meeting ACB puts on a calendar from a reply. */
 export const SCHEDULE_LIMITS = Object.freeze({
@@ -44,12 +44,17 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
  * an error the AI is told (nothing written); an absent `schedule` is the caller's (none).
  */
 export function parseScheduleReading(raw: unknown): ScheduleReading | { error: string } {
-  const bad = { error: 'schedule は { outcome: "one", ask: <item.replyCheck.schedule.ask>, date: "YYYY-MM-DD", start: "HH:MM", end: "HH:MM", weekday?: "水" } か { outcome: "none" } か { outcome: "unclear" } か { outcome: "proposed" } です' }
+  const bad = { error: 'schedule は { outcome: "one", ask: <item.replyCheck.schedule.ask>, date: "YYYY-MM-DD", start: "HH:MM", end: "HH:MM", weekday?: "水" } か { outcome: "none" } か { outcome: "unclear" } か { outcome: "proposed", ask: <item.replyCheck.schedule.ask> } です' }
   if (!isObj(raw)) return bad
   const keys = Object.keys(raw)
   const askOk = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 1
   if (raw.ask !== undefined && !askOk(raw.ask)) return bad
-  if (raw.outcome === 'none' || raw.outcome === 'unclear' || raw.outcome === 'proposed') {
+  // Proposals keep the row open for a later reading: only for the asking they answer (a stale one would strand a correction).
+  if (raw.outcome === 'proposed') {
+    if (!askOk(raw.ask) || keys.some(k => k !== 'outcome' && k !== 'ask')) return bad
+    return { outcome: 'proposed', ask: raw.ask as number }
+  }
+  if (raw.outcome === 'none' || raw.outcome === 'unclear') {
     if (keys.some(k => k !== 'outcome' && k !== 'ask')) return bad
     return raw.ask !== undefined ? { outcome: raw.outcome, ask: raw.ask as number } : { outcome: raw.outcome }
   }

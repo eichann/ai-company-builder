@@ -21,6 +21,8 @@ describe('what the member\'s AI read from her reply', () => {
     expect(parseScheduleReading({ outcome: 'none' })).toEqual({ outcome: 'none' })
     expect(parseScheduleReading({ outcome: 'unclear' })).toEqual({ outcome: 'unclear' })
     expect(parseScheduleReading({ outcome: 'proposed', ask: 2 })).toEqual({ outcome: 'proposed', ask: 2 })
+    // Proposals answer one asking: without it a stale one could strand a corrected time.
+    expect(parseScheduleReading({ outcome: 'proposed' })).toHaveProperty('error')
     for (const bad of [
       null, 'none', { outcome: 'two' }, { outcome: 'none', date: '2026-12-23' },
       { outcome: 'one', ask: 1, date: '2026-12-23', start: '10:00' },
