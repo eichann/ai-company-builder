@@ -3,6 +3,7 @@ import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
+import { shownToAiText } from '../../shared/core/outbound-words'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { ThreadView } from '../../shared/types/threads'
 import { incomingMessageOf } from './threads'
@@ -34,7 +35,6 @@ export interface MailDraftCard {
 export const MAIL_WORDS = {
   slackDraft: 'Slack の返事の下書き',
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
-  slackSent: 'Slack に返事を送りました。',
   sendButton: '確かめて送る',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
   sendNow: '送る',
@@ -65,7 +65,6 @@ export const MAIL_WORDS = {
   /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
   schedule: (s: { date: string; start: string; end: string }) =>
     `このまま送ると、${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8, 10))} ${s.start}–${s.end} をあなたのカレンダーに入れます（ほかの予定と重なっていれば入れません。直して送ったときは、送った文から日時を読み取ります）。`,
-  unknown: '届いたか分かりません。Gmail の送信済みを確かめてください。',
   wasSent: '送られていた',
   wasNotSent: '送られていなかった',
   discard: '捨てる',
@@ -73,7 +72,6 @@ export const MAIL_WORDS = {
   save: '保存する',
   consent: 'メールを送る許可',
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
-  bodyDeleted: '本文は送ってから30日たったため、サーバーから消しました（Gmail の送信済みには残っています）。',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
   awaitReplyDay: '知らせる日',
@@ -168,6 +166,8 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     to: to as MailRecipientView[], cc: cc as MailRecipientView[], subject: d.subject, body, bodyDeleted: body === null,
     linkCount: typeof d.linkCount === 'number' ? d.linkCount : 0,
     meetingId: nul(d.meetingId, 80), bundleId: nul(d.bundleId, 80), sentAt: nul(d.sentAt, 40), providerMessageId: nul(d.providerMessageId, 100),
+    // Absent or malformed: not the member's own (never told to the AI as theirs).
+    byMe: d.byMe === true,
     lastChangedBy: d.lastChangedBy === 'ai' ? 'ai' : 'human', updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt.slice(0, 40) : '',
     ...readAwaitReply(d.awaitReply),
     attachments: readAttachments(d.attachments),
@@ -232,15 +232,8 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
     // Names and sizes only (never a path): the member opens each file on the card.
     // A file retention removed says so (the member attaches it again to send it).
     attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size, ...(a.bytesDeleted ? { removed: a.bytesDeletedText ?? MAIL_WORDS.attachmentGone } : {}) })),
-    instruction: shown ? SHOWN_INSTRUCTION[draft.state] : 'The draft is shown to the member as a card. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. To change it, call mail_draft_update with this version as expectedVersion.',
+    instruction: shown ? shownToAiText(draft) : 'The draft is shown to the member as a card. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. To change it, call mail_draft_update with this version as expectedVersion.',
   }
-}
-
-const SHOWN_INSTRUCTION: Record<OutboundMailState, string> = {
-  draft: 'Shown again to the member as a new card here; nothing was changed. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. Change it only if the member asks (mail_draft_update with this version as expectedVersion).',
-  sent: 'Shown again to the member as a new card here; nothing was changed. The member sent this mail from the card earlier.',
-  unknown: 'Shown again to the member as a new card here; nothing was changed. Whether it arrived is unknown: the member checks Gmail\'s sent folder and answers on the card. Do not send or redraft it unless asked.',
-  discarded: 'Shown again to the member as a new card here; nothing was changed. The member discarded this mail; it cannot be sent.',
 }
 
 export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。'

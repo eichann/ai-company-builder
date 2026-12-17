@@ -6,6 +6,7 @@ import {
   MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { RESEND_REASON_MAX } from '../../../../../shared/core/mail'
+import { bodyGoneText, OUTBOUND_CHANNEL_WORDS } from '../../../../../shared/core/outbound-words'
 
 import type { MailAlreadySent, MailAttachmentView, MailRecipientView, OutboundMailView } from '../../../../../shared/types/outbound-mail'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
@@ -73,7 +74,7 @@ function MailContent({ draft, body }: { draft: OutboundMailView; body?: ReactNod
         <p className="text-xs text-gray-500 dark:text-zinc-400">{MAIL_WORDS.slackWhere}</p>
         {body ?? (draft.body !== null
           ? <pre aria-label="本文" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-50 p-2 font-sans text-xs text-gray-800 dark:bg-zinc-900 dark:text-zinc-200">{draft.body}</pre>
-          : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{MAIL_WORDS.bodyDeleted}</p>)}
+          : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft.channel, draft.state)}</p>)}
         {draft.state === 'draft' && draft.schedule && <p className="mt-1 text-caption text-text-muted">{MAIL_WORDS.schedule(draft.schedule)}</p>}
       </div>
     )
@@ -86,7 +87,7 @@ function MailContent({ draft, body }: { draft: OutboundMailView; body?: ReactNod
       <p className="mt-1 text-xs"><span className="text-gray-500 dark:text-zinc-400">件名：</span><span className="font-medium">{draft.subject}</span></p>
       {body ?? (draft.body !== null
         ? <pre aria-label="本文" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-50 p-2 font-sans text-xs text-gray-800 dark:bg-zinc-900 dark:text-zinc-200">{draft.body}</pre>
-        : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{MAIL_WORDS.bodyDeleted}</p>)}
+        : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft.channel, draft.state)}</p>)}
       {draft.linkCount > 0 && <p className="mt-1 flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400"><LinkSimple size={12} aria-hidden />{MAIL_WORDS.links(draft.linkCount)}</p>}
       {draft.state === 'draft' && draft.schedule && <p className="mt-1 text-caption text-text-muted">{MAIL_WORDS.schedule(draft.schedule)}</p>}
     </div>
@@ -254,7 +255,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setEarlier(null)
     setDraft(r.draft)
     setStep('view')
-    setNotice(r.outcome === 'unknown' ? { tone: 'warn', text: r.message ?? MAIL_WORDS.unknown } : { tone: 'ok', text: slack ? MAIL_WORDS.slackSent : 'メールを送りました。' })
+    setNotice(r.outcome === 'unknown' ? { tone: 'warn', text: r.message ?? OUTBOUND_CHANNEL_WORDS[r.draft.channel].unknown } : { tone: 'ok', text: OUTBOUND_CHANNEL_WORDS[r.draft.channel].sent })
     // A send whose result nobody knows stays on screen: the member must read what to do about it.
     if (r.outcome !== 'unknown') onDone?.('sent')
   }
@@ -399,7 +400,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
 
       {notice && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS[notice.tone]}`}>{notice.text}</div>}
       {draft.state === 'sent' && draft.awaitReply?.chosenUntil && <p className="mt-2 text-xs text-gray-600 dark:text-zinc-400">{MAIL_WORDS.waitingReply(awaitDayLabel(draft.awaitReply.chosenUntil))}</p>}
-      {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{MAIL_WORDS.unknown}</p>}
+      {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{OUTBOUND_CHANNEL_WORDS[draft.channel].unknown}</p>}
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {needsConsent && <>

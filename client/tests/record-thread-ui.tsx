@@ -24,7 +24,7 @@ useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュ�
 const SHOWN_HASH = `sha256:${'b2'.repeat(32)}`
 const reply: OutboundMailView = {
   id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: SHOWN_HASH, channel: 'slack', interactionId: 'interaction-0123456789ab',
-  from: 'sato@div.example', to: [], cc: [], subject: '', body: '承知しました。明日までにお送りします。', bodyDeleted: false, linkCount: 0,
+  from: 'sato@div.example', byMe: true, to: [], cc: [], subject: '', body: '承知しました。明日までにお送りします。', bodyDeleted: false, linkCount: 0,
   meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-11-02T03:10:00Z',
 }
 const thread: ThreadView = {

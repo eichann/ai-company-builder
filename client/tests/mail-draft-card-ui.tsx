@@ -21,7 +21,7 @@ useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュ�
 
 const SHOWN_HASH = `sha256:${'a1'.repeat(32)}`
 const draft: OutboundMailView = {
-  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 2, hash: SHOWN_HASH, channel: 'email', interactionId: null, from: 'sato@div.example',
+  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 2, hash: SHOWN_HASH, channel: 'email', interactionId: null, from: 'sato@div.example', byMe: true,
   to: [
     { ref: `r${'1'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'calendar', firstTime: true },
     { ref: `r${'2'.repeat(24)}`, email: 'yamaguchi@a-corp.example', name: '山口 花子', source: 'hubspot', firstTime: true },
@@ -94,7 +94,7 @@ let racedReads = 0
 const r = (n: string) => `r${n.repeat(24)}`
 const TAMURA = { ref: r('5'), email: 'tamura@a-sha.example', name: '田村 様', source: 'calendar' as const, firstTime: false }
 const mDraft: OutboundMailView = {
-  id: 'outbound_message-a1a1a1a1a1a1a1a1', state: 'draft', version: 1, hash: `sha256:${'b1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example',
+  id: 'outbound_message-a1a1a1a1a1a1a1a1', state: 'draft', version: 1, hash: `sha256:${'b1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example', byMe: true,
   to: [TAMURA], cc: [{ ref: r('6'), email: 'takahashi@kensho-a.example', name: '高橋', source: 'member', firstTime: false }],
   subject: '本日の打ち合わせのお礼', body: 'A社 田村様\n\n本日はお時間をいただき、ありがとうございました。\nご相談いただいた研修の進め方は、来週中に見積とあわせてお送りします。\n\n引き続きよろしくお願いいたします。\n\n検証A社 営業部 山田\n',
   bodyDeleted: false, linkCount: 0, meetingId: 'meeting-a1a1a1a1a1a1a1a1', bundleId: null, sentAt: null, providerMessageId: null,

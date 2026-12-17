@@ -181,9 +181,10 @@ In this order, nothing sent unless all pass:
    outside any まとまり is not company-wide (audit B-M2, `outbound-mail.test.ts` "a department
    task's mail outside any まとまり"); links `bundle` and, when the まとまり links a 相手 the sender reads, `counterpart`). 4xx / 429 / not sent → stays `draft` (409 `SEND_REFUSED` / 503
    `GOOGLE_UNAVAILABLE`). A lost answer or a 5xx → `unknown`
-   「届いたか分かりません。Gmail の送信済みを確かめてください。」; ACB does not look in Gmail's sent mail (受信を読む
-   reads the inbox only, and only for a member who allowed it), so the person answers `POST …/resolve { sent }`: true → `sent`, false →
-   `draft` (sending again is a new 「確かめて送る」).
+   「届いたか分かりません。Gmail の送信済みを確かめてください。」 (a Slack reply: 「…Slack のスレッドを確かめてください。」,
+   "Words by channel and state"); ACB never decides such a send by itself — 受信を読む takes in the member's inbox and
+   sent mail (`inbox.md`), but an `unknown` send is never matched against it — so the person answers
+   `POST …/resolve { sent }`: true → `sent`, false → `draft` (sending again is a new 「確かめて送る」).
 
 The AI emergency stop does not block a person's send (design §4-5); the Google stops do. It
 does stop the AI's drafting: every record token is refused while the company's AI is stopped
@@ -215,7 +216,8 @@ company's time zone (`timeZoneOf`, as the job proposals; Japan by default, `DEFA
   a second server process or a retry changes nothing; another member's or another company's sends never count.
 - At the limit: 429 `rate-limited`, `code: 'DAILY_SEND_LIMIT'`, `limit`, `sentToday`, `resetsAt` (the next
   company midnight, ISO), `Retry-After`, and `error`
-  「今日はもう 300 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。」 —
+  「今日は 300 回送ろうとしました（届かなかったものも数えます）。1日に送れる回数を超えるため、明日 0:00 からまた送れます。何も送っていません。」
+  — it counts attempts, so it never says they were all sent (audit 2026-12-17 H07; the field keeps its wire name `sentToday`) —
   nothing sent, no send row, the draft stays `draft`. A press on a draft whose send is live (`sending` / `sent` / `unknown`)
   still answers 409 `SEND_IN_PROGRESS` first, so the card reads it again rather than saying nothing was sent. Released cards show a status < 500's `error` as is
   (`ipc.ts` `call`), so no app change is needed. The AI never sends (it drafts), so nothing changes for it.
@@ -612,7 +614,7 @@ changes after the person looked).
   upload `gmailCallAllowed` lets through (`google-connector.md`). Without files: the plain `raw`
   send, byte for byte as before. Never retried.
 - **Retention** (no size quota: per mail 3 PDFs / 10 MB, nothing per company — owner decision
-  2026-12-14, audit 2026-12-05 中12; no daily send count either, not decided): the bytes go with the body
+  2026-12-14, audit 2026-12-05 中12; the daily send count is "Daily send limit" above): the bytes go with the body
   (`cleanupBodies`, 30 days after sent / discarded), and **a draft nobody changed for 90 days**
   (`MAIL_DRAFT_FILE_RETENTION_DAYS`, `services/outbound-mail.ts`: no version made since — attaching,
   taking off and editing each make one; never one with a send `sending`, `unknown` or `sent` — the person
@@ -670,6 +672,23 @@ out, non-PDF, size, nothing made on a bad file, record token not session, the up
 send's `attachmentsShown`, opening only the bytes asked for, a removed file sent up again and named to the AI), `client/tests/ui/mail-draft-card.spec.ts`
 (files shown, opened, one taken off, listed again at confirm, the send names those shown; a removed copy:
 the reason shown, no open, no ［確かめて送る］; a stale card's refused send or open reads the draft again).
+
+## Words by channel and state (consistency audit 2026-12-17 H01–H03)
+
+What is said about an outgoing message — on the card, in the server's answers and to the member's AI — is read from one
+table, `shared/core/outbound-words.ts` (`OUTBOUND_CHANNEL_WORDS` by channel, `bodyGoneText(channel, state)`,
+`shownToAiText`), never written per screen: a channel added later is one more row, and
+`client/tests/outbound-words.test.ts` walks every channel × state (× whose it is) so none inherits a mail's words.
+
+- **Result unknown**: mail → 「…Gmail の送信済みを確かめてください。」, Slack → 「…Slack のスレッドを確かめてください。」 — the
+  server's answer, the card shown again later (no notice of its own) and the AI's summary alike. Sent: 「メールを送りました。」 /
+  「Slack に返事を送りました。」.
+- **Body gone** (retention, below): sent → 「本文は送ってから30日たったため…（Gmail の送信済み / Slack のスレッドには残っています）」;
+  discarded → 「本文は、捨ててから30日たったため…」 (never 「送ってから」: a discarded draft may never have gone); a draft or
+  `unknown` (retention never takes theirs) → the neutral 「保存の期間を過ぎたため…」.
+- **Whose it is**: `OutboundMailView.byMe` (author = the member asking). A colleague's sent mail the member reads in full
+  ("Who reads a sent mail") is told to the AI as another member's, with its From, never 「the member sent this」; absent or
+  malformed → not theirs.
 
 ## Retention (§9 q9)
 
