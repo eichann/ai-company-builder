@@ -83,6 +83,12 @@ export interface TomariHandoffsDeps {
    * Absent: no finishing starts without a press (nothing to make it from).
    */
   material?: (companyId: string, sessionId: string) => TomariFinishMaterial | null
+  /**
+   * とまり's words are about to go into this consultation (its first message): kept with it, so the private-read mark of
+   * とまり comes along even after とまり's own record is cleared (「全部忘れる」; private-marks-store.ts). A throw: not
+   * started (nothing written). Absent: not kept (tests).
+   */
+  handedTo?: (companyId: string, conversationId: string) => void
   /** A consultation read a private folder in this run (private-read-guard's mark; I16c). A throw counts as read. */
   readPrivate?: (conversationId: string) => boolean
   /**
@@ -312,6 +318,13 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
       claim(conversationId) {
         if (jobs.get(keyOf(job.handle, job.requestId)) !== job || job.phase !== 'offered' || job.message === null) return null
         const working: TomariHandoffFacts = { status: 'working', resultSeen: false }
+        // Where the words come from is kept first: not kept, not started.
+        if (deps.handedTo) {
+          try { deps.handedTo(job.handle.companyId, conversationId) } catch (e) {
+            log.warn('[tomari] Hand-off not started: its source could not be kept:', e instanceof Error ? e.message : String(e))
+            return null
+          }
+        }
         // 「始めた」 is written before the first message goes: no record, no start.
         if (!record(job, working, { status: 'queued', resultSeen: false }, conversationId)) return null
         const message = job.message

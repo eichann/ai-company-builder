@@ -28,6 +28,8 @@ import {
 } from '../../../shared/tomari-session'
 import { tomariHandedQuestion, tomariSummaryGroupOf } from '../../../shared/tomari-handoff'
 import { tomariHandedSession } from '../../../shared/tomari-asked'
+import { relayMarkOf, steeredRelayMark } from '../../../shared/relay'
+import { STEER_PART_TYPE } from '../../../shared/steer'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import type { TomariMemberStore, TomariStore } from './store'
 
@@ -74,6 +76,13 @@ const TOMARI_NOT_OPEN = 'とまりの会話を開き直してください。'
 /** とまり's conversation id for one account × company: stable, and names neither. */
 export function tomariConversationId(userId: string, companyId: string): string {
   return ID_PREFIX + createHash('sha256').update(`${userId}\u0000${companyId}`).digest('hex').slice(0, 32)
+}
+
+/** Words とまり relayed are in this history: a relayed message (`relayMarkOf`) or one pushed into a running turn (`data-steer`). */
+function relayedFromTomari(messages: unknown): boolean {
+  if (!Array.isArray(messages)) return false
+  return messages.some((m: { id?: unknown; role?: unknown; parts?: unknown } | null) => !!m && (relayMarkOf(m)?.from === 'tomari'
+    || (Array.isArray(m.parts) && m.parts.some((p: { type?: unknown; data?: unknown } | null) => !!p && p.type === STEER_PART_TYPE && steeredRelayMark((p.data ?? {}) as { id?: unknown })?.from === 'tomari'))))
 }
 
 export function createTomariSession(deps: TomariSessionDeps) {
@@ -128,6 +137,32 @@ export function createTomariSession(deps: TomariSessionDeps) {
   }
 
   return {
+    /**
+     * The consultations whose words the app put into this conversation outside a tool (chat-server.ts `wordsFrom`, the
+     * private-read mark they carry): for とまり's own, every consultation it handed work to (「渡した仕事の今」 quotes their
+     * titles and questions); for any other, the とまり of each company that handed it work or relayed words to it. Throws
+     * when とまり's file cannot be read (the caller counts that as words from a consultation not known).
+     */
+    wordsFrom(companyId: string, conversationId: string, messages?: unknown): string[] {
+      const at = placeOf(conversationId)
+      if (at) {
+        const view = deps.store.forSignedIn(at.companyId)?.read()
+        if (!view) throw new Error('とまりの記録を読めません。')
+        return [...new Set(view.state.requests.map(r => r.handoff?.sessionId).filter((id): id is string => !!id))]
+      }
+      const userId = deps.userId()
+      if (!userId) return []
+      // The conversation's own history says a relay came here (its message's id, or a steering record's, keeps the mark
+      // whatever とまり's file still holds: its relays are capped, 「全部忘れる」 empties it).
+      const relayed = relayedFromTomari(messages) ? [tomariConversationId(userId, companyId)] : []
+      let writers: string[]
+      try { writers = deps.store.writersInto(conversationId).map(c => tomariConversationId(userId, c)) } catch (e) {
+        if (relayed.length === 0) throw e
+        writers = []
+      }
+      return [...new Set([...relayed, ...writers])]
+    },
+
     /** Whether the conversation is the signed-in member's とまり. */
     isTomari: (conversationId: string): boolean => placeOf(conversationId) !== null,
 

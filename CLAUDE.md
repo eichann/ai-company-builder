@@ -184,7 +184,7 @@ that is correct, easy to follow and easy to change. Before and while writing cod
 ## Conventions
 
 - TypeScript everywhere. User-facing text is Japanese, written for non-engineers (no Git terms);
-  code, comments, identifiers and commit messages are English.
+  code, comments, identifiers and commit messages are English ("Writing for members" below).
 - UI styling uses the design tokens' semantic names (`bg-surface-raised`, `text-text-muted`,
   `text-body`, `rounded-control`, …); no new raw colours, arbitrary values or off-scale steps — the
   design lint's baseline only shrinks.
@@ -199,6 +199,39 @@ that is correct, easy to follow and easy to change. Before and while writing cod
   prompt suggestion's text, or (on the server) the paths a member sends to `paths/check`.
 - Prefer dependency injection over module state (sync's `SyncDeps`, the features' ports): it is
   what lets the sync harness and IPC harness run the real code under plain Node.
+
+## Writing for members (the app's and the admin console's words)
+
+Members are not engineers. What they read on screen — labels, buttons, errors, notices, the AI's tool rows — is
+plain everyday Japanese (です・ます, short), written for someone who has never heard of Git, a type or a token.
+Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts` (no Git words in sync's texts),
+`client/tests/thing-words.test.ts` (no machine name or raw state on a member's screen), `no-service-names.test.ts`,
+`browser-core-words.test.ts`, the cards' "no jargon" UI specs and `manual-ui-names.test.ts`; follow the rest by hand.
+
+- **One name per thing, the same on every screen**: take it from `client/shared/thing-words.ts` (やること, 来た連絡,
+  決めたこと, 承認のお願い…) rather than writing a new one. A company's own type or a connected service is called by
+  its own label, never its id.
+- **Words to avoid**, and what to say instead:
+  - Git: コミット・プッシュ・ブランチ・競合・リポジトリ・ローカル → 「同期」「会社のフォルダ」「バックアップ履歴」.
+  - Machinery: a tool id, a type or state code, ハッシュ, OAuth, トークン, a version or an id on screen → what it is
+    for the member (「AI に頼む許可」, 「決めたことを残しました」).
+  - Concepts: 型・プラグイン・オントロジー・スコープ・権限・公開 → what someone can do (「N人が見られます」,
+    「Skill を直せる人」).
+  - Everyday picks: 「PC」 not 「デバイス」; 「探す」 not 「検索」; 「準備ができました」 not 「セットアップ」.
+- **Buttons say what happens when pressed**, as a short verb phrase: ［ブラウザで開く］ ［AI に直してもらう］
+  ［続きから再生］ ［もう一度］. Cancel is ［やめる］. In code comments, specs and the manual, write a button as ［名前］.
+  A button that deletes or sends is the red danger button behind `ConfirmDialog` (focus on ［やめる］).
+- **An error or refusal says what happened and what the member can do next**, in one or two sentences — never a
+  code, a stack, an HTTP status or blame. Temporary: 「Google が混み合っています。少し待ってからもう一度…」.
+  Someone else's to fix: say who (「管理者に相談してください」). Never a private folder's name.
+- **Say only what is true**: nothing is 「送りました」「完了」 before it is confirmed; no promise the app cannot keep
+  (「必ず」「毎回」); no 「今日」 in a text that may be read later; when something was left out, say so
+  (「読み込まずに表示しています（見た目が少し違うことがあります）」).
+- **Notices say what happened** (past tense: 「ファイルが変わったので、表示を新しくしました」) and are gone once
+  read; a list row says **what to do next**, not a state word (「確かめて送る」 not 「確認待ち」). Waiting, empty and
+  failed states get the calm one-liners in `thing-words.ts` (`CALM`); never 「すぐ」「急ぎ」 — say why it waits.
+- **The AI's tool rows**: 「…しています」 while running, 「…しました」 when done, 「N 件…しました」 for many
+  (`client/shared/tool-display.ts`), never the tool's id, not even in brackets.
 
 ## Workflow
 

@@ -80,6 +80,17 @@ export const taskSchema = `
       updated_at TEXT NOT NULL,
       PRIMARY KEY (company_id, user_id)
     );
+    -- Work the company marked as required (必須, owner decision 2026-12-17): it keeps running for a member who turned
+    -- its kind of record off (services/record-switch-work.ts). One row per marked work; no row = not required.
+    -- \`kind\`: \`job\` (a scheduled job's id) or \`plugin-step\` (\`<pluginId>__<step>\`).
+    CREATE TABLE IF NOT EXISTS required_work (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('job', 'plugin-step')),
+      work_id TEXT NOT NULL,
+      set_by TEXT NOT NULL,
+      set_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, kind, work_id)
+    );
 
     -- Marks the admin console's home sets by hand (「最初にやること」, server.md "Admin home"):
     -- one row per company and mark (today only \`holidays-checked\`: 会社の休みを確かめた).
