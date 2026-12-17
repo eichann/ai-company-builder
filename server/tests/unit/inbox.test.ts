@@ -226,7 +226,7 @@ beforeEach(() => {
     autoRunFor: (_co, userId) => !autoRunOff.has(userId),
     enabled: co => !inboxOff.has(co),
     takesFor: (_co, userId) => (messagesUnread.has(userId) ? null : !messagesOff.has(userId)),
-    ownAiMakes: createOwnAiMakes({ companyData: source, runs: (_co, userId, which) => which !== 'replyRequests' || !repliesOff.has(userId) }),
+    ownAiMakes: createOwnAiMakes({ companyData: source, stops: (_co, userId, which) => which === 'replyRequests' && repliesOff.has(userId) }),
     typeOff: (_co, type) => typesOff.has(type),
     threadUnreadable: async (_member, id) => { threadAsked.push(id); return unreadable.get(id) ?? null },
     stoppedRun: (_co, id, step) => step === 'inbox-triage' && stopped.has(id),
