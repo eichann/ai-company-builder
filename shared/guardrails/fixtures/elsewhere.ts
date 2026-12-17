@@ -1,4 +1,4 @@
-// A fixture for guardrails.test.mjs: every line marked CHEAT must be reported, every line marked OK must not.
+// A fixture for guardrails-checks.mjs: every line marked CHEAT must be reported, every line marked OK must not.
 import { checkRow, show, type CheckedFixture, type CheckedFixture as Renamed, type GuardrailFixtureRow } from './gate'
 
 declare const row: GuardrailFixtureRow

@@ -1,5 +1,6 @@
 // The guardrails of shared/guardrails (gates.mjs says what they are for). Run by the "Lint (changed
-// files)" job: node --test shared/guardrails/guardrails.test.mjs
+// files)" job: node --test shared/guardrails/guardrails-checks.mjs (not named *.test.mjs: the server's vitest
+// would find it through the server/shared link and run it as an empty vitest file).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

@@ -1,5 +1,5 @@
 // これを外すと起きる事故：（試験用の見本）確かめていない行を、確かめた行として渡せてしまう（#0）
-// A fixture for guardrails.test.mjs: the gate file of the fixture type `CheckedFixture`.
+// A fixture for guardrails-checks.mjs: the gate file of the fixture type `CheckedFixture`.
 declare const checked: unique symbol
 export type CheckedFixture<T> = T & { readonly [checked]: true }
 

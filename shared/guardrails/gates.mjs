@@ -1,7 +1,7 @@
 // Gate files: the one place in the code that checks something that cannot be undone once it goes
 // wrong (a private folder's words reaching a public place, a log line carrying what a member wrote,
 // a call Google should not get, a real key reaching the practice copy). The list lives here alone;
-// two checks read it (shared/guardrails/guardrails.test.mjs, run by the "Lint (changed files)" job):
+// two checks read it (shared/guardrails/guardrails-checks.mjs, run by the "Lint (changed files)" job):
 //
 // 1. Every gate file starts with one line saying what breaks without it and which incident showed
 //    it: `// これを外すと起きる事故：…（#1278）`. A later change that wants to loosen the file reads that

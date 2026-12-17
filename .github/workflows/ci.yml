@@ -528,5 +528,5 @@ jobs:
       # have not grown and the committed baseline has not been raised against the base commit's. Seconds.
       - name: Guardrails (gate headers, checked types, unguarded calls ratchet)
         run: |
-          node --test shared/guardrails/guardrails.test.mjs
+          node --test shared/guardrails/guardrails-checks.mjs
           node shared/guardrails/unguarded-calls.mjs --base "${{ steps.base.outputs.sha }}"
