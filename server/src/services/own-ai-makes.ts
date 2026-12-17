@@ -3,14 +3,15 @@
  * (`.claude/rules/tasks.md` "Each member's record switches"): the one check, asked where an AI's record is made (the
  * engine's create, a decision, the inbox's judgement).
  *
- * - **By itself** = in a built-in 「AI の番」 step's run. A consultation's token is bound to none: there the app only tells
- *   the AI (`records/tools.ts`), since nothing here could tell what the member asked for. A business plugin's step and a
- *   scheduled job were set up by the company or the member, so they are untouched.
+ * - **By itself** = in a built-in 「AI の番」 step's run, or a business plugin step's run (owner decision 2026-12-17, F20:
+ *   unless the company marked that step as required — record-switch-work.ts `decide`). A consultation's token is bound to
+ *   none: there the app only tells the AI (`records/tools.ts`), since nothing here could tell what the member asked for.
+ *   A scheduled job's run never creates through this path (its one やること comes with its finish: job-runs.ts).
  * - **Nobody else loses anything**: what is for another member — someone else's task, or what comes from a meeting other
  *   members are on, or from a department's message — is made as before.
  */
 import { coreStepCreateTypes } from '../../shared/core/ai-runs'
-import { isAiMadeRecordSwitch, recordSwitchOfType, type RecordSwitch } from '../../shared/core/record-switches'
+import { isAiMadeRecordSwitch, recordSwitchOfType, type AutomaticWork, type RecordSwitch } from '../../shared/core/record-switches'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { Member } from './access'
 import { refuse, type Refusal } from './outcome'
@@ -23,8 +24,8 @@ export const OWN_AI_MAKES_OFF = {
 
 export interface OwnAiMakesDeps {
   companyData: CompanyDataSource
-  /** Does this kind run by itself for the member (record-switches.ts `answer`)? */
-  runs: (companyId: string, userId: string, which: RecordSwitch) => boolean
+  /** The one judgement (record-switch-work.ts `stops`): this work does not run for the member while `which` is as it is. */
+  stops: (companyId: string, userId: string, which: RecordSwitch, work: AutomaticWork) => boolean
 }
 
 export interface OwnAiMakes {
@@ -51,8 +52,10 @@ export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {
     const which = recordSwitchOfType(made.type)
     if (which === null || !isAiMadeRecordSwitch(which) || actor.kind !== 'ai' || !actor.runId) return null
     const run = deps.companyData.forCompany(member.companyId).aiRuns.byId(actor.runId)
-    if (!run || coreStepCreateTypes(run.step) === undefined) return null
-    if (deps.runs(member.companyId, member.userId, which)) return null
+    if (!run) return null
+    const work: AutomaticWork | null = coreStepCreateTypes(run.step) !== undefined ? { kind: 'built-in' }
+      : run.subject.kind === 'record' && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
+    if (work === null || !deps.stops(member.companyId, member.userId, which, work)) return null
     if (departmentMessage(member.companyId, made.interactionId)) return null
     const forSomeone = typeof made.assignee === 'string' && made.assignee !== ''
     if (forSomeone ? made.assignee !== member.userId : sharedMeeting(member.companyId, member, made.meetingId)) return null

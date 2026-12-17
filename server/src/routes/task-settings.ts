@@ -12,6 +12,7 @@
  *   GET  /record-switch-defaults      any member: what a member who never chose starts with (+ canEdit)
  *   PUT  /record-switch-defaults      owner/admin: one switch { switch, value }
  *   PUT  /record-use                  owner/admin: one kind's choice { switch, use } — its feature and 最初の値 together
+ *   GET|PUT /required-work            owner/admin: 会社が必須にする仕事 { kind, id, required } (services/record-switch-work.ts)
  *
  * Department membership (所属する部署) is under the departments:
  * GET|PUT /departments/:id/members (routes/departments.ts); all of it at once:
@@ -90,6 +91,19 @@ taskSettingsRoute.get('/record-switch-defaults', companyMember, (c) => {
 
 taskSettingsRoute.put('/record-switch-defaults', companyMember, serviceBody, (c) => {
   const result = services.recordSwitches.setDefault(c.var.member, c.var.body)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+// 会社が必須にする仕事 (F20, owner decision 2026-12-17; services/record-switch-work.ts): runs for a member whose switch is off.
+taskSettingsRoute.get('/required-work', companyMember, (c) => {
+  const result = services.recordSwitchWork.list(c.var.member)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+taskSettingsRoute.put('/required-work', companyMember, serviceBody, (c) => {
+  const result = services.recordSwitchWork.set(c.var.member, c.var.body)
   if (!result.ok) return refusal(c, result)
   return c.json({ success: true, data: result.value })
 })
