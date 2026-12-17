@@ -1680,7 +1680,10 @@ not make jobs members' apps cannot run).
   - **The update proposals' file** (§G, S9 / S11 #11; the card that applies them is PR6): `更新案.json` in the run folder,
     `{ "版": 1, "会議": <the pinned meeting>, "更新案": [{ 書き先: hubspot | 係数表, 取引, 項目 (HubSpot: 確度・金額・計上月・次のアクション・
     受注予定日・商談の記録・取引を作る; 係数表: one line ≤ 40), 値 (text ≤ 2,000, a number, or [{ 月: YYYY-MM, 金額 }]; HubSpot's
-    受注予定日 only a real day `YYYY-MM-DD`, the business plugin's date shape — `SET_WATCH_CLOSE_DATE`, `isDayValue`), 根拠? (found in the
+    受注予定日 only a real day `YYYY-MM-DD`, the business plugin's date shape — `SET_WATCH_CLOSE_DATE`, `isDayValue`; 金額 a number and
+    計上月 months, on either target — **one decision for the parser, the card's reading and its editor**: `setItemValueKind` /
+    `setItemValueFits` / `normalizeSetItemValue` in `set-watch.ts`; 金額 written as plain digits — 「100,000」「１０００００円」 — is made
+    the number, anything else is told to the AI (H10, 2026-12-17)), 根拠? (found in the
     minutes), 理由? }] }` — ≤ 20 items, each 取引 + 項目 once (with the meeting, the key a later apply tells duplicates by — never
     "the same day"), ≤ 64 KB (`parseUpdateProposals`). **The app counts, the AI does not** (the tool takes no `updates`). A file not
     of the shape: the AI is told once what is wrong; reported again unchanged, the run ends with none counted (`updatesFile:
@@ -1941,7 +1944,12 @@ not make jobs members' apps cannot run).
     `dealsFor`: never another company's), each with 担当 (a member's name), 確度 (its label)
     and 金額.
   - **The card** (`components/UpdateProposalCard.tsx`): each item editable (確度 from those choices, 金額 a number, 計上月 months
-    with amounts, 受注予定日 a date picker (a day `YYYY-MM-DD`; none or another shape is not handed on), 商談の記録 a text; 「直しました」 and the AI's value beside), ticked (all at first), ［項目を足す］ (HubSpot's fixed
+    with amounts, 受注予定日 a date picker (a day `YYYY-MM-DD`; none or another shape is not handed on), 商談の記録 a text; 「直しました」 and the AI's value beside), **the
+    editor and the check by the item's kind** (H10, 2026-12-17: a 金額 written as text showed an empty field and was still applied):
+    `readProposalFile` makes plain digits the number where the card receives them; a 金額 that is not a number or a 計上月 that is not
+    months is shown as written, the editor says why naming the value (`valueProblem`), and it is never handed on (`itemsToApply`) until
+    the member enters one; **every month shows its year** — the card, the AI's value, the last check before an apply and the coefficient
+    sheet's undo read one formatter, `valueText` (「2027年12月 300,000」; H11), ticked (all at first), ［項目を足す］ (HubSpot's fixed
     items or a coefficient sheet line; never the same deal's item twice), and **what is shared**: the AI's reason on at first,
     **the minutes' quote off at first** (F #1) — HubSpot items only: a coefficient sheet item offers neither and hands neither on
     (`sharesWords`, owner FB #41). **Which 案件** (owner FB #43): each HubSpot 取引 gets 「HubSpot に書く案件」 — the 案件 offered

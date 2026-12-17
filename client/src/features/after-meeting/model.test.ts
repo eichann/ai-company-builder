@@ -1,9 +1,9 @@
 // 「会議のあと」's card rules (4b-4 PR6-A): what leaves the PC, never twice, never more than ticked.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EMPTY_MARK, itemKey, itemStatus, type AfterMeetingMark, type ResultItem, type SetUpdateItem } from '../../../shared/after-meeting'
+import { EMPTY_MARK, itemKey, itemStatus, readProposalFile, type AfterMeetingMark, type ResultItem, type SetUpdateItem } from '../../../shared/after-meeting'
 import {
-  addedItem, applyAsk, createSkipped, defaultPick, handedOf, cardNotes, cardOffers, draftsFrom, editorOf, isWeeklyReportTask, itemsToApply, newPressId, occurrenceOfTask, statusText, type DraftItem,
+  addedItem, applyAsk, createSkipped, defaultPick, handedOf, cardNotes, cardOffers, draftsFrom, edited, editorOf, isWeeklyReportTask, itemsToApply, newPressId, occurrenceOfTask, statusText, valueProblem, valueText, type DraftItem,
 } from './model'
 
 const QUOTE = '来月から月額で始めたいと先方の部長が言った'
@@ -180,4 +180,33 @@ test('an existing 案件 chosen: the ask names its id and has the AI propose the
   // 「新しく作る」: today's path, 取引を作る handed on.
   assert.equal(itemsToApply(drafts, statusOf(EMPTY_MARK)).filter(d => !createSkipped(d, { [deal]: null })).length, 2)
   assert.match(applyAsk({ pressId: 'a-0123456789abcdef', folder: 'a/.personal/b/c', meetingId: 'meeting-abc123', minutesDocVersion: null, items: drafts, deals: [{ 取引: deal, deal: null }] }), /「新しく作る」を選びました/)
+})
+
+test('H10 金額 and 計上月: digits made a number where the card receives them; anything else says why, is shown as it is and is never applied', () => {
+  const file = (値: unknown, 項目 = '金額', 書き先 = 'hubspot') => JSON.stringify({ 版: 1, 会議: 'meeting-abc123', 更新案: [{ 書き先, 取引: '123', 項目, 値 }] })
+  const received = (text: string) => { const r = readProposalFile(text); assert.ok('items' in r); return draftsFrom(r.items) }
+  for (const [written, number] of [['100000', 100000], ['100,000', 100000], ['１００，０００円', 100000], [' 300000 ', 300000]] as const) {
+    const [d] = received(file(written))
+    assert.equal(d.値, number, written)
+    assert.equal(edited(d), false, 'the number received is the AI\'s value, not an edit')
+    assert.equal(editorOf(d), 'number')
+    assert.equal(valueProblem(d.値, d), null)
+    assert.match(applyAsk({ pressId: 'a-0123456789abcdef', folder: 'a/.personal/b/c', meetingId: null, minutesDocVersion: null, items: itemsToApply([d], statusOf(EMPTY_MARK)) }), new RegExp(`"値": ${number}`))
+  }
+  for (const [項目, 書き先, written] of [['金額', 'hubspot', '30万円'], ['金額', 'hubspot', '未定'], ['金額', '係数表', '1,0,0'], ['計上月', 'hubspot', '2027-12'], ['計上月', '係数表', 300000]] as const) {
+    const [d] = received(file(written, 項目, 書き先))
+    assert.equal(d.値, written, 'kept as written, never guessed')
+    assert.equal(editorOf(d), 項目 === '金額' ? 'number' : 'months', 'the editor follows the item')
+    const problem = valueProblem(d.値, d)
+    assert.ok(problem && problem.includes(String(written)), `${項目} ${written}: the editor says why, naming the value`)
+    assert.deepEqual(itemsToApply([d], statusOf(EMPTY_MARK)), [], `${項目} ${written}: never handed on`)
+  }
+  // A value the member types into the empty field is applied as typed.
+  const [d] = received(file('未定'))
+  assert.equal(itemsToApply([{ ...d, 値: 250000 }], statusOf(EMPTY_MARK)).length, 1)
+})
+
+test('H11 every place that shows a month shows its year, as it will be written', () => {
+  // The card, the AI's value beside an edit, the last check before an apply and the coefficient sheet's undo read this one line.
+  assert.equal(valueText([{ 月: '2027-12', 金額: 300000 }, { 月: '2028-01', 金額: 1200 }]), '2027年12月 300,000・2028年1月 1,200')
 })

@@ -28,7 +28,8 @@ export function ValueEditor({ item, stages, disabled, onChange }: { item: DraftI
     )
   }
   if (kind === 'months') {
-    const rows = Array.isArray(item.値) ? item.値 : [{ 月: '', 金額: Number(item.値) || 0 }]
+    // A value that is not months shows no rows (never one made up from it): the card says why and does not apply it.
+    const rows = Array.isArray(item.値) ? item.値 : []
     const set = (i: number, row: { 月: string; 金額: number }) => onChange(rows.map((r, j) => (j === i ? row : r)))
     return (
       <div className="space-y-1" role="group" aria-label={label}>

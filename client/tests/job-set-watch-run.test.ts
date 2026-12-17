@@ -631,6 +631,16 @@ test('受注予定日 in the update proposals: a real day "YYYY-MM-DD" only', ()
   assert.ok('items' in parseUpdateProposals(file('来年の春', '係数表'), 'meeting-abc123', null), 'a coefficient sheet line of that name keeps its own rule')
 })
 
+test('H10 金額 and 計上月 in the update proposals: a number and months; plain digits are made the number, anything else is told to the AI', () => {
+  const file = (項目: string, 値: unknown, 書き先 = 'hubspot') => JSON.stringify({ 版: 1, 会議: 'meeting-abc123', 更新案: [{ 書き先, 取引: '1', 項目, 値 }] })
+  assert.deepEqual(parseUpdateProposals(file('金額', '1,200,000'), 'meeting-abc123', null), { items: [{ 書き先: 'hubspot', 取引: '1', 項目: '金額', 値: 1200000 }] })
+  for (const [項目, 値, 書き先] of [['金額', '30万円', 'hubspot'], ['金額', '未定', '係数表'], ['計上月', '2027-12', 'hubspot'], ['計上月', 300000, '係数表']] as const) {
+    const r = parseUpdateProposals(file(項目, 値, 書き先), 'meeting-abc123', null)
+    assert.ok('problem' in r && r.problem.includes(`「${項目}」の「値」`), `${書き先} ${項目} ${値}`)
+  }
+  assert.ok('items' in parseUpdateProposals(file('粗利', '未定', '係数表'), 'meeting-abc123', null), 'another line keeps the general shape')
+})
+
 test('the first message names the trigger of its line: a completed 「議事録を確認する」, or (4b-4 A3) the meeting its AI finished reading', () => {
   const base = { name: '提案書', procedure: '# 手順', copyDir: '/copy', skills: [], reasons: [{ code: 'requested', label: '提案を求められた' }], base: '部署/.personal/提案書', deadline: '10:00' }
   const review = setWatchFirstMessage({ ...base, recordId: 'task-0123456789abcdef', meetingId: 'meeting-0123456789abcdef01234567' })
