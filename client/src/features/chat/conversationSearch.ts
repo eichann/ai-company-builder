@@ -3,6 +3,8 @@ import { appInstructionOf } from '../../../shared/app-instruction'
 import { isAutomaticStartMessage } from './chatSessionMessages'
 import { recordMentionOf } from '../../../shared/record-mentions'
 import { PENDING_RECORD_TEXT } from './recordMentions'
+import { hasRichBlock } from './richReply'
+import { relayMarkOf, relayPartsOf } from '../../../shared/relay'
 import { readSteerRecord, STEER_PART_TYPE, steerShownText } from '../../../shared/steer'
 
 /**
@@ -19,24 +21,45 @@ export interface DrawnWords { markdown: boolean; mention: (recordId: string | nu
 // `[件名](acb-record:<id>)`: the brackets are never drawn, only the record (client/shared/record-mentions.ts).
 const MENTION = /\[((?:[^\]\\]|\\.)*)\]\(\s*([^)\s]+)\s*\)/g
 const FENCE = /(^|\n)(```|~~~)[\s\S]*?(\n\2[^\n]*(?=\n|$)|$)/g
-const SCHEME = /acb-record:/i
+
+/** A record address however the Markdown spells it (character references, escapes) — the drawing decodes them. */
+function namesRecord(text: string): boolean {
+  const decoded = text
+    .replace(/&#x([0-9a-f]+);?/gi, (_, h: string) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff)))
+    .replace(/&#([0-9]+);?/g, (_, d: string) => String.fromCodePoint(Math.min(parseInt(d, 10), 0x10ffff)))
+    .replace(/&colon;/gi, ':')
+    .replace(/\\(.)/g, '$1')
+  // A named character reference inside a link's address may spell one too: read as one (fail closed).
+  return /acb-record/i.test(decoded) || /\]\([^)]*&[a-z][a-z0-9]*;/i.test(text)
+}
 
 /**
- * A reply drawn as Markdown, as far as a search needs it: each record it names reads as drawn. Inside a fenced block
- * (a rich frame draws every record as 「記録」) a mention reads 「記録」. Fail closed: a record address left in any other
- * shape (a title, `<…>`, a reference, brackets inside the words) may hide the AI's words on screen, so the whole part
- * is not searched rather than matched on words the member never sees.
+ * A reply drawn as Markdown, as far as a search needs it: each record it names reads as drawn — its words now, or
+ * 「記録」 in a reply drawn as a rich frame (`hasRichBlock`), which never asks for titles. A fenced block is drawn as
+ * written. Fail closed: a record address left in any other shape (a title, `<…>`, a reference, an encoded scheme,
+ * brackets inside the words) may hide the AI's words on screen, so the whole part is not searched rather than matched
+ * on words the member never sees.
  */
 function drawnMarkdown(text: string, mention: DrawnWords['mention']): string {
+  const rich = hasRichBlock(text)
   const fenced: string[] = []
-  const outside = text.replace(FENCE, block => { fenced.push(block.replace(MENTION, (whole, _w: string, href: string) => recordMentionOf(href) ? PENDING_RECORD_TEXT : whole)); return '\uE000' })
+  const outside = text.replace(FENCE, block => { fenced.push(block); return '\uE000' })
   const shown = outside.replace(MENTION, (whole, _w: string, href: string) => {
     const named = recordMentionOf(href)
-    return named ? mention(named.recordId) : whole
+    return named ? (rich ? PENDING_RECORD_TEXT : mention(named.recordId)) : whole
   })
-  if (SCHEME.test(shown) || fenced.some(block => SCHEME.test(block))) return ''
+  if (namesRecord(shown)) return ''
   let i = 0
   return shown.replace(/\uE000/g, () => fenced[i++] ?? '')
+}
+
+/** A relayed message as its bubble draws it (RelayedMessage): the words, the basis and the quote, never the frame. */
+function relayedText(message: UIMessage): string | null {
+  const mark = relayMarkOf(message)
+  if (!mark) return null
+  const text = message.parts.flatMap(p => (p.type === 'text' ? [p.text] : [])).join('')
+  const parts = relayPartsOf(mark.from, text)
+  return [parts.words, parts.basis, parts.quote].filter((x): x is string => x !== null).join('\n')
 }
 
 /** The form both sides are compared in (full-width digits, half-width kana, upper case all read the same). */
@@ -47,6 +70,8 @@ export function searchKey(text: string): string {
 /** What the member reads of a message: not the app's instructions to the AI, nor an automatic start (drawn as one line). */
 export function readableText(message: UIMessage, drawn: DrawnWords): string {
   if (message.role === 'user' && (appInstructionOf(message) || isAutomaticStartMessage(message))) return ''
+  const relayed = relayedText(message)
+  if (relayed !== null) return relayed
   return message.parts.flatMap(part => {
     // The member's own words are drawn as typed; the AI's as Markdown unless the member turned that off.
     if (part.type === 'text') return [message.role === 'assistant' && drawn.markdown ? drawnMarkdown(part.text, drawn.mention) : part.text]

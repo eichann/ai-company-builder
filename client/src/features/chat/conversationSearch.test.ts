@@ -53,19 +53,31 @@ test('a record address the search cannot read as drawn leaves that part out; a f
   for (const text of ['[社外秘](acb-record:task-0123ab "t")', '[社外秘](<acb-record:task-0123ab>)', '[[顧客]社外秘](acb-record:task-0123ab)', '[社外秘][r]\n\n[r]: acb-record:task-0123ab']) {
     assert.deepEqual(conversationHits([msg('x', 'assistant', text)], '社外秘', unseen), [], text)
   }
-  const fenced = msg('f', 'assistant', '```acb-html\n<p>[社外秘](acb-record:task-0123ab)</p>\n```')
-  assert.deepEqual(conversationHits([fenced], '社外秘', unseen), [])
-  assert.deepEqual(conversationHits([fenced], '記録', unseen), ['f'])
+  // Encoded, the drawing still reads a record address.
+  for (const text of ['[社外秘](acb-record&#58;task-0123ab)', '[社外秘](acb&#x2d;record:task-0123ab)', '[社外秘](acb\\-record:task-0123ab)']) {
+    assert.deepEqual(conversationHits([msg('e', 'assistant', text)], '社外秘', unseen), [], text)
+  }
+  // A fenced block is drawn as written; a rich reply draws every record as 「記録」, whatever title is known.
+  const coded = msg('c', 'assistant', '```\n[メモ](acb-record:task-0123ab)\n```')
+  assert.deepEqual(conversationHits([coded], 'メモ', unseen), ['c'])
+  const rich = msg('f', 'assistant', '次の [古い件名](acb-record:task-0123ab) です\n\n```acb-html\n<p>表</p>\n```')
+  const titled = { markdown: true, mention: () => '見積書を直す' }
+  assert.deepEqual(conversationHits([rich], '見積書', titled), [])
+  assert.deepEqual(conversationHits([rich], '次の 記録 です', titled), ['f'])
   // The member's bubble and a reply drawn as typed show the words as written.
   assert.deepEqual(conversationHits([msg('u', 'user', '[メモ](acb-record:task-0123ab)')], 'メモ', unseen), ['u'])
   assert.deepEqual(conversationHits([msg('p', 'assistant', '[メモ](acb-record:task-0123ab)')], 'メモ', { ...unseen, markdown: false }), ['p'])
 })
 
 test('an instruction added while the AI worked is found as drawn; a relay\'s frame for the AI is not', async () => {
-  const { relayMessageText } = await import('../../../shared/relay')
+  const { relayMessageId, relayMessageText } = await import('../../../shared/relay')
   const reply = { id: 's', role: 'assistant', parts: [{ type: 'text', text: '作業します' }, { type: 'data-steer', id: 'steer-1', data: { id: '1', text: '表は横向きで' } }] } as unknown as UIMessage
   assert.deepEqual(conversationHits([reply], '横向き', NO_MENTIONS), ['s'])
   const relay = { id: 'r', role: 'assistant', parts: [{ type: 'data-steer', id: 'steer-2', data: { id: 'relay-tomari-r1', text: relayMessageText('tomari', '頼みます') } }] } as unknown as UIMessage
   assert.deepEqual(conversationHits([relay], '頼みます', NO_MENTIONS), ['r'])
   assert.deepEqual(conversationHits([relay], '伝言', NO_MENTIONS), [])
+  // A relayed message (its own bubble) the same: its words, never the frame.
+  const relayed = { id: relayMessageId({ from: 'tomari', id: 'r2' }), role: 'user', parts: [{ type: 'text', text: relayMessageText('tomari', '税込で') }] } as unknown as UIMessage
+  assert.deepEqual(conversationHits([relayed], '税込', NO_MENTIONS), [relayed.id])
+  assert.deepEqual(conversationHits([relayed], '伝言', NO_MENTIONS), [])
 })

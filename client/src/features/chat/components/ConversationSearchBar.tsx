@@ -48,7 +48,8 @@ export function ConversationSearchBar({ messages, containerRef, onReveal, onClos
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
-  const [at, setAt] = useState(0)
+  // The hit shown, by message: a title arriving may add a hit before it, and the place follows the message, not the index.
+  const [atId, setAtId] = useState<string | null>(null)
   const viewer = useAuthStore(s => s.user?.id ?? '')
   const companyId = useAppStore(s => s.currentCompany?.id)
   const markdown = useAppStore(s => s.chatMarkdownRender)
@@ -56,6 +57,7 @@ export function ConversationSearchBar({ messages, containerRef, onReveal, onClos
   // Read again when a title arrives, so the hits and Enter's search agree with what is drawn.
   const drawn = useMemo(() => ({ markdown, mention: (id: string | null) => recordMentionWordsNow(viewer, companyId, id), answers }), [markdown, viewer, companyId, answers])
   const hits = useMemo(() => conversationHits(messages, query, drawn), [messages, query, drawn])
+  const at = Math.max(0, atId === null ? 0 : hits.indexOf(atId))
   // The highlight waits two frames for the list; a newer search, closing or the bar going away calls it off.
   const frame = useRef(0)
   const callOff = () => cancelAnimationFrame(frame.current)
@@ -65,7 +67,7 @@ export function ConversationSearchBar({ messages, containerRef, onReveal, onClos
     const found = conversationHits(messages, words, drawn)
     if (!found.length) { highlightWords(containerRef.current, ''); return }
     const next = (index + found.length) % found.length
-    setAt(next)
+    setAtId(found[next])
     onReveal(found[next])
     // After the list drew back to it (two frames: the window widens, then the message lays out).
     frame.current = requestAnimationFrame(() => { frame.current = requestAnimationFrame(() => highlightWords(containerRef.current, words)) })
