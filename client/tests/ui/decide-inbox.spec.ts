@@ -261,11 +261,27 @@ test('「AI が済ませたもの」: the entry under 決めること opens the 
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-ai-done.png` })
 
   await list.locator('[data-ai-done-row="interaction-ad0001"] [data-ai-done-put-back]').click()
-  await expect(list.locator('[data-ai-done-said]')).toContainText('やることに戻しました。AI がもう一度見ます')
+  await expect(list.locator('[data-ai-done-said]')).toContainText('やることに戻しました。AI の番です。')
   await expect(list.locator('[data-ai-done-row="interaction-ad0001"]')).toHaveCount(0)
   await expect(entry).toHaveText(/3件/)
   const acts = (await calls(page)).filter(c => c.name === 'actOnTask')
   expect(acts.map(c => c.args)).toEqual([['demo', 'interaction-ad0001', { action: 'take_up', expectedVersion: 2 }]])
+  expectNoPageErrors(state)
+})
+
+// H08 (audit 12-17): with 「自動で進める」 off the AI does not take it up by itself, so the line says when it will, never
+// 「AI の番です」 alone; ［連絡を開く］ opens the contact's card.
+test('「AI が済ませたもの」: やることに戻す with 自動で進める off says when the AI looks; its line opens the contact', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: '1', autorun: 'off' })
+  await inboxPlace(page).click()
+  const list = decideList(page)
+  await list.locator('[data-ai-done-entry]').click()
+  await list.locator('[data-ai-done-row="interaction-ad0001"] [data-ai-done-put-back]').click()
+  const said = list.locator('[data-ai-done-said]')
+  await expect(said).toContainText('やることに戻しました。AI が見るのは「自動で進める」がオンのときです。')
+  await expect(said).not.toContainText('AI の番です')
+  await said.locator('[data-ai-done-open-contact]').click()
+  await expect(page.getByRole('region', { name: '連絡' })).toBeVisible()
   expectNoPageErrors(state)
 })
 

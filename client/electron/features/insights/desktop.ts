@@ -1,10 +1,10 @@
 // 気づき's Mac notification (orchestrator design 2026-11-28 §2-5 D3 / D4, §3-4, §5-2; stage 1 PR 1-3;
 // .claude/rules/notifications.md "気づき in the app"). Only from a review's answer (`POST /me/insights-review`) that
-// the server allowed one for (`review.desktop`: it counts at most 2 a member and company day, inside working hours of
+// the server allowed one for (`review.desktop`: it counts at most the member's `desktopPerDay` (default 2) a member and company day, inside working hours of
 // a business day, not absent — on its own clock); here, on top of that, this PC:
 //   - shows each insight at most once (`<userData>/insights-notified.json`: company id + insight key, no text), also
 //     across a restart; a review whose new ones were all shown here already shows nothing;
-//   - shows at most `INSIGHTS_DESKTOP_PER_DAY` (2) a company day, all companies together — the day and the hour are
+//   - shows at most the member's day limit (`perDay`, else `INSIGHTS_DESKTOP_PER_DAY` = 2) a company day, all companies together — the day and the hour are
 //     the answer's `checkedAt` (the server's company time), never this PC's clock;
 //   - shows nothing outside 9:00–18:00 of that answer (`inWorkingHours`; company holidays the server decided);
 //   - leaves out a kind the member muted, and a key that is not among the answer's items.

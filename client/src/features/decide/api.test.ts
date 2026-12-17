@@ -62,7 +62,7 @@ test('the server\'s refusal is said in its words, off line in the app\'s', async
   assert.match(await undoNeedsReply('c1', { replyRequestId: 'reply_request-bbb222', version: 1 }, offline.writes) ?? '', /つながっていません/)
 })
 
-// H08 (audit 12-17): 「AI がもう一度見ます」 only when the member's 「自動で進める」 is on; off, or not readable after the
+// H08 (audit 12-17): 「AI の番です」 only when the member's 「自動で進める」 is on; off, or not readable after the
 // write, the press still succeeded and the AI is not promised.
 test('やることに戻す says whether the AI looks again from 自動で進める, never promising it when off or unknown', async () => {
   for (const [autoRun, expected] of [[true, true], [false, false], ['fails', false]] as const) {

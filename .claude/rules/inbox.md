@@ -580,7 +580,8 @@ A scheduling message is answered from the member's own free time, and the time h
   one (`chosen`), the reply accepts it and `mail_draft_create` / `mail_draft_update` carries `schedule: { date, start, end }`;
   asked for ours → three proposals written in the reply, **no `schedule`** (nothing is settled until they pick, and a later
   reply that takes their pick settles nothing either: no holds, no automatic creation); not readable → no time,
-  「（要確認：日程）」 in the body and the reason in `prep_summary`. The always-draft rule holds.
+  「（要確認：日程）」 in the body and the reason in the ending operation's field (`finish_prep` → `prep_summary`,
+  `hand_over` → `note`; audit 12-17 M04). The always-draft rule holds.
 - **Part of the fixed content** (`MailContent.schedule` / `ChatReplyContent.schedule` in `mailContentCanonical` /
   `chatReplyCanonical`, `outbound-mail.md` "Replies"): so the hash she confirms covers it — an AI update that changes only
   the time is a new hash, and a card shown before cannot send it. Shown on the card (「このまま送ると、12/23 10:00–10:30 を

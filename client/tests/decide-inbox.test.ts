@@ -128,8 +128,10 @@ test('頼まれごと: `handed` is kept only when the server answered it; an old
 
 // H08 (audit 12-17): after 「やることに戻す」 the line states what will happen from 「自動で進める」, for both states.
 test('やることに戻す: the AI is promised only while 自動で進める is on, and 決めること is never named as where it went', () => {
-  assert.match(takeUpWords(true), /AI がもう一度見ます/)
-  assert.doesNotMatch(takeUpWords(false), /AI がもう一度見ます/)
+  assert.equal(takeUpWords(true), 'やることに戻しました。AI の番です。')
+  assert.doesNotMatch(takeUpWords(false), /AI の番です/)
+  // Never a promise that the AI will look (an agent that cannot act on records, or a stopped AI, would not).
+  for (const on of [true, false]) assert.doesNotMatch(takeUpWords(on), /見ます/)
   assert.match(takeUpWords(false), /「自動で進める」がオン/)
   for (const on of [true, false]) assert.doesNotMatch(takeUpWords(on), /決めること/)
 })

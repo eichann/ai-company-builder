@@ -247,7 +247,7 @@ export const NEEDS_REPLY_UNDO_NOTE = '返事が要るを取り消しました'
  */
 export function takeUpWords(aiRunsByItself: boolean): string {
   return aiRunsByItself
-    ? 'やることに戻しました。AI がもう一度見ます（やることにしない、にはしません）。'
+    ? 'やることに戻しました。AI の番です。'
     : 'やることに戻しました。AI が見るのは「自動で進める」がオンのときです。'
 }
 
