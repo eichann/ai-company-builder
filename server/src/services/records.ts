@@ -62,8 +62,11 @@ export interface RecordServiceDeps {
    * it (tests that read no repository) file links carry no `broken`.
    */
   recordFiles?: Pick<RecordFileSource, 'existing'>
-  /** The kinds the member turned off in 「使う記録」: their AI makes one only when they ask (tasks.md). None without it. */
-  onlyWhenAsked?: (member: Member) => RecordSwitch[]
+  /**
+   * The kinds the member turned off in 「使う記録」: their AI makes one only when they ask (tasks.md). None without it.
+   * `runId`: the run the AI's token is bound to — work the company requires is not told so for its kinds (F20).
+   */
+  onlyWhenAsked?: (member: Member, runId?: string) => RecordSwitch[]
   /**
    * Whether the member's AI takes this record up by itself now (a meeting the member's 会議 does not read by itself is
    * theirs to press: minutes.ts `aiTakesUp`). Asked by 「AI の番」's list and its claim alike, so the two never differ.
@@ -658,7 +661,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     },
 
     /** Every current definition as written (an interface's old or new name alike: records.md "Interface names"). */
-    types(member: Member): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
+    types(member: Member, runId?: string): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
@@ -668,7 +671,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       }))
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
       // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.
-      const onlyWhenAsked = deps.onlyWhenAsked?.(member) ?? []
+      const onlyWhenAsked = deps.onlyWhenAsked?.(member, runId) ?? []
       return ok({ types, features: featuresOf(member), ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}) })
     },
 

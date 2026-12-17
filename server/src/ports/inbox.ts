@@ -28,6 +28,11 @@ export interface InboxMessageRow {
    * own permission (inbox.md "Mail archived in the mailbox").
    */
   reporterId?: string | null
+  /**
+   * Who wrote a mail that came in: a digest of its normalized From (never the address); null for our own messages, chat,
+   * and rows made before 2026-12-17.
+   */
+  fromDigest?: string | null
 }
 
 export interface InboxConnectionRow {
@@ -69,6 +74,8 @@ export interface InboxRepository {
   addReached(interactionId: string, userIds: string[]): void
   /** Which of these interactions a received message reached this member on (`addReached`, or a received message they reported). */
   reachedOf(interactionIds: string[], userId: string): string[]
+  /** Which of these interactions hold a received message (direction `in`): their words are now on it (approval-access.ts). */
+  receivedOn(interactionIds: string[]): string[]
 
   connection(userId: string, channel: InboxChannel): InboxConnectionRow | null
   connections(userId: string): InboxConnectionRow[]
@@ -89,7 +96,7 @@ export interface InboxRepository {
   /** The row, once per 来た連絡: false when one is there already (never a second event). */
   startSchedule(row: Pick<InboxScheduleRow, 'interactionId' | 'userId' | 'state' | 'eventId' | 'createdAt'>): boolean
   /** Compare-and-set: moves the row only while it is in one of `from` (another writer got there first → false). */
-  moveSchedule(interactionId: string, from: readonly ScheduleState[], change: Partial<Pick<InboxScheduleRow, 'state' | 'startMs' | 'endMs' | 'entryVersion' | 'attempts' | 'nextTryMs'>>, at: string): boolean
+  moveSchedule(interactionId: string, from: readonly ScheduleState[], change: Partial<Pick<InboxScheduleRow, 'state' | 'startMs' | 'endMs' | 'entryVersion' | 'attempts' | 'nextTryMs' | 'createdAt'>>, at: string): boolean
   /**
    * One worker at a time per row, across processes: takes the row while it is still in `state` with the `nextTryMs` that
    * was read and that time has come (`<= nowMs`: another worker's lease is never taken over before it ends), pushing

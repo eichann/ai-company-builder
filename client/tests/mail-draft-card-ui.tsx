@@ -21,7 +21,7 @@ useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュ�
 
 const SHOWN_HASH = `sha256:${'a1'.repeat(32)}`
 const draft: OutboundMailView = {
-  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 2, hash: SHOWN_HASH, channel: 'email', interactionId: null, from: 'sato@div.example',
+  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 2, hash: SHOWN_HASH, channel: 'email', interactionId: null, from: 'sato@div.example', byMe: true,
   to: [
     { ref: `r${'1'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'calendar', firstTime: true },
     { ref: `r${'2'.repeat(24)}`, email: 'yamaguchi@a-corp.example', name: '山口 花子', source: 'hubspot', firstTime: true },
@@ -94,7 +94,7 @@ let racedReads = 0
 const r = (n: string) => `r${n.repeat(24)}`
 const TAMURA = { ref: r('5'), email: 'tamura@a-sha.example', name: '田村 様', source: 'calendar' as const, firstTime: false }
 const mDraft: OutboundMailView = {
-  id: 'outbound_message-a1a1a1a1a1a1a1a1', state: 'draft', version: 1, hash: `sha256:${'b1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example',
+  id: 'outbound_message-a1a1a1a1a1a1a1a1', state: 'draft', version: 1, hash: `sha256:${'b1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example', byMe: true,
   to: [TAMURA], cc: [{ ref: r('6'), email: 'takahashi@kensho-a.example', name: '高橋', source: 'member', firstTime: false }],
   subject: '本日の打ち合わせのお礼', body: 'A社 田村様\n\n本日はお時間をいただき、ありがとうございました。\nご相談いただいた研修の進め方は、来週中に見積とあわせてお送りします。\n\n引き続きよろしくお願いいたします。\n\n検証A社 営業部 山田\n',
   bodyDeleted: false, linkCount: 0, meetingId: 'meeting-a1a1a1a1a1a1a1a1', bundleId: null, sentAt: null, providerMessageId: null,
@@ -183,6 +183,18 @@ else installElectronAPI({
   },
 })
 
+// A colleague's Slack reply whose result is unknown, opened read-only by this member (audit H01–H03): never 「あなたとして」,
+// never asked to look in a thread that is not theirs, no 送られていた／送られていなかった (only its sender answers).
+const othersUnknownSlack: OutboundMailView = {
+  ...draft, id: 'outbound_message-0c0c0c0c0c0c0c0c', state: 'unknown', channel: 'slack', byMe: false, subject: '', to: [], cc: [],
+  interactionId: 'interaction-0c0c0c0c0c0c0c0c', meetingId: null, awaitReply: undefined, body: '承知しました。明日までにお送りします。',
+}
+const othersUnknownSlackCard: MailDraftCard = { ...card, id: 'card-others-slack', draft: othersUnknownSlack }
+// The member's own unknown mail on a card stored before the server said `byMe`: still theirs to answer.
+const storedUnknown: OutboundMailView = { ...draft, id: 'outbound_message-0d0d0d0d0d0d0d0d', state: 'unknown', subject: '前に保存したカード', awaitReply: undefined }
+delete storedUnknown.byMe
+const storedUnknownCard: MailDraftCard = { ...card, id: 'card-stored-unknown', draft: storedUnknown }
+
 const message: UIMessage = {
   id: 'm', role: 'assistant',
   parts: [
@@ -193,6 +205,8 @@ const message: UIMessage = {
     { type: 'text', text: '前に作った提案書のメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-5', data: idleFilesCard },
     { type: 'text', text: '開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-6', data: staleFilesCard },
     { type: 'text', text: 'もう1枚、開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-7', data: staleOpenCard },
+    { type: 'text', text: '同僚の Slack の返事です。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-8', data: othersUnknownSlackCard },
+    { type: 'text', text: '前に保存したカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-9', data: storedUnknownCard },
   ] as UIMessage['parts'],
 }
 

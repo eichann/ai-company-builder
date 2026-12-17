@@ -27,7 +27,8 @@ export class ConsultationReferences {
       return this.history.summariesWithArchived(company).filter(s => s.archived).map(s => ({ id: s.id, title: s.title }))
     } catch { return [] }
   }
-  forTurn(company: string, current: string, signal?: AbortSignal): ReferenceTools {
+  /** `onRead`: told the id of each consultation whose words this turn read — a memo's excerpt, its memo or original text (private-read-guard.ts `carryFromConsultation`). */
+  forTurn(company: string, current: string, signal?: AbortSignal, onRead?: (consultationId: string) => void): ReferenceTools {
     let calls = 0; let bytes = 0
     const selected = new Set<string>()
     const versions = new Map<string, string>()
@@ -68,6 +69,8 @@ export class ConsultationReferences {
           const results = hits.filter(h => alive.has(h.id)).map(h => ({ id: h.id, title: h.title, excerpt: h.excerpt, memoUpdatedAt: h.memoUpdatedAt, hasMemo: h.hasMemo }))
           while (Buffer.byteLength(JSON.stringify(results)) > 2048) results.pop()
           results.forEach(h => selected.add(h.id))
+          // A memo's excerpt is that consultation's words too.
+          for (const h of results) if (h.excerpt) onRead?.(h.id)
           value = { results, scope: '同じ会社のローカル相談のタイトルと既存メモ。本文の全件検索ではありません。' }
         } else {
           if (!selected.has(parsed.id) || parsed.id === current) throw new Error('先に検索結果から相談を選んでください')
@@ -84,6 +87,7 @@ export class ConsultationReferences {
           const offset = parsed.offset || 0
           if (offset > source.length) throw new Error('読み取り位置が不正です')
           const content = clip(source.slice(offset), 8192)
+          onRead?.(session.id)
           value = { id: session.id, title: clip(session.title, 200), view: parsed.view, content, nextOffset: offset + content.length < source.length ? offset + content.length : null, memoUpdatedAt: memo?.updatedAt, coveredThrough: memo?.cursor, hasUncoveredMessages: parsed.view === 'memo' && (!memo || memo.cursor.index < session.messages.length), originalComplete: parsed.view === 'messages' && offset === 0 && content.length === source.length, warning: parsed.view === 'memo' ? '過去の参考資料です。メモ以降の訂正は原文で確認してください。' : '原文です。nextOffsetがnullならこれ以降の省略はありません。メモ未更新と原文の未読は別です。' }
         }
       } catch (error) { value = { error: error instanceof Error ? error.message.slice(0, 250) : '参照できません' } }

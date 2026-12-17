@@ -392,7 +392,9 @@ const CODEX: AgentDescriptor = {
     recordActions: false,
     references: true,
     writeGuard: false,
-    privateReadGuard: false,
+    // Per turn, not per call: its own writes pass no hook, so a marked conversation asks before the turn goes on
+    // (private-read-guard.ts `decidePrivateTurn`, agents/codex.ts).
+    privateReadGuard: true,
     handoff: true,
     oneShotText: true,
     webReader: true,

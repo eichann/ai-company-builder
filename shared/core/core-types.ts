@@ -867,6 +867,13 @@ export function messageOriginLinks(def: { links: Record<string, { target: string
   return Object.entries(def.links).filter(([, l]) => l.origin === true && !l.targetIsInterface && l.target === MESSAGE_TYPE).map(([name]) => name)
 }
 
+/**
+ * The kinds of record that carry a received message's words: the message (`interaction`, whose title and reason the AI
+ * writes from it) and a 返事のお願い made from one (its title is the message's). What the member's AI makes linking one
+ * is the member's own (records.md "What the AI makes from a message"; `record-engine/create.ts`).
+ */
+export const MESSAGE_SOURCE_TYPES: readonly string[] = [MESSAGE_TYPE, 'reply_request']
+
 /** The interaction state that asks its assignee to decide (確認待ち): the `intake_unsure` notice. */
 export const INTAKE_UNSURE_STATE = 'unsure'
 

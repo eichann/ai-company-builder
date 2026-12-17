@@ -260,4 +260,14 @@ describe('who reads, who reports', () => {
     expect(TOMARI_COUNTS_NOT_TAKEN.error).not.toMatch(/とまりはいまオフ/)
     expect(raw()).toEqual([])
   })
+
+  it('「気づきを出す」がオフの人の数は受け取らず、とまりがオフだとは言わない（とまりのスイッチはその人の PC にあり、サーバーには見えない）', async () => {
+    ok(await switches.set(m('u-1'), { switch: 'insights', on: false }))
+    const refused = report('u-1', DAY, { spoke: 1 })
+    expect(refused).toMatchObject({ ok: false, kind: 'conflict' })
+    expect(TOMARI_COUNTS_NOT_TAKEN.code).toBe('TOMARI_COUNTS_NOT_TAKEN')
+    expect(TOMARI_COUNTS_NOT_TAKEN.error).toContain('「気づきを出す」がオンの人からだけ受け取ります')
+    expect(TOMARI_COUNTS_NOT_TAKEN.error).not.toMatch(/とまり(は|が)[^。]*オフ/)
+    expect(raw()).toEqual([])
+  })
 })

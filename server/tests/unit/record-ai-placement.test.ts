@@ -32,7 +32,10 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type ActorInput, type RecordEngine, type ServiceCreateInput } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
-import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { canonicalTypeJson, implementsInterface, parseTypeFile } from '../../../shared/core/record-types'
+import { MESSAGE_SOURCE_TYPES, SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
+import { currentTypes } from '../../src/services/record-index'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-03T00:00:00.000Z'
 let conn: Database.Database
@@ -387,5 +390,91 @@ describe('a private folder\'s name is never confirmed by the answer (audit B-M1)
       expect(await answerOf('u-bob', 'コンテンツ', how)).toBe('"created"')
     }
     expect(ids('u-owner').length).toBe(2)
+  })
+})
+
+describe('what the AI makes from a message that came in is the member’s own (F02, owner decisions #712 and 2026-12-13)', () => {
+  const writer = () => createServiceRecordWriter({
+    companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => 0 },
+    ids: { newId: () => 'x', newToken: () => Math.random().toString(16).slice(2).padEnd(16, '0') },
+    files: { appendHistoryLine: async () => true, fileAtCommit: async () => true },
+    managedFolders: () => [], isMember: (_c, u) => PEOPLE.includes(u), roleOf: (_c, u) => (PEOPLE.includes(u) ? ROLES[u] ?? 'member' : null), notify: () => {},
+  })
+  /** The engine as composed: a 来た連絡 is read through the concerned rule (default deny without it). */
+  const eng = () => withDeps({ concerned: concernedOver(source) })
+  const INBOX = { id: 'acb:inbox', kind: 'external' as const, source: null }
+  function message(place: { personalOwner: string } | { folder: string }): string {
+    const made = writer().create('a', { type: 'interaction', title: '見積の依頼（社外秘）', fields: { assignee: 'u-alice' }, actor: INBOX, ...place } as ServiceCreateInput)
+    if (!made.ok) throw new Error(made.reason)
+    return made.record.id
+  }
+  function replyRequest(interactionId: string): string {
+    const made = writer().create('a', { type: 'reply_request', title: '見積の依頼（社外秘）', fields: { assignee: 'u-alice' }, links: { interaction: [interactionId] }, actor: INBOX, personalOwner: 'u-alice' } as ServiceCreateInput)
+    if (!made.ok) throw new Error(made.reason)
+    return made.record.id
+  }
+  /** A company's type and a business plugin's type, each with a link to a message (the list below must find them). */
+  function typesLinkingMessages() {
+    const records = source.forCompany('a').records
+    for (const [name, text, src] of [
+      ['inquiry_memo', '---\nlabel: 問い合わせメモ\nversion: 1\nstorage: server\nlinks:\n  from_mail: { label: もとのメール, target: interaction, cardinality: one }\nstates: [open]\n---\n', 'file'],
+      // A company's まとまり (the AI's default for one is the member's department: not for one made from a message).
+      ['inquiry_case', '---\nlabel: 問い合わせの件\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 責任者, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\nlinks:\n  from_mail: { label: もとのメール, target: interaction, cardinality: one }\nstates: [open, done]\nfinal: [done]\n---\n', 'file'],
+      ['lead', '---\nlabel: 見込み\nversion: 1\nstorage: server\nlinks:\n  source: { label: もと, target: reply_request, cardinality: one }\nstates: [open]\n---\n', 'plugin'],
+    ] as const) {
+      const t = parseTypeFile(name, text)
+      if (!t.ok) throw new Error(t.errors.join())
+      records.insertTypeVersion({ name, version: 1, definition: canonicalTypeJson(t.definition), source: src, commitSha: null, createdAt: TS })
+    }
+  }
+
+  it('a task for a 案件 of a department, made from her own message → hers alone, not the 案件’s place; nobody else finds it', async () => {
+    const msg = message({ personalOwner: 'u-alice' })
+    const dept = ok(eng().create(m('u-alice'), HUMAN, { type: 'project', title: '部署の', folder: 'コンテンツ' })).record.id
+    const made = ok(eng().createByAi(m('u-alice'), AI, { type: 'task', title: '見積を作る', personal: false, links: { bundle: dept, interaction: msg } }))
+    expect(made.placed).toEqual({ personal: true, folder: null })
+    for (const who of ['u-bob', 'u-owner', 'u-admin']) expect((await service.get(m(who), made.record.id)).ok).toBe(false)
+    // A person's own create keeps its rules (widening is her act).
+    expect(ok(eng().create(m('u-alice'), HUMAN, { type: 'task', title: '手で', folder: 'コンテンツ', links: { interaction: msg } })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
+  })
+
+  it('a department, a list or the whole company said by the AI → refused, nothing written; also from a department’s message and from its 返事のお願い', () => {
+    const own = message({ personalOwner: 'u-alice' })
+    const department = message({ folder: 'コンテンツ' })
+    const before = ids('u-owner').length
+    for (const link of [{ interaction: own }, { interaction: department }, { related: replyRequest(own) }]) {
+      for (const place of [{ folder: 'コンテンツ' }, { personal: false, folder: 'コンテンツ' }, { members: ['u-bob'] }, { place: 'company' }]) {
+        expect(eng().createByAi(m('u-alice'), AI, { type: 'task', title: 'x', links: link, ...place })).toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
+      }
+    }
+    expect(ids('u-owner').length).toBe(before)
+  })
+
+  it('every kind of record the AI may make that can link a message (core, a company’s, a business plugin’s) is held to it', () => {
+    typesLinkingMessages()
+    const msg = message({ personalOwner: 'u-alice' })
+    const sources: Record<string, string> = { interaction: msg, reply_request: replyRequest(msg) }
+    const records = source.forCompany('a').records
+    const types = currentTypes(records)
+    const sourceDefs = MESSAGE_SOURCE_TYPES.map(t => types.get(t)!.definition)
+    const paths: string[] = []
+    for (const [name, { definition: def }] of types) {
+      if (SERVICE_OWNED_TYPES.includes(name)) continue
+      for (const [linkName, l] of Object.entries(def.links)) {
+        const target = l.targetIsInterface ? sourceDefs.find(d => implementsInterface(d, l.target))?.name : MESSAGE_SOURCE_TYPES.find(t => t === l.target)
+        if (!target) continue
+        paths.push(`${name}.${linkName}`)
+        const plugin = records.typeVersions().some(t => t.name === name && t.source === 'plugin')
+        const body = { type: name, title: 'x', links: { [linkName]: sources[target] } }
+        expect(eng().createByAi(m('u-alice'), AI, { ...body, folder: 'コンテンツ' }), `${name}.${linkName} with a folder`).toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
+        // The department on screen is no reason to widen it (a まとまり's default is the member's department).
+        const r = eng().createByAi(m('u-alice'), AI, { ...body, defaultFolder: 'コンテンツ' })
+        if (plugin) expect(r, `${name}.${linkName}`).toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
+        else expect(r.ok && r.value.placed, `${name}.${linkName}: ${JSON.stringify(r)}`).toMatchObject({ personal: true })
+      }
+    }
+    expect(paths).toEqual(expect.arrayContaining(['task.interaction', 'inquiry_memo.from_mail', 'inquiry_case.from_mail', 'lead.source']))
+    // The screen's department is no reason either: still the member's own.
+    expect(eng().createByAi(m('u-alice'), AI, { type: 'task', title: 'x', defaultFolder: 'コンテンツ', links: { interaction: msg } })).toMatchObject({ ok: true, value: { placed: { personal: true } } })
   })
 })

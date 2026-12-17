@@ -48,7 +48,8 @@ import { createAgentConnection, type AgentHost } from './agents/registry'
 import { AGENTS, isAgentId, modelHasLargeContext, type AgentId, type OwnTools } from '../shared/agents/registry'
 import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
-import { carryPrivateReads, forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import { carryFromConsultation, carryPrivateReads, forgetPrivateReads, hasReadPrivate, privateReadStateIfAny, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import type { PrivateMarks } from './private-marks-store'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
 import { subagentInstruction } from '../shared/agents/subagents'
@@ -103,7 +104,7 @@ export interface ChatServerConfig extends AgentHost {
   runAppCommand?: (sessionId: string, companyId: string, commandId: string, args: unknown, signal?: AbortSignal) => Promise<AppCommandAnswer>
   /** Where to listen; 0 = any free port (tests running in parallel). Default: the first free port of 3300–3399. */
   listenPort?: number
-  createReferences?: (company: string, id: string, signal: AbortSignal) => ReferenceTools
+  createReferences?: (company: string, id: string, signal: AbortSignal, onRead?: (consultationId: string) => void) => ReferenceTools
   /**
    * Read-only company files for this turn (company-files/tools.ts): the tools
    * and the system-prompt paragraph that tells the AI when to use them.
@@ -142,7 +143,21 @@ export interface ChatServerConfig extends AgentHost {
    * I16c): it is marked as having read one, every turn. A throw counts as yes. Absent: never.
    */
   carriesPrivateReads?: (companyId: string, conversationId: string) => boolean
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  /**
+   * The consultations whose words the app itself put into this conversation, outside any tool of its turn (とまり's
+   * hand-off and 「伝える」 into a consultation; the handed consultations' titles and questions in とまり's 「渡した仕事の今」).
+   * Asked at every turn and again when words are pushed into a running one; each reports to the one rule
+   * (`carryFromConsultation`), as a tool that read another consultation does. A throw: as words from a consultation not
+   * known. Absent: none.
+   */
+  wordsFrom?: (companyId: string, conversationId: string, messages: unknown) => readonly string[]
+  /**
+   * The private-read mark kept with each consultation (private-marks-store.ts): restored at every turn, kept as soon as
+   * the conversation is marked, and its kept sources carried like `wordsFrom`'s. A throw on read counts as a source not
+   * known; one on write is logged (the mark holds in memory). Absent: in memory only (tests).
+   */
+  privateMarks?: Pick<PrivateMarks, 'read' | 'mark'>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink; onConsultationRead?: (consultationId: string) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -593,8 +608,6 @@ export async function startChatServer(config: ChatServerConfig) {
 
     const authenticationError = connection.authenticationError()
     if (authenticationError) return c.json({ error: authenticationError }, 401)
-    const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal) : undefined
-    if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const companyGuard = companyId && companyRootPath ? await Promise.resolve(config.getWriteGuard?.(companyId, companyRootPath)).catch(() => undefined) : undefined
     let writeGuard = companyGuard
     // What this conversation has read from private folders (private-read-guard.ts).
@@ -602,6 +615,21 @@ export async function startChatServer(config: ChatServerConfig) {
     // remembers (restart, reopened from history) is re-marked from its visible tool calls.
     const privateContext: PrivateReadContext | undefined = companyGuard ? { root: companyGuard.root, getPrivateFolders: () => companyGuard.getPrivateFolders?.() } : undefined
     const privateState = appSessionId ? privateReadStateFor(appSessionId) : createPrivateReadState()
+    // Kept with the consultation as soon as it is marked, by whatever marks it (private-marks-store.ts): it holds after a
+    // restart or a closed tab, for every agent.
+    const privateMarks = companyId && appSessionId ? config.privateMarks : undefined
+    if (privateMarks) {
+      privateState.onMarked = () => {
+        try {
+          privateMarks.mark(companyId!, appSessionId!)
+          privateState.unkept = false
+        } catch (e) {
+          // Held in memory until it is kept: the next turn tries again, and closing the tab does not forget it.
+          privateState.unkept = true
+          console.warn('[chat-server] Could not keep the private-read mark:', e instanceof Error ? e.message : String(e))
+        }
+      }
+    }
     if (!privateState.seeded) {
       privateState.seeded = true
       try { seedFromMessages(privateContext, privateState, messages, workingDirectory) } catch { /* best effort */ }
@@ -613,6 +641,41 @@ export async function startChatServer(config: ChatServerConfig) {
       try { carried = config.carriesPrivateReads(companyId, appSessionId) } catch { carried = true }
       if (carried) carryPrivateReads(privateState)
     }
+    // Every tool that reads another consultation's words reports it here (audit F17): its private-read mark comes along.
+    const onConsultationRead = (consultationId: string | null) => carryFromConsultation(privateState, consultationId, {
+      ...(companyId && (config.carriesPrivateReads || config.privateMarks) ? {
+        carried: (id: string) => {
+          if (config.carriesPrivateReads?.(companyId, id)) return true
+          // Kept marks that cannot be read: not known — the rule's last step (`mayReadPrivate`) decides.
+          try { return config.privateMarks?.read(companyId, id).marked ?? false } catch { return false }
+        },
+      } : {}),
+      // Unknown private folders (offline, no context) count as some: fails closed.
+      mayReadPrivate: () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 },
+    })
+    // Words the app put here from other consultations (とまり's hand-off, relays, 「渡した仕事の今」): the same rule, every
+    // turn, whatever agent runs it — and again when words are pushed into this turn while it runs (`wordsArrived`).
+    const carryWordsFrom = () => {
+      if (!companyId || !appSessionId || !config.wordsFrom) return
+      let sources: readonly (string | null)[]
+      try { sources = config.wordsFrom(companyId, appSessionId, messages) } catch { sources = [null] }
+      for (const source of sources) onConsultationRead(source)
+    }
+    carryWordsFrom()
+    // The mark and the sources kept with the consultation (restart, closed tab, とまり's record cleared): the same rule.
+    if (privateMarks) {
+      let kept: { marked: boolean; from: string[] } | null = null
+      try { kept = privateMarks.read(companyId!, appSessionId!) } catch { kept = null }
+      if (!kept) onConsultationRead(null)
+      else {
+        if (kept.marked) carryPrivateReads(privateState)
+        for (const source of kept.from) onConsultationRead(source)
+      }
+      // Marked before the mark could be kept (earlier in this run, or the seeding above).
+      if (hasReadPrivate(privateState)) privateState.onMarked?.()
+    }
+    const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal, onConsultationRead) : undefined
+    if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const createdCompanyFiles = !aiTurnStep && connection.ownsConversation && companyId ? config.createCompanyFiles?.(companyId, companyRootPath, c.req.raw.signal) : undefined
     const companyFiles = createdCompanyFiles && {
       ...createdCompanyFiles,
@@ -750,6 +813,7 @@ export async function startChatServer(config: ChatServerConfig) {
         // The app's own cards (app-card.ts: approval, mail draft, 「まとめて片づける案」, 「伝える」, …), never the AI's text;
         // what a card's press does is its own (its IPC and the server), never decided here.
         onAppCard: part => injector.push(part),
+        onConsultationRead,
       }, c.req.raw.signal)).catch(() => ({ unavailable: 'unknown' as const })) ?? { unavailable: 'unknown' as const }
       : undefined
     const allRecords = prepared && !('unavailable' in prepared) ? prepared : undefined
@@ -827,7 +891,7 @@ export async function startChatServer(config: ChatServerConfig) {
       ? createAskUser(config.requestInteraction, appSessionId, authMode, injector) : undefined
     // Steering and next-prompt suggestions ride on the running turn.
     const turn = !aiTurnStep && appSessionId && connection.ownsConversation && (can.steering || can.promptSuggestions)
-      ? chatTurns.open(appSessionId, injector, { suggestions: can.promptSuggestions && promptSuggestions !== false }) : undefined
+      ? chatTurns.open(appSessionId, injector, { suggestions: can.promptSuggestions && promptSuggestions !== false, wordsArrived: carryWordsFrom }) : undefined
     // Usage limits and subagent progress reach the renderer as transient data
     // parts (useChat onData), never stored in the transcript.
     const onEvent = connection.ownsConversation && (can.rateLimits || can.subagentProgress)
@@ -1206,7 +1270,10 @@ ${transcript}
   app.delete('/api/session/:appSessionId', (c) => {
     const id = c.req.param('appSessionId')
     const deleted = agentSessionMap.delete(id)
-    forgetPrivateReads(id)
+    // A mark not kept on disk yet (its write failed) is tried once more, and held in memory if it still is not.
+    const reads = privateReadStateIfAny(id)
+    if (reads?.unkept) reads.onMarked?.()
+    if (!reads?.unkept) forgetPrivateReads(id)
     chatTurns.forget(id)
     console.log(`[chat-server] Session cleared: ${id} (found: ${deleted})`)
     return c.json({ success: true })

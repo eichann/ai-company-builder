@@ -201,6 +201,8 @@ test('the inbox tools: the thread through A4\'s one AI route plus what the inbox
 // Owner FB #19: the member replied from the phone / in Slack or Gmail; tasks made from the message are checked by their AI.
 test('after the member\'s own reply, a message in 「返事のあとを確かめる」 runs under reply-check with only the thread and the check: it cannot complete, cancel or archive anything else', async () => {
   assert.equal(aiTurnStepForRecord('interaction-abcdef12', 'replied')?.step, 'reply-check')
+  // Their pick sent back to 届いた by the check is the check done, not a failed run (inbox.md "A meeting time settled by her reply").
+  assert.deepEqual(aiTurnStepForRecord('interaction-abcdef12', 'replied')?.settle.done, ['handled', 'received'])
   assert.equal(aiTurnStepForRecord('interaction-abcdef12', 'received')?.step, 'inbox-triage')
   const queue = aiTurnQueue({ minutes: [], tasks: [item('interaction-aaaaaaaa', 'ai', { state: 'replied' })] })
   assert.deepEqual(queue.map(q => [q.id, q.state]), [['interaction-aaaaaaaa', 'replied']])
@@ -367,5 +369,17 @@ test('a scheduling reply: her calendar through calendar_free_slots first; only c
     assert.match(m, /read: false[^\n]*finish_prep なら prep_summary、hand_over なら note/)
     // The always-draft rule stays.
     assert.match(m, /必ず下書きを作ってから渡す/)
+  }
+})
+
+test('カレンダーを読めなかった理由は、その回を終える操作の欄に書く（finish_prep は prep_summary、hand_over は note）', () => {
+  for (const m of [
+    inboxTriageFirstMessage({ id: 'interaction-aaaaaaaa', title: '打ち合わせの日程' }, 3),
+    followUpFirstMessage({ id: 'reply_request-aaaaaaaa', title: '打ち合わせの日程' }, 3),
+  ]) {
+    const line = m.split('\n').find(l => l.includes('read: false'))
+    assert.ok(line, m)
+    assert.match(line, /finish_prep なら prep_summary、hand_over なら note/)
+    assert.doesNotMatch(line, /、prep_summary にカレンダーを読めなかった理由/)
   }
 })

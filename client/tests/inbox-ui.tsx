@@ -192,7 +192,7 @@ const CONTACT_DRAFT_ID = 'outbound_message-prev01a'
 // `&risky=first|files`: the reply goes to an address never written to before, or carries a file (the confirm step).
 const RISKY = params.get('risky')
 const contactDraft: OutboundMailView = {
-  id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example',
+  id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example', byMe: true,
   to: [{ ref: `r${'9'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'thread', firstTime: false }], cc: [],
   subject: 'Re: 見積のご相談', body: '鈴木様\n\nお問い合わせありがとうございます。\n20名分の見積を、金曜日までにお送りします。\n\n阿部',
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-12-01T02:00:00Z',

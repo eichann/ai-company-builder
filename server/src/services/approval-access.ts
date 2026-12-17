@@ -20,7 +20,7 @@ import type { Member } from './access'
 import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
 import { BY_PLACE, MAIL_DERIVED_TYPES, MAIL_RECEIPT_TYPE, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
-import { mailReading, type MailReading, type MailVisibility } from '../../shared/core/mail-visibility'
+import { mailReading, receiptReading, type MailReading, type MailVisibility } from '../../shared/core/mail-visibility'
 import { normalizeEmail } from '../../shared/core/mail'
 
 export const APPROVAL_TYPE = 'approval'
@@ -260,9 +260,9 @@ const NARROWEST: MailReadingDeps = { visibility: () => 'parties', emailOf: () =>
  *   change applies to every mail already sent): its parties — the sender (`requested_by`) and every member whose ACB
  *   email is in To / CC of a version whose send started — read all of it; the others at its place all of it (A), only
  *   that it was sent (B, `stub`) or nothing (C);
- * - a sent mail's 「やりとり」 (`outbound_mails.receipt_id`) exactly as its mail — except that a member a received message
- *   on it reached (their reply to us; `inbox.reachedOf`) reads it in full: received mail is never narrowed by the
- *   setting; any other interaction as before (true);
+ * - a sent mail's 「やりとり」 (`outbound_mails.receipt_id`) by `receiptReading`: exactly as its mail until their reply is
+ *   on it (`inbox.receivedOn`); from then on in full only by a member a received message on it reached (`inbox.reachedOf`),
+ *   and at most as a stub by everyone else — received mail is its recipients' alone; any other interaction as before (true);
  * - a 返事のお願い (`MAIL_DERIVED_TYPES`) made from a 「やりとり」 (its `interaction` link) exactly as that 「やりとり」; any
  *   other as before (true).
  */
@@ -300,30 +300,39 @@ export function concernedReadingOf(companyData: CompanyDataSource, approval: Pic
     }
     /** Receipts a received message on them reached this member on: read in full whatever the setting. */
     const reached = new Set<string>()
+    /** Receipts holding a received message: the AI wrote its title / reason from their words — at most a stub for others. */
+    const received = new Set<string>()
     const decideReceipts = (ids: string[]): void => {
       for (let i = 0; i < ids.length; i += PRIME_CHUNK) {
         const chunk = ids.slice(i, i + PRIME_CHUNK)
         for (const id of chunk) receipts.set(id, null)
         const of = handle.outbound.receiptsOf(chunk)
         for (const r of of) receipts.set(r.receiptId, r.messageId)
-        if (of.length > 0) for (const id of handle.inbox.reachedOf(of.map(r => r.receiptId), member.userId)) reached.add(id)
+        if (of.length > 0) {
+          for (const id of handle.inbox.reachedOf(of.map(r => r.receiptId), member.userId)) reached.add(id)
+          for (const id of handle.inbox.receivedOn(of.map(r => r.receiptId))) received.add(id)
+        }
       }
       const of = [...new Set(ids.map(id => receipts.get(id)).filter((m): m is string => !!m && !mails.has(m)))]
       if (of.length > 0) decideMails(of)
     }
-    const receiptReading = (id: string): MailReading | 'other' => {
+    /** `ownWork`: a 返事のお願い of this member's (its assignee) — theirs to finish, read as its mail whatever came in. */
+    const readingOfReceipt = (id: string, ownWork = false): MailReading | 'other' => {
       if (!receipts.has(id)) decideReceipts([id])
       const of = receipts.get(id)
       if (!of) return 'other'
-      return reached.has(id) ? 'full' : (mails.get(of) ?? null)
+      return receiptReading(mails.get(of) ?? null, reached.has(id), received.has(id) && !ownWork)
     }
     /** Per 返事のお願い: the 「やりとり」 it was made from (its `interaction` link), or null. */
     const derivedFrom = new Map<string, string | null>()
+    /** The 返事のお願い this member is the assignee of. */
+    const ownDerived = new Set<string>()
     const decideDerived = (ids: string[]): void => {
       for (let i = 0; i < ids.length; i += PRIME_CHUNK) {
         const chunk = ids.slice(i, i + PRIME_CHUNK)
         for (const id of chunk) derivedFrom.set(id, null)
         for (const l of records.linksFrom(chunk)) if (l.name === MAIL_RECEIPT_TYPE && l.targetId && !derivedFrom.get(l.sourceId)) derivedFrom.set(l.sourceId, l.targetId)
+        for (const f of records.stateFields(chunk, ['assignee'])) if (f.values.assignee === member.userId) ownDerived.add(f.recordId)
       }
       const from = [...new Set(ids.map(id => derivedFrom.get(id)).filter((m): m is string => !!m && !receipts.has(m)))]
       if (from.length > 0) decideReceipts(from)
@@ -333,11 +342,13 @@ export function concernedReadingOf(companyData: CompanyDataSource, approval: Pic
         if (!mails.has(row.id)) decideMails([row.id])
         return mails.get(row.id) ?? null
       }
-      if (row.type === MAIL_RECEIPT_TYPE) return receiptReading(row.id)
+      if (row.type === MAIL_RECEIPT_TYPE) return readingOfReceipt(row.id)
       if (MAIL_DERIVED_TYPES.includes(row.type)) {
         if (!derivedFrom.has(row.id)) decideDerived([row.id])
         const from = derivedFrom.get(row.id)
-        return from ? receiptReading(from) : 'other'
+        // Its assignee (the sender, whose 返事待ち it is) keeps it: their own AI reads the thread only with their own
+        // mailbox, so nothing of a reply that did not reach them is written on it (Codex review of F01).
+        return from ? readingOfReceipt(from, ownDerived.has(row.id)) : 'other'
       }
       return 'other'
     }

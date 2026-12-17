@@ -9,7 +9,7 @@
  * (`<userData>/after-meeting/<company>/<occurrence>.json`: what was handed to a consultation, when, so nothing is applied twice).
  */
 import { RECORD_ID_RE } from '../../shared/core/records'
-import { SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_TARGET, SET_WATCH_UPDATES_MAX, SET_WATCH_UPDATE_TARGETS, SET_WATCH_UPDATES_VERSION, type SetUpdateItem, type SetUpdateValue } from './ai-turn-steps/set-watch'
+import { normalizeSetItemValue, setItemValueKind, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_TARGET, SET_WATCH_UPDATES_MAX, SET_WATCH_UPDATE_TARGETS, SET_WATCH_UPDATES_VERSION, type SetUpdateItem, type SetUpdateValue } from './ai-turn-steps/set-watch'
 
 export const AFTER_MEETING_RESULT_FILE = 'result.json'
 export const AFTER_MEETING_RESULT_VERSION = 1
@@ -183,7 +183,10 @@ export function readProposalFile(text: string): { meetingId: string; items: SetU
     if (!(SET_WATCH_UPDATE_TARGETS as readonly unknown[]).includes(x.書き先) || !ONE_LINE(x.取引, 100) || !itemFits(x.書き先, x.項目) || !isUpdateValue(x.値)) return { problem: 'shape' }
     if (x.根拠 !== undefined && (typeof x.根拠 !== 'string' || x.根拠.length > 2000)) return { problem: 'shape' }
     if (x.理由 !== undefined && (typeof x.理由 !== 'string' || x.理由.length > 300)) return { problem: 'shape' }
-    const item: SetUpdateItem = { 書き先: x.書き先 as UpdateTarget, 取引: x.取引 as string, 項目: x.項目 as string, 値: x.値 as SetUpdateValue, ...(typeof x.根拠 === 'string' ? { 根拠: x.根拠 } : {}), ...(typeof x.理由 === 'string' ? { 理由: x.理由 } : {}) }
+    // A 金額 written as plain digits becomes the number here, where the card receives it (H10); one that is not stays as
+    // written, and the card names the problem and does not apply it (`valueProblem`).
+    const 値 = normalizeSetItemValue(setItemValueKind(x.書き先, x.項目), x.値 as SetUpdateValue)
+    const item: SetUpdateItem = { 書き先: x.書き先 as UpdateTarget, 取引: x.取引 as string, 項目: x.項目 as string, 値, ...(typeof x.根拠 === 'string' ? { 根拠: x.根拠 } : {}), ...(typeof x.理由 === 'string' ? { 理由: x.理由 } : {}) }
     const key = itemKey(item)
     if (seen.has(key)) return { problem: 'shape' }
     seen.add(key)

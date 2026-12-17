@@ -76,7 +76,7 @@ function named<T>(c: Context, member: Member, result: Outcome<T>) {
 
 recordsAiRoute.get('/types', aiReads, (c) => {
   const h = c.var.holder
-  return answer(c, records.types(h.member))
+  return answer(c, records.types(h.member, h.run?.id))
 })
 
 recordsAiRoute.get('/my-turn', aiReads, (c) => {

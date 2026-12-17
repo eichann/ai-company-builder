@@ -8,8 +8,8 @@ import { z } from 'zod'
 import { dayOfWeek } from '../../../../shared/core/business-days'
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import {
-  candidatesReadSpan, CANDIDATES_MAX, checkCandidates, DEFAULT_SCHEDULING_SETTINGS, pickCandidate, proposalsReadSpan, proposeSlots,
-  type CandidateWhy, type Interval, type SchedulingContext, type SchedulingSettings,
+  candidatesOutcome, candidatesReadSpan, CANDIDATES_MAX, checkCandidates, DEFAULT_SCHEDULING_SETTINGS, pickCandidate, proposalsReadSpan, proposeSlots,
+  type CandidatesOutcome, type CandidateWhy, type Interval, type SchedulingContext, type SchedulingSettings,
 } from '../../../../shared/core/scheduling'
 import { SCHEDULE_LIMITS } from '../../../../shared/core/reply-schedule'
 import type { CalendarBusyView } from '../../../../shared/types/calendar'
@@ -32,6 +32,14 @@ export const CANDIDATE_WHY_WORDS: Readonly<Record<CandidateWhy, string>> = Objec
   'too-far': '先すぎる',
   invalid: '日時として読めない',
   'not-checked': 'カレンダーを確かめられなかった（ほかの候補から離れすぎ）',
+})
+
+/** What the AI is told to write, by what the other side's times came to (audit H06: one table, every outcome). */
+export const CANDIDATES_NOTE: Readonly<Record<CandidatesOutcome, string>> = Object.freeze({
+  chosen: '返事では chosen の日時でお受けすると書き（ほかの候補は書かない）、mail_draft_create に schedule: { date, start, end }（chosen の値）を付けてください。',
+  recheck: '確かめられなかった候補があります（ほかの候補から離れすぎ）。その候補だけで calendar_free_slots をもう一度呼んでください。それでも決まらなければ、日時は（要確認：日程）としてください。',
+  taken: '確かめられた候補は、どれも空いていません。返事では、こちらの都合が合わないことを伝え、calendar_free_slots を candidates なしで呼んで出た候補を書いてください。',
+  unreadable: '相手の候補は、どれも過ぎているか、先すぎるか、日時として読めません（candidates の why）。断る返事にはせず、日時は（要確認：日程）として、そのわけをメンバーに伝えてください（やることのまとめがあれば、そこにも書く）。',
 })
 
 /** Fixed words for a calendar that could not be read (no server text, no service named). */
@@ -135,15 +143,12 @@ export function createFreeSlotsTools(access: RecordTurnAccess, signal?: AbortSig
       }
       const checks = checkCandidates(input.candidates, busy, read, ctx)
       const chosen = pickCandidate(checks, settings)
+      const outcome = candidatesOutcome(checks)
       return json({
         read: true, mode: 'candidates', timeZone: ctx.timeZone,
         chosen: chosen ? slotForAi(chosen.slot, ctx.timeZone) : null,
         candidates: checks.map(c => ({ ...c.input, free: c.free, ...(c.free ? {} : { why: CANDIDATE_WHY_WORDS[c.why] }) })),
-        note: chosen
-          ? '返事では chosen の日時でお受けすると書き（ほかの候補は書かない）、mail_draft_create に schedule: { date, start, end }（chosen の値）を付けてください。'
-          : checks.some(c => !c.free && c.why === 'not-checked')
-            ? '確かめられなかった候補があります（ほかの候補から離れすぎ）。その候補だけで calendar_free_slots をもう一度呼んでください。それでも決まらなければ、日時は（要確認：日程）としてください。'
-            : '相手の候補はどれも空いていません。返事では、こちらの都合が合わないことを伝え、calendar_free_slots を candidates なしで呼んで出た候補を書いてください。',
+        outcome, note: CANDIDATES_NOTE[outcome],
       })
     }
     const span = proposalsReadSpan(base)

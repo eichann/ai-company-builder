@@ -115,6 +115,17 @@ export function sqliteTaskSettingsRepository(conn: Database.Database, companyId:
         ON CONFLICT(company_id, user_id) DO UPDATE SET choices = excluded.choices, updated_at = excluded.updated_at
       `).run(companyId, userId, choices, at)
     },
+    requiredWork() {
+      return (conn.prepare('SELECT kind, work_id FROM required_work WHERE company_id = ? ORDER BY kind, work_id')
+        .all(companyId) as Array<{ kind: 'job' | 'plugin-step'; work_id: string }>).map(r => ({ kind: r.kind, id: r.work_id }))
+    },
+    setRequiredWork(kind, id, required, by, at) {
+      if (!required) {
+        conn.prepare('DELETE FROM required_work WHERE company_id = ? AND kind = ? AND work_id = ?').run(companyId, kind, id)
+        return
+      }
+      conn.prepare('INSERT OR IGNORE INTO required_work (company_id, kind, work_id, set_by, set_at) VALUES (?, ?, ?, ?, ?)').run(companyId, kind, id, by, at)
+    },
     absencesFrom(day) {
       return (conn.prepare(`
         SELECT ${ABSENCE_COLUMNS} FROM member_absences

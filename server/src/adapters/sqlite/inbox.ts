@@ -6,16 +6,17 @@ import type Database from 'better-sqlite3'
 import type { ScheduleState } from '../../../shared/core/reply-schedule'
 import type { InboxChannel, InboxConnectionRow, InboxGapRow, InboxMessageRow, InboxRepository, InboxScheduleRow } from '../../ports/inbox'
 
-type MessageRow = { channel: string; message_id: string; interaction_id: string; direction: string; occurred_at: string; seen_at: string; source_ref: string | null; reporter_id: string | null }
+type MessageRow = { channel: string; message_id: string; interaction_id: string; direction: string; occurred_at: string; seen_at: string; source_ref: string | null; reporter_id: string | null; from_digest: string | null }
 type ConnectionRow = { user_id: string; channel: string; connected_at: string; checked_until: string; left_cursor: string | null }
 type GapRow = { user_id: string; channel: string; gap_from: string; gap_to: string; noted_at: string }
 
-const MESSAGE_COLS = 'channel, message_id, interaction_id, direction, occurred_at, seen_at, source_ref, reporter_id'
+const MESSAGE_COLS = 'channel, message_id, interaction_id, direction, occurred_at, seen_at, source_ref, reporter_id, from_digest'
 const CONNECTION_COLS = 'user_id, channel, connected_at, checked_until'
 const CONNECTION_READ_COLS = `${CONNECTION_COLS}, left_cursor`
 const message = (r: MessageRow): InboxMessageRow => ({
   channel: r.channel as InboxChannel, messageId: r.message_id, interactionId: r.interaction_id,
   direction: r.direction as 'in' | 'out', occurredAt: r.occurred_at, seenAt: r.seen_at, sourceRef: r.source_ref ?? null, reporterId: r.reporter_id ?? null,
+  fromDigest: r.from_digest ?? null,
 })
 const connection = (r: ConnectionRow): InboxConnectionRow => ({
   userId: r.user_id, channel: r.channel as InboxChannel, connectedAt: r.connected_at, checkedUntil: r.checked_until, leftCursor: r.left_cursor ?? null,
@@ -72,8 +73,8 @@ export function sqliteInboxRepository(conn: Database.Database, companyId: string
         .map(r => r.source_ref)
     },
     insertMessage(row) {
-      const r = conn.prepare(`INSERT OR IGNORE INTO inbox_messages (company_id, ${MESSAGE_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(companyId, row.channel, row.messageId, row.interactionId, row.direction, row.occurredAt, row.seenAt, row.sourceRef, row.reporterId ?? null)
+      const r = conn.prepare(`INSERT OR IGNORE INTO inbox_messages (company_id, ${MESSAGE_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, row.channel, row.messageId, row.interactionId, row.direction, row.occurredAt, row.seenAt, row.sourceRef, row.reporterId ?? null, row.fromDigest ?? null)
       return r.changes === 1
     },
     addReached(interactionId, userIds) {
@@ -86,6 +87,11 @@ export function sqliteInboxRepository(conn: Database.Database, companyId: string
       return (conn.prepare(`SELECT interaction_id FROM inbox_message_reached WHERE company_id = ? AND user_id = ? AND interaction_id IN (SELECT value FROM json_each(?))
           UNION SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND reporter_id = ? AND direction = 'in' AND interaction_id IN (SELECT value FROM json_each(?))`)
         .all(companyId, userId, ids, companyId, userId, ids) as Array<{ interaction_id: string }>).map(r => r.interaction_id)
+    },
+    receivedOn(interactionIds) {
+      if (interactionIds.length === 0) return []
+      return (conn.prepare(`SELECT DISTINCT interaction_id FROM inbox_messages WHERE company_id = ? AND direction = 'in' AND interaction_id IN (SELECT value FROM json_each(?))`)
+        .all(companyId, JSON.stringify(interactionIds)) as Array<{ interaction_id: string }>).map(r => r.interaction_id)
     },
 
     connection(userId, channel) {
@@ -152,6 +158,7 @@ export function sqliteInboxRepository(conn: Database.Database, companyId: string
       if (change.entryVersion !== undefined) cols.push(['entry_version', change.entryVersion])
       if (change.attempts !== undefined) cols.push(['attempts', change.attempts])
       if (change.nextTryMs !== undefined) cols.push(['next_try_ms', change.nextTryMs])
+      if (change.createdAt !== undefined) cols.push(['created_at', change.createdAt])
       const set = [...cols.map(([c]) => `${c} = ?`), 'updated_at = ?'].join(', ')
       return conn.prepare(`UPDATE inbox_schedules SET ${set} WHERE company_id = ? AND interaction_id = ? AND state IN (${from.map(() => '?').join(', ')})`)
         .run(...cols.map(([, v]) => v), at, companyId, interactionId, ...from).changes === 1
