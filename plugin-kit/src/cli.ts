@@ -2,7 +2,8 @@
  * acb-kit: the FDE's commands for a business plugin.
  *
  *   acb-kit create <id> [--label 名前] [--dir .]      a new plugin <id>@0.1.0 and <id>.sample.json from the sample
- *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github]
+ *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github] [--waivers f]
+ *                                                    (warnings accepted in writing: acb-kit.waivers.json, waivers.ts)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
  *   acb-kit test-ui <version folder> --data f [--specs dir]
  *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
@@ -17,6 +18,7 @@ import { createPlugin, syncParts } from './create'
 import { loadPlugin } from './load'
 import { renderPreview } from './preview'
 import { startPreviewServer } from './preview-server'
+import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -28,7 +30,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['data', 'dir', 'label', 'port', 'specs'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['data', 'dir', 'label', 'port', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -55,10 +57,19 @@ function printFindings(dir: string, findings: Finding[], github: boolean): void 
     for (const f of findings.filter(x => x.severity === sev)) {
       console.log(`${MARK[sev]} [${f.rule}] ${f.where}\n    ${f.message}`)
       if (github && sev !== 'info') {
-        const file = /^(?:plugin\.yaml|types\/|steps\/|ui\/)/.test(f.where) ? `${dir.replace(/\/+$/, '')}/${f.where.split(/[: ]/)[0]}` : dir
+        const file = f.rule === 'waiver' ? WAIVERS_FILE
+          : /^(?:plugin\.yaml|types\/|steps\/|ui\/)/.test(f.where) ? `${dir.replace(/\/+$/, '')}/${f.where.split(/[: ]/)[0]}` : dir
         console.log(`::${sev === 'error' ? 'error' : 'warning'} file=${file},title=acb-kit ${f.rule}::${f.message.replace(/\n/g, ' ')}`)
       }
     }
+  }
+}
+
+/** Waived warnings stay visible on every run, with the reason written for them. */
+function printWaived(waived: Waived[], github: boolean): void {
+  for (const { finding: f, reason } of waived) {
+    console.log(`○ 理由を書いて通す [${f.rule}] ${f.where}\n    ${f.message}\n    理由: ${reason}`)
+    if (github) console.log(`::notice title=acb-kit ${f.rule}（理由を書いて通す）::${f.where}: ${reason.replace(/\n/g, ' ')}`)
   }
 }
 
@@ -76,14 +87,19 @@ async function main(): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit check <版のフォルダ> [--data 見本.json]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       const r = checkFolder(pos[0], data)
-      if (flags.json) { console.log(JSON.stringify({ findings: r.findings, fingerprint: r.fingerprint }, null, 2)) } else {
-        printFindings(pos[0], r.findings, flags.github === true)
-        const errors = r.findings.filter(f => f.severity === 'error').length
-        const warnings = r.findings.filter(f => f.severity === 'warning').length
-        console.log(`\n${r.pkg.folderName}: 直すところ ${errors} / 確かめるところ ${warnings}${data ? '' : '（見本データなし: 役割は確かめていません）'}`)
+      const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])
+      let findings = r.findings
+      let waived: Waived[] = []
+      if (waiverPath) ({ findings, waived } = applyWaiverFile(waiverPath, r.pkg.folderName, r.findings))
+      if (flags.json) { console.log(JSON.stringify({ findings, waived, fingerprint: r.fingerprint }, null, 2)) } else {
+        printFindings(pos[0], findings, flags.github === true)
+        printWaived(waived, flags.github === true)
+        const errors = findings.filter(f => f.severity === 'error').length
+        const warnings = findings.filter(f => f.severity === 'warning').length
+        console.log(`\n${r.pkg.folderName}: 直すところ ${errors} / 確かめるところ ${warnings}${waived.length ? ` / 理由を書いて通したもの ${waived.length}` : ''}${data ? '' : '（見本データなし: 役割は確かめていません）'}`)
         if (r.fingerprint && r.manifest) console.log(`指紋（fingerprint v2）: ${r.fingerprint}\n運用担当の plugins.lock の行: <このリポジトリ> ${r.manifest.id}@${r.manifest.version} ${r.fingerprint}`)
       }
-      const failing = r.findings.filter(f => f.severity === 'error' || (flags.strict && f.severity === 'warning'))
+      const failing = findings.filter(f => f.severity === 'error' || (flags.strict && f.severity === 'warning'))
       return failing.length > 0 ? 1 : 0
     }
     case 'preview': {

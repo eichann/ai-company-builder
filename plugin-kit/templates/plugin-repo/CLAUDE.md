@@ -15,13 +15,14 @@ The core app is not changed here. The kit (`plugin-kit/` of the public core, ver
 <id>.sample.json           the sample company: people, roles, settings, records (fictional names only)
 <id>@<version>.sample.json optional: a released version's own sample, kept when the current one moves on
 tests/ui/*.spec.ts         optional screen tests (Playwright, on the kit's fixtures)
+acb-kit.waivers.json       optional: warnings let through, each with its rule, location and reason
 .acb-core-ref              the core commit (40-character id) the kit is taken from
 ```
 
 ## Commands (from the core checkout)
 
 ```bash
-node plugin-kit/bin/acb-kit.mjs check   <path>/<id>@<version>        # must show 0 errors before a PR
+node plugin-kit/bin/acb-kit.mjs check   <path>/<id>@<version> --strict   # CI: 0 errors and 0 warnings
 node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version>        # who acts next, what starts by itself
 node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version> --serve   # the screens in the app's frame
 node plugin-kit/bin/acb-kit.mjs test-ui <path>/<id>@<version> [--specs tests/ui]
@@ -38,6 +39,11 @@ node plugin-kit/bin/acb-kit.mjs test-ui <path>/<id>@<version> [--specs tests/ui]
   person can take there that moves the record on (who: a person, via: screen or plugin, to: another state).
 - Every role the flow uses must have a holder in the sample company.
 - Settings are declared but the core does not read them yet: do not rely on a setting's value.
+- CI fails on warnings (「! 確かめる」) too. Fix a warning; only when it is accepted on purpose, add an entry to
+  `acb-kit.waivers.json` (`{ "<id>@<version>": [ { "rule": "…", "where": "…", "reason": "…" } ] }`, rule and where
+  exactly as the check prints `[rule] where`). The reason is required and printed on every run. An entry with no
+  reason, one that matches no warning any more, or one for an error fails the check. Never waive to get a PR green
+  without a reason the reviewer would accept.
 - To change a released version, copy the folder to a new version and change that.
 - Names in the sample company and the screens are fictional. Never put a real customer's or
   member's name, an address or a key in this repository.

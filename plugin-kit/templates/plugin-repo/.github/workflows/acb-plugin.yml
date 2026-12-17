@@ -3,6 +3,9 @@
 # On a pull request: every version folder not yet released (`<id>@<version>/` without its tag) is checked by
 # the kit (acb-kit check --strict) and its screens are tested in the app's frame on the fake bridge
 # (acb-kit test-ui). Make "plugin" a required check in the branch protection: a PR that fails cannot merge.
+# --strict: a warning (「! 確かめる」) fails too. A warning accepted on purpose is let through only by an entry in
+# acb-kit.waivers.json (rule + location + reason), printed with the check; an entry without a reason or one that no
+# longer matches a warning fails the run.
 # A version folder already released (its tag `<id>@<version>` exists) may not change: a fix is a new version.
 #
 # On main: a released folder that differs from its tag fails the run; each new version is checked again,

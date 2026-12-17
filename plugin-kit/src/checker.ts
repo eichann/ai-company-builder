@@ -29,6 +29,8 @@ import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } fr
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'sample-data'
+  /** A problem of the plugin repository's waiver file (waivers.ts). */
+  | 'waiver'
 
 export interface Finding {
   rule: RuleId
