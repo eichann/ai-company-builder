@@ -49,7 +49,7 @@ test('a guarded type name belongs to one gate file, and every gate file is liste
 })
 
 const FIXTURES = path.join(DIR, 'fixtures')
-async function lintFixture(file, types) {
+async function lintFixture(file, types, rule = 'no-cast-into-guarded-type') {
   const eslint = new ESLint({
     cwd: FIXTURES,
     overrideConfigFile: true,
@@ -57,7 +57,7 @@ async function lintFixture(file, types) {
       files: ['**/*.ts'],
       languageOptions: { parser: tseslint.parser, parserOptions: { project: path.join(FIXTURES, 'tsconfig.json'), tsconfigRootDir: FIXTURES } },
       plugins: { guardrails },
-      rules: { 'guardrails/no-cast-into-guarded-type': ['error', { types }] },
+      rules: { [`guardrails/${rule}`]: ['error', { types }] },
     }],
   })
   const [result] = await eslint.lintFiles([path.join(FIXTURES, file)])
@@ -79,6 +79,18 @@ test('守りの型は、ゲートのファイルの外で as・any・! を使っ
   assert.deepEqual(await lintFixture('elsewhere.ts', {}), [])
 })
 
+test('守りの型の switch は、default では済ませず、どの場合も case に書く（試験用の型で）', async () => {
+  const types = { CheckedSendOutcome: 'shared/guardrails/fixtures/gate.ts', CheckedState: 'shared/guardrails/fixtures/gate.ts' }
+  const rule = 'exhaustive-switch-on-guarded-type'
+  const messages = await lintFixture('switches.ts', types, rule)
+  assert.deepEqual(messages.filter(m => !m.ruleId), [], 'the fixture parses with type information')
+  const reported = [...new Set(messages.map(m => m.line))].sort((a, b) => a - b)
+  assert.deepEqual(reported, markedLines('switches.ts', 'CHEAT'))
+  assert.ok(messages.every(m => m.ruleId === `guardrails/${rule}`))
+  assert.match(messages.find(m => m.line === markedLines('switches.ts', 'CHEAT')[1]).message, /Missing: undefined\./)
+  assert.deepEqual(await lintFixture('switches.ts', {}, rule), [])
+})
+
 test('the server and the app lint their code with the guarded types of gates.mjs (and the server with the typed rules)', async () => {
   for (const [pkg, file] of [['server', 'src/services/records.ts'], ['client', 'electron/private-read-guard.ts']]) {
     const eslint = new ESLint({ cwd: path.join(ROOT, pkg) })
@@ -86,6 +98,7 @@ test('the server and the app lint their code with the guarded types of gates.mjs
     const [level, options] = config.rules['guardrails/no-cast-into-guarded-type']
     assert.equal(level, 2, `${pkg}: the rule is an error`)
     assert.deepEqual(options, { types: GUARDED_TYPES })
+    assert.deepEqual(config.rules['guardrails/exhaustive-switch-on-guarded-type'], [2, { types: GUARDED_TYPES }], `${pkg}: the switch rule is an error`)
     if (pkg === 'server') {
       assert.equal(config.rules['@typescript-eslint/no-floating-promises'][0], 2)
       assert.equal(config.rules['@typescript-eslint/switch-exhaustiveness-check'][0], 2)

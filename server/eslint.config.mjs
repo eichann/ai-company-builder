@@ -28,7 +28,7 @@ export default tseslint.config(
 
   // Typed lint for the server's code (type information from tsconfig.json; tests stay untyped):
   // - a switch over a union handles every member or has a default (a new state is never skipped
-  //   silently), and a promise is awaited, returned or handed to .catch / `void` on purpose (a send or a
+  //   silently; over a checked value a default does not count, every case is named), and a promise is awaited, returned or handed to .catch / `void` on purpose (a send or a
   //   write that fails is never lost silently). The code had none of either on 2026-12-18.
   // - checked values (shared/guardrails/gates.mjs): only a type's gate file may make one.
   {
@@ -41,6 +41,7 @@ export default tseslint.config(
       '@typescript-eslint/switch-exhaustiveness-check': ['error', { considerDefaultExhaustiveForUnions: true, requireDefaultForNonUnion: false }],
       '@typescript-eslint/no-floating-promises': 'error',
       'guardrails/no-cast-into-guarded-type': ['error', { types: GUARDED_TYPES }],
+      'guardrails/exhaustive-switch-on-guarded-type': ['error', { types: GUARDED_TYPES }],
     },
   },
 

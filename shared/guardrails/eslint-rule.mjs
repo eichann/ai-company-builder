@@ -124,4 +124,65 @@ export const noCastIntoGuardedType = {
   },
 }
 
-export default { meta: { name: 'acb-guardrails' }, rules: { 'no-cast-into-guarded-type': noCastIntoGuardedType } }
+// ESLint rule `guardrails/exhaustive-switch-on-guarded-type` (owner, 2026-12-18): a switch over a
+// guarded type — its value is one (`switch (status)`), or is read from one (`switch (outcome.kind)`) —
+// names every member of the union in a `case`. A `default:` does not count: when the gate file adds a
+// member (a new outcome of a send, a new kind of reader), every switch over it must say what to do
+// instead of quietly falling into the default. Other switches keep `default` (the typed
+// `switch-exhaustiveness-check` with considerDefaultExhaustiveForUnions). Typed lint only; a value
+// that is not a finite union (a string, a number) is left alone. Same option as above; it applies in
+// the gate file too.
+const UNIT = 128 | 256 | 512 | 1024 | 2048 | 8192 | 32768 | 65536 // ts.TypeFlags: literals, enum members, unique symbol, undefined, null
+
+export const exhaustiveSwitchOnGuardedType = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'A switch over a guarded type names every member in a case; a default does not count.' },
+    schema: noCastIntoGuardedType.meta.schema,
+    messages: {
+      missing: 'This switch reads {{name}} (a checked value of {{gate}}): name every case — a default does not count. Missing: {{missing}}.',
+    },
+  },
+  create(context) {
+    const types = context.options[0]?.types ?? {}
+    const names = new Set(Object.keys(types))
+    const services = context.sourceCode.parserServices
+    if (names.size === 0 || !services?.program || !services.esTreeNodeToTSNodeMap) return {}
+    const checker = services.program.getTypeChecker()
+    const tsNode = node => services.esTreeNodeToTSNodeMap.get(node)
+    const typeOf = node => checker.getTypeAtLocation(tsNode(node))
+    const membersOf = type => (type.isUnion() ? type.types : [type])
+    // The guarded names of a value: its type, and the type written where it is declared (an optional
+    // `last?: Guarded` or a narrowed variable loses the alias name in the type alone).
+    const guardedOf = (node, found) => {
+      for (const n of guardedNamesOfType(typeOf(node), names)) found.add(n)
+      const t = tsNode(node)
+      const s = t && checker.getSymbolAtLocation(t.name ?? t)
+      for (const d of s?.declarations ?? []) if (d.type) guardedNamesOfTsTypeNode(d.type, checker, names, found)
+    }
+    return {
+      SwitchStatement(node) {
+        // The guarded types the switched value is, or is read from (`a.b.kind`: a.b, then a).
+        const found = new Set()
+        const unwrap = x => (x.type === 'ChainExpression' || x.type === 'TSNonNullExpression' ? unwrap(x.expression) : x)
+        for (let e = unwrap(node.discriminant); ; e = unwrap(e.object)) {
+          guardedOf(e, found)
+          if (e.type !== 'MemberExpression') break
+        }
+        if (!found.size) return
+        const members = membersOf(typeOf(node.discriminant))
+        if (!members.every(t => t.flags & UNIT)) return
+        const listed = new Set(node.cases.filter(c => c.test).flatMap(c => membersOf(typeOf(c.test)).map(t => checker.typeToString(t))))
+        const missing = members.map(t => checker.typeToString(t)).filter(k => !listed.has(k))
+        if (!missing.length) return
+        const name = [...found][0]
+        context.report({ node: node.discriminant, messageId: 'missing', data: { name, gate: types[name], missing: missing.join(', ') } })
+      },
+    }
+  },
+}
+
+export default {
+  meta: { name: 'acb-guardrails' },
+  rules: { 'no-cast-into-guarded-type': noCastIntoGuardedType, 'exhaustive-switch-on-guarded-type': exhaustiveSwitchOnGuardedType },
+}

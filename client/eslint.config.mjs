@@ -107,6 +107,8 @@ export default tseslint.config(
     plugins: { guardrails },
     rules: {
       'guardrails/no-cast-into-guarded-type': ['error', { types: GUARDED_TYPES }],
+      // A switch over a checked value names every case; a default does not count (typed: runs once a checked type exists).
+      'guardrails/exhaustive-switch-on-guarded-type': ['error', { types: GUARDED_TYPES }],
     },
   },
   ...(TYPED_EVERYWHERE ? [{

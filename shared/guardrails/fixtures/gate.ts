@@ -13,3 +13,7 @@ export function checkRow(row: GuardrailFixtureRow, reader: string): CheckedFixtu
 export function show(row: CheckedFixture<GuardrailFixtureRow>): string {
   return row.id
 }
+
+/** Fixture types for the switch rule: what a send came to, and a row's state, made only here. */
+export type CheckedSendOutcome = { kind: 'sent' } | { kind: 'not-sent' } | { kind: 'unknown' }
+export type CheckedState = 'open' | 'closed' | undefined
