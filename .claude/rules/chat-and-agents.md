@@ -336,6 +336,17 @@ passage") ask **the current consultation's** AI, not a one-shot call: `chat.askT
   (owner's decision).
 - `agentProgressSummaries: true`: the running subagent row shows the latest
   `task_progress.summary` (`tool_use_id` = the Agent call). Codex has no subagent rows.
+- **「考えたこと」 has words** (owner's screenshot 2026-12-17, app 0.8.x: many folds that opened onto nothing): a
+  consultation's turn passes the flag setting `showThinkingSummaries: true`; left to the default, newer models send their
+  thinking `omitted` (an empty block with a signature). Measured on CLI 2.1.347: Fable 5, Opus 5.5, Opus 4.6 and Haiku
+  return a summary with it (Sonnet may not think at all). Not the SDK's `thinking: { display: 'summarized' }`: it becomes
+  `--thinking-display`, which a CLI before 2.1.94 refuses at start (「unknown option」, measured on 2.1.76; the app has no
+  Claude CLI floor for chat), while an unknown setting is ignored. An unattended step keeps the CLI default. Whatever any agent sends, the
+  renderer draws a reasoning part with no words only as 「考えています…」 while it is the reply's latest part, and never
+  shows, counts or folds it otherwise, nor lets it split a run of tool rows (`toolRows.ts` `hasThinkingWords` /
+  `planParts`, `turnSummary.ts`, `MessageParts.tsx`; the history keeps no empty thinking, so a restored reply reads the
+  same). Tests: `tests/agent-connection.test.ts`, `src/features/chat/tool-rows.test.ts` 「thinking with no words…」,
+  `tests/ui/chat-panel.spec.ts` 「thinking with no words…」 (mutation-checked).
 - Defaults for members who never chose come from the registry (Opus 5.5 + effort medium;
   `src/shared/lib/aiModels.ts` is a view of the Claude Code entry); only an explicit choice is saved;
   Codex keeps its own default effort.
