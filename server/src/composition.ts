@@ -802,6 +802,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     sourceSlots, serviceRecords, fixedPayloads, minutes, pluginImport, taskSettings,
     roleProviders: coreConnectors.roleProviders,
     inboxOn: featureOn('inbox'),
+    // The inbox lane is built below; called only after construction (a draft's view).
+    scheduleOnCalendar: (companyId, userId, interactionId) => inboxLane.inbox.replyTimeWouldBePut(companyId, userId, interactionId),
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
     mailReadNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.gmailReadonly),

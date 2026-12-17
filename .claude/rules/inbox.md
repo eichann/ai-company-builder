@@ -578,13 +578,21 @@ A scheduling message is answered from the member's own free time, and the time h
 - **Drafting** (`replyDraftSteps`, `client/shared/ai-turn-steps/inbox-triage.ts`, also the follow-up's): before writing,
   `calendar_free_slots` (ACB's own tool, `calendar.md` "Free slots for the AI") — their times offered → the earliest free
   one (`chosen`), the reply accepts it and `mail_draft_create` / `mail_draft_update` carries `schedule: { date, start, end }`;
-  asked for ours → three proposals written in the reply, **no `schedule`** (nothing is settled until they pick, and a later
-  reply that takes their pick settles nothing either: no holds, no automatic creation); not readable → no time,
-  「（要確認：日程）」 in the body and the reason in `prep_summary`. The always-draft rule holds.
+  asked for ours → three proposals written in the reply, **no `schedule`** (proposals hold and settle nothing by
+  themselves: no tentative holds. When they pick one and her own reply accepting it answers a 返事のお願い of hers, her AI
+  reads that reply as for any of hers — "A meeting time settled by her reply" — and the time may be put, under the same
+  conditions; consistency audit 2026-12-17 M03); their times all past, too far or not readable (`candidatesOutcome`
+  `unreadable`, `shared/core/scheduling.ts`) → never 「こちらの都合が合わない」, the date 「（要確認：日程）」 (audit H06); not
+  readable → no time, 「（要確認：日程）」 in the body and the reason in `prep_summary`. The always-draft rule holds.
+  **An update gives `schedule` again** every time (`mail_draft_update`'s description, and `aiMailSummary` shows the
+  draft's `schedule` with that instruction: a version without it settles none; audit H05).
 - **Part of the fixed content** (`MailContent.schedule` / `ChatReplyContent.schedule` in `mailContentCanonical` /
   `chatReplyCanonical`, `outbound-mail.md` "Replies"): so the hash she confirms covers it — an AI update that changes only
   the time is a new hash, and a card shown before cannot send it. Shown on the card (「このまま送ると、12/23 10:00–10:30 を
-  あなたのカレンダーに入れます…」, `OutboundMailView.schedule`). Accepted only from the AI, only on a reply to a 連絡,
+  あなたのカレンダーに入れます…」, `OutboundMailView.schedule`) **only when sending it would** — `scheduleOnCalendar`, the
+  inbox's `replyTimeWouldBePut` (the inbox on, a 返事のお願い she still owes on it — 準備中 / 対応中 —, the calendar writable,
+  自動で進める on, no time read before), on her own draft only; else 「この返事は 12/23 10:00–10:30 でお受けします。カレンダーには
+  入りません（…）。必要なら、ご自分で入れてください。」 (audit H04; absent = not promised). Accepted only from the AI, only on a reply to a 連絡,
   strictly `{ date, start, end }` (`parseDraftSchedule`) and a time `settledSlot` takes now (`draftScheduleSlot`), else 400
   `MAIL_INVALID`, nothing made. Every new version has its own: **a person's edit makes a version without one**, and so does
   an AI update that does not give it again. No column: a draft without one keeps its canonical text and hash.
@@ -598,8 +606,10 @@ A scheduling message is answered from the member's own free time, and the time h
   once that message was seen (`createdAt >= seenAt`), the time she sent settles it the same way; a reading an earlier reply
   started is left to her AI (as in the other order).
 - Limits (Codex review, left as they are): a Slack 「送られていた」 whose message `ts` is unknown tells nothing (`ReplySent` is
-  not sent), so its time is read by her AI from her own message when it comes in; proposals carry no time, but her AI's
-  reading of a later reply that takes their pick may still settle one (the reading is the existing #1247 rule). The
+  not sent), so its time is read by her AI from her own message when it comes in; proposals carry no time, and her AI's
+  reading of a later reply that takes their pick may settle one (the #1247 rule, above). The card's forecast
+  (`scheduleOnCalendar`) does not promise for a 返事のお願い already answered (返事待ち / 確かめ中): whether her reply ends it is
+  read when it is seen. The
   per-member order is per process (one server process). The conflict line, like 「カレンダーに予定を入れました」, is in the
   来た連絡's history, which its other readers see. An app from before this change does not show the time on the card (it
   is in the reply's text, which is what #1247 would read anyway).

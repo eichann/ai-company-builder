@@ -1516,6 +1516,24 @@ export function createInboxService(deps: InboxDeps) {
     awaitOwnMessage,
 
     /**
+     * Whether her reply to this 来た連絡, sent now, would have its meeting time put on her calendar (audit H04: the draft's card
+     * says so only then) — the conditions of `afterOwnReply`'s `readTime` as they stand before it goes: the inbox on, a 返事のお願い she
+     * still owes on it (what makes her reply an answer of hers), ACB may write her calendar, her 自動で進める on, and no
+     * time read for this 来た連絡 before (a row still `reading` is asked again). A forecast: what happens is decided when it is seen.
+     */
+    replyTimeWouldBePut(companyId: string, userId: string, interactionId: string): boolean {
+      if (!featureOn(companyId)) return false
+      if (!(deps.calendarWritable?.(companyId, userId) ?? false)) return false
+      if (!(deps.autoRunFor?.(companyId, userId) ?? true)) return false
+      const handle = handleOf(companyId)
+      const earlier = handle.inbox.schedule(interactionId)
+      if (earlier !== null && earlier.state !== 'reading') return false
+      // Owed by her (準備中 / 対応中): her reply moves it whatever it says. One she already answered (返事待ち, 確かめ中) moves
+      // only when the reply is read as ending it — not known before it goes, so not promised.
+      return replyRequestsOf(handle, interactionId).some(r => r.fields.assignee === userId && (r.state === 'preparing' || r.state === 'open'))
+    },
+
+    /**
      * The engine wrote an action (composition.ts `afterAct`): the person's 「もう返した」 (a reply ACB
      * cannot see) drops every reply draft for that 返事のお願い, as a reply seen in the thread does.
      */

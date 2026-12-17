@@ -170,7 +170,10 @@ calendar, checked through ACB's own tool — never an outside tool (a chat once 
   call this tool for a scheduling message; `chosen` travels with the draft (`schedule`), is put on her calendar after she
   sends that version unedited, and her calendar is read again (`busyBetween`) right before the event is made — anything
   over the slot by then → none made, and she is told.
-- Not here: the other side later picking one of our proposals creates nothing; no tentative holds.
+- Not here: proposals hold nothing (no tentative holds) and settle nothing by themselves. When the other side picks one and
+  her own reply accepting it answers a 返事のお願い of hers, that reply is read like any of hers (`inbox.md` "A meeting time
+  settled by her reply") and the time may be put (consistency audit 2026-12-17 M03). Their times all past / too far / not
+  readable: `outcome: 'unreadable'`, a note that never says 「こちらの都合が合わない」 (`CANDIDATES_NOTE`, audit H06).
 - Integration test: `server/tests/integration/calendar-busy.test.ts` (own calendar only, a colleague's never, no
   permission → `not-connected` with no Google call; accepted + tentative merged, private and all-day taken, declined and
   available not; the span's limits refused before Google; holidays; a session is not a token; no title stored or

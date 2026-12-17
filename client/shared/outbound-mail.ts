@@ -63,8 +63,13 @@ export const MAIL_WORDS = {
   firstTime: 'この宛先に送るのは初めてです',
   links: (n: number) => `本文にリンクが ${n} つあります`,
   /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
-  schedule: (s: { date: string; start: string; end: string }) =>
-    `このまま送ると、${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8, 10))} ${s.start}–${s.end} をあなたのカレンダーに入れます（ほかの予定と重なっていれば入れません。直して送ったときは、送った文から日時を読み取ります）。`,
+  /** `onCalendar`: the server said sending puts it on her calendar (`scheduleOnCalendar`, audit H04); else it is never promised. */
+  schedule: (s: { date: string; start: string; end: string }, onCalendar: boolean) => {
+    const when = `${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8, 10))} ${s.start}–${s.end}`
+    return onCalendar
+      ? `このまま送ると、${when} をあなたのカレンダーに入れます（ほかの予定と重なっていれば入れません。入れたときは、この連絡の経緯と知らせに出ます。直して送ったときは、送った文から日時を読み取ります）。`
+      : `この返事は ${when} でお受けします。カレンダーには入りません（「自動で進める」とカレンダーへの許可があり、あなたの返事のお願いへの返事のときだけ入れます）。必要なら、ご自分で入れてください。`
+  },
   unknown: '届いたか分かりません。Gmail の送信済みを確かめてください。',
   wasSent: '送られていた',
   wasNotSent: '送られていなかった',
@@ -172,6 +177,7 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     ...readAwaitReply(d.awaitReply),
     attachments: readAttachments(d.attachments),
     ...readSchedule(d.schedule),
+    scheduleOnCalendar: d.scheduleOnCalendar === true,
   }
 }
 
@@ -232,9 +238,15 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
     // Names and sizes only (never a path): the member opens each file on the card.
     // A file retention removed says so (the member attaches it again to send it).
     attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size, ...(a.bytesDeleted ? { removed: a.bytesDeletedText ?? MAIL_WORDS.attachmentGone } : {}) })),
-    instruction: shown ? SHOWN_INSTRUCTION[draft.state] : 'The draft is shown to the member as a card. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. To change it, call mail_draft_update with this version as expectedVersion.',
+    // The meeting time this reply settles (audit H05): shown so the AI can give it again with a change.
+    ...(draft.schedule ? { schedule: draft.schedule } : {}),
+    instruction: (shown ? SHOWN_INSTRUCTION[draft.state] : 'The draft is shown to the member as a card. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. To change it, call mail_draft_update with this version as expectedVersion.')
+      + (draft.state === 'draft' && draft.schedule ? SCHEDULE_AGAIN : ''),
   }
 }
+
+/** A version without `schedule` settles nothing: the one field an update gives again although it did not change. */
+const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give the same schedule again (a version without it settles no time).'
 
 const SHOWN_INSTRUCTION: Record<OutboundMailState, string> = {
   draft: 'Shown again to the member as a new card here; nothing was changed. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. Change it only if the member asks (mail_draft_update with this version as expectedVersion).',

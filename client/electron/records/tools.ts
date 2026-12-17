@@ -504,7 +504,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
       schedule: mailSchedule,
     }).strict(),
-    description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
+    description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す（ただし日時を決める返事では、schedule を毎回同じ値で付け直す。付けない版は日時を決めない）。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes — except schedule: a reply that settles a meeting time gives its schedule again every time (a version without it settles none) —, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
     request: input => {
       const { id, ...rest } = input
       return { method: 'PUT', path: `/outbound/${enc(String(id))}`, body: rest }

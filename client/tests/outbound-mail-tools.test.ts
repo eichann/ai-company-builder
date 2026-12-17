@@ -15,9 +15,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRecordsApi } from '../electron/records/api'
-import { createRecordTools } from '../electron/records/tools'
+import { createRecordTools, MAIL_ACTION_TOOLS } from '../electron/records/tools'
 import { createOutboundMailApi } from '../electron/features/outbound-mail/ipc'
-import { MAIL_DRAFT_PART_TYPE, readMailDraft, readMailDraftCard, type MailDraftCard } from '../shared/outbound-mail'
+import { aiMailSummary, MAIL_DRAFT_PART_TYPE, MAIL_WORDS, readMailDraft, readMailDraftCard, type MailDraftCard } from '../shared/outbound-mail'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { TypeDefinition } from '../../shared/core/record-types'
@@ -191,6 +191,22 @@ test('a card shows the time its reply settles; a malformed one shows none', () =
   }
 })
 
+test('the card promises the calendar only when the server says sending puts it there (audit H04)', () => {
+  const slot = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  const put = readMailDraft({ ...draft(), schedule: slot, scheduleOnCalendar: true })!
+  assert.equal(put.scheduleOnCalendar, true)
+  assert.match(MAIL_WORDS.schedule(slot, true), /カレンダーに入れます/)
+  // Absent (an older server, a stored card) or anything but true: never promised.
+  for (const v of [undefined, false, 'yes', 1]) {
+    const d = readMailDraft({ ...draft(), schedule: slot, ...(v === undefined ? {} : { scheduleOnCalendar: v }) })!
+    assert.equal(d.scheduleOnCalendar, false, String(v))
+  }
+  const not = MAIL_WORDS.schedule(slot, false)
+  assert.doesNotMatch(not, /カレンダーに入れます/)
+  assert.match(not, /12\/23 10:00–10:30/)
+  assert.match(not, /カレンダーには入りません/)
+})
+
 // A reply the member writes on a 連絡's card with no draft (inbox.md "The message and the reply on the card"). Protects: it
 // is made with the session (never a record token), and only the reply's body, the thread's refs and a subject leave — an
 // address, another context (meeting) or 「返事を待つ」 put into the input never reaches the server, nor does anything with a
@@ -245,4 +261,16 @@ test('the meeting time the AI chose goes with its reply draft as { date, start, 
     assert.equal(r.error, '入力が正しくありません。', JSON.stringify(bad))
   }
   assert.equal(seen.length, before)
+})
+
+test('a reply that settles a time: the AI is shown the time it carries and told to give it again with every change (audit H05)', () => {
+  const schedule = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  const said = aiMailSummary(draft({ interactionId: 'interaction-0123456789abcdef', schedule }))
+  assert.deepEqual(said.schedule, schedule)
+  assert.match(String(said.instruction), /schedule/)
+  // Without one, nothing about a time is said.
+  assert.equal(aiMailSummary(draft()).schedule, undefined)
+  // The update tool does not say "pass only what changes" without the exception for the time.
+  const update = MAIL_ACTION_TOOLS.find(t => t.name === 'mail_draft_update')!
+  assert.match(update.description, /schedule/)
 })
