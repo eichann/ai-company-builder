@@ -3,13 +3,13 @@
 declare const checked: unique symbol
 export type CheckedFixture<T> = T & { readonly [checked]: true }
 
-export interface Row { id: string; owner: string }
+export interface GuardrailFixtureRow { id: string; owner: string }
 
 /** The one check: here a cast is how the type is made. */
-export function checkRow(row: Row, reader: string): CheckedFixture<Row> | null {
-  return row.owner === reader ? (row as CheckedFixture<Row>) : null
+export function checkRow(row: GuardrailFixtureRow, reader: string): CheckedFixture<GuardrailFixtureRow> | null {
+  return row.owner === reader ? (row as CheckedFixture<GuardrailFixtureRow>) : null
 }
 
-export function show(row: CheckedFixture<Row>): string {
+export function show(row: CheckedFixture<GuardrailFixtureRow>): string {
   return row.id
 }
