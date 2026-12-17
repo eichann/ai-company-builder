@@ -1,0 +1,144 @@
+// The guardrails of shared/guardrails (gates.mjs says what they are for). Run by the "Lint (changed
+// files)" job: node --test shared/guardrails/guardrails.test.mjs
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { GATES, GUARDED_TYPES } from './gates.mjs'
+import guardrails from './eslint-rule.mjs'
+import { findUnguarded, countsOf } from './unguarded-calls.mjs'
+import { compareToBaseline } from '../design-tokens/design-lint.mjs'
+
+const DIR = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(DIR, '..', '..')
+const serverRequire = createRequire(path.join(ROOT, 'server', 'package.json'))
+const { ESLint } = serverRequire('eslint')
+const tseslint = serverRequire('typescript-eslint')
+const ts = serverRequire('typescript')
+
+const HEADER = /^\/\/ これを外すと起きる事故：\S.*（#\d+(?:・#\d+)*）$/u
+const headerOk = text => HEADER.test(text.split('\n')[0])
+
+test('ゲートのファイルは、先頭に「これを外すと起きる事故：…（#番号）」を書いている', () => {
+  assert.ok(GATES.length > 0)
+  const missing = []
+  for (const g of GATES) {
+    const file = path.join(ROOT, g.file)
+    assert.ok(fs.existsSync(file), `${g.file} is listed as a gate but does not exist`)
+    if (!headerOk(fs.readFileSync(file, 'utf8'))) missing.push(g.file)
+  }
+  assert.deepEqual(missing, [], 'start each with one line: // これを外すと起きる事故：<what goes wrong>（#<PR or issue>）')
+})
+
+test('the header check refuses a file without the line, one without a number and one with it further down (self-test)', () => {
+  assert.equal(headerOk('// これを外すと起きる事故：ログに中身が出る（#1278）\n/**'), true)
+  assert.equal(headerOk('// これを外すと起きる事故：二重に送る（#1271・#1285）\n'), true)
+  assert.equal(headerOk('/**\n * The logger\n */'), false)
+  assert.equal(headerOk('// これを外すと起きる事故：ログに中身が出る\n'), false)
+  assert.equal(headerOk('/** x */\n// これを外すと起きる事故：ログに中身が出る（#1278）\n'), false)
+})
+
+test('a guarded type name belongs to one gate file, and every gate file is listed once', () => {
+  const names = GATES.flatMap(g => g.types)
+  assert.equal(new Set(names).size, names.length)
+  assert.equal(new Set(GATES.map(g => g.file)).size, GATES.length)
+  for (const [name, file] of Object.entries(GUARDED_TYPES)) assert.ok(GATES.some(g => g.file === file && g.types.includes(name)))
+})
+
+const FIXTURES = path.join(DIR, 'fixtures')
+async function lintFixture(file, types) {
+  const eslint = new ESLint({
+    cwd: FIXTURES,
+    overrideConfigFile: true,
+    overrideConfig: [{
+      files: ['**/*.ts'],
+      languageOptions: { parser: tseslint.parser, parserOptions: { project: path.join(FIXTURES, 'tsconfig.json'), tsconfigRootDir: FIXTURES } },
+      plugins: { guardrails },
+      rules: { 'guardrails/no-cast-into-guarded-type': ['error', { types }] },
+    }],
+  })
+  const [result] = await eslint.lintFiles([path.join(FIXTURES, file)])
+  return result.messages
+}
+const markedLines = (file, mark) => fs.readFileSync(path.join(FIXTURES, file), 'utf8').split('\n')
+  .flatMap((l, i) => (l.includes(`// ${mark}`) ? [i + 1] : []))
+
+test('守りの型は、ゲートのファイルの外で as・any・! を使って作れない（試験用の型で）', async () => {
+  const types = { CheckedFixture: 'shared/guardrails/fixtures/gate.ts' }
+  const messages = await lintFixture('elsewhere.ts', types)
+  assert.deepEqual(messages.filter(m => !m.ruleId), [], 'the fixture parses with type information')
+  const reported = [...new Set(messages.map(m => m.line))].sort((a, b) => a - b)
+  assert.deepEqual(reported, markedLines('elsewhere.ts', 'CHEAT'))
+  assert.ok(messages.every(m => m.ruleId === 'guardrails/no-cast-into-guarded-type' && m.message.includes('shared/guardrails/fixtures/gate.ts')))
+  // The gate file itself makes one with a cast: allowed there only.
+  assert.deepEqual(await lintFixture('gate.ts', types), [])
+  // An empty list (today's) reports nothing.
+  assert.deepEqual(await lintFixture('elsewhere.ts', {}), [])
+})
+
+test('the server and the app lint their code with the guarded types of gates.mjs (and the server with the typed rules)', async () => {
+  for (const [pkg, file] of [['server', 'src/services/records.ts'], ['client', 'electron/private-read-guard.ts']]) {
+    const eslint = new ESLint({ cwd: path.join(ROOT, pkg) })
+    const config = await eslint.calculateConfigForFile(path.join(ROOT, pkg, file))
+    const [level, options] = config.rules['guardrails/no-cast-into-guarded-type']
+    assert.equal(level, 2, `${pkg}: the rule is an error`)
+    assert.deepEqual(options, { types: GUARDED_TYPES })
+    if (pkg === 'server') {
+      assert.equal(config.rules['@typescript-eslint/no-floating-promises'][0], 2)
+      assert.equal(config.rules['@typescript-eslint/switch-exhaustiveness-check'][0], 2)
+    }
+  }
+})
+
+test('the app holds new files (LINT_NEW_FILES) to the typed rules, and only them', async () => {
+  const before = process.env.LINT_NEW_FILES
+  try {
+    process.env.LINT_NEW_FILES = 'electron/brand-new.ts\n'
+    // A fresh import of the config sees the variable (ESLint caches a config file per path, so import it directly).
+    const { default: config } = await import(`../../client/eslint.config.mjs?new=${Date.now()}`)
+    const blocks = config.filter(b => b.rules?.['@typescript-eslint/no-floating-promises'])
+    assert.equal(blocks.length, 1)
+    assert.deepEqual(blocks[0].files, ['electron/brand-new.ts'])
+    process.env.LINT_NEW_FILES = ''
+    const { default: none } = await import(`../../client/eslint.config.mjs?none=${Date.now()}`)
+    assert.equal(none.filter(b => b.rules?.['@typescript-eslint/no-floating-promises']).length, 0)
+  } finally {
+    if (before === undefined) delete process.env.LINT_NEW_FILES
+    else process.env.LINT_NEW_FILES = before
+  }
+})
+
+test('the counter finds raw console calls, record reads through any name, and local send outcomes (self-test)', () => {
+  const fake = path.join(ROOT, 'server', 'src', 'services', '__guardrails_fixture__.ts')
+  const source = [
+    "import { recordReader, type RecordReader } from './record-access'",
+    "type Outcome = 'sent' | 'not-sent' | 'unknown'",
+    'export function f(r: RecordReader, row: Parameters<RecordReader["record"]>[0], o: Outcome) {',
+    '  console.log(o)',
+    '  const alias = r',
+    '  const read = alias.record(row) || r.stub(row)',
+    '  const notAReader = { record: (_: unknown) => true }',
+    '  return [read, notAReader.record(row), recordReader]',
+    '}',
+  ].join('\n')
+  const configPath = path.join(ROOT, 'server', 'tsconfig.json')
+  const config = ts.getParsedCommandLineOfConfigFile(configPath, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })
+  const host = ts.createCompilerHost(config.options)
+  const getSourceFile = host.getSourceFile.bind(host)
+  host.getSourceFile = (name, lang, ...rest) => (path.resolve(name) === fake ? ts.createSourceFile(name, source, lang) : getSourceFile(name, lang, ...rest))
+  const fileExists = host.fileExists.bind(host)
+  host.fileExists = name => path.resolve(name) === fake || fileExists(name)
+  const program = ts.createProgram({ rootNames: [fake], options: config.options, host })
+  const found = findUnguarded(program, { inFile: f => path.resolve(f) === fake })
+  assert.deepEqual(found.map(x => `${x.line} ${x.kind}`).sort(), ['2 send-outcome-union', '4 console', '6 record-read-boolean', '6 record-read-boolean'])
+})
+
+test('a count that grows fails; one that only moves between files does not (the design lint\'s comparison)', () => {
+  const base = countsOf([{ file: 'a.ts', kind: 'console' }, { file: 'a.ts', kind: 'console' }])
+  assert.equal(compareToBaseline(countsOf([...Array(3)].map(() => ({ file: 'a.ts', kind: 'console' }))), base).grown.length, 1)
+  const moved = compareToBaseline(countsOf([{ file: 'a.ts', kind: 'console' }, { file: 'b.ts', kind: 'console' }]), base)
+  assert.equal(moved.grown.length, 0)
+  assert.equal(moved.moved.length, 1)
+})

@@ -1,3 +1,4 @@
+// これを外すと起きる事故：確かめた値と実際に送る中身がずれて、許していない書き込みが Google に届く（#1279）
 /**
  * The Google client (milestone 4 G3, `.claude/rules/google-connector.md`):
  * the ONE place in the server that talks to Google — the OAuth token,

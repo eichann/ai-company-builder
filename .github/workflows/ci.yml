@@ -522,3 +522,11 @@ jobs:
         run: |
           node shared/design-tokens/build.mjs --check
           node shared/design-tokens/design-lint.mjs --base "${{ steps.base.outputs.sha }}"
+      # Guardrails (shared/guardrails/gates.mjs): the gate files' first line names the incident they
+      # prevent; the lint rule against casting into a checked type works (fixture) and is wired into the
+      # server's and the app's configs; the counts of old, unguarded ways in (unguarded-calls-baseline.txt)
+      # have not grown and the committed baseline has not been raised against the base commit's. Seconds.
+      - name: Guardrails (gate headers, checked types, unguarded calls ratchet)
+        run: |
+          node --test shared/guardrails/guardrails.test.mjs
+          node shared/guardrails/unguarded-calls.mjs --base "${{ steps.base.outputs.sha }}"

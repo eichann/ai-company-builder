@@ -3,6 +3,14 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
+import guardrails from '../shared/guardrails/eslint-rule.mjs';
+import { GUARDED_TYPES } from '../shared/guardrails/gates.mjs';
+
+// Files new in this change (.github/scripts/lint-changed.sh passes them, one per line, relative to
+// client/). They get the typed rules the existing code does not meet yet (2026-12-18: about 790
+// promises left floating in 150 files, a few switches without every case) — new code from day one.
+const NEW_FILES = (process.env.LINT_NEW_FILES ?? '').split('\n').map(f => f.trim())
+  .filter(f => /^(src|electron|shared|connectors|connector-maps|browser-lines)\/.*\.tsx?$/.test(f));
 
 export default tseslint.config(
   // Build output / vendored artifacts are never linted.
@@ -86,4 +94,27 @@ export default tseslint.config(
       }],
     },
   },
+
+  // Typed lint for the app's code (type information from tsconfig.json; tests stay untyped).
+  // Checked values (shared/guardrails/gates.mjs): only a type's gate file may make one.
+  {
+    files: ['{src,electron,shared,connectors,connector-maps,browser-lines}/**/*.{ts,tsx}'],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    plugins: { guardrails },
+    rules: {
+      'guardrails/no-cast-into-guarded-type': ['error', { types: GUARDED_TYPES }],
+    },
+  },
+
+  // New files only (NEW_FILES above): a switch over a union handles every member or has a default,
+  // and a promise is awaited, returned or handed to .catch / `void` on purpose.
+  ...(NEW_FILES.length ? [{
+    files: NEW_FILES,
+    rules: {
+      '@typescript-eslint/switch-exhaustiveness-check': ['error', { considerDefaultExhaustiveForUnions: true, requireDefaultForNonUnion: false }],
+      '@typescript-eslint/no-floating-promises': 'error',
+    },
+  }] : []),
 );

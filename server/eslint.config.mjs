@@ -1,6 +1,8 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import globals from 'globals';
+import guardrails from '../shared/guardrails/eslint-rule.mjs';
+import { GUARDED_TYPES } from '../shared/guardrails/gates.mjs';
 
 export default tseslint.config(
   {
@@ -21,6 +23,24 @@ export default tseslint.config(
       globals: {
         ...globals.node,
       },
+    },
+  },
+
+  // Typed lint for the server's code (type information from tsconfig.json; tests stay untyped):
+  // - a switch over a union handles every member or has a default (a new state is never skipped
+  //   silently), and a promise is awaited, returned or handed to .catch / `void` on purpose (a send or a
+  //   write that fails is never lost silently). The code had none of either on 2026-12-18.
+  // - checked values (shared/guardrails/gates.mjs): only a type's gate file may make one.
+  {
+    files: ['src/**/*.ts'],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    plugins: { guardrails },
+    rules: {
+      '@typescript-eslint/switch-exhaustiveness-check': ['error', { considerDefaultExhaustiveForUnions: true, requireDefaultForNonUnion: false }],
+      '@typescript-eslint/no-floating-promises': 'error',
+      'guardrails/no-cast-into-guarded-type': ['error', { types: GUARDED_TYPES }],
     },
   },
 
