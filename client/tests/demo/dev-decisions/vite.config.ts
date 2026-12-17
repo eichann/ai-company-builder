@@ -1,7 +1,7 @@
 // DEMO ONLY. Serves the 「開発の決定」 screen demo (tests/dev-decisions-demo.html):
 //
-//   cd client && npx vite -c tests/demo/dev-decisions/vite.config.ts --port 4193 --host 127.0.0.1 --strictPort
-//   → http://127.0.0.1:4193/tests/dev-decisions-demo.html   (?step=0..6 starts further into the story)
+//   cd client && npx vite -c tests/demo/dev-decisions/vite.config.ts --port 4196 --host 127.0.0.1 --strictPort
+//   → http://127.0.0.1:4196/tests/dev-decisions-demo.html   (?step=0..6 starts further into the story)
 //
 // The preview pages' renderer-only config (tests/ui/vite.config.ts) plus one middleware: the demo package's ui/
 // files under /__plugin/engineering-decisions/0.1.0/ui/ with the frame's real CSP (pluginFrameCsp, as acb-plugin://
@@ -50,4 +50,4 @@ function pluginFiles(): Plugin {
   }
 }
 
-export default mergeConfig(base, defineConfig({ plugins: [pluginFiles()], server: { port: 4193, strictPort: true, host: '127.0.0.1' } }))
+export default mergeConfig(base, defineConfig({ plugins: [pluginFiles()], server: { port: 4196, strictPort: true, host: '127.0.0.1' } }))

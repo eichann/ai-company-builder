@@ -6,7 +6,7 @@ import path from 'node:path'
 
 const [dir, suffix = ''] = process.argv.slice(2)
 if (!dir) throw new Error('usage: shoot.mjs <folder> [suffix]')
-const URL = process.env.DEMO_URL ?? 'http://127.0.0.1:4193/tests/dev-decisions-demo.html'
+const URL = process.env.DEMO_URL ?? 'http://127.0.0.1:4196/tests/dev-decisions-demo.html'
 
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1500, height: 940 }, deviceScaleFactor: 2 })
