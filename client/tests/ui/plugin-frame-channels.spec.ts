@@ -27,7 +27,7 @@ const CSP_HELD = [
 const ORIGIN_HELD = ['worker', 'shared-worker', 'service-worker'] as const
 
 /** Channels the sandbox holds, tried on a click: each reaches the catcher once the sandbox allows it (their control). */
-const SANDBOX_HELD = ['window-open', 'form', 'top-location'] as const
+const SANDBOX_HELD = ['window-open', 'form', 'top-location', 'form-self'] as const
 /** What the control adds to the frame's sandbox. */
 const WIDER_SANDBOX = 'allow-scripts allow-popups allow-forms allow-top-navigation'
 
@@ -79,6 +79,8 @@ go.addEventListener('click', () => {
   attempt('window-open', () => window.open(OUT + '/window-open'))
   attempt('form', () => { const f = add('form', { action: OUT + '/form', method: 'POST', target: '_blank' }); add('input', { name: 'x', value: 'y' }, f); f.submit() })
   attempt('top-location', () => { top.location.href = OUT + '/top-location' })
+  // Last: where it is allowed it takes the frame itself away.
+  attempt('form-self', () => { const f = add('form', { action: OUT + '/form-self', method: 'POST' }); add('input', { name: 'x', value: 'y' }, f); f.submit() })
 })
 window.__tried = tried
 `
@@ -146,6 +148,17 @@ async function tryAll(page: Page): Promise<Record<string, string>> {
   await page.waitForTimeout(1500)
   return tried
 }
+
+test('the frame\'s CSP allows no source but this version\'s own files (and inline styles, data: images) for anything', () => {
+  const base = 'https://acb.test/__plugin/planning/0.1.0/ui/'
+  const directives = pluginFrameCsp(base).split(';').map(d => d.trim().split(/\s+/)).map(([name, ...sources]) => ({ name, sources }))
+  expect(directives.find(d => d.name === 'default-src')?.sources).toEqual(["'none'"])
+  // No directive that sends or reports anywhere (report-uri, report-to) and none that widens what default-src holds.
+  for (const { name, sources } of directives) {
+    expect(name, 'a directive').toMatch(/-src$|^form-action$|^base-uri$/)
+    for (const source of sources) expect([name, source]).toEqual([name, expect.stringMatching(new RegExp(`^('none'|'unsafe-inline'|data:|${base.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')})$`))])
+  }
+})
 
 test('without the frame\'s CSP (the control) every channel the CSP must hold reaches the catcher, and with a wider sandbox so do popups, forms and the top window', async ({ page }) => {
   const { reached, tried } = await run(page, false)

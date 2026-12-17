@@ -74,6 +74,20 @@ describe('practice mode never sends a real customer key to the practice copy, wh
     expect(arrived.length - before).toBe(0)
   })
 
+  it('the usual headers are checked even when nothing is named, every named header is checked, and every spelling of one', async () => {
+    const way = wayOut()
+    const before = arrived.length
+    for (const s of SERVICES) {
+      for (const usual of ['authorization', 'x-api-key', 'x-goog-api-key']) {
+        expect(await way.send(request(s.host, { [usual]: REAL }, []))).toEqual({ ok: false, reason: 'practice-real-secret' })
+        expect(await way.send(request(s.host, { [usual]: REAL, 'x-other': s.practiceKey }, ['x-other']))).toEqual({ ok: false, reason: 'practice-real-secret' })
+      }
+      expect(await way.send(request(s.host, { 'x-first': s.practiceKey, 'x-second': REAL }, ['x-first', 'x-second']))).toEqual({ ok: false, reason: 'practice-real-secret' })
+      expect(await way.send(request(s.host, { 'X-Key': s.practiceKey, 'x-key': REAL }, ['x-key']))).toEqual({ ok: false, reason: 'practice-real-secret' })
+    }
+    expect(arrived.length - before).toBe(0)
+  })
+
   it('a practice key in the header the caller names goes to the practice copy', async () => {
     const way = wayOut()
     for (const s of SERVICES) {
@@ -120,9 +134,30 @@ function computedHeaderNames(source: string): string[] {
   return [...new Set([...assigned, ...literal])]
 }
 
-/** The text of every `credentialHeaders:` the file passes. */
+/** The text of the `credentialHeaders:` a request passes. */
 function declared(source: string): string {
   return [...source.matchAll(/credentialHeaders\s*:\s*([^\n]+)/g)].map(m => m[1]).join('\n')
+}
+
+/**
+ * Each `upstream.send({ … })` of a file with the code that builds its request: from the end of the previous send (or
+ * the start of the file) to the end of this one's argument. A header written there is this request's.
+ */
+function requests(source: string): Array<{ built: string; call: string }> {
+  const out: Array<{ built: string; call: string }> = []
+  let from = 0
+  for (const m of source.matchAll(/\bupstream\.send\s*\(\s*\{/g)) {
+    const open = m.index! + m[0].length - 1
+    let depth = 0
+    let close = open
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === '{') depth++
+      else if (source[i] === '}' && --depth === 0) { close = i; break }
+    }
+    out.push({ built: source.slice(from, close + 1), call: source.slice(open, close + 1) })
+    from = close + 1
+  }
+  return out
 }
 
 describe('every request the server sends out with a configured header name says that header carries a key', () => {
@@ -133,9 +168,11 @@ describe('every request the server sends out with a configured header name says 
   it('each sender names in credentialHeaders every computed header it writes', () => {
     expect(senders.map(f => f.path)).toEqual(expect.arrayContaining(['services/plugin-connector.ts', 'services/broker-relay.ts', 'services/broker-key-check.ts']))
     for (const f of senders) {
-      const names = computedHeaderNames(f.source).filter(n => !(NOT_KEYS[f.path] ?? []).includes(n))
-      const said = declared(f.source)
-      expect(names.filter(n => !said.includes(n)), `${f.path} writes these header names without naming them in credentialHeaders`).toEqual([])
+      for (const [i, r] of requests(f.source).entries()) {
+        const names = computedHeaderNames(r.built).filter(n => !(NOT_KEYS[f.path] ?? []).includes(n))
+        const said = declared(r.call)
+        expect(names.filter(n => !said.includes(n)), `${f.path}, request ${i + 1}: header names written without naming them in its credentialHeaders`).toEqual([])
+      }
     }
   })
 

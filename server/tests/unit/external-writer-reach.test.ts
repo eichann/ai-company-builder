@@ -118,6 +118,11 @@ describe('the outside-systems record writer is handed to the connector plugin se
         const ok = local.has(callee) || (from !== undefined && /^\.\/plugin-(import|operations|operation-[a-z-]+)$/.test(from))
         expect(ok, `${f.path} passes its dependencies (with the writer) to ${callee}${from ? ` from ${from}` : ''}`).toBe(true)
       }
+      // A spread of the dependencies is only ever an argument of such a call (never returned or stored).
+      for (const m of f.source.matchAll(/\.\.\.deps\b/g)) {
+        const callee = enclosingCall(f.source, m.index!)
+        expect(callee !== null && depsPassedTo(f.source).includes(callee), `${f.path} spreads its dependencies (with the writer) outside a call to a plugin part`).toBe(true)
+      }
       // The writer itself is only called, never returned or handed on by name.
       const loose = [...f.source.matchAll(/\bwriter\b/g)].filter(m => {
         const at = m.index!
@@ -148,12 +153,25 @@ describe('the outside-systems record writer never writes a file', () => {
     expect(keys).toEqual(['clock', 'companyData', 'ids', 'isMember', 'notify', 'recordChanged', 'roleOf', 'transactions'])
   })
 
-  it('imports nothing that reaches the file system, git or an adapter', () => {
-    const imports = [...writer.matchAll(/(?:^|\n)\s*import\b[^'"]*?from\s+['"]([^'"]+)['"]/g)].map(m => m[1])
-    expect(imports.length).toBeGreaterThan(0)
-    for (const spec of imports) {
-      expect(spec, 'external-writer.ts imports').not.toMatch(/^(node:)?(fs|child_process|path)(\/|$)|\/adapters\/|\/lib\/|\/db\//)
+  it('imports nothing that reaches the file system, git or an adapter, however indirectly', () => {
+    // Every module the writer loads at run time (value imports, followed through), shared/ included.
+    const seen = new Set<string>()
+    const visit = (file: string) => {
+      if (seen.has(file)) return
+      seen.add(file)
+      const specs = [...code(file).matchAll(/(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?from\s+['"]([^'"]+)['"]/g)].map(m => m[1])
+      for (const spec of specs) {
+        // The pure lib helpers services may use (layering.test.ts PURE_LIB): no file, git or database.
+        if (/\/lib\/(error-log|content-hash|client-version|write-loss|overview|push-rejections|read-limited|mail-charset|mail-message)$/.test(spec)) continue
+        expect(spec, `${relative(SRC, file)} imports`).not.toMatch(/^(node:)?(fs|fs\/promises|child_process|path|os)$|\/adapters\/|\/lib\/|\/db(\/|$)|better-sqlite3/)
+        if (!spec.startsWith('.')) continue
+        const base = resolve(join(file, '..'), spec)
+        const next = [`${base}.ts`, join(base, 'index.ts')].find(p => { try { return statSync(p).isFile() } catch { return false } })
+        if (next) visit(next)
+      }
     }
+    visit(join(SRC, 'services/record-engine/external-writer.ts'))
+    expect(seen.size).toBeGreaterThan(3)
   })
 
   it('every record it stores is a server record with no path', () => {
