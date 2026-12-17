@@ -503,6 +503,35 @@ describe('a Slack reply into the thread', () => {
     expect(rr.state).toBe('checking')
     expect(JSON.parse(rr.fields as string).trigger_kind).toBe('our_reply')
   })
+
+  for (const [n, after] of [[1, '500'], [2, 'dropped'], [3, 'garbled']] as const) {
+    it(`Slack took the reply but its answer was lost (${after}): 「届いたか分かりません」, posted once — never posted again — and the person settles it`, async () => {
+      const root = `179340090${n}.000100`
+      expect(services.inbox.receive(CO, 'th-sato', {
+        channel: 'chat', messageId: `${SLACK_CHANNEL}:${root}`, references: [], threadRef: `slack:${SLACK_CHANNEL}:${root}`, sourceRef: `slack:${SLACK_CHANNEL}:${root}`,
+        occurredAt: ts(), subject: null, from: { address: 'slack:U0ONE' }, to: [{ address: 'slack-member:th-sato', memberId: 'th-sato' }],
+      })).toBe('created')
+      const made = await person('th-sato', 'POST', '/outbound', { interactionId: interactionOf(`${SLACK_CHANNEL}:${root}`), body: `答えが返らなかった返事です（${after}）。` })
+      expect(made.status, made.text).toBe(201)
+      const draft = made.body.data.draft
+      const before = slack.posted.length
+      slack.faults.afterPost.push(after)
+      const sent = await person('th-sato', 'POST', `/outbound/${draft.id}/send`, { hash: draft.hash })
+      expect(sent.status, sent.text).toBe(200)
+      expect(sent.body.data).toMatchObject({ outcome: 'unknown', message: expect.stringContaining('Slack のスレッドを確かめてください') })
+      // Posted once: the Slack client sends a write once, whatever came back.
+      expect(slack.posted.length).toBe(before + 1)
+      expect(slack.faults.afterPost).toEqual([])
+      // Pressing again posts nothing.
+      const again = await person('th-sato', 'POST', `/outbound/${draft.id}/send`, { hash: draft.hash })
+      expect(again.body.code).toBe('NOT_DRAFT')
+      expect(slack.posted.length).toBe(before + 1)
+      // The person looked at the thread: 送られていた.
+      const settled = await person('th-sato', 'POST', `/outbound/${draft.id}/resolve`, { sent: true })
+      expect(settled.body.data?.draft.state, settled.text).toBe('sent')
+      expect(slack.posted.length).toBe(before + 1)
+    })
+  }
 })
 
 describe('「わたしの書き方に合わせる」: the member\'s own sent mail, handed to their PC', () => {
@@ -762,12 +791,12 @@ describe('a meeting time the AI chose for a reply goes with the draft to the cal
     }
   })
 
-  it('a second message came in the thread: her reply is not read as an answer of hers, so the card promises nothing (audit H04)', async () => {
+  it('a second message came in the thread from someone her reply does not go to: not an answer of hers, so the card promises nothing (audit H04)', async () => {
     const id = await asking()
     const k = n
     expect(services.inbox.receive(CO, 'th-sato', {
       channel: 'email', messageId: `<slot${k}b@acme.example>`, references: [`<slot${k}@acme.example>`], threadRef: `gmail:thslot000${k}`, sourceRef: `gmail:slot${k}b`,
-      occurredAt: ts(), subject: 'Re: 打ち合わせの日程', from: { address: CLIENT }, to: [{ address: GOOGLE_SEED.member }],
+      occurredAt: ts(), subject: 'Re: 打ち合わせの日程', from: { address: 'someone-else@client.example' }, to: [{ address: GOOGLE_SEED.member }],
     })).toBe('continued')
     const d = await aiDraft(id, { schedule: SLOT })
     expect(d.scheduleOnCalendar).toBe(false)

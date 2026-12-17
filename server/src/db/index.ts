@@ -34,7 +34,7 @@ import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDri
 // lane A ▲
 // lane B ▼
 import { identitySchema, migrateIdentityMemberMarked, migrateIdentityProposalMembersSeen } from './schema/identities'
-import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSourceRef } from './schema/inbox'
+import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSender, migrateInboxMessageSourceRef } from './schema/inbox'
 import { migrateRecordLedgerVia } from './schema/plugin-bridge'
 // lane B ▲
 // lane C ▼
@@ -262,6 +262,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateIdentityMemberMarked(conn)
   migrateInboxMessageSourceRef(conn)
   migrateInboxArchiveColumns(conn)
+  migrateInboxMessageSender(conn)
   // The plugin screen a ledger entry came through (plugin-frame.md, B6).
   migrateRecordLedgerVia(conn)
   // lane B ▲

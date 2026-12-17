@@ -5,8 +5,8 @@ Codex included: read `CLAUDE.md` first. If this file and `CLAUDE.md` disagree, `
 
 The code is the source of truth, and a rule is a test whose name states the decision it guards.
 There are no area rule files; the old ones (removed 2026-12-17) are kept at the git tag
-`rules-archive-2026-12-17` — read one with
-`git show rules-archive-2026-12-17:.claude/rules/<name>.md` only when stuck, and trust the code
+`rules-archive-2026-12-17-final` — read one with
+`git show rules-archive-2026-12-17-final:.claude/rules/<name>.md` only when stuck, and trust the code
 where they disagree. The "why" behind decisions lives in the company's ACB開発 folder, not in
 this repository.
 

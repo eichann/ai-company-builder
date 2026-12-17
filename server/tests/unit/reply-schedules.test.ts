@@ -292,7 +292,10 @@ describe('the card\'s forecast says what sending her reply does', () => {
     { name: 'no calendar permission', expect: false, setup: () => { writable.delete('u-alice') } },
     { name: 'her 自動で進める off', expect: false, setup: () => { autoRunOff.add('u-alice') } },
     { name: 'a reply not to the sender', expect: false, to: 'someone@else.example' },
-    { name: 'a second message came in', expect: false, setup: first => {
+    { name: 'a second message came in, written by someone else of theirs', expect: false, setup: first => {
+      expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T01:10:00.000Z', from: { address: 'sato@co-labo.example' } }))).toBe('continued')
+    } },
+    { name: 'a second message came in from the same writer (the newest one\'s writer is kept)', expect: true, setup: first => {
       expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T01:10:00.000Z' }))).toBe('continued')
     } },
     { name: 'the 返事のお願い already waiting on them', expect: false, setup: async (_first, rr) => {
@@ -912,5 +915,163 @@ describe('a retry of a write that did not happen looks at her calendar again (Co
     expect(events.size).toBe(0)
     expect(handle().inbox.schedule(id)?.state).toBe('skipped')
     expect(ledger(id).filter(e => e.action === 'calendar_conflict')).toHaveLength(1)
+  })
+})
+
+// Owner request 2026-12-17: her reply offered times (her AI read 「proposed」); their pick is then settled by her next reply —
+// the confirmation her AI drafted with the picked time, or one her AI reads — once, through the one rule (`mayReadTime`).
+describe('their pick of the times her reply proposed', () => {
+  const PICKED = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  /** Her reply with candidates read as proposals, then their pick came in and was judged 「返事が要る」 again. */
+  async function picked() {
+    const { first, id } = answered()
+    expect(ok(await check(id, { outcome: 'proposed', ask: 1 }))).toMatchObject({ state: 'handled', schedule: 'proposed' })
+    expect(handle().inbox.schedule(id)?.state).toBe('proposed')
+    expect(notes(id)).toEqual([])
+    nowMs += 60_000
+    const pick = mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z', subject: 'Re: 打ち合わせの日程' })
+    expect(inbox.receive('a', 'u-alice', pick)).toBe('continued')
+    expect(stateOf(id).state).toBe('received')
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'reply', reason: '日程の確定' }))
+    return { first, pick, id }
+  }
+  const confirmation = (first: IncomingMessage, pick: IncomingMessage) =>
+    sent(first, { references: [first.messageId, pick.messageId], occurredAt: '2026-12-16T02:30:00.000Z', sentFromAcb: true } as never)
+
+  it('the confirmation carrying the picked time: the card promises it, one event goes on her calendar', async () => {
+    const { first, pick, id } = await picked()
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example'])).toBe(true)
+    inbox.receiveOwnReply('a', 'u-alice', confirmation(first, pick), PICKED)
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+    expect(events.get(scheduleEventId('a', id))).toMatchObject({ startMs: SLOT_START, endMs: SLOT_END })
+    expect(notes(id)).toEqual(['カレンダーに予定を入れました（12/23 10:00–10:30）'])
+  })
+
+  it('the same reply or their pick arriving twice: one event; a later round finds the time put and reads nothing', async () => {
+    const { first, pick, id } = await picked()
+    expect(inbox.receive('a', 'u-alice', pick)).toBe('duplicate')
+    const reply = confirmation(first, pick)
+    inbox.receiveOwnReply('a', 'u-alice', reply, PICKED)
+    expect(inbox.receiveOwnReply('a', 'u-alice', reply, { ...PICKED, start: '11:00', end: '11:30' })).toBe('duplicate')
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+    // Her AI's turn after her reply ends (the time was not asked of it), then they write again and she answers with another
+    // time: the 来た連絡 has its event, nothing more is read or put.
+    expect(ok(await check(id)).schedule).toBeUndefined()
+    const rr = handle().records.candidates({ types: ['reply_request'] }, 100).map(r => r.id).find(r => stateOf(r).state === 'checking')!
+    ok(await engine.act(m('u-alice'), AI('u-alice'), rr, 'ai_close', { expectedVersion: stateOf(rr).version, args: { close_reason: '確定した' } }))
+    nowMs += 60_000
+    const again = mail({ references: [pick.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T03:00:00.000Z' })
+    inbox.receive('a', 'u-alice', again)
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'reply', reason: '再調整' }))
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example'])).toBe(false)
+    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [again.messageId], occurredAt: '2026-12-16T03:30:00.000Z', sentFromAcb: true } as never), { ...PICKED, start: '15:00', end: '15:30' })
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+    expect(handle().inbox.schedule(id)?.state).toBe('created')
+  })
+
+  it('a confirmation with no time (the pick not clear): her AI is asked again; unclear → nothing put, the line says so', async () => {
+    const { first, pick, id } = await picked()
+    inbox.receiveOwnReply('a', 'u-alice', confirmation(first, pick), null)
+    expect(handle().inbox.schedule(id)?.state).toBe('reading')
+    // Asked once more: anything read for the proposals no longer counts.
+    expect(ok(inbox.item(m('u-alice'), id)).replyCheck?.schedule).toEqual({ timeZone: 'Asia/Tokyo', ask: 2 })
+    expect(ok(await check(id, { outcome: 'unclear', ask: 2 }))).toMatchObject({ schedule: 'skipped' })
+    await schedules.whenIdle()
+    expect(calls).toEqual([])
+    expect(notes(id)).toEqual(['日程は読み取れませんでした'])
+  })
+
+  it('her own reply read for the pick: a time read now goes; one read for an earlier asking does not', async () => {
+    const { first, pick, id } = await picked()
+    inbox.receive('a', 'u-alice', sent(first, { references: [pick.messageId], occurredAt: '2026-12-16T02:30:00.000Z' }))
+    expect(ok(await check(id, SLOT))).toMatchObject({ schedule: 'skipped' })
+    expect(calls).toEqual([])
+    const second = await picked()
+    inbox.receive('a', 'u-alice', sent(second.first, { references: [second.pick.messageId], occurredAt: '2026-12-16T02:30:00.000Z' }))
+    expect(ok(await check(second.id, { ...SLOT, ask: 2 }))).toMatchObject({ schedule: 'pending' })
+    expect(creates()).toHaveLength(1)
+  })
+
+  it('her Sent mail of the confirmation seen first, ACB\'s word of the send after: the picked time still goes', async () => {
+    const { first, pick, id } = await picked()
+    const reply = confirmation(first, pick)
+    inbox.receive('a', 'u-alice', { ...reply, sentFromAcb: undefined } as never)
+    expect(handle().inbox.schedule(id)?.state).toBe('reading')
+    expect(inbox.receiveOwnReply('a', 'u-alice', reply, PICKED)).toBe('duplicate')
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+    expect(events.get(scheduleEventId('a', id))).toMatchObject({ startMs: SLOT_START, endMs: SLOT_END })
+  })
+
+  it('their pick arriving while her AI still checks the proposals: it goes back to her AI to judge, never left unseen', async () => {
+    const { first, id } = answered()
+    expect(stateOf(id).state).toBe('replied')
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z' }))
+    expect(stateOf(id).state).toBe('replied')
+    expect(ok(await check(id, { outcome: 'proposed', ask: 1 }))).toMatchObject({ state: 'received', schedule: 'proposed' })
+    expect(stateOf(id).state).toBe('received')
+  })
+
+  it('someone else of theirs picks: the card promises only for a reply to both the first writer and the picker, as is then seen', async () => {
+    const { first, id } = answered()
+    ok(await check(id, { outcome: 'proposed', ask: 1 }))
+    const pick = mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z', from: { address: 'sato@co-labo.example' } })
+    inbox.receive('a', 'u-alice', pick)
+    ok(inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'reply', reason: '日程の確定' }))
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['sato@co-labo.example'])).toBe(false)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example'])).toBe(false)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example', 'sato@co-labo.example'])).toBe(true)
+    // Each writer is kept as a digest, never the address (the inbox's tables hold pointers and times only).
+    const kept = handle().inbox.messagesOf(id).filter(x => x.direction === 'in').map(x => x.fromDigest)
+    expect(kept).toHaveLength(2)
+    expect(new Set(kept).size).toBe(2)
+    for (const k of kept) expect(k).toMatch(/^sha256:[0-9a-f]{64}$/)
+    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [pick.messageId], to: [{ address: 'sato@co-labo.example' }], occurredAt: '2026-12-16T02:30:00.000Z', sentFromAcb: true } as never), PICKED)
+    expect(handle().inbox.schedule(id)?.state).toBe('proposed')
+    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [pick.messageId], to: [{ address: 'kitano@co-labo.example' }, { address: 'sato@co-labo.example' }], occurredAt: '2026-12-16T02:40:00.000Z', sentFromAcb: true } as never), PICKED)
+    await schedules.whenIdle()
+    expect(creates()).toHaveLength(1)
+  })
+
+  it('a Sent mail of hers written before their newer mail ends nothing, also with 「社内の誰かが返信したとき」 = 終わりにする', () => {
+    ok(inbox.update(m('u-admin'), { memberReply: 'close' }))
+    const first = mail()
+    inbox.receive('a', 'u-alice', first)
+    const row = interactions().find(r => JSON.parse(stateOf(r.id).fields).message_id === first.messageId)!
+    const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' })).replyRequestId!
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T01:20:00.000Z' }))
+    inbox.receive('a', 'u-alice', sent(first, { occurredAt: '2026-12-16T01:10:00.000Z' }))
+    expect(stateOf(rr).state).not.toBe('closed')
+    expect(handle().inbox.schedule(row.id)).toBeNull()
+  })
+
+  it('their pick sent back to her AI, then a Sent mail of hers written before it is reported: the pick is still to be judged', async () => {
+    const { first, id } = answered()
+    inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z' }))
+    expect(ok(await check(id, { outcome: 'proposed', ask: 1 }))).toMatchObject({ state: 'received', schedule: 'proposed' })
+    inbox.receive('a', 'u-alice', sent(first, { occurredAt: '2026-12-16T01:50:00.000Z' }))
+    expect(stateOf(id).state).toBe('received')
+  })
+
+  it('her Sent copy first, then a correction of hers, then ACB\'s late word of the first: the first time is not put', async () => {
+    const { first, pick, id } = await picked()
+    const reply = confirmation(first, pick)
+    inbox.receive('a', 'u-alice', { ...reply, sentFromAcb: undefined } as never)
+    nowMs += 60_000
+    inbox.receive('a', 'u-alice', sent(first, { references: [pick.messageId], occurredAt: '2026-12-16T02:45:00.000Z' }))
+    expect(inbox.receiveOwnReply('a', 'u-alice', reply, PICKED)).toBe('duplicate')
+    await schedules.whenIdle()
+    expect(calls).toEqual([])
+    expect(handle().inbox.schedule(id)?.state).toBe('reading')
+  })
+
+  it('proposals read for a reading she was asked before another reply of hers: not taken (as a stale time)', async () => {
+    const { first, id } = answered()
+    inbox.receive('a', 'u-alice', sent(first, { occurredAt: '2026-12-16T01:40:00.000Z' }))
+    expect(ok(await check(id, { outcome: 'proposed', ask: 1 }))).toMatchObject({ schedule: 'skipped' })
+    expect(handle().inbox.schedule(id)?.state).toBe('skipped')
   })
 })

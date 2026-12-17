@@ -256,7 +256,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       const controller = new AbortController()
       r.onSend?.()
       const sent = await deps.upstream.send({
-        host: plugin.manifest.baseUrl.host, method, path, headers,
+        host: plugin.manifest.baseUrl.host, method, path, headers, credentialHeaders: [credential.header],
         body: body ? (async function* () { yield body })() : null,
         allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         // Once more in the way out, after its host lookup (an await this module cannot see).

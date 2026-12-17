@@ -4,6 +4,8 @@
  * they never keep the process alive; a failed run is logged (counts only) and
  * the next one tries again.
  */
+import { logError } from './error-log'
+
 export interface RetentionSchedule {
   stop(): void
 }
@@ -24,7 +26,8 @@ export function scheduleAgentEventRetention(
       const { deleted } = await prune()
       if (deleted > 0) log(`[agent-events] retention: deleted ${deleted} event(s) past their company's retention`)
     } catch (error) {
-      log(`[agent-events] retention failed: ${error instanceof Error ? error.message : 'unknown error'}`)
+      // Through the safe logger: the error's text (a database message) is not printed, only its kind.
+      logError('agent-events', 'retention failed', error)
     } finally {
       running = false
     }

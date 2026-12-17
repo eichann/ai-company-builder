@@ -7,7 +7,7 @@ Codex as a chat that works in the member's checkout of the company repository.
 <!--
 Maintainer note (stripped before it reaches Claude's context):
 - This file holds only what every session needs. There are no area rule files any more
-  (removed 2026-12-17, archived at tag `rules-archive-2026-12-17`): behaviour lives in the code,
+  (removed 2026-12-17, archived at tag `rules-archive-2026-12-17-final`): behaviour lives in the code,
   rules live in tests.
 - The 2026-10-24 restructuring (PR #186) moved the old 1,663-line file; the PR body has the
   section-by-section mapping, and docs/architecture/README.md keeps a copy.
@@ -36,8 +36,8 @@ data/     SQLite databases and repositories at runtime (gitignored)
 
 How behaviour is documented: **the code is the source of truth, and a rule is a test** whose
 name states the decision it guards. There are no area rule files; the old ones (removed
-2026-12-17) are kept at the git tag `rules-archive-2026-12-17` and are not loaded — read one with
-`git show rules-archive-2026-12-17:.claude/rules/<name>.md` only when stuck, and trust the code
+2026-12-17) are kept at the git tag `rules-archive-2026-12-17-final` and are not loaded — read one with
+`git show rules-archive-2026-12-17-final:.claude/rules/<name>.md` only when stuck, and trust the code
 where they disagree. The "why" behind decisions (incidents, rejected alternatives) lives in the
 company's ACB開発 folder, not in this repository.
 
