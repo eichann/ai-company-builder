@@ -87,6 +87,11 @@ export function sqliteInboxRepository(conn: Database.Database, companyId: string
           UNION SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND reporter_id = ? AND direction = 'in' AND interaction_id IN (SELECT value FROM json_each(?))`)
         .all(companyId, userId, ids, companyId, userId, ids) as Array<{ interaction_id: string }>).map(r => r.interaction_id)
     },
+    receivedOn(interactionIds) {
+      if (interactionIds.length === 0) return []
+      return (conn.prepare(`SELECT DISTINCT interaction_id FROM inbox_messages WHERE company_id = ? AND direction = 'in' AND interaction_id IN (SELECT value FROM json_each(?))`)
+        .all(companyId, JSON.stringify(interactionIds)) as Array<{ interaction_id: string }>).map(r => r.interaction_id)
+    },
 
     connection(userId, channel) {
       const r = conn.prepare(`SELECT ${CONNECTION_READ_COLS} FROM inbox_connections WHERE company_id = ? AND user_id = ? AND channel = ?`)

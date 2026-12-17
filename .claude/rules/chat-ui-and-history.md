@@ -90,7 +90,14 @@ one place an added agent brings its own controls; everything else asks the regis
     Focus stays on the chip after 直す, a move or 今の作業に伝える (on the one in its place when it went); a steer part
     taken out by 消す is kept out until the turn ends (a streamed chunk rebuilds the reply).
   - **⌘F 「この相談の中を探す」** (`ConversationSearchBar`, `conversationSearch.ts`): every message's readable words
-    (never an app instruction or an automatic start), newest first, NFKC + case folded; a hit in a message not drawn yet
+    (never an app instruction or an automatic start) — **as drawn** (audit 12-17 H13): the member's words as typed; the AI's
+    as Markdown (or as typed with 「マークダウンで表示」 off): a record it named is its words on screen (`recordMentionWords`:
+    the title while the resolver's answer is fresh, 「見られない記録」, else 「記録」 — never asked by the search, so an older
+    message not drawn yet is 「記録」; in a reply drawn as a rich frame always 「記録」), a fenced block as written, never the
+    AI's bracket words or `acb-record:`; a record address in any other shape — encoded included — leaves that part out of
+    the search (fail closed); the hits are read again with each title answer (`useRecordMentionAnswers`) and the hit shown
+    is kept by message; an instruction added while the AI worked and a relayed message are searched as drawn
+    (`steerShownText`, `relayPartsOf`: never the frame), newest first, NFKC + case folded; a hit in a message not drawn yet
     is reached through `MessageList` `reveal`; the words are marked with the CSS Custom Highlight API
     (`::highlight(chat-search)`), at the characters the folded match came from (`matchRanges`, a character with its
     joining marks — ｶﾞ — folded as one); closing calls off a
