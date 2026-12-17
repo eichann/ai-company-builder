@@ -1,0 +1,21 @@
+# DEMO ONLY (「ACBでできること・これから」プラグインの見本, 2026-12-17). A stand-in for the plugin the owner wants: what ACB and
+# its business plugins can do today, what comes next and roughly when (plugin development included), and a request box
+# — for non-engineers first. Read with the app's own parser (screensOfPackage) for the demo page
+# client/tests/roadmap-demo.html. Its records are the source of truth in ACB (社内だけ・法律の保存なし・お金を確定しない):
+# no outside system, no copies. Anyone who uses ACB may post a wish and add 私も; only the decider answers it
+# (operation answer_wish, approved on the core's card). The PROPOSED ops its ui/ calls are answered on the demo path
+# only (client/tests/demo/roadmap/proposed-ops.ts).
+id: whats-next
+label: できること・これから
+version: 0.1.0
+kind: official
+contract: 2
+description: ACB でできること、これからできること（いつごろか）、リクエストの見本
+types: [ability, plan_item, wish, weekly_news]
+roles:
+  decider: { label: 決める人 }
+  developer: { label: 開発する人 }
+
+ui:
+  bridge: 1
+  tab: { label: できること・これから, icon: Lightbulb, entry: ui/index.html }
