@@ -70,8 +70,11 @@ export interface JobEventDeps {
    * closed: its records cannot be told apart from a person's).
    */
   minutesReviewId?: MinutesReviewId
-  /** Whether the responsible person's 会議 runs by itself (「使う記録」, tasks.md): off, a meeting starts no job of theirs. Absent → yes. */
-  meetingsRunFor?: (companyId: string, userId: string) => boolean
+  /**
+   * Whether the responsible person's 会議 runs by itself for this job (「使う記録」, tasks.md): off, a meeting starts no job of
+   * theirs — unless the company marked the job as required (F20, record-switch-work.ts). Absent → yes.
+   */
+  meetingsRunFor?: (companyId: string, userId: string, jobId: string) => boolean
   log?: (message: string) => void
 }
 
@@ -427,7 +430,7 @@ export function createJobEvents(deps: JobEventDeps) {
         }
         // Reached while paused or stopped: never runs (③).
         if (inGap(row.seq)) { mark('paused'); continue }
-        const refused = responsible && (deps.meetingsRunFor?.(handle.companyId, responsible.userId) ?? true)
+        const refused = responsible && (deps.meetingsRunFor?.(handle.companyId, responsible.userId, job.id) ?? true)
           ? setGuardRefusal(handle, trigger, definition, { responsible, boundary: at.setBoundary, recordId: event.recordId, version: row.version, meetingId: event.meetingId, at: t.stamp })
           : 'not_matched'
         if (refused) { mark(refused); continue }

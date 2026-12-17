@@ -224,6 +224,7 @@ const OUTCOME_WORDS: Record<string, string> = {
   MADE_THEN_STOPPED: '途中で続けられなくなりましたが、外にすでに作ったものがあります。人が確かめる必要があります',
   SET_WATCH_NOT_OPENED: 'この定期の仕事の条件が、いまのサーバーで使える組み合わせではなくなったため、動かしませんでした',
   SET_WATCH_MEETING_CHANGED: 'きっかけのやることにつながる会議が変わったため、この回は見送りました',
+  RECORD_SWITCH_OFF: '責任者が「使う記録」でやることをオフにしていたため見送りました（会社が必須にした仕事はオフでも動きます）',
 }
 
 /**
@@ -244,6 +245,7 @@ export function jobChainStopText(code: string, opts: { runsPerDay: number | null
     case 'RECORDS_OFF': case 'TASK_NOT_CREATED': return '次のやることを作れなかったため、止まりました'
     case 'OWNER_LEFT': case 'OWNER_RIGHTS_CHANGED': return '責任者がこの仕事を続けられなくなったため、止まりました'
     case 'WATCH_RESET': return '仕組みの入れ替えのため、止まりました'
+    case 'RECORD_SWITCH_OFF': return '責任者が「使う記録」でやることをオフにしていたため、止まりました'
     case 'TIME_LIMIT': case 'RUN_FAILED': case 'RESULT_UNKNOWN': case 'MADE_THEN_STOPPED': case 'PLACE_NOT_USABLE':
       return 'AI がこの回を終えられなかったため、止まりました'
   }

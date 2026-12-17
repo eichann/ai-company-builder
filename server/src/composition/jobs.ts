@@ -160,8 +160,10 @@ export interface JobOccurrencesWiringDeps {
   placeUsable: NonNullable<JobOccurrenceDeps['placeUsable']>
   /** Event-triggered jobs: a business plugin step's 「AI の番」 states (the plugins' lane). */
   aiStepStates: NonNullable<JobOccurrenceDeps['aiStepStates']>
-  /** The member's own 会議 (「使う記録」, tasks.md). */
+  /** The responsible person's own 会議 for a job (「使う記録」, tasks.md; F20: unless the job is required). */
   meetingsRunFor: NonNullable<JobOccurrenceDeps['meetingsRunFor']>
+  /** F20: the job's やること does not run for its responsible person now (record-switch-work.ts). */
+  tasksStopFor: NonNullable<JobOccurrenceDeps['tasksStopFor']>
 }
 
 export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
@@ -181,6 +183,7 @@ export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
     placeUsable: deps.placeUsable,
     aiStepStates: deps.aiStepStates,
     meetingsRunFor: deps.meetingsRunFor,
+    tasksStopFor: deps.tasksStopFor,
     // The set watch (4b-4 PR2): a meeting's 「議事録を確認する」 is told by its id, the one minutes-review.ts gives it.
     minutesReviewId: meetingId => minutesReviewIdOf(sha256TokenDigest, meetingId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),

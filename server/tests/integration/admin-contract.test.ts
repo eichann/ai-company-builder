@@ -98,6 +98,7 @@ const TYPES: Record<string, string> = {
   Features: 'FeaturesView',
   RecordSwitchDefaults: 'RecordSwitchDefaults',
   RecordUse: 'RecordUseView',
+  RequiredWork: 'RequiredWorkView',
   DepartmentMemberships: 'DepartmentMembershipsView',
   DepartmentBelonging: 'DepartmentBelonging',
   SandboxImpact: 'SandboxImpact',
@@ -587,6 +588,9 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('RecordSwitchDefaults', USERS.owner, 'GET', `${base}/record-switch-defaults`)
     await expectShape('RecordSwitchDefaults', USERS.admin, 'PUT', `${base}/record-switch-defaults`, { switch: 'projects', value: 'on' })
     await expectShape('RecordUse', USERS.owner, 'PUT', `${base}/record-use`, { switch: 'projects', use: 'on' })
+    // 会社が必須にする仕事 (F20): the list, and unmarking something (always allowed, changes nothing here).
+    await expectShape('RequiredWork', USERS.owner, 'GET', `${base}/required-work`)
+    await expectShape('RequiredWork', USERS.admin, 'PUT', `${base}/required-work`, { kind: 'job', id: 'job.none', required: false })
     await expectShape('DepartmentMemberships', USERS.owner, 'GET', `${base}/department-memberships`)
     await expectShape('DepartmentBelonging', USERS.owner, 'PUT', `${base}/department-memberships/${USERS.member}`, { add: [], remove: [] })
     await expectShape('AdminHome', USERS.owner, 'PUT', `${base}/home/without-department`, { userId: USERS.member })

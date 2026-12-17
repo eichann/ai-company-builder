@@ -364,6 +364,44 @@ describe('the guards (T4 / T6 / T21 / §3 ②)', () => {
     } finally { set('on') }
   })
 
+  it('会議 off, but the company marked the job as required (F20, record-switch-work.test.ts): it still starts; another job\'s mark does not', async () => {
+    const job = await running()
+    const set = (value: string) => ok(services.recordSwitches.setMine(alice(), { switch: 'meetings', value }) as Parameters<typeof ok>[0])
+    const mark = (id: string, required: boolean) => companyData.forCompany(CO).tasks.setRequiredWork('job', id, required, 'owner', new Date().toISOString())
+    // Read and done while 会議 is on (reading itself stops with the switch); the clock looks once it is off.
+    const reviewed = async () => { set('on'); const review = await read(meeting()); await complete(review); set('off'); return review }
+    try {
+      mark(`${job}x`, true)
+      const first = await reviewed()
+      tick()
+      expect(occurrences(job)).toEqual([])
+      expect(markOf(first).outcome).toBe('not_matched')
+      mark(job, true)
+      await reviewed()
+      tick()
+      expect(occurrences(job)).toHaveLength(1)
+      // Its run would make her やること: with やること off too and the mark taken away, the waiting one ends before it runs.
+      mark(job, false)
+      ok(services.recordSwitches.setMine(alice(), { switch: 'tasks', value: 'off' }) as Parameters<typeof ok>[0])
+      tick()
+      expect(occurrences(job)[0]).toMatchObject({ state: 'skipped', outcome_code: 'RECORD_SWITCH_OFF' })
+    } finally {
+      set('on'); mark(job, false); mark(`${job}x`, false)
+      ok(services.recordSwitches.setMine(alice(), { switch: 'tasks', value: 'on' }) as Parameters<typeof ok>[0])
+    }
+  })
+
+  it('やること off (F20): reading her meeting makes no 「議事録を確認する」 for her; back on, the next reading does', async () => {
+    const set = (value: string) => ok(services.recordSwitches.setMine(alice(), { switch: 'tasks', value }) as Parameters<typeof ok>[0])
+    const made = (id: string) => db.prepare('SELECT id FROM records WHERE company_id = ? AND id = ?').get(CO, id) !== undefined
+    try {
+      set('off')
+      expect(made(await read(meeting()))).toBe(false)
+      set('on')
+      expect(made(await read(meeting()))).toBe(true)
+    } finally { set('on') }
+  })
+
   it('the meeting first read before the acceptance (its review made later or not): before_acceptance, never made', async () => {
     const m1 = meeting()
     const early = await read(m1)
