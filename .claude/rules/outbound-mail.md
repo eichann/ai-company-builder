@@ -595,7 +595,8 @@ changes after the person looked).
   token (the AI attaches the Skill's output; it still cannot send); **downloading**
   (`GET …/attachments/:sha256`, `application/pdf`, `Content-Disposition: attachment`, `no-store`,
   `nosniff`) with the session only, and only a file of the current version: the person opens exactly
-  what will be sent. Anyone else / another company / a missing id: the same 404 `MAIL_NOT_FOUND`; a
+  what will be sent — the author, and once it went a member who reads that sent mail in full (`openable`, "Who reads
+  a sent mail"). Anyone else / another company / a missing id: the same 404 `MAIL_NOT_FOUND`; a
   file the version does not name: 404 `ATTACHMENT_NOT_FOUND`; bytes deleted: 410 `ATTACHMENT_GONE` (with the
   sentence of the rule that took them, below).
 - **Released apps** (the compatibility choice): the hash alone is not proof that the person saw
@@ -677,7 +678,7 @@ the reason shown, no open, no ［確かめて送る］; a stale card's refused s
 
 What is said about an outgoing message — on the card, in the server's answers and to the member's AI — is read from one
 table, `shared/core/outbound-words.ts` (`OUTBOUND_CHANNEL_WORDS` by channel, `bodyGoneText(channel, state)`,
-`shownToAiText`), never written per screen: a channel added later is one more row, and
+`unknownText`, `mailToAiText`), never written per screen: a channel added later is one more row, and
 `client/tests/outbound-words.test.ts` walks every channel × state (× whose it is) so none inherits a mail's words.
 
 - **Result unknown**: mail → 「…Gmail の送信済みを確かめてください。」, Slack → 「…Slack のスレッドを確かめてください。」 — the
@@ -688,7 +689,11 @@ table, `shared/core/outbound-words.ts` (`OUTBOUND_CHANNEL_WORDS` by channel, `bo
   `unknown` (retention never takes theirs) → the neutral 「保存の期間を過ぎたため…」.
 - **Whose it is**: `OutboundMailView.byMe` (author = the member asking). A colleague's sent mail the member reads in full
   ("Who reads a sent mail") is told to the AI as another member's, with its From, never 「the member sent this」; absent or
-  malformed → not theirs.
+  malformed → not theirs. The AI is told by the real state on **every** tool's answer (`mailToAiText(draft, 'shown' |
+  'made')`), so a reused meeting mail or a file update that answers a message already sent is never 「NOT sent」. The card
+  of a colleague's message says no 「あなたとして」 (Slack), an unknown result 「届いたか分かりません（送った人が確かめます）。」
+  (`unknownText`) and offers no 送られていた／送られていなかった (only the sender answers). The confirm step's last line is
+  the channel's (`confirm`: a Slack reply is not called a mail).
 
 ## Retention (§9 q9)
 
@@ -728,8 +733,8 @@ Hono change routers (`records.md`). Permission matrix rows + `CROSS` for every `
   `mail_draft_show` (read, Codex too) and, with an act token, `mail_draft_create` /
   `mail_draft_update`; there is no send tool. The AI is told the draft is NOT sent
   (`aiMailSummary`, `recordsInstructions`).
-- `mail_draft_show { id }` changes nothing: it reads the member's own draft (the same 404 for
-  anyone else's) and adds a **new** card with its current version and state at this point of the
+- `mail_draft_show { id }` changes nothing: it reads the member's own draft, or a sent mail they read in full
+  (`openable`, "Who reads a sent mail"; the same 404 for anything else) and adds a **new** card with its current version and state at this point of the
   consultation — a sent / discarded mail shows in that state, without 「確かめて送る」. Earlier cards
   stay as they were. The tool descriptions and `recordsInstructions` tell the AI to use it to
   point the member at an earlier draft and never to edit content just to get a new card (seen in

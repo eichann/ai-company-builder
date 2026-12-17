@@ -3,7 +3,7 @@ import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
-import { shownToAiText } from '../../shared/core/outbound-words'
+import { mailToAiText } from '../../shared/core/outbound-words'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { ThreadView } from '../../shared/types/threads'
 import { incomingMessageOf } from './threads'
@@ -35,6 +35,8 @@ export interface MailDraftCard {
 export const MAIL_WORDS = {
   slackDraft: 'Slack の返事の下書き',
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
+  /** A colleague's Slack reply the member may read: never 「あなたとして」. */
+  slackWhereOthers: '元の Slack のスレッドに、送った人として返したものです。',
   sendButton: '確かめて送る',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
   sendNow: '送る',
@@ -58,7 +60,6 @@ export const MAIL_WORDS = {
   replyBoxNoUndo: '送った返事は取り消せません。',
   replyBoxChangedKept: '下書きがほかの所（AI など）で変わりました。箱には、あなたが直した文を残しています。このまま［送る］と、箱の文で送ります。',
   confirmTitle: '送る前に、もう一度確かめてください',
-  confirmNote: '中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。',
   confirmSend: 'この内容で送る',
   firstTime: 'この宛先に送るのは初めてです',
   links: (n: number) => `本文にリンクが ${n} つあります`,
@@ -232,7 +233,7 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
     // Names and sizes only (never a path): the member opens each file on the card.
     // A file retention removed says so (the member attaches it again to send it).
     attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size, ...(a.bytesDeleted ? { removed: a.bytesDeletedText ?? MAIL_WORDS.attachmentGone } : {}) })),
-    instruction: shown ? shownToAiText(draft) : 'The draft is shown to the member as a card. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. To change it, call mail_draft_update with this version as expectedVersion.',
+    instruction: mailToAiText(draft, shown ? 'shown' : 'made'),
   }
 }
 

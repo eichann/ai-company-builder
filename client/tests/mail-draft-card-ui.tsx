@@ -183,6 +183,14 @@ else installElectronAPI({
   },
 })
 
+// A colleague's Slack reply whose result is unknown, opened read-only by this member (audit H01–H03): never 「あなたとして」,
+// never asked to look in a thread that is not theirs, no 送られていた／送られていなかった (only its sender answers).
+const othersUnknownSlack: OutboundMailView = {
+  ...draft, id: 'outbound_message-0c0c0c0c0c0c0c0c', state: 'unknown', channel: 'slack', byMe: false, subject: '', to: [], cc: [],
+  interactionId: 'interaction-0c0c0c0c0c0c0c0c', meetingId: null, awaitReply: undefined, body: '承知しました。明日までにお送りします。',
+}
+const othersUnknownSlackCard: MailDraftCard = { ...card, id: 'card-others-slack', draft: othersUnknownSlack }
+
 const message: UIMessage = {
   id: 'm', role: 'assistant',
   parts: [
@@ -193,6 +201,7 @@ const message: UIMessage = {
     { type: 'text', text: '前に作った提案書のメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-5', data: idleFilesCard },
     { type: 'text', text: '開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-6', data: staleFilesCard },
     { type: 'text', text: 'もう1枚、開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-7', data: staleOpenCard },
+    { type: 'text', text: '同僚の Slack の返事です。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-8', data: othersUnknownSlackCard },
   ] as UIMessage['parts'],
 }
 

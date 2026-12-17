@@ -60,3 +60,14 @@ test('a colleague\'s sent mail the member opens is not told to the AI as sent by
   // Absent (a malformed answer): never claimed as the member's own.
   assert.match(String(aiMailSummary(view({ channel: 'email', state: 'sent' }), true).instruction), /Another member/)
 })
+
+test('a draft made, changed or reused is told to the AI by its real state too (a reused or colleague\'s sent mail is never "NOT sent")', () => {
+  for (const state of ['sent', 'unknown', 'discarded'] as const) {
+    for (const byMe of [true, false]) {
+      const said = String(aiMailSummary(view({ channel: 'email', state, byMe }), false).instruction)
+      assert.doesNotMatch(said, /NOT sent/, `${state}/${byMe}`)
+      if (state !== 'discarded') assert.equal(/Another member/.test(said), !byMe, `${state}/${byMe}`)
+    }
+  }
+  assert.match(String(aiMailSummary(view({ channel: 'email', state: 'draft', byMe: true }), false).instruction), /NOT sent.*mail_draft_update/)
+})

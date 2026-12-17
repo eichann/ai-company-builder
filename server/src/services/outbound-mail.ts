@@ -1640,7 +1640,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const d = ownDraft(member, messageId)
       if (!d) return notFound()
       const body = isObj(rawBody) ? rawBody : {}
-      if (typeof body.sent !== 'boolean') return bad('sent: true (it is in Gmail\'s sent mail) or false')
+      if (typeof body.sent !== 'boolean') return bad('sent: true (it went out: Gmail\'s sent mail or the Slack thread has it) or false')
       if (d.state !== 'unknown') return refuse('conflict', 'この下書きは、結果を確かめる状態ではありません。', { code: 'NOT_UNKNOWN', state: d.state })
       const handle = companyData.forCompany(member.companyId)
       const last = handle.outbound.lastSend(d.mail.messageId)
