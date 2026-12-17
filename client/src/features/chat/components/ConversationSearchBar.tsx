@@ -2,6 +2,9 @@ import { useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import type { UIMessage } from 'ai'
 import { CaretDown, CaretUp, MagnifyingGlass, X } from '@phosphor-icons/react'
 import { conversationHits, matchRanges } from '../conversationSearch'
+import { recordMentionWordsNow } from '../recordMentions'
+import { useAppStore } from '../../../stores/appStore'
+import { useAuthStore } from '../../../stores/authStore'
 
 /** The highlight the hits' words get (`::highlight(chat-search)` in index.css). */
 const HIGHLIGHT = 'chat-search'
@@ -46,14 +49,17 @@ export function ConversationSearchBar({ messages, containerRef, onReveal, onClos
 }) {
   const [query, setQuery] = useState('')
   const [at, setAt] = useState(0)
-  const hits = useMemo(() => conversationHits(messages, query), [messages, query])
+  const viewer = useAuthStore(s => s.user?.id ?? '')
+  const companyId = useAppStore(s => s.currentCompany?.id)
+  const mentionWords = useCallback((id: string | null) => recordMentionWordsNow(viewer, companyId, id), [viewer, companyId])
+  const hits = useMemo(() => conversationHits(messages, query, mentionWords), [messages, query, mentionWords])
   // The highlight waits two frames for the list; a newer search, closing or the bar going away calls it off.
   const frame = useRef(0)
   const callOff = () => cancelAnimationFrame(frame.current)
   const gone = useCallback((node: HTMLDivElement | null) => { if (!node) { cancelAnimationFrame(frame.current); clearSearchHighlight() } }, [])
   const go = (index: number, words = query) => {
     callOff()
-    const found = conversationHits(messages, words)
+    const found = conversationHits(messages, words, mentionWords)
     if (!found.length) { highlightWords(containerRef.current, ''); return }
     const next = (index + found.length) % found.length
     setAt(next)

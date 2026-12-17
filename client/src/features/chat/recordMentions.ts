@@ -17,6 +17,16 @@ export type RecordMentionLook =
   | { kind: 'record'; title: string }
   | { kind: 'unseen' }
 
+/** Shown for a record the member cannot read, and for an id no record has: one answer, no title, no hint. */
+export const UNSEEN_RECORD_TEXT = '見られない記録'
+/** Shown while the title is being asked. */
+export const PENDING_RECORD_TEXT = '記録'
+
+/** The words a mention is drawn as (RecordMention) — what ⌘F searches too. */
+export function recordMentionWords(look: RecordMentionLook): string {
+  return look.kind === 'record' ? look.title : look.kind === 'unseen' ? UNSEEN_RECORD_TEXT : PENDING_RECORD_TEXT
+}
+
 const PENDING: RecordMentionLook = { kind: 'pending' }
 const UNSEEN: RecordMentionLook = { kind: 'unseen' }
 
@@ -91,6 +101,11 @@ export function createRecordMentionResolver(reads: RecordMentionReads, now: () =
 }
 
 const resolver = createRecordMentionResolver((companyId, ids) => getConsultationTopics(companyId, ids))
+
+/** What a mention reads as now for this member and company, without asking (⌘F over messages not drawn yet: 「記録」). */
+export function recordMentionWordsNow(viewer: string, companyId: string | undefined, recordId: string | null): string {
+  return recordMentionWords(companyId && recordId ? resolver.look(viewer, companyId, recordId) : UNSEEN)
+}
 
 /** How a record named in a reply is shown now; `recordId` null (no record id could be read) is never asked. */
 export function useRecordMention(companyId: string | undefined, recordId: string | null): RecordMentionLook {
