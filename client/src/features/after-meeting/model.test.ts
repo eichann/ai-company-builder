@@ -225,4 +225,7 @@ test('H11 every place that shows a month shows its year and every digit, as it w
   assert.equal(valueText([{ 月: '2027-12', 金額: 300000 }, { 月: '2028-01', 金額: 1200 }]), '2027年12月 300,000・2028年1月 1,200')
   assert.equal(valueText([{ 月: '2027-12', 金額: 0.0001 }]), '2027年12月 0.0001')
   assert.equal(valueText(1234.5678), '1,234.5678')
+  assert.equal(valueText(1e-21), '1e-21')
+  // A text of several lines is edited where its lines show (a one-line field hides them while they are handed on).
+  assert.equal(editorOf({ 書き先: '係数表', 項目: 'メモ', 値: '12\n34' }), 'long')
 })

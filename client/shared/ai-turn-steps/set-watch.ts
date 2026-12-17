@@ -308,7 +308,7 @@ export function setWatchFirstMessage(input: SetWatchMessageInput): string {
     `- これまでの提案書のフォルダ「${input.base}/」は読めますが、書き換えられません。`,
     `- ファイルを作るときは、先に ${PROPOSAL_FOLDER_TOOL} を1回呼んで（company に会社名、meetingDate に会議の日付 YYYY-MM-DD）、この実行だけのフォルダをもらってください。書けるのはそのフォルダの中だけです。`,
     `- 提案書を作るときは、そのフォルダに ${SET_WATCH_DRAFT_FILES.join('・')} を作ってください（${SET_WATCH_DRAFT_FILES[SET_WATCH_DRAFT_FILES.length - 1]} は最後に）。画像は proposal.html に assets/<ファイル名> と書くだけにしてください（コピーはアプリがします）。`,
-    `- ${SET_WATCH_OUTSIDE_LABEL} や係数表の更新案は、そのフォルダの ${SET_WATCH_UPDATES_FILE} に1つのファイルで置いてください（どこにも書き込まないでください）。形：{ "版": ${SET_WATCH_UPDATES_VERSION}, "会議": "${input.meetingId}", "更新案": [{ "書き先": "${SET_WATCH_OUTSIDE_TARGET}" または "係数表", "取引": 取引の番号（無ければ 新規:会社名）, "項目": ${SET_WATCH_OUTSIDE_LABEL} なら ${SET_WATCH_OUTSIDE_ITEMS.join('・')}, "値": 文・数・[{ "月": "YYYY-MM", "金額": 数 }], "根拠": 議事録の文そのまま, "理由": 短い説明 }] }（${SET_WATCH_UPDATES_MAX} 件まで、同じ取引の同じ項目は1つ）。`,
+    `- ${SET_WATCH_OUTSIDE_LABEL} や係数表の更新案は、そのフォルダの ${SET_WATCH_UPDATES_FILE} に1つのファイルで置いてください（どこにも書き込まないでください）。形：{ "版": ${SET_WATCH_UPDATES_VERSION}, "会議": "${input.meetingId}", "更新案": [{ "書き先": "${SET_WATCH_OUTSIDE_TARGET}" または "係数表", "取引": 取引の番号（無ければ 新規:会社名）, "項目": ${SET_WATCH_OUTSIDE_LABEL} なら ${SET_WATCH_OUTSIDE_ITEMS.join('・')}, "値": 文・数・[{ "月": "YYYY-MM", "金額": 数 }], "根拠": 議事録の文そのまま, "理由": 短い説明 }] }（${SET_WATCH_UPDATES_MAX} 件まで、同じ取引の同じ項目は1つ）。${SET_WATCH_OUTSIDE_LABEL} の「値」は、金額＝数（例：300000、文や単位は付けない）・計上月＝[{ "月": "YYYY-MM", "金額": 数 }]・${SET_WATCH_CLOSE_DATE}＝"YYYY-MM-DD"・確度・次のアクション・商談の記録＝文にしてください。`,
     '- 送る・承認するは人がします。やることや記録は自分で作らないでください。',
     AUTOMATIC_NO_SHELL_RULE,
     `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,

@@ -51,8 +51,10 @@ export function ValueEditor({ item, stages, disabled, onChange }: { item: DraftI
       </div>
     )
   }
+  // A value that is not text shows an empty field (never its text form, which would become applicable when typed after).
+  const text = typeof item.値 === 'string' ? item.値 : ''
   if (kind === 'long') {
-    return <textarea aria-label={label} rows={4} className={`${FIELD} w-full`} disabled={disabled} value={String(item.値)} onChange={e => onChange(e.target.value)} />
+    return <textarea aria-label={label} rows={4} className={`${FIELD} w-full`} disabled={disabled} value={text} onChange={e => onChange(e.target.value)} />
   }
-  return <input aria-label={label} type="text" className={`${FIELD} w-full`} disabled={disabled} value={String(item.値)} onChange={e => onChange(e.target.value)} />
+  return <input aria-label={label} type="text" className={`${FIELD} w-full`} disabled={disabled} value={text} onChange={e => onChange(e.target.value)} />
 }

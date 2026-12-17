@@ -90,9 +90,10 @@ export function valueText(v: SetUpdateValue): string {
   return v.map(x => `${monthText(x.月)} ${Number.isFinite(x.金額) ? numberText(x.金額) : '（金額なし）'}`).join('・')
 }
 
-/** Every digit kept (`toLocaleString` alone rounds to three decimals: 0.0001 read 「0」). */
+/** Every digit kept (`toLocaleString` alone rounds to three decimals: 0.0001 read 「0」); one it would still round, as JSON writes it. */
 function numberText(n: number): string {
-  return n.toLocaleString('ja-JP', { maximumFractionDigits: 20 })
+  const t = n.toLocaleString('ja-JP', { maximumFractionDigits: 20 })
+  return Number(t.replace(/,/g, '')) === n ? t : String(n)
 }
 
 function monthText(month: string): string {
@@ -109,7 +110,7 @@ export function editorOf(d: Pick<DraftItem, '書き先' | '項目' | '値'>): 's
   if (kind === 'money') return 'number'
   if (kind !== 'text' && Array.isArray(d.値)) return 'months'
   if (kind !== 'text' && typeof d.値 === 'number') return 'number'
-  if (d.項目 === '商談の記録' || (typeof d.値 === 'string' && d.値.length > 60)) return 'long'
+  if (d.項目 === '商談の記録' || (typeof d.値 === 'string' && (d.値.length > 60 || d.値.includes('\n')))) return 'long'
   return 'text'
 }
 
