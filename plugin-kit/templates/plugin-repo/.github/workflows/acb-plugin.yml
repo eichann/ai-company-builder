@@ -1,0 +1,148 @@
+# A business plugin repository's CI (copy to .github/workflows/ of the plugin repository).
+#
+# On a pull request: every version folder (`<id>@<version>/`) is checked by the kit (acb-kit check --strict)
+# and its screens are tested in the app's frame on the fake bridge (acb-kit test-ui). Make "plugin" a
+# required check in the branch protection: a PR that fails cannot be merged.
+# A version folder already released (its tag `<id>@<version>` exists) may not change: a fix is a new version.
+#
+# On main: each new version gets its tag, and the run's summary prints the line for the operator's
+# plugins.lock (`<repo> <id>@<version> <fingerprint v2>`). Placing it on the shelf stays the operator's step.
+#
+# The core version the kit comes from is pinned in `.acb-core-ref` (a commit or tag of the public core).
+name: plugin
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          path: plugin
+      - name: Read the pinned core version
+        id: core
+        run: echo "ref=$(tr -d '[:space:]' < plugin/.acb-core-ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: eichann/ai-company-builder
+          ref: ${{ steps.core.outputs.ref }}
+          path: core
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: core/pnpm-lock.yaml
+      - name: Install the kit
+        working-directory: core
+        run: pnpm install --frozen-lockfile --filter @ai-company-builder/plugin-kit...
+      - name: Install the browser for the screen tests
+        working-directory: core/plugin-kit
+        run: npx playwright install --with-deps chromium
+
+      - name: Released versions are not changed
+        if: github.event_name == 'pull_request'
+        working-directory: plugin
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          bad=0
+          for dir in $(git diff --name-only "$BASE"...HEAD | cut -d/ -f1 | sort -u); do
+            case "$dir" in *@*) ;; *) continue ;; esac
+            if git rev-parse -q --verify "refs/tags/$dir" >/dev/null; then
+              echo "::error title=released version changed::$dir はもう出した版です。直すときは新しい版のフォルダを作ってください"
+              bad=1
+            fi
+          done
+          exit $bad
+
+      - name: Check and test every version
+        working-directory: plugin
+        env:
+          KIT: ${{ github.workspace }}/core/plugin-kit/bin/acb-kit.mjs
+        run: |
+          set -e
+          found=0
+          for dir in */; do
+            dir="${dir%/}"
+            case "$dir" in *@*) ;; *) continue ;; esac
+            found=1
+            id="${dir%@*}"
+            echo "::group::$dir"
+            node "$KIT" check "$dir" --data "$id.sample.json" --strict --github
+            if [ -d "tests/ui" ]; then
+              node "$KIT" test-ui "$dir" --data "$id.sample.json" --specs tests/ui
+            else
+              node "$KIT" test-ui "$dir" --data "$id.sample.json"
+            fi
+            echo "::endgroup::"
+          done
+          if [ "$found" = 0 ]; then echo "::error::版のフォルダ（<id>@<version>/）がありません"; exit 1; fi
+
+  release:
+    needs: plugin
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          path: plugin
+      - name: Read the pinned core version
+        id: core
+        run: echo "ref=$(tr -d '[:space:]' < plugin/.acb-core-ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: eichann/ai-company-builder
+          ref: ${{ steps.core.outputs.ref }}
+          path: core
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+      - working-directory: core
+        run: pnpm install --frozen-lockfile --filter @ai-company-builder/plugin-kit...
+      - name: Tag new versions and print the plugins.lock lines
+        working-directory: plugin
+        env:
+          KIT: ${{ github.workspace }}/core/plugin-kit/bin/acb-kit.mjs
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "## plugins.lock の行（運用担当へ）" >> "$GITHUB_STEP_SUMMARY"
+          for dir in */; do
+            dir="${dir%/}"
+            case "$dir" in *@*) ;; *) continue ;; esac
+            id="${dir%@*}"
+            fp=$(node "$KIT" check "$dir" --data "$id.sample.json" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).fingerprint))')
+            if git rev-parse -q --verify "refs/tags/$dir" >/dev/null; then
+              echo "- $dir（出した版）: \`$REPO $dir $fp\`" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            git tag -a "$dir" -m "$dir fingerprint v2 $fp"
+            git push origin "refs/tags/$dir"
+            echo "- **$dir（新しい版）**: \`$REPO $dir $fp\`" >> "$GITHUB_STEP_SUMMARY"
+          done

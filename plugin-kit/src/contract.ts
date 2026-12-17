@@ -1,0 +1,30 @@
+/**
+ * The only door from the kit into the core: the public contracts a business plugin is written against.
+ *
+ * - `shared/core` — the one copy of the package rules the shelf, the server and the app apply
+ *   (`validatePluginPackage`, type definitions, settings, fingerprint v2).
+ * - `shared/types` — the bridge's ops and its one refusal, the record answers a screen receives.
+ * - `client/shared/plugin-bridge*` — how the app reads a frame's message and which CSP the frame gets.
+ *
+ * Nothing else of the core is imported by the kit's code (tests/boundary.test.ts), and nothing of the
+ * core imports the kit. When the core changes one of these, the kit follows by type errors and by
+ * tests/server-contract.test.ts (the fake bridge against the server's real gate).
+ */
+export {
+  validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
+} from '../../shared/core/plugins'
+export type { PluginManifest, PluginPackage, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
+export { roleOfWho, PLUGIN_ACTORS } from '../../shared/core/plugin-declaration'
+export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plugin-flow-declaration'
+export { aiTurnStates, viaOf, isMoneyField, RECORD_TITLE_ARG } from '../../shared/core/record-types'
+export type { TypeDefinition, ActionDef, FieldDef, FieldKind } from '../../shared/core/record-types'
+export { coreTypeDefinitions } from '../../shared/core/core-types'
+export { RECORD_ID_RE } from '../../shared/core/records'
+export { pluginFingerprintV2, PLUGIN_SIGNATURE_FILE } from '../../shared/core/plugin-fingerprint'
+export { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION } from '../../shared/types/plugin-bridge'
+export type { PluginBridgeOp } from '../../shared/types/plugin-bridge'
+export type { RecordSummary, RecordDetail, RecordLinkView, RecordQueryResult } from '../../shared/types/records'
+export { BRIDGE_OPS, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
+export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
+export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
+export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'

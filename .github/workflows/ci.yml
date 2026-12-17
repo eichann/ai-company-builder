@@ -59,6 +59,7 @@ jobs:
       server: ${{ steps.areas.outputs.server }}
       admin: ${{ steps.areas.outputs.admin }}
       model: ${{ steps.areas.outputs.model }}
+      kit: ${{ steps.areas.outputs.kit }}
       # The runner label for every macOS job. The self-hosted Mac
       # (vars.MAC_RUNNER) only for code from this repository: a push, the
       # nightly / manual run, or a pull request whose branch is in this
@@ -428,6 +429,24 @@ jobs:
       - uses: ./.github/actions/setup
       - run: npx vitest run
         working-directory: admin
+
+  plugin-kit:
+    name: Plugin kit
+    # The FDE's plugin kit (plugin-kit/): checker rules, the fake bridge against the server's gate, and the
+    # sample plugin's screens in the app's frame (Chromium). Its typecheck is part of "Typecheck".
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.kit != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      - run: pnpm test
+        working-directory: plugin-kit
+      - run: npx playwright install --with-deps chromium
+        working-directory: plugin-kit
+      - run: pnpm test:ui
+        working-directory: plugin-kit
 
   model-browser-plan:
     name: Model (browser plan)

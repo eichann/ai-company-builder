@@ -41,6 +41,7 @@ const AREAS = {
     ...walk('client/tests/ui').filter(f => f.endsWith('.ts')),
     'client/src/main.tsx',
   ],
+  kit: [...list('plugin-kit/tests', f => f.endsWith('.test.ts')), 'plugin-kit/bin/acb-kit.mjs', 'plugin-kit/src/cli.ts', 'plugin-kit/ui-test/smoke.spec.ts'],
 }
 
 // Imports that are not source (styles, assets, Vite's `?raw` / `?url`) and

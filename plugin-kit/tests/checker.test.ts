@@ -1,0 +1,127 @@
+/**
+ * Each checker rule against one sample that breaks it (the kit's sample with one change), and the sample
+ * itself passing with no error. A rule removed from the checker fails its test here.
+ */
+import { strict as assert } from 'node:assert'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import { checkFolder, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+
+const roots: string[] = []
+after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
+
+/** The sample copied to a temp folder with `edits` applied: file → [from, to] pairs (or the whole new text). */
+function variant(edits: Record<string, Array<[string | RegExp, string]> | string>, dataEdit?: (d: Record<string, unknown>) => void) {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-'))
+  roots.push(root)
+  const dir = join(root, 'sample-corporate-sales@0.1.0')
+  cpSync(SAMPLE_DIR, dir, { recursive: true })
+  for (const [file, change] of Object.entries(edits)) {
+    const path = join(dir, file)
+    if (typeof change === 'string') { writeFileSync(path, change); continue }
+    let text = readFileSync(path, 'utf8')
+    for (const [from, to] of change) {
+      const before = text
+      text = text.replace(from, to)
+      assert.notEqual(text, before, `edit did not apply to ${file}: ${String(from)}`)
+    }
+    writeFileSync(path, text)
+  }
+  const data = JSON.parse(readFileSync(SAMPLE_DATA, 'utf8'))
+  dataEdit?.(data)
+  const dataPath = join(root, 'sample.json')
+  writeFileSync(dataPath, JSON.stringify(data))
+  return checkFolder(dir, dataPath)
+}
+
+const errors = (fs: Finding[], rule: RuleId) => fs.filter(f => f.rule === rule && f.severity === 'error')
+const warnings = (fs: Finding[], rule: RuleId) => fs.filter(f => f.rule === rule && f.severity === 'warning')
+
+test('the kit sample passes with no error', () => {
+  const r = checkFolder(SAMPLE_DIR, SAMPLE_DATA)
+  assert.deepEqual(r.findings.filter(f => f.severity === 'error'), [])
+  assert.match(r.fingerprint ?? '', /^[0-9a-f]{64}$/)
+})
+
+test('package: the core validator refuses a broken declaration', () => {
+  const r = variant({ 'plugin.yaml': [[/^contract: 2$/m, 'contract: 9']] })
+  assert.ok(errors(r.findings, 'package').length > 0)
+  assert.equal(r.manifest, null)
+})
+
+test('package: a folder name that is not <id>@<version>', () => {
+  const r = variant({ 'plugin.yaml': [[/^version: 0\.1\.0$/m, 'version: 0.2.0']] })
+  assert.ok(errors(r.findings, 'package').some(f => f.message.includes('sample-corporate-sales@0.2.0')))
+})
+
+test('dead-end: a state no action leaves', () => {
+  // Without take_back and finish_after_meeting nothing leaves after_meeting.
+  const r = variant({ 'types/deal.md': [[/^ {2}finish_after_meeting:.*\n/m, ''], [/^ {2}take_back:.*\n/m, '']] })
+  assert.ok(errors(r.findings, 'dead-end').some(f => f.where.includes('after_meeting')))
+})
+
+test('ai-turn-no-human: an AI turn nobody can take back', () => {
+  const r = variant({ 'types/deal.md': [[/^ {2}take_back:.*\n/m, '']] })
+  assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('after_meeting')))
+})
+
+test('ai-turn-no-human: an ai_turn step on a state that is never the AI\'s turn', () => {
+  const r = variant({ 'plugin.yaml': [['for: { type: deal, state: after_meeting }', 'for: { type: deal, state: open }']] })
+  assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('reflect_meeting')))
+})
+
+test('role-unassigned: a role the flow uses that nobody in the sample holds', () => {
+  const r = variant({}, d => { d.roles = { sales_manager: [] } })
+  assert.ok(errors(r.findings, 'role-unassigned').some(f => f.message.includes('sales_manager')))
+})
+
+test('setting-unread: a setting nothing mentions is called out', () => {
+  const r = variant({ 'plugin.yaml': [['settings:\n', 'settings:\n  unused_knob: { label: 使わない設定, kind: boolean, default: false }\n']] })
+  const w = warnings(r.findings, 'setting-unread').find(f => f.where.includes('unused_knob'))
+  assert.ok(w)
+  assert.match(w.message, /どこにも出てきません/)
+})
+
+test('ui-op: a screen calling an op the bridge does not have', () => {
+  const r = variant({ 'ui/index.js': [["window.acb.call('records.query'", "window.acb.call('records.delete'"]] })
+  assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
+})
+
+test('ui-op: a screen running an action that is not via plugin', () => {
+  const r = variant({ 'ui/index.js': [["action: 'meeting_held'", "action: 'reopen'"]] })
+  assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('reopen')))
+})
+
+test('ui-op: an approval for an operation not open to screens', () => {
+  const r = variant({ 'ui/deal.js': [["operation: 'update_deal'", "operation: 'refresh_deal'"]] })
+  assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('refresh_deal')))
+})
+
+test('ui-op: a query of a type that is not the plugin\'s', () => {
+  const r = variant({ 'ui/index.js': [["{ type: 'deal'", "{ type: 'meeting'"]] })
+  assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('meeting')))
+})
+
+test('ui-network: fetch and an outside script', () => {
+  const r = variant({
+    'ui/index.js': [['async function load() {', "async function load() {\n  await fetch('/api/records')"]],
+    'ui/index.html': [['<script src="./index.js"></script>', '<script src="./index.js"></script>\n<script src="https://cdn.example.com/x.js"></script>']],
+  })
+  const found = errors(r.findings, 'ui-network')
+  assert.ok(found.some(f => f.where.startsWith('ui/index.js')))
+  assert.ok(found.some(f => f.where.startsWith('ui/index.html')))
+})
+
+test('sample-data: a record in a state its type does not have', () => {
+  const r = variant({}, d => { (d.records as Array<Record<string, unknown>>)[2].state = 'archived' })
+  assert.ok(errors(r.findings, 'sample-data').length > 0)
+})
+
+test('uiCalls reads literal ops and names a dynamic one', () => {
+  const calls = uiCalls('ui/a.js', "acb.call('records.get', { recordId })\nacb.call(op, {})")
+  assert.equal(calls[0].op, 'records.get')
+  assert.equal(calls[1].op, null)
+})

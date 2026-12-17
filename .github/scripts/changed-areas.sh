@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Decide which CI jobs a change needs. Writes `<area>=true|false` lines to
 # $GITHUB_OUTPUT (stdout when unset) for: sync, client, clientmac, ui, perf,
-# universal, server, admin, model.
+# universal, server, admin, model, kit.
 #
 # Pull requests are filtered by path. A push to main runs the Linux areas
-# (client, ui, server, admin, model) and skips the macOS ones (sync, clientmac, perf,
+# (client, ui, server, admin, model, kit) and skips the macOS ones (sync, clientmac, perf,
 # universal): the PR already ran them and macOS runners are scarce. The nightly
 # schedule and a manual run (workflow_dispatch) run everything. Typecheck and
 # lint are not areas: they always run.
@@ -22,7 +22,7 @@
 #        changed-areas.sh --files <area>   # tracked files that run <area> (check-areas.mjs)
 set -euo pipefail
 
-areas=(sync client clientmac ui perf universal server admin model)
+areas=(sync client clientmac ui perf universal server admin model kit)
 
 COMMON=(
   package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches/
@@ -144,6 +144,13 @@ MODEL=(
   model/drive-view/ shared/core/google-drive.ts server/src/services/google-drive.ts
   server/src/services/google-drive-view.ts server/src/services/google-client.ts
 )
+# The FDE's plugin kit (plugin-kit/): its own code and sample, the public contracts it imports, and the server's
+# bridge gate and shelf reader its contract test runs the fake against (check-areas.mjs follows the imports).
+KIT=(
+  plugin-kit/ shared/core/ shared/types/ shared/design-tokens/primitives.css shared/design-tokens/theme.css
+  client/shared/plugin-bridge.ts client/shared/plugin-bridge-ops.ts
+  server/src/services/plugin-bridge.ts server/src/services/outcome.ts server/src/adapters/plugin-shelf.ts
+)
 
 pathspecs() {
   case "$1" in
@@ -156,6 +163,7 @@ pathspecs() {
     server) printf '%s\n' "${SERVER[@]}" ;;
     admin) printf '%s\n' "${ADMIN[@]}" ;;
     model) printf '%s\n' "${MODEL[@]}" ;;
+    kit) printf '%s\n' "${KIT[@]}" ;;
     *) echo "unknown area: $1" >&2; return 2 ;;
   esac
 }
@@ -183,7 +191,7 @@ emit() {
 if [ "$event" = "push" ]; then
   echo "Event push: Linux jobs only (macOS jobs ran on the PR; nightly runs everything)."
   for a in "${areas[@]}"; do
-    case "$a" in client|ui|server|admin|model) emit "$a" true ;; *) emit "$a" false ;; esac
+    case "$a" in client|ui|server|admin|model|kit) emit "$a" true ;; *) emit "$a" false ;; esac
   done
   exit 0
 fi
