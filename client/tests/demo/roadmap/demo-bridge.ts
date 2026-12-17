@@ -13,6 +13,8 @@ import { PROPOSED_OP_NAMES } from './proposed-ops'
 export interface DemoBridgeDeps extends BridgeHostDeps {
   /** A PROPOSED op (demo path only). */
   proposed: (op: string, args: Record<string, unknown>) => Promise<PluginBridgeAnswer>
+  /** Which op names are PROPOSED (default: this folder's list; the 開発の地図 demo passes its own). */
+  proposedOps?: ReadonlySet<string>
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -40,7 +42,7 @@ export function createDemoBridge(deps: DemoBridgeDeps) {
       frameSide = channel.port1
       frameSide.onmessage = (event: MessageEvent) => {
         const m = event.data
-        if (isObj(m) && typeof m.op === 'string' && PROPOSED_OP_NAMES.has(m.op)) {
+        if (isObj(m) && typeof m.op === 'string' && (deps.proposedOps ?? PROPOSED_OP_NAMES).has(m.op)) {
           const id = m.id
           const args = isObj(m.args) ? m.args : {}
           void deps.proposed(m.op, args)

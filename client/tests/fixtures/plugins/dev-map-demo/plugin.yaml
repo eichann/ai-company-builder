@@ -1,0 +1,22 @@
+# DEMO ONLY (「ACB開発の地図」プラグインの見本, 2026-12-17). A development knowledge home for the company that builds ACB:
+# every feature area → features, and per feature 今どう動くか (an AI summary that points at the code, the source of
+# truth), 決めたこと (dated, with なぜ and what it replaced), 経緯, これから, アイデア and the open PRs; plus the owner's
+# 決めること and a 作業台 of what is in flight. Read with the app's own parser (screensOfPackage) for the demo page
+# client/tests/dev-map-demo.html. Its records are the source of truth in ACB (社内だけ・法律の保存なし・お金を確定しない),
+# except 作業台 (`pull_request`), a read-only copy of the repository's PRs and CI. Only the decider answers a 決めること;
+# anyone adds an アイデア. The PROPOSED ops its ui/ calls are answered on the demo path only
+# (client/tests/demo/devmap/proposed-ops.ts).
+id: dev-map
+label: ACB開発の地図
+version: 0.1.0
+kind: official
+contract: 2
+description: ACB の機能ごとに、今の動き・決めたこと・経緯・これから・アイデアを1か所に置く見本
+types: [feature_area, feature, design_decision, feature_event, plan_item, idea, open_question, pull_request, change_note, event_draft]
+roles:
+  decider: { label: 決める人 }
+  developer: { label: 開発する人 }
+
+ui:
+  bridge: 1
+  tab: { label: ACB開発の地図, icon: Notebook, entry: ui/index.html }

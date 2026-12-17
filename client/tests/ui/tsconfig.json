@@ -11,6 +11,7 @@
     "../*-ui.tsx",
     // The plugin screen demos (owner 2026-12-17; not preview pages with a spec).
     "../roadmap-demo.tsx",
+    "../dev-map-demo.tsx",
     "../demo/**/*.ts",
     "../demo/**/*.tsx",
     // The manual's screenshot scenes (pnpm manual:shoot) use the same helpers.

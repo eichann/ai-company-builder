@@ -21,10 +21,12 @@ interface Props {
   onOpen: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
   /** PROPOSED ops (demo path only). */
   proposed: (op: string, args: Record<string, unknown>) => Promise<PluginBridgeAnswer>
+  /** Which op names are PROPOSED (default: the roadmap demo's). */
+  proposedOps?: ReadonlySet<string>
 }
 
-export function DemoPluginFrame({ companyId, plugin, src, title, context, className, onOpen, proposed }: Props) {
-  const latest = useLatestRef({ companyId, plugin, onOpen, proposed, context })
+export function DemoPluginFrame({ companyId, plugin, src, title, context, className, onOpen, proposed, proposedOps }: Props) {
+  const latest = useLatestRef({ companyId, plugin, onOpen, proposed, context, proposedOps })
   const host = useRef<ReturnType<typeof createDemoBridge> | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const attach = useCallback((node: HTMLIFrameElement | null) => {
@@ -35,6 +37,7 @@ export function DemoPluginFrame({ companyId, plugin, src, title, context, classN
         open: target => latest.current.onOpen(target),
         proposed: (op, args) => latest.current.proposed(op, args),
         context: latest.current.context,
+        proposedOps: latest.current.proposedOps,
       })
       return
     }
