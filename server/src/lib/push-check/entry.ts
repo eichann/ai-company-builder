@@ -13,6 +13,8 @@ import { readFileSync, writeFileSync } from 'fs'
 import { isRunnable, runPushCheck } from './check'
 import { parsePushPolicy, reservedPathsFor, writeGateFor, type WriteGate } from './policy'
 import { hookErrorLine } from './report'
+// The error's kind and code locations only: its text can name the pushed paths or the policy file.
+import { logError } from '../error-log'
 import type { SkillEditing } from '../../../shared/core/skill-files'
 
 export const REJECT_EXIT = 10
@@ -42,7 +44,7 @@ function gatesFromEnv(env: NodeJS.ProcessEnv): Gates | Buffer {
         ...(policy.scopePath !== undefined ? { scopePath: policy.scopePath } : {}),
       }
     } catch (err) {
-      console.error('[push-check] cannot read the push policy:', err instanceof Error ? err.message : err)
+      logError('push-check', 'cannot read the push policy', err)
       return hookErrorLine('権限情報を読み込めませんでした')
     }
   }
@@ -93,7 +95,7 @@ async function main(): Promise<number> {
 main().then(
   (code) => { process.exitCode = code },
   (err) => {
-    console.error('[push-check] failed:', err instanceof Error ? err.stack : err)
+    logError('push-check', 'failed', err)
     process.exitCode = 2
   },
 )
