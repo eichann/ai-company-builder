@@ -3,12 +3,13 @@
 // holds it, and how the days are split into folders (the shape). Unset = the default
 // (client/shared/today-folder.ts `todayFolderDepartment`, `DEFAULT_TODAY_FOLDER_SHAPE`). Another window's
 // change arrives by the `storage` event, so every window builds the same folder.
-import { MAX_TODAY_FOLDER_SHAPE_CHARS } from '../../../shared/today-folder'
+import { MAX_TODAY_FOLDER_SHAPE_CHARS, shapesReplacedAfter, todayFolderDay } from '../../../shared/today-folder'
 
 const departmentKey = (companyId: string) => `acb.todayFolder:${companyId}`
 const shapeKey = (companyId: string) => `acb.todayFolderShape:${companyId}`
-// The shape before the last change: today's folder may still be in it (todayFolderCandidates).
-const previousShapeKey = (companyId: string) => `acb.todayFolderShapeBefore:${companyId}`
+// The shapes replaced today (TodayShapesReplaced, JSON): today's folder may be in any of them (todayFolderCandidates).
+const replacedKey = (companyId: string) => `acb.todayFolderShapesReplaced:${companyId}`
+const REPLACED_MAX_CHARS = 8000
 const listeners = new Set<() => void>()
 const cache = new Map<string, string | null>()
 
@@ -51,13 +52,14 @@ export const todayFolderSetting = {
   set: (companyId: string, departmentId: string | null) => set(departmentKey(companyId), departmentId),
   /** The shape the member chose (checked where it is used); null = the standard. */
   getShape: (companyId: string): string | null => get(shapeKey(companyId), MAX_TODAY_FOLDER_SHAPE_CHARS),
-  /** Saves the shape and keeps the one it replaces (null = the standard is kept as ''). */
-  setShape: (companyId: string, shape: string | null) => {
+  /** Saves the shape and adds the one it replaces to today's (null = the standard, kept as ''). */
+  setShape: (companyId: string, shape: string | null, nowMs: number = Date.now()) => {
     const before = get(shapeKey(companyId), MAX_TODAY_FOLDER_SHAPE_CHARS)
     if ((before ?? null) === (shape ?? null)) return
-    set(previousShapeKey(companyId), before ?? '')
+    const kept = get(replacedKey(companyId), REPLACED_MAX_CHARS)
+    set(replacedKey(companyId), JSON.stringify(shapesReplacedAfter(kept, before, todayFolderDay(nowMs))))
     set(shapeKey(companyId), shape)
   },
-  /** The shape before the last change; null = none recorded or the standard. */
-  getPreviousShape: (companyId: string): string | null => get(previousShapeKey(companyId), MAX_TODAY_FOLDER_SHAPE_CHARS),
+  /** The shapes replaced (JSON, read with `shapesReplacedOn` for a day); null = none. */
+  getReplacedShapes: (companyId: string): string | null => get(replacedKey(companyId), REPLACED_MAX_CHARS),
 }

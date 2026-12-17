@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { ArrowBendDownRight, ChatsCircle } from '@phosphor-icons/react'
-import { STEER_LABEL, STEERED_RELAY_LABEL, type SteerRecord } from '../../../../shared/steer'
-import { relayWordsOf, steeredRelayMark } from '../../../../shared/relay'
+import { STEER_LABEL, STEERED_RELAY_LABEL, steerShownText, type SteerRecord } from '../../../../shared/steer'
+import { steeredRelayMark } from '../../../../shared/relay'
 
 /**
  * An instruction the member sent while the AI was working (shared/steer.ts),
@@ -18,7 +18,7 @@ export const SteerInstructionView = memo(function SteerInstructionView({ record 
           <ChatsCircle size={12} aria-hidden />
           <span>{STEERED_RELAY_LABEL}</span>
         </span>
-        <span className="block whitespace-pre-wrap break-words text-text">{relayWordsOf(relay.from, record.text)}</span>
+        <span className="block whitespace-pre-wrap break-words text-text">{steerShownText(record)}</span>
       </div>
     )
   }
@@ -29,7 +29,7 @@ export const SteerInstructionView = memo(function SteerInstructionView({ record 
         <span>{STEER_LABEL}</span>
       </div>
       <div aria-label={STEER_LABEL} className="max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-[14px] leading-relaxed bg-primary text-on-primary whitespace-pre-wrap break-words">
-        {record.text}
+        {steerShownText(record)}
       </div>
     </div>
   )
