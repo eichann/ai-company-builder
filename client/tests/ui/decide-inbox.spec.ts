@@ -282,6 +282,7 @@ test('「AI が済ませたもの」: やることに戻す with 自動で進め
   await expect(said).not.toContainText('AI の番です')
   await said.locator('[data-ai-done-open-contact]').click()
   await expect(page.getByRole('region', { name: '連絡' })).toBeVisible()
+  await expect.poll(async () => (await calls(page)).filter(c => c.name === 'getContact').map(c => c.args)).toContainEqual(['interaction-ad0001'])
   expectNoPageErrors(state)
 })
 

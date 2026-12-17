@@ -1047,7 +1047,7 @@ the server's; the app draws the answer.
   line. Not confirmed → the character `stale` and honest words (`insightsQuietHeadline`, `client/shared/insights.ts`):
   never checked yet (no `checkedAt`) → 「まだ確かめられていません」 with `INSIGHTS_NOT_CHECKED_LINE` 「まだサーバーで確かめられて
   いません。気になることがあるかどうかは、つながってから分かります」 and no check time; found but kept for a later review (the
-  answer's `pending`: the day's or the review's limit) → 「いま出すものはありません。前回の確認で、まだ出していないものがあります」 (audit 12-17
+  answer's `pending`: the day's or the review's limit) → 「いま出すものはありません。前回の確認で、出すのを待っているものがあります」 (audit 12-17
   H12: never 「気になることはありません」 then); off line since the last check →
   「気になることは見つかっていません」 with the check time and 「14:05 からサーバーにつながっていません…」. After the last card is
   put away the quiet row stays (the optional reason under it).

@@ -167,8 +167,8 @@ test('「確かめられていないもの」: off line since the server\'s last
 test('the quiet head row never says 「気になることはありません」 while found ones wait for a later review', () => {
   const quiet = (over: Partial<InsightsState>) => insightsPanelView(state([], over), NONE, TODAY)!.headline
   assert.equal(quiet({}), 'いまは気になることはありません')
-  assert.equal(quiet({ pending: 2 }), 'いま出すものはありません。前回の確認で、まだ出していないものがあります')
-  assert.equal(quiet({ pending: 2, unreached: true }), 'いま出すものはありません。前回の確認で、まだ出していないものがあります')
+  assert.equal(quiet({ pending: 2 }), 'いま出すものはありません。前回の確認で、出すのを待っているものがあります')
+  assert.equal(quiet({ pending: 2, unreached: true }), 'いま出すものはありません。前回の確認で、出すのを待っているものがあります')
   assert.equal(quiet({ unreached: true }), '気になることは見つかっていません')
   assert.equal(quiet({ checkedAt: '', pending: 2 }), 'まだ確かめられていません')
   assert.equal(quiet({ pending: 2, watching: [] }), '見張っている種類がありません')

@@ -81,7 +81,7 @@ export const insightsWatching = (state: InsightsState): InsightKind[] => state.w
 export function insightsQuietHeadline(state: InsightsState): string {
   if (!state.checkedAt) return 'まだ確かめられていません'
   if (insightsWatching(state).length === 0) return '見張っている種類がありません'
-  if (state.pending > 0) return 'いま出すものはありません。前回の確認で、まだ出していないものがあります'
+  if (state.pending > 0) return 'いま出すものはありません。前回の確認で、出すのを待っているものがあります'
   if (state.unreached) return '気になることは見つかっていません'
   return insightsHeadline(0)
 }
