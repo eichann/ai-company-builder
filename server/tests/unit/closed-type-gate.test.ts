@@ -6,6 +6,8 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
+import { readdirSync, readFileSync, statSync } from 'fs'
+import { join, relative } from 'path'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import type { RecordRepository } from '../../src/ports/records'
@@ -112,5 +114,20 @@ describe('the closed-type gate', () => {
     expect(raw.audience('aud-1')?.subjects.map(s => s.id)).toEqual(['u-a'])
     // An audience only open records are in widens as before.
     expect(refusedCode(() => gated.setAudienceSubjects('aud-2', [{ type: 'user', id: 'u-a' }, { type: 'user', id: 'u-c' }], TS, 'u-a'))).toBeNull()
+  })
+
+  it('every company handle a request reaches is the gated one: only composition.ts builds it, wrapped; cli/ opens its own', () => {
+    // A new service, route or job that wrote records through a handle of its own would skip the gate; the inbox's,
+    // outbound mail's and retention's writes all reach records through composition's handle (via the engine or the
+    // service writer). Outside composition.ts only the operator's commands (cli/, never imported by a request:
+    // layering.test.ts) and the company archive's read of its rows build one.
+    const src = join(__dirname, '../../src')
+    const files = (dir: string): string[] => readdirSync(dir).flatMap(n => statSync(join(dir, n)).isDirectory() ? files(join(dir, n)) : n.endsWith('.ts') ? [join(dir, n)] : [])
+    const builders = files(src).filter(f => /\bsqliteCompanyData\(/.test(readFileSync(f, 'utf8'))).map(f => relative(src, f))
+    expect(builders.filter(f => !f.startsWith('cli/')).sort()).toEqual(['adapters/company-archive.ts', 'adapters/sqlite/company-data.ts', 'composition.ts'])
+    expect(readFileSync(join(src, 'adapters/company-archive.ts'), 'utf8').match(/sqliteCompanyData\([^)]*\)[^\n]*/g)?.every(l => /\.archive\.exportRows\(\)/.test(l))).toBe(true)
+    const built = readFileSync(join(src, 'composition.ts'), 'utf8').match(/[^\n]*\bsqliteCompanyData\([^\n]*/g) ?? []
+    expect(built.length).toBe(1)
+    expect(built[0]).toMatch(/closedTypeGatedCompanyData\(sqliteCompanyData\(/)
   })
 })

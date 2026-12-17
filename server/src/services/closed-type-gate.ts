@@ -27,7 +27,7 @@ export type RecordWriteClass = 'content' | 'location' | 'narrowing' | 'audience'
 export const RECORD_WRITE_CLASSES: Readonly<Record<keyof RecordRepository, RecordWriteClass>> = {
   settings: 'read', setEnabled: 'company', minutesFolder: 'read', setMinutesFolder: 'company', meetingIntake: 'read',
   setMeetingIntake: 'company', meetingBundleDays: 'read', setMeetingBundleDays: 'company',
-  typeVersions: 'read', insertTypeVersion: 'company',
+  typeVersions: 'read', insertTypeVersion: 'company', typeCounts: 'read',
   find: 'read', findByPath: 'read', fileRecordsIn: 'read',
   upsert: 'content', markRemoved: 'content', setPlace: 'content',
   giveAudience: 'narrowing', audience: 'read', createAudience: 'company', setAudienceSubjects: 'audience', resolveAudience: 'read',
