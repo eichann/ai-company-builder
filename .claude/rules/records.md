@@ -1755,6 +1755,18 @@ folder the creator's own department ("A task and its 案件・プロジェクト
   company-wide instead).
 - A request made with an origin link to a message (a task's `interaction`) always gets a `due`: the
   AI's, else the company's reply 目安 (`messageDue`; `inbox.md` "A task from a message").
+- **What the AI makes from a message is the member's own** (owner decisions #712 2026-11-20 「AI が作ったものは元より広く
+  見せない」 and 2026-12-13 「届いたメールは受け取った本人だけ」; audit F02 2026-12-17: it was held only by the triage prompt's
+  `personal: true`). One check in `create.ts`, for actor `ai`, on what the record links: when any linked record is of a
+  kind that carries a received message's words (`MESSAGE_SOURCE_TYPES` in `shared/core/core-types.ts`: `interaction`,
+  `reply_request`) — however the link is named or typed (an origin link, a company's or a plugin's own link, an interface
+  link) — the record is **owner-only (本人だけ)**, before any inheritance (a まとまり's place, a meeting's list). A folder, a
+  list, `place: "company"` or a type that cannot be owner-only (a business plugin's) → 400 `FROM_MESSAGE_OWN_ONLY`. The
+  screen's hints (`defaultFolder` / `defaultPlace`, a まとまり's default department) are dropped first (`aiDefaults`), so
+  only a place the AI itself named is refused; nothing said → the member's own
+  (`AI_FROM_MESSAGE_OWN_ONLY`, naming nothing), nothing written. The member widens it afterwards with 「部署に出す」; a
+  person's own create keeps its rules. Test (an enumeration of every type in force whose link can reach a message, so a
+  new type or link cannot skip it — mutation-checked): `record-ai-placement.test.ts` 「what the AI makes from a message…」.
 - The answer carries `placed: { personal, folder, membersOnly? }` (every create's), and the tool adds
   `tellMember` — 「あなただけに見えるやることに入れました（部署や全社に出すときは、カード右上の「あなただけ」から）」 /
   「「コンテンツ」のやることに、<担当>さんの担当で入れました」 / 「決まった人だけに見えるやることに…」 (a meeting's

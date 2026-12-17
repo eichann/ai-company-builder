@@ -299,11 +299,21 @@ received mail is never narrowed by it (below). Words and levels: `shared/core/ma
 - **What is made from it** (`MAIL_DERIVED_TYPES`: a `reply_request`, which copies the 「やりとり」's subject into its
   title — the 返事待ち of 「返事を待つ」 (`inbox.awaitOwnMessage`), or one made when their answer came) is read exactly as
   the 「やりとり」 it links to (`interaction` link); also default deny. Its stub's title is 「送ったメールの返事のお願い」
-  (`mailStubTitle`). A task made from a message is written by its maker, not copied, and reads by its place.
-- **Received mail is never narrowed**: their reply continues the sent mail's 「やりとり」 (one per thread, inbox.md), and
-  every member it reached — its reporter and the members in its To / CC, or another mailbox that reported the same
-  message (`inbox_message_reached`, `inbox.addReached` / `reachedOf`; older rows: a received message's `reporter_id`)
-  — reads that 「やりとり」 (and what is made from it) in full whatever the level. Others still read it by the setting.
+  (`mailStubTitle`). A task made from a message is written by its maker, not copied: by the AI, the member's own (`records.md` "Where the AI puts a request"); by a person, where they put it.
+- **Received mail is its recipients' alone** (owner decision 2026-12-13; audit F01 2026-12-17): their reply continues the
+  sent mail's 「やりとり」 (one per thread, inbox.md), and from then on its title and the AI's reasons may come from their
+  words. So once a received message is on it (`inbox.receivedOn`: an `inbox_messages` row with direction `in`), the
+  「やりとり」 (and what is made from it, its 返事待ち) is read **in full only by a member the reply reached** — its reporter
+  and the members in its To / CC, or another mailbox that reported the same message (`inbox_message_reached`,
+  `inbox.addReached` / `reachedOf`; older rows: a received message's `reporter_id`) — whatever the level, and by
+  **everyone else at most as a stub** (the sender and the sent mail's other parties too, and every reader of the place
+  under A; nothing where the mail itself shows nothing). One rule, `receiptReading(asMail, reached, received)`
+  (`shared/core/mail-visibility.ts`), applied in `concernedReadingOf`, so every road above gets it. A 「やりとり」 with only
+  our own message on it (「返事を待つ」) reads as its mail. **One exception, for work**: a 返事のお願い whose assignee is the
+  viewer (the sender's own 返事待ち) is read in full by them although the reply did not reach them — it is theirs to finish,
+  and their own AI reads the thread only with their own mailbox (Codex review of F01); the 「やりとり」 itself stays a stub
+  for them. The sent mail itself (`outbound_message`) is unchanged. Test: `outbound-mail.test.ts` 「their reply is its
+  recipients' alone」, 「a reply that did not reach the sender」 (mutation-checked).
 - **「初めての相手」** (`firstTime` on recipients) counts only the sends the asker reads in full (`sentDomainsFor`):
   a send kept from them by the setting never shows through as 「この相手には送ったことがある」.
 - **The mail's own API follows the setting** (`openable` in `services/outbound-mail.ts`): `GET /outbound/:id` (also
@@ -323,7 +333,8 @@ received mail is never narrowed by it (below). Words and levels: `shared/core/ma
   other reader of the place / non-reader on the item, the mail's own API, its 「やりとり」, text search, a type listing, the count, history,
   notices, the contact card, the AI's item and query; the stub's fields; the duplicate-send answer under B and C;
   owner / admin only, widen needs the confirmation, history; the backfill at every startup; the receipt and its tie
-  together; the 返事待ち per level; their reply read by a member it reached; 「初めての相手」 per level — mutation-checked), `admin/tests/mail-visibility.test.tsx`, the permission matrix and admin contract rows.
+  together; the 返事待ち per level; their reply read by a member it reached, and by a party it did not reach only as a stub under
+  every level (F01); 「初めての相手」 per level — mutation-checked), `admin/tests/mail-visibility.test.tsx`, the permission matrix and admin contract rows.
 
 ## One send per source (owner decision 2026-11-06, design 「出どころの枠」 §10 order 1)
 

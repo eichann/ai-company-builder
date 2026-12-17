@@ -116,6 +116,16 @@ export const AI_PLUGIN_PLACE_REQUIRED = {
 } as const
 
 /**
+ * What the member's AI makes from a message that came in is the member's own (`create.ts`; records.md "What the AI makes
+ * from a message"): a department, a list, the whole company or a type that cannot be owner-only is refused, nothing
+ * written. Names no place, message or title.
+ */
+export const AI_FROM_MESSAGE_OWN_ONLY = {
+  error: '届いた連絡から AI が作る記録は、あなただけに見えるものにしかできません。部署やほかの人に見せたいときは、作ったあとでカード右上の「あなただけ」から、ご本人が出してください。',
+  code: 'FROM_MESSAGE_OWN_ONLY',
+} as const
+
+/**
  * A company without the shared folder (services/company-folder.ts): a file path names a place on
  * one member's PC, which nobody else can open or check — new file links, attached versions and
  * file materials are refused. Null when the company has its folder (or the engine was not told).
