@@ -6,7 +6,8 @@
  *   chain and **only the member's company's** list and freshness document, and only what
  *   `companyTrustToServe` accepts (the same checks as the app, by this server's clock). The company
  *   is the member's (server-side), never a value from the request; its file name is built by the
- *   core from that id. This service only hands documents out; P3's check of a package against the list is
+ *   core from that id. The release certificates handed with it are only those whose every release
+ *   this company may see on the shelf (`visible`: `available_to`). This service only hands documents out; P3's check of a package against the list is
  *   `plugin-signatures.ts` (`signedList` / `signedListNow` here are its source).
  * - `digestFor(companyId)`: what the agent policy carries (`pluginTrust`), so a new document reaches
  *   the apps at their next policy refresh without them asking this route every time.
@@ -20,7 +21,7 @@ import {
   NO_TRUST_DOCUMENTS, companyTrustToServe, trustServerOf,
   type PluginTrustDocuments, type ServedCompanyTrust,
 } from '../../shared/core/plugin-trust-distribution'
-import type { TargetsDocument } from '../../shared/core/plugin-trust-documents'
+import type { SignedCompany } from './plugin-signatures'
 import { toHex, utf8, type PluginTrustCrypto } from '../../shared/core/plugin-trust-sshsig'
 import type { Clock } from '../ports/clock'
 import type { PluginTrustFiles } from '../ports/plugin-trust'
@@ -33,13 +34,17 @@ export interface PluginTrustDeps {
   clock: Pick<Clock, 'nowMs'>
   /** This server's public URL (lib/config.ts `publicUrl`), as the signed documents name it. */
   publicUrl: () => string
+  /** May this company see this release (the shelf's `available_to`; not on the shelf: no). */
+  visible: (companyId: string, id: string, version: string) => boolean
+  /** Changes whenever what `visible` answers may have changed (the shelf loaded again): cached answers are made again. */
+  visibleRevision: () => number
   log?: Pick<Console, 'warn'>
 }
 
 const CACHE_MS = 5 * 60_000
 
-const listOf = (s: ServedCompanyTrust | null): { list: TargetsDocument; until: number } | null =>
-  s && s.list && s.until !== null ? { list: s.list, until: s.until } : null
+const listOf = (s: ServedCompanyTrust | null): SignedCompany | null =>
+  s && s.list && s.releases && s.until !== null ? { list: s.list, releases: s.releases, until: s.until } : null
 const NOTE_EVERY_MS = 3_600_000
 
 interface Cached { key: string; served: ServedCompanyTrust; until: number }
@@ -61,7 +66,7 @@ export function createPluginTrustService(deps: PluginTrustDeps) {
   /** What this company's members are handed now, or null when no `trust/` folder is set up. */
   async function served(companyId: string): Promise<ServedCompanyTrust | null> {
     // Nothing changed on disk (same stamp: no file read) and still within the answer's life → reuse it.
-    const stamp = `${deps.publicUrl()}\n${await deps.files.stamp(companyId)}`
+    const stamp = `${deps.publicUrl()}\n${deps.visibleRevision()}\n${await deps.files.stamp(companyId)}`
     const seen = stamped.get(companyId)
     if (seen && seen.stamp === stamp && deps.clock.nowMs() < seen.until) return seen.served
     const result = await readAndServe(companyId)
@@ -77,12 +82,12 @@ export function createPluginTrustService(deps: PluginTrustDeps) {
     const server = trustServerOf(deps.publicUrl())
     if (!server) {
       note(companyId, 'PUBLIC_URL is not http(s)://host[:port]: no trust document can name this server; nothing is handed out', now)
-      return { documents: NO_TRUST_DOCUMENTS, notes: [], until: null, list: null }
+      return { documents: NO_TRUST_DOCUMENTS, notes: [], until: null, list: null, releases: null }
     }
-    const key = sha256(JSON.stringify([server, texts.roots, texts.targets, texts.freshness]))
+    const key = sha256(JSON.stringify([server, deps.visibleRevision(), texts.roots, texts.targets, texts.freshness, texts.packages]))
     const hit = cache.get(companyId)
     if (hit && hit.key === key && now < hit.until) return hit.served
-    const result = companyTrustToServe(texts, { server, companyId, now }, deps.crypto)
+    const result = companyTrustToServe(texts, { server, companyId, now }, deps.crypto, (id, version) => deps.visible(companyId, id, version))
     for (const n of result.notes) note(companyId, n, now)
     cache.set(companyId, { key, served: result, until: Math.min(now + CACHE_MS, result.until ?? Infinity) })
     return result
@@ -93,11 +98,11 @@ export function createPluginTrustService(deps: PluginTrustDeps) {
       return ok((await served(member.companyId))?.documents ?? NO_TRUST_DOCUMENTS)
     },
     /** P3: the company's accepted list and until when it lets code run (server clock), read again when its files changed. */
-    async signedList(companyId: string): Promise<{ list: TargetsDocument; until: number } | null> {
+    async signedList(companyId: string): Promise<SignedCompany | null> {
       return listOf(await served(companyId))
     },
     /** P3: the same from the last read (no await); undefined = never read for this company. */
-    signedListNow(companyId: string): { list: TargetsDocument; until: number } | null | undefined {
+    signedListNow(companyId: string): SignedCompany | null | undefined {
       const seen = stamped.get(companyId)
       return seen ? listOf(seen.served) : undefined
     },

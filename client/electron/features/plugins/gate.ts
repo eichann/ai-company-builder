@@ -10,9 +10,12 @@
  *    together (case, NFC), the shelf's bounds;
  * 3. the bytes' fingerprint v2 equals the one the package was kept with (the policy's);
  * 4. when signatures are required (`trust` given: a build carrying the production root), this
- *    company's accepted, fresh signed list carries `id@version` with that fingerprint, at or above
- *    its floor, for this app's version (`packageMayRun` → `until`, the earliest of root, list and
- *    freshness).
+ *    company's accepted, fresh signed list names the plugin and neither revokes the version nor puts
+ *    it below the floor, and a release certificate a signer the list trusts for the plugin signed
+ *    carries `id@version` with that fingerprint, for this app's version (`packageMayRun` → `until`,
+ *    the earliest of root, list and freshness); and the declaration in the bytes read says this
+ *    `id`, this `version` and that this company may use it (`available_to`) — a certificate is the
+ *    same for every company, so a company-only release is held to its companies here.
  *
  * The copy is frozen (the bytes read at 2, never the disk again) and named by a 128-bit random ref.
  * `resolve(ref)` re-asks 1 and 4 and the clock every time, so a revocation, a newer list, staleness,
@@ -27,6 +30,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { pathKey } from '../../../../shared/core/paths'
 import { pluginFingerprintV2 } from '../../../../shared/core/plugin-fingerprint'
 import { isPluginPackagePath } from '../../../../shared/core/plugin-package-paths'
+import { pluginAvailableTo } from '../../../../shared/core/plugin-declaration'
+import { parsePluginManifest } from '../../../../shared/core/plugin-manifest'
 import type { SignedPackageAsk } from '../../../../shared/core/plugin-trust'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { pluginPackageName } from '../../../shared/plugin-packages'
@@ -202,6 +207,10 @@ export function createPluginGate(deps: PluginGateDeps) {
         return null
       }
       if (fingerprint !== kept.fingerprint) { warn(ref, 'other-fingerprint'); return null }
+      if (deps.trust) {
+        const declared = declarationProblem(read.files, ref, companyId)
+        if (declared) { warn(ref, declared); return null }
+      }
       // Asked again after the read: what was decided before the await may have changed.
       if (deps.who() !== who) return null
       const keptNow = deps.packages.keptPackage(ref.id, ref.version, companyId)
@@ -240,3 +249,19 @@ export function createPluginGate(deps: PluginGateDeps) {
 }
 
 export type PluginGate = ReturnType<typeof createPluginGate>
+
+/**
+ * The declaration in the bytes read (signed with them): it must be this package's `id` and `version`
+ * and let this company use it (`available_to`). A code only, never the file's content.
+ */
+function declarationProblem(files: ReadonlyMap<string, Uint8Array>, ref: PluginPackageRef, companyId: string): string | null {
+  const bytes = files.get('plugin.yaml')
+  if (!bytes) return 'no-declaration'
+  let text: string
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return 'unreadable-declaration' }
+  const parsed = parsePluginManifest(text)
+  if (!parsed.ok) return 'unreadable-declaration'
+  if (parsed.value.id !== ref.id || parsed.value.version !== ref.version) return 'other-declaration'
+  if (!pluginAvailableTo(parsed.value, companyId)) return 'not-available-to-company'
+  return null
+}

@@ -36,9 +36,15 @@ import type { ActorInput, AfterActionListener, RoleHolders } from '../services/r
  * and freshness document from <PLUGINS_DIR>/trust/ (P2: handed to that company's members only), and P3's check of a
  * package against it with the one switch `PLUGIN_SIGNATURES` (plugin-trust.md "P3").
  */
-export function wirePluginSignatures(deps: { pluginsDir: string | null; publicUrl: () => string; nowMs: () => number; mode: PluginSignatureMode; log?: Pick<Console, 'warn'> }) {
+export function wirePluginSignatures(deps: {
+  pluginsDir: string | null; publicUrl: () => string; nowMs: () => number; mode: PluginSignatureMode; log?: Pick<Console, 'warn'>
+  /** May this company see this release (the shelf: on it and `available_to`): which release certificates it is handed. */
+  visible: (companyId: string, id: string, version: string) => boolean
+  visibleRevision: () => number
+}) {
   const pluginTrust = createPluginTrustService({
     files: diskPluginTrustFiles(deps.pluginsDir), crypto: nodePluginTrustCrypto, clock: { nowMs: deps.nowMs }, publicUrl: deps.publicUrl,
+    visible: deps.visible, visibleRevision: deps.visibleRevision,
   })
   const pluginSignatures = createPluginSignatures({ required: deps.mode === 'required', lists: pluginTrust, nowMs: deps.nowMs, log: deps.log })
   return { pluginTrust, pluginSignatures }

@@ -639,6 +639,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // Plugin trust: the signed lists (P2) and P3's check of a package against them (plugin-trust.md "P3").
   const { pluginTrust, pluginSignatures } = wirePluginSignatures({
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl,
+    visible: (companyId, id, version) => pluginShelf.find(companyId, id, version) !== null,
+    visibleRevision: () => pluginShelf.revision(),
     nowMs: options.pluginTrustNow ?? (() => shared.clock.nowMs()), mode: options.pluginSignatures ?? pluginSignatureMode(),
   })
   const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })

@@ -8,11 +8,17 @@
  *
  * - `reviewedPackage`: a lock line's package at its tag — the tag's commit must be reachable from
  *   the repository's protected main (the owner's reviewed merge) and the folder's fingerprint v2 at
- *   that tag must equal the lock's — as a list entry `{ id, version, fingerprint, commit, tag }`.
- * - `signTargets`: one company's list, the next version, ≤ 90 days, signed with the targets key.
+ *   that tag must equal the lock's — as a certificate entry `{ id, version, fingerprint, commit, tag }`
+ *   with the declaration's `available_to`.
+ * - `signPackages`: one release certificate for several reviewed releases — one signature (one
+ *   Touch ID) per release, for every company.
+ * - `signTargets`: the next list of each company named (or all): plugins allowed with their trusted
+ *   signers, dropped, floors and revocations — with the withdrawal ledger (`withdrawn.json`) merged in.
+ *   One signature per company.
  * - `signFreshness`: for each company's list, a freshness document bound to its version and the
- *   sha256 of its signed text, the next version, ≤ 3 days, signed with a freshness key; a company
- *   whose list does not verify is reported and does not block the others.
+ *   sha256 of its signed text and to the newest root, the next version, ≤ 3 days, signed with a
+ *   freshness key; a company whose list does not verify or lacks the ledger is reported and does not
+ *   block the others.
  * - `signRoot`: adds one root key's signature to a root text (the owner, one USB key at a time); in
  *   a rotation a key of the predecessor root may sign too (both thresholds, as `stepRoot` needs).
  * - `checkSigningKey`: signs a fixed text through the agent and verifies it with the core — the
@@ -28,13 +34,17 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { promisify } from 'util'
 import {
-  TRUST_ROOT_FILE_RE, companyTrustFiles, companyTrustToServe, trustServerOf,
+  MAX_TRUST_CERTIFICATES, TRUST_CERTIFICATE_FILE_RE, TRUST_ROOT_FILE_RE, companyTrustFiles, companyTrustToServe, trustServerOf,
 } from '../../shared/core/plugin-trust-distribution'
 import {
-  PLUGIN_TRUST_POLICY, ROLE_KEY_TYPES, TRUST_NAMESPACES, TRUST_ROLES, openEnvelope, parseEnvelope, parseRoot,
-  type ParsedRoot, type SignedEnvelope, type TargetsPackage, type TrustRoleName,
+  PLUGIN_TRUST_POLICY, ROLE_KEY_TYPES, TRUST_NAMESPACES, TRUST_ROLES, openEnvelope, parseEnvelope, parsePackages, parseRoot, parseTargets,
+  type CertifiedPackage, type ParsedRoot, type PluginGrant, type SignedEnvelope, type TrustRoleName,
 } from '../../shared/core/plugin-trust-documents'
-import { bakedRoot, stepRoot, type TrustedRoot } from '../../shared/core/plugin-trust'
+import {
+  bakedRoot, openCertificate, sameCertifiedEntry, startTrust, stepRoot, updateTrustRoot, type TrustedRoot, type TrustState,
+} from '../../shared/core/plugin-trust'
+import { PLUGIN_ID_RE, PLUGIN_VERSION_RE, comparePluginVersions } from '../../shared/core/plugin-declaration'
+import { parsePluginManifest } from '../../shared/core/plugin-manifest'
 import { parseRootKey, toHex, utf8, verifySshSig } from '../../shared/core/plugin-trust-sshsig'
 import { nodePluginTrustCrypto as crypto } from './plugin-trust-crypto'
 import { packageFingerprintV2, type LockEntry } from './plugin-collect'
@@ -42,6 +52,9 @@ import { packageFingerprintV2, type LockEntry } from './plugin-collect'
 const execFileAsync = promisify(execFile)
 
 export class TrustToolError extends Error {}
+
+/** The withdrawal ledger's file in the trust repository's main (`readWithdrawn`). */
+export const WITHDRAWN_FILE = 'withdrawn.json'
 
 /** Signs `text` in `namespace` with `keyFile` (a private key file, or a public one whose key the agent holds). */
 export type TrustSigner = (text: string, keyFile: string, namespace: string) => Promise<string>
@@ -114,7 +127,7 @@ const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
  * demand), refuses a tag whose commit is not reachable from `origin/<main>` (unreviewed), and a
  * folder whose fingerprint v2 at the tag differs from the lock's.
  */
-export async function reviewedPackage(entry: LockEntry, opts: { main?: string; git?: GitRunner } = {}): Promise<TargetsPackage> {
+export async function reviewedPackage(entry: LockEntry, opts: { main?: string; git?: GitRunner } = {}): Promise<ReviewedRelease> {
   const git = opts.git ?? gitRunner
   const main = opts.main ?? 'main'
   const [id, version] = entry.pkg.split('@')
@@ -141,7 +154,10 @@ export async function reviewedPackage(entry: LockEntry, opts: { main?: string; g
     if (!(await lstat(folder).catch(() => null))?.isDirectory()) throw new TrustToolError(`${entry.pkg}: no folder ${entry.pkg}/ at the tag`)
     const fingerprint = await packageFingerprintV2(folder)
     if (fingerprint !== entry.fingerprint) throw new TrustToolError(`${entry.pkg}: fingerprint ${fingerprint} at the tag does not match the lock (${entry.fingerprint})`)
-    return { id, version, fingerprint, commit, tag: entry.pkg }
+    const manifest = parsePluginManifest(await readFile(join(folder, 'plugin.yaml'), 'utf8').catch(() => ''))
+    if (!manifest.ok) throw new TrustToolError(`${entry.pkg}: its plugin.yaml does not parse`)
+    if (manifest.value.id !== id || manifest.value.version !== version) throw new TrustToolError(`${entry.pkg}: its plugin.yaml says ${manifest.value.id}@${manifest.value.version}`)
+    return { entry: { id, version, fingerprint, commit, tag: entry.pkg }, availableTo: manifest.value.availableTo ? [...manifest.value.availableTo].sort() : null }
   } finally {
     await rm(work, { recursive: true, force: true })
   }
@@ -151,37 +167,230 @@ export async function reviewedPackage(entry: LockEntry, opts: { main?: string; g
 
 interface SignOpts { keyFile: string; keyId: string; sign?: TrustSigner; now?: number }
 
-/** The next list of one company, verified with the trust folder's roots before it is written. */
+/** The newest root the roots in `dir` reach (lowest self-signed one, then the chain), or a refusal. */
+async function newestRoot(dir: string): Promise<{ state: TrustState; roots: string[] }> {
+  const roots = await rootTexts(dir)
+  for (const text of roots) {
+    let start: TrustState
+    try { start = startTrust(jsonOrUndefined(text), null, crypto) } catch { continue }
+    const state = updateTrustRoot(start, roots.map(jsonOrUndefined), crypto)
+    if (state.halted) throw new TrustToolError(`the roots in ${dir} conflict: ${state.halted.reason}`)
+    return { state, roots }
+  }
+  throw new TrustToolError(`no root in ${join(dir, 'root')} carries its own root threshold`)
+}
+
+/** A release in a certificate (`reviewedPackage`) and who may see it (`available_to`, sorted; null = every company). */
+export interface ReviewedRelease { entry: CertifiedPackage; availableTo: string[] | null }
+
+/** What every certificate already in `<trustDir>/packages/` says of each `id@version` (its signed text, not verified: the owner's own folder). */
+async function certifiedSoFar(trustDir: string): Promise<Map<string, CertifiedPackage>> {
+  const dir = join(trustDir, 'packages')
+  let names: string[]
+  try { names = (await readdir(dir)).filter(n => TRUST_CERTIFICATE_FILE_RE.test(n)) } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Map()
+    throw new TrustToolError(`${dir}: cannot be read`)
+  }
+  const out = new Map<string, CertifiedPackage>()
+  for (const name of names) {
+    const env = parseEnvelope(jsonOrUndefined(await readFile(join(dir, name), 'utf8')))
+    const doc = env ? parsePackages(jsonOrUndefined(env.signed)) : null
+    if (!doc || !doc.ok) throw new TrustToolError(`packages/${name}: not a certificate; fix or remove it by hand first`)
+    for (const p of doc.document.packages) {
+      const before = out.get(p.tag)
+      if (before && !sameCertifiedEntry(before, p)) throw new TrustToolError(`packages/: ${p.tag} is certified twice with other content; resolve it by hand first`)
+      out.set(p.tag, p)
+    }
+  }
+  return out
+}
+
+/**
+ * One release certificate for these reviewed releases — **one signature** however many — written to
+ * `<trustDir>/packages/<first tag>[.<n>-releases].json`. Refused: releases another certificate
+ * already names with other content (one `id@version` is one content, for good), releases of
+ * different audiences together (a company-only release's name would reach every company handed
+ * the certificate), a key that is not one of the newest root's `packages` keys.
+ */
+export async function signPackages(opts: SignOpts & { trustDir: string; releases: ReviewedRelease[] }): Promise<{ file: string; releases: string[] }> {
+  if (opts.releases.length === 0) throw new TrustToolError('no release to certify')
+  const audience = (r: ReviewedRelease) => JSON.stringify(r.availableTo)
+  if (new Set(opts.releases.map(audience)).size > 1) {
+    throw new TrustToolError('these releases are for different companies (available_to): certify them one audience at a time')
+  }
+  const { state } = await newestRoot(opts.trustDir)
+  if (!state.root.document.roles.packages.keys.includes(opts.keyId)) throw new TrustToolError(`${opts.keyId} is not a packages key of the newest root`)
+  const before = await certifiedSoFar(opts.trustDir)
+  for (const { entry } of opts.releases) {
+    const known = before.get(entry.tag)
+    if (known && !sameCertifiedEntry(known, entry)) {
+      throw new TrustToolError(`${entry.tag} is already certified with other content: a published version never changes (release a new version)`)
+    }
+  }
+  const tags = opts.releases.map(r => r.entry.tag)
+  const name = `${tags[0]}${tags.length > 1 ? `.${tags.length}-releases` : ''}.${opts.keyId}.json`
+  if (!TRUST_CERTIFICATE_FILE_RE.test(name)) throw new TrustToolError(`packages/${name}: a name the server would not read; certify fewer releases at once`)
+  const file = join(opts.trustDir, 'packages', name)
+  if (await readIf(file) !== null) throw new TrustToolError(`packages/${name} exists already`)
+  const text = JSON.stringify({ _type: 'acb-packages', packages: opts.releases.map(r => r.entry) }, null, 1)
+  const sig = await (opts.sign ?? sshKeygenSigner)(text, opts.keyFile, TRUST_NAMESPACES.packages)
+  const envelope: SignedEnvelope = { signed: text, signatures: [{ key_id: opts.keyId, sig }] }
+  const opened = openCertificate(state, envelope, crypto)
+  if (!opened.ok) throw new TrustToolError(`the signed certificate does not verify against the newest root: ${opened.code}`)
+  await mkdir(join(opts.trustDir, 'packages'), { recursive: true })
+  await writeAtomic(file, envelopeText(envelope))
+  return { file, releases: tags }
+}
+
+/** The withdrawal ledger (`<trustDir>/withdrawn.json`): per plugin the floor and the revoked versions every list must carry. */
+export type Withdrawn = Record<string, { floor?: string; revoked?: string[] }>
+
+/** The ledger, strictly. Missing or unreadable refuses (fail closed: a list is never signed or renewed without it). */
+export async function readWithdrawn(trustDir: string): Promise<Withdrawn> {
+  const text = await readIf(join(trustDir, WITHDRAWN_FILE)).catch(() => null)
+  if (text === null) throw new TrustToolError(`${WITHDRAWN_FILE} is missing in ${trustDir} (start it as {} at the first ceremony)`)
+  const value = jsonOrUndefined(text)
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+  const bad = (what: string) => new TrustToolError(`${WITHDRAWN_FILE} cannot be read (${what}); fix it by hand first`)
+  if (!isObject(value)) throw bad('not an object')
+  for (const [id, w] of Object.entries(value)) {
+    if (!PLUGIN_ID_RE.test(id) || !isObject(w) || Object.keys(w).some(k => k !== 'floor' && k !== 'revoked')) throw bad(id)
+    if (w.floor !== undefined && (typeof w.floor !== 'string' || !PLUGIN_VERSION_RE.test(w.floor))) throw bad(`${id}.floor`)
+    if (w.revoked !== undefined && (!Array.isArray(w.revoked) || w.revoked.some(v => typeof v !== 'string' || !PLUGIN_VERSION_RE.test(v)))) throw bad(`${id}.revoked`)
+  }
+  return value as Withdrawn
+}
+
+/** Whether a list carries the ledger: for each plugin it names, at least the ledger's floor and every revoked version. */
+export function withdrawnProblem(plugins: Record<string, PluginGrant>, withdrawn: Withdrawn): string | null {
+  for (const [id, grant] of Object.entries(plugins)) {
+    const w = Object.prototype.hasOwnProperty.call(withdrawn, id) ? withdrawn[id] : undefined
+    if (!w) continue
+    if (w.floor && (!grant.floor || comparePluginVersions(grant.floor, w.floor) < 0)) return `${id}: its floor is below ${w.floor}`
+    const missing = (w.revoked ?? []).filter(v => !(grant.revoked ?? []).includes(v))
+    if (missing.length > 0) return `${id}: ${missing.join(', ')} not revoked`
+  }
+  return null
+}
+
+/** What a run of `signTargets` changes in each list (plugins allowed with their signers, plugins dropped, floors, revocations). */
+export interface ListChange {
+  allow?: Record<string, string[]>
+  disallow?: string[]
+  floor?: Record<string, string>
+  revoke?: Array<{ id: string; version: string }>
+}
+
+const higher = (a: string | undefined, b: string | undefined): string | undefined =>
+  a === undefined ? b : b === undefined ? a : comparePluginVersions(a, b) >= 0 ? a : b
+
+/**
+ * Sign the next list of each company named (`all`: every company with a list — for a floor or a
+ * revocation, every company whose list names that plugin): its current plugins with `change` applied
+ * and the withdrawal ledger merged in, the next version, ≤ 90 days, verified before it is written.
+ * A floor or a revocation goes into the ledger **first** (a floor is never lowered, a revocation
+ * never taken back), so a list not re-signed yet gets no freshness any more (`signFreshness`). One
+ * signature per company (Secretive asks for each); one company refused does not stop the others.
+ */
 export async function signTargets(opts: SignOpts & {
-  trustDir: string; companyId: string; server: string; packages: TargetsPackage[]; floors?: Record<string, string>; days?: number
-}): Promise<{ version: number; file: string }> {
-  const files = companyTrustFiles(opts.companyId)
+  trustDir: string; companies: string[] | 'all'; server: string; change: ListChange; days?: number
+}): Promise<{ signed: Array<{ companyId: string; version: number }>; refused: Array<{ companyId: string; reason: string }> }> {
   const server = trustServerOf(opts.server)
-  if (!files) throw new TrustToolError('not a company id')
   if (!server) throw new TrustToolError('--server must be http(s)://host[:port], exactly as PUBLIC_URL')
   const days = opts.days ?? 90
   if (!(days > 0 && days * DAY_MS <= PLUGIN_TRUST_POLICY.maxTargetsLifetimeMs)) throw new TrustToolError('a list lives at most 90 days')
   const now = opts.now ?? Date.now()
-  const file = join(opts.trustDir, files.targets)
-  const version = versionOf(await readIf(file), files.targets) + 1
-  const doc = {
-    _type: 'acb-targets', scope: `company:${opts.companyId}`, server, version,
-    issued: trustTime(now), expires: trustTime(now + days * DAY_MS),
-    packages: opts.packages, floors: opts.floors ?? {},
+  const { state, roots } = await newestRoot(opts.trustDir)
+  if (!state.root.document.roles.targets.keys.includes(opts.keyId)) throw new TrustToolError(`${opts.keyId} is not a targets key of the newest root`)
+  const packageKeys = state.root.document.roles.packages.keys
+  // Allowing a plugin is one company's decision: a company-only plugin's name in another company's list would reach its members.
+  if (opts.companies === 'all' && Object.keys(opts.change.allow ?? {}).length > 0) {
+    throw new TrustToolError('--allow names the companies one by one (--company <id>): a plugin for some companies only must not reach the others\' lists')
   }
-  const text = JSON.stringify(doc, null, 1)
-  const sig = await (opts.sign ?? sshKeygenSigner)(text, opts.keyFile, TRUST_NAMESPACES.targets)
-  const envelope: SignedEnvelope = { signed: text, signatures: [{ key_id: opts.keyId, sig }] }
-  const served = companyTrustToServe({ roots: await rootTexts(opts.trustDir), targets: JSON.stringify(envelope), freshness: null }, { server, companyId: opts.companyId, now }, crypto)
-  if (!served.documents.targets) throw new TrustToolError(`the signed list does not verify against the roots in ${opts.trustDir}: ${served.notes.join('; ')}`)
-  await mkdir(join(opts.trustDir, 'targets'), { recursive: true })
-  await writeAtomic(file, envelopeText(envelope))
-  return { version, file }
+  for (const [id, signers] of Object.entries(opts.change.allow ?? {})) {
+    const unknown = signers.filter(k => !packageKeys.includes(k))
+    if (signers.length === 0 || unknown.length > 0) throw new TrustToolError(`${id}: signers must be packages keys of the newest root (${unknown.join(', ') || 'none given'})`)
+  }
+  for (const id of [...Object.keys(opts.change.allow ?? {}), ...(opts.change.disallow ?? []), ...Object.keys(opts.change.floor ?? {}), ...(opts.change.revoke ?? []).map(r => r.id)]) {
+    if (!PLUGIN_ID_RE.test(id)) throw new TrustToolError(`${id}: not a plugin id`)
+  }
+  for (const v of [...Object.values(opts.change.floor ?? {}), ...(opts.change.revoke ?? []).map(r => r.version)]) {
+    if (!PLUGIN_VERSION_RE.test(v)) throw new TrustToolError(`${v}: not a version`)
+  }
+  const companies = opts.companies === 'all' ? await companyIdsIn(join(opts.trustDir, 'targets')) : opts.companies
+  // The ledger first: a floor or a revocation holds for every list from now on, signed or not yet.
+  const withdrawn = await readWithdrawn(opts.trustDir)
+  const touched = new Set<string>()
+  for (const [id, floor] of Object.entries(opts.change.floor ?? {})) {
+    const w = withdrawn[id] ?? {}
+    if (w.floor && comparePluginVersions(floor, w.floor) < 0) throw new TrustToolError(`${id}: the floor is ${w.floor} already; it is never lowered`)
+    withdrawn[id] = { ...w, floor }
+    touched.add(id)
+  }
+  for (const { id, version } of opts.change.revoke ?? []) {
+    const w = withdrawn[id] ?? {}
+    withdrawn[id] = { ...w, revoked: [...new Set([...(w.revoked ?? []), version])].sort(comparePluginVersions) }
+    touched.add(id)
+  }
+  if (touched.size > 0) await writeAtomic(join(opts.trustDir, WITHDRAWN_FILE), `${JSON.stringify(withdrawn, null, 1)}\n`)
+
+  const listOf = async (companyId: string): Promise<{ plugins: Record<string, PluginGrant>; version: number }> => {
+    const files = companyTrustFiles(companyId)
+    if (!files) throw new TrustToolError('not a company id')
+    const text = await readIf(join(opts.trustDir, files.targets))
+    const version = versionOf(text, files.targets)
+    if (text === null) return { plugins: {}, version }
+    const parsed = parseTargets(jsonOrUndefined((parseEnvelope(jsonOrUndefined(text)) ?? { signed: '' }).signed))
+    if (!parsed.ok) throw new TrustToolError(`${files.targets}: cannot be read (${parsed.problem}); fix or remove it by hand first`)
+    if (parsed.document.scope !== `company:${companyId}` || parsed.document.server !== server) {
+      throw new TrustToolError(`${files.targets}: is not this company's list for ${server}; fix or remove it by hand first`)
+    }
+    return { plugins: parsed.document.plugins, version }
+  }
+  // `all` with only floors / revocations: only the companies whose list names a plugin they touch.
+  const onlyTouched = opts.companies === 'all' && touched.size > 0
+    && Object.keys(opts.change.allow ?? {}).length === 0 && (opts.change.disallow ?? []).length === 0
+
+  const signed: Array<{ companyId: string; version: number }> = []
+  const refused: Array<{ companyId: string; reason: string }> = []
+  for (const companyId of companies) {
+    try {
+      const files = companyTrustFiles(companyId) as { targets: string }
+      const current = await listOf(companyId)
+      if (onlyTouched && !Object.keys(current.plugins).some(id => touched.has(id))) continue
+      const plugins: Record<string, PluginGrant> = { ...current.plugins }
+      for (const id of opts.change.disallow ?? []) delete plugins[id]
+      for (const [id, signers] of Object.entries(opts.change.allow ?? {})) plugins[id] = { ...plugins[id], signers }
+      for (const [id, grant] of Object.entries(plugins)) {
+        const w = Object.prototype.hasOwnProperty.call(withdrawn, id) ? withdrawn[id] : {}
+        const floor = higher(grant.floor, w.floor)
+        const revoked = [...new Set([...(grant.revoked ?? []), ...(w.revoked ?? [])])].sort(comparePluginVersions)
+        plugins[id] = { signers: grant.signers, ...(floor ? { floor } : {}), ...(revoked.length > 0 ? { revoked } : {}) }
+      }
+      const doc = {
+        _type: 'acb-targets', scope: `company:${companyId}`, server, version: current.version + 1,
+        issued: trustTime(now), expires: trustTime(now + days * DAY_MS), plugins,
+      }
+      const text = JSON.stringify(doc, null, 1)
+      const sig = await (opts.sign ?? sshKeygenSigner)(text, opts.keyFile, TRUST_NAMESPACES.targets)
+      const envelope: SignedEnvelope = { signed: text, signatures: [{ key_id: opts.keyId, sig }] }
+      const served = companyTrustToServe({ roots, targets: JSON.stringify(envelope), freshness: null, packages: [] }, { server, companyId, now }, crypto, () => true)
+      if (!served.documents.targets) throw new TrustToolError(`the signed list does not verify against the roots: ${served.notes.join('; ')}`)
+      await mkdir(join(opts.trustDir, 'targets'), { recursive: true })
+      await writeAtomic(join(opts.trustDir, files.targets), envelopeText(envelope))
+      signed.push({ companyId, version: doc.version })
+    } catch (e) {
+      refused.push({ companyId, reason: e instanceof Error ? e.message : 'unknown' })
+    }
+  }
+  return { signed, refused }
 }
 
 /**
- * A freshness document for each company list in `listsDir` (or the ones named), written to `outDir`.
- * One company whose list does not verify is refused and reported; the others are still signed.
+ * A freshness document for each company list in `listsDir` (or the ones named), written to `outDir`:
+ * bound to the list (version + sha256) and to the newest root (version + sha256). A list that does
+ * not verify, or does not carry the withdrawal ledger (a floor or revocation not signed in yet), is
+ * refused and reported — never renewed; the others are still signed. No ledger → nothing is signed.
  */
 export async function signFreshness(opts: SignOpts & {
   listsDir: string; outDir: string; server: string; companies?: string[]; days?: number
@@ -191,7 +400,8 @@ export async function signFreshness(opts: SignOpts & {
   const days = opts.days ?? 3
   if (!(days > 0 && days * DAY_MS <= PLUGIN_TRUST_POLICY.maxFreshnessLifetimeMs)) throw new TrustToolError('a freshness document lives at most 3 days')
   const now = opts.now ?? Date.now()
-  const roots = await rootTexts(opts.listsDir)
+  const { state, roots } = await newestRoot(opts.listsDir)
+  const withdrawn = await readWithdrawn(opts.listsDir)
   const companies = opts.companies ?? await companyIdsIn(join(opts.listsDir, 'targets'))
   const signed: Array<{ companyId: string; version: number }> = []
   const refused: Array<{ companyId: string; reason: string }> = []
@@ -202,19 +412,23 @@ export async function signFreshness(opts: SignOpts & {
       const listText = await readIf(join(opts.listsDir, files.targets))
       if (!listText) throw new TrustToolError('no list')
       const ctx = { server, companyId, now }
-      const check = companyTrustToServe({ roots, targets: listText, freshness: null }, ctx, crypto)
+      const check = companyTrustToServe({ roots, targets: listText, freshness: null, packages: [] }, ctx, crypto, () => true)
       if (!check.documents.targets) throw new TrustToolError(`its list does not verify (${check.notes.join('; ')})`)
+      const listDoc = parseTargets(jsonOrUndefined(check.documents.targets.signed))
+      const behind = listDoc.ok ? withdrawnProblem(listDoc.document.plugins, withdrawn) : 'unreadable'
+      if (behind) throw new TrustToolError(`its list does not carry the withdrawal ledger (${behind}): sign the list again (sign-targets) first`)
       const outFile = join(opts.outDir, files.freshness)
       const version = versionOf(await readIf(outFile), files.freshness) + 1
       const doc = {
         _type: 'acb-freshness', scope: `company:${companyId}`, server, version,
         issued: trustTime(now), expires: trustTime(now + days * DAY_MS),
         targets: { version: versionOf(listText, files.targets), sha256: sha256Hex(check.documents.targets.signed) },
+        root: { version: state.root.document.version, sha256: state.root.sha256 },
       }
       const text = JSON.stringify(doc, null, 1)
       const sig = await (opts.sign ?? sshKeygenSigner)(text, opts.keyFile, TRUST_NAMESPACES.freshness)
       const envelope: SignedEnvelope = { signed: text, signatures: [{ key_id: opts.keyId, sig }] }
-      const served = companyTrustToServe({ roots, targets: listText, freshness: JSON.stringify(envelope) }, ctx, crypto)
+      const served = companyTrustToServe({ roots, targets: listText, freshness: JSON.stringify(envelope), packages: [] }, ctx, crypto, () => true)
       if (!served.documents.freshness) throw new TrustToolError(`the signed freshness document does not verify: ${served.notes.join('; ')}`)
       await mkdir(join(opts.outDir, 'freshness'), { recursive: true })
       await writeAtomic(outFile, envelopeText(envelope))
@@ -299,10 +513,16 @@ export async function checkSigningKey(opts: { publicKeyFile: string; role: strin
 
 // ---------------------------------------------------------------- the operator's install
 
-/** Copy every `*.json` of `from` into `to` (plain files only); a folder that cannot be read refuses. */
-async function copyJsonFiles(from: string, to: string, what: string): Promise<void> {
+/**
+ * Copy every `*.json` of `from` into `to` (plain files only); a folder that cannot be read refuses.
+ * `missingIsEmpty`: a folder git did not create because it has no file yet (`packages/` before the first certificate).
+ */
+async function copyJsonFiles(from: string, to: string, what: string, missingIsEmpty = false): Promise<void> {
   let names: string[]
-  try { names = await readdir(from) } catch { throw new TrustToolError(`${what}: ${from} cannot be read (nothing was installed)`) }
+  try { names = await readdir(from) } catch (e) {
+    if (!(missingIsEmpty && (e as NodeJS.ErrnoException).code === 'ENOENT')) throw new TrustToolError(`${what}: ${from} cannot be read (nothing was installed)`)
+    names = []
+  }
   await mkdir(to)
   for (const name of names) {
     if (!name.endsWith('.json')) continue
@@ -324,9 +544,11 @@ export interface InstallResult {
 }
 
 /**
- * Put the trust documents into `<pluginsDir>/trust`: copy `root/` and `targets/` from the main
- * branch's checkout and `freshness/` from the freshness branch's into a new dot folder, check each
+ * Put the trust documents into `<pluginsDir>/trust`: copy `root/`, `targets/` and `packages/` from the
+ * main branch's checkout and `freshness/` from the freshness branch's into a new dot folder, check each
  * company there, then point the `trust` link at it with one rename and remove the previous folder.
+ * A freshness document that does not name the newest root makes its company refused like any other
+ * (so a new root is installed only together with freshness documents signed for it).
  *
  * - A source folder that cannot be read refuses the whole install (never "no companies").
  * - No company at all refuses unless `allowEmpty` (an explicit choice to hand out no list).
@@ -350,6 +572,10 @@ export async function installTrust(opts: {
   try {
     await copyJsonFiles(join(opts.mainDir, 'root'), join(staging, 'root'), 'root')
     await copyJsonFiles(join(opts.mainDir, 'targets'), join(staging, 'targets'), 'targets')
+    await copyJsonFiles(join(opts.mainDir, 'packages'), join(staging, 'packages'), 'packages', true)
+    if ((await readdir(join(staging, 'packages'))).filter(n => TRUST_CERTIFICATE_FILE_RE.test(n)).length > MAX_TRUST_CERTIFICATES) {
+      throw new TrustToolError(`packages/: more than ${MAX_TRUST_CERTIFICATES} certificates (the api would hand out none; nothing was installed)`)
+    }
     await copyJsonFiles(join(opts.freshnessDir, 'freshness'), join(staging, 'freshness'), 'freshness')
     const roots = await rootTexts(staging)
     if (roots.length === 0) throw new TrustToolError('no root in root/ (nothing was installed)')
@@ -370,7 +596,7 @@ export async function installTrust(opts: {
       if (!files) { refused.push({ companyId, reason: 'not a company id' }); continue }
       const ctx = { server, companyId, now }
       const verifies = async (dir: string) => {
-        const s = companyTrustToServe({ roots, targets: await readIf(join(dir, files.targets)), freshness: await readIf(join(dir, files.freshness)) }, ctx, crypto)
+        const s = companyTrustToServe({ roots, targets: await readIf(join(dir, files.targets)), freshness: await readIf(join(dir, files.freshness)), packages: [] }, ctx, crypto, () => true)
         return s.documents.targets && s.documents.freshness ? null : s.notes.join('; ') || 'does not verify'
       }
       const problem = await verifies(staging)

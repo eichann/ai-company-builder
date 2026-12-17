@@ -1,6 +1,6 @@
 # The package the plugin trust tests sign (plugin-trust.md "Fixtures"): a small contract-2 business
-# plugin with a screen and a step. Its fingerprint v2 is in the signed lists of documents.json, so
-# changing any byte here needs `cd client && npx tsx scripts/plugin-trust-fixtures.ts` again.
+# plugin with a screen and a step. Its fingerprint v2 is in the release certificates of documents.json,
+# so changing any byte here needs `cd client && npx tsx scripts/plugin-trust-fixtures.ts` again.
 id: trust-probe
 label: 署名の確かめ
 version: 1.0.0

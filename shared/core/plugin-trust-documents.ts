@@ -5,9 +5,16 @@
  *
  * - **root** (`acb-root`, namespace `acb-root-v1`): the keys and, per role, which keys and how many
  *   must sign. Roles and key types are fixed: `root` ed25519 only (threshold ≥ 2), `targets`
- *   ECDSA P-256 only, `freshness` either. One public key is never under two ids nor in two roles.
- * - **targets** (`acb-targets`, `acb-targets-v1`): one company's list of packages
- *   (`id@version` + fingerprint v2 + the reviewed commit and tag) and `floors`; ≤ 90 days.
+ *   ECDSA P-256 only, `packages` and `freshness` either. One public key is never under two ids nor in
+ *   two roles — except `targets` and `packages`, which one person's key may hold both (their
+ *   signatures never mix: each role has its own namespace).
+ * - **packages** (`acb-packages`, `acb-packages-v1`): a release certificate — one or more
+ *   `id@version` with its fingerprint v2 and the reviewed commit and tag. No company, no server, no
+ *   time: signed once per release by a key of the `packages` role, good for every company whose
+ *   list trusts that signer for that plugin.
+ * - **targets** (`acb-targets`, `acb-targets-v1`): one company's list of the plugins it may use —
+ *   per plugin the signer key ids trusted for it, a version floor and revoked versions (never a
+ *   version by name); ≤ 90 days.
  * - **freshness** (`acb-freshness`, `acb-freshness-v1`): "this exact list (version + sha256 of its
  *   signed text) is still current until X"; ≤ 3 days; a closed shape that can carry nothing else.
  *
@@ -32,16 +39,22 @@ export const PLUGIN_TRUST_POLICY = {
   maxSignatures: 16,
   maxSignedLength: 1024 * 1024,
   maxPackages: 500,
+  maxPlugins: 500,
+  maxSigners: 16,
+  maxRevoked: 100,
 } as const
 
-export const TRUST_NAMESPACES = { root: 'acb-root-v1', targets: 'acb-targets-v1', freshness: 'acb-freshness-v1' } as const
+export const TRUST_NAMESPACES = { root: 'acb-root-v1', targets: 'acb-targets-v1', packages: 'acb-packages-v1', freshness: 'acb-freshness-v1' } as const
 
-export type TrustRoleName = 'root' | 'targets' | 'freshness'
-export const TRUST_ROLES: readonly TrustRoleName[] = ['root', 'targets', 'freshness']
+export type TrustRoleName = 'root' | 'targets' | 'packages' | 'freshness'
+export const TRUST_ROLES: readonly TrustRoleName[] = ['root', 'targets', 'packages', 'freshness']
+/** The one pair of roles a key may hold together: whoever signs a company's list may also certify releases. */
+const SHARED_ROLES: ReadonlySet<TrustRoleName> = new Set(['targets', 'packages'])
 /** Which key types each role may hold (v3.1 §1): a role's keys live where that type is made. */
 export const ROLE_KEY_TYPES: Record<TrustRoleName, readonly SshKeyType[]> = {
   root: ['ssh-ed25519'],
   targets: ['ecdsa-sha2-nistp256'],
+  packages: ['ssh-ed25519', 'ecdsa-sha2-nistp256'],
   freshness: ['ssh-ed25519', 'ecdsa-sha2-nistp256'],
 }
 
@@ -49,13 +62,14 @@ export const ROLE_KEY_TYPES: Record<TrustRoleName, readonly SshKeyType[]> = {
 export type TrustRefusalCode =
   | 'envelope' | 'signed-json' | 'threshold'
   | 'root-shape' | 'root-version-step' | 'root-old-keys' | 'root-new-keys' | 'root-expired' | 'halted'
-  | 'targets-shape' | 'freshness-shape' | 'duplicate-package'
+  | 'targets-shape' | 'packages-shape' | 'freshness-shape'
   | 'other-company' | 'other-server' | 'other-list'
   | 'issued-in-future' | 'lifetime-too-long' | 'expired'
   | 'clock-went-back' | 'rollback' | 'same-version-other-content' | 'version-jump' | 'issued-went-back'
-  | 'list-not-current' | 'no-freshness' | 'freshness-not-current'
-  // P3 / P4: one package against the company's accepted list
-  | 'not-in-list' | 'other-fingerprint' | 'below-floor' | 'app-too-old'
+  | 'list-not-current' | 'no-freshness' | 'freshness-not-current' | 'other-root'
+  // P3 / P4: one package against the company's accepted list and the release certificates
+  | 'not-in-list' | 'revoked' | 'below-floor' | 'not-signed' | 'conflicting-signatures' | 'other-fingerprint'
+  | 'untrusted-signer' | 'app-too-old'
 
 export interface TrustRefusal { ok: false; code: TrustRefusalCode; detail?: string }
 export type TrustResult<T> = ({ ok: true } & T) | TrustRefusal
@@ -77,7 +91,8 @@ export interface RootDocument {
   roles: Record<TrustRoleName, TrustRole>
 }
 
-export interface TargetsPackage {
+/** One release in a certificate. */
+export interface CertifiedPackage {
   id: string
   version: string
   /** Plugin fingerprint v2 (`plugin-fingerprint.ts`) of the package as its tag holds it. */
@@ -92,6 +107,22 @@ export interface TargetsPackage {
   ui_bridge?: number | null
 }
 
+/** A release certificate: what was reviewed and released, for every company alike. */
+export interface PackagesDocument {
+  _type: 'acb-packages'
+  packages: CertifiedPackage[]
+}
+
+/** What a company's list says of one plugin it may use. */
+export interface PluginGrant {
+  /** Key ids of root's `packages` role whose certificates this company trusts for this plugin. */
+  signers: string[]
+  /** The oldest version that may run. */
+  floor?: string
+  /** Versions that may never run. */
+  revoked?: string[]
+}
+
 export interface TargetsDocument {
   _type: 'acb-targets'
   /** `company:<id>`: the one company this list is for. */
@@ -101,9 +132,8 @@ export interface TargetsDocument {
   version: number
   issued: string
   expires: string
-  packages: TargetsPackage[]
-  /** Package id → the oldest version that may run. */
-  floors: Record<string, string>
+  /** Plugin id → what this company may run of it. A plugin not named never runs for this company. */
+  plugins: Record<string, PluginGrant>
 }
 
 export interface FreshnessDocument {
@@ -114,6 +144,8 @@ export interface FreshnessDocument {
   issued: string
   expires: string
   targets: { version: number; sha256: string }
+  /** The newest root when it was signed (version + sha256 of its signed text): a root update the server hides stops code with this document. */
+  root: { version: number; sha256: string }
 }
 
 /** A root whose shape passed, with its keys decoded (the identities every comparison uses). */
@@ -178,19 +210,20 @@ export function openEnvelope(
   keys: ReadonlyMap<string, SshPublicKey>,
   role: TrustRole,
   crypto: PluginTrustCrypto,
-): TrustResult<{ envelope: SignedEnvelope; payload: unknown }> {
+): TrustResult<{ envelope: SignedEnvelope; payload: unknown; signers: string[] }> {
   const envelope = parseEnvelope(value)
   if (!envelope) return refuse('envelope')
   const message = utf8(envelope.signed)
-  const signers = new Set<string>()
+  /** Decoded identity → the key id root names it by (one id per key: `parseRoot`). */
+  const signers = new Map<string, string>()
   for (const { key_id, sig } of envelope.signatures) {
     const key = role.keys.includes(key_id) ? keys.get(key_id) : undefined
     if (!key) continue
-    if (verifySshSig(sig, message, namespace, key, crypto)) signers.add(key.identity)
+    if (verifySshSig(sig, message, namespace, key, crypto)) signers.set(key.identity, key_id)
   }
   if (signers.size < role.threshold) return refuse('threshold', `${signers.size} of ${role.threshold}`)
   try {
-    return { ok: true, envelope, payload: JSON.parse(envelope.signed) }
+    return { ok: true, envelope, payload: JSON.parse(envelope.signed), signers: [...signers.values()] }
   } catch {
     return refuse('signed-json')
   }
@@ -246,7 +279,9 @@ export function parseRoot(value: unknown): { ok: true; root: ParsedRoot } | { ok
       const key = keys.get(id) as SshPublicKey
       if (!ROLE_KEY_TYPES[name].includes(key.type)) return bad(`role ${name}: key type ${key.type}`)
       const before = roleOf.get(key.identity)
-      if (before !== undefined && before !== name) return bad(`one key in two roles (${before}, ${name})`)
+      if (before !== undefined && before !== name && !(SHARED_ROLES.has(before) && SHARED_ROLES.has(name))) {
+        return bad(`one key in two roles (${before}, ${name})`)
+      }
       roleOf.set(key.identity, name)
     }
   }
@@ -290,43 +325,71 @@ const serverOk = (server: unknown): server is string => typeof server === 'strin
 /** A server as the signed documents name it: `http(s)://host[:port]`, nothing after (no path, no trailing slash). */
 export const isTrustServer = serverOk
 
+/** A release certificate, shape only: closed; at least one release, each `id@version` once. */
+export function parsePackages(value: unknown): { ok: true; document: PackagesDocument } | { ok: false; problem: string } {
+  const bad = (problem: string) => ({ ok: false as const, problem })
+  if (!isRecord(value)) return bad('not an object')
+  const extra = unknownKey(value, ['_type', 'packages'])
+  if (extra) return bad(`unknown key ${JSON.stringify(extra.name)}`)
+  if (value._type !== 'acb-packages') return bad('_type')
+  if (!Array.isArray(value.packages) || value.packages.length === 0 || value.packages.length > PLUGIN_TRUST_POLICY.maxPackages) return bad('packages')
+  const seen = new Set<string>()
+  for (let i = 0; i < value.packages.length; i++) {
+    const problem = packageProblem(value.packages[i], i)
+    if (problem) return bad(problem)
+    const tag = (value.packages[i] as CertifiedPackage).tag
+    if (seen.has(tag)) return bad(`packages[${i}]: ${tag} twice`)
+    seen.add(tag)
+  }
+  return { ok: true, document: value as unknown as PackagesDocument }
+}
+
+function grantProblem(id: string, g: unknown): string | null {
+  if (!PLUGIN_ID_RE.test(id) || !isRecord(g)) return `plugins.${id}`
+  const extra = unknownKey(g, ['signers', 'floor', 'revoked'])
+  if (extra) return `plugins.${id}: unknown key ${JSON.stringify(extra.name)}`
+  const { signers, floor, revoked } = g
+  if (!Array.isArray(signers) || signers.length === 0 || signers.length > PLUGIN_TRUST_POLICY.maxSigners
+    || signers.some(k => typeof k !== 'string' || !KEY_ID_RE.test(k)) || new Set(signers).size !== signers.length) return `plugins.${id}.signers`
+  if (own(g, 'floor') && (typeof floor !== 'string' || !PLUGIN_VERSION_RE.test(floor))) return `plugins.${id}.floor`
+  if (own(g, 'revoked') && (!Array.isArray(revoked) || revoked.length > PLUGIN_TRUST_POLICY.maxRevoked
+    || revoked.some(v => typeof v !== 'string' || !PLUGIN_VERSION_RE.test(v)) || new Set(revoked).size !== revoked.length)) return `plugins.${id}.revoked`
+  return null
+}
+
 /** A company's list, shape only (closed at every level: a key this app does not know refuses the list). */
 export function parseTargets(value: unknown): { ok: true; document: TargetsDocument } | { ok: false; problem: string } {
   const bad = (problem: string) => ({ ok: false as const, problem })
   if (!isRecord(value)) return bad('not an object')
-  const extra = unknownKey(value, ['_type', 'scope', 'server', 'version', 'issued', 'expires', 'packages', 'floors'])
+  const extra = unknownKey(value, ['_type', 'scope', 'server', 'version', 'issued', 'expires', 'plugins'])
   if (extra) return bad(`unknown key ${JSON.stringify(extra.name)}`)
   if (value._type !== 'acb-targets') return bad('_type')
   if (!scopeOk(value.scope)) return bad('scope')
   if (!serverOk(value.server)) return bad('server')
   if (!isInt(value.version, 1, PLUGIN_TRUST_POLICY.maxVersion)) return bad('version')
   if (parseTrustTime(value.issued) === null || parseTrustTime(value.expires) === null) return bad('issued / expires')
-  if (!Array.isArray(value.packages) || value.packages.length > PLUGIN_TRUST_POLICY.maxPackages) return bad('packages')
-  for (let i = 0; i < value.packages.length; i++) {
-    const problem = packageProblem(value.packages[i], i)
+  if (!isRecord(value.plugins) || Object.keys(value.plugins).length > PLUGIN_TRUST_POLICY.maxPlugins) return bad('plugins')
+  for (const [id, g] of Object.entries(value.plugins)) {
+    const problem = grantProblem(id, g)
     if (problem) return bad(problem)
   }
-  const floors = own(value, 'floors') ? value.floors : {}
-  if (!isRecord(floors)) return bad('floors')
-  for (const [id, v] of Object.entries(floors)) {
-    if (!PLUGIN_ID_RE.test(id) || typeof v !== 'string' || !PLUGIN_VERSION_RE.test(v)) return bad(`floors.${id}`)
-  }
-  return { ok: true, document: { ...(value as unknown as TargetsDocument), floors: floors as Record<string, string> } }
+  return { ok: true, document: value as unknown as TargetsDocument }
 }
 
 /** A freshness document, shape only: closed, so it can never carry packages, floors or keys. */
 export function parseFreshness(value: unknown): { ok: true; document: FreshnessDocument } | { ok: false; problem: string } {
   const bad = (problem: string) => ({ ok: false as const, problem })
   if (!isRecord(value)) return bad('not an object')
-  const extra = unknownKey(value, ['_type', 'scope', 'server', 'version', 'issued', 'expires', 'targets'])
+  const extra = unknownKey(value, ['_type', 'scope', 'server', 'version', 'issued', 'expires', 'targets', 'root'])
   if (extra) return bad(`unknown key ${JSON.stringify(extra.name)}`)
   if (value._type !== 'acb-freshness') return bad('_type')
   if (!scopeOk(value.scope)) return bad('scope')
   if (!serverOk(value.server)) return bad('server')
   if (!isInt(value.version, 1, PLUGIN_TRUST_POLICY.maxVersion)) return bad('version')
   if (parseTrustTime(value.issued) === null || parseTrustTime(value.expires) === null) return bad('issued / expires')
-  const t = value.targets
-  if (!isRecord(t) || unknownKey(t, ['version', 'sha256']) || !isInt(t.version, 1, PLUGIN_TRUST_POLICY.maxVersion)
-    || typeof t.sha256 !== 'string' || !SHA256_HEX_RE.test(t.sha256)) return bad('targets')
+  const pointer = (t: unknown) => isRecord(t) && !unknownKey(t, ['version', 'sha256']) && isInt(t.version, 1, PLUGIN_TRUST_POLICY.maxVersion)
+    && typeof t.sha256 === 'string' && SHA256_HEX_RE.test(t.sha256)
+  if (!pointer(value.targets)) return bad('targets')
+  if (!pointer(value.root)) return bad('root')
   return { ok: true, document: value as unknown as FreshnessDocument }
 }

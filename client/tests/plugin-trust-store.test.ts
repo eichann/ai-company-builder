@@ -54,8 +54,9 @@ function app(opts: {
     log: { info: () => {}, warn: (m: string) => { opts.warnings?.push(m) } },
   })
 }
-const docs = (o: Partial<{ roots: string[]; targets: string | null; freshness: string | null }>): PluginTrustDocuments => ({
+const docs = (o: Partial<{ roots: string[]; targets: string | null; freshness: string | null; packages: string[] }>): PluginTrustDocuments => ({
   roots: (o.roots ?? ['root-v1']).map(doc), targets: o.targets ? doc(o.targets) : null, freshness: o.freshness ? doc(o.freshness) : null,
+  packages: (o.packages ?? []).map(doc),
 })
 const v5 = docs({ targets: 't-c1-v5', freshness: 'f-c1-v5' })
 const refused = (r: RefreshOutcome, note: string) => { assert.ok(r.ok, JSON.stringify(r)); assert.ok(r.ok && r.notes.includes(note), JSON.stringify(r)) }
@@ -240,7 +241,7 @@ describe('P2 roots, servers, companies and clocks through the store', () => {
   })
 
   it('R a malformed answer changes nothing; an unreachable server changes nothing; a server URL with a path cannot be named', async () => {
-    const a = app({ answers: { c1: { roots: [], targets: null, freshness: null, extra: 1 } } })
+    const a = app({ answers: { c1: { roots: [], targets: null, freshness: null, packages: [], extra: 1 } } })
     assert.deepEqual(await a.refresh('c1'), { ok: false, reason: 'unreadable' })
     assert.equal(fs.existsSync(file(TRUST_RECORD_FILE)), false)
     assert.deepEqual(await app().refresh('c1'), { ok: false, reason: 'unreachable' })
@@ -258,12 +259,15 @@ describe('P2 roots, servers, companies and clocks through the store', () => {
 })
 
 describe('P2 the answer and the policy marker', () => {
-  it('W1 parsePluginTrustDocuments is strict: three keys, envelopes only, no freshness without a list', () => {
-    assert.ok(parsePluginTrustDocuments({ roots: [DOCS['root-v1']], targets: DOCS['t-c1-v5'], freshness: null }))
-    assert.equal(parsePluginTrustDocuments({ roots: [DOCS['root-v1']], targets: null, freshness: null, more: [] }), null)
-    assert.equal(parsePluginTrustDocuments({ roots: [{ signed: 'x' }], targets: null, freshness: null }), null)
-    assert.equal(parsePluginTrustDocuments({ roots: [], targets: null, freshness: DOCS['f-c1-v5'] }), null)
-    assert.equal(parsePluginTrustDocuments({ roots: [], targets: 'x', freshness: null }), null)
+  it('W1 parsePluginTrustDocuments is strict: four keys, envelopes only, no freshness or certificate without a list', () => {
+    assert.ok(parsePluginTrustDocuments({ roots: [DOCS['root-v1']], targets: DOCS['t-c1-v5'], freshness: null, packages: [DOCS['p-probe']] }))
+    assert.equal(parsePluginTrustDocuments({ roots: [DOCS['root-v1']], targets: DOCS['t-c1-v5'], freshness: null }), null)
+    assert.equal(parsePluginTrustDocuments({ roots: [DOCS['root-v1']], targets: null, freshness: null, packages: [], more: [] }), null)
+    assert.equal(parsePluginTrustDocuments({ roots: [{ signed: 'x' }], targets: null, freshness: null, packages: [] }), null)
+    assert.equal(parsePluginTrustDocuments({ roots: [], targets: null, freshness: DOCS['f-c1-v5'], packages: [] }), null)
+    assert.equal(parsePluginTrustDocuments({ roots: [], targets: null, freshness: null, packages: [DOCS['p-probe']] }), null)
+    assert.equal(parsePluginTrustDocuments({ roots: [], targets: DOCS['t-c1-v5'], freshness: null, packages: [{ signed: 'x' }] }), null)
+    assert.equal(parsePluginTrustDocuments({ roots: [], targets: 'x', freshness: null, packages: [] }), null)
   })
 
   it('W2 the policy keeps a hex marker only', () => {
@@ -359,7 +363,7 @@ describe('P2 a release build carries the production root', () => {
   })
 
   it('K6 the app reports which root it carries, and keeps a record per root kind (a development app never shares one with a packaged app)', async () => {
-    const answer = { data: { roots: [], targets: null, freshness: null } }
+    const answer = { data: { roots: [], targets: null, freshness: null, packages: [] } }
     const fakeFetch = (async () => new Response(JSON.stringify(answer), { status: 200 })) as typeof fetch
     const trust = wirePluginTrust({ userDataDir: () => dir, serverUrl: () => SERVER, session: { cookies: () => [] }, packaged: true, log: silent, fetch: fakeFetch })
     assert.equal(trust.health().root, 'development') // the production root is still the placeholder

@@ -5,7 +5,8 @@
  *   cd client && npx tsx scripts/plugin-trust-dev-root.ts [--keep <folder>]
  *
  * - **Not the production root**: its keys are made fresh here (ed25519 × 3 for root, P-256 for
- *   targets, ed25519 for freshness, as v3.1 §1 assigns them) and are never the owner's. A release
+ *   targets — also the packages key, one person's key in both roles —, ed25519 for freshness, as
+ *   v3.1 §1 assigns them) and are never the owner's. A release
  *   build refuses to be made with this root, or with any root sharing a key with it
  *   (`scripts/check-trust-root.ts`).
  * - Without `--keep`, the private keys are deleted at the end (nothing can sign for this root:
@@ -37,6 +38,7 @@ try {
     roles: {
       root: { keys: ['dev-root-1', 'dev-root-2', 'dev-root-3'], threshold: 2 },
       targets: { keys: ['dev-targets-1'], threshold: 1 },
+      packages: { keys: ['dev-targets-1'], threshold: 1 },
       freshness: { keys: ['dev-fresh-1'], threshold: 1 },
     },
   }

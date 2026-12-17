@@ -19,9 +19,9 @@
  *   is used only while its role's generation (`roleGeneration`) is the current root's.
  */
 import {
-  openEnvelope, parseEnvelope, parseFreshness, parseRoot, parseTargets, parseTrustTime, refuse, roleGeneration, rootVersionOf,
+  openEnvelope, parseEnvelope, parseFreshness, parsePackages, parseRoot, parseTargets, parseTrustTime, refuse, roleGeneration, rootVersionOf,
   PLUGIN_TRUST_POLICY, TRUST_NAMESPACES,
-  type FreshnessDocument, type ParsedRoot, type SignedEnvelope, type TargetsDocument, type TrustRefusalCode, type TrustResult,
+  type CertifiedPackage, type FreshnessDocument, type PackagesDocument, type ParsedRoot, type SignedEnvelope, type TargetsDocument, type TrustRefusalCode, type TrustResult,
 } from './plugin-trust-documents'
 import { toHex, utf8, type PluginTrustCrypto } from './plugin-trust-sshsig'
 import { meetsMinimumAppVersion } from './client-version'
@@ -30,6 +30,8 @@ import { comparePluginVersions } from './plugin-declaration'
 /** An authenticated root and the envelope it came in (kept so the chain can be stored and checked again). */
 export interface TrustedRoot extends ParsedRoot {
   envelope: SignedEnvelope
+  /** sha256 (hex) of its signed text: what a freshness document names as the newest root. */
+  sha256: string
 }
 
 /** What the record keeps of an accepted document: only values read from its verified text. */
@@ -43,6 +45,8 @@ export interface ListMark {
   expires: number
   /** Freshness only: sha256 of the list it is bound to. */
   boundTo?: string
+  /** Freshness only: sha256 of the newest root it named. */
+  root?: string
 }
 
 export interface TrustHalt { version: number; reason: string }
@@ -115,7 +119,7 @@ export function bakedRoot(envelope: unknown, crypto: PluginTrustCrypto): Trusted
   if (!parsed.ok) throw new Error(`baked root: ${parsed.problem}`)
   const opened = openEnvelope(env, TRUST_NAMESPACES.root, parsed.root.keys, parsed.root.document.roles.root, crypto)
   if (!opened.ok) throw new Error('baked root: not signed by its own root keys')
-  return { ...parsed.root, envelope: env }
+  return { ...parsed.root, envelope: env, sha256: sha256Hex(env.signed, crypto) }
 }
 
 function safeJson(text: string): unknown {
@@ -131,7 +135,7 @@ export function stepRoot(current: ParsedRoot, envelope: unknown, crypto: PluginT
   if (parsed.root.document.version !== current.document.version + 1) return refuse('root-version-step')
   const byNew = openEnvelope(envelope, TRUST_NAMESPACES.root, parsed.root.keys, parsed.root.document.roles.root, crypto)
   if (!byNew.ok) return byNew.code === 'threshold' ? refuse('root-new-keys', byNew.detail) : byNew
-  return { ok: true, root: { ...parsed.root, envelope: byOld.envelope } }
+  return { ok: true, root: { ...parsed.root, envelope: byOld.envelope, sha256: sha256Hex(byOld.envelope.signed, crypto) } }
 }
 
 interface ChainOutcome {
@@ -232,6 +236,7 @@ const isMark = (m: unknown): m is ListMark => {
   return typeof v.generation === 'string' && Number.isInteger(v.version) && typeof v.sha256 === 'string'
     && /^[0-9a-f]{64}$/.test(v.sha256) && isFiniteNumber(v.issued) && isFiniteNumber(v.expires)
     && (v.boundTo === undefined || (typeof v.boundTo === 'string' && /^[0-9a-f]{64}$/.test(v.boundTo)))
+    && (v.root === undefined || (typeof v.root === 'string' && /^[0-9a-f]{64}$/.test(v.root)))
 }
 const marksOf = (v: unknown): Record<string, ListMark> | null => {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null
@@ -347,12 +352,6 @@ export function acceptTargets(state: TrustState, envelope: unknown, ctx: TrustCo
   const expires = time(doc.expires)
   const timing = timeProblem(issued, expires, PLUGIN_TRUST_POLICY.maxTargetsLifetimeMs, ctx.now)
   if (timing) return timing as TrustResult<never>
-  const seen = new Set<string>()
-  for (const p of doc.packages) {
-    const id = `${p.id}@${p.version}`
-    if (seen.has(id)) return refuse('duplicate-package', id)
-    seen.add(id)
-  }
   const sha256 = sha256Hex(opened.envelope.signed, crypto)
   const key = markKey(ctx.server, ctx.companyId)
   const generation = roleGeneration(state.root, 'targets')
@@ -390,6 +389,7 @@ export function acceptFreshness(
   if (doc.scope !== `company:${ctx.companyId}`) return refuse('other-company')
   if (doc.server !== ctx.server) return refuse('other-server')
   if (doc.targets.version !== listMark.version || doc.targets.sha256 !== listMark.sha256) return refuse('other-list')
+  if (doc.root.version !== state.root.document.version || doc.root.sha256 !== state.root.sha256) return refuse('other-root')
   const issued = time(doc.issued)
   const expires = time(doc.expires)
   const timing = timeProblem(issued, expires, PLUGIN_TRUST_POLICY.maxFreshnessLifetimeMs, ctx.now)
@@ -401,7 +401,7 @@ export function acceptFreshness(
   if (against) return against as TrustResult<never>
   return {
     ok: true,
-    state: { ...state, freshMarks: { ...state.freshMarks, [key]: { generation, version: doc.version, sha256, issued, expires, boundTo: listMark.sha256 } } },
+    state: { ...state, freshMarks: { ...state.freshMarks, [key]: { generation, version: doc.version, sha256, issued, expires, boundTo: listMark.sha256, root: state.root.sha256 } } },
     freshness: { server: ctx.server, companyId: ctx.companyId, document: doc, sha256 },
   }
 }
@@ -424,10 +424,68 @@ export function codeMayRunUntil(state: TrustState, list: AcceptedList | null, fr
   const fresh = markOf(state.freshMarks, markKey(ctx.server, ctx.companyId), roleGeneration(state.root, 'freshness'))
   if (!fresh || fresh.sha256 !== freshness.sha256 || fresh.boundTo !== mark.sha256
     || freshness.server !== ctx.server || freshness.companyId !== ctx.companyId) return refuse('freshness-not-current')
+  // a root that moved on since (a key removed) needs a freshness document naming it: hidden by a server, code stops with this one
+  if (fresh.root !== state.root.sha256) return refuse('other-root')
   if (ctx.now < Math.max(mark.issued, fresh.issued) - PLUGIN_TRUST_POLICY.clockSkewMs) return refuse('clock-went-back')
   const until = Math.min(time(state.root.document.expires), mark.expires, fresh.expires)
   if (until <= ctx.now) return refuse('expired')
   return { ok: true, until }
+}
+
+/** One release as the certificates this state verified say it: the entry and which `packages` keys certified it. */
+export interface CertifiedRelease {
+  entry: CertifiedPackage
+  /** Key ids (of the root the index was built with) whose certificate carries exactly this entry. */
+  signers: ReadonlySet<string>
+  /** Two verified certificates say different things of this `id@version`: it never runs (which one is right is not decided). */
+  conflict: boolean
+}
+
+/** The releases verified from the certificates in hand, under one root (rebuilt whenever the root moves). */
+export interface ReleaseIndex {
+  /** sha256 of the root it was verified under: an index of another root is not used. */
+  root: string
+  releases: ReadonlyMap<string, CertifiedRelease>
+}
+
+const releaseKey = (id: string, version: string): string => `${id}@${version}`
+/** Two certificates' entries for one `id@version` say the same (else the release is a conflict and never runs). */
+export const sameCertifiedEntry = (a: CertifiedPackage, b: CertifiedPackage): boolean =>
+  (['fingerprint', 'commit', 'min_app_version', 'checker_api', 'facts_version', 'ui_bridge'] as const).every(k => a[k] === b[k])
+
+/** One certificate opened under the state's root: its releases and who signed it, or the refusal. */
+export function openCertificate(state: TrustState, envelope: unknown, crypto: PluginTrustCrypto): TrustResult<{ document: PackagesDocument; signers: string[] }> {
+  if (state.halted) return refuse('halted', state.halted.reason)
+  const opened = openEnvelope(envelope, TRUST_NAMESPACES.packages, state.root.keys, state.root.document.roles.packages, crypto)
+  if (!opened.ok) return opened
+  const parsed = parsePackages(opened.payload)
+  if (!parsed.ok) return refuse('packages-shape', parsed.problem)
+  return { ok: true, document: parsed.document, signers: opened.signers }
+}
+
+/**
+ * The release index of these certificates under the state's newest root: each certificate's
+ * signatures by keys of root's `packages` role (the role's threshold), its releases merged by
+ * `id@version` — the same entry from several certificates gathers their signers; a different entry
+ * for one `id@version` marks it a conflict. A certificate that does not open is left out (nothing
+ * of it counts). Halted or the root expired → no release.
+ */
+export function certifiedReleases(state: TrustState, envelopes: readonly unknown[], now: number, crypto: PluginTrustCrypto): ReleaseIndex {
+  const releases = new Map<string, CertifiedRelease>()
+  // halted: every certificate is refused by openCertificate
+  if (!rootIsFresh(state, now)) return { root: state.root.sha256, releases }
+  for (const envelope of envelopes) {
+    const cert = openCertificate(state, envelope, crypto)
+    if (!cert.ok) continue
+    for (const entry of cert.document.packages) {
+      const key = releaseKey(entry.id, entry.version)
+      const before = releases.get(key)
+      if (!before) releases.set(key, { entry, signers: new Set(cert.signers), conflict: false })
+      else if (!sameCertifiedEntry(before.entry, entry)) releases.set(key, { ...before, conflict: true })
+      else releases.set(key, { ...before, signers: new Set([...before.signers, ...cert.signers]) })
+    }
+  }
+  return { root: state.root.sha256, releases }
 }
 
 // ---------------------------------------------------------------- one package (P3 shelf, P4 gate)
@@ -441,32 +499,38 @@ export interface SignedPackageAsk {
 }
 
 /**
- * Whether the company's accepted list carries this exact package (P3 / P4, v3 §7): the same
- * `id@version` with the same fingerprint v2, at or above the list's floor for that id and, when the
- * caller is an app (`appVersion` given), the entry's `min_app_version` met. Null = it does; else the
- * refusal. The one rule the server's shelf and the app's gate both ask.
+ * May this company run this exact package (P3 / P4): its list names the plugin, the version is
+ * neither revoked nor below the floor, a certificate carries this `id@version` without conflict and
+ * with the same fingerprint v2, a key that signed it is one the list trusts for this plugin, and —
+ * when the caller is an app (`appVersion` given) — the release's `min_app_version` is met. Null = it
+ * may; else the refusal. The one rule the server's shelf and the app's gate both ask.
  */
-export function signedPackageProblem(list: TargetsDocument, pkg: SignedPackageAsk, appVersion?: string): TrustRefusalCode | null {
-  const entry = list.packages.find(p => p.id === pkg.id && p.version === pkg.version)
-  if (!entry) return 'not-in-list'
-  if (entry.fingerprint !== pkg.fingerprint) return 'other-fingerprint'
-  const floor = Object.prototype.hasOwnProperty.call(list.floors, pkg.id) ? list.floors[pkg.id] : undefined
-  if (floor !== undefined && comparePluginVersions(pkg.version, floor) < 0) return 'below-floor'
-  if (appVersion !== undefined && entry.min_app_version !== undefined && !meetsMinimumAppVersion(appVersion, entry.min_app_version)) return 'app-too-old'
+export function signedPackageProblem(list: TargetsDocument, index: ReleaseIndex, pkg: SignedPackageAsk, appVersion?: string): TrustRefusalCode | null {
+  const grant = Object.prototype.hasOwnProperty.call(list.plugins, pkg.id) ? list.plugins[pkg.id] : undefined
+  if (!grant) return 'not-in-list'
+  if (grant.revoked?.includes(pkg.version)) return 'revoked'
+  if (grant.floor !== undefined && comparePluginVersions(pkg.version, grant.floor) < 0) return 'below-floor'
+  const release = index.releases.get(releaseKey(pkg.id, pkg.version))
+  if (!release) return 'not-signed'
+  if (release.conflict) return 'conflicting-signatures'
+  if (release.entry.fingerprint !== pkg.fingerprint) return 'other-fingerprint'
+  if (!grant.signers.some(k => release.signers.has(k))) return 'untrusted-signer'
+  if (appVersion !== undefined && release.entry.min_app_version !== undefined && !meetsMinimumAppVersion(appVersion, release.entry.min_app_version)) return 'app-too-old'
   return null
 }
 
 /**
  * May this package's code run now, and until when (P4's gate)? `codeMayRunUntil` first (root, list
- * and freshness current, nothing expired or halted), then the package against **that** list
- * (`signedPackageProblem`). The list read is the handle `codeMayRunUntil` just confirmed is the
- * record's current one (its sha256), so its document is the verified text's.
+ * and freshness current — the freshness naming this root —, nothing expired or halted), then the
+ * package against **that** list and an index verified under **this** root (`signedPackageProblem`).
  */
 export function packageMayRun(
-  state: TrustState, list: AcceptedList | null, freshness: AcceptedFreshness | null, ctx: TrustContext, pkg: SignedPackageAsk, appVersion?: string,
+  state: TrustState, list: AcceptedList | null, freshness: AcceptedFreshness | null, index: ReleaseIndex | null,
+  ctx: TrustContext, pkg: SignedPackageAsk, appVersion?: string,
 ): TrustResult<{ until: number }> {
   const run = codeMayRunUntil(state, list, freshness, ctx)
   if (!run.ok || !list) return run.ok ? refuse('list-not-current') : run
-  const problem = signedPackageProblem(list.document, pkg, appVersion)
+  if (!index || index.root !== state.root.sha256) return refuse('not-signed', `${pkg.id}@${pkg.version}`)
+  const problem = signedPackageProblem(list.document, index, pkg, appVersion)
   return problem ? refuse(problem, `${pkg.id}@${pkg.version}`) : run
 }

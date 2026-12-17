@@ -8,7 +8,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { companyTrustFiles, companyTrustToServe, trustServerOf, type CompanyTrustTexts } from '../../../shared/core/plugin-trust-distribution'
+import {
+  companyTrustFiles, companyTrustToServe as serve, trustServerOf, type CompanyTrustTexts,
+} from '../../../shared/core/plugin-trust-distribution'
 import type { SignedEnvelope } from '../../../shared/core/plugin-trust-documents'
 import { nodePluginTrustCrypto as C } from '../../src/adapters/plugin-trust-crypto'
 import { diskPluginTrustFiles } from '../../src/adapters/plugin-trust-files'
@@ -20,12 +22,15 @@ const DOCS = JSON.parse(readFileSync(FIX, 'utf8')) as Record<string, SignedEnvel
 const text = (name: string) => { expect(DOCS[name], name).toBeTruthy(); return JSON.stringify(DOCS[name]) }
 const NOW = Date.parse('2026-11-21T12:00:00Z')
 const CTX = { server: 'https://acb.example', companyId: 'c1', now: NOW }
-const texts = (o: Partial<CompanyTrustTexts>): CompanyTrustTexts => ({ roots: [text('root-v1')], targets: null, freshness: null, ...o })
+const texts = (o: Partial<CompanyTrustTexts>): CompanyTrustTexts => ({ roots: [text('root-v1')], targets: null, freshness: null, packages: [], ...o })
+const everyRelease = () => true
+const companyTrustToServe = (t: CompanyTrustTexts, ctx: typeof CTX, c: typeof C, visible: (id: string, version: string) => boolean = everyRelease) => serve(t, ctx, c, visible)
+const NOTHING = { roots: [], targets: null, freshness: null, packages: [] }
 
 describe('what a company\'s members are handed', () => {
   it('V1 the chain, this company\'s list and its freshness, when each passes the app\'s own checks', () => {
     const s = companyTrustToServe(texts({ targets: text('t-c1-v5'), freshness: text('f-c1-v5') }), CTX, C)
-    expect(s.documents).toEqual({ roots: [DOCS['root-v1']], targets: DOCS['t-c1-v5'], freshness: DOCS['f-c1-v5'] })
+    expect(s.documents).toEqual({ roots: [DOCS['root-v1']], targets: DOCS['t-c1-v5'], freshness: DOCS['f-c1-v5'], packages: [] })
     expect(s.until).toBe(Date.parse('2026-11-24T00:00:00Z'))
     expect(s.notes).toEqual([])
   })
@@ -47,7 +52,7 @@ describe('what a company\'s members are handed', () => {
 
   it('V4 a root conflict hands out nothing at all; a junk root file is skipped; the chain grows from the lowest root', () => {
     const conflict = companyTrustToServe(texts({ roots: [text('root-v1'), text('root-v2'), text('root-v2-conflict')], targets: text('t-c1-v5') }), CTX, C)
-    expect(conflict.documents).toEqual({ roots: [], targets: null, freshness: null })
+    expect(conflict.documents).toEqual(NOTHING)
     expect(conflict.notes.join()).toMatch(/halted/)
     const grown = companyTrustToServe(texts({ roots: ['{junk', text('root-v3'), text('root-v2'), text('root-v1')], targets: text('t-c1-v6-tb') }), CTX, C)
     expect(grown.documents.roots).toEqual([DOCS['root-v1'], DOCS['root-v2'], DOCS['root-v3']])
@@ -57,7 +62,7 @@ describe('what a company\'s members are handed', () => {
 
   it('V5 no root that carries its own threshold → nothing is handed out', () => {
     const one = structuredClone(DOCS['root-v1']); one.signatures = one.signatures.slice(0, 1)
-    expect(companyTrustToServe(texts({ roots: [JSON.stringify(one)], targets: text('t-c1-v5') }), CTX, C).documents).toEqual({ roots: [], targets: null, freshness: null })
+    expect(companyTrustToServe(texts({ roots: [JSON.stringify(one)], targets: text('t-c1-v5') }), CTX, C).documents).toEqual(NOTHING)
   })
 
   it('V6 the server judges times by its own clock: a list issued ahead of it is withheld, an expired freshness too, and 48 hours before the end the operator is told', () => {
@@ -76,6 +81,33 @@ describe('what a company\'s members are handed', () => {
     expect(companyTrustFiles('c1')).toEqual({ targets: 'targets/company-c1.json', freshness: 'freshness/company-c1.json' })
     for (const bad of ['../c2', 'c1/../c2', '', '.hidden', 'a b']) expect(companyTrustFiles(bad)).toBeNull()
   })
+
+  it('V8 release certificates are handed with an accepted list only: those that verify under the root and carry a plugin the list names', () => {
+    const certs = ['p-probe', 'p-batch', 'p-probe-by-b', 'p-probe-targets-ns'].map(text)
+    const s = companyTrustToServe(texts({ targets: text('t-c1-probe'), freshness: text('f-c1-probe'), packages: certs }), CTX, C)
+    expect(s.documents.packages).toEqual([DOCS['p-probe'], DOCS['p-batch']])
+    expect(s.notes).toEqual(['2 release certificate(s) do not verify under the root (left out)'])
+    expect([...(s.releases?.releases.keys() ?? [])].sort()).toEqual(['kuro-ops@1.0.0', 'lstep@0.3.0', 'trust-probe@1.0.0'])
+    // a list that names none of a certificate's plugins: not handed (c2's list names lstep only)
+    const c2 = companyTrustToServe(texts({ targets: text('t-c2-probe-less'), freshness: text('f-c2-probe-less'), packages: [text('p-probe'), text('p-batch')] }), { ...CTX, companyId: 'c2' }, C)
+    expect(c2.documents.packages).toEqual([DOCS['p-batch']])
+    // no list (or a list withheld) → no certificate
+    expect(companyTrustToServe(texts({ packages: [text('p-probe')] }), CTX, C).documents.packages).toEqual([])
+    expect(companyTrustToServe(texts({ targets: text('t-c2-v5'), packages: [text('p-probe')] }), CTX, C).documents.packages).toEqual([])
+    // freshness withheld: the list and its certificates are handed, but nothing may run (no releases, no list)
+    const stale = companyTrustToServe(texts({ targets: text('t-c1-probe'), packages: [text('p-probe')] }), CTX, C)
+    expect([stale.documents.packages, stale.list, stale.releases, stale.until]).toEqual([[DOCS['p-probe']], null, null, null])
+  })
+
+  it('V9 a certificate is handed only when this company may see every release in it (the shelf\'s available_to): a company-only release\'s name never reaches another', () => {
+    const certs = [text('p-probe'), text('p-batch'), text('p-probe-101')]
+    const c1sees = (id: string, version: string) => !(id === 'trust-probe' && version === '1.0.1') && !(id === 'kuro-ops')
+    const s = companyTrustToServe(texts({ targets: text('t-c1-probe'), freshness: text('f-c1-probe'), packages: certs }), CTX, C, c1sees)
+    // p-batch carries kuro-ops, which c1 may not see: the whole certificate is withheld (a signed text cannot be cut)
+    expect(s.documents.packages).toEqual([DOCS['p-probe']])
+    expect(s.releases?.releases.has('kuro-ops@1.0.0')).toBe(false)
+    expect(JSON.stringify(s.documents)).not.toContain('1.0.1')
+  })
 })
 
 describe('the operator\'s trust/ folder on disk', () => {
@@ -84,11 +116,12 @@ describe('the operator\'s trust/ folder on disk', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   function place(base: string) {
-    for (const sub of ['root', 'targets', 'freshness']) mkdirSync(join(base, sub), { recursive: true })
+    for (const sub of ['root', 'targets', 'freshness', 'packages']) mkdirSync(join(base, sub), { recursive: true })
     writeFileSync(join(base, 'root', '1.json'), text('root-v1'))
     writeFileSync(join(base, 'targets', 'company-c1.json'), text('t-c1-v5'))
     writeFileSync(join(base, 'freshness', 'company-c1.json'), text('f-c1-v5'))
     writeFileSync(join(base, 'targets', 'company-c2.json'), text('t-c2-v5'))
+    writeFileSync(join(base, 'packages', 'trust-probe@1.0.0.json'), text('p-probe'))
   }
 
   it('F1 no PLUGINS_DIR or no trust/ = not set up; a company reads only its own two files', async () => {
@@ -96,12 +129,39 @@ describe('the operator\'s trust/ folder on disk', () => {
     expect(await diskPluginTrustFiles(dir).read('c1')).toBeNull()
     place(join(dir, 'trust'))
     const c1 = await diskPluginTrustFiles(dir).read('c1')
-    expect(c1).toEqual({ roots: [text('root-v1')], targets: text('t-c1-v5'), freshness: text('f-c1-v5'), problems: [] })
+    expect(c1).toEqual({ roots: [text('root-v1')], targets: text('t-c1-v5'), freshness: text('f-c1-v5'), packages: [text('p-probe')], problems: [] })
     const c2 = await diskPluginTrustFiles(dir).read('c2')
     expect(c2?.targets).toBe(text('t-c2-v5'))
     expect(c2?.freshness).toBeNull()
     const sneaky = await diskPluginTrustFiles(dir).read('../trust/targets/company-c1')
-    expect(sneaky).toEqual({ roots: [text('root-v1')], targets: null, freshness: null, problems: [] })
+    expect(sneaky).toEqual({ roots: [text('root-v1')], targets: null, freshness: null, packages: [text('p-probe')], problems: [] })
+    // packages/ may be missing (no certificate yet); a name outside the pattern is not read
+    rmSync(join(dir, 'trust', 'packages'), { recursive: true })
+    expect((await diskPluginTrustFiles(dir).read('c1'))?.packages).toEqual([])
+    mkdirSync(join(dir, 'trust', 'packages'))
+    writeFileSync(join(dir, 'trust', 'packages', '.hidden.json'), text('p-probe'))
+    writeFileSync(join(dir, 'trust', 'packages', 'notes.txt'), text('p-probe'))
+    expect((await diskPluginTrustFiles(dir).read('c1'))?.packages).toEqual([])
+  })
+
+  it('F1b a certificate that is a link (or a packages/ that is one) is refused and named', async () => {
+    place(join(dir, 'trust'))
+    symlinkSync(join(dir, 'trust', 'packages', 'trust-probe@1.0.0.json'), join(dir, 'trust', 'packages', 'again.json'))
+    const read = await diskPluginTrustFiles(dir).read('c1')
+    // all or nothing: the one left out could be the conflicting one
+    expect(read?.packages).toEqual([])
+    expect(read?.problems).toEqual(['packages/again.json'])
+    rmSync(join(dir, 'trust', 'packages', 'again.json'))
+    for (let i = 0; i < 501; i++) writeFileSync(join(dir, 'trust', 'packages', `x${i}.json`), '{}')
+    const many = await diskPluginTrustFiles(dir).read('c1')
+    expect(many?.packages).toEqual([])
+    expect(many?.problems).toEqual(['packages/ (more than 500)'])
+    place(join(dir, 'elsewhere'))
+    rmSync(join(dir, 'trust', 'packages'), { recursive: true })
+    symlinkSync(join(dir, 'elsewhere', 'packages'), join(dir, 'trust', 'packages'))
+    const linked = await diskPluginTrustFiles(dir).read('c1')
+    expect(linked?.packages).toEqual([])
+    expect(linked?.problems).toEqual(['packages/'])
   })
 
   it('F2 trust/ may be the operator\'s link to a dot folder; a link inside it is refused and named', async () => {
@@ -126,12 +186,27 @@ describe('the operator\'s trust/ folder on disk', () => {
     expect(read?.freshness).toBe(text('f-c1-v5'))
   })
 
+  it('F5 the shelf loaded again (what this company may see changed): the certificates are judged again at once, not after the cache', async () => {
+    let onShelf = false
+    let revision = 0
+    const files = {
+      stamp: async () => 'unchanged',
+      read: async () => ({ roots: [text('root-v1')], targets: text('t-c1-probe'), freshness: text('f-c1-probe'), packages: [text('p-probe')], problems: [] }),
+    }
+    const service = createPluginTrustService({ files, crypto: C, clock: { nowMs: () => NOW }, publicUrl: () => 'https://acb.example', visible: () => onShelf, visibleRevision: () => revision, log: { warn: () => {} } })
+    expect((await service.signedList('c1'))?.releases.releases.size).toBe(0)
+    onShelf = true
+    revision++
+    expect((await service.signedList('c1'))?.releases.releases.size).toBe(1)
+  })
+
   it('F4 the files are read again only when their stamp changed (not on every policy request)', async () => {
     place(join(dir, 'trust'))
     const disk = diskPluginTrustFiles(dir)
     let reads = 0
     const files = { read: (c: string) => { reads++; return disk.read(c) }, stamp: (c: string) => disk.stamp(c) }
-    const service = createPluginTrustService({ files, crypto: C, clock: { nowMs: () => NOW }, publicUrl: () => 'https://acb.example', log: { warn: () => {} } })
+    let revision = 0
+    const service = createPluginTrustService({ files, crypto: C, clock: { nowMs: () => NOW }, publicUrl: () => 'https://acb.example', visible: () => true, visibleRevision: () => revision, log: { warn: () => {} } })
     const first = await service.digestFor('c1')
     await service.digestFor('c1')
     await service.documentsFor({ companyId: 'c1' })
@@ -139,5 +214,20 @@ describe('the operator\'s trust/ folder on disk', () => {
     writeFileSync(join(dir, 'trust', 'freshness', 'company-c1.json'), '{ replaced')
     expect(await service.digestFor('c1')).not.toBe(first)
     expect(reads).toBe(2)
+    // a new certificate is a change too
+    const second = await service.digestFor('c1')
+    writeFileSync(join(dir, 'trust', 'packages', 'more.json'), text('p-batch'))
+    expect(await service.digestFor('c1')).not.toBe(second)
+    expect(reads).toBe(3)
+    // a certificate rewritten in place (same name, the folder itself untouched) is a change too
+    const third = await service.digestFor('c1')
+    writeFileSync(join(dir, 'trust', 'packages', 'more.json'), text('p-probe'))
+    expect(await service.digestFor('c1')).not.toBe(third)
+    expect(reads).toBe(4)
+    // the shelf loaded again (what a company may see changed): read and judged again at once
+    await service.digestFor('c1')
+    revision++
+    await service.digestFor('c1')
+    expect(reads).toBe(5)
   })
 })

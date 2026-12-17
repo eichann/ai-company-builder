@@ -1,14 +1,15 @@
 /**
  * Integration Test: P3, the shelf offers a package to a company only when that company's signed,
- * fresh list carries its exact fingerprint (`.claude/rules/plugin-trust.md` "P3") — on the real
- * services, with the test-key fixtures (`client/tests/fixtures/plugin-trust/`, the signed
- * `trust-probe@1.0.0`).
+ * fresh list allows its plugin and a release certificate by a signer the list trusts carries its
+ * exact fingerprint (`.claude/rules/plugin-trust.md` "P3") — on the real services, with the
+ * test-key fixtures (`client/tests/fixtures/plugin-trust/`, the certified `trust-probe@1.0.0`).
  *
  * Refused, each in every place the shelf answers (the admin's list of versions, installing, an
  * install's problem, the agent policy's list, the package route): no list, another company's list,
- * a list of the company's own without the package, a package whose bytes differ from the signed
- * fingerprint, a freshness document past its time, and a newer list that leaves the package out
- * (a revocation). `PLUGIN_SIGNATURES=not-required` lets everything through as before.
+ * a list of the company's own without the plugin, no certificate, a certificate by a signer the list
+ * does not trust, a package whose bytes differ from the certified fingerprint, a freshness document
+ * past its time, a revoked version, a floor above it, and a newer list that drops the plugin.
+ * `PLUGIN_SIGNATURES=not-required` lets everything through as before.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -43,9 +44,16 @@ function shelf(tamper = false): string {
   dirs.push(dir)
   cpSync(join(FIXTURES, `${ID}@1.0.0`), join(dir, `${ID}@1.0.0`), { recursive: true })
   if (tamper) writeFileSync(join(dir, `${ID}@1.0.0`, 'ui', 'index.html'), '<!doctype html>\n<title>確かめ</title>\n<p>changed</p>\n')
-  for (const sub of ['root', 'targets', 'freshness']) mkdirSync(join(dir, 'trust', sub), { recursive: true })
+  for (const sub of ['root', 'targets', 'freshness', 'packages']) mkdirSync(join(dir, 'trust', sub), { recursive: true })
   writeFileSync(join(dir, 'trust', 'root', '1.json'), text('root-v1'))
+  certificate(dir, 'p-probe')
   return dir
+}
+/** The one certificate of the probe on the shelf (or none). */
+function certificate(dir: string, name: string | null): void {
+  const file = join(dir, 'trust', 'packages', `${ID}@1.0.0.json`)
+  if (name) writeFileSync(file, text(name))
+  else rmSync(file, { force: true })
 }
 function lists(dir: string, companyId: string, targets: string | null, freshness: string | null): void {
   const put = (kind: string, name: string | null) => {
@@ -116,7 +124,7 @@ describe('P3: a package is offered only when the company\'s signed, fresh list c
     // c1's list and freshness under c2's name: signed for company:c1, so not c2's
     lists(dir, 'c2', 't-c1-probe', 'f-c1-probe')
     await refusedForC2()
-    // c2's own list, which does not carry the probe
+    // c2's own list, which does not carry the probe (the certificate alone allows nothing)
     lists(dir, 'c2', 't-c2-probe-less', 'f-c2-probe-less')
     await refusedForC2()
     // the same shelf without the switch: offered as before, and the operator is told what would be refused (once an hour)
@@ -168,6 +176,16 @@ describe('P3: a package is offered only when the company\'s signed, fresh list c
     // a newer list whose floor is above its version
     lists(dir, 'c1', 't-c1-probe-floor', 'f-c1-probe-floor')
     await stopped()
+    // a newer list that no longer allows the plugin
+    lists(dir, 'c1', 't-c1-probe-dropped', 'f-c1-probe-dropped')
+    await stopped()
+    // the list allows it, but its certificate is gone, or is by a signer the list does not trust for it
+    lists(dir, 'c1', 't-c1-probe', 'f-c1-probe')
+    certificate(dir, null)
+    await stopped()
+    certificate(dir, 'p-probe-by-targets-a')
+    await stopped()
+    certificate(dir, 'p-probe')
     // signed again: back
     lists(dir, 'c1', 't-c1-probe', 'f-c1-probe')
     expect(await policyIds(services, 'c1')).toEqual([`${ID}@1.0.0`])
