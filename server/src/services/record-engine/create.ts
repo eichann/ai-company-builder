@@ -11,12 +11,12 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
-import { acceptanceOf, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
+import { acceptanceOf, MESSAGE_SOURCE_TYPES, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
 import { DEFAULT_TASK_SETTINGS, replyTarget } from '../../../shared/core/task-settings'
 import { applyAcceptance } from './acceptance'
 import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
-import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
+import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
 import { checkValue, provenance } from './values'
 import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
@@ -122,6 +122,36 @@ export function creating(ctx: EngineContext) {
   }
 
   /**
+   * Whether a body links a record the member reads that carries a received message's words (`MESSAGE_SOURCE_TYPES`):
+   * what the AI makes from it is the member's own (`create` decides; records.md "Where the AI puts a request").
+   */
+  function linksMessage(member: Member, body: Record<string, unknown>): boolean {
+    const opened = open(member)
+    const links = body.links
+    if (!opened || typeof links !== 'object' || links === null || Array.isArray(links)) return false
+    const ids = Object.values(links as Record<string, unknown>).flatMap(v => (Array.isArray(v) ? v : [v]))
+      .filter((v): v is string => typeof v === 'string' && RECORD_ID_RE.test(v))
+    return ids.length > 0 && opened.records.byIds(ids).some(r => MESSAGE_SOURCE_TYPES.includes(r.type) && opened.reader.record(r))
+  }
+
+  /**
+   * The AI's defaults (`aiPlacement`), except for what it makes from a message: no screen hint and no department of the
+   * member's — nothing said is the member's own (a business plugin's type, which cannot be, is left for `create` to
+   * refuse); only a place the AI said itself reaches `create`, which refuses it (Codex review of F02).
+   */
+  function aiDefaults(member: Member, body: unknown): unknown {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return aiPlacement(member, body)
+    const b = body as Record<string, unknown>
+    if (!linksMessage(member, b)) return aiPlacement(member, body)
+    const { defaultFolder: _f, defaultPlace: _p, ...rest } = b
+    void _f; void _p
+    const said = [rest.folder, rest.place, rest.members, rest.personal].some(v => v !== undefined && v !== null)
+    const opened = open(member)
+    const plugin = !!opened && opened.records.typeVersions().some(t => t.name === rest.type && t.source === 'plugin')
+    return aiPlacement(member, said || plugin ? rest : { ...rest, personal: true })
+  }
+
+  /**
    * The member's AI names nobody else (とまり design D7, piece U4; records.md "Where the AI puts a request"): a person
    * field (担当・確かめる人・頼んだ人・責任者…) holding another member would make the record reach them with nobody having
    * pressed anything, so it is refused before the engine checks or writes anything (403 `AI_ASKS_BY_CARD`); the member asks
@@ -200,7 +230,7 @@ export function creating(ctx: EngineContext) {
      */
     async checkPlace(member: Member, body: unknown, byAi = false): Promise<Outcome<null>> {
       if (!deps.folderExists) return ok(null)
-      const placed = byAi ? aiPlacement(member, body) : body
+      const placed = byAi ? aiDefaults(member, body) : body
       if (typeof placed !== 'object' || placed === null || Array.isArray(placed)) return ok(null)
       const raw = (placed as Record<string, unknown>).folder
       const f = typeof raw === 'string' ? normalizeRepoPath(raw) : null
@@ -238,7 +268,7 @@ export function creating(ctx: EngineContext) {
       if (others) return others
       const off = deps.ownAiMakes?.(member, actor, madeOf(body)) ?? null
       if (off) return off
-      return api.create(member, actor, messageDue(member, aiPlacement(member, body)))
+      return api.create(member, actor, messageDue(member, aiDefaults(member, body)))
     },
 
     /**
@@ -397,6 +427,15 @@ export function creating(ctx: EngineContext) {
           const r = followLinkRefusal(records, name, l)
           return refuse('bad-request', r.error, { code: r.code, link: r.link })
         }
+      }
+      // Made by the AI from a message that came in (records.md "What the AI makes from a message", owner decisions #712
+      // 2026-11-20 and 2026-12-13): the member's own (本人だけ), whatever the AI said or its parent's place would give —
+      // received mail is the recipient's alone, and only the member widens it afterwards (「部署に出す」). One check, on
+      // what it links: a record of the message's kinds (`MESSAGE_SOURCE_TYPES`), however the link is named or typed.
+      if (actor.kind === 'ai' && links.some(l => l.targetId !== null) && records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : [])))
+        .some(r => MESSAGE_SOURCE_TYPES.includes(r.type))) {
+        if (isPluginType || members !== null || folder !== null || companySaid) return bad(AI_FROM_MESSAGE_OWN_ONLY.error, AI_FROM_MESSAGE_OWN_ONLY.code)
+        personalOwner = member.userId
       }
       // Made from a members-only meeting: members-only too — the meeting's list and the people named
       // here (records.md "Members-only records"); never placed wider by the system.

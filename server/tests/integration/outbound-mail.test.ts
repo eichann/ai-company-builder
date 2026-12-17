@@ -1899,7 +1899,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       expect(r.ok).toBe(false)
       expect(r.kind).toBe('rate-limited')
       expect(r.body).toMatchObject({ code: 'DAILY_SEND_LIMIT', limit: 300, sentToday: 300, resetsAt: new Date(DAY_END).toISOString(), retryAfterSeconds: (DAY_END - NOON) / 1000 })
-      expect(r.body.error).toBe('今日はもう 300 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。')
+      expect(r.body.error).toBe('今日は 300 回送ろうとしました（届かなかったものも数えます）。1日に送れる回数を超えるため、明日 0:00 からまた送れます。何も送っていません。')
       expect(sent.length).toBe(before + 1)
       expect(sendsOf(refusedDraft.id)).toEqual([])
       expect(stateOf(refusedDraft.id).state).toBe('draft')
@@ -2089,6 +2089,9 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
     setLevel('parties')
     const cc = await person('m-tanaka', 'GET', `/outbound/${mail.id}`)
     expect(cc.body.data.draft).toMatchObject({ id: mail.id, subject: `${subjectWord}のご案内`, body: '本文です。', state: 'sent' })
+    // Not theirs: the view says so, so their AI is never told they sent it (audit 2026-12-17 H01); the sender's says it is.
+    expect(cc.body.data.draft.byMe).toBe(false)
+    expect((await person('m-sato', 'GET', `/outbound/${mail.id}`)).body.data.draft.byMe).toBe(true)
     // Read-only: no write of a mail that is not theirs.
     expect((await person('m-tanaka', 'PUT', `/outbound/${mail.id}`, { expectedVersion: 1, subject: 'x' })).status).toBe(404)
     expect((await person('m-tanaka', 'POST', `/outbound/${mail.id}/discard`)).status).toBe(404)
@@ -2238,6 +2241,61 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
       // The first mail's 「やりとり」 (no reply to 加藤) stays as the setting says.
       setLevel('parties')
       expect(await shown('m-kato', receipt)).toBe('none')
+    })
+
+    it('their reply is its recipients\' alone (F01): a party it did not reach reads at most that it was sent, under every level, its 返事待ち too', async () => {
+      // Their reply reaches 佐藤 (its reporter) and 加藤 (its CC); 田中 was on the sent mail's CC only. Its own message, so
+      // the test does not lean on the one above (a second reply of the same people changes nothing there).
+      const answered = services.inbox.receive(CO, 'm-sato', {
+        channel: 'email', messageId: `<answer-${Math.random()}@a-corp.example>`, references: [ownId], sourceRef: 'gmail:answer-f01',
+        occurredAt: new Date().toISOString(), subject: `Re: ${subjectWord}のお返事のお願い`, from: { address: GOOGLE_SEED.customerSuzuki },
+        to: [{ address: EMAILS['m-sato'] }], cc: [{ address: EMAILS['m-kato'] }],
+      })
+      expect(answered).toBe('continued')
+      for (const level of ['place', 'parties_notice', 'parties'] as const) {
+        setLevel(level)
+        for (const id of [receipt2, rr]) {
+          expect(await shown('m-sato', id), `${level} / sender`).toBe('full')
+          expect(await shown('m-kato', id), `${level} / reached`).toBe('full')
+          expect(await shown('m-tanaka', id), `${level} / party not reached`).toBe('stub')
+        }
+        // Listing and searching never give her the reply's words either.
+        for (const type of ['interaction', 'reply_request']) {
+          const listed = await person('m-tanaka', 'POST', '/records/query', { type })
+          expect(listed.text.includes(`${subjectWord}のお返事のお願い`), `${level} / ${type}`).toBe(false)
+        }
+      }
+      // A sent mail with no reply on it is read as before (the parties in full).
+      setLevel('parties')
+      expect(await shown('m-tanaka', receipt)).toBe('full')
+    })
+
+    it('a reply that did not reach the sender: the 「やりとり」 is a stub for them, their own 返事待ち stays theirs to finish (F01, Codex review)', async () => {
+      setLevel('parties_notice')
+      const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: meeting })).body.data.recipients as Json[]
+      const made = await ai(satoToken, 'POST', '/outbound', {
+        meetingId: meeting, toRefs: [pick(refs, 'member', EMAILS['m-kato']).ref], subject: `${subjectWord}の再確認`, body: 'ご確認ください。', expectsReply: true,
+      })
+      expect([200, 201], made.text).toContain(made.status)
+      const d = (made.body.data.draft ?? made.body.data) as Json
+      const until = new Date(Date.now() + 5 * 24 * 3600_000 + 9 * 3600_000).toISOString().slice(0, 10)
+      const r = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash, awaitReply: { until }, resendReason: '再確認のため' })
+      expect(r.body.data?.outcome, r.text).toBe('sent')
+      const receipt3 = (db.prepare('SELECT receipt_id FROM outbound_mails WHERE company_id = ? AND message_id = ?').get(CO, d.id) as Json).receipt_id as string
+      const own3 = JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, receipt3) as Json).fields).message_id
+      const rr3 = (db.prepare("SELECT source_id FROM record_links WHERE company_id = ? AND name = 'interaction' AND target_id = ?").get(CO, receipt3) as Json).source_id as string
+      // Their reply, to 加藤 alone (reported from his mailbox).
+      expect(services.inbox.receive(CO, 'm-kato', {
+        channel: 'email', messageId: `<answer-${Math.random()}@a-corp.example>`, references: [own3], sourceRef: 'gmail:answer-kato',
+        occurredAt: new Date().toISOString(), subject: `Re: ${subjectWord}の再確認`, from: { address: GOOGLE_SEED.customerSuzuki },
+        to: [{ address: EMAILS['m-kato'] }],
+      })).toBe('continued')
+      expect(await shown('m-kato', receipt3)).toBe('full')
+      // (Its own linked mail is his in full; the 「やりとり」 itself is reduced.)
+      const his = await person('m-sato', 'GET', `/records/item/${receipt3}`)
+      expect(his.body.data.record).toMatchObject({ reduced: true, title: 'メールを送りました' })
+      expect(await shown('m-sato', rr3)).toBe('full')
+      expect(await shown('m-tanaka', rr3)).toBe('stub')
     })
 
     it('「初めての相手」 counts only the sends the asker reads in full: a hidden send never shows through', async () => {

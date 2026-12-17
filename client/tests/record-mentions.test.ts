@@ -120,3 +120,26 @@ test('answers are kept: drawing again asks nothing until FRESH_MS has passed; an
   // So is another member's (signed in after a sign-out on this PC): never the first member's titles.
   assert.deepEqual(resolver.look('u2', 'co1', 'task-0000aa'), { kind: 'pending' })
 })
+
+// ⌘F reads titles without asking (conversationSearch.ts): an answer past FRESH_MS may be of a record the member no
+// longer reads, so the search sees it as not asked yet, never the old title; `listen` hears answers without asking.
+test('the search\'s look gives a title only while fresh, and listening asks nothing', async () => {
+  let clock = 1_000
+  const calls: string[][] = []
+  const reads = async (_c: string, ids: string[]): Promise<ConsultationTopicsResult> => {
+    calls.push(ids)
+    return { success: true, topics: Object.fromEntries(ids.map(id => [id, { own: { title: '社外秘の件' } } as never])) }
+  }
+  const resolver = createRecordMentionResolver(reads, () => clock)
+  let heard = 0
+  resolver.listen('u1', 'co1', () => { heard++ })
+  await settle()
+  assert.equal(calls.length, 0, 'listening asks nothing')
+  resolver.subscribe('u1', 'co1', 'task-0000aa', () => {})
+  await settle(); await settle()
+  assert.equal(heard, 1)
+  const fresh = resolver.lookFresh('u1', 'co1', 'task-0000aa')
+  assert.equal(fresh.kind, resolver.look('u1', 'co1', 'task-0000aa').kind)
+  clock += FRESH_MS
+  assert.deepEqual(resolver.lookFresh('u1', 'co1', 'task-0000aa'), { kind: 'pending' })
+})

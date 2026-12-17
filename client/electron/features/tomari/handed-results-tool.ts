@@ -85,7 +85,7 @@ export function lastAnswerOf(session: Pick<ChatSession, 'messages'>): { text: st
   return null
 }
 
-export function createTomariHandedResultsTool(deps: TomariHandedResultsDeps, companyId: string, signal?: AbortSignal): ExtraRecordTools {
+export function createTomariHandedResultsTool(deps: TomariHandedResultsDeps, companyId: string, signal?: AbortSignal, onRead?: (consultationId: string) => void): ExtraRecordTools {
   const schema = z.object({
     ids: z.array(z.string().regex(ID_RE)).min(1).max(TOMARI_HANDED_RESULTS_PER_CALL)
       .describe('頼んだことの id（tomari_requests_list の id）か、その渡した相談の id。8件まで / request ids (or their consultation ids), up to 8'),
@@ -172,6 +172,7 @@ export function createTomariHandedResultsTool(deps: TomariHandedResultsDeps, com
           continue
         }
         results.push(item)
+        if (text) onRead?.(session.id)
       }
       signal?.throwIfAborted()
       const result = answerOf(results, spent)
@@ -182,6 +183,6 @@ export function createTomariHandedResultsTool(deps: TomariHandedResultsDeps, com
 }
 
 /** The provider of 「渡した相談の結果」 for とまり's turn (`turn.ts`): a new budget each turn. */
-export function tomariHandedResultsProvider(deps: TomariHandedResultsDeps): (companyId: string) => RecordToolProvider {
-  return companyId => (_access, signal) => Promise.resolve(createTomariHandedResultsTool(deps, companyId, signal))
+export function tomariHandedResultsProvider(deps: TomariHandedResultsDeps): (companyId: string, onRead?: (consultationId: string) => void) => RecordToolProvider {
+  return (companyId, onRead) => (_access, signal) => Promise.resolve(createTomariHandedResultsTool(deps, companyId, signal, onRead))
 }

@@ -44,6 +44,7 @@ import {
 } from '../../shared/core/mail'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../shared/core/minutes'
+import { OUTBOUND_CHANNEL_WORDS } from '../../shared/core/outbound-words'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
@@ -96,15 +97,18 @@ const MAIL_NARROWER_PLACE_REFUSED = 'この下書きは、もとの記録を見�
 /** A list-only draft that also comes from a record some of that list cannot read (names neither). */
 const MAIL_LIST_WIDER_REFUSED = 'もとの記録の中に、この下書きを見る人たちの一部が見られないものがあるため、下書きを作れません。どの記録についてのメールかを見直してください。'
 export const MAIL_NOT_FOUND = { error: 'メールの下書きが見つかりません', code: 'MAIL_NOT_FOUND' }
-export const MAIL_UNKNOWN_TEXT = '届いたか分かりません。Gmail の送信済みを確かめてください。'
+export const MAIL_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.email.unknown
 /**
  * A send of a version with files from an app that did not show them (a released app knows no
  * attachments: it echoes the hash but never lists the files). Said so that such an app's card,
  * which shows the server's sentence as is, tells the person what to do.
  */
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
-/** The daily send limit reached (outbound-mail.md "Daily send limit"): how many today and when it opens again. */
-const dailyLimitText = (sentToday: number) => `今日はもう ${sentToday} 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。`
+/**
+ * The daily send limit reached (outbound-mail.md "Daily send limit"): how many sends were started today — every attempt
+ * counts, one that did not go out too (audit 2026-12-17 H07), so it never says they were all sent — and when it opens again.
+ */
+const dailyLimitText = (startedToday: number) => `今日は ${startedToday} 回送ろうとしました（届かなかったものも数えます）。1日に送れる回数を超えるため、明日 0:00 からまた送れます。何も送っていません。`
 /**
  * Why a file's bytes are gone, by the rule that took them (shown on the card, the download and the send; the AI reads it
  * too): deleted while the mail was not finished → the idle draft's rule; else the finished mail's, sent or discarded.
@@ -241,7 +245,7 @@ export interface ReplySent {
 }
 
 const CHAT_REPLY_TITLE = 'Slack の返事'
-const CHAT_UNKNOWN_TEXT = '届いたか分かりません。Slack のスレッドを確かめてください。'
+const CHAT_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.slack.unknown
 const SLACK_CONSENT = '返事を Slack に送るには、Slack で「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。'
 const SLACK_TURNED_OFF = '「返事を送る」をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。'
 const SLACK_UNAVAILABLE = 'いまは Slack に返事を送れません（止められているか、つながりません）。何も送っていません。'
@@ -530,6 +534,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       channel: fields.channel === 'slack' ? 'slack' : 'email',
       interactionId: interactionOf(companyId, mail.messageId),
       from: mail.fromEmail,
+      byMe: mail.authorId === member.userId,
       to: v.to.map(shown),
       cc: v.cc.map(shown),
       subject,
@@ -1650,7 +1655,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const d = ownDraft(member, messageId)
       if (!d) return notFound()
       const body = isObj(rawBody) ? rawBody : {}
-      if (typeof body.sent !== 'boolean') return bad('sent: true (it is in Gmail\'s sent mail) or false')
+      if (typeof body.sent !== 'boolean') return bad('sent: true (it went out: Gmail\'s sent mail or the Slack thread has it) or false')
       if (d.state !== 'unknown') return refuse('conflict', 'この下書きは、結果を確かめる状態ではありません。', { code: 'NOT_UNKNOWN', state: d.state })
       const handle = companyData.forCompany(member.companyId)
       const last = handle.outbound.lastSend(d.mail.messageId)

@@ -423,6 +423,8 @@ an expense became their task, but with no notice and no due it sat unseen under 
   due. A person's own create gets none.
 - **Notice**: the member's own AI making it their turn tells them (`from_message`,
   `notifications.md`), although their AI was the actor.
+- **Place**: the member's own (本人だけ), enforced by the server whatever the AI sends (`records.md` "Where the AI puts a
+  request": `FROM_MESSAGE_OWN_ONLY`); the triage prompt's `personal: true` is no longer the guard.
 
 **Tasks made from that message** (owner FB #19, 2026-11-04: a reply from the phone or in Slack / Gmail
 left its task open). When the member's own reply is seen in the thread (`continueThread`, outgoing,

@@ -5,8 +5,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  checkTodayFolderShape, ensureTodayFolder, fileNameFromTitle, isPersonalPath, isTodayFolderPath, TODAY_FOLDER_PRESETS, todayFolderCandidates,
-  todayFolderDepartment, todayFolderPath,
+  checkTodayFolderShape, ensureTodayFolder, fileNameFromTitle, isPersonalPath, isTodayFolderPath, shapesReplacedAfter, shapesReplacedOn, TODAY_FOLDER_PRESETS,
+  todayFolderCandidates, todayFolderDay, todayFolderDepartment, todayFolderPath,
 } from '../shared/today-folder'
 
 test('the standard path is <department>/.personal/inbox/日付別/YYYY/YYYY-MM/YYYY-MM-DD of the company\'s day (Japan time)', () => {
@@ -53,10 +53,28 @@ test('today\'s candidates: the member\'s shape first, then every preset, one eac
   assert.equal(list.length, TODAY_FOLDER_PRESETS.length)
 })
 
-test('the shape before the last change is a candidate right after the member\'s own, so a custom day is kept too', () => {
+test('the shapes replaced today come right after the member\'s own, newest first, so a custom day is kept too', () => {
   const at = Date.parse('2026-12-06T23:30:00Z')
-  const list = todayFolderCandidates('営業', at, { shape: '新/{年}{月}{日}', previousShape: '旧/{年}{月}{日}' })
+  const list = todayFolderCandidates('営業', at, { shape: '新/{年}{月}{日}', replacedToday: ['旧/{年}{月}{日}'] })
   assert.deepEqual(list.slice(0, 2), ['営業/.personal/新/20261207', '営業/.personal/旧/20261207'])
+})
+
+// H14 (audit 12-17): a folder made in custom shape A, then the shape changed to B and to C on the same day — A's folder
+// is still found (only "the one before" was kept, so C made a second folder). A new day starts again.
+test('changing the shape twice in a day still finds the folder of the first shape; the next day forgets them', () => {
+  const at = Date.parse('2026-12-07T01:00:00Z')
+  const day = todayFolderDay(at)
+  let kept: string | null = null
+  kept = JSON.stringify(shapesReplacedAfter(kept, 'A/{年}{月}{日}', day))
+  kept = JSON.stringify(shapesReplacedAfter(kept, 'B/{年}{月}{日}', day))
+  const list = todayFolderCandidates('営業', at, { shape: 'C/{年}{月}{日}', replacedToday: shapesReplacedOn(kept, day) })
+  assert.deepEqual(list.slice(0, 3), ['営業/.personal/C/20261207', '営業/.personal/B/20261207', '営業/.personal/A/20261207'])
+  // The standard replaced is kept as '' and is a candidate too; a replaced shape of yesterday is not kept.
+  assert.deepEqual(shapesReplacedAfter(kept, null, day).shapes, ['A/{年}{月}{日}', 'B/{年}{月}{日}', ''])
+  const tomorrow = todayFolderDay(at + 24 * 3600_000)
+  assert.deepEqual(shapesReplacedOn(kept, tomorrow), [])
+  assert.deepEqual(shapesReplacedAfter(kept, 'C/{年}{月}{日}', tomorrow).shapes, ['C/{年}{月}{日}'])
+  assert.deepEqual(shapesReplacedOn('not json', day), [])
 })
 
 test('every shape the setting accepts gives a path main accepts, even with a long department name', () => {

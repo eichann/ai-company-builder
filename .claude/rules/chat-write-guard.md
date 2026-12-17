@@ -163,6 +163,18 @@ the safety net. Full text: `docs/architecture/chat-and-agents.md` (internal).
     marked every turn (`ChatServerConfig.carriesPrivateReads` → `carryPrivateReads`: `CARRIED_PRIVATE_READ`, a mark
     that names no folder, so no private file counts as read by it); a throw counts as carried. Test:
     `client/tests/tomari-finish.test.ts` 「the chat marks a conversation made from private reads…」.
+  - Carried by reading another consultation (audit F17, 2026-12-17): a tool that hands another consultation's words
+    to the AI — `search_consultations` (a memo's excerpt), `read_consultation` (memo or original), とまり's
+    `tomari_handed_results` — reports that consultation (`onRead` → chat-server.ts `onConsultationRead`, through
+    `NarrowedTurnContext.onConsultationRead` for a narrowed turn's own tools), and the one rule
+    `carryFromConsultation` (private-read-guard.ts) carries the mark when that consultation is marked in this run or
+    carries the mark itself, and otherwise whenever the member may read a private folder at all (unknown folders
+    count as some: fails closed) — an unmarked consultation is never known to be clean (not opened since the app
+    started, or reopened: the stored history keeps no tool inputs) — never for a member who reads none. Not covered
+    (open, owner): the words とまり's AI writes into a consultation it hands work to or relays to, the 「渡した仕事の今」
+    review question in とまり's prompt, and Codex turns (the guard has no Codex hook at all). `tomari_consultations_about` answers titles only and
+    reports nothing. A new tool that reads another consultation's words reports too. Test:
+    `client/tests/consultation-private-carry.test.ts` (the rule; every such tool by name, typed — mutation-checked).
 
 ## とまり's finishing held to its folder (`{ within }`)
 

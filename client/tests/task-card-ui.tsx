@@ -181,7 +181,7 @@ const shownCard = menuCard ?? waitCard ?? (reviewing ? reviewCard : taskCardOf({
 const card = reviewing || waitCard || menuCard ? shownCard : { ...shownCard, viewers: MANUAL && !OWN ? { kind: 'department' as const, text: '営業部のみんな', count: 6 } : { kind: 'only-you' as const, text: 'あなただけ', count: 1 } }
 // `?manual=1`: the thank-you mail the AI prepared, as the real draft card reads it.
 const manualDraft: OutboundMailView = {
-  id: 'outbound_message-01', state: 'draft', version: 2, hash: `sha256:${'a1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example',
+  id: 'outbound_message-01', state: 'draft', version: 2, hash: `sha256:${'a1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example', byMe: true,
   to: [{ ref: `r${'1'.repeat(24)}`, email: 'tamura@a-sha.example', name: '田村 様', source: 'calendar', firstTime: false }], cc: [],
   subject: '本日のお打ち合わせのお礼', body: '田村様\n\n本日はお時間をいただき、ありがとうございました。\nお話しした見積は、来週までにお送りいたします。\n\n検証A社 営業部 山田\n',
   bodyDeleted: false, linkCount: 0, meetingId: 'meeting-0000cc', bundleId: null, sentAt: null, providerMessageId: null,
