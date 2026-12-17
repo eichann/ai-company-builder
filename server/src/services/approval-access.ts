@@ -20,7 +20,7 @@ import type { Member } from './access'
 import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
 import { BY_PLACE, MAIL_DERIVED_TYPES, MAIL_RECEIPT_TYPE, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
-import { mailReading, type MailReading, type MailVisibility } from '../../shared/core/mail-visibility'
+import { mailReading, receiptReading, type MailReading, type MailVisibility } from '../../shared/core/mail-visibility'
 import { normalizeEmail } from '../../shared/core/mail'
 
 export const APPROVAL_TYPE = 'approval'
@@ -260,9 +260,9 @@ const NARROWEST: MailReadingDeps = { visibility: () => 'parties', emailOf: () =>
  *   change applies to every mail already sent): its parties — the sender (`requested_by`) and every member whose ACB
  *   email is in To / CC of a version whose send started — read all of it; the others at its place all of it (A), only
  *   that it was sent (B, `stub`) or nothing (C);
- * - a sent mail's 「やりとり」 (`outbound_mails.receipt_id`) exactly as its mail — except that a member a received message
- *   on it reached (their reply to us; `inbox.reachedOf`) reads it in full: received mail is never narrowed by the
- *   setting; any other interaction as before (true);
+ * - a sent mail's 「やりとり」 (`outbound_mails.receipt_id`) by `receiptReading`: exactly as its mail until their reply is
+ *   on it (`inbox.receivedOn`); from then on in full only by a member a received message on it reached (`inbox.reachedOf`),
+ *   and at most as a stub by everyone else — received mail is its recipients' alone; any other interaction as before (true);
  * - a 返事のお願い (`MAIL_DERIVED_TYPES`) made from a 「やりとり」 (its `interaction` link) exactly as that 「やりとり」; any
  *   other as before (true).
  */
@@ -300,22 +300,27 @@ export function concernedReadingOf(companyData: CompanyDataSource, approval: Pic
     }
     /** Receipts a received message on them reached this member on: read in full whatever the setting. */
     const reached = new Set<string>()
+    /** Receipts holding a received message: the AI wrote its title / reason from their words — at most a stub for others. */
+    const received = new Set<string>()
     const decideReceipts = (ids: string[]): void => {
       for (let i = 0; i < ids.length; i += PRIME_CHUNK) {
         const chunk = ids.slice(i, i + PRIME_CHUNK)
         for (const id of chunk) receipts.set(id, null)
         const of = handle.outbound.receiptsOf(chunk)
         for (const r of of) receipts.set(r.receiptId, r.messageId)
-        if (of.length > 0) for (const id of handle.inbox.reachedOf(of.map(r => r.receiptId), member.userId)) reached.add(id)
+        if (of.length > 0) {
+          for (const id of handle.inbox.reachedOf(of.map(r => r.receiptId), member.userId)) reached.add(id)
+          for (const id of handle.inbox.receivedOn(of.map(r => r.receiptId))) received.add(id)
+        }
       }
       const of = [...new Set(ids.map(id => receipts.get(id)).filter((m): m is string => !!m && !mails.has(m)))]
       if (of.length > 0) decideMails(of)
     }
-    const receiptReading = (id: string): MailReading | 'other' => {
+    const readingOfReceipt = (id: string): MailReading | 'other' => {
       if (!receipts.has(id)) decideReceipts([id])
       const of = receipts.get(id)
       if (!of) return 'other'
-      return reached.has(id) ? 'full' : (mails.get(of) ?? null)
+      return receiptReading(mails.get(of) ?? null, reached.has(id), received.has(id))
     }
     /** Per 返事のお願い: the 「やりとり」 it was made from (its `interaction` link), or null. */
     const derivedFrom = new Map<string, string | null>()
@@ -333,11 +338,11 @@ export function concernedReadingOf(companyData: CompanyDataSource, approval: Pic
         if (!mails.has(row.id)) decideMails([row.id])
         return mails.get(row.id) ?? null
       }
-      if (row.type === MAIL_RECEIPT_TYPE) return receiptReading(row.id)
+      if (row.type === MAIL_RECEIPT_TYPE) return readingOfReceipt(row.id)
       if (MAIL_DERIVED_TYPES.includes(row.type)) {
         if (!derivedFrom.has(row.id)) decideDerived([row.id])
         const from = derivedFrom.get(row.id)
-        return from ? receiptReading(from) : 'other'
+        return from ? readingOfReceipt(from) : 'other'
       }
       return 'other'
     }

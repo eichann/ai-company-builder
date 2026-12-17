@@ -11,12 +11,12 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
-import { acceptanceOf, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
+import { acceptanceOf, MESSAGE_SOURCE_TYPES, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
 import { DEFAULT_TASK_SETTINGS, replyTarget } from '../../../shared/core/task-settings'
 import { applyAcceptance } from './acceptance'
 import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
-import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
+import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
 import { checkValue, provenance } from './values'
 import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
@@ -397,6 +397,15 @@ export function creating(ctx: EngineContext) {
           const r = followLinkRefusal(records, name, l)
           return refuse('bad-request', r.error, { code: r.code, link: r.link })
         }
+      }
+      // Made by the AI from a message that came in (records.md "What the AI makes from a message", owner decisions #712
+      // 2026-11-20 and 2026-12-13): the member's own (本人だけ), whatever the AI said or its parent's place would give —
+      // received mail is the recipient's alone, and only the member widens it afterwards (「部署に出す」). One check, on
+      // what it links: a record of the message's kinds (`MESSAGE_SOURCE_TYPES`), however the link is named or typed.
+      if (actor.kind === 'ai' && links.some(l => l.targetId !== null) && records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : [])))
+        .some(r => MESSAGE_SOURCE_TYPES.includes(r.type))) {
+        if (isPluginType || members !== null || folder !== null || companySaid) return bad(AI_FROM_MESSAGE_OWN_ONLY.error, AI_FROM_MESSAGE_OWN_ONLY.code)
+        personalOwner = member.userId
       }
       // Made from a members-only meeting: members-only too — the meeting's list and the people named
       // here (records.md "Members-only records"); never placed wider by the system.

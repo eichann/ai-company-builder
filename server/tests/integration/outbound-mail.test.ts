@@ -2240,6 +2240,26 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
       expect(await shown('m-kato', receipt)).toBe('none')
     })
 
+    it('their reply is its recipients\' alone (F01): a party it did not reach reads at most that it was sent, under every level, its 返事待ち too', async () => {
+      // The reply above reached 佐藤 (its reporter) and 加藤 (its CC); 田中 was on the sent mail's CC only.
+      for (const level of ['place', 'parties_notice', 'parties'] as const) {
+        setLevel(level)
+        for (const id of [receipt2, rr]) {
+          expect(await shown('m-sato', id), `${level} / sender`).toBe('full')
+          expect(await shown('m-kato', id), `${level} / reached`).toBe('full')
+          expect(await shown('m-tanaka', id), `${level} / party not reached`).toBe('stub')
+        }
+        // Listing and searching never give her the reply's words either.
+        for (const type of ['interaction', 'reply_request']) {
+          const listed = await person('m-tanaka', 'POST', '/records/query', { type })
+          expect(listed.text.includes(`${subjectWord}のお返事のお願い`), `${level} / ${type}`).toBe(false)
+        }
+      }
+      // A sent mail with no reply on it is read as before (the parties in full).
+      setLevel('parties')
+      expect(await shown('m-tanaka', receipt)).toBe('full')
+    })
+
     it('「初めての相手」 counts only the sends the asker reads in full: a hidden send never shows through', async () => {
       // 佐藤's first mail also went to a partner's address (only he and 田中 read it under B / C).
       const v = db.prepare('SELECT version, to_json FROM outbound_mail_versions WHERE company_id = ? AND message_id = ? ORDER BY version DESC LIMIT 1').get(CO, mail.id) as Json
