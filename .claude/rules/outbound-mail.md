@@ -709,11 +709,24 @@ table, `shared/core/outbound-words.ts` (`OUTBOUND_CHANNEL_WORDS` by channel, `bo
 ## Retention (§9 q9)
 
 `cleanupBodies` at startup + every 24 h (`lib/mail-body-retention.ts`, one run per server, each
-company through its handle): a mail `sent` or `discarded` more than 30 days ago loses its body —
+company through its handle): a mail `sent` or `discarded` more than 30 days ago loses its body — the mail service's
+own finish (`finished_at`: sent, the person's 「捨てる」) or, for a draft that ended any other way (the inbox putting a
+reply draft away — 「もう返した」, her reply seen, the flow moved on — or any later writer), its record's move into the
+ending state it is in now (`ENDED_STATES` = the type's final states; `endedAtOf`: the ledger's newest entry into it, so a
+later write that changes no state does not start the clock again) more than 30 days ago (a draft brought back is a draft
+again and kept; drafts ended before this rule are reached the same way, no clean-up step; the card's ［戻す］ is offered
+only while the body is kept, `contact-threads.ts`) —
 the fixed payloads' canonical text (`clearBodies`) and its attachments' bytes; the hash, recipients,
 subject, Gmail id, state, ledger and the files' names, sizes and sha256 stay. The view says
-`bodyDeleted` (and each file `bytesDeleted`). In the same run, a draft not finished whose newest
-version is older than 90 days loses its files' bytes only ("Attachments"; `idleDraftsWithFiles`).
+`bodyDeleted` (and each file `bytesDeleted`, its words by the same ending time). Test:
+`server/tests/unit/discarded-draft-retention.test.ts` (every transition into an ending of
+`SERVICE_TRANSITIONS.outbound_message` and the inbox's three ways, made without the finish; the clock; an ended draft's
+files kept until then; the card — each mutation-checked). In the same run, a draft not finished whose newest
+version is older than 90 days loses its files' bytes only ("Attachments"; `idleDraftsWithFiles`) — never one whose record
+ended while its body is kept (its files go with its body; one whose body went another way, an operator's erasure, is idle
+again). The ended-draft pass reads the ledger only for a record already in an ending state, and asks again inside the
+deletion's transaction (a draft brought back meanwhile is kept). A file's words say the 90-day rule when it went before the
+ended mail's 30 days were over.
 Both passes pick only what still has something to delete, so a second run changes nothing; the run is
 synchronous (no request interleaves between finding and deleting). Logged as counts only.
 

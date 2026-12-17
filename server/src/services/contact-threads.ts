@@ -176,9 +176,14 @@ export function createContactThreads(deps: ContactThreadDeps) {
         const s = stateOf(handle, t.id)
         return { id: t.id, title: t.title, state: s.state, version: s.version, assignee: str(s.fields.assignee) }
       })
-      // Her own drafts the flow put away as out of date, still restorable (［戻す］): newest first.
+      // Her own drafts the flow put away as out of date, still restorable (［戻す］, its body kept — retention clears it 30
+      // days after: `inbox.restoreDraft` refuses one without): newest first.
       const tidiedDrafts = handle.records.byIds([...new Set([...threadDrafts, ...allPrepared])])
-        .filter(r => r.type === 'outbound_message' && r.removedAt === null && reader.record(r) && handle.outbound.mail(r.id)?.authorId === member.userId)
+        .filter(r => {
+          if (r.type !== 'outbound_message' || r.removedAt !== null || !reader.record(r)) return false
+          const mail = handle.outbound.mail(r.id)
+          return mail?.authorId === member.userId && mail.bodyDeletedAt === null
+        })
         // One of this contact's (`draftOfContact`): a prepared link to another contact's draft offers nothing here.
         .filter(r => draftOfContact(handle.records.linksFrom([r.id]).filter(l => l.name === 'interaction' && l.targetId).map(l => l.targetId as string), asked.id, allPrepared.includes(r.id)))
         .map(r => ({ id: r.id, ...stateOf(handle, r.id), ledger: handle.records.ledger(r.id) }))
