@@ -98,19 +98,18 @@ export function privateReadStateIfAny(appSessionId: string): PrivateReadState | 
  * A turn read words of another consultation of the member (its original text or memo — `read_consultation` —, its last
  * answer — とまり's `tomari_handed_results`; audit F17, 2026-12-17): what that consultation read from private folders
  * comes along as the carried mark, so this conversation asks before a public write or a send as that one would. The one
- * place every such read reports to (chat-server.ts `onConsultationRead`). Known for a consultation this run tracked
- * (opened, or seeded from its messages), or one that carries the mark itself (`carried`: とまり's finishing; a throw
- * counts as read). **Not known** (not opened since the app started: its tool calls are not in the stored history) →
- * carried whenever the member may read a private folder at all (`mayReadPrivate`; fails closed), never for a member who
- * reads none.
+ * place every such read reports to (chat-server.ts `onConsultationRead`). Carried when that consultation is marked in
+ * this run or carries the mark itself (`carried`: とまり's finishing; a throw counts as read) — and, since an unmarked one
+ * is never known to be clean (a consultation not opened since the app started, or reopened: the stored history keeps no
+ * tool inputs, so its seeding is lossy — Codex review), whenever the member may read a private folder at all
+ * (`mayReadPrivate`; fails closed). A member who reads none is never asked.
  */
 export function carryFromConsultation(state: PrivateReadState, otherId: string, opts: { carried?: (conversationId: string) => boolean; mayReadPrivate: () => boolean }): void {
-  const other = conversations.get(otherId)
-  let reads = hasReadPrivate(other)
+  let reads = hasReadPrivate(conversations.get(otherId))
   if (!reads && opts.carried) {
     try { reads = opts.carried(otherId) } catch { reads = true }
   }
-  if (!reads && !other?.seeded) {
+  if (!reads) {
     try { reads = opts.mayReadPrivate() } catch { reads = true }
   }
   if (reads) carryPrivateReads(state)

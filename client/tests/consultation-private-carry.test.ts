@@ -15,7 +15,7 @@ import { carryFromConsultation, createPrivateReadState, forgetPrivateReads, hasR
 import { emptyTomariState, type TomariRequestEntry } from '../shared/tomari-file'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
-test('the rule: a consultation that read a private folder carries; one known clean does not; one not known carries only for a member who may read one', () => {
+test('the rule: a consultation that read a private folder carries; any other carries only for a member who may read one (an unmarked one is never known clean)', () => {
   const reading = privateReadStateFor('f17-reading')
   reading.seeded = true
   reading.folders.add('経理/給与')
@@ -28,7 +28,8 @@ test('the rule: a consultation that read a private folder carries; one known cle
       return hasReadPrivate(state)
     }
     assert.equal(ask('f17-reading', false), true)
-    assert.equal(ask('f17-clean', true), false, 'tracked and clean: nothing to carry')
+    assert.equal(ask('f17-clean', true), true, 'seeded and unmarked is not proof (a reopened consultation\'s seeding is lossy)')
+    assert.equal(ask('f17-clean', false), false)
     assert.equal(ask('f17-unknown', true), true, 'not known this run: fails closed for a member with private folders')
     assert.equal(ask('f17-unknown', false), false, 'a member who reads no private folder is never asked')
     assert.equal(ask('f17-clean', false, () => true), true, 'とまり\'s finishing carries it')
