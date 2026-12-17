@@ -24,7 +24,7 @@
  */
 import { MIGRATION_ACTOR } from '../../../shared/core/core-types'
 import type { LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
-import { normalizeRecordTitle, type TypeDefinition } from '../../../shared/core/record-types'
+import { implementsInterface, normalizeRecordTitle, type TypeDefinition } from '../../../shared/core/record-types'
 import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { MigrationResult, MigrationRunRow } from '../../ports/record-migrations'
@@ -181,7 +181,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       if (unique.length > (link.cardinality === 'one' ? 1 : MAX_LINK_TARGETS) || unique.some(t => !RECORD_ID_RE.test(t))) return refuse('bad-link', name)
       const found = records.byIds(unique)
       const fits = found.filter(r => r.removedAt === null
-        && (link.targetIsInterface ? types.get(r.type)?.definition.implements.includes(link.target) === true : r.type === link.target))
+        && (link.targetIsInterface ? implementsInterface(types.get(r.type)?.definition, link.target) : r.type === link.target))
       if (fits.length !== unique.length) return refuse('bad-link', name)
       unique.forEach((t, i) => rows.push({ sourceId: id, name, position: i, targetId: t, targetPath: null }))
     }
