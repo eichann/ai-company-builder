@@ -98,7 +98,8 @@ export function todayFolderDay(nowMs: number, timeZone: string = DEFAULT_COMPANY
 /**
  * The shapes the member replaced on one company day (audit 12-17 H14): any of them may already hold today's folder, so
  * changing the shape twice in a day (A → B → C) still finds A's folder. Kept on this PC (`todayFolderSetting`) as JSON;
- * a day other than today's means none. '' stands for the standard.
+ * a day other than today's means none. '' stands for the standard. The newest 20 are kept (no member changes it more
+ * often in a day).
  */
 export interface TodayShapesReplaced { day: string; shapes: string[] }
 /** More than a member changes in one day; the oldest go first. */

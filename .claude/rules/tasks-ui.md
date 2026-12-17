@@ -856,8 +856,8 @@ The list and the card are complete without Gmail / Slack; following mail and cha
   other `{…}`, ≤ 5 folders, no empty, hidden (`.`-first: so no `..` or `.personal`), space-edged or
   unholdable names, ≤ 255 bytes each, ≤ 200 characters. A stored shape that fails it → the standard. Per company
   on this PC: localStorage `acb.todayFolderShape:<company id>`; both keys follow other windows (`storage` event).
-- **A day is never split**: `useTodayFolder` looks for today's folder in the member's shape, **every shape they replaced
-  today** (newest first; `acb.todayFolderShapesReplaced:<company id>` = `{ day, shapes }`, the company day of the change —
+- **A day is never split**: `useTodayFolder` looks for today's folder in the member's shape, **the shapes they replaced
+  today** (newest first, the newest 20; `acb.todayFolderShapesReplaced:<company id>` = `{ day, shapes }`, the company day of the change —
   another day means none, `shapesReplacedAfter` / `shapesReplacedOn`; audit 12-17 H14: keeping only the shape before the
   last change lost a custom shape's folder after a second change the same day) and every preset (`todayFolderCandidates`) and keeps one
   that is already there, so a new shape (or a new standard after an update) starts with the next day; the row says

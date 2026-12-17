@@ -97,14 +97,39 @@ export function createRecordMentionResolver(reads: RecordMentionReads, now: () =
     look(viewer: string, companyId: string, id: string): RecordMentionLook {
       return known.get(scopeOf(viewer, companyId))?.get(id)?.look ?? PENDING
     },
+    /**
+     * The look without asking, only while fresh (a search over messages not drawn): an answer older than FRESH_MS may be
+     * of a record the member no longer reads, so it reads as not asked yet.
+     */
+    lookFresh(viewer: string, companyId: string, id: string): RecordMentionLook {
+      const entry = known.get(scopeOf(viewer, companyId))?.get(id)
+      return entry && now() - entry.at < FRESH_MS ? entry.look : PENDING
+    },
+    /** Hears every answer of the company without asking for anything (the search's hits follow the titles drawn). */
+    listen(viewer: string, companyId: string, listener: () => void): () => void {
+      const scope = scopeOf(viewer, companyId)
+      const set = listeners.get(scope) ?? new Set<() => void>()
+      listeners.set(scope, set)
+      set.add(listener)
+      return () => { set.delete(listener) }
+    },
   }
 }
 
 const resolver = createRecordMentionResolver((companyId, ids) => getConsultationTopics(companyId, ids))
 
-/** What a mention reads as now for this member and company, without asking (⌘F over messages not drawn yet: 「記録」). */
+/** What a mention reads as now for this member and company, without asking (⌘F; not fresh or not asked yet: 「記録」). */
 export function recordMentionWordsNow(viewer: string, companyId: string | undefined, recordId: string | null): string {
-  return recordMentionWords(companyId && recordId ? resolver.look(viewer, companyId, recordId) : UNSEEN)
+  return recordMentionWords(companyId && recordId ? resolver.lookFresh(viewer, companyId, recordId) : UNSEEN)
+}
+
+let answers = 0
+/** A number that changes with every answer of the company's titles, so the search reads them again. */
+export function useRecordMentionAnswers(companyId: string | undefined): number {
+  const viewer = useAuthStore(s => s.user?.id ?? '')
+  const subscribe = useCallback((listener: () => void) =>
+    companyId ? resolver.listen(viewer, companyId, () => { answers++; listener() }) : () => {}, [viewer, companyId])
+  return useSyncExternalStore(subscribe, () => answers, () => answers)
 }
 
 /** How a record named in a reply is shown now; `recordId` null (no record id could be read) is never asked. */

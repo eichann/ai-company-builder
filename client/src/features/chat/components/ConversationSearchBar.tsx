@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import type { UIMessage } from 'ai'
 import { CaretDown, CaretUp, MagnifyingGlass, X } from '@phosphor-icons/react'
 import { conversationHits, matchRanges } from '../conversationSearch'
-import { recordMentionWordsNow } from '../recordMentions'
+import { recordMentionWordsNow, useRecordMentionAnswers } from '../recordMentions'
 import { useAppStore } from '../../../stores/appStore'
 import { useAuthStore } from '../../../stores/authStore'
 
@@ -51,15 +51,18 @@ export function ConversationSearchBar({ messages, containerRef, onReveal, onClos
   const [at, setAt] = useState(0)
   const viewer = useAuthStore(s => s.user?.id ?? '')
   const companyId = useAppStore(s => s.currentCompany?.id)
-  const mentionWords = useCallback((id: string | null) => recordMentionWordsNow(viewer, companyId, id), [viewer, companyId])
-  const hits = useMemo(() => conversationHits(messages, query, mentionWords), [messages, query, mentionWords])
+  const markdown = useAppStore(s => s.chatMarkdownRender)
+  const answers = useRecordMentionAnswers(companyId)
+  // Read again when a title arrives, so the hits and Enter's search agree with what is drawn.
+  const drawn = useMemo(() => ({ markdown, mention: (id: string | null) => recordMentionWordsNow(viewer, companyId, id), answers }), [markdown, viewer, companyId, answers])
+  const hits = useMemo(() => conversationHits(messages, query, drawn), [messages, query, drawn])
   // The highlight waits two frames for the list; a newer search, closing or the bar going away calls it off.
   const frame = useRef(0)
   const callOff = () => cancelAnimationFrame(frame.current)
   const gone = useCallback((node: HTMLDivElement | null) => { if (!node) { cancelAnimationFrame(frame.current); clearSearchHighlight() } }, [])
   const go = (index: number, words = query) => {
     callOff()
-    const found = conversationHits(messages, words, mentionWords)
+    const found = conversationHits(messages, words, drawn)
     if (!found.length) { highlightWords(containerRef.current, ''); return }
     const next = (index + found.length) % found.length
     setAt(next)
