@@ -8,8 +8,11 @@
 //   const r: Readable<Row> = JSON.parse(text)                  // an `any` value into a guarded type
 //   maybe!                          // when that yields a guarded type
 //
-// The written type is read without type information; the `any` and `!` cases need it (typed lint:
-// parserOptions.projectService). Option: `{ types: { <type name>: <gate file from the repository root> } }`.
+//   type Local = Readable<Row>; row as Local                  // a local alias or a renamed import
+//   const parse = (s: string): Readable<Row> => JSON.parse(s) // an arrow's body, an array element, …
+//
+// Without type information only the written name is read; aliases, `any` and `!` need it (typed
+// lint: parserOptions.projectService, which the app turns on once a guarded type exists). Option: `{ types: { <type name>: <gate file from the repository root> } }`.
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -21,6 +24,25 @@ function guardedNamesOfType(type, names, depth = 0, found = new Set()) {
   if (!type || depth > 4) return found
   for (const n of [type.aliasSymbol?.escapedName, type.getSymbol?.()?.escapedName]) if (n && names.has(n)) found.add(n)
   for (const t of type.types ?? []) guardedNamesOfType(t, names, depth + 1, found)
+  return found
+}
+
+const SYMBOL_ALIAS = 2097152 // ts.SymbolFlags.Alias (an import)
+const SYMBOL_TYPE_ALIAS = 524288 // ts.SymbolFlags.TypeAlias
+
+/** Guarded names a written type reaches, following local type aliases and renamed imports (typed). */
+function guardedNamesOfTsTypeNode(node, checker, names, found = new Set(), seen = new Set()) {
+  if (!node) return found
+  if (node.typeName) {
+    let s = checker.getSymbolAtLocation(node.typeName)
+    if (s && s.flags & SYMBOL_ALIAS) s = checker.getAliasedSymbol(s)
+    if (s && names.has(s.escapedName)) found.add(s.escapedName)
+    if (s && s.flags & SYMBOL_TYPE_ALIAS && !seen.has(s)) {
+      seen.add(s)
+      for (const d of s.declarations ?? []) guardedNamesOfTsTypeNode(d.type, checker, names, found, seen)
+    }
+  }
+  for (const c of node.getChildren()) guardedNamesOfTsTypeNode(c, checker, names, found, seen)
   return found
 }
 
@@ -58,43 +80,46 @@ export const noCastIntoGuardedType = {
     const checker = typed ? services.program.getTypeChecker() : undefined
     const tsNode = node => services.esTreeNodeToTSNodeMap.get(node)
     const typeOf = node => checker.getTypeAtLocation(tsNode(node))
-    const contextual = node => { const t = tsNode(node); return t && checker.getContextualType(t) }
+    const contextual = node => {
+      try { const t = tsNode(node); return t && checker.getContextualType(t) } catch { return undefined }
+    }
+    const reported = new Set()
     const report = (node, found, how) => {
+      if (!found.size) return
+      reported.add(node)
       for (const name of found) context.report({ node, messageId: 'cast', data: { name, gate: types[name], how } })
     }
+    const insideReported = node => { for (let p = node.parent; p; p = p.parent) if (reported.has(p)) return true; return false }
     const isAny = node => !!(typeOf(node).flags & ANY)
 
     function assertion(node) {
-      const written = guardedNamesOfAnnotation(node.typeAnnotation, names)
-      if (written.size) return report(node, written, 'as')
-      if (!typed) return
+      if (insideReported(node)) return
+      // What is written (`as Readable<Row>`), through local aliases and renamed imports when typed …
+      const found = typed ? guardedNamesOfTsTypeNode(tsNode(node.typeAnnotation), checker, names) : guardedNamesOfAnnotation(node.typeAnnotation, names)
+      if (!typed) return report(node, found, 'as')
+      // … and what it comes to (`as Parameters<typeof send>[0]`).
       const asserted = typeOf(node)
+      for (const n of guardedNamesOfType(asserted, names)) found.add(n)
+      if (found.size) return report(node, found, 'as')
       // `x as any` / `x as unknown as …` handed where a guarded type is expected.
       if (asserted.flags & ANY) report(node, guardedNamesOfType(contextual(node), names), 'as any')
     }
-    // An `any` value (JSON.parse, an untyped library) landing where a guarded type is expected.
-    function anyInto(valueNode, target) {
-      if (!typed || !valueNode || valueNode.type === 'TSAsExpression' || valueNode.type === 'TSTypeAssertion') return
-      if (!isAny(valueNode)) return
-      report(valueNode, guardedNamesOfType(target ?? contextual(valueNode), names), 'an any value')
+    // An `any` value (JSON.parse, an untyped library) landing where a guarded type is expected:
+    // an argument, a return, an arrow's body, an array element, a variable's or a property's value.
+    function anyInto(node) {
+      if (!typed || insideReported(node)) return
+      const up = node.parent?.type
+      if (up === 'TSAsExpression' || up === 'TSTypeAssertion' || up === 'TSNonNullExpression') return
+      if (!isAny(node)) return
+      report(node, guardedNamesOfType(contextual(node), names), 'an any value')
     }
     return {
       TSAsExpression: assertion,
       TSTypeAssertion: assertion,
       TSNonNullExpression(node) {
-        if (typed) report(node, guardedNamesOfType(typeOf(node), names), '!')
+        if (typed && !insideReported(node)) report(node, guardedNamesOfType(typeOf(node), names), '!')
       },
-      VariableDeclarator(node) {
-        if (node.init && node.id.typeAnnotation) {
-          const written = guardedNamesOfAnnotation(node.id.typeAnnotation, names)
-          if (written.size && typed && isAny(node.init) && node.init.type !== 'TSAsExpression') report(node.init, written, 'an any value')
-        }
-      },
-      'CallExpression > .arguments': node => anyInto(node),
-      'NewExpression > .arguments': node => anyInto(node),
-      'ReturnStatement > .argument': node => anyInto(node),
-      'AssignmentExpression > .right': node => anyInto(node),
-      'Property > .value': node => anyInto(node),
+      'CallExpression, NewExpression, MemberExpression, Identifier, AwaitExpression, ChainExpression': anyInto,
     }
   },
 }

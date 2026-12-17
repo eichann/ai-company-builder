@@ -95,12 +95,15 @@ test('the server and the app lint their code with the guarded types of gates.mjs
 test('the app holds new files (LINT_NEW_FILES) to the typed rules, and only them', async () => {
   const before = process.env.LINT_NEW_FILES
   try {
-    process.env.LINT_NEW_FILES = 'electron/brand-new.ts\n'
+    process.env.LINT_NEW_FILES = 'electron/brand-new.ts\nsrc/[id].ts\n'
     // A fresh import of the config sees the variable (ESLint caches a config file per path, so import it directly).
     const { default: config } = await import(`../../client/eslint.config.mjs?new=${Date.now()}`)
-    const blocks = config.filter(b => b.rules?.['@typescript-eslint/no-floating-promises'])
-    assert.equal(blocks.length, 1)
-    assert.deepEqual(blocks[0].files, ['electron/brand-new.ts'])
+    const eslint = new ESLint({ cwd: path.join(ROOT, 'client'), overrideConfigFile: true, baseConfig: config })
+    const ruleOf = async f => (await eslint.calculateConfigForFile(path.join(ROOT, 'client', f))).rules['@typescript-eslint/no-floating-promises']?.[0]
+    assert.equal(await ruleOf('electron/brand-new.ts'), 2)
+    assert.equal(await ruleOf('src/[id].ts'), 2, 'a name with glob characters is that file')
+    assert.notEqual(await ruleOf('src/i.ts'), 2, 'and not the files the glob would match')
+    assert.notEqual(await ruleOf('electron/private-read-guard.ts'), 2)
     process.env.LINT_NEW_FILES = ''
     const { default: none } = await import(`../../client/eslint.config.mjs?none=${Date.now()}`)
     assert.equal(none.filter(b => b.rules?.['@typescript-eslint/no-floating-promises']).length, 0)
@@ -120,7 +123,10 @@ test('the counter finds raw console calls, record reads through any name, and lo
     '  const alias = r',
     '  const read = alias.record(row) || r.stub(row)',
     '  const notAReader = { record: (_: unknown) => true }',
-    '  return [read, notAReader.record(row), recordReader]',
+    '  const { record } = r',
+    '  const { error } = console',
+    '  console["warn"](o)',
+    '  return [read, notAReader.record(row), recordReader, [row].filter(r.record), r["stub"](row), record(row), error]',
     '}',
   ].join('\n')
   const configPath = path.join(ROOT, 'server', 'tsconfig.json')
@@ -132,7 +138,10 @@ test('the counter finds raw console calls, record reads through any name, and lo
   host.fileExists = name => path.resolve(name) === fake || fileExists(name)
   const program = ts.createProgram({ rootNames: [fake], options: config.options, host })
   const found = findUnguarded(program, { inFile: f => path.resolve(f) === fake })
-  assert.deepEqual(found.map(x => `${x.line} ${x.kind}`).sort(), ['2 send-outcome-union', '4 console', '6 record-read-boolean', '6 record-read-boolean'])
+  assert.deepEqual(found.map(x => `${x.line} ${x.kind}`).sort(), [
+    '10 console', '11 record-read-boolean', '11 record-read-boolean', '2 send-outcome-union',
+    '4 console', '6 record-read-boolean', '6 record-read-boolean', '8 record-read-boolean', '9 console',
+  ])
 })
 
 test('a count that grows fails; one that only moves between files does not (the design lint\'s comparison)', () => {

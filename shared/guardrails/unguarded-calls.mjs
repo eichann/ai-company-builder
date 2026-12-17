@@ -8,13 +8,14 @@
 //   node shared/guardrails/unguarded-calls.mjs --list         # print every place counted
 //
 // What is counted (server/src, and shared/core + shared/types as the server compiles them; tests excluded):
-// - `console`: a raw console.* call. Errors and lines go through the safe logger (lib/error-log.ts,
-//   #1278: raw errors reached the log twice); the logger itself and the command-line tools (cli/) are
-//   not counted.
-// - `record-read-boolean`: a call of RecordReader.record / .stub (services/record-access.ts): "may this
-//   member read this row?" answered true / false, so nothing shows later that the row was checked, or
-//   checked at the right unit (#1270 F01: a thread checked, a reply shown). Found through the type
-//   checker, so renaming the reader does not hide a call.
+// - `console`: a use of the global console (a call, a destructured method, `console['log']`). Errors
+//   and lines go through the safe logger (lib/error-log.ts, #1278: raw errors reached the log twice);
+//   the logger itself and the command-line tools (cli/) are not counted.
+// - `record-read-boolean`: a use of RecordReader.record / .stub (services/record-access.ts) — called,
+//   passed as a callback, destructured or read by `['stub']`: "may this member read this row?"
+//   answered true / false, so nothing shows later that the row was checked, or checked at the right
+//   unit (#1270 F01: a thread checked, a reply shown). Found through the type checker, so renaming
+//   the reader does not hide one.
 // - `send-outcome-union`: a type written as a union that spells the send outcome 'not-sent' itself:
 //   one more local copy of "what happened to what we sent" (#1279: one copy read 'unknown' as
 //   "nothing went out" and Slack posted twice).
@@ -40,31 +41,50 @@ const READER_FILE = path.join(SERVER_SRC, 'services', 'record-access.ts')
 const NOT_COUNTED_FOR_CONSOLE = [/^server\/src\/lib\/error-log\.ts$/, /^server\/src\/cli\//]
 
 export const KINDS = {
-  'console': 'a raw console.* call: log through lib/error-log.ts (logError) or the tagged loggers',
+  'console': 'a raw use of console: log through lib/error-log.ts (logError) or the tagged loggers',
   'record-read-boolean': 'RecordReader.record / .stub answers true / false: a new reader of records waits for the checked-row type (第1期), or moves a call instead of adding one',
   'send-outcome-union': "a local copy of the send outcome ('not-sent' | …): use the existing outcome type of the sender",
 }
 
-const rel = f => path.relative(ROOT, f).split(path.sep).join('/')
+// Real paths: the server reaches shared/ through its `server/shared` link.
+const realRoot = fs.realpathSync(ROOT)
+const rel = f => {
+  let r
+  try { r = path.relative(realRoot, fs.realpathSync(f)) } catch { r = path.relative(ROOT, f) /* a file only the test's compiler host has */ }
+  return r.split(path.sep).join('/')
+}
 
 /** Every counted place in the given program, as { file, kind, line, text }. */
 export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/core|shared\/types)\//.test(rel(f)) } = {}) {
   const checker = program.getTypeChecker()
   const readerFile = program.getSourceFile(READER_FILE)
   const out = []
+  const readerInterface = readerFile?.statements.find(s => ts.isInterfaceDeclaration(s) && s.name.text === 'RecordReader')
+  if (!readerInterface) throw new Error('unguarded calls: RecordReader is no longer in services/record-access.ts — update READER_FILE')
   const isReaderMember = sym => {
     const decl = sym?.declarations?.[0]
-    return !!decl && decl.getSourceFile() === readerFile && ts.isInterfaceDeclaration(decl.parent) && decl.parent.name.text === 'RecordReader'
+    return !!decl && decl.parent === readerInterface
   }
   for (const sf of program.getSourceFiles()) {
     if (sf.isDeclarationFile || !inFile(sf.fileName)) continue
     const file = rel(sf.fileName)
     const add = (kind, node) => out.push({ file, kind, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf).split('\n')[0].slice(0, 120) })
+    const consoleCounted = !NOT_COUNTED_FOR_CONSOLE.some(re => re.test(file))
     const visit = node => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const callee = node.expression
-        if (ts.isIdentifier(callee.expression) && callee.expression.text === 'console' && !NOT_COUNTED_FOR_CONSOLE.some(re => re.test(file))) add('console', node)
-        if ((callee.name.text === 'record' || callee.name.text === 'stub') && isReaderMember(checker.getSymbolAtLocation(callee.name))) add('record-read-boolean', node)
+      // Every use of the global console (a call, `const { error } = console`, `console['log']`, passing it on).
+      if (consoleCounted && ts.isIdentifier(node) && node.text === 'console' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
+        const decl = checker.getSymbolAtLocation(node)?.declarations?.[0]
+        if (decl && decl.getSourceFile().isDeclarationFile) add('console', node.parent)
+      }
+      // Every use of RecordReader.record / .stub, however it is reached: `r.record(x)`, `rows.filter(r.record)`,
+      // `r['stub'](x)`, `const { record } = r`.
+      if ((ts.isIdentifier(node) || ts.isStringLiteral(node)) && (node.text === 'record' || node.text === 'stub') && !ts.isBindingElement(node.parent) && !ts.isLiteralTypeNode(node.parent)
+        && !(node.parent.name === node && node.parent.parent === readerInterface) && isReaderMember(checker.getSymbolAtLocation(node))) {
+        add('record-read-boolean', node.parent)
+      }
+      if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+        const name = (node.propertyName ?? node.name).getText(sf)
+        if ((name === 'record' || name === 'stub') && isReaderMember(checker.getTypeAtLocation(node.parent).getProperty(name))) add('record-read-boolean', node)
       }
       if (ts.isUnionTypeNode(node) && node.types.some(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal) && t.literal.text === 'not-sent')) add('send-outcome-union', node)
       ts.forEachChild(node, visit)

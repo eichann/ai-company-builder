@@ -1,5 +1,5 @@
 // A fixture for guardrails.test.mjs: every line marked CHEAT must be reported, every line marked OK must not.
-import { checkRow, show, type CheckedFixture, type Row } from './gate'
+import { checkRow, show, type CheckedFixture, type CheckedFixture as Renamed, type Row } from './gate'
 
 declare const row: Row
 declare const text: string
@@ -16,9 +16,25 @@ export function cheats(): unknown[] {
   ]
 }
 
+type Local = CheckedFixture<Row>
+type Nested = Local
+
 export function cheatDeclared(): string {
   const parsed: CheckedFixture<Row> = JSON.parse(text) // CHEAT any-declared
   return parsed.id
+}
+
+export function cheatsAround(): unknown[] {
+  const parse = (s: string): CheckedFixture<Row> => JSON.parse(s) // CHEAT arrow-body
+  const list: CheckedFixture<Row>[] = [JSON.parse(text)] // CHEAT array-element
+  return [
+    parse, list,
+    show(row as Local), // CHEAT local-alias
+    show(row as Nested), // CHEAT alias-of-alias
+    show(row as Renamed<Row>), // CHEAT renamed-import
+    show(row as Parameters<typeof show>[0]), // CHEAT computed-type
+    show(row as unknown as Local), // CHEAT as-unknown-as-alias
+  ]
 }
 
 export function fine(): unknown[] {
