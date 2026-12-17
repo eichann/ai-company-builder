@@ -58,7 +58,7 @@ interface Props {
 }
 
 /** The consultations a pinned conversation started (by id) and the tag their rows carry. */
-export interface PinnedStarted { ids: ReadonlySet<string>; tag: ReactNode }
+export interface PinnedStarted { ids: ReadonlySet<string>; tag: ReactNode; report?: (sessionId: string) => ReactNode }
 
 const NO_WINDOWS: ReadonlyMap<string, ChatWindowStatus> = new Map()
 /** What sticks at the top of the list: opaque (the list's own background), so rows never show through. */
@@ -333,7 +333,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         <input autoFocus aria-label="相談名" value={title} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setEditing(null) }} className="w-full rounded-small border border-focus-border p-1 text-sm bg-white dark:bg-zinc-800" />
         <div className="flex gap-3 mt-2 text-xs"><button type="submit" disabled={!title.trim()} className="text-link">保存</button><button type="button" onClick={() => setEditing(null)}>キャンセル</button></div>
       </form> : <button onClick={() => openRow(row)} aria-current={active ? 'page' : undefined} className="block w-full text-left p-2 focus-visible:outline-focus-ring rounded-control">
-        <div className="text-sm font-medium flex items-center gap-1.5" title={row.title}>{(live || session) && <StatusIcon status={live} />}<span className="truncate"><Marked text={row.title} query={query} /></span>{aboutKeys.has(row.key) && <StatusBadge variant="selected" compact icon={null} title="開いているものについての相談">この件</StatusBadge>}{session && started?.ids.has(session.id) && <span data-started-by-pinned className="shrink-0">{started.tag}</span>}{live?.state === 'unseen' && <NewDot className="ml-auto" />}</div>
+        <div className="text-sm font-medium flex items-center gap-1.5" title={row.title}>{(live || session) && <StatusIcon status={live} />}<span className="truncate"><Marked text={row.title} query={query} /></span>{aboutKeys.has(row.key) && <StatusBadge variant="selected" compact icon={null} title="開いているものについての相談">この件</StatusBadge>}{session && started?.ids.has(session.id) && <span data-started-by-pinned className="shrink-0">{started.tag}</span>}{session && started?.ids.has(session.id) && started.report?.(session.id)}{live?.state === 'unseen' && <NewDot className="ml-auto" />}</div>
         {row.linked && <p className="mt-0.5 flex min-w-0 items-center gap-1 text-caption font-normal text-gray-500 dark:text-zinc-400" data-linked-record={row.linked.id}>
           <LinkSimple size={10} className="shrink-0 text-gray-400" aria-hidden /><ThingIcon kind={row.linked.thing} typeLabel={row.linked.typeLabel} label={row.linked.kindName} size={11} />
           <span className="min-w-0 truncate"><Marked text={row.linked.title} query={query} /></span>

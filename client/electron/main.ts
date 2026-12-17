@@ -1559,6 +1559,7 @@ app.whenReady().then(async () => {
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
       driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
+      recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
       apiKey: apiKey.read,
       claudeCli,
       // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).

@@ -159,6 +159,8 @@ export interface ChatServerConfigDeps {
   madeFiles?: { note(companyId: string, conversationId: string, companyPath: string): void }
   /** A Drive put of a consultation made a new file (records/tool-providers.ts): とまり's 「作ったもの」. */
   driveMade?: RecordToolProviderDeps['driveMade']
+  /** The records tool created a record in a consultation (its success, by id): とまり's 「作ったもの」 (owner 2026-12-17 B). */
+  recordMade?: (companyId: string, conversationId: string, recordId: unknown) => void
 }
 
 function hostOf(url: string): string | undefined {
@@ -291,6 +293,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).
       const onRecordCreated = (made: { id: unknown; type: unknown }) => {
+        try { deps.recordMade?.(companyId, conversationId, made.id) } catch { /* the made list is a nicety */ }
         const topic = topicAfterTaskMade(deps.history.get(companyId, conversationId), made)
         if (topic && deps.history.patch(companyId, conversationId, { topicRecordId: topic })) deps.chatHistory.changed({ companyId, sessionId: conversationId, kind: 'patch' })
       }

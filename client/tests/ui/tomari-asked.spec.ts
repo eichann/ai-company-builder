@@ -227,3 +227,58 @@ test('［ある分で仕上げる］ under a finishing\'s line: the member\'s ow
   expect(s.marks).toEqual([{ conversationId: 'tomari-preview0000000000000000000000', text: 'tomari-finish:start:msg-f' }])
   expectNoPageErrors(state)
 })
+
+test('how a handed consultation ended (owner 2026-12-17 B): the state, what needs the member as links, what it made with record links', async ({ page }) => {
+  const state = await openPreview(page, 'tomari-asked')
+  const inbox = page.getByRole('region', { name: '受け箱' })
+  // 提案書のたたき台 asks for a check: 「あなたが要る・確認」; its need opens the consultation.
+  const check = inbox.locator('[data-report-need="check"]').first()
+  await expect(check).toHaveText('確認')
+  await check.click()
+  await expect(page.locator('#opened')).toHaveText('s-prop')
+  // ファイルの整理 waits for a permission (its status's kind), named 承認1件.
+  await expect(inbox.locator('[data-report-need="approval"]').first()).toHaveText('承認1件')
+  // 議事録のまとめ finished and made three things; under とまり's 「終わりました」 line too.
+  const finished = page.getByRole('region', { name: 'とまりの会話' }).locator('[data-preview-line="finished"]')
+  await expect(finished.locator('[data-tomari-report]')).toHaveAttribute('data-tomari-report', 'finished')
+  await expect(finished.locator('[data-report-outputs]')).toHaveText('作ったもの3件')
+  // The made list names the record read now, counts the one the member cannot read, and opens the record's card.
+  await finished.getByRole('button', { name: /作ったもの（3）/ }).click()
+  await expect(finished.locator('[data-made-item="rtask-0000bb"]')).toContainText('記録：請求書を作る')
+  await expect(finished.locator('[data-made-item="rtask-0000ff"]')).toHaveCount(0)
+  await expect(finished.locator('[data-made-hidden]')).toContainText('ほかに1件')
+  await finished.locator('[data-made-item="rtask-0000bb"]').getByRole('button', { name: '［開く］' }).click()
+  await expect(page.locator('#opened')).toContainText('record:task-0000bb')
+  // Access taken away, with nothing telling the app: unfolding the list again reads the titles again.
+  await page.evaluate(() => (window as unknown as { __acbRevoke: () => void }).__acbRevoke())
+  await finished.getByRole('button', { name: /作ったもの（3）/ }).click()
+  await finished.getByRole('button', { name: /作ったもの（3）/ }).click()
+  await expect(finished.locator('[data-made-item="rtask-0000bb"]')).toHaveCount(0)
+  await expect(finished.locator('[data-made-hidden]')).toContainText('ほかに2件')
+  // The three shown rows are handed ones, each with its report.
+  await expect(inbox.locator('[data-tomari-report]')).toHaveCount(3)
+  // Unfolded: two more reports (事例の選び直し asks, 議事録のまとめ finished); none on a card in とまり's own conversation,
+  // a request handed to no consultation, or one still working.
+  await inbox.getByRole('button', { name: 'ほかに 5 件' }).click()
+  await expect(inbox.locator('[data-tomari-report]')).toHaveCount(5)
+  // More records than one reading holds: the 201st readable one is named too.
+  await inbox.getByRole('button', { name: /作ったもの（201）/ }).click()
+  await expect(inbox.locator('[data-made-item="rtask-m00200"]')).toContainText('会議メモ00200')
+  // An older reading coming back late never puts back what it read: held, then a newer one with one more file lands first.
+  const W = (name: string) => page.evaluate(n => (window as unknown as Record<string, () => void>)[n](), name)
+  await W('__acbHoldMade')
+  await W('__acbMoreMade')
+  await expect(finished.locator('[data-report-outputs]')).toHaveText('作ったもの4件')
+  await W('__acbReleaseMade')
+  await page.waitForTimeout(200)
+  await expect(finished.locator('[data-report-outputs]')).toHaveText('作ったもの4件')
+  // Its consultation gone from this computer: the report stays (no link), what it made still counted.
+  await W('__acbGoneMinutes')
+  const goneRow = inbox.locator('[data-tomari-report="finished"]')
+  await expect(goneRow).toHaveCount(1)
+  await expect(goneRow.locator('[data-report-outputs]')).toHaveText('作ったもの4件')
+  // The list's badge on the consultation: the state word, with the whole line as its name.
+  const list = page.getByRole('region', { name: 'AIへの相談' })
+  await expect(list.locator('[data-tomari-report="needsYou"]').first()).toHaveAttribute('aria-label', /渡した相談の結果：あなたが要る/)
+  expectNoPageErrors(state)
+})
