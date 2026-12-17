@@ -118,10 +118,20 @@ describe('the outside-systems record writer is handed to the connector plugin se
         const ok = local.has(callee) || (from !== undefined && /^\.\/plugin-(import|operations|operation-[a-z-]+)$/.test(from))
         expect(ok, `${f.path} passes its dependencies (with the writer) to ${callee}${from ? ` from ${from}` : ''}`).toBe(true)
       }
-      // A spread of the dependencies is only ever an argument of such a call (never returned or stored).
-      for (const m of f.source.matchAll(/\.\.\.deps\b/g)) {
-        const callee = enclosingCall(f.source, m.index!)
-        expect(callee !== null && depsPassedTo(f.source).includes(callee), `${f.path} spreads its dependencies (with the writer) outside a call to a plugin part`).toBe(true)
+      // The dependencies as a whole (spread or not) only ever go to such a call, as its first argument: never
+      // returned, stored or passed elsewhere. `deps.<name>` reads one dependency; `deps.writer` only to call it.
+      const passed = depsPassedTo(f.source)
+      for (const m of f.source.matchAll(/\bdeps\b/g)) {
+        const at = m.index!
+        const after = f.source.slice(at + 4, at + 40)
+        const line = f.source.slice(f.source.lastIndexOf('\n', at) + 1, f.source.indexOf('\n', at))
+        if (/^\s*\./.test(after)) {
+          if (/^\s*\.\s*writer\b/.test(after)) expect(/^\s*\.\s*writer\s*\.\s*apply\s*\(/.test(after), `${f.path} hands deps.writer on`).toBe(true)
+          continue
+        }
+        if (/^\s*:/.test(after) || /^\s*const\s*\{[^}]*\}\s*=\s*deps\s*$/.test(line)) continue
+        const callee = enclosingCall(f.source, at)
+        expect(callee !== null && passed.includes(callee), `${f.path} hands its dependencies (with the writer) outside a call to a plugin part: …${f.source.slice(at - 30, at + 20)}…`).toBe(true)
       }
       // The writer itself is only called, never returned or handed on by name.
       const loose = [...f.source.matchAll(/\bwriter\b/g)].filter(m => {
@@ -159,6 +169,7 @@ describe('the outside-systems record writer never writes a file', () => {
     const visit = (file: string) => {
       if (seen.has(file)) return
       seen.add(file)
+      expect(code(file), `${relative(SRC, file)} loads a module at run time`).not.toMatch(/\bimport\s*\(|\brequire\s*\(/)
       const specs = [...code(file).matchAll(/(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?from\s+['"]([^'"]+)['"]/g)].map(m => m[1])
       for (const spec of specs) {
         // The pure lib helpers services may use (layering.test.ts PURE_LIB): no file, git or database.
