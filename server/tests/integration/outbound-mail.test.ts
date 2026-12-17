@@ -1485,8 +1485,10 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   // The service with its awaits (the sender's account, the recipients' source, Gmail) held open on
   // purpose, on the same database as the routes: each race happens in a fixed order. Every point stops
   // before its port answers (tests/helpers/hold.ts `stopBefore` / `pass`).
-  const { held, pass, stopBefore } = holdPoints<'sender' | 'contacts' | 'send' | 'replier'>()
+  const { held, pass, stopBefore } = holdPoints<'sender' | 'contacts' | 'send' | 'replier' | 'post' | 'posted'>()
   const posted: string[] = []
+  /** How Slack answers the next posts (a lost answer posts, then says nothing; `throws` too); none left = posted, answered. */
+  const chatAnswers: Array<'unknown' | 'server-error' | 'throws' | 'refused' | 'not-sent' | 'rate-limited'> = []
   const sent: string[] = []
   let service: Json
   const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
@@ -1537,7 +1539,16 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       },
       chat: {
         replierAccount: stopBefore('replier', async () => ({ ok: true, account: EMAILS['m-sato'] })),
-        reply: async (_co: string, _user: string, _ref: unknown, text: string) => { posted.push(text); return { ok: true, ts: `${1700000000 + posted.length}.000100` } },
+        reply: async (_co: string, _user: string, _ref: unknown, text: string) => {
+          await pass('post')
+          const how = chatAnswers.shift()
+          if (how === 'refused' || how === 'not-sent' || how === 'rate-limited') return { ok: false, kind: how, reason: how === 'not-sent' ? 'no-grant' : how }
+          posted.push(text)
+          await pass('posted')
+          if (how === 'throws') throw new Error('socket hang up')
+          if (how === 'unknown' || how === 'server-error') return { ok: false, kind: how, reason: how }
+          return { ok: true, ts: `${1700000000 + posted.length}.000100` }
+        },
       },
       companyIds: () => [CO],
     })
@@ -1847,6 +1858,165 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     const r = await service.send(sato, d.id, { hash: now.hash })
     expect(r.ok, JSON.stringify(r)).toBe(true)
     expect(posted).toEqual(['直した返事です。'])
+  })
+
+  describe('a half-sent chat reply is never posted twice nor left stuck — the same rule as mail (outbound-mail.md "A send left half-done")', () => {
+    // Every way a Slack reply's post can end. The service's own outcome per kind: what the person is told, and the
+    // send row's and the draft's state after it.
+    const replies: Array<{ id: string; ts: string }> = []
+    let n = 0
+    beforeAll(() => { service.onReplySent((r: Json) => { replies.push({ id: r.interactionId, ts: r.messageId }) }) })
+    /** A Slack reply to a thread of its own (one reply per thread: each test's draft is the only one on its source). */
+    async function slackDraft(body: string) {
+      const thread = `C0HALF${++n}:${Math.floor(Date.now() / 1000)}.000${String(400 + n)}`
+      expect(services.inbox.receive(CO, 'm-sato', {
+        channel: 'chat', messageId: thread, references: [], threadRef: `slack:${thread}`, sourceRef: `slack:${thread}`,
+        occurredAt: new Date().toISOString(), subject: null, from: { address: 'slack:U0ONE' }, to: [{ address: 'slack-member:m-sato', memberId: 'm-sato' }],
+      })).toBe('created')
+      const interactionId = (db.prepare('SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND message_id = ?').get(CO, thread) as Json).interaction_id
+      const made = await service.create(sato, human, { interactionId, body })
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      expect(made.value.draft.channel).toBe('slack')
+      return made.value.draft
+    }
+    const rowsOf = (id: string) => db.prepare('SELECT outcome, reason FROM outbound_sends WHERE company_id = ? AND message_id = ? ORDER BY started_at').all(CO, id) as Json[]
+    const postsOf = (body: string) => posted.filter(p => p === body).length
+
+    it('a double press posts the reply once', async () => {
+      const d = await slackDraft('二度押しの返事です。')
+      const at = held('replier')
+      const first = service.send(sato, d.id, { hash: d.hash })
+      await at.arrived
+      const second = await service.send(sato, d.id, { hash: d.hash })
+      expect(second.ok, JSON.stringify(second)).toBe(true)
+      at.release()
+      const late = await first
+      expect(late.ok).toBe(false)
+      expect(late.body.code).toMatch(/^(SEND_IN_PROGRESS|NOT_DRAFT)$/)
+      expect(postsOf('二度押しの返事です。')).toBe(1)
+      expect(rowsOf(d.id)).toEqual([{ outcome: 'sent', reason: null }])
+      expect(stateOf(d.id).state).toBe('sent')
+    })
+
+    it('a press while the post is under way posts nothing more: 「送っている途中」', async () => {
+      const d = await slackDraft('送っている途中の返事です。')
+      const at = held('post')
+      const first = service.send(sato, d.id, { hash: d.hash })
+      await at.arrived
+      const again = await service.send(sato, d.id, { hash: d.hash })
+      expect(again.body.code).toBe('SEND_IN_PROGRESS')
+      at.release()
+      expect((await first).ok).toBe(true)
+      expect(postsOf('送っている途中の返事です。')).toBe(1)
+    })
+
+    for (const kind of ['unknown', 'server-error', 'throws'] as const) {
+      it(`Slack's answer lost after posting (${kind}): 「届いたか分かりません」, posted once, not again by a press or by another reply on the thread; only 「送られていなかった」 lets it go again`, async () => {
+        const body = `答えが返らなかった返事（${kind}）`
+        const d = await slackDraft(body)
+        const heard = replies.length
+        chatAnswers.push(kind)
+        const r = await service.send(sato, d.id, { hash: d.hash })
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        expect(r.value).toMatchObject({ outcome: 'unknown', message: expect.stringContaining('Slack のスレッドを確かめてください') })
+        expect(stateOf(d.id).state).toBe('unknown')
+        expect(rowsOf(d.id).map(x => x.outcome)).toEqual(['unknown'])
+        // Pressing again posts nothing (not a retry, not a second claim).
+        const again = await service.send(sato, d.id, { hash: d.hash })
+        expect(again.body.code).toBe('NOT_DRAFT')
+        expect(postsOf(body)).toBe(1)
+        // Nothing is decided as sent behind the person's back: the inbox hears no reply.
+        expect(replies.length).toBe(heard)
+        // Another reply on the same thread is stopped while this one may have gone (one reply per thread).
+        const other = await service.create(sato, human, { interactionId: d.interactionId, body: `${body}（もう一通）` })
+        expect(other.ok, JSON.stringify(other)).toBe(true)
+        const second = await service.send(sato, other.value.draft.id, { hash: other.value.draft.hash })
+        expect(second.body?.code, JSON.stringify(second)).toBe('ALREADY_SENT_FOR_SOURCE')
+        expect(second.body.alreadySent).toMatchObject({ unknown: true })
+        expect(posted.filter(p => p.startsWith(body)).length).toBe(1)
+        expect(service.discard(sato, other.value.draft.id).ok).toBe(true)
+        // Not stuck: 「送られていなかった」 → a draft again, sent by a new press (once); 「送られていた」 → sent.
+        const back = service.resolve(sato, d.id, { sent: false })
+        expect(back.ok, JSON.stringify(back)).toBe(true)
+        expect(back.value.draft.state).toBe('draft')
+        expect(postsOf(body)).toBe(1)
+        const resent = await service.send(sato, d.id, { hash: d.hash })
+        expect(resent.ok && resent.value.outcome, JSON.stringify(resent)).toBe('sent')
+        expect(postsOf(body)).toBe(2)
+        // The first send's row settled 送られていなかった (it no longer counts), the second one sent.
+        expect(rowsOf(d.id).map(x => x.outcome)).toEqual(['not-sent', 'sent'])
+      })
+    }
+
+    for (const kind of ['refused', 'not-sent', 'rate-limited'] as const) {
+      it(`Slack did not take it (${kind}): nothing posted, the draft stays a draft and the next press posts it once`, async () => {
+        const body = `受け付けられなかった返事（${kind}）`
+        const d = await slackDraft(body)
+        chatAnswers.push(kind)
+        const r = await service.send(sato, d.id, { hash: d.hash })
+        expect(r.ok).toBe(false)
+        expect(postsOf(body)).toBe(0)
+        expect(stateOf(d.id).state).toBe('draft')
+        // The row is settled, never left `sending` in the way of the next press.
+        expect(rowsOf(d.id).map(x => x.outcome)).toEqual([kind === 'not-sent' ? 'not-sent' : 'refused'])
+        const again = await service.send(sato, d.id, { hash: d.hash })
+        expect(again.ok && again.value.outcome, JSON.stringify(again)).toBe('sent')
+        expect(postsOf(body)).toBe(1)
+      })
+    }
+
+    it('a reply left `sending` by a stopped process: the clock makes it `unknown` after 15 minutes, never posts it; the person settles it', async () => {
+      const body = '止まったときの返事です。'
+      const d = await slackDraft(body)
+      const fresh = await slackDraft('まだ送っている返事です。')
+      const insert = db.prepare("INSERT INTO outbound_sends (company_id, id, message_id, version, hash, by_user, started_at, outcome) VALUES (?, ?, ?, 1, ?, 'm-sato', ?, 'sending')")
+      insert.run(CO, `slack-left-${d.id}`, d.id, d.hash, new Date(Date.now() - 16 * 60_000).toISOString())
+      insert.run(CO, `slack-going-${fresh.id}`, fresh.id, fresh.hash, new Date(Date.now() - 60_000).toISOString())
+      const before = posted.length
+      // Before the clock: no way out — sending again and the person's answer are both refused.
+      expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('SEND_IN_PROGRESS')
+      expect(service.resolve(sato, d.id, { sent: true }).body.code).toBe('NOT_UNKNOWN')
+      expect(service.settleInterrupted(CO)).toBeGreaterThanOrEqual(1)
+      expect(stateOf(d.id).state).toBe('unknown')
+      expect(rowsOf(d.id)).toEqual([{ outcome: 'unknown', reason: 'interrupted' }])
+      // One still within the bound is left alone (it may still be on its way).
+      expect(stateOf(fresh.id).state).toBe('draft')
+      expect(rowsOf(fresh.id)).toEqual([{ outcome: 'sending', reason: null }])
+      expect(posted.length).toBe(before)
+      expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('NOT_DRAFT')
+      expect(posted.length).toBe(before)
+      expect(service.resolve(sato, d.id, { sent: true }).value.draft.state).toBe('sent')
+      expect(posted.length).toBe(before)
+      db.prepare('DELETE FROM outbound_sends WHERE company_id = ? AND id = ?').run(CO, `slack-going-${fresh.id}`)
+    })
+
+    for (const late of ['posted', 'refused'] as const) {
+      it(`Slack's answer (${late}) arriving after the clock made the reply \`unknown\` changes nothing: no sent or draft state, no reply heard; the person decides`, async () => {
+        const body = `遅れて答えが来た返事です（${late}）。`
+        const d = await slackDraft(body)
+        const heard = replies.length
+        // Posted, Slack's answer still on its way — or Slack about to refuse it.
+        const at = held(late === 'posted' ? 'posted' : 'post')
+        if (late === 'refused') chatAnswers.push('refused')
+        const pending = service.send(sato, d.id, { hash: d.hash })
+        await at.arrived
+        // The process looks stopped to the clock (as if 16 minutes had passed while Slack was asked).
+        const row = db.prepare("SELECT id FROM outbound_sends WHERE company_id = ? AND message_id = ? AND outcome = 'sending'").get(CO, d.id) as Json
+        db.prepare('UPDATE outbound_sends SET started_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 16 * 60_000).toISOString(), CO, row.id)
+        expect(service.settleInterrupted(CO)).toBe(1)
+        at.release()
+        const r = await pending
+        expect(r.ok && r.value.outcome, JSON.stringify(r)).toBe('unknown')
+        // ACB records nothing on its own after the clock: neither sent nor back to a draft.
+        expect(postsOf(body)).toBe(late === 'posted' ? 1 : 0)
+        expect(stateOf(d.id).state).toBe('unknown')
+        expect(rowsOf(d.id)).toEqual([{ outcome: 'unknown', reason: 'interrupted' }])
+        expect(replies.length).toBe(heard)
+        expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('NOT_DRAFT')
+        expect(postsOf(body)).toBe(late === 'posted' ? 1 : 0)
+        expect(service.resolve(sato, d.id, { sent: late === 'posted' }).value.draft.state).toBe(late === 'posted' ? 'sent' : 'draft')
+      })
+    }
   })
 
   describe('the daily send limit: 300 sends per member per company day (outbound-mail.md "Daily send limit", owner decision 2026-12-14)', () => {
