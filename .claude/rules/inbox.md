@@ -593,7 +593,7 @@ A scheduling message is answered from the member's own free time, and the time h
   inbox's `replyTimeWouldBePut` (the inbox on, the calendar writable, 自動で進める on, the 来た連絡 hers and 対応済み, no time read
   before, a 返事のお願い she still owes on it — 準備中 / 対応中 —, for a mail one message in and its writer among the draft's
   To / CC, and the time still one the rule takes now), on her own draft only; else 「この返事は 12/23 10:00–10:30 でお受けします。カレンダーには
-  入りません（…）。必要なら、ご自分で入れてください。」 (audit H04; absent = not promised). Accepted only from the AI, only on a reply to a 連絡,
+  入りません（…）。必要なら、ご自分で入れてください。」 (audit H04; absent — an older server, a stored card — the time alone, 「この返事は … でお受けします。」: neither promised nor denied; a card stored in a consultation keeps the forecast of when it was made, the task card reads it fresh). Accepted only from the AI, only on a reply to a 連絡,
   strictly `{ date, start, end }` (`parseDraftSchedule`) and a time `settledSlot` takes now (`draftScheduleSlot`), else 400
   `MAIL_INVALID`, nothing made. Every new version has its own: **a person's edit makes a version without one**, and so does
   an AI update that does not give it again. No column: a draft without one keeps its canonical text and hash.

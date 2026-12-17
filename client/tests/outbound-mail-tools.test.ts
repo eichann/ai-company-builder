@@ -195,16 +195,18 @@ test('the card promises the calendar only when the server says sending puts it t
   const slot = { date: '2026-12-23', start: '10:00', end: '10:30' }
   const put = readMailDraft({ ...draft(), schedule: slot, scheduleOnCalendar: true })!
   assert.equal(put.scheduleOnCalendar, true)
-  assert.match(MAIL_WORDS.schedule(slot, true), /カレンダーに入れます/)
-  // Absent (an older server, a stored card) or anything but true: never promised.
-  for (const v of [undefined, false, 'yes', 1]) {
-    const d = readMailDraft({ ...draft(), schedule: slot, ...(v === undefined ? {} : { scheduleOnCalendar: v }) })!
-    assert.equal(d.scheduleOnCalendar, false, String(v))
-  }
-  const not = MAIL_WORDS.schedule(slot, false)
+  assert.match(MAIL_WORDS.schedule(slot, put.scheduleOnCalendar), /カレンダーに入れます/)
+  const no = readMailDraft({ ...draft(), schedule: slot, scheduleOnCalendar: false })!
+  const not = MAIL_WORDS.schedule(slot, no.scheduleOnCalendar)
   assert.doesNotMatch(not, /カレンダーに入れます/)
   assert.match(not, /12\/23 10:00–10:30/)
   assert.match(not, /カレンダーには入りません/)
+  // Not said (an older server, a stored card) or not a boolean: the time only — neither promised nor denied.
+  for (const v of [undefined, 'yes', 1]) {
+    const d = readMailDraft({ ...draft(), schedule: slot, ...(v === undefined ? {} : { scheduleOnCalendar: v }) })!
+    assert.equal(d.scheduleOnCalendar, undefined, String(v))
+    assert.equal(MAIL_WORDS.schedule(slot, d.scheduleOnCalendar), 'この返事は 12/23 10:00–10:30 でお受けします。')
+  }
 })
 
 // A reply the member writes on a 連絡's card with no draft (inbox.md "The message and the reply on the card"). Protects: it

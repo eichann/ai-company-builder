@@ -468,7 +468,7 @@ const mailSchedule = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   start: z.string().regex(/^\d{2}:\d{2}$/),
   end: z.string().regex(/^\d{2}:\d{2}$/),
-}).strict().optional().describe('返事で日時を決めるときだけ：calendar_free_slots の chosen の date / start / end。送られるとその日時が本人のカレンダーに入る。候補を出すだけの返事・新しいメールには付けない。直すたびに付け直す（付けない版は決めない） / only for a reply that settles a meeting time: calendar_free_slots\' chosen date / start / end; once she sends it, that time goes on her calendar. Not for proposals or new mails; give it again with every update (a version without it settles nothing)')
+}).strict().optional().describe('返事で日時を決めるときだけ：calendar_free_slots の chosen の date / start / end。送られると、入れられるとき（カレンダーへの許可・自動で進める・本人の返事のお願いへの返事）はその日時が本人のカレンダーに入る（下書きのカードに出る）。候補を出すだけの返事・新しいメールには付けない。直すたびに付け直す（付けない版は決めない） / only for a reply that settles a meeting time: calendar_free_slots\' chosen date / start / end; once she sends it, that time goes on her calendar when it can (calendar permission, 自動で進める, a reply to her own 返事のお願い; the card says which). Not for proposals or new mails; give it again with every update (a version without it settles nothing)')
 
 export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
   {

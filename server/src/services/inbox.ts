@@ -1520,8 +1520,8 @@ export function createInboxService(deps: InboxDeps) {
      * time put on her calendar (audit H04: the draft's card says so only then) — `afterOwnReply`'s `readTime` and
      * `continueThread`'s `answeredHers` as they stand before it goes: the inbox on, ACB may write her calendar, her 自動で進める
      * on, the 来た連絡 hers and 対応済み, no time read for it before (a row still `reading` is asked again), a 返事のお願い she
-     * still owes on it (準備中 / 対応中: her reply ends it whatever it says — one she already answered ends only when the
-     * reply is read so, unknown before it goes), and for a mail: one message came in and its writer is among `recipients`
+     * still owes on it (準備中 / 対応中: her reply moves it whatever it says — one she already answered moves only when the
+     * reply is read so, unknown before it goes; with the company's 「社内の誰かが返信したとき」 = 終わりにする, any open one of hers), and for a mail: one message came in and its writer is among `recipients`
      * (`ownMessageSeen`'s `reachesSender`). A forecast that fails closed: what happens is decided when the reply is seen.
      */
     replyTimeWouldBePut(companyId: string, userId: string, interactionId: string, recipients: readonly string[]): boolean {
@@ -1537,7 +1537,9 @@ export function createInboxService(deps: InboxDeps) {
         const sender = incomingOf(handle, interactionId).length === 1 ? normalizeEmail(str(cur.fields.from_address) ?? '') : null
         if (!sender || !recipients.some(a => normalizeEmail(a) === sender)) return false
       }
-      return replyRequestsOf(handle, interactionId).some(r => r.fields.assignee === userId && (r.state === 'preparing' || r.state === 'open'))
+      // 「社内の誰かが返信したとき」 = 終わりにする: her reply (sent now, after any 「やり直す」) ends any open one of hers too.
+      const anyOpen = settingsOf(companyId).memberReply === 'close'
+      return replyRequestsOf(handle, interactionId).some(r => r.fields.assignee === userId && (anyOpen || r.state === 'preparing' || r.state === 'open'))
     },
 
     /**

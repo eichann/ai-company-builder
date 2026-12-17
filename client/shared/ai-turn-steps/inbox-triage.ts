@@ -26,7 +26,7 @@ export function replyDraftSteps(what: string): string[] {
     `   a. inbox_read の答えの item.recordId（もとの連絡）を interactionId にする。メールなら mail_recipients { interactionId } でスレッドの相手の ref を得る（アドレスは書かない）。`,
     `   b. mail_draft_create { interactionId, toRefs, subject, body } で${what}の下書きを作る（Slack の連絡なら interactionId と body だけ）。相手の文は引用しない。送られません。`,
     '      打ち合わせの日時を決める連絡なら、書く前に calendar_free_slots で私のカレンダーを確かめる（ほかのつなぎ先のカレンダーの道具は使わない）：相手が日時の候補を出していれば candidates に（長さが書いてあれば end に入れて）、こちらの都合を聞かれていれば candidates なしで。',
-    '      - chosen が返ったら、その日時でお受けする返事にし、mail_draft_create に schedule: { date, start, end }（chosen の値そのまま）を付ける。私が送ると、その日時が私のカレンダーに入る。',
+    '      - chosen が返ったら、その日時でお受けする返事にし、mail_draft_create に schedule: { date, start, end }（chosen の値そのまま）を付ける。私が送ると、入れられるときはその日時が私のカレンダーに入る（入るかどうかは下書きのカードに出る）。',
     '      - proposals が返ったら、その日時を候補として書く。schedule は付けない（候補を出しただけでは何も決まらない。相手が選んだあとの返事にも付けない）。',
     '      - read: false（カレンダーを読めない）なら、日時を決めずに本文に（要確認：日程）と書き、prep_summary にカレンダーを読めなかった理由（error の文）を書く。',
     '      返事が要るときは、必ず下書きを作ってから渡す。期限が近いときこそ下書きを作る（私がすぐ送れるように）。',

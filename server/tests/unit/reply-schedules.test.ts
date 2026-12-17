@@ -278,6 +278,47 @@ describe('her AI is asked for the time only when it can go on her calendar', () 
   })
 })
 
+// The card's forecast (`replyTimeWouldBePut`, audit H04) walked against what then happens when that reply is seen: the
+// card never promises a time that is not taken up, nor says 「入りません」 for one that is.
+describe('the card\'s forecast says what sending her reply does', () => {
+  /** Handed to her, then 返事待ち (as after a reply of hers ACB could not see). */
+  async function waitingOnThem(rr: string) {
+    ok(await engine.act(m('u-alice'), AI('u-alice'), rr, 'hand_over', { expectedVersion: stateOf(rr).version, args: {}, note: 'お任せします' }))
+    ok(await engine.act(m('u-alice'), person('u-alice'), rr, 'await_reply', { expectedVersion: stateOf(rr).version, args: { waiting_on: '北野さんの返事' } }))
+  }
+  type Case = { name: string; expect: boolean; setup?: (first: IncomingMessage, rr: string) => Promise<void> | void; to?: string }
+  const cases: Case[] = [
+    { name: 'her reply to the sender, a 返事のお願い she owes', expect: true },
+    { name: 'no calendar permission', expect: false, setup: () => { writable.delete('u-alice') } },
+    { name: 'her 自動で進める off', expect: false, setup: () => { autoRunOff.add('u-alice') } },
+    { name: 'a reply not to the sender', expect: false, to: 'someone@else.example' },
+    { name: 'a second message came in', expect: false, setup: first => {
+      expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T01:10:00.000Z' }))).toBe('continued')
+    } },
+    { name: 'the 返事のお願い already waiting on them', expect: false, setup: async (_first, rr) => {
+      await waitingOnThem(rr)
+    } },
+    { name: 'waiting on them, with 「社内の誰かが返信したとき」 = 終わりにする', expect: true, setup: async (_first, rr) => {
+      ok(inbox.update(m('u-admin'), { memberReply: 'close' }))
+      await waitingOnThem(rr)
+    } },
+  ]
+  for (const c of cases) {
+    it(`${c.name}: ${c.expect ? 'promised and read' : 'not promised, not read'}`, async () => {
+      const first = mail()
+      inbox.receive('a', 'u-alice', first)
+      const row = interactions().find(r => JSON.parse(stateOf(r.id).fields).message_id === first.messageId)!
+      const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' })).replyRequestId!
+      await c.setup?.(first, rr)
+      const to = c.to ?? 'kitano@co-labo.example'
+      const forecast = inbox.replyTimeWouldBePut('a', 'u-alice', row.id, [to])
+      expect(forecast).toBe(c.expect)
+      inbox.receive('a', 'u-alice', sent(first, { to: [{ address: to }] }))
+      expect(handle().inbox.schedule(row.id) !== null).toBe(forecast)
+    })
+  }
+})
+
 describe('exactly one slot → one event on her own calendar, with her undo', () => {
   it('put once, titled by the other side and the subject, her history line, she is told', async () => {
     const { id } = answered()

@@ -168,7 +168,7 @@ calendar, checked through ACB's own tool — never an outside tool (a chat once 
   for an automatic step (it has ACB's tools only). Test: `client/tests/chat-standing-instructions.test.ts`.
 - **The chosen time goes with the reply** (`inbox.md` "A meeting time the AI chose for a reply"): the automatic steps
   call this tool for a scheduling message; `chosen` travels with the draft (`schedule`), is put on her calendar after she
-  sends that version unedited, and her calendar is read again (`busyBetween`) right before the event is made — anything
+  sends that version unedited when the reading's conditions hold (the card says beforehand: `scheduleOnCalendar`), and her calendar is read again (`busyBetween`) right before the event is made — anything
   over the slot by then → none made, and she is told.
 - Not here: proposals hold nothing (no tentative holds) and settle nothing. Their pick is not put either as a rule: one
   time is read per 来た連絡, and the proposals reply was already read (`inbox.md` "A meeting time settled by her reply";

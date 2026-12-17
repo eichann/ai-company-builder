@@ -63,13 +63,18 @@ export const MAIL_WORDS = {
   firstTime: 'この宛先に送るのは初めてです',
   links: (n: number) => `本文にリンクが ${n} つあります`,
   /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
-  /** `onCalendar`: the server said sending puts it on her calendar (`scheduleOnCalendar`, audit H04); else it is never promised. */
-  schedule: (s: { date: string; start: string; end: string }, onCalendar: boolean) => {
+  /**
+   * `onCalendar`: what the server said sending does (`scheduleOnCalendar`, audit H04). Not said (an older server, a card
+   * stored before) → only the time, neither promised nor denied.
+   */
+  schedule: (s: { date: string; start: string; end: string }, onCalendar: boolean | undefined) => {
     const when = `${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8, 10))} ${s.start}–${s.end}`
+    if (onCalendar === undefined) return `この返事は ${when} でお受けします。`
     return onCalendar
       ? `このまま送ると、${when} をあなたのカレンダーに入れます（ほかの予定と重なっていれば入れません。入れたときは、この連絡の経緯と知らせに出ます。直して送ったときは、送った文から日時を読み取ります）。`
       : `この返事は ${when} でお受けします。カレンダーには入りません（「自動で進める」とカレンダーへの許可があり、あなたの返事のお願いへの返事のときだけ入れます）。必要なら、ご自分で入れてください。`
   },
+
   unknown: '届いたか分かりません。Gmail の送信済みを確かめてください。',
   wasSent: '送られていた',
   wasNotSent: '送られていなかった',
@@ -177,7 +182,7 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     ...readAwaitReply(d.awaitReply),
     attachments: readAttachments(d.attachments),
     ...readSchedule(d.schedule),
-    scheduleOnCalendar: d.scheduleOnCalendar === true,
+    ...(typeof d.scheduleOnCalendar === 'boolean' ? { scheduleOnCalendar: d.scheduleOnCalendar } : {}),
   }
 }
 
