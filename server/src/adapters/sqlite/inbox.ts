@@ -6,16 +6,17 @@ import type Database from 'better-sqlite3'
 import type { ScheduleState } from '../../../shared/core/reply-schedule'
 import type { InboxChannel, InboxConnectionRow, InboxGapRow, InboxMessageRow, InboxRepository, InboxScheduleRow } from '../../ports/inbox'
 
-type MessageRow = { channel: string; message_id: string; interaction_id: string; direction: string; occurred_at: string; seen_at: string; source_ref: string | null; reporter_id: string | null }
+type MessageRow = { channel: string; message_id: string; interaction_id: string; direction: string; occurred_at: string; seen_at: string; source_ref: string | null; reporter_id: string | null; from_address: string | null }
 type ConnectionRow = { user_id: string; channel: string; connected_at: string; checked_until: string; left_cursor: string | null }
 type GapRow = { user_id: string; channel: string; gap_from: string; gap_to: string; noted_at: string }
 
-const MESSAGE_COLS = 'channel, message_id, interaction_id, direction, occurred_at, seen_at, source_ref, reporter_id'
+const MESSAGE_COLS = 'channel, message_id, interaction_id, direction, occurred_at, seen_at, source_ref, reporter_id, from_address'
 const CONNECTION_COLS = 'user_id, channel, connected_at, checked_until'
 const CONNECTION_READ_COLS = `${CONNECTION_COLS}, left_cursor`
 const message = (r: MessageRow): InboxMessageRow => ({
   channel: r.channel as InboxChannel, messageId: r.message_id, interactionId: r.interaction_id,
   direction: r.direction as 'in' | 'out', occurredAt: r.occurred_at, seenAt: r.seen_at, sourceRef: r.source_ref ?? null, reporterId: r.reporter_id ?? null,
+  fromAddress: r.from_address ?? null,
 })
 const connection = (r: ConnectionRow): InboxConnectionRow => ({
   userId: r.user_id, channel: r.channel as InboxChannel, connectedAt: r.connected_at, checkedUntil: r.checked_until, leftCursor: r.left_cursor ?? null,
@@ -72,8 +73,8 @@ export function sqliteInboxRepository(conn: Database.Database, companyId: string
         .map(r => r.source_ref)
     },
     insertMessage(row) {
-      const r = conn.prepare(`INSERT OR IGNORE INTO inbox_messages (company_id, ${MESSAGE_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(companyId, row.channel, row.messageId, row.interactionId, row.direction, row.occurredAt, row.seenAt, row.sourceRef, row.reporterId ?? null)
+      const r = conn.prepare(`INSERT OR IGNORE INTO inbox_messages (company_id, ${MESSAGE_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, row.channel, row.messageId, row.interactionId, row.direction, row.occurredAt, row.seenAt, row.sourceRef, row.reporterId ?? null, row.fromAddress ?? null)
       return r.changes === 1
     },
     addReached(interactionId, userIds) {

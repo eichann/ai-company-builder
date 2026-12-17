@@ -18,6 +18,11 @@ export type ScheduleReading =
   | { outcome: 'none'; ask?: number }
   /** It looks like a time was settled, but not exactly one, or not unambiguously (no end, another time zone, two candidates). */
   | { outcome: 'unclear'; ask?: number }
+  /**
+   * Her reply offered times for them to choose (候補を出した): nothing is settled yet, and the reply that settles their pick
+   * may be read later (`mayReadTime`).
+   */
+  | { outcome: 'proposed'; ask?: number }
 
 /** The shortest and longest meeting ACB puts on a calendar from a reply. */
 export const SCHEDULE_LIMITS = Object.freeze({
@@ -39,12 +44,12 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
  * an error the AI is told (nothing written); an absent `schedule` is the caller's (none).
  */
 export function parseScheduleReading(raw: unknown): ScheduleReading | { error: string } {
-  const bad = { error: 'schedule は { outcome: "one", ask: <item.replyCheck.schedule.ask>, date: "YYYY-MM-DD", start: "HH:MM", end: "HH:MM", weekday?: "水" } か { outcome: "none" } か { outcome: "unclear" } です' }
+  const bad = { error: 'schedule は { outcome: "one", ask: <item.replyCheck.schedule.ask>, date: "YYYY-MM-DD", start: "HH:MM", end: "HH:MM", weekday?: "水" } か { outcome: "none" } か { outcome: "unclear" } か { outcome: "proposed" } です' }
   if (!isObj(raw)) return bad
   const keys = Object.keys(raw)
   const askOk = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 1
   if (raw.ask !== undefined && !askOk(raw.ask)) return bad
-  if (raw.outcome === 'none' || raw.outcome === 'unclear') {
+  if (raw.outcome === 'none' || raw.outcome === 'unclear' || raw.outcome === 'proposed') {
     if (keys.some(k => k !== 'outcome' && k !== 'ask')) return bad
     return raw.ask !== undefined ? { outcome: raw.outcome, ask: raw.ask as number } : { outcome: raw.outcome }
   }
@@ -70,6 +75,8 @@ export type NoSlot = 'none' | 'unclear' | 'invalid' | 'weekday' | 'length' | 'pa
  * now and no more than 180 days ahead. Fail closed: anything that does not hold is no slot.
  */
 export function settledSlot(reading: ScheduleReading, ctx: { timeZone: string; nowMs: number }): { ok: true; slot: SettledSlot } | { ok: false; why: NoSlot } {
+  // Proposals settle nothing (no line either: nothing was meant to be settled).
+  if (reading.outcome === 'proposed') return { ok: false, why: 'none' }
   if (reading.outcome !== 'one') return { ok: false, why: reading.outcome }
   const startLocal = `${reading.date}T${reading.start}`
   const endLocal = `${reading.date}T${reading.end}`
@@ -150,8 +157,24 @@ export function scheduleEventTitle(counterpart: string | null, subject: string):
 /** An event read around the slot: ACB's own (by id), or another; `fromCounterpart` = the other side organizes or is invited. */
 export interface ScheduleNeighbour { id: string; fromCounterpart: boolean }
 
-/** Where ACB's event stands (the stored row's state). */
-export type ScheduleState = 'reading' | 'pending' | 'creating' | 'created' | 'skipped' | 'replaced' | 'undone' | 'refused'
+/**
+ * Where ACB's event stands (the stored row's state). `proposed`: her reply read offered times for them to choose — nothing
+ * settled, and the reply that settles their pick may be read (`mayReadTime`).
+ */
+export const SCHEDULE_STATES = ['reading', 'proposed', 'pending', 'creating', 'created', 'skipped', 'replaced', 'undone', 'refused'] as const
+export type ScheduleState = typeof SCHEDULE_STATES[number]
+
+/**
+ * The one decision whether a reply of hers to this 来た連絡 may be read for a meeting time (or settle the time its draft
+ * carries): one time per 来た連絡 — none read yet, her AI still asked (`reading`: a correction is read again), or the last
+ * reading found that her reply only offered times (`proposed`: their pick is settled by the next reply of hers). Anything
+ * else — a time already put or being put, one refused, skipped, undone or replaced — is never read again (no second event).
+ * Only her own row (`userId`): a 来た連絡 handed to someone else since is not hers to read.
+ */
+export function mayReadTime(row: { state: ScheduleState; userId: string } | null, userId: string): boolean {
+  if (row === null) return true
+  return row.userId === userId && (row.state === 'reading' || row.state === 'proposed')
+}
 
 export type ScheduleAction = 'create' | 'skip_invited' | 'remove_for_invite' | 'keep'
 

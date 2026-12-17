@@ -28,6 +28,8 @@ export interface InboxMessageRow {
    * own permission (inbox.md "Mail archived in the mailbox").
    */
   reporterId?: string | null
+  /** Who wrote a mail that came in (normalized From); null for our own messages, chat, and rows made before 2026-12-17. */
+  fromAddress?: string | null
 }
 
 export interface InboxConnectionRow {

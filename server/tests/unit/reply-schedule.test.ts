@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  parseScheduleReading, scheduleAction, scheduleEventId, isScheduleEventId, scheduleEventTitle, settledSlot, SCHEDULE_LIMITS,
+  mayReadTime, parseScheduleReading, SCHEDULE_STATES, scheduleAction, scheduleEventId, isScheduleEventId, scheduleEventTitle, settledSlot, SCHEDULE_LIMITS,
 } from '../../shared/core/reply-schedule'
 import { calendarCallAllowed, GOOGLE_SCOPE } from '../../shared/core/google'
 import { createGoogleCalendarWriter, googleCalendarWritable } from '../../src/services/google-calendar'
@@ -20,6 +20,7 @@ describe('what the member\'s AI read from her reply', () => {
     expect(parseScheduleReading({ outcome: 'one', ask: 0, date: '2026-12-23', start: '10:00', end: '10:30' })).toHaveProperty('error')
     expect(parseScheduleReading({ outcome: 'none' })).toEqual({ outcome: 'none' })
     expect(parseScheduleReading({ outcome: 'unclear' })).toEqual({ outcome: 'unclear' })
+    expect(parseScheduleReading({ outcome: 'proposed', ask: 2 })).toEqual({ outcome: 'proposed', ask: 2 })
     for (const bad of [
       null, 'none', { outcome: 'two' }, { outcome: 'none', date: '2026-12-23' },
       { outcome: 'one', ask: 1, date: '2026-12-23', start: '10:00' },
@@ -150,5 +151,22 @@ describe('the Google client sends nothing else with calendar.events', () => {
     expect(calendarCallAllowed({ api: 'calendar', method: 'GET', path: '/calendar/v3/calendars/primary/events', scope: GOOGLE_SCOPE.calendarEventsReadonly })).toBe(true)
     expect(calendarCallAllowed({ api: 'gmail', method: 'POST', path: '/gmail/v1/users/me/messages/send', scope: GOOGLE_SCOPE.gmailSend })).toBe(true)
     expect(calendarCallAllowed({ api: 'gmail', method: 'GET', path: '/calendar/v3/calendars/primary/events', scope: S, query: { sendUpdates: 'none' } })).toBe(false)
+  })
+})
+
+// The one rule whether a reply of hers to a 来た連絡 may be read for a meeting time (or settle her draft's): every state a
+// row can be in, walked. Only none yet, still asked (`reading`) or proposals only (`proposed`, their pick to come) — and only
+// her own row; a time put, being put, refused, skipped, undone or replaced is never read again (no second event).
+describe('may a reply of hers be read for a time (one rule, every state)', () => {
+  const READABLE = new Set(['reading', 'proposed'])
+  it('none read yet: yes', () => { expect(mayReadTime(null, 'u-alice')).toBe(true) })
+  for (const state of SCHEDULE_STATES) {
+    it(`${state}: ${READABLE.has(state) ? 'read again' : 'never again'}; never on someone else's row`, () => {
+      expect(mayReadTime({ state, userId: 'u-alice' }, 'u-alice')).toBe(READABLE.has(state))
+      expect(mayReadTime({ state, userId: 'u-bob' }, 'u-alice')).toBe(false)
+    })
+  }
+  it('proposals settle nothing and say nothing', () => {
+    expect(settledSlot({ outcome: 'proposed', ask: 1 }, { timeZone: TZ, nowMs: NOW })).toEqual({ ok: false, why: 'none' })
   })
 })

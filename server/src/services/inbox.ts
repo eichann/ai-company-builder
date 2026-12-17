@@ -42,7 +42,7 @@ import { RECORD_ID_RE } from '../../shared/core/records'
 import { addressedToSender, answersThread, inOwnThread, isReplyOfOurs, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
 import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
-import { draftScheduleSlot, parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type DraftSchedule, type ScheduleReading } from '../../shared/core/reply-schedule'
+import { draftScheduleSlot, mayReadTime, parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type DraftSchedule, type ScheduleReading } from '../../shared/core/reply-schedule'
 import {
   dmChannelOf, draftFate, draftOfContact, flowKeyOfMessage, flowKeyOfRecord, foldTarget, markedStale, targetOf, tidiedAway, touchedByHand, THREAD_TIDY_WORDS, type FlowEvent, type FoldCandidate,
 } from '../../shared/core/thread-tidy'
@@ -486,10 +486,11 @@ export function createInboxService(deps: InboxDeps) {
     const tasks = replyCheckTasks(member, handle, interactionId)
     const autoRun = deps.autoRunFor?.(companyId, replierId) ?? true
     // Her reply answered a 返事のお願い of hers: her AI also reads whether it settled a meeting time — only when ACB may
-    // put it on her calendar, her AI runs by itself (below), and none was read for this 来た連絡 before (one event per 来た連絡; a
-    // row still `reading` — she checked it herself, 自分で確かめる — is asked again with this reply).
+    // put it on her calendar, her AI runs by itself (below), and the one rule lets this 来た連絡 be read (`mayReadTime`: none
+    // read before; a row still `reading` — she checked it herself, 自分で確かめる — is asked again with this reply; one whose
+    // last reply only offered times, `proposed`, is read for their pick).
     const earlier = handle.inbox.schedule(interactionId)
-    const readTime = answeredHers && (deps.calendarWritable?.(companyId, replierId) ?? false) && (earlier === null || earlier.state === 'reading')
+    const readTime = answeredHers && (deps.calendarWritable?.(companyId, replierId) ?? false) && mayReadTime(earlier, replierId)
     if (tasks.length === 0 && !readTime) return
     if (autoRun) {
       const moved = deps.writer.transition(companyId, {
@@ -498,7 +499,12 @@ export function createInboxService(deps: InboxDeps) {
       })
       logFailure('reply check', moved)
       if (moved.ok && readTime) {
-        handle.inbox.startSchedule({ interactionId, userId: replierId, state: 'reading', eventId: scheduleEventId(companyId, interactionId), createdAt: clock.now() })
+        const now = clock.now()
+        // Asked again after proposals: back to `reading` (compare-and-set: a second copy of this reply finds it moved), one
+        // more `ask` so nothing read before counts.
+        if (earlier?.state === 'proposed') {
+          if (handle.inbox.moveSchedule(interactionId, ['proposed'], { state: 'reading' }, now)) handle.inbox.askScheduleAgain(interactionId, now)
+        } else handle.inbox.startSchedule({ interactionId, userId: replierId, state: 'reading', eventId: scheduleEventId(companyId, interactionId), createdAt: now })
         // This very reply carried the time her AI chose: that time, once the reply counted as her answer (above).
         if (sentWithSlot) settleFromDraft(companyId, handle, interactionId, sentWithSlot)
       }
@@ -729,8 +735,7 @@ export function createInboxService(deps: InboxDeps) {
     let reachesSender: boolean | null = null
     let threadAgrees: boolean | null = null
     if (msg.channel === 'email') {
-      // Who wrote is kept for the first message only: with more than one in, the newest one's writer is not known.
-      const sender = incomingOf(handle, interaction.id).length === 1 ? normalizeEmail(str(cur.fields.from_address) ?? '') : null
+      const sender = newestSenderOf(handle, interaction.id)
       reachesSender = !!sender && [...msg.to, ...(msg.cc ?? [])].some(p => normalizeEmail(p.address) === sender)
       // A conversation id is its mailbox's: compared only when her own connector read the record's first message.
       const first = handle.inbox.messagesOf(interaction.id).find(m => m.sourceRef !== null && m.sourceRef === cur.fields.source_ref)
@@ -757,6 +762,23 @@ export function createInboxService(deps: InboxDeps) {
       replierId: reporterId, occurredAt: msg.occurredAt, sentFromAcb,
       automated: msg.automated === true, matched: how.matched, reachesSender, threadAgrees, addressed,
     }
+  }
+
+  /** Who wrote a mail that came in, kept with it (normalized); nothing for our own messages or chat. */
+  const writerOf = (msg: IncomingMessage, outgoing: boolean): string | null =>
+    !outgoing && msg.channel === 'email' ? normalizeEmail(msg.from.address) || null : null
+
+  /**
+   * Who wrote the newest mail that came in to this 来た連絡 — what her reply must be written to, to answer it: the writer
+   * kept with that message; with one message only, the record's sender as well (rows from before the writer was kept).
+   * Not known → null (her mail is then no answer: `reachesSender` false).
+   */
+  function newestSenderOf(handle: CompanyData, interactionId: string): string | null {
+    const incoming = incomingOf(handle, interactionId)
+    const newest = incoming.at(-1)
+    if (newest?.fromAddress) return newest.fromAddress
+    if (incoming.length !== 1) return null
+    return normalizeEmail(str(fieldsOf(handle, interactionId).fields.from_address) ?? '') || null
   }
 
   /** The messages of a 来た連絡 that came in (their times are what her own message must come after). */
@@ -792,7 +814,7 @@ export function createInboxService(deps: InboxDeps) {
     // mention in the same message (Slack lists the sender's own signal first), which must come in as theirs.
     if (!(how.pointerOnly && msg.channel === 'chat')) handle.inbox.insertMessage({
       channel: msg.channel, messageId: msg.messageId, interactionId: interaction.id, direction: outgoing ? 'out' : 'in', occurredAt: msg.occurredAt, seenAt: at,
-      sourceRef: msg.sourceRef, reporterId,
+      sourceRef: msg.sourceRef, reporterId, fromAddress: writerOf(msg, outgoing),
     })
     // Who their message reached reads it, also on a sent mail's 「やりとり」 the company's setting keeps from others
     // (outbound-mail.md "Who reads a sent mail": received mail is never narrowed by it).
@@ -1028,7 +1050,7 @@ export function createInboxService(deps: InboxDeps) {
     if (!made.ok) { logFailure('interaction', made); return 'skipped' }
     handle.inbox.insertMessage({
       channel: msg.channel, messageId: msg.messageId, interactionId: made.record.id, direction: 'in', occurredAt: msg.occurredAt, seenAt: clock.now(),
-      sourceRef: msg.sourceRef, reporterId,
+      sourceRef: msg.sourceRef, reporterId, fromAddress: writerOf(msg, false),
     })
     return 'created'
   }
@@ -1531,10 +1553,9 @@ export function createInboxService(deps: InboxDeps) {
       const handle = handleOf(companyId)
       const cur = fieldsOf(handle, interactionId)
       if (cur.state !== 'handled' || cur.fields.assignee !== userId) return false
-      const earlier = handle.inbox.schedule(interactionId)
-      if (earlier !== null && earlier.state !== 'reading') return false
+      if (!mayReadTime(handle.inbox.schedule(interactionId), userId)) return false
       if (cur.fields.channel === 'email') {
-        const sender = incomingOf(handle, interactionId).length === 1 ? normalizeEmail(str(cur.fields.from_address) ?? '') : null
+        const sender = newestSenderOf(handle, interactionId)
         if (!sender || !recipients.some(a => normalizeEmail(a) === sender)) return false
       }
       // 「社内の誰かが返信したとき」 = 終わりにする: her reply (sent now, after any 「やり直す」) ends any open one of hers too.
@@ -1988,6 +2009,9 @@ export function createInboxService(deps: InboxDeps) {
             schedule = 'pending'
             deps.onScheduleRead?.(member.companyId, recordId)
           }
+        } else if (slotRead?.outcome === 'proposed' && (slotRead.ask === undefined || slotRead.ask === reading.asked)) {
+          // Her reply only offered times: nothing settled, nothing said; the reply that takes their pick may be read.
+          if (handle.inbox.moveSchedule(recordId, ['reading'], { state: 'proposed' }, at)) schedule = 'proposed'
         } else if (handle.inbox.moveSchedule(recordId, ['reading'], { state: 'skipped' }, at)) {
           schedule = 'skipped'
           // Read but not usable (two candidates, no end, a past or impossible date): her history says so. Nothing settled: silent.
