@@ -156,6 +156,11 @@ export interface OutboundMailDeps {
    * 「返事を待つ」 needs the inbox to see their answer, so it is offered only then. Absent → on.
    */
   inboxOn?: (companyId: string) => boolean
+  /**
+   * Whether her reply to this 来た連絡, sent now, would put its meeting time on her calendar (the inbox's
+   * `replyTimeWouldBePut`; audit H04: the card promises the calendar only then). Absent → no (fails closed).
+   */
+  scheduleOnCalendar?: (companyId: string, userId: string, interactionId: string, recipients: readonly string[]) => boolean
   /** sha256 hex of a text (the refs; not a secret). */
   digest: (text: string) => string
   /** sha256 hex of bytes (an attachment's fingerprint); without it no file can be attached. */
@@ -544,6 +549,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       updatedAt: s.updatedAt,
       attachments: attachmentViews(companyId, mail, s.state ?? '', v.attachments ?? []),
       ...(schedule ? { schedule } : {}),
+      // Only her own draft, only with a time the rule still takes now: whether sending it would put it on her calendar (audit H04).
+      ...(schedule && s.state === 'draft' && mail.authorId === member.userId ? {
+        scheduleOnCalendar: (() => {
+          const interactionId = interactionOf(companyId, mail.messageId)
+          if (interactionId === null) return false
+          if (!draftScheduleSlot(schedule, { timeZone: DEFAULT_COMPANY_TIME_ZONE, nowMs: deps.clock.nowMs() }).ok) return false
+          const recipients = [...v.to, ...v.cc].map(r => r.email)
+          return deps.scheduleOnCalendar?.(companyId, member.userId, interactionId, recipients) ?? false
+        })(),
+      } : {}),
       ...(offersAwait(companyId, mail.messageId, fields) ? {
         awaitReply: {
           expected: fields.expects_reply === true,

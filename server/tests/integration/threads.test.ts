@@ -688,8 +688,10 @@ describe('a meeting time the AI chose for a reply goes with the draft to the cal
     const id = await asking()
     const d = await aiDraft(id, { schedule: SLOT })
     expect(scheduleRow(id)).toBeNull()
-    // Shown on the card she confirms: the time goes on her calendar once sent.
+    // Shown on the card she confirms: the time goes on her calendar once sent — and the card says so only because it will
+    // (her reply answers a 返事のお願い of hers, 自動で進める on, the calendar allowed: audit H04).
     expect(d.schedule).toEqual(SLOT)
+    expect(d.scheduleOnCalendar).toBe(true)
     await send(d.id)
     const row = scheduleRow(id)
     expect(row.start_ms).toBe(SLOT_START)
@@ -739,9 +741,38 @@ describe('a meeting time the AI chose for a reply goes with the draft to the cal
     const made = await services.outboundMail.create(sato, aiActor, { interactionId: chatInteraction, body: `${DATE} 10:00〜10:30 でお願いします。`, schedule: SLOT })
     expect(made.ok, JSON.stringify(made)).toBe(true)
     expect(made.value.draft.schedule).toEqual(SLOT)
+    // Nothing of hers to answer: the card never says the time will go on her calendar (audit H04).
+    expect(made.value.draft.scheduleOnCalendar).toBe(false)
     // This 連絡 was answered before in this file: a second reply goes with a reason, and is no answer to a request of hers.
     await send(made.value.draft.id, { resendReason: '日程の返事' })
     expect(scheduleRow(chatInteraction)).toBeNull()
+  })
+
+  it('her 自動で進める off: the card says the time will not go on her calendar, and it does not (audit H04)', async () => {
+    const id = await asking()
+    expect((await services.workSwitches.set(sato, { switch: 'autoRun', on: false })).ok).toBe(true)
+    try {
+      const d = await aiDraft(id, { schedule: SLOT })
+      expect(d.schedule).toEqual(SLOT)
+      expect(d.scheduleOnCalendar).toBe(false)
+      await send(d.id)
+      expect(scheduleRow(id)?.start_ms ?? null).toBeNull()
+    } finally {
+      await services.workSwitches.set(sato, { switch: 'autoRun', on: true })
+    }
+  })
+
+  it('a second message came in the thread: her reply is not read as an answer of hers, so the card promises nothing (audit H04)', async () => {
+    const id = await asking()
+    const k = n
+    expect(services.inbox.receive(CO, 'th-sato', {
+      channel: 'email', messageId: `<slot${k}b@acme.example>`, references: [`<slot${k}@acme.example>`], threadRef: `gmail:thslot000${k}`, sourceRef: `gmail:slot${k}b`,
+      occurredAt: ts(), subject: 'Re: 打ち合わせの日程', from: { address: CLIENT }, to: [{ address: GOOGLE_SEED.member }],
+    })).toBe('continued')
+    const d = await aiDraft(id, { schedule: SLOT })
+    expect(d.scheduleOnCalendar).toBe(false)
+    await send(d.id)
+    expect(scheduleRow(id)).toBeNull()
   })
 
   it('a time only the drafting AI gives, of its form, one the calendar step would take: else refused, nothing made', async () => {

@@ -468,7 +468,7 @@ const mailSchedule = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   start: z.string().regex(/^\d{2}:\d{2}$/),
   end: z.string().regex(/^\d{2}:\d{2}$/),
-}).strict().optional().describe('返事で日時を決めるときだけ：calendar_free_slots の chosen の date / start / end。送られるとその日時が本人のカレンダーに入る。候補を出すだけの返事・新しいメールには付けない。直すたびに付け直す（付けない版は決めない） / only for a reply that settles a meeting time: calendar_free_slots\' chosen date / start / end; once she sends it, that time goes on her calendar. Not for proposals or new mails; give it again with every update (a version without it settles nothing)')
+}).strict().optional().describe('返事で日時を決めるときだけ：calendar_free_slots の chosen の date / start / end。送られると、入れられるとき（カレンダーへの許可・自動で進める・本人の返事のお願いへの返事）はその日時が本人のカレンダーに入る（下書きのカードに出る）。候補を出すだけの返事・新しいメールには付けない。直すたびに付け直す（付けない版は決めない） / only for a reply that settles a meeting time: calendar_free_slots\' chosen date / start / end; once she sends it, that time goes on her calendar when it can (calendar permission, 自動で進める, a reply to her own 返事のお願い; the card says which). Not for proposals or new mails; give it again with every update (a version without it settles nothing)')
 
 export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
   {
@@ -504,7 +504,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
       schedule: mailSchedule,
     }).strict(),
-    description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
+    description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す（ただし日時を決める返事では、schedule を毎回付け直す。値はその返事がお受けする日時（メンバーが日時を変えたらその日時）。日時をお受けしなくなったときだけ付けない。付けない版は日時を決めない）。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes — except schedule: a reply that settles a meeting time gives schedule again every time, the time it accepts now (the member's new time if they changed it); left out only when it no longer accepts one (a version without it settles none) —, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
     request: input => {
       const { id, ...rest } = input
       return { method: 'PUT', path: `/outbound/${enc(String(id))}`, body: rest }

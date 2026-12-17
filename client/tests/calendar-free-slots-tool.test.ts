@@ -125,3 +125,23 @@ test('input: other keys, a person or a calendar, too many candidates are refused
   assert.equal(past.chosen, null)
   assert.equal(calls.length, 0)
 })
+
+test('candidates all past or unreadable are never told as 「こちらの都合が合わない」 (audit H06): the date stays 要確認', async () => {
+  const { access, calls } = accessWith(p => view(p, []))
+  const out = await run(access, { candidates: [
+    { date: '2026-12-15', start: '14:00', end: '15:00' }, // past
+    { date: '2026-12-40', start: '10:00', end: '11:00' }, // not a date
+  ] })
+  assert.equal(calls.length, 0)
+  assert.equal(out.chosen, null)
+  assert.equal(out.outcome, 'unreadable')
+  assert.doesNotMatch(out.note, /都合が合わない/)
+  assert.match(out.note, /要確認：日程/)
+})
+
+test('a candidate really taken (busy) says our side does not fit', async () => {
+  const { access } = accessWith(p => view(p, [['2026-12-17T10:00', '2026-12-17T11:00']]))
+  const out = await run(access, { candidates: [{ date: '2026-12-17', start: '10:00', end: '10:30' }, { date: '2026-12-15', start: '10:00', end: '10:30' }] })
+  assert.equal(out.outcome, 'taken')
+  assert.match(out.note, /都合が合わない/)
+})

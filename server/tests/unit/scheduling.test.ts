@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  candidatesReadSpan, checkCandidates, DEFAULT_SCHEDULING_SETTINGS, mergeBusy, pickCandidate, proposalsReadSpan, proposeSlots,
+  candidatesOutcome, candidatesReadSpan, checkCandidates, DEFAULT_SCHEDULING_SETTINGS, mergeBusy, pickCandidate, proposalsReadSpan, proposeSlots,
   type SchedulingContext,
 } from '../../shared/core/scheduling'
 import { companyNow } from '../../shared/core/calendar'
@@ -47,6 +47,19 @@ describe('the other side offered times', () => {
     expect(checks.map(x => (x.free ? 'free' : x.why))).toEqual([
       'not-business-day', 'not-business-day', 'not-business-day', 'outside-hours', 'outside-hours', 'free', 'past', 'invalid', 'invalid',
     ])
+  })
+
+  it('what the times came to: only a time ours to judge is "taken"; past / too far / unreal alone are "unreadable" (audit H06)', () => {
+    const c = ctx('2026-12-16T10:00')
+    const outcome = (cs: Parameters<typeof checkCandidates>[0]) => candidatesOutcome(checkCandidates(cs, [busy('2026-12-17T10:00', '2026-12-17T11:00')], WIDE, c))
+    const past = { date: '2026-12-15', start: '10:00' }
+    const far = { date: '2027-12-15', start: '10:00' }
+    const unreal = { date: '2026-02-30', start: '10:00' }
+    expect(outcome([past, far, unreal])).toBe('unreadable')
+    expect(outcome([past, { date: '2026-12-19', start: '10:00' }])).toBe('taken') // a Saturday: ours
+    expect(outcome([past, { date: '2026-12-17', start: '10:00' }])).toBe('taken') // busy
+    expect(outcome([past, { date: '2026-12-17', start: '14:00' }])).toBe('chosen')
+    expect(candidatesOutcome(checkCandidates([{ date: '2026-12-17', start: '14:00' }], [], { startMs: 0, endMs: 0 }, c))).toBe('recheck')
   })
 
   it('no end written: the default 30 minutes', () => {

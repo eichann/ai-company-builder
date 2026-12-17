@@ -117,6 +117,13 @@ export interface OutboundMailView {
    * the member's calendar once she sends this very version. Absent: none (also from an older server).
    */
   schedule?: { date: string; start: string; end: string }
+  /**
+   * Whether sending this reply now would put `schedule` on her calendar (audit H04): her reply answers an open 返事のお願い of
+   * hers, her 自動で進める is on, ACB may write her calendar, and no time was put for this 連絡 before (inbox.md "A meeting
+   * time settled by her reply"). Only on the author's own draft with a `schedule`; absent = no (also from an older server):
+   * the card then never promises the calendar.
+   */
+  scheduleOnCalendar?: boolean
 }
 
 /** A PDF attached to a version (the fixed content names it; `bytesDeleted` after retention). */

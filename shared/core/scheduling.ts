@@ -168,6 +168,21 @@ export function pickCandidate(checks: readonly CandidateCheck[], settings: Pick<
 }
 
 /**
+ * What the other side's times came to, as a whole — the one answer the AI's words are keyed by (audit H06): `chosen` (one is
+ * free), `recheck` (one could not be read: ask again for it), `taken` (one was ours to judge and does not fit — busy, a day
+ * off, outside working hours), `unreadable` (every one is past, too far or not a time: nothing says our side does not fit).
+ */
+export type CandidatesOutcome = 'chosen' | 'recheck' | 'taken' | 'unreadable'
+const OURS_TAKEN: ReadonlySet<CandidateWhy> = new Set(['busy', 'not-business-day', 'outside-hours'])
+
+export function candidatesOutcome(checks: readonly CandidateCheck[]): CandidatesOutcome {
+  if (checks.some(c => c.free)) return 'chosen'
+  if (checks.some(c => !c.free && c.why === 'not-checked')) return 'recheck'
+  if (checks.some(c => !c.free && OURS_TAKEN.has(c.why))) return 'taken'
+  return 'unreadable'
+}
+
+/**
  * The candidates' busy read: from the earliest start to the latest end, widened by the buffer, at most
  * `BUSY_READ_MAX_DAYS` (the later candidates are then `not-checked`). Null when none names a time.
  */
