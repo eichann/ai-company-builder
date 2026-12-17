@@ -45,7 +45,7 @@ import {
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../shared/core/minutes'
 import { OUTBOUND_CHANNEL_WORDS } from '../../shared/core/outbound-words'
-import type { LedgerValue } from '../../shared/core/record-ledger'
+import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { Clock, IdGenerator } from '../ports/clock'
@@ -73,6 +73,17 @@ import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../..
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
+/** A draft's record in one of these has ended (the type's final states): its body goes `MAIL_BODY_RETENTION_DAYS` later. */
+export const ENDED_STATES: ReadonlySet<string> = new Set(['sent', 'discarded'])
+/** When a record now in `state` moved into it (its newest entry into that state from another), or null when `state` is no ending. */
+export function endedAtOf(ledger: readonly LedgerEntry[], state: string | null): string | null {
+  if (state === null || !ENDED_STATES.has(state)) return null
+  for (let i = ledger.length - 1; i >= 0; i--) {
+    const e = ledger[i]
+    if (e.toState === state && e.fromState !== state) return e.at
+  }
+  return null
+}
 /**
  * How long the files' bytes of a draft nobody changed stay on the server (owner decision 2026-12-14,
  * audit 2026-12-05 中12: no size quota, but no copy kept forever). Counted from the draft's last
@@ -111,13 +122,15 @@ export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（P
 const dailyLimitText = (startedToday: number) => `今日は ${startedToday} 回送ろうとしました（届かなかったものも数えます）。1日に送れる回数を超えるため、明日 0:00 からまた送れます。何も送っていません。`
 /**
  * Why a file's bytes are gone, by the rule that took them (shown on the card, the download and the send; the AI reads it
- * too): deleted while the mail was not finished → the idle draft's rule; else the finished mail's, sent or discarded.
+ * too): deleted while the mail had not ended or before the ended mail's 30 days were over (`endedAt` null, or the deletion
+ * earlier than 30 days after it — only the idle draft's rule deletes then) → the idle draft's rule; else the ended mail's,
+ * sent or discarded.
  */
 const FILE_GONE_AFTER_SENT_TEXT = 'このファイルは、送ってから30日たったためサーバーから消しました（Gmail の送信済みには残っています）。'
 const FILE_GONE_AFTER_DISCARD_TEXT = 'このファイルは、下書きを捨ててから30日たったためサーバーから消しました。'
 const FILE_GONE_IDLE_DRAFT_TEXT = `このファイルは、下書きが${MAIL_DRAFT_FILE_RETENTION_DAYS}日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。`
-function fileGoneText(mail: OutboundMailRow, state: string, deletedAt: string | null): string {
-  if (mail.finishedAt === null || (deletedAt !== null && deletedAt < mail.finishedAt)) return FILE_GONE_IDLE_DRAFT_TEXT
+function fileGoneText(endedAt: string | null, state: string, deletedAt: string | null): string {
+  if (endedAt === null || (deletedAt !== null && Date.parse(deletedAt) < Date.parse(endedAt) + MAIL_BODY_RETENTION_DAYS * DAY_MS)) return FILE_GONE_IDLE_DRAFT_TEXT
   return state === 'sent' ? FILE_GONE_AFTER_SENT_TEXT : FILE_GONE_AFTER_DISCARD_TEXT
 }
 const ATTACHMENT_CHANGED_TEXT = '付いているファイルが、確かめたときのものと違っています。もう一度確かめてください。何も送っていません。'
@@ -569,12 +582,21 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
   }
 
+  /**
+   * When the mail ended (sent or discarded), or null while it has not: the mail service's own finish (`finished_at`), else
+   * — a draft another writer ended, the inbox putting a reply draft away — its record's move into the ending state it is in
+   * now (`endedAtOf`).
+   */
+  function endedAt(companyId: string, mail: OutboundMailRow, state: string | null): string | null {
+    return mail.finishedAt ?? endedAtOf(companyData.forCompany(companyId).records.ledger(mail.messageId), state)
+  }
+
   /** A version's files as shown: name, size, sha256 and whether the bytes were deleted (retention). */
   function attachmentViews(companyId: string, mail: OutboundMailRow, state: string, list: readonly MailAttachment[]): MailAttachmentView[] {
     if (list.length === 0) return []
     const deleted = new Map(companyData.forCompany(companyId).outbound.deletedAttachmentBytes(mail.messageId).map(r => [r.sha256, r.deletedAt]))
     return list.map(a => deleted.has(a.sha256)
-      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(mail, state, deleted.get(a.sha256) ?? null) }
+      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(endedAt(companyId, mail, state), state, deleted.get(a.sha256) ?? null) }
       : { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: false })
   }
 
@@ -929,7 +951,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const row = handle.outbound.attachment(d.mail.messageId, f.sha256)
       const bytes = row?.bytes ?? null
       // Deleted by retention (an idle draft's files): said so, not as a changed file.
-      if (row && !bytes) return refuse('conflict', `${fileGoneText(d.mail, d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
+      if (row && !bytes) return refuse('conflict', `${fileGoneText(endedAt(member.companyId, d.mail, d.state), d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
       if (!bytes || !deps.digestBytes || bytes.byteLength !== f.size || deps.digestBytes(bytes) !== f.sha256 || !looksLikePdf(bytes)) {
         logError('outbound-mail', 'attachment does not match its version', undefined, { message: d.mail.messageId })
         return refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
@@ -1613,7 +1635,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const named = handle.outbound.version(d.mail.messageId, version)?.attachments?.find(a => a.sha256 === sha256)
       if (!named) return ATTACHMENT_NOT_FOUND()
       const row = handle.outbound.attachment(d.mail.messageId, sha256)
-      if (!row?.bytes) return refuse('gone', fileGoneText(d.mail, d.state, row?.bytesDeletedAt ?? null), { code: 'ATTACHMENT_GONE' })
+      if (!row?.bytes) return refuse('gone', fileGoneText(endedAt(member.companyId, d.mail, d.state), d.state, row?.bytesDeletedAt ?? null), { code: 'ATTACHMENT_GONE' })
       return ok({ name: named.name, bytes: row.bytes })
     },
 
@@ -1748,24 +1770,61 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       let draftFiles = 0
       for (const companyId of deps.companyIds()) {
         const outbound = companyData.forCompany(companyId).outbound
+        // `still`: asked again inside the transaction (another process may have brought the draft back since it was read).
+        const clear = (messageId: string, still: () => boolean = () => true) => {
+          const done = deps.transactions.run(() => {
+            if (!still()) return false
+            deps.payloads.clearBodies(companyId, KIND, [messageId])
+            // The files' bytes go with the body; their names, sizes and sha256 stay in the versions.
+            outbound.deleteAttachmentBytes(messageId, at)
+            outbound.markBodyDeleted(messageId, at)
+            return true
+          })
+          if (done) deleted++
+        }
         for (;;) {
           const due = outbound.finishedBefore(cutoff, CLEANUP_CHUNK)
-          for (const m of due) {
-            deps.transactions.run(() => {
-              deps.payloads.clearBodies(companyId, KIND, [m.messageId])
-              // The files' bytes go with the body; their names, sizes and sha256 stay in the versions.
-              outbound.deleteAttachmentBytes(m.messageId, at)
-              outbound.markBodyDeleted(m.messageId, at)
-            })
-            deleted++
-          }
+          for (const m of due) clear(m.messageId)
           if (due.length < CLEANUP_CHUNK) break
         }
+        // A draft that ended without the mail service's finish — the inbox put it away (「もう返した」, her reply seen in
+        // the thread, the flow moved on) or any other writer: its record is in an ending state (`ENDED_STATES`) and its move
+        // into it starts the clock (`endedAtOf`: a later write that changes no state does not; a draft brought back is a
+        // draft again and kept). Every way a draft ends is a record transition, so this covers them all — also the drafts
+        // ended before this rule, with no clean-up step.
+        const records = companyData.forCompany(companyId).records
+        const states = (ids: string[]) => new Map(records.states(ids).map(r => [r.recordId, r.state]))
+        const endedBefore = (messageId: string, state: string | null) => {
+          // The state first: a draft still open costs no ledger read.
+          if (state === null || !ENDED_STATES.has(state)) return false
+          const ended = endedAtOf(records.ledger(messageId), state)
+          return ended !== null && ended < cutoff
+        }
+        for (let after = ''; ;) {
+          const page = outbound.unfinishedWithBody(after, CLEANUP_CHUNK)
+          const now = states(page.map(m => m.messageId))
+          for (const m of page) {
+            if (endedBefore(m.messageId, now.get(m.messageId) ?? null)) {
+              clear(m.messageId, () => endedBefore(m.messageId, states([m.messageId]).get(m.messageId) ?? null))
+            }
+          }
+          if (page.length < CLEANUP_CHUNK) break
+          after = page[page.length - 1].messageId
+        }
         // Rows are per draft (company, message, sha256): the same file in another draft is that draft's own copy, judged by its own clock.
-        for (;;) {
-          const idle = outbound.idleDraftsWithFiles(idleCutoff, CLEANUP_CHUNK)
-          for (const messageId of idle) draftFiles += outbound.deleteAttachmentBytes(messageId, at)
+        // A draft that ended is not idle while its body is kept: its files go with its body, 30 days after it ended (above),
+        // as a discarded one's. One whose body is gone some other way (an operator's erasure) is idle again: nothing else
+        // would ever take its files.
+        for (let after = ''; ;) {
+          const idle = outbound.idleDraftsWithFiles(idleCutoff, after, CLEANUP_CHUNK)
+          const now = states(idle)
+          for (const messageId of idle) {
+            const state = now.get(messageId) ?? null
+            const waitsForBody = state !== null && ENDED_STATES.has(state) && outbound.mail(messageId)?.bodyDeletedAt === null
+            if (!waitsForBody) draftFiles += outbound.deleteAttachmentBytes(messageId, at)
+          }
           if (idle.length < CLEANUP_CHUNK) break
+          after = idle[idle.length - 1]
         }
       }
       return { deleted, draftFiles }
