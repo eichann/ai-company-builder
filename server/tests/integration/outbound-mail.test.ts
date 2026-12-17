@@ -1899,7 +1899,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       expect(r.ok).toBe(false)
       expect(r.kind).toBe('rate-limited')
       expect(r.body).toMatchObject({ code: 'DAILY_SEND_LIMIT', limit: 300, sentToday: 300, resetsAt: new Date(DAY_END).toISOString(), retryAfterSeconds: (DAY_END - NOON) / 1000 })
-      expect(r.body.error).toBe('今日はもう 300 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。')
+      expect(r.body.error).toBe('今日は 300 回送ろうとしました（届かなかったものも数えます）。1日に送れる回数を超えるため、明日 0:00 からまた送れます。何も送っていません。')
       expect(sent.length).toBe(before + 1)
       expect(sendsOf(refusedDraft.id)).toEqual([])
       expect(stateOf(refusedDraft.id).state).toBe('draft')
@@ -2089,6 +2089,9 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
     setLevel('parties')
     const cc = await person('m-tanaka', 'GET', `/outbound/${mail.id}`)
     expect(cc.body.data.draft).toMatchObject({ id: mail.id, subject: `${subjectWord}のご案内`, body: '本文です。', state: 'sent' })
+    // Not theirs: the view says so, so their AI is never told they sent it (audit 2026-12-17 H01); the sender's says it is.
+    expect(cc.body.data.draft.byMe).toBe(false)
+    expect((await person('m-sato', 'GET', `/outbound/${mail.id}`)).body.data.draft.byMe).toBe(true)
     // Read-only: no write of a mail that is not theirs.
     expect((await person('m-tanaka', 'PUT', `/outbound/${mail.id}`, { expectedVersion: 1, subject: 'x' })).status).toBe(404)
     expect((await person('m-tanaka', 'POST', `/outbound/${mail.id}/discard`)).status).toBe(404)

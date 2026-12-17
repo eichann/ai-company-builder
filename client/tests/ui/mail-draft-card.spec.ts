@@ -160,3 +160,23 @@ test('drawn outside its consultation (とまり\'s 「頼んだこと」): the d
   await expect(list.locator('[data-not-mirrorable]')).toBeEmpty()
   expectNoPageErrors(state)
 })
+
+test('a colleague\'s Slack reply whose result is unknown, opened read-only: not 「あなたとして」, no thread to check, no 送られていた／送られていなかった', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card')
+  const card = page.locator('[role="group"][data-state="unknown"]').filter({ hasText: '承知しました。明日までにお送りします。' })
+  await expect(card).toContainText('元の Slack のスレッドへの、ほかの人の返事です。')
+  await expect(card).not.toContainText('あなたとして')
+  await expect(card).toContainText('届いたか分かりません（送った人が確かめます）。')
+  await expect(card).not.toContainText('Gmail')
+  await expect(card.getByRole('button', { name: '送られていた' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '送られていなかった' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('the member\'s own unknown mail on a card stored before the server said whose it is: still theirs to answer', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card')
+  const card = page.getByRole('group', { name: 'メール：前に保存したカード' })
+  await expect(card).toContainText('Gmail の送信済みを確かめてください')
+  await expect(card.getByRole('button', { name: '送られていた' })).toHaveCount(1)
+  expectNoPageErrors(state)
+})
