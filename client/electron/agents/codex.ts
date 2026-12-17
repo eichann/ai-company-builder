@@ -27,6 +27,8 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { checkInstalledCodex, type CodexVersionCheck } from './codex-version'
 import { withoutBrokerEnv } from '../../shared/broker-env'
+import { decidePrivateTurn, noteToolInput, noteToolResult, privateConfirmMessage, recordPrivateTurnConsent } from '../private-read-guard'
+import { agentShortLabel } from '../../shared/agents/registry'
 import { CODEX_SANDBOX_PROFILE, SANDBOX_MESSAGES, codexSandboxConfig } from '../../shared/agents/sandbox-policy'
 import { compactionTokens } from '../../shared/agents/context-compaction'
 
@@ -35,6 +37,11 @@ type StreamResult = Awaited<ReturnType<Model['doStream']>>
 type Part = StreamResult['stream'] extends ReadableStream<infer T> ? T : never
 type Usage = Extract<Part, { type: 'finish' }>['usage']
 type Request = Parameters<AgentConnection['createChatModel']>[0]
+/** A Codex turn stopped because it came to read a private folder (private-read-guard.ts `decidePrivateTurn`). */
+export const CODEX_PRIVATE_READ_STOP = 'この相談で非公開フォルダの内容を読んだため、ここで止めました。続けるときは、もう一度送ってください（公開の場所への書き込みや外部への送信をしてよいか、先に確認します）。'
+/** The member did not allow a marked Codex conversation to go on. */
+export const CODEX_PRIVATE_READ_DECLINED = '許可されなかったため、Codex はこの依頼を進めていません。'
+
 export type CodexTransport = Pick<CodexRpc, 'initialize' | 'request' | 'send' | 'close' | 'onMessage' | 'onFailure'>
 type RpcFactory = (env: Record<string, string>, overrides?: string[]) => CodexTransport
 const defaultRpc: RpcFactory = (env, overrides) => new CodexRpc(env, overrides)
@@ -139,11 +146,17 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       const reportRateLimits = (snapshot: unknown) => {
         if (!title && request.onEvent) request.onEvent({ type: 'rate-limits', update: previous => fromCodexRateLimits(snapshot, previous) })
       }
+      // What this conversation read from private folders (private-read-guard.ts); never for a title. See `stopForPrivateRead`.
+      const privateReads = title ? undefined : request.privateReads
+      const privateTurn = () => privateReads ? decidePrivateTurn(privateReads.state, agentShortLabel('codex')) : { ask: false as const }
       // Extra instructions while the turn runs: `turn/steer` adds input to the
       // active turn (it fails once that turn is over → sent as a new message).
       const steerTarget: SteerTarget | undefined = !title && request.steering ? {
         async send(text, accepted) {
           if (ended || !rpc || !threadId || !turnId) return 'not-delivered'
+          // Words relayed in may have marked the conversation just now (chat-turns.ts `wordsArrived`): they are not pushed
+          // into a turn that can no longer be asked; the turn stops and they go as the next turn, which asks first.
+          if (privateTurn().ask) { stopForPrivateRead(); return 'not-delivered' }
           try {
             await rpc.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text, text_elements: [] }] })
           } catch (error) {
@@ -200,6 +213,23 @@ function createModel(config: Config, request: Request, title = false, createRpc:
         emit({ type: 'finish', finishReason: { unified: 'other', raw: 'stopped-by-admin' }, usage: emptyUsage(), providerMetadata: { codex: { sessionId: threadId || '' } } })
         finish()
       }
+      // Private content → public places (private-read-guard.ts `decidePrivateTurn`): Codex's own writes and commands pass
+      // no hook of the app, so a conversation marked as having read a private folder asks before the turn goes on, and
+      // a turn that comes to read one (a command, a company file, another consultation's words, words relayed in) is
+      // stopped at once, visibly; the next turn asks. Never for a title.
+      function stopForPrivateRead() {
+        if (ended) return
+        console.log('[codex] Turn stopped: the conversation read a private folder')
+        if (threadId && turnId) rpc?.send({ id: `interrupt-${turnId}`, method: 'turn/interrupt', params: { threadId, turnId } })
+        for (const id of openText) emit({ type: 'text-end', id })
+        openText.clear()
+        const id = `private-read-stop-${crypto.randomUUID()}`
+        emit({ type: 'text-start', id })
+        emit({ type: 'text-delta', id, delta: `\n\n※ ${CODEX_PRIVATE_READ_STOP}` })
+        emit({ type: 'text-end', id })
+        emit({ type: 'finish', finishReason: { unified: 'other', raw: 'private-read' }, usage: emptyUsage(), providerMetadata: { codex: { sessionId: threadId || '' } } })
+        finish()
+      }
       function abort() {
         if (threadId && turnId) rpc?.send({ id: `interrupt-${turnId}`, method: 'turn/interrupt', params: { threadId, turnId } })
         finish(new Error('応答を停止しました。'))
@@ -220,6 +250,13 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       }
       const answerRequest = async (message: RpcMessage) => {
         const params = message.params || {}
+        // Marked meanwhile (an app tool, words relayed in): nothing more is allowed in this turn.
+        if (privateTurn().ask) {
+          const decisions = params.availableDecisions as unknown[] | undefined
+          rpc?.send({ id: message.id, result: message.method === 'item/permissions/requestApproval' ? { permissions: {}, scope: 'turn' } : { decision: !decisions || decisions.includes('decline') ? 'decline' : 'cancel' } })
+          stopForPrivateRead()
+          return
+        }
         if (message.method === 'item/commandExecution/requestApproval' || message.method === 'item/fileChange/requestApproval') {
           const approvalTool = message.method === 'item/commandExecution/requestApproval' ? 'Bash' : 'Write'
           if (stoppedKindOf(approvalTool)) {
@@ -277,6 +314,16 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             const version = await checkVersion(config.getShellEnv())
             if (!version.ok) throw new Error(version.message)
             if (ended) return
+            // Already marked: the member decides before Codex starts (it cannot be asked per write later).
+            const asked = privateTurn()
+            if (asked.ask) {
+              const answer = config.requestToolApproval && request.appSessionId
+                ? await whileMemberAnswers(() => config.requestToolApproval!('Codex', {}, crypto.randomUUID(), request.appSessionId, privateConfirmMessage(asked)))
+                : { approved: false }
+              if (ended) return
+              if (!answer.approved) throw new Error(`${asked.message}${CODEX_PRIVATE_READ_DECLINED}`)
+              recordPrivateTurnConsent(privateReads!.state)
+            }
             // The key broker's variables for this consultation (turnEnv) replace any of the same names.
             // A working folder has no `.git`: without this Codex reads only the folder it starts in.
             const rootOverride = request.projectRootMarker ? [`project_root_markers=${JSON.stringify([request.projectRootMarker])}`] : []
@@ -312,6 +359,13 @@ function createModel(config: Config, request: Request, title = false, createRpc:
                   return
                 }
                 recordCodexItem(toolEvents, message.method, item)
+                // What a command read (private-read-guard.ts): its words before it runs, the paths its output names after.
+                if (privateReads && item.type === 'commandExecution') {
+                  const itemCwd = (item as { cwd?: unknown }).cwd
+                  const cwd = typeof itemCwd === 'string' ? itemCwd : request.workingDirectory
+                  if (message.method === 'item/started') noteToolInput(privateReads.context, privateReads.state, 'Bash', { command: item.command ?? '' }, cwd)
+                  else noteToolResult(privateReads.context, privateReads.state, 'Bash', item.aggregatedOutput ?? '')
+                }
                 // Codex's re-summary is an item (`thread/compacted` is deprecated, and 0.167.0 no longer sent it: measured 2026-11-30).
                 if (item.type === 'contextCompaction' && message.method === 'item/completed') {
                   try { compaction?.onCompacted?.({}) } catch { /* side information only */ }
@@ -347,6 +401,8 @@ function createModel(config: Config, request: Request, title = false, createRpc:
                 finish()
               }
               if (message.method === 'error' && p.willRetry !== true) finish(new Error((p.error as { message?: string })?.message || 'Codexでエラーが発生しました。'))
+              // Marked during this turn (by the item above, an app tool, or words relayed in): stop before anything more.
+              if (!ended && privateTurn().ask) stopForPrivateRead()
             }
             if (!title && request.references) referenceMcp = await startReferenceMcp(request.references)
             if (!title && request.companyFiles && !ended) companyFilesMcp = await startCompanyFilesMcp(request.companyFiles)

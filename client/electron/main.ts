@@ -1654,6 +1654,9 @@ app.whenReady().then(async () => {
       carriesPrivateReads: (_companyId, conversationId) => {
         try { return tomariStore.finishingAnywhere(conversationId)?.readPrivate ?? false } catch { return false }
       },
+      // Words とまり put into a consultation (hand-off, 「伝える」) and the handed ones' words in とまり's 「渡した仕事の今」:
+      // their private-read mark comes along (chat-server.ts `wordsFrom`; a throw counts as words from one not known).
+      wordsFrom: (companyId, conversationId, messages) => tomariSession.wordsFrom(companyId, conversationId, messages),
       stepWriteArea: (companyId, conversationId) => {
         // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
         // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).

@@ -142,6 +142,14 @@ export interface ChatServerConfig extends AgentHost {
    * I16c): it is marked as having read one, every turn. A throw counts as yes. Absent: never.
    */
   carriesPrivateReads?: (companyId: string, conversationId: string) => boolean
+  /**
+   * The consultations whose words the app itself put into this conversation, outside any tool of its turn (とまり's
+   * hand-off and 「伝える」 into a consultation; the handed consultations' titles and questions in とまり's 「渡した仕事の今」).
+   * Asked at every turn and again when words are pushed into a running one; each reports to the one rule
+   * (`carryFromConsultation`), as a tool that read another consultation does. A throw: as words from a consultation not
+   * known. Absent: none.
+   */
+  wordsFrom?: (companyId: string, conversationId: string, messages: unknown) => readonly string[]
   createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink; onConsultationRead?: (consultationId: string) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
@@ -612,11 +620,20 @@ export async function startChatServer(config: ChatServerConfig) {
       if (carried) carryPrivateReads(privateState)
     }
     // Every tool that reads another consultation's words reports it here (audit F17): its private-read mark comes along.
-    const onConsultationRead = (consultationId: string) => carryFromConsultation(privateState, consultationId, {
+    const onConsultationRead = (consultationId: string | null) => carryFromConsultation(privateState, consultationId, {
       ...(companyId && config.carriesPrivateReads ? { carried: (id: string) => config.carriesPrivateReads!(companyId, id) } : {}),
       // Unknown private folders (offline, no context) count as some: fails closed.
       mayReadPrivate: () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 },
     })
+    // Words the app put here from other consultations (とまり's hand-off, relays, 「渡した仕事の今」): the same rule, every
+    // turn, whatever agent runs it — and again when words are pushed into this turn while it runs (`wordsArrived`).
+    const carryWordsFrom = () => {
+      if (!companyId || !appSessionId || !config.wordsFrom) return
+      let sources: readonly (string | null)[]
+      try { sources = config.wordsFrom(companyId, appSessionId, messages) } catch { sources = [null] }
+      for (const source of sources) onConsultationRead(source)
+    }
+    carryWordsFrom()
     const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal, onConsultationRead) : undefined
     if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const createdCompanyFiles = !aiTurnStep && connection.ownsConversation && companyId ? config.createCompanyFiles?.(companyId, companyRootPath, c.req.raw.signal) : undefined
@@ -834,7 +851,7 @@ export async function startChatServer(config: ChatServerConfig) {
       ? createAskUser(config.requestInteraction, appSessionId, authMode, injector) : undefined
     // Steering and next-prompt suggestions ride on the running turn.
     const turn = !aiTurnStep && appSessionId && connection.ownsConversation && (can.steering || can.promptSuggestions)
-      ? chatTurns.open(appSessionId, injector, { suggestions: can.promptSuggestions && promptSuggestions !== false }) : undefined
+      ? chatTurns.open(appSessionId, injector, { suggestions: can.promptSuggestions && promptSuggestions !== false, wordsArrived: carryWordsFrom }) : undefined
     // Usage limits and subagent progress reach the renderer as transient data
     // parts (useChat onData), never stored in the transcript.
     const onEvent = connection.ownsConversation && (can.rateLimits || can.subagentProgress)

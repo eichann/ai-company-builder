@@ -104,9 +104,10 @@ export function privateReadStateIfAny(appSessionId: string): PrivateReadState | 
  * tool inputs, so its seeding is lossy — Codex review), whenever the member may read a private folder at all
  * (`mayReadPrivate`; fails closed). A member who reads none is never asked.
  */
-export function carryFromConsultation(state: PrivateReadState, otherId: string, opts: { carried?: (conversationId: string) => boolean; mayReadPrivate: () => boolean }): void {
-  let reads = hasReadPrivate(conversations.get(otherId))
-  if (!reads && opts.carried) {
+export function carryFromConsultation(state: PrivateReadState, otherId: string | null, opts: { carried?: (conversationId: string) => boolean; mayReadPrivate: () => boolean }): void {
+  // null: words came from a consultation that cannot be named now (the record of it did not read) — as one not known.
+  let reads = otherId !== null && hasReadPrivate(conversations.get(otherId))
+  if (!reads && otherId !== null && opts.carried) {
     try { reads = opts.carried(otherId) } catch { reads = true }
   }
   if (!reads) {
@@ -315,6 +316,29 @@ export const CONSENT_NOTE = '許可すると、この会話ではこれ以降は
 /** The member's confirm for a decision that asks. */
 export function privateConfirmMessage(decision: { message: string }): string {
   return `${decision.message}${CONSENT_NOTE}`
+}
+
+/**
+ * An agent that cannot be asked before each write or send (Codex: its sandbox writes the whole working folder and runs
+ * its own commands, and no hook of the app sees them — `decidePrivateWrite` never runs for it). Once its conversation
+ * carries a private-read mark, the member is asked before the AI goes on at all — at the start of a turn, and a turn
+ * that reads one is stopped there (agents/codex.ts) — and 許可 covers both kinds for the rest of the conversation, as
+ * two answers to `decidePrivateWrite` would. Before any mark (or once both kinds are allowed) nothing is asked.
+ */
+export function decidePrivateTurn(state: PrivateReadState | undefined, agentLabel: string): PrivateWriteDecision {
+  if (!state || !hasReadPrivate(state)) return { ask: false }
+  if (state.consented?.has('write') && state.consented.has('send')) return { ask: false }
+  return { ask: true, kind: 'write', message: privateTurnMessage(agentLabel) }
+}
+
+/** The member allowed an agent of `decidePrivateTurn` to go on: both kinds, for the rest of the conversation. */
+export function recordPrivateTurnConsent(state: PrivateReadState): void {
+  recordPrivateConsent(state, 'write')
+  recordPrivateConsent(state, 'send')
+}
+
+export function privateTurnMessage(agentLabel: string): string {
+  return `${PREFIX}${agentLabel} は、公開の場所への書き込みや外部への送信の前に 1 つずつ確認できません。続けると、非公開の内容が確認なしで公開の場所に書かれたり外部に送られたりするおそれがあります。続けてよいか確認してください。`
 }
 
 const short = (command: string) => (command.length > 80 ? `${command.slice(0, 80)}…` : command)
