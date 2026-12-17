@@ -18,4 +18,5 @@ The hard rules, in one line each:
 - **`shared/core` depends on nothing** (no Node built-ins, packages, Electron, React, database or git).
 - **A test must guard something**, and each new guard is mutation-checked: remove or invert it and a test fails.
 - **`docs/` is never committed**: this is a public (AGPL) repository; durable knowledge goes into tests and code.
+- **Screen words are plain Japanese for non-engineers**: no Git, machine or jargon words; buttons say what happens, errors say what to do next (CLAUDE.md "Writing for members").
 - **The owner merges**: open a PR, wait for all CI checks; never merge, use admin overrides or enable auto-merge.
