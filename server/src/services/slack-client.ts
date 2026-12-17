@@ -219,7 +219,7 @@ export function createSlackClient(deps: SlackClientDeps) {
     }
     if (token) headers.authorization = `Bearer ${token}`
     const sent = await deps.upstream.send({
-      host: SLACK_HOST, method: 'POST', path: `/api/${method}`, headers,
+      host: SLACK_HOST, method: 'POST', path: `/api/${method}`, headers, credentialHeaders: token ? ['authorization'] : [],
       body: (async function* () { yield body })(),
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })

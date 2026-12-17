@@ -18,6 +18,14 @@ export interface UpstreamRequest {
    * `user-agent` the adapter adds ACB's (`ACB_USER_AGENT`); a caller's own is sent as is.
    */
   headers: Record<string, string>
+  /**
+   * The headers (names, any case) the caller put a key in — the service's own credential header, whatever its name
+   * (a plugin's or a relay service's `header`); empty when the request carries none (a key in a form body is the
+   * caller's to check). Staging's practice redirect refuses a request when any of these, or a usual credential
+   * header, holds a value that is not a practice key (`practice-real-secret`): a real key never reaches the practice
+   * copy, whichever header it travels in.
+   */
+  credentialHeaders: readonly string[]
   /** The request body, streamed; null for none. */
   body: AsyncIterable<Uint8Array> | null
   /** Hosts the company allowed to resolve to private addresses (explicit exception). */
