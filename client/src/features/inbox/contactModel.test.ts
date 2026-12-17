@@ -177,7 +177,7 @@ test('the reply box\'s draft marked 古いかも gets the line under the box; pu
   assert.deepEqual(contactLook(contact([reply()])).tidied, [])
 })
 
-// H09 (audit 12-17): the app has no list of the messages the member set aside, so neither the button's hint nor the line
+// the app has no list of the messages the member set aside, so neither the button's hint nor the line
 // after the press may send them to one (they undo it with ［取り消す］ on that line).
 test('［やることにしない］ never points to a list the app does not have', () => {
   const unsure = contactLook(contact([], [], { state: 'unsure', maySettle: true }))
