@@ -985,9 +985,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!built.ok) {
       // Files changed between the check above and the claim (nothing reads them in between today), or a stored version
       // that is no mail: nothing leaves.
-      logError('outbound-mail', 'approved mail not built', undefined, { message: d.mail.messageId, reason: built.reason })
+      const fileChanged = built.reason === 'file-changed'
+      logError('outbound-mail', fileChanged ? 'approved mail not built: a file changed' : 'approved mail not built: not a mail', undefined, { message: d.mail.messageId })
       if (!handle.outbound.finishSend(sendId, 'not-sent', built.reason, null, deps.clock.now())) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
-      return built.reason === 'file-changed'
+      return fileChanged
         ? refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
         : refuse('unavailable', SEND_NOT_BUILT_TEXT, { code: 'SEND_NOT_BUILT' })
     }
