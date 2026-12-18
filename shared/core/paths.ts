@@ -51,6 +51,38 @@ export function pathKey(path: string): string {
 }
 
 const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/gu
+
+/**
+ * Case pairs Unicode added after 15.0 (CaseFolding.txt 15.0 → 17.0), as
+ * [first capital, last capital, offset to its small letter]. JavaScript's case
+ * mapping comes from the runtime's ICU: Node 20.0 (engines: >=20) knows
+ * Unicode 15.0, Node 22.20 16.0, Electron 45 and node:20-slim 20.20.2 17.0.
+ * Without this table diskKey would depend on the runtime that runs it, and a
+ * runtime older than the newest macOS would call `꟒.md` / `ꟓ.md` two files
+ * while macOS 26 makes them one. An older macOS that does not know a capital
+ * refuses it as a file name (macOS 15: U+A7D2, U+A7D4), so folding it is the
+ * safe side there. Add the next Unicode version's pairs when a runtime moves.
+ */
+const NEWER_CASE_PAIRS: ReadonlyArray<readonly [number, number, number]> = [
+  [0x1C89, 0x1C89, 1], // Cyrillic TJE (16.0)
+  [0xA7CB, 0xA7CB, 0x0264 - 0xA7CB], // Latin capital ramshorn → ɤ (16.0)
+  [0xA7CC, 0xA7CC, 1], // Latin S with diagonal stroke (16.0)
+  [0xA7CE, 0xA7CE, 1], // Latin pharyngeal voiced fricative (17.0)
+  [0xA7D2, 0xA7D2, 1], // Latin double thorn (17.0)
+  [0xA7D4, 0xA7D4, 1], // Latin double wynn (17.0)
+  [0xA7DA, 0xA7DA, 1], // Latin lambda (16.0)
+  [0xA7DC, 0xA7DC, 0x019B - 0xA7DC], // Latin lambda with stroke → ƛ (16.0)
+  [0x10D50, 0x10D65, 0x20], // Garay (16.0)
+  [0x16EA0, 0x16EB8, 0x1B], // Beria Erfe (17.0)
+]
+const NEWER_CAPITAL_RE = /[ᲉꟋꟌ꟎꟒꟔ꟚꟜ\u{10D50}-\u{10D65}\u{16EA0}-\u{16EB8}]/gu
+
+function foldNewerCapital(c: string): string {
+  const cp = c.codePointAt(0)!
+  const pair = NEWER_CASE_PAIRS.find(([from, to]) => cp >= from && cp <= to)
+  return pair ? String.fromCodePoint(cp + pair[2]) : c
+}
+
 /**
  * Where a spelling lands on a case-insensitive disk: pathKey, then Unicode full
  * case folding (ſ → s, K (Kelvin) → k, ß and ẞ → ss, É → é, ﬁ → fi).
@@ -59,10 +91,18 @@ const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/gu
  * cased character on the Mac runners): `（1）` and `(1)`, half-width kana, ı and
  * i, and spellings that differ by a variation selector or joiner (⭐️ / ⭐,
  * 葛󠄀城 / 葛城) stay two files. Over-folding refuses ordinary names.
+ *
+ * Across macOS versions the key is on the safe side: two spellings that ANY
+ * supported macOS (13 and later) makes one file get one key, whatever Unicode
+ * the runtime knows (NEWER_CASE_PAIRS). Where an older macOS keeps them apart it
+ * is because it refuses the newer letter as a name at all (macOS 15: `꟒`).
  */
 export function diskKey(path: string): string {
   // Each piece on its own: JavaScript upper-cases ı to I, a disk does not.
-  return pathKey(path).split('ı').map(s => s.toLowerCase().toUpperCase().toLowerCase().normalize('NFC')).join('ı')
+  return pathKey(path)
+    .split('ı')
+    .map(s => s.toLowerCase().toUpperCase().toLowerCase().replace(NEWER_CAPITAL_RE, foldNewerCapital).normalize('NFC'))
+    .join('ı')
 }
 
 /**
