@@ -76,12 +76,18 @@ describe('Better Auth with the production settings', () => {
         body: JSON.stringify({ email: 'nobody@example.com', password: 'wrong-password', callbackURL: 'https://other.invalid/?q=給与の検索語ZQX1278' }),
       }))
       expect(r.status).toBe(403)
+      // A body type it does not take: refused with the header's text in Better Auth's own message.
+      const typed = await auth.handler(new Request('http://127.0.0.1:3001/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin: 'app://', 'content-type': 'text/x-salary-search-ZQX1278' }, body: 'x',
+      }))
+      expect(typed.status).toBeGreaterThanOrEqual(400)
     } finally {
       output.stop()
     }
     expect(output.text()).toContain('[auth] Better Auth reported a problem (its message is not printed)')
-    // (Better Auth's origin check also prints its own fixed "Invalid callbackURL" through a logger of its own: no value.)
-    for (const marker of ['ZQX1278', '給与', 'other.invalid']) expect(output.text(), marker).not.toContain(marker)
+    // Nothing of Better Auth's own words either (its global logger prints an API error's message when a level is set).
+    expect(output.lines.filter(l => !l.startsWith('[auth] '))).toEqual([])
+    for (const marker of ['ZQX1278', '給与', 'other.invalid', 'salary']) expect(output.text(), marker).not.toContain(marker)
   })
 
   it('takes its base URL from PUBLIC_URL, not from the request', async () => {

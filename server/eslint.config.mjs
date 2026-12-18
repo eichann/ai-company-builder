@@ -64,6 +64,7 @@ export default tseslint.config(
         { object: 'global', property: 'console', message: 'Log through src/lib/error-log.ts.' },
         { object: 'process', property: 'stdout', message: 'Log through src/lib/error-log.ts.' },
         { object: 'process', property: 'stderr', message: 'Log through src/lib/error-log.ts.' },
+        { object: 'process', property: 'emitWarning', message: 'Log through src/lib/error-log.ts.' },
       ],
     },
   },

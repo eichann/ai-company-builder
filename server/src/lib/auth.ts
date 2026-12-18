@@ -26,8 +26,8 @@ export const auth = betterAuth({
   database: authDb,
   // Better Auth's own lines quote what a request carried (a callback URL with its query, an error's text): only its
   // level reaches the shared log (#1278). Its messages are not printed.
+  // No `level`: with one set, Better Auth also prints an API error's message through its own global logger.
   logger: {
-    level: 'warn',
     log: level => logWarn('auth', 'Better Auth reported a problem (its message is not printed)', { level: logCode(level) }),
   },
   // PUBLIC_URL (required in production): never derived from a request's Host header.

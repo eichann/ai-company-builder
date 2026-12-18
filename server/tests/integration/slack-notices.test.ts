@@ -35,7 +35,7 @@ import { createSlackNotices, noticeDmText } from '../../src/services/slack-notic
 import type { Member } from '../../src/services/access'
 import { createFakeSlack, type FakeSlack } from '../fakes/slack/fake-slack'
 import { fakeUpstream } from '../helpers/fake-upstream'
-import { captureLogOutput, type LogOutput } from '../helpers/log-output'
+import { captureLogOutput, collectLines, type LogOutput } from '../helpers/log-output'
 
 const TS = '2026-11-01T00:00:00.000Z'
 // bob signs in to Slack as U0ONE, alice as U0TWO (the fake's seed: one@ / two@div.example).
@@ -86,7 +86,7 @@ beforeEach(async () => {
   const operatorStopped = async () => false
   oauth = createMemberOAuth({
     companyData: source, brokerVault, accounts, clock: systemClock, ids: randomIds, tokenDigest: sha256TokenDigest, isMember,
-    redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: w => warnings.push(w) },
+    redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: collectLines(warnings) },
   })
   const client = createSlackClient({
     companyData: source, slackData, brokerVault, upstream: fakeUpstream(fake.app), hmac: nodeHmacSigner, clock: systemClock, isMember,

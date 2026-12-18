@@ -475,7 +475,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
             outcome = 'error'
             throw new Error('the answer stopped partway') // the HTTP adapter prints a stream's error (and its cause): never the upstream's text
           } finally {
-            finish(bytes, usage, outcome)
+            try { finish(bytes, usage, outcome) } catch { log.warn('broker', 'relay: the call could not be recorded', { service: logId(req.service) }) } // never into the stream: the HTTP adapter prints its error
           }
         })(),
       }

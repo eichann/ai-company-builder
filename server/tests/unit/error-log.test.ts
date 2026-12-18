@@ -9,7 +9,7 @@
 import path from 'path'
 import ts from 'typescript'
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { errorKind, logAmount, logCode, logError, logId, logInfo, logRoute, logWarn } from '../../src/lib/error-log'
+import { errorKind, logAmount, logCode, logError, logId, logInfo, logLine, logRoute, logWarn } from '../../src/lib/error-log'
 
 const SECRET = '人事評価_極秘'
 
@@ -77,7 +77,8 @@ describe('ログに書けるのは決まった文と確かめた値だけ（#127
       `logInfo('x', fixed)`, // 12: a constant is a literal
       `logWarn('x', \`failed for \${folder}\` as const)`, // 13: a template with a hole, even \`as const\`
       `logInfo('x', 'reading failed', { [folder]: 1 })`, // 14: a key from data
-    ])).toEqual([6, 7, 8, 9, 10, 13, 14])
+      `logInfo('x', Math.random() > 0.5 ? 'reading' : \`failed for \${folder}\` as const)`, // 15: one member with a hole
+    ])).toEqual([6, 7, 8, 9, 10, 13, 14, 15])
   })
 
   it('値を作る関数は形を確かめる: 空白・スラッシュ・日本語の入った文字列は id にもコードにもならない', () => {
@@ -106,18 +107,25 @@ describe('ログに書けるのは決まった文と確かめた値だけ（#127
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const slipped = JSON.parse(JSON.stringify({ folder: `営業部/${SECRET}`, note: 'two words' })) as any
     logInfo('jobs', 'ran', slipped)
-    expect(lines).toEqual(['[jobs] ran folder=(unchecked) note=(unchecked)'])
+    logLine('jobs', JSON.parse(JSON.stringify([['two words'], `営業部/${SECRET}`, 3])))
+    expect(lines).toEqual(['[jobs] ran folder=(unchecked) note=(unchecked)', '[jobs] (unchecked) (unchecked) 3'])
   })
 
   it('スタックはコードの場所の行だけ: メッセージの中の「    at …」は出さない', () => {
     const lines: string[] = []
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')) })
-    const err = new Error('first')
-    // The stack kept from another message: its second line looks like a frame but names a file a member wrote.
-    err.stack = `Error: other\n    at ${SECRET}.txt\n    at readThing (/app/src/services/x.ts:10:5)\n    at /app/src/y.ts:3:1`
+    // A message whose lines look like frames: only real code locations after it are printed.
+    const err = new Error(`first\n    at ${SECRET} (/data/${SECRET}.md:13:4)`)
+    err.stack = `Error: ${err.message}\n    at ${SECRET}.txt\n    at readThing (/app/src/services/x.ts:10:5)\n    at /app/src/y.ts:3:1`
     logError('x', 'failed', err)
-    expect(lines.join('\n')).not.toContain(SECRET)
-    expect(lines.join('\n')).toContain('    at readThing (/app/src/services/x.ts:10:5)')
-    expect(lines.join('\n')).toContain('    at /app/src/y.ts:3:1')
+    // The stack kept from another message cannot be told apart from it: no frame at all.
+    const other = new Error('second')
+    other.stack = `Error: other\n    at ${SECRET} (/data/${SECRET}.md:13:4)\n    at readThing (/app/src/services/x.ts:10:5)`
+    logError('x', 'failed again', other)
+    const out = lines.join('\n')
+    expect(out).not.toContain(SECRET)
+    expect(lines[0]).toContain('    at readThing (/app/src/services/x.ts:10:5)')
+    expect(lines[0]).toContain('    at /app/src/y.ts:3:1')
+    expect(lines[1]).toBe('[x] failed again: Error')
   })
 })

@@ -33,7 +33,9 @@ export type LogFields = Readonly<Record<string, LogSafe | null | undefined>>
  * A string literal (or a union of them), never a `string` built at run time — nor a template type with a hole
  * (`\`failed for ${string}\``, what `as const` makes of a template): a record keyed by such a type has no required key.
  */
-export type Fixed<S extends string> = S & (NoFields extends Record<S, 1> ? never : unknown)
+export type Fixed<S extends string> = S & (true extends HasHole<S> ? never : unknown)
+/** `true` for a member of `S` that is `string` or a template with a hole (checked member by member). */
+type HasHole<S extends string> = S extends unknown ? (NoFields extends Record<S, 1> ? true : false) : never
 /** No fields (the default). */
 export type NoFields = Record<never, never>
 /** Fields whose keys are written in the code: `{ [text]: 1 }` (keys of any string) does not compile. */
@@ -107,8 +109,15 @@ function frames(err: unknown): string[] {
   if (!(err instanceof Error) || typeof err.stack !== 'string') return []
   // The stack starts with "<name>: <message>", and a message may span lines (git's stderr).
   const head = `${err.name}: ${err.message}`
-  const rest = err.stack.startsWith(head) ? err.stack.slice(head.length) : err.stack.slice(err.stack.indexOf('\n    at ') + 1 || err.stack.length)
+  // A stack that does not start with this message (kept from another one) cannot be told apart from it: none printed.
+  if (!err.stack.startsWith(head)) return []
+  const rest = err.stack.slice(head.length)
   return rest.split('\n').filter(line => FRAME_SHAPE.test(line)).slice(0, MAX_FRAMES).map(line => `    ${line.trim()}`)
+}
+
+/** A string as checked when it was made; anything else (a value that came through `any`) is not printed. */
+function shownText(value: unknown): string {
+  return typeof value === 'string' && (PRINTED_SHAPE.test(value) || value === NO_ROUTE) ? value : '(unchecked)'
 }
 
 /** `key=value` for each field; a key that is not a plain name (`{ [text]: 1 }`) is left out. */
@@ -117,7 +126,7 @@ function fieldParts(fields: LogFields = {}): string[] {
   for (const [key, value] of Object.entries(fields)) {
     if (value === null || value === undefined || !KEY_SHAPE.test(key)) continue
     const shown = typeof value === 'number' || typeof value === 'boolean' ? String(value)
-      : typeof value === 'string' && (PRINTED_SHAPE.test(value) || value === NO_ROUTE) ? value : '(unchecked)'
+      : shownText(value)
     parts.push(`${key}=${shown}`)
   }
   return parts
@@ -125,7 +134,7 @@ function fieldParts(fields: LogFields = {}): string[] {
 
 /** The text of a positional line (what `logLine` prints; tests compare it). */
 export function logLineText<T extends string, F extends LogFields = NoFields>(tag: Fixed<T>, head: readonly LogSafe[], fields?: Fields<F>): string {
-  const shown = head.map(v => (typeof v === 'string' && !PRINTED_SHAPE.test(v) && v !== NO_ROUTE ? '(unchecked)' : String(v)))
+  const shown = head.map(v => (typeof v === 'number' || typeof v === 'boolean' ? String(v) : shownText(v)))
   return [`[${tag}]`, ...shown, ...fieldParts(fields)].join(' ')
 }
 
