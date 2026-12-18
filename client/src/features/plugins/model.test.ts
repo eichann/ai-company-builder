@@ -36,8 +36,8 @@ test('① a tab only for a plugin that declares one; one id per plugin whatever 
 })
 
 test('② the peek lists the task list items of its group whose type implements its interface', () => {
-  const items = [item('a', 'mine', ['request']), item('b', 'acceptance', ['request']), item('c', 'others', ['request']),
-    item('d', 'mine', ['outside_event']), item('e', 'mine'), item('f', 'ai', ['request'])]
+  const items = [item('a', 'mine', ['work']), item('b', 'acceptance', ['work']), item('c', 'others', ['work']),
+    item('d', 'mine', ['outside_event']), item('e', 'mine'), item('f', 'ai', ['work'])]
   assert.deepEqual(peekItems(PLANNING.peek, items).map(i => i.id), ['a', 'b'])
   assert.deepEqual(peekItems({ implements: 'work', stateGroup: 'waiting' }, items).map(i => i.id), ['c'])
   assert.deepEqual(peekItems({ implements: 'work', stateGroup: 'ai_turn' }, items).map(i => i.id), ['f'])

@@ -96,10 +96,10 @@ const item = (id: string, title: string, turn: TaskListItem['turn'], impl?: stri
   turn, waitingFor: null, personal: false, own: false, actingFor: null, bundle: null, finishedAt: null, ...(impl ? { implements: impl } : {}),
 })
 const TASKS = MANUAL ? [
-  item('task-aaa111', 'A社に見積を出す', 'mine', ['request']),
+  item('task-aaa111', 'A社に見積を出す', 'mine', ['work']),
 ] : [
-  item('task-aaa111', '台本を確認する', 'mine', ['request']),
-  item('task-bbb222', '出演者に連絡', 'others', ['request']),
+  item('task-aaa111', '台本を確認する', 'mine', ['work']),
+  item('task-bbb222', '出演者に連絡', 'others', ['work']),
   item('meeting-ccc333', '定例会議', 'mine', ['outside_event']),
 ]
 const ENTRIES = MANUAL ? [
