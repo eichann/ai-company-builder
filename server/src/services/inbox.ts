@@ -378,7 +378,7 @@ export function createInboxService(deps: InboxDeps) {
     const handle = handleOf(member.companyId)
     const row = handle.records.byIds([recordId])[0]
     if (!row || row.type !== type) return null
-    const read = readRow(recordReader(member, handle.scopes.listWithRules(), deps.concerned), handle.records, row)
+    const read = readRow(recordReader(member, handle.scopes.listWithRules(), deps.concerned), member, handle.records, row)
     switch (read.kind) {
       case 'readable': return { handle, row: openReadable(read.proof, member, recordId) }
       case 'who-and-when-only': return null
@@ -450,7 +450,7 @@ export function createInboxService(deps: InboxDeps) {
   function replyCheckTasks(member: Member, handle: CompanyData, interactionId: string) {
     const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const ids = handle.records.candidates({ types: ['task'], link: { name: 'interaction', id: interactionId } }, 50).map(r => r.id)
-    return readableRows(reader, handle.records, handle.records.byIds(ids))
+    return readableRows(reader, member, handle.records, handle.records.byIds(ids))
       .filter(r => r.type === 'task')
       .map(r => ({ row: r, ...fieldsOf(handle, r.id) }))
       .filter(t => t.fields.assignee === member.userId && REPLY_CHECK_TASK_STATES.includes(t.state ?? ''))
@@ -542,7 +542,7 @@ export function createInboxService(deps: InboxDeps) {
   function itemView(member: Member, handle: CompanyData, row: RecordRow): InboxItemView {
     const { state, version, fields } = fieldsOf(handle, row.id)
     const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
-    const live = (ids: string[]) => readableRows(reader, handle.records, handle.records.byIds(ids))
+    const live = (ids: string[]) => readableRows(reader, member, handle.records, handle.records.byIds(ids))
     const tasks = live(handle.records.candidates({ types: ['task'], link: { name: 'interaction', id: row.id } }, 20).map(r => r.id))
     const requests = replyRequestsOf(handle, row.id)
     const readableRequests = new Set(live(requests.map(r => r.id)).map(r => r.id))
@@ -1667,7 +1667,7 @@ export function createInboxService(deps: InboxDeps) {
       if (!handle.records.settings().enabled) return disabled()
       const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const rows = handle.records.candidates({ types: ['interaction'], states: ['excluded'], fields: [{ name: 'assignee', values: [member.userId] }] }, 500)
-      const full = readableRows(reader, handle.records, handle.records.byIds(rows.map(r => r.id)))
+      const full = readableRows(reader, member, handle.records, handle.records.byIds(rows.map(r => r.id)))
       const items: SetAsideItem[] = full.map(row => {
         const { fields } = fieldsOf(handle, row.id)
         const last = [...handle.records.ledger(row.id)].reverse().find(e => e.toState === 'excluded')
@@ -1686,7 +1686,7 @@ export function createInboxService(deps: InboxDeps) {
       const handle = handleOf(member.companyId)
       if (!handle.records.settings().enabled) return disabled()
       const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
-      const rows = readableRows(reader, handle.records, handle.records.byIds(handle.records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).map(r => r.id)))
+      const rows = readableRows(reader, member, handle.records, handle.records.byIds(handle.records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).map(r => r.id)))
       const sums = recordSummaries(handle.records, rows, undefined, undefined, reader)
       return ok({ records: rows.map(r => sums.get(r.id)).filter((s): s is RecordSummary => !!s).slice(0, 200) })
     },

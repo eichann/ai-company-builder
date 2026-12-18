@@ -439,7 +439,8 @@ export function creating(ctx: EngineContext) {
         .some(r => MESSAGE_SOURCE_TYPES.includes(r.type))) {
         fromMessage = placeFromMessageForAi(member, { pluginType: isPluginType, members, folder, companySaid })
         if (fromMessage === null) return bad(AI_FROM_MESSAGE_OWN_ONLY.error, AI_FROM_MESSAGE_OWN_ONLY.code)
-        personalOwner = writtenPlaceOf(fromMessage, member).personalOwner
+        // So that nothing below gives it a parent's, a meeting's or a default place; the place written is decided once, below.
+        personalOwner = fromMessage.owner
       }
       // Made from a members-only meeting: members-only too — the meeting's list and the people named
       // here (records.md "Members-only records"); never placed wider by the system.

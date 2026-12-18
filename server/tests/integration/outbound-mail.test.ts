@@ -2470,11 +2470,21 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
 
     it('返信が合流しても、受け取っていない人には本文が見えない（#1270 F01）— 田中, a party their reply did not reach: the card, the thread, the inbox and the record answer give her nothing of it, and no log line names it', async () => {
       setLevel('parties_notice')
+      // Their reply joins the sent mail's 「やりとり」: it reaches 佐藤 (its reporter) and 加藤 (its CC), not 田中 (on the sent
+      // mail's CC only). Its own message, so the test stands alone.
+      expect(services.inbox.receive(CO, 'm-sato', {
+        channel: 'email', messageId: `<answer-${Math.random()}@a-corp.example>`, references: [ownId], sourceRef: 'gmail:answer-joined',
+        occurredAt: new Date().toISOString(), subject: `Re: ${subjectWord}のお返事のお願い`, from: { address: GOOGLE_SEED.customerSuzuki },
+        to: [{ address: EMAILS['m-sato'] }], cc: [{ address: EMAILS['m-kato'] }],
+      })).toBe('continued')
       const tanaka = memberOf('m-tanaka')
       const logsBefore = logLines.length
-      // The 「連絡」 card and the original thread: the same answer as a record that does not exist.
+      // The 「連絡」 card, the inbox's item and the original thread: the same answer as a record that does not exist.
       expect(services.contactThreads.view(tanaka, receipt2).ok).toBe(false)
       expect(services.contactThreads.view(tanaka, rr).ok).toBe(false)
+      const inboxItem = services.inbox.item(tanaka, receipt2)
+      expect(inboxItem.ok).toBe(false)
+      expect(JSON.stringify(inboxItem)).not.toContain(subjectWord)
       const thread = await services.threads.thread(tanaka, receipt2)
       expect(thread.ok === false && thread.body.code).toBe('THREAD_NOT_FOUND')
       // The record answer is the who-and-when-only row: exactly the allowed keys and fields, nothing of their words.

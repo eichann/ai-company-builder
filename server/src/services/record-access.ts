@@ -132,8 +132,10 @@ export const MAIL_DERIVED_TYPES: readonly string[] = ['reply_request']
 export const asksRule = (type: string): boolean => CONCERNED_TYPES.has(type) || type === MAIL_RECEIPT_TYPE || MAIL_DERIVED_TYPES.includes(type)
 
 export interface RecordReader {
-  /** Whom it reads for (`readable-row.ts` binds a checked row to them). */
+  /** Whom it reads for (`readable-row.ts` checks a checked row is made for them). */
   readonly member: Member
+  /** Built with `BY_PLACE`: it answers about a place, never about what may be shown (`readable-row.ts` refuses it). */
+  readonly placeOnly: boolean
   record(row: RecordAccessRow): boolean
   /**
    * Readable only as a reduced view (`ConcernedCheck.stub`): `record` says false for it, so a road that does not ask
@@ -181,6 +183,7 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   const asks = (r: RecordAccessRow): boolean => asksRule(r.type)
   return {
     member: { companyId: member.companyId, userId: member.userId, role: member.role },
+    placeOnly: concerned === BY_PLACE,
     record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
     stub: r => concerns !== null && !!concerns.stub && asks(r) && inAudience(r.audience, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
     prime: rows => {

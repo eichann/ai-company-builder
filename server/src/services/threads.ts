@@ -163,7 +163,7 @@ export function createThreadService(deps: ThreadServiceDeps) {
       if (!id) return null
       const row = handle.records.byIds([id])[0]
       if (!row) return null
-      const read = readRow(reader, handle.records, row)
+      const read = readRow(reader, member, handle.records, row)
       switch (read.kind) {
         case 'readable': return openReadable(read.proof, member, id)
         case 'who-and-when-only': return null

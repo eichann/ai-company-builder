@@ -173,7 +173,7 @@ const MAIL_READ_FILES = {
   'server/src/services/inbox.ts': 2,
 }
 
-test('メールの読み出しは、確かめた行を返す関数を通す（true/false の読み方を新しく足すと落ちる）', () => {
+test('メールの読み出しのファイルに true/false の読み方を足すと落ちる（読み出しは確かめた行を返す関数を通す）', () => {
   const found = findUnguarded(serverProgram(), { inFile: f => Object.keys(MAIL_READ_FILES).some(m => path.resolve(f) === path.join(ROOT, m) || f.endsWith(m)) })
   const counts = Object.fromEntries(Object.keys(MAIL_READ_FILES).map(f => [f, found.filter(x => x.file === f && x.kind === 'record-read-boolean').length]))
   assert.deepEqual(counts, MAIL_READ_FILES, found.filter(x => x.kind === 'record-read-boolean').map(x => `${x.file}:${x.line} ${x.text}`).join('\n'))

@@ -5,8 +5,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { concernedReadingOf } from '../../src/services/approval-access'
-import { recordReader } from '../../src/services/record-access'
-import { openReadable, readRow, readableRows, whoAndWhenOnlySummary, type ReadableRow } from '../../src/services/readable-row'
+import { BY_PLACE, recordReader } from '../../src/services/record-access'
+import { openReadable, readRow, readableRows, whoAndWhenOnlySummary, type ReadableRow, type WhoAndWhenField } from '../../src/services/readable-row'
 import { placeFromMessageForAi, writtenPlaceOf } from '../../src/services/record-engine/ai-placement'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { RecordRow, RecordStateRow } from '../../src/ports/records'
@@ -58,7 +58,7 @@ const readerOf = (m: typeof alice) => recordReader(m, open, rule)
 
 describe('確かめた行（読めると確かめた行）', () => {
   it('確かめた行は、確かめた本人にしか開けない（ほかの人・ほかの会社・ほかの記録には使い回せない）— a proof opens only for its member and its record', () => {
-    const read = readRow(readerOf(alice), records, MAIL)
+    const read = readRow(readerOf(alice), alice, records, MAIL)
     expect(read.kind).toBe('readable')
     if (read.kind !== 'readable') return
     expect(openReadable(read.proof, alice, MAIL.id)).toBe(MAIL)
@@ -68,7 +68,7 @@ describe('確かめた行（読めると確かめた行）', () => {
   })
 
   it('写した証明や作った証明では、何も開けない — a copied or made-up proof opens nothing', () => {
-    const read = readRow(readerOf(alice), records, MAIL)
+    const read = readRow(readerOf(alice), alice, records, MAIL)
     if (read.kind !== 'readable') throw new Error('expected readable')
     // A test may build a fake one to show it is refused; in src the lint refuses this cast (gates.mjs).
     const copied = { ...read.proof } as ReadableRow
@@ -77,13 +77,19 @@ describe('確かめた行（読めると確かめた行）', () => {
   })
 
   it('消した記録は、だれにも読めない — a removed row is none', () => {
-    expect(readRow(readerOf(alice), records, { ...MAIL, removedAt: '2026-12-18T02:00:00.000Z' }).kind).toBe('none')
+    expect(readRow(readerOf(alice), alice, records, { ...MAIL, removedAt: '2026-12-18T02:00:00.000Z' }).kind).toBe('none')
+  })
+
+  it('ほかの人の読み手や、場所だけを見る読み手では、確かめた行を作れない — another member\'s reader, or one that asks the place alone, makes no checked row', () => {
+    expect(() => readRow(readerOf(alice), bob, records, MAIL)).toThrow(/another member/)
+    expect(() => readRow(readerOf(alice), { ...alice, companyId: 'co-b' }, records, MAIL)).toThrow(/another member/)
+    expect(() => readRow(recordReader(bob, open, BY_PLACE), bob, records, MAIL)).toThrow(/places alone/)
   })
 })
 
 describe('誰からいつだけの行', () => {
   it('当事者でない人には、送ったメールは「誰が・いつ」だけ。件名・本文・宛先・添付は見えない — a member who is not a party gets who and when only', () => {
-    const read = readRow(readerOf(bob), records, MAIL)
+    const read = readRow(readerOf(bob), bob, records, MAIL)
     expect(read.kind).toBe('who-and-when-only')
     if (read.kind !== 'who-and-when-only') return
     const shown = JSON.stringify(read.row)
@@ -99,24 +105,27 @@ describe('誰からいつだけの行', () => {
     expect(shown.fields).toEqual({ requested_by: 'u-alice', sent_at: '2026-12-18T01:00:00.000Z', channel: 'email' })
     expect(shown.summary).toBe('')
     expect(shown.path).toBeNull()
+    // The type's list of fields is the rule's list (`WhoAndWhenField` and `MAIL_STUB_FIELDS`).
+    const typed: Record<WhoAndWhenField, true> = { requested_by: true, assignee: true, sent_at: true, channel: true, occurred_at: true }
+    expect(Object.keys(typed).sort()).toEqual([...MAIL_STUB_FIELDS].sort())
   })
 
   it('一覧でも、全部読める行だけが中身つきで返る — a list keeps only rows read in full', () => {
-    expect(readableRows(readerOf(bob), records, [MAIL, APPROVAL]).map(r => r.id)).toEqual([])
-    expect(readableRows(readerOf(alice), records, [MAIL]).map(r => r.id)).toEqual([MAIL.id])
+    expect(readableRows(readerOf(bob), bob, records, [MAIL, APPROVAL]).map(r => r.id)).toEqual([])
+    expect(readableRows(readerOf(alice), alice, records, [MAIL]).map(r => r.id)).toEqual([MAIL.id])
   })
 })
 
 describe('承認とメールの読み方（判定はメールの領域、承認はそれを呼ぶだけ）', () => {
   it('承認者は承認に要る中身だけ見える。承認できる人でも、当事者でないメールは「送ったこと」まで — the approver reads the request, not the mail', () => {
-    expect(readRow(readerOf(approver), records, APPROVAL).kind).toBe('readable')
-    expect(readRow(readerOf(approver), records, MAIL).kind).toBe('who-and-when-only')
+    expect(readRow(readerOf(approver), approver, records, APPROVAL).kind).toBe('readable')
+    expect(readRow(readerOf(approver), approver, records, MAIL).kind).toBe('who-and-when-only')
     // And someone who is not among the request's people does not read the request at all.
-    expect(readRow(readerOf(bob), records, APPROVAL).kind).toBe('none')
+    expect(readRow(readerOf(bob), bob, records, APPROVAL).kind).toBe('none')
   })
 
   it('送った人は、自分のメールを全部読める — the sender reads all of it', () => {
-    expect(readRow(readerOf(alice), records, MAIL).kind).toBe('readable')
+    expect(readRow(readerOf(alice), alice, records, MAIL).kind).toBe('readable')
   })
 })
 
