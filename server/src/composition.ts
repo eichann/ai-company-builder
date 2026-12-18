@@ -158,7 +158,7 @@ import { createApprovalService } from './services/approvals'
 import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
 
-import { builtinBrokerService, relayCredentialValue } from '../shared/core/key-broker'
+import { builtinBrokerService } from '../shared/core/key-broker'
 import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
 import { googleCalendarWritable } from './services/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
@@ -700,9 +700,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     reveal: (companyId, keyId) => brokerVault.reveal(companyId, keyId),
     credential: (companyId, service) => {
       const builtin = builtinBrokerService(service)
-      if (builtin) return { header: builtin.credential, value: key => builtin.credential === 'authorization' ? `Bearer ${key}` : key }
+      if (builtin) return { header: builtin.credential, format: builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}' }
       const relay = keyBroker.relayService(companyId, service)
-      return relay ? { header: relay.header, value: key => relayCredentialValue(relay.format, key) } : null
+      return relay ? { header: relay.header, format: relay.format } : null
     },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     nowMs: () => shared.clock.nowMs(),

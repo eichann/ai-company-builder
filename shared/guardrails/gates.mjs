@@ -20,6 +20,7 @@ export const GATES = [
   { file: 'shared/core/mail-visibility.ts', types: [] },
   { file: 'server/src/services/google-client.ts', types: [] },
   { file: 'server/src/adapters/upstream-practice.ts', types: [] },
+  { file: 'server/src/ports/opened-secret.ts', types: ['OpenedSecret', 'SecretsPlaced'] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */

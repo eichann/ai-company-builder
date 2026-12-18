@@ -42,8 +42,12 @@ import type { PluginInstallRow } from '../ports/plugins'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { ActivePlugin } from './plugins'
 import { readLimited } from '../lib/read-limited'
+import { withSecretHeader, type OpenedSecret } from '../ports/opened-secret'
 
 /** One outside id as it may appear in a path (a plain id: `EXTERNAL_ID_RE`). */
+
+/** A service's credential header and how the key is written in it (`{key}` is the key). */
+export interface PluginCredential { header: string; format: string }
 export { EXTERNAL_ID_RE }
 
 export type ConnectorEndpoint = PluginEndpointName | 'account_info'
@@ -137,9 +141,10 @@ export type ConnectorResult =
 export interface PluginConnectorDeps {
   upstream: UpstreamClient
   /** The company key's value (key broker vault), or null. */
-  reveal: (companyId: string, keyId: string) => Promise<string | null>
+  reveal: (companyId: string, keyId: string) => Promise<OpenedSecret | null>
   /** How the service's key travels: the header and its value for a key. */
-  credential: (companyId: string, service: string) => { header: string; value: (key: string) => string } | null
+  /** The service's credential header and how the key is written in it (`Bearer {key}`; `{key}` is the key). */
+  credential: (companyId: string, service: string) => PluginCredential | null
   sleep: (ms: number) => Promise<void>
   nowMs: () => number
 }
@@ -231,7 +236,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
   /** The attempts of one call: pace, precheck, the key revealed right then, the answer, retries for reads. */
   async function attempts(companyId: string, plugin: ActivePlugin, r: {
     method: string; path: string; isRead: boolean; isSearch: boolean; perMinute: number | null; body: unknown
-    credential: { header: string; value: (key: string) => string }; headers: Record<string, string>; errorCodes: boolean; onSend?: () => void
+    credential: PluginCredential; headers: Record<string, string>; errorCodes: boolean; onSend?: () => void
     lastCheck?: () => string | null
   }, precheck: () => Promise<string | null>): Promise<ConnectorResult> {
     const { method, path, isRead, credential } = r
@@ -251,12 +256,14 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       const last = () => r.lastCheck?.() ?? (precheck as Precheck).now?.() ?? null
       const late = last()
       if (late) return { ok: false, kind: 'not-sent', reason: late }
-      const headers: Record<string, string> = { accept: 'application/json', ...r.headers, [credential.header]: credential.value(key), 'accept-encoding': 'identity' }
-      if (body) { headers['content-type'] = 'application/json'; headers['content-length'] = String(body.byteLength) }
+      const plain: Record<string, string> = { accept: 'application/json', ...r.headers, 'accept-encoding': 'identity' }
+      if (body) { plain['content-type'] = 'application/json'; plain['content-length'] = String(body.byteLength) }
+      // The key goes in through the one function that writes down where (ports/opened-secret.ts, #1280).
+      const { headers, secrets } = withSecretHeader(plain, credential.header, key, credential.format)
       const controller = new AbortController()
       r.onSend?.()
       const sent = await deps.upstream.send({
-        host: plugin.manifest.baseUrl.host, method, path, headers, credentialHeaders: [credential.header],
+        host: plugin.manifest.baseUrl.host, method, path, headers, secrets,
         body: body ? (async function* () { yield body })() : null,
         allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         // Once more in the way out, after its host lookup (an await this module cannot see).
@@ -333,7 +340,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       if (actor.emailHeader && call.actor.email) headers[actor.emailHeader.toLowerCase()] = call.actor.email
       return attempts(companyId, plugin, {
         method: call.method, path, isRead: call.idempotencyKey === undefined, isSearch: false, perMinute: limits?.perMinute ?? null, body: call.body,
-        credential: { header: auth.header.toLowerCase(), value: key => (auth.format === 'bearer' ? `Bearer ${key}` : key) }, headers, errorCodes: true, onSend: call.onSend,
+        credential: { header: auth.header.toLowerCase(), format: auth.format === 'bearer' ? 'Bearer {key}' : '{key}' }, headers, errorCodes: true, onSend: call.onSend,
         lastCheck: call.lastCheck,
       }, precheck)
     },
