@@ -207,3 +207,15 @@ test('the watch tells a review\'s kept answer only — not a GET that lists fres
   await watch.refreshNow('co')
   assert.equal(told.length, 1)
 })
+
+test('the member\'s own day limit for the company replaces the 2 (0: none at all; 3: a third one)', () => {
+  const run = (perDay: number | undefined) => {
+    const shown: string[] = []
+    const d = createInsightsDesktop({ notify: (_t, _b, companyId) => shown.push(companyId), store: memoryStore(), log: quiet, perDay: () => perDay })
+    for (let n = 1; n <= 4; n++) d.reviewed('co', reviewed([item(n)], { checkedAt: `2026-11-30T1${n}:00` }))
+    return shown.length
+  }
+  assert.equal(run(undefined), 2)
+  assert.equal(run(0), 0)
+  assert.equal(run(3), 3)
+})

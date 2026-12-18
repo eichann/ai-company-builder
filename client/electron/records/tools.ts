@@ -58,6 +58,7 @@ import { RECORD_ID_RE } from '../../../shared/core/records'
 import { JOB_PROPOSAL_INSTRUCTIONS, JOB_PROPOSAL_PLACES_TOOL, jobCandidateSummaryForAi, jobProposalRefusalForAi, jobProposalToolSpecs } from './job-proposal-tools'
 import { isJobCandidateId } from '../../../shared/core/job-proposals'
 import { JOB_PROPOSAL_CARD } from '../../shared/job-proposals'
+import { RECORD_MENTION_INSTRUCTIONS } from '../../shared/record-mentions'
 
 export const RECORDS_SERVER = 'acb_records'
 export const recordToolId = (name: string) => `mcp__${RECORDS_SERVER}__${name}`
@@ -81,6 +82,13 @@ export interface RecordToolDescriptor {
    * search"): a hidden records_create once made the AI tell the member it could not add a task.
    */
   onDemand?: boolean
+  /**
+   * Only reads: changes nothing anywhere (no record, no import from an outside system, no file) and shows no card, so a
+   * read-only sub-agent may call it (chat-and-agents.md "Sub-agents"). `readOnly` is the MCP hint for the outside system
+   * and is not enough: a connector's 「取り込む」 is readOnly yet writes the record. The app's own housekeeping (an index
+   * brought up to date, a damaged file put back from its backup) is not a change.
+   */
+  pureRead?: true
 }
 
 /** Types whose actions are always loaded (the rest are on demand): what members ask the AI for most. */
@@ -213,19 +221,19 @@ const enc = encodeURIComponent
 
 const LOOKUPS: RecordToolSpec[] = [
   {
-    name: 'records_my_turn', readOnly: true, schema: z.object({}).strict(),
+    name: 'records_my_turn', readOnly: true, pureRead: true, schema: z.object({}).strict(),
     display: recordToolDisplay('records_my_turn'),
     description: '「あなたの番」：このメンバーが次に動く依頼（タスクなど）の一覧。状態・担当・期限はサーバーの記録が正で、ファイルには書かれていない。\nThe member\'s turn: requests (tasks…) waiting for them. State, assignee and due date live on the server, never in files.',
     request: () => ({ method: 'GET', path: '/my-turn' }),
   },
   {
-    name: 'records_ai_turn', readOnly: true, schema: z.object({}).strict(),
+    name: 'records_ai_turn', readOnly: true, pureRead: true, schema: z.object({}).strict(),
     display: recordToolDisplay('records_ai_turn'),
     description: '「AI の番」：このメンバーが担当の記録のうち、AI だけができる操作が残っているもの（例：届いた議事録を読み始める）。\nThe AI\'s turn: the member\'s records waiting for an action only the AI does (e.g. minutes that arrived and wait to be read).',
     request: () => ({ method: 'GET', path: '/ai-turn' }),
   },
   {
-    name: 'records_query', readOnly: true,
+    name: 'records_query', readOnly: true, pureRead: true,
     display: recordToolDisplay('records_query'),
     schema: z.object({
       type: z.string().max(40).optional(), implements: z.string().max(40).optional(),
@@ -247,19 +255,19 @@ const LOOKUPS: RecordToolSpec[] = [
     request: input => ({ method: 'POST', path: '/query', body: input }),
   },
   {
-    name: 'records_get', readOnly: true, schema: z.object({ id }).strict(),
+    name: 'records_get', readOnly: true, pureRead: true, schema: z.object({ id }).strict(),
     display: recordToolDisplay('records_get'),
     description: '記録を1件、つながりと一緒に読む。version は操作のときの expectedVersion に使う。fromOldConnection: true の記録は前のつなぎ先から取り込んだもの（いまは使われていない）：操作も最新化もできない。links のうち path を持つものはつながったファイル（会社のフォルダの中のパス。名前だけで中身は入っていない）：中身が要るときは、ふだんの道具でそのファイルを読む（メンバーが見られるものだけ）。broken: true は、会社のフォルダ（サーバー）にいまそのパスが無いこと：消えた、まだ同期されていない、.personal/ や非公開フォルダへ動いた、のどれかです（会社のフォルダの中で動かしたものは、同期のあと自動で新しい場所に付け替わります）。.personal/ の中へのつながりはサーバーから見えないので、いつも broken: true（または broken なし）になります。そのときは、メンバーの Mac にそのファイルがあるかを、ふだんのファイルの道具で確かめてください。local を持つものはメンバー本人の作業フォルダのファイル（そのフォルダの中のパス）：ふだんの道具で読む。drive を持つものは Google Drive のファイル：中身は drive_read（fileId）でだけ読む（メンバーが選んだファイルと、メンバーの drive_put で置いたファイルだけ読める。読めないときはメンバーに Drive で選び直してもらう）。people は答えに出てくる人（担当・始めた人など）の id → 名前：メンバーには名前で、道具には id で。\nRead one record with its links; pass its `version` as `expectedVersion` when acting on it. A record with fromOldConnection: true came through an earlier connection and is no longer used: nothing can be run on it. Links with a `path` are linked files (company paths — names only, never contents): when you need what is in one, read it with your normal file tools (only what the member can read). A file link with broken: true means the path is not in the company folder on the server now: deleted, not synced yet, or moved into .personal/ or a private folder (a move inside the company folder follows on its own after the member syncs). A link into .personal/ is never visible to the server, so it always reads broken: true (or no broken at all) — check with your normal file tools whether the file is on the member\'s Mac. A link with `local` is a file in the working folder of the member themself (`path` inside it): read it with your normal file tools. A link with `drive` is a Google Drive file: read it only with drive_read(fileId) — it works only for files the member picked or the member\'s own drive_put made; otherwise ask the member to pick it again. `people` maps the person ids in the answer (assignee, requester…) to names: use the name when talking to the member, the id in tool calls.',
     request: input => ({ method: 'GET', path: `/item/${enc(String(input.id))}` }),
   },
   {
-    name: 'records_history', readOnly: true, schema: z.object({ id }).strict(),
+    name: 'records_history', readOnly: true, pureRead: true, schema: z.object({ id }).strict(),
     display: recordToolDisplay('records_history'),
     description: '記録の台帳（誰が・いつ・何を・なぜ変えたか）。people は出てくる人の id → 名前。\nThe record\'s ledger: who changed what, when, and why. `people` maps the person ids in it to names.',
     request: input => ({ method: 'GET', path: `/item/${enc(String(input.id))}/history` }),
   },
   {
-    name: 'records_types', readOnly: true, schema: z.object({}).strict(),
+    name: 'records_types', readOnly: true, pureRead: true, schema: z.object({}).strict(),
     display: recordToolDisplay('records_types'),
     description: '記録の型の定義（欄・状態・操作）。\nThe record types: fields, states, actions.',
     request: () => ({ method: 'GET', path: '/types' }),
@@ -452,6 +460,16 @@ export const MAIL_SHOW_TOOL: RecordToolSpec = {
   request: input => ({ method: 'GET', path: `/outbound/${enc(String(input.id))}` }),
 }
 
+/**
+ * The meeting time a reply settles (inbox.md "A meeting time the AI chose for a reply"): exactly `calendar_free_slots`'
+ * `chosen`; the server checks it again and puts it on her calendar after she sends that version as it is.
+ */
+const mailSchedule = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  start: z.string().regex(/^\d{2}:\d{2}$/),
+  end: z.string().regex(/^\d{2}:\d{2}$/),
+}).strict().optional().describe('返事で日時を決めるときだけ：calendar_free_slots の chosen の date / start / end。送られると、入れられるとき（カレンダーへの許可・自動で進める・本人の返事のお願いへの返事）はその日時が本人のカレンダーに入る（下書きのカードに出る）。候補を出すだけの返事・新しいメールには付けない。直すたびに付け直す（付けない版は決めない） / only for a reply that settles a meeting time: calendar_free_slots\' chosen date / start / end; once she sends it, that time goes on her calendar when it can (calendar permission, 自動で進める, a reply to her own 返事のお願い; the card says which). Not for proposals or new mails; give it again with every update (a version without it settles nothing)')
+
 export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
   {
     name: 'mail_draft_create', readOnly: false, mailCard: 'changed',
@@ -465,6 +483,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       taskId: recordRef('task').optional().describe('このメールが関わるやること（タスクについての相談ならそのタスクの id）。相手の返事を待つとき、そのタスクにつながる / the task this mail is for (in a consultation about a task, its id); a waited answer links to it'),
       expectsReply: z.boolean().optional().describe('新しく送るメールで、相手に返事をもらう必要があるなら true（質問・お願い・日程調整など）。送る画面の「返事を待つ」に最初からチェックが入る。返事には使わない / true for a new mail that asks for an answer (a question, a request, scheduling): pre-ticks 「返事を待つ」 on the send screen; not for replies'),
       attachments: mailAttachments.optional().describe(`付けるファイル。${ATTACHMENTS_SAY}新しく送るメールだけ（返事や Slack には付けられない） / PDFs to attach (paths in the company folder, .personal/ allowed); new mails only; NOT sent — the member checks them`),
+      schedule: mailSchedule,
     }).strict(),
     description: 'メールの下書きを作る（送らない）。来た連絡への返事は interactionId を渡す：メールなら同じスレッドへの返信（宛先は mail_recipients のスレッドの相手から）、Slack ならそのスレッドへの返事（本文だけ）。相談の中にカードとして出て、送るのはメンバー本人が画面で「確かめて送る」を押したときだけ。AI は送れないので、「送りました」とは決して言わない。' +
       '新しく送るメールが相手の返事を必要とするなら expectsReply: true（メンバーが送るときに「返事を待つ」を選べ、返事が来なければ催促を用意する流れになる）。\n' +
@@ -483,8 +502,9 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       subject: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(),
       expectsReply: z.boolean().optional().describe('相手の返事が要るメールか（「返事を待つ」の最初のチェック） / whether the mail needs their answer (pre-ticks 「返事を待つ」)'),
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
+      schedule: mailSchedule,
     }).strict(),
-    description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
+    description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す（ただし日時を決める返事では、schedule を毎回付け直す。値はその返事がお受けする日時（メンバーが日時を変えたらその日時）。日時をお受けしなくなったときだけ付けない。付けない版は日時を決めない）。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes — except schedule: a reply that settles a meeting time gives schedule again every time, the time it accepts now (the member's new time if they changed it); left out only when it no longer accepts one (a version without it settles none) —, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
     request: input => {
       const { id, ...rest } = input
       return { method: 'PUT', path: `/outbound/${enc(String(id))}`, body: rest }
@@ -1041,7 +1061,7 @@ const RECORDS_INSTRUCTIONS_BASE = `\n\n【会社の記録】${'`'}mcp__${RECORDS
   `fromOldConnection: true の記録は「${OLD_CONNECTION_LABEL}」です。使わず、話に出すときはそう添えてください。` +
   `メール（mail_* の道具）は下書きまでです。宛先は mail_recipients の ref で選び、アドレスを自分で書かないでください。送るのはメンバー本人がカードの「確かめて送る」から行います。AI からは送れないので、「送りました」とは言わないでください。前に出した下書きをもう一度見てもらいたいときは mail_draft_show でカードを出し直し、出し直すためだけに中身を直さないでください。提案書などの PDF を付けるときは mail_draft_create / mail_draft_update の attachments に会社フォルダの中のパスを渡します（PDF だけ。付けても送られず、メンバーがカードでファイルを開いて確かめてから送ります）。` +
   `タスクを AI が下ごしらえしてから渡すときは、records_create で state: "preparing" にして作り、確かめたこと・作った下書きを済ませてから task__finish_prep（prep_summary に何を確かめて何を作ったか、links.prepared に作ったメールの下書き・承認のお願いの id）で担当に渡します。期限が近い・うまくいかなかった・情報が足りないときは、抱え込まずに task__hand_over（note に理由、links.prepared にできている分）で早めに渡してください。「受けられない」は本人だけができます（AI はできません）。完了・引き受ける・アーカイブを AI がするのは、本人がこの会話ではっきり頼み、その道具があるときだけです。ほかの部署の人に頼んだタスクは「引き受け待ち」になり、担当が引き受けると担当の番になります。` +
-  FILE_MOVES_INSTRUCTIONS + screenOnlyInstructions() +
+  FILE_MOVES_INSTRUCTIONS + screenOnlyInstructions() + RECORD_MENTION_INSTRUCTIONS +
   ''
 
 /** The two paragraphs about 決めたこと: said only while that feature is on (records.md "Features on and off"). */

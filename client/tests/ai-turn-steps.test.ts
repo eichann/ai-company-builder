@@ -201,6 +201,8 @@ test('the inbox tools: the thread through A4\'s one AI route plus what the inbox
 // Owner FB #19: the member replied from the phone / in Slack or Gmail; tasks made from the message are checked by their AI.
 test('after the member\'s own reply, a message in 「返事のあとを確かめる」 runs under reply-check with only the thread and the check: it cannot complete, cancel or archive anything else', async () => {
   assert.equal(aiTurnStepForRecord('interaction-abcdef12', 'replied')?.step, 'reply-check')
+  // Their pick sent back to 届いた by the check is the check done, not a failed run (inbox.md "A meeting time settled by her reply").
+  assert.deepEqual(aiTurnStepForRecord('interaction-abcdef12', 'replied')?.settle.done, ['handled', 'received'])
   assert.equal(aiTurnStepForRecord('interaction-abcdef12', 'received')?.step, 'inbox-triage')
   const queue = aiTurnQueue({ minutes: [], tasks: [item('interaction-aaaaaaaa', 'ai', { state: 'replied' })] })
   assert.deepEqual(queue.map(q => [q.id, q.state]), [['interaction-aaaaaaaa', 'replied']])
@@ -232,8 +234,9 @@ test('a 返事のお願い (準備中 / 確かめ中) runs under follow-up with 
   assert.match(checkAiTurnSteps([step({ step: 'x', recordId: /^x-[a-z]{6}$/, claim: { action: 'start_reading', from: ['received', 'reading'] } })]) ?? '', /several from-states/)
 })
 
-// Owner report 2026-11-05: a 返事のお願い in 確かめ中 after the member's reply sat in 「AI が確かめている」.
-test('a 返事のお願い\'s due makes only its first draft urgent: checking a reply or drafting a nudge is never handed early; a task\'s due always counts', () => {
+// Owner report 2026-11-05: a 返事のお願い in 確かめ中 after the member's reply sat in 「AI が確かめている」. Owner decision
+// 2026-12-16: a first draft due soon was handed over with an empty reply box — a near deadline is a reason to draft.
+test('a 返事のお願い is never handed early for its due (its first draft, a check or a nudge: the AI drafts it); a task\'s due always counts', () => {
   const due = '2026-11-01'
   const queue = aiTurnQueue({ minutes: [], tasks: [
     item('reply_request-aaaaaaaa', 'ai', { state: 'preparing', due }),
@@ -242,7 +245,7 @@ test('a 返事のお願い\'s due makes only its first draft urgent: checking a 
     item('task-dddddddd', 'ai', { state: 'preparing', waitOver: true, due }),
   ] })
   assert.deepEqual(queue.map(q => [q.id, q.notUrgent === true]), [
-    ['reply_request-aaaaaaaa', false], ['reply_request-bbbbbbbb', true], ['reply_request-cccccccc', true], ['task-dddddddd', false],
+    ['reply_request-aaaaaaaa', true], ['reply_request-bbbbbbbb', true], ['reply_request-cccccccc', true], ['task-dddddddd', false],
   ])
 })
 
@@ -319,4 +322,49 @@ test('task_wait_read answers in full only for a task the clock put in 準備中;
   assert.match(await tools!.execute('task_wait_read', { recordId: 'task-aaaaaaaa' }), /"purpose":"follow_up"/)
   assert.deepEqual(calls, ['GET /item/task-aaaaaaaa', 'GET /item/task-aaaaaaaa/history'])
   assert.match(await tools!.execute('task_wait_read', { recordId: 'interaction-bbbbbbbb' }), /入力が正しくありません/)
+})
+
+// Owner report 2026-12-16: cards judged 「返事が要る」 came with an empty reply box (12/16: 21 judgements, 7 drafts). The
+// AI was told it could hand over without a draft when information was missing or the deadline was near, and a check
+// after a reply that still needed one handed over without drafting it.
+test('a reply needed is always drafted before it is handed over: a near deadline or a gap is no reason to skip, the gap is marked', () => {
+  for (const m of [
+    inboxTriageFirstMessage({ id: 'interaction-aaaaaaaa', title: '見積のお願い' }, 3),
+    followUpFirstMessage({ id: 'reply_request-aaaaaaaa', title: '見積のお願い' }, 3),
+  ]) {
+    assert.match(m, /必ず下書きを作ってから渡す/)
+    assert.match(m, /期限が近いときこそ下書きを作る/)
+    assert.match(m, /分からないところは「〇〇はご確認ください」や（要確認：〇〇）/)
+    // The only ways to hand over without a draft: the thread unreadable, the draft refused.
+    const withoutDraft = m.split('\n').filter(l => l.includes('下書きなしで渡してよい'))
+    assert.ok(withoutDraft.length > 0, m)
+    for (const l of withoutDraft) assert.match(l, /スレッドが読めない・下書きの作成が断られたときだけ/)
+    for (const l of m.split('\n').filter(l => l.includes('hand_over'))) assert.ok(!/期限が近い|情報が足りない/.test(l), l)
+  }
+})
+
+test('a check after a reply that finds a reply still needed drafts it, then hands it over with the draft', () => {
+  const m = followUpFirstMessage({ id: 'reply_request-aaaaaaaa', title: '見積のお願い' }, 3)
+  const draftFirst = m.split('\n').find(l => l.includes('reply_request__hand_over の前に'))
+  assert.ok(draftFirst, m)
+  assert.match(draftFirst, /their_reply・our_reply とも/)
+  assert.match(draftFirst, /必ずその返事の下書きを作る/)
+  assert.match(draftFirst, /hand_over の links\.prepared に作った下書きの id/)
+})
+
+// Owner decision 2026-12-16 (inbox.md "A meeting time the AI chose for a reply"): a scheduling message is answered from
+// her own calendar through ACB's tool; only a time it chose is settled with the draft, proposals settle nothing, and
+// a calendar that cannot be read leaves the time to her, with why.
+test('a scheduling reply: her calendar through calendar_free_slots first; only chosen settles (schedule), proposals never; unreadable → （要確認：日程） and why', () => {
+  for (const m of [
+    inboxTriageFirstMessage({ id: 'interaction-aaaaaaaa', title: '打ち合わせの日程' }, 3),
+    followUpFirstMessage({ id: 'reply_request-aaaaaaaa', title: '打ち合わせの日程' }, 3),
+  ]) {
+    assert.match(m, /書く前に calendar_free_slots で私のカレンダーを確かめる/)
+    assert.match(m, /chosen が返ったら[^\n]*schedule: \{ date, start, end \}/)
+    assert.match(m, /proposals が返ったら[^\n]*schedule は付けない/)
+    assert.match(m, /read: false[^\n]*（要確認：日程）[^\n]*prep_summary にカレンダーを読めなかった理由/)
+    // The always-draft rule stays.
+    assert.match(m, /必ず下書きを作ってから渡す/)
+  }
 })

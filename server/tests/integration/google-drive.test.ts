@@ -1935,6 +1935,22 @@ describe('the Picker in the member\'s browser: a one-time pick ticket', () => {
     expect(tokenCalls()).toBe(before)
   })
 
+  it('最低版より前のアプリの選び方の道（Picker 窓・ID で選ぶ）は無い：どちらも 404、トークンも選んだ記録も出ない', async () => {
+    const before = tokenCalls()
+    const picks = () => db.prepare('SELECT COUNT(*) AS n FROM google_drive_picks WHERE company_id = ?').get(CO).n
+    const kept = picks()
+    for (const [path, body] of [
+      ['/me/google/drive/picker', { mode: 'files' }],
+      ['/me/google/drive/picks', { mode: 'files', ids: [GOOGLE_SEED.handNotesPdf] }],
+    ] as const) {
+      const r = await person('m-sato', 'POST', path, body)
+      expect(r.status, path).toBe(404)
+      expect(r.text).not.toContain('ya29')
+    }
+    expect(tokenCalls()).toBe(before)
+    expect(picks()).toBe(kept)
+  })
+
   it('the Picker page is static: no token, a strict CSP that lets it call its own server, not cached', async () => {
     const r = await call({ method: 'GET', path: '/api/google-picker' })
     expect(r.status).toBe(200)

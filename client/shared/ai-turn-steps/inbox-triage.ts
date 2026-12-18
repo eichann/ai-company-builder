@@ -13,13 +13,28 @@ import type { AiTurnStepDefinition } from './types'
 
 const TITLE_MAX = 40
 
-/** The draft-then-hand-over part of a run (shared with follow-up.ts): a reply in the 連絡's own thread, never sent. */
+/**
+ * The draft-then-hand-over part of a run (shared with follow-up.ts): a reply in the 連絡's own thread, never sent.
+ * Always made when a reply is needed (owner decision 2026-12-16: cards judged 「返事が要る」 came with an empty reply
+ * box): a deadline near is a reason to draft, not to skip; what is not known is left marked in the draft for the member.
+ * A scheduling message (owner decision 2026-12-16, inbox.md "A meeting time the AI chose for a reply"): her own
+ * calendar through ACB's tool first — their times → the earliest free one, settled with the draft (`schedule`); asked
+ * for ours → three proposals, nothing settled; their pick of our proposals → that time checked and settled with the
+ * confirmation (owner request 2026-12-17); not readable → 「（要確認：日程）」 and why.
+ */
 export function replyDraftSteps(what: string): string[] {
   return [
     `   a. inbox_read の答えの item.recordId（もとの連絡）を interactionId にする。メールなら mail_recipients { interactionId } でスレッドの相手の ref を得る（アドレスは書かない）。`,
     `   b. mail_draft_create { interactionId, toRefs, subject, body } で${what}の下書きを作る（Slack の連絡なら interactionId と body だけ）。相手の文は引用しない。送られません。`,
-    '   c. 返事のお願いを reply_request__finish_prep にする：prep_summary に何を確かめて何を下書きしたかを1〜2文、links.prepared に作った下書きの id。',
-    '   下書きが作れないとき（情報が足りない・期限が近い・スレッドが読めない）は、reply_request__hand_over に理由を書いて私に渡す（できている下書きがあれば links.prepared に）。',
+    '      打ち合わせの日時を決める連絡なら、書く前に calendar_free_slots で私のカレンダーを確かめる（ほかのつなぎ先のカレンダーの道具は使わない）：相手が日時の候補を出していれば candidates に（長さが書いてあれば end に入れて）、こちらの都合を聞かれていれば candidates なしで。',
+    '      - chosen が返ったら、その日時でお受けする返事にし、mail_draft_create に schedule: { date, start, end }（chosen の値そのまま）を付ける。私が送ると、入れられるときはその日時が私のカレンダーに入る（入るかどうかは下書きのカードに出る）。',
+    '      - proposals が返ったら、その日時を候補として書く。schedule は付けない（候補を出しただけでは何も決まらない）。',
+    '      - こちらが前に出した候補から相手が1つ選んだ連絡なら、選ばれた日時（長さが分かれば end も）を candidates にして calendar_free_slots で確かめ、chosen が返ったらお受けする返事に schedule を付ける。どれを選んだかはっきりしない・まだ空いていないときは schedule を付けず、日時の確認を返事に書く。',
+    '      - read: false（カレンダーを読めない）なら、日時を決めずに本文に（要確認：日程）と書き、prep_summary にカレンダーを読めなかった理由（error の文）を書く。',
+    '      返事が要るときは、必ず下書きを作ってから渡す。期限が近いときこそ下書きを作る（私がすぐ送れるように）。',
+    '      分からないこと・決まっていないことがあっても下書きは作る：言えることを書き、分からないところは「〇〇はご確認ください」や（要確認：〇〇）のように、私が直す所がはっきり分かる形で残す（推測で埋めない）。',
+    '   c. 返事のお願いを reply_request__finish_prep にする：prep_summary に何を確かめて何を下書きしたかを1〜2文（要確認を残したならそれも）、links.prepared に作った下書きの id。',
+    '   下書きなしで渡してよいのは、スレッドが読めない・下書きの作成が断られたときだけ：reply_request__hand_over に理由を書いて私に渡す（できている下書きがあれば links.prepared に）。',
   ]
 }
 
@@ -36,7 +51,7 @@ export function inboxTriageFirstMessage(c: { id: string; title: string }, versio
     '2. 次のどれかに決めて inbox_judge で記録する（reason に判断のわけを1〜2文。やることにしないときは、あとで私が「やることにしなかった一覧」で読みます）。',
     '   - reply：私（宛先の人）が返事をする必要がある。endCondition（終わりの条件：返事を送れば・日程が決まれば など）と、本文に締切があれば deadline / deadlineNote。',
     '   - task：返事ではなく、私がする作業を頼まれている。先に records_create で type: task、personal: true、title、fields.assignee に私、links.interaction にこの連絡の id のタスクを作り、その id を taskId に。本文に締切があれば fields.due（YYYY-MM-DD か YYYY-MM-DDTHH:MM）に入れる（なければ入れない：会社の返事の目安が期限になります）。inbox_read の答えの tasks にすでにあれば、新しく作らずにそれを使う。',
-    '   - no_reply：読めば済む（お知らせ・お礼など）。',
+    '   - no_reply：読めば済む（お知らせ・お礼など）。私が出した日時の候補から相手が選んできた連絡は、お受けする返事が要るので reply。',
     '   - set_aside：やることにしない（営業メール・関係のない連絡など）。',
     '   - unsure：決めきれない（ほかの人あてらしい・本文で別の人が名指し・中身が足りない）。私が確かめます。',
     ...(c.title === INBOX_NO_SUBJECT
@@ -65,7 +80,7 @@ export const inboxTriage = {
   settle: { done: ['handled', 'excluded', 'unsure'], couldNot: [], closed: [], working: 'received', putBack: null },
   tools: {
     recordTools: [
-      'inbox_read', 'inbox_judge', 'records_create', 'mail_recipients', 'mail_draft_create',
+      'inbox_read', 'inbox_judge', 'records_create', 'calendar_free_slots', 'mail_recipients', 'mail_draft_create',
       'reply_request__finish_prep', 'reply_request__hand_over',
     ],
     recordToolEndings: [],

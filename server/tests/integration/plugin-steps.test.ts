@@ -373,6 +373,40 @@ describe("a person's start", () => {
   })
 })
 
+describe('「使う記録」 (F20, record-switch-work.test.ts): a step run by itself stops with the member’s やること, unless required', () => {
+  it('off: no ai_turn step listed or claimed for them; required: listed again', async () => {
+    const a = recordOf('1000000001')
+    const workTurns = () => (services.pluginSteps.turns(member).value.turns as Json[]).filter(t => t.step === 'work')
+    const set = (value: string) => expect(services.recordSwitches.setMine(member, { switch: 'tasks', value }).ok).toBe(true)
+    const mark = (id: string, required: boolean) => companyData.forCompany(CO).tasks.setRequiredWork('plugin-step', id, required, 'ps-owner', new Date().toISOString())
+    const claimWork = () => services.aiRuns.claim(member, { recordId: a, step: 'sample-sales__work', deviceId: 'device-ps-f20', conversationId: 'conv-ps-f20' })
+    expect(workTurns().length).toBeGreaterThan(0)
+    set('off')
+    try {
+      expect(workTurns()).toEqual([])
+      expect(await claimWork()).toMatchObject({ ok: false, body: { code: 'NOT_AI_TURN' } })
+      // A person's button marked required runs nothing by itself: no note — until the company starts it by itself.
+      mark('sample-sales__propose', true)
+      expect(services.recordSwitches.mine(member).switches.tasks.requiredRuns).toBeUndefined()
+      expect(services.pluginSteps.setStepSettings(owner, 'sample-sales', 'propose', { autoStart: true }).ok).toBe(true)
+      expect(services.recordSwitches.mine(member).switches.tasks.requiredRuns).toBe(true)
+      expect(services.pluginSteps.setStepSettings(owner, 'sample-sales', 'propose', { autoStart: false }).ok).toBe(true)
+      mark('sample-sales__propose', false)
+      // Another step's mark does not reach it; its own does (the admin's list names it).
+      mark('sample-sales__reflect_meeting', true)
+      expect(workTurns()).toEqual([])
+      expect(services.recordSwitchWork.list(owner).value.work).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'plugin-step', id: 'sample-sales__work', required: false })]))
+      expect(services.recordSwitchWork.set(owner, { kind: 'plugin-step', id: 'sample-sales__work', required: true }).ok).toBe(true)
+      expect(workTurns().length).toBeGreaterThan(0)
+      expect(services.recordSwitches.mine(member).switches.tasks.requiredRuns).toBe(true)
+    } finally {
+      set('on')
+      mark('sample-sales__reflect_meeting', false)
+      mark('sample-sales__work', false)
+    }
+  })
+})
+
 describe("a person's consultation: the plugin's power stays the step's", () => {
   it('bound to a started person step: only its operations and roles, a company Skill never widens it, for good', async () => {
     const d = recordOf('1000000007')

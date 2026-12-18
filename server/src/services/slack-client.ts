@@ -130,10 +130,10 @@ export type SlackResult =
     /**
      * not-sent: nothing left ACB; refused: Slack answered `ok: false` or a 4xx
      * (`slackError`); rate-limited / server-error: 429 / 5xx; unknown: a write
-     * whose answer was lost — it may have been applied (never re-send blindly).
+     * whose answer was lost or was not Slack's own — it may have been applied (never re-send blindly).
      */
     kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'
-    reason: SlackStopReason | UpstreamFailure | 'answer-too-large' | 'refused' | 'rate-limited' | 'server-error'
+    reason: SlackStopReason | UpstreamFailure | 'answer-too-large' | 'unreadable-answer' | 'refused' | 'rate-limited' | 'server-error'
     status?: number
     /** Slack's short error code (`channel_not_found`, `invalid_auth`), never more. */
     slackError?: string
@@ -219,7 +219,7 @@ export function createSlackClient(deps: SlackClientDeps) {
     }
     if (token) headers.authorization = `Bearer ${token}`
     const sent = await deps.upstream.send({
-      host: SLACK_HOST, method: 'POST', path: `/api/${method}`, headers,
+      host: SLACK_HOST, method: 'POST', path: `/api/${method}`, headers, credentialHeaders: token ? ['authorization'] : [],
       body: (async function* () { yield body })(),
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
@@ -260,6 +260,11 @@ export function createSlackClient(deps: SlackClientDeps) {
     const good = answer.status === 200 && isObj(answer.json) && answer.json.ok === true
     deps.record(companyId, logUser, { operation: req.operation, host: SLACK_HOST, status: answer.status, ok: good })
     if (good) return { ok: true, json: answer.json as Record<string, unknown> }
+    // A write answered 2xx with something that is not Slack's own answer (no `ok`: a proxy's page, a cut body) may have
+    // been done: it is `unknown`, never a refusal the person could press past and post again.
+    if (req.write && answer.status >= 200 && answer.status < 300 && !(isObj(answer.json) && typeof answer.json.ok === 'boolean')) {
+      return { ok: false, kind: 'unknown', reason: 'unreadable-answer', status: answer.status }
+    }
     const slackError = slackErrorOf(answer.json)
     const extra = { status: answer.status, ...(slackError ? { slackError } : {}) }
     if (answer.status === 429) {

@@ -82,7 +82,7 @@ import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
 import { createRecordSwitchNotices } from './services/record-switch-notices'
-import { createOwnAiMakes } from './services/own-ai-makes'
+import { createOwnAiMakes, workOfRun } from './services/own-ai-makes'
 import { AI_MADE_RECORD_SWITCHES, type RecordSwitch } from '../shared/core/record-switches'
 import { slackFeaturesOf } from './services/slack-client'
 
@@ -111,6 +111,7 @@ import { companyNow, createNotificationService } from './services/notifications'
 import { createAiRunService } from './services/ai-runs'
 import { createRecordRunSubjects, runSubjectsByKind } from './services/run-subjects'
 import { createJobRuns } from './services/job-runs'
+import { createRecordSwitchWork } from './services/record-switch-work'
 import { setDeclinedNotice } from './services/job-set-watch'
 import { createSkillUseService } from './services/skill-uses'
 import { createInsightService } from './services/insights'
@@ -154,6 +155,7 @@ import { createSourceSlots } from './services/source-slots'
 
 import { builtinBrokerService, relayCredentialValue } from '../shared/core/key-broker'
 import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
+import { googleCalendarWritable } from './services/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
 import { wireInboxLane } from './composition/inbox'
 import { wirePluginsLane } from './composition/plugins'
@@ -449,11 +451,19 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     memberships: repos.memberships,
     changed: (companyId, userId) => userId === null ? readAgain(companyId)
       : push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
+    // F20: 「会社が必須にしている仕事なので、オフでも動いています」 next to a switch that is off (built just below).
+    requiredKindsFor: (companyId, userId) => recordSwitchWork.requiredKindsFor(companyId, userId),
   })
   /** The member's own 「使う記録」 answer, as every service below gets it: does it run by itself. */
   const recordRuns = (companyId: string, userId: string, which: RecordSwitch) => recordSwitches.answer(companyId, userId, which).runs
   const meetingsRunFor = (companyId: string, userId: string) => recordRuns(companyId, userId, 'meetings')
-  const ownAiMakes = createOwnAiMakes({ companyData: shared.companyData, runs: recordRuns })
+  // F20 (owner decision 2026-12-17): automatic work for a member stops with their switch unless the company requires it —
+  // the one judgement every automatic path asks (services/record-switch-work.ts). The shelf is built below (called later).
+  const recordSwitchWork = createRecordSwitchWork({ ...shared, runs: recordRuns, shelf: { find: (...a) => pluginShelf.find(...a) } })
+  const ownAiMakes = createOwnAiMakes({ companyData: shared.companyData, stops: recordSwitchWork.stops })
+  /** A job's やること / 会議 for its responsible person (job-occurrences.ts, job-runs.ts, job-events.ts). */
+  const jobStopsFor = (which: RecordSwitch) => (companyId: string, userId: string, jobId: string) =>
+    recordSwitchWork.stops(companyId, userId, which, { kind: 'job', id: jobId })
   const readIncoming = {
     allowed: (companyId: string) => settingsWithFeatures(companyId).readIncoming.allowed,
     on: (companyId: string, userId: string) => workSwitches.isOn(companyId, userId, 'readIncoming'),
@@ -578,6 +588,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「もう返した」 drops the prepared reply drafts (inbox.md; lane B, built below; called after construction only).
     afterAct: (companyId, change) => {
       inboxLane.inbox.afterAct(companyId, change)
+      inboxLane.replySchedules?.afterAct(companyId, change)
       // A meeting just read: its 「議事録を確認する」 for the assignee (minutes.md "The review task"; built below).
       minutesReview.afterAct(companyId, change)
     },
@@ -612,7 +623,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     notify: notifyRecords,
     recordChanged,
   })
-  const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: meetingsRunFor })
+  const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: (c, u) => meetingsRunFor(c, u) && recordRuns(c, u, 'tasks'),
+  })
   // The content store's eraser: only the server clock's retention run here (no route; records.md).
   const contentEraser = sqliteRecordContentEraser(conn)
   const decisions = createDecisionService({
@@ -786,6 +798,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // Built below; called only after construction.
     readingAskedAgain: (companyId, recordId) => aiRuns.askedAgain(companyId, recordId, 'minutes-reading'),
     readingClaimed: (companyId, recordId) => aiRuns.claimedNow(companyId, recordId, 'minutes-reading'),
+    holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
   })
 
   // Outbound mail (milestone 4 G8, outbound-mail.md; composition/outbound-mail.ts).
@@ -794,6 +807,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     sourceSlots, serviceRecords, fixedPayloads, minutes, pluginImport, taskSettings,
     roleProviders: coreConnectors.roleProviders,
     inboxOn: featureOn('inbox'),
+    // The inbox lane is built below; called only after construction (a draft's view).
+    scheduleOnCalendar: (companyId, userId, interactionId, recipients) => inboxLane.inbox.replyTimeWouldBePut(companyId, userId, interactionId, recipients),
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
     mailReadNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.gmailReadonly),
@@ -803,7 +818,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    onlyWhenAsked: member => AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)),
+    // A run of required work (F20) is not told to hold back the kinds the company requires it to make.
+    onlyWhenAsked: (member, runId) => {
+      const work = runId ? workOfRun(shared.companyData, member.companyId, runId) : null
+      return AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)
+        && (work === null || recordSwitchWork.stops(member.companyId, member.userId, s, work)))
+    },
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
   })
@@ -822,7 +842,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
   const jobRuns = createJobRuns({
-    ...shared, concerned, jobs, writer: serviceRecords,
+    ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
     // A `new_meetings` check (B PR 5a-2): the meetings the responsible person attended, as minutes knows them.
     meetings: (member, since, until, limit) => minutes.attendedSince(member, since, until, limit),
     // A deliverable place outside: usable at the claim; what the run put there linked to its やること after a done finish.
@@ -890,7 +910,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // A reply sent from the card (A4) is the company's own message in its 連絡's thread: the inbox (lane B,
   // built below; called only after construction) moves the 返事のお願い as for any reply of ours.
-  outboundMail.onReplySent(reply => { inboxLane.inbox.receive(reply.companyId, reply.userId, replyAsIncoming(reply)) })
+  // A reply that settled a meeting time its AI chose from her free time carries it (inbox.md "A meeting time the AI chose
+  // for a reply"): the inbox decides whether it counts.
+  outboundMail.onReplySent(reply => { inboxLane.inbox.receiveOwnReply(reply.companyId, reply.userId, replyAsIncoming(reply), reply.schedule) })
   // A new mail sent with 「返事を待つ」 (outbound-mail.md "Waiting for their answer"): the inbox waits for their answer.
   outboundMail.onAwaitingReply(a => { inboxLane.inbox.awaitOwnMessage({ ...a, channel: 'email' }) })
   // lane B ▼
@@ -904,6 +926,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roles: connectorsLane.connectorRoles,
     onSlackSignal: listen => connectorsLane.onSlackSignal(listen),
     inboxSources: coreConnectors.inboxSources,
+    // 予定を入れる (inbox.md "A meeting time settled by her reply"): her own calendar, her own grant's write permission.
+    calendarWriter: coreConnectors.roleProviders.calendarWriter,
+    calendarReader: coreConnectors.roleProviders.calendar,
+    calendarWritable: (companyId, userId) => {
+      const connectors = shared.companyData.forCompany(companyId).connectors
+      const client = connectors.client()
+      return googleCalendarWritable(client ? { ...client, readIncomingAllowed: false } : null, connectors.grant('google', userId))
+    },
     // Notification mails of connected services (inbox.md): Slack's only for a member whose grant reads.
     connectorReadsFor: (companyId, userId, connectorId) =>
       connectorId === BUILTIN_CONNECTORS.slack.id && readingConnected(companyId, userId).chat && readIncoming.on(companyId, userId),
@@ -934,6 +964,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
+    switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
   })
   // lanes ▲
@@ -950,7 +981,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     placeUsable: (companyId, userId, place) => deliveryPlaces.live(companyId, userId, place) !== null,
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
-    meetingsRunFor,
+    meetingsRunFor: (companyId, userId, jobId) => !jobStopsFor('meetings')(companyId, userId, jobId),
+    tasksStopFor: jobStopsFor('tasks'),
   })
 
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
@@ -1043,6 +1075,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     taskSettings,
     features,
     recordSwitches,
+    recordSwitchWork,
     // 「使う機能」's one choice per kind: its feature and 最初の値 in one transaction (services/record-use.ts).
     recordUse: createRecordUse({ transactions: shared.transactions, features, recordSwitches }),
     workSwitches,
@@ -1066,6 +1099,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // First the messages already stuck with their original gone (inbox.md "When the original is gone"): needs no mailbox.
       pollInbox: async (companyId, between) => {
         await inboxLane.inbox.settleStuck(companyId, between).catch(() => console.warn('[inbox] stuck messages: check failed'))
+        // Meeting times her reply settled: retries and the watch for the counterpart's invitation (a few per company).
+        await inboxLane.replySchedules?.sweep(companyId).catch(() => console.warn('[inbox] reply schedules: sweep failed'))
         return inboxLane.inbox.pollCompany(companyId, between)
       },
       // Meetings found on the members' calendars, seen by their attendees (minutes.md).

@@ -593,17 +593,21 @@ export function createTomariStore(deps: TomariStoreDeps) {
    * it cannot tell: the member's folder cannot be listed, or a company's file did not read or was put back from its
    * backup (it may lack the newest change) and gave no answer.
    */
-  function findAnywhere<T>(find: (view: TomariView) => T | null): T | null {
+  /** The companies with a とまり file of the member signed in now on this PC (null: nobody signed in, or none). */
+  function companiesOfSignedIn(): string[] | null {
     const userId = deps.userId()
     if (!userId || !TOMARI_ID_RE.test(userId)) return null
-    let companies: string[]
-    try { companies = fs.readdirSync(path.join(deps.dir(), userId)) } catch (e) {
+    try { return fs.readdirSync(path.join(deps.dir(), userId)).filter(c => TOMARI_ID_RE.test(c)) } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
       throw e
     }
+  }
+
+  function findAnywhere<T>(find: (view: TomariView) => T | null): T | null {
+    const companies = companiesOfSignedIn()
+    if (!companies) return null
     let unsure = false
     for (const companyId of companies) {
-      if (!TOMARI_ID_RE.test(companyId)) continue
       const view = read(companyId)
       const found = view ? find(view) : null
       if (found !== null) return found
@@ -639,6 +643,26 @@ export function createTomariStore(deps: TomariStoreDeps) {
      */
     startedByTomariAnywhere(sessionId: string): boolean {
       return findAnywhere(view => view.state.requests.some(r => r.handoff?.sessionId === sessionId) ? true : null) ?? false
+    },
+
+    /**
+     * The companies whose とまり (of the member signed in now, on this PC) put words into this consultation: handed it work
+     * (its first message) or relayed words to it (「伝える」, ③ the review's comments) — whatever became of them. For the
+     * private-read mark those words carry (`TomariSession.wordsFrom`). Throws when it cannot tell: a company's file did
+     * not read or was put back from its backup, and no other one names the consultation.
+     */
+    writersInto(sessionId: string): string[] {
+      const companies = companiesOfSignedIn()
+      if (!companies) return []
+      const writers: string[] = []
+      let unsure = false
+      for (const companyId of companies) {
+        const view = read(companyId)
+        if (!view || view.health !== 'ok') unsure = true
+        if (view && (view.state.requests.some(r => r.handoff?.sessionId === sessionId) || view.state.relays.some(r => r.targetSessionId === sessionId))) writers.push(companyId)
+      }
+      if (unsure && writers.length === 0) throw new Error('とまりの記録を読めないため、とまりが言葉を渡した相談か確かめられません。')
+      return writers
     },
 
     /**

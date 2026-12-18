@@ -23,6 +23,7 @@
  */
 import { GMAIL_ARCHIVE_BODY, GMAIL_UNARCHIVE_BODY, GMAIL_UPLOAD_SEND_PATH, googleFeaturesOff, GOOGLE_SCOPE } from '../../shared/core/google'
 import { normalizeEmail } from '../../shared/core/mail'
+import { charsetParam, decodeEncodedWords, decodeMailBytes } from '../lib/mail-charset'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
 import type { MailAddress, MailAddressFilter, MailArchiver, MailInboxWatcher, MailMessage, MailRead, MailReader, MailReadFailure, MailSender, MailSenderAccount, MailSummary } from '../ports/mail'
@@ -65,22 +66,6 @@ export function mailReadReasonOf(r: Extract<GoogleResult, { ok: false }>): MailR
   if (r.kind === 'refused' && (r.status === 404 || r.status === 410)) return 'not-found'
   if (r.kind === 'refused' && (r.status === 401 || r.status === 403)) return 'not-connected'
   return 'unavailable'
-}
-
-/** RFC 2047 encoded words (`=?UTF-8?B?…?=`, `=?ISO-2022-JP?B?…?=`, Q encoding) → text. Unknown charsets stay as written. */
-export function decodeEncodedWords(value: string): string {
-  return value
-    .replace(/(=\?[^?]+\?[BbQq]\?[^?]*\?=)\s+(?==\?)/g, '$1')
-    .replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (whole, charset: string, enc: string, text: string) => {
-      try {
-        const bytes = enc.toUpperCase() === 'B'
-          ? Buffer.from(text, 'base64')
-          : Buffer.from(text.replace(/_/g, ' ').replace(/=([0-9A-Fa-f]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16))), 'latin1')
-        return new TextDecoder(charset.toLowerCase()).decode(bytes)
-      } catch {
-        return whole
-      }
-    })
 }
 
 /** An address list header (`"名前" <a@b.example>, c@d.example`) → addresses (lower case), unreadable entries left out. */
@@ -156,27 +141,17 @@ export function mailSummaryOf(raw: unknown): MailSummary | null {
   }
 }
 
-function decodeData(data: string, charset: string | null): string {
-  const bytes = Buffer.from(data, 'base64url')
-  try {
-    return new TextDecoder(charset ?? 'utf-8').decode(bytes)
-  } catch {
-    return new TextDecoder('utf-8').decode(bytes)
-  }
-}
-
-function charsetOf(part: Record<string, unknown>): string | null {
-  const ct = headersOf(part).get('content-type') ?? ''
-  return /charset="?([^";\s]+)"?/i.exec(ct)?.[1]?.toLowerCase() ?? null
-}
-
-/** The first part of a MIME type in the tree (depth first), skipping attachments. */
-function findPart(part: unknown, mimeType: string): Record<string, unknown> | null {
+/**
+ * The first part of a MIME type in the tree (depth first), skipping attachments, with the charset it
+ * declares — or, when it declares none, the nearest enclosing part's or the message's (`lib/mail-charset.ts`).
+ */
+function findPart(part: unknown, mimeType: string, inherited: string | null = null): { part: Record<string, unknown>; charset: string | null } | null {
   if (!isObj(part)) return null
+  const charset = charsetParam(headersOf(part).get('content-type')) ?? inherited
   const filename = str(part.filename)
-  if (str(part.mimeType)?.toLowerCase() === mimeType && !filename && isObj(part.body) && typeof part.body.data === 'string') return part
+  if (str(part.mimeType)?.toLowerCase() === mimeType && !filename && isObj(part.body) && typeof part.body.data === 'string') return { part, charset }
   for (const child of Array.isArray(part.parts) ? part.parts : []) {
-    const found = findPart(child, mimeType)
+    const found = findPart(child, mimeType, charset)
     if (found) return found
   }
   return null
@@ -199,10 +174,10 @@ export function mailTextOf(raw: unknown, max = MAIL_TEXT_MAX): { text: string; t
   const payload = isObj(raw) ? raw.payload : null
   const plain = findPart(payload, 'text/plain')
   const html = plain ? null : findPart(payload, 'text/html')
-  const part = plain ?? html
+  const found = plain ?? html
   let text = ''
-  if (part) {
-    const decoded = decodeData((part.body as { data: string }).data, charsetOf(part))
+  if (found) {
+    const decoded = decodeMailBytes(new Uint8Array(Buffer.from((found.part.body as { data: string }).data, 'base64url')), found.charset)
     text = html ? htmlToText(decoded) : decoded
   }
   text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').normalize('NFC').trim()

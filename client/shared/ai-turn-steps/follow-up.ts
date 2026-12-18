@@ -28,9 +28,11 @@ export function followUpFirstMessage(c: { id: string; title: string }, version: 
     '   - check_reply（スレッドに新しい返信がある）：item.request.triggerKind が their_reply なら相手からの返事、our_reply なら私（こちら）が返信した。どちらも、スレッドの最新の返信と終わりの条件（endCondition）を照らす。',
     '     - their_reply：答えた・送った・引き受けた → reply_request__ai_close（close_reason に使った返事と理由）。質問を返された・確認中 → 私が答える必要があれば reply_request__hand_over、相手の返事を待つなら reply_request__await_reply（waiting_on に待っているもの）。「あとで送ります」「明日返します」など約束があれば、その日を reply_request__set_wait_until で入れてから reply_request__await_reply。自動返信は返事に数えない。',
     '     - our_reply：私の返信で終わりの条件を満たした（答えた・送った・断った） → reply_request__ai_close。私が質問した・相手の答えや作業を待つ → reply_request__await_reply（waiting_on に待っているもの）。私がまだ何か返す必要がある → reply_request__hand_over。相手の返事がまだ無いことは、終わりにしない理由になりません。',
+    '     - their_reply で、私が出した日時の候補から相手が1つ選んだ：お受けする返事が要るので、私がまだ返す必要があるときとして下書きする（下の a・b の日時の決まり）。',
+    '     - 私がまだ返す必要がある（their_reply・our_reply とも）ときは、reply_request__hand_over の前に、必ずその返事の下書きを作る（下の a・b）。そして hand_over の links.prepared に作った下書きの id、note に何を確かめて何を下書きしたか。下書きなしで渡してよいのは、スレッドが読めない・下書きの作成が断られたときだけ。',
     '     - 決められない・スレッドが読めない → reply_request__hand_over（note にわけ）。check_reply は、必ずこのどれか 1 つの操作で終えてください（何もせずに終えると、私には押すものがないまま「AI が確かめている」に残ります）。',
     '   - none：何もせずに終える。',
-    '3. 下書きの作り方（draft / follow_up）：',
+    '3. 下書きの作り方（draft / follow_up。check_reply で私が返す必要があるときは a・b のあと hand_over）：',
     ...replyDraftSteps('返事か催促'),
     '',
     '自動で進めるときの決まり：',
@@ -49,12 +51,13 @@ export const followUp = {
   // 準備中 and 確かめ中 have no start mark: the server's execution run alone decides which PC runs it.
   claim: { action: null, from: ['preparing', 'checking'] },
   settle: { done: ['open', 'waiting_reply', 'closed'], couldNot: [], closed: ['dropped'], working: 'preparing', putBack: null },
-  // The due is the reply's: it is what the first draft races. Checking a reply already sent, or a
-  // nudge after the wait (the due long past), is never handed early for it (owner report 2026-11-05).
-  dueIsTheAisTurn: r => r.state === 'preparing' && !r.waitOver,
+  // Never handed early for its due (owner decision 2026-12-16: a reply needed always comes with a draft — a near
+  // deadline is a reason to draft, not to hand over an empty box). Checking a reply already sent, or a nudge after the
+  // wait, never was (owner report 2026-11-05). The due still orders the queue: the nearest is drafted first.
+  dueIsTheAisTurn: () => false,
   tools: {
     recordTools: [
-      'inbox_read', 'mail_recipients', 'mail_draft_create', 'reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close',
+      'inbox_read', 'calendar_free_slots', 'mail_recipients', 'mail_draft_create', 'reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close',
       'reply_request__await_reply', 'reply_request__set_wait_until',
     ],
     recordToolEndings: [],

@@ -732,6 +732,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         method: req.method,
         path: `${basePath}${path.path}${search ? `?${search}` : ''}`,
         headers,
+        credentialHeaders: relay ? [relay.header] : builtin ? [builtin.credential] : [],
         body: counted,
         allowPrivateHosts: keyBroker.internalHosts(grant.companyId),
         signal: AbortSignal.any([req.signal, timeout]),

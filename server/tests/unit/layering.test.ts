@@ -49,6 +49,8 @@ const PURE_LIB = new Set(['lib/client-version', 'lib/overview', 'lib/push-reject
   'lib/content-hash',
   // An outside answer's body read up to a limit (the stream it is given; no I/O of its own).
   'lib/read-limited',
+  // A received mail's bytes → text (charset labels, inheritance, detection): bytes in, text out.
+  'lib/mail-charset',
   // Not pure (prints to stderr, reads the request id), but the one allowed way to log an error:
   // it never prints the error's text (paths, private-folder names), which a service's own
   // console.error would (.claude/rules/server.md "Request log"). No database, git or files.

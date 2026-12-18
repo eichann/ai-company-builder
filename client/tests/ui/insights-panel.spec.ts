@@ -105,6 +105,24 @@ test('「…」: 後回し and 要らない mark the card (then it goes), 要ら
   expectNoPageErrors(state)
 })
 
+test('「確認した」 on the card itself: the card goes at once, no reason asked, 後回し / 要らない still in 「…」', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', insights: '1' })
+  await inboxButton(page).click()
+  const checked = card(page, 'task-prep0001').getByRole('button', { name: '確認した' })
+  await expect(checked).toBeVisible()
+  await checked.click()
+  await expect(card(page, 'task-prep0001')).toHaveCount(0)
+  await expect(panel(page).getByRole('status')).toHaveText('確認済みにしました')
+  await expect(page.locator('[data-insights-reason]')).toHaveCount(0)
+  await card(page, 'task-asked0001').getByRole('button', { name: 'この気づきのほかの操作' }).click()
+  await expect(page.getByRole('menuitem', { name: /要らない/ })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /後回し：明日の朝まで/ })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /確認した/ })).toHaveCount(0)
+  const marks = (await calls(page, 'markInsight')).map(a => [(a[1] as string).split(':')[1], a[2]])
+  expect(marks).toEqual([['task-prep0001', { mark: 'checked' }]])
+  expectNoPageErrors(state)
+})
+
 test('［催促の下書きを作る］: the title is read again at the press with the member’s session (never one kept from before), and no card opens instead', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { inbox: '1', insights: 'title' })
   await inboxButton(page).click()
@@ -155,6 +173,7 @@ test('off line: 「14:05 からサーバーにつながっていません…」 
   expect(moving).toBe(0)
   await expect(card(page, 'task-prep0001').getByRole('button', { name: '催促の下書きを作る' })).toBeVisible()
   await expect(panel(page).getByRole('button', { name: 'この気づきのほかの操作' })).toHaveCount(0)
+  await expect(panel(page).getByRole('button', { name: '確認した' })).toHaveCount(0)
   expectNoPageErrors(state)
 })
 
@@ -202,6 +221,17 @@ test(`the switch on with nothing to show — the compact head row: とまり at 
   const box = (await panel(page).boundingBox())!
   expect(box.height).toBeLessThan(120)
   await page.screenshot({ path: `test-results/insights-empty.png` })
+  expectNoPageErrors(state)
+})
+
+test('every kind turned off: the head row and 見張っているもの say so — nothing reads as 「何も止まっていない」', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', insights: 'empty-none-watched' })
+  await inboxButton(page).click()
+  await expect(panel(page).getByRole('heading')).toHaveText('見張っている種類がありません')
+  await panel(page).getByRole('button', { name: '見張っているもの' }).click()
+  const watched = page.getByRole('dialog', { name: '見張っているもの' })
+  await expect(watched).toContainText('どの種類もオフです')
+  await expect(watched).not.toContainText('頼んだやること')
   expectNoPageErrors(state)
 })
 

@@ -44,6 +44,10 @@ export interface SeedEvent {
   recurringEventId?: string
   /** Attendees whose own copy of the event is marked private (Google keeps visibility per copy for attendees' edits). */
   privateFor?: string[]
+  /** 「予定あり / 空き」: `transparent` = shown as available (takes no time); absent = Google's default (busy). */
+  transparency?: 'opaque' | 'transparent'
+  /** An all-day event: `start` / `end` are `YYYY-MM-DD` (end exclusive), sent as `date`. */
+  allDay?: boolean
 }
 
 export type ArtifactState = 'STARTED' | 'ENDED' | 'FILE_GENERATED'

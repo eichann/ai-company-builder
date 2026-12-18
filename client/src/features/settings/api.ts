@@ -9,6 +9,7 @@ import type { SlackFeature } from '../../../shared/slack'
 import type { WorkSwitch } from '../../../shared/work-switches'
 import type { RecordSwitch, RecordSwitchValue } from '../../../shared/record-switches'
 import type { TomariSettingsChange } from '../../../shared/tomari-settings'
+import type { InsightTuning } from '../../../../shared/core/insights'
 import type { BrowserRecordingEdit } from '../../../shared/browser-recorder'
 import type { BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { FULL_ACCESS_ROLES } from '../../../../shared/core/permissions'
@@ -370,4 +371,15 @@ export function getTomariSettings(port: TomariSettingsPort = window.electronAPI)
 
 export function setTomariSettings(change: TomariSettingsChange, port: TomariSettingsPort = window.electronAPI) {
   return port.setTomariSettings(change)
+}
+
+/** 気づき's tuning on this PC (main keeps it per account × company: notifications.md "気づき in the app" "The member's tuning"). */
+export type InsightTuningPort = ElectronPort<'getInsightTuning' | 'setInsightTuning'>
+
+export function getInsightTuning(companyId: string, port: InsightTuningPort = window.electronAPI) {
+  return port.getInsightTuning(companyId)
+}
+
+export function setInsightTuning(companyId: string, tuning: InsightTuning, port: InsightTuningPort = window.electronAPI) {
+  return port.setInsightTuning(companyId, tuning)
 }

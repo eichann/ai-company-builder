@@ -249,7 +249,7 @@ test('a Google permission from before the Docs API: one line on the card, and it
   await page.locator('[data-inbox-row="record:meeting-teirei01"]').getByRole('button', { name: 'AI に読ませる', exact: true }).click()
   await finish(page, 'meeting-teirei01')
   await page.locator('[data-inbox-row="record:meeting-teirei01"]').getByRole('button', { name: '見る', exact: true }).click()
-  await expect(page.getByTestId('record-card')).toContainText('Google の許可をし直すと、メモも読めるようになります')
+  await expect(page.getByTestId('record-card')).toContainText('Google の許可をし直すと、会議のメモも読め、返事で決まった打ち合わせの日時をカレンダーに入れられるようになります')
   await page.getByRole('button', { name: '許可をし直す' }).click()
   await expect(page.locator('#log')).toContainText('google minutes')
   await expect(page.getByTestId('record-card')).toContainText('ブラウザで Google の画面を開きました')

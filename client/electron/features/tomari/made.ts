@@ -3,7 +3,8 @@
 //
 // - **Recorded when it happens, by the app** (I17): a company file a turn of the consultation created (the chat's
 //   `fileCreated`) and a cloud put the app's own tool reported done (`cloudMade`), each kept for the request whose handed
-//   consultation it is, in とまり's file of the member signed in now (`updateMade`). Nothing is read from an AI's words, and
+//   consultation it is — and a record the app's records tool created (`recordMade`, owner 2026-12-17 B; ids only, named
+//   on screen by a title read with the member's permission) —, in とまり's file of the member signed in now (`updateMade`). Nothing is read from an AI's words, and
 //   a consultation とまり did not hand on records nothing.
 // - **Checked again whenever it is shown or opened** (I18): the request's record is read from とまり's file (the screen
 //   sends ids only), the file must be in the company folder as written and where it resolves, with no link on the way,
@@ -19,7 +20,7 @@ import path from 'path'
 import { isSameOrAncestorPath, normalizeRepoPath, pathKey } from '../../../../shared/core/paths'
 import { tomariHandedSession } from '../../../shared/tomari-asked'
 import {
-  tomariMadeOpens, tomariMadeWithCloud, tomariMadeWithFile, type TomariMadeOpenResult, type TomariMadeShown,
+  tomariMadeOpens, tomariMadeWithCloud, tomariMadeWithFile, tomariMadeWithRecord, type TomariMadeOpenResult, type TomariMadeShown,
 } from '../../../shared/tomari-made'
 import type { TomariMadeCloud } from '../../../shared/tomari-file'
 import type { TomariStore } from './store'
@@ -111,6 +112,12 @@ export function createTomariMade(deps: TomariMadeDeps) {
       if (at) at.handle.updateMade(at.requestId, prev => tomariMadeWithCloud(prev, at.requestId, put))
     },
 
+    /** The app's records tool created this record in `conversationId` (`ChatServerConfig.recordMade`; owner 2026-12-17 B). */
+    recordMade(companyId: string, conversationId: string, recordId: unknown): void {
+      const at = requestOf(companyId, conversationId)
+      if (at) at.handle.updateMade(at.requestId, prev => tomariMadeWithRecord(prev, at.requestId, recordId))
+    },
+
     /** What each request made, as it may be shown now (I18), for the company folder `root` the screen has open. */
     async shownFor(companyId: string, root: string): Promise<Record<string, TomariMadeShown>> {
       const companyRoot = deps.companyRoot(companyId, root)
@@ -133,6 +140,8 @@ export function createTomariMade(deps: TomariMadeDeps) {
           if (c.fromPrivate) hidden++
           else items.push({ id: `c${c.putId}`, kind: 'cloud', opens: 'cloud' })
         }
+        // Records by id: the screen reads their titles with the member's permission (one it cannot read is counted only).
+        for (const recordId of m.records ?? []) items.push({ id: `r${recordId}`, kind: 'record', recordId, opens: 'record' })
         if (items.length > 0 || hidden > 0 || m.more) out[m.requestId] = { items, hidden, more: m.more }
       }
       return out

@@ -12,6 +12,7 @@
  * owner's). A record that is unreadable, missing, another company's or has no
  * 連絡 answers the same 404.
  */
+import { dmChannelOf } from '../../shared/core/thread-tidy'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { OutboundChannel, OutboundMailState } from '../../shared/types/outbound-mail'
@@ -53,6 +54,33 @@ export function threadPointerOf(fields: Record<string, LedgerValue>): ThreadPoin
     return null
   }
   return parse(fields.thread_ref, true) ?? parse(fields.source_ref, false)
+}
+
+/** At most this many messages of one Slack DM flow are read for its card (the newest). */
+export const DM_FLOW_READ_MAX = 5
+
+/**
+ * A Slack DM 連絡 that newer DM messages joined (inbox.md "One flow, one card"): each incoming message is its own
+ * pointer (a DM is not threaded), oldest first, the newest `DM_FLOW_READ_MAX`. Empty for anything else — a thread or
+ * a mail conversation is read through its one thread pointer.
+ */
+export function dmFlowPointers(handle: ReturnType<CompanyDataSource['forCompany']>, interactionId: string, fields: Record<string, LedgerValue>): Array<Extract<ThreadPointer, { kind: 'chat' }>> {
+  if (dmChannelOf(fields.message_id) === null) return []
+  const refs = handle.inbox.messagesOf(interactionId)
+    .filter(m => m.direction === 'in' && m.sourceRef !== null)
+    .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+    .map(m => threadPointerOf({ source_ref: m.sourceRef }))
+    .filter((p): p is Extract<ThreadPointer, { kind: 'chat' }> => p?.kind === 'chat')
+  return refs.slice(-DM_FLOW_READ_MAX)
+}
+
+/**
+ * Where a reply to the 連絡 goes: a DM flow that newer messages joined → under its newest message; else (one message, a
+ * thread, a mail) the 連絡's own thread pointer, as before.
+ */
+export function replyPointerOf(handle: ReturnType<CompanyDataSource['forCompany']>, interactionId: string, fields: Record<string, LedgerValue>): ThreadPointer | null {
+  const dm = dmFlowPointers(handle, interactionId, fields)
+  return dm.length > 1 ? dm[dm.length - 1] : threadPointerOf(fields)
 }
 
 /** The mail thread's id: the pointer's own, else the one of the message it points at (read with the member's permission). */
@@ -167,7 +195,8 @@ export function createThreadService(deps: ThreadServiceDeps) {
       const found = interactionFor(member, recordId)
       if (!found) return notFound()
       const { fields } = fieldsOf(handle, found.interaction.id)
-      const pointer = threadPointerOf(fields)
+      const pointer = replyPointerOf(handle, found.interaction.id, fields)
+      const dmFlow = dmFlowPointers(handle, found.interaction.id, fields)
       const channel: ThreadChannel = pointer?.kind === 'chat' || fields.channel === 'chat' || fields.channel === 'slack' ? 'chat' : 'email'
       const base = { recordId: found.record.id, interactionId: found.interaction.id, channel, replies: repliesOf(member, found.interaction.id) }
       const unavailable = (reason: ThreadUnavailableReason) => ok({
@@ -182,8 +211,20 @@ export function createThreadService(deps: ThreadServiceDeps) {
       }
 
       if (pointer.kind === 'chat') {
-        const r = await deps.chatReader.thread(member.companyId, member.userId, { channelId: pointer.channelId, threadTs: pointer.threadTs })
-        if (!r.ok) return unavailable(r.reason as ChatReadFailure)
+        // A DM flow: each message that came in there, read the same way and put in time order (its replies with it).
+        const reads = dmFlow.length > 1 ? dmFlow : [pointer]
+        const answers = []
+        for (const p of reads) {
+          const one = await deps.chatReader.thread(member.companyId, member.userId, { channelId: p.channelId, threadTs: p.threadTs })
+          if (!one.ok) return unavailable(one.reason as ChatReadFailure)
+          answers.push(one.value)
+        }
+        const seen = new Set<string>()
+        const merged = answers.flatMap(a => a.messages).filter(m => !seen.has(m.ts) && !!seen.add(m.ts))
+        const r = { value: {
+          messages: reads.length > 1 ? merged.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '')) : merged,
+          more: answers.some(a => a.more),
+        } }
         // Outside the company: the chat service's workspace of the author (a shared channel's guest), never the name; not known → no mark.
         const messages: ThreadMessageView[] = r.value.messages.map(m => ({
           id: m.ts, fromName: m.authorName, fromAddress: null, to: [], cc: [], at: m.at, subject: null, text: m.text, truncated: m.truncated, mine: m.mine,

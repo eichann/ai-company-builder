@@ -62,10 +62,13 @@ import { claudeCompactionReport, compactionTokens, type CompactionSettingReport,
 import { turnToolEvents } from './tool-events'
 import { createDeniedCallWatcher, recordCanUseTool, recordPreToolUse, recordToolEnd, verdict, type ToolVerdict } from './claude-tool-events'
 import { withoutBrokerEnv } from '../../shared/broker-env'
+import { CLAUDE_LOGIN_REJECTED_WORDS, isClaudeLoginRejected } from '../../shared/claude-sign-in'
 import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
+import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, readOnlySubagentRefusal, subagentLaunchInput } from './claude-subagents'
+import { READER_SUBAGENT } from '../../shared/agents/subagents'
 import { BLOCKED_READ_MESSAGE, CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, deniedFileToolPlace, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
 
 type StreamPart = Awaited<ReturnType<ReturnType<typeof claudeCode>['doStream']>>['stream'] extends ReadableStream<infer P> ? P : never
@@ -73,6 +76,8 @@ type StreamPart = Awaited<ReturnType<ReturnType<typeof claudeCode>['doStream']>>
 export interface ClaudeConnectionConfig extends AgentHostConfig {
   getPermissionMode: () => PermissionMode
   isClaudeCodeAuthenticated: () => boolean
+  /** Told when a turn shows Anthropic refusing the login, and when one ends well (services/claude-sign-in.ts). */
+  claudeLogin?: { rejected(cwd: string | undefined): void; accepted(startedAt: number): void }
   getClaudeCodeCliPath: () => string
   /** A managed settings source names `sandbox` (claude-managed-settings.ts); tests inject it. */
   managedSandboxPresent?: () => boolean
@@ -93,7 +98,11 @@ export const CLAUDE_UNATTENDED_DENIED_TOOLS: readonly string[] = [
  * on-demand record tools.
  */
 export const CLAUDE_READ_ONLY_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'AskUserQuestion', 'ToolSearch']
-/** …and, as a second layer, denied for the whole session (subagents included): writing, the shell, the web, scheduling. */
+/**
+ * …and, as a second layer, denied for the whole session (subagents included): writing, the shell, the web, scheduling.
+ * The sub-agent tool is taken off this list for a read-only turn itself (its read-only helper, claude-subagents.ts),
+ * never for a files-only one.
+ */
 export const CLAUDE_READ_ONLY_DENIED: readonly string[] = [
   ...CLAUDE_UNATTENDED_DENIED_TOOLS, 'PowerShell', 'Monitor', 'Skill', 'EnterWorktree', 'ExitWorktree',
   'CronCreate', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger', 'Workflow',
@@ -249,7 +258,8 @@ const API_ERROR_HEAD = 'API Error'
 
 /**
  * The CLI also writes the refusal as the reply's text (a synthetic assistant line) before the error: that English line is
- * left out, so only the chat's plain words show (`AgentConnection.isSafetyRefusal`). A text block is held only while it
+ * left out, so only the chat's plain words show (`AgentConnection.isSafetyRefusal`); so is its 「API Error: 401 … Please
+ * run /login」 line for a login Anthropic refuses (`AgentConnection.signInRejected`). A text block is held only while it
  * may still be one — its start matches "API Error" — and passes as it was otherwise; any other "API Error" line passes.
  */
 export function withoutRefusalText<P extends { type: string }>(): TransformStream<P, P> {
@@ -270,11 +280,15 @@ export function withoutRefusalText<P extends { type: string }>(): TransformStrea
         return
       }
       held.delete(idOf(part))
-      if (isClaudeSafetyRefusal({ message: h.text })) return
+      if (isClaudeSafetyRefusal({ message: h.text }) || isClaudeLoginRejected({ message: h.text })) return
       flush(h, controller)
       controller.enqueue(part)
     },
-    flush(controller) { for (const h of held.values()) flush(h, controller); held.clear() },
+    // A held text the stream never closed (an error came instead) is dropped the same way when it is the refusal's line.
+    flush(controller) {
+      for (const h of held.values()) if (!isClaudeSafetyRefusal({ message: h.text }) && !isClaudeLoginRejected({ message: h.text })) flush(h, controller)
+      held.clear()
+    },
   })
 }
 
@@ -292,6 +306,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       return text.split('\n').some(line => line.trim() === `No conversation found with session ID: ${sessionId}`)
     },
     isSafetyRefusal: isClaudeSafetyRefusal,
+    signInRejected(error, turn) {
+      if (isClaudeSafetyRefusal(error) || !isClaudeLoginRejected(error)) return undefined
+      config.claudeLogin?.rejected(turn.workingDirectory)
+      return CLAUDE_LOGIN_REJECTED_WORDS
+    },
+    signInAccepted: turn => config.claudeLogin?.accepted(turn.startedAt),
     createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
@@ -306,6 +326,14 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const steering = unattended ? undefined : givenSteering
       const onPromptSuggestion = unattended ? undefined : givenSuggestion
       const compaction = unattended ? undefined : givenCompaction
+      // A turn with only its read tools (とまり's) may split its reading into the read-only helper (claude-subagents.ts):
+      // the built-in reads and the app's pure reads of this turn, nothing that writes, sends or shows a card.
+      const readerTools: ReadonlySet<string> | undefined = ownTools === 'read' && !unattended ? new Set([
+        ...CLAUDE_READER_BUILTIN_TOOLS,
+        ...(companyFiles ? COMPANY_FILE_TOOL_NAMES.map(companyFileToolId) : []),
+        ...(references ? Object.keys(referenceSchemas).map(name => `mcp__acb_consultations__${name}`) : []),
+        ...(records ? records.specs.filter(s => s.pureRead).map(s => recordToolId(s.name)) : []),
+      ]) : undefined
       const claudePath = config.getClaudeCodeCliPath()
       const requestedMode = config.getPermissionMode()
       const cliLacksAuto = requestedMode === 'auto' && autoUnsupportedClis.has(claudePath)
@@ -339,19 +367,25 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         }
         const stopped = stoppedVerdict(String(input.tool_name))
         if (stopped) return stopped
+        // A read-only turn's sub-agents: only its read-only helper, and only read tools inside it (claude-subagents.ts).
+        const subagentRefused = readerTools ? readOnlySubagentRefusal(input, readerTools) : undefined
+        if (subagentRefused) {
+          console.log(`[hooks] Refused a sub-agent call in a read-only turn: ${input.tool_name}`)
+          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: subagentRefused } }, 'guard-denied')
+        }
         // Background subagents outlive the turn, but the SDK closes the hook
         // control channel (CLI stdin) at the first result — their later hook
         // round-trips then fail open, bypassing the dangerous-command gate, and
         // their results never reach the UI. Force every subagent launch to run
-        // synchronously instead. (Bash's own run_in_background is unaffected;
-        // the tool name is 'Task' on some CLI versions and 'Agent' on others.)
-        if (input.tool_name === 'Task' || input.tool_name === 'Agent') {
+        // synchronously instead, here and never isolated (claude-subagents.ts
+        // `subagentLaunchInput`). (Bash's own run_in_background is unaffected.)
+        if (CLAUDE_SUBAGENT_TOOLS.includes(String(input.tool_name))) {
           return verdict({
             continue: true,
             hookSpecificOutput: {
               hookEventName: 'PreToolUse',
               permissionDecision: 'allow',
-              updatedInput: { ...(input.tool_input ?? {}), run_in_background: false },
+              updatedInput: subagentLaunchInput(input.tool_input),
             },
           }, 'auto-allowed')
         }
@@ -641,7 +675,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         const withPreset = !!standingInstructions && !unattended
         const readOnly = ownTools === 'read'
         const filesOnly = ownTools === 'files'
-        const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED : filesOnly ? CLAUDE_FILES_ONLY_DENIED : []
+        const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED.filter(name => !readerTools || !CLAUDE_SUBAGENT_TOOLS.includes(name)) : filesOnly ? CLAUDE_FILES_ONLY_DENIED : []
         // `--add-dir` folders: an unattended step's read places only; an ordinary consultation's department folders, whose
         // Skills (and commands, subagents) Claude Code then lists (plugins.md "Department Skills in a consultation"); a
         // read-only conversation (とまり) none.
@@ -677,7 +711,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           ...(unattended ? { strictMcpConfig: true, tools: [...unattended.builtinTools] } : {}),
           // Only its own read tools (とまり): an allowlist, and no MCP server but the app's (the member's connectors,
           // `.mcp.json`, a plugin's — strictMcpConfig), the member's settings and CLAUDE.md still loaded.
-          ...(readOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_READ_ONLY_TOOLS] } : {}),
+          ...(readOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_READ_ONLY_TOOLS, ...(readerTools ? CLAUDE_SUBAGENT_TOOLS : [])] } : {}),
+          // …and its read-only helper, the one sub-agent type the hook lets it start.
+          ...(readerTools ? { agents: { [READER_SUBAGENT]: claudeReaderAgent(readerTools) } } : {}),
           // Its own read and file-writing tools only (a finishing held to its folder): the same, with Write / Edit.
           ...(filesOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_FILES_ONLY_TOOLS] } : {}),
           // A set watch's pinned Skill copy lives outside the company folder: its reads are allowed there (the write guard's
@@ -697,7 +733,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // `autoCompactEnabled` (measured 2026-11-30); an env `CLAUDE_CODE_AUTO_COMPACT_WINDOW` / `DISABLE_AUTO_COMPACT` or a
           // managed setting still wins, which the read-back reports (watchClaudeCompaction). Top level, not `modelSettings`:
           // CLI 2.1.250 ignores the per-model key.
-          ...(webResearch || sandboxed || unattended || withPreset || compactionWindow || ownDenied.length > 0 ? { settings: {
+          // 「考えたこと」 with words in it (`showThinkingSummaries`): left to the default, newer models send their thinking
+          // `omitted` — an empty block — and every reply showed empty folds (measured 2026-12-17, CLI 2.1.347, Opus 5.5). A
+          // setting, not the SDK's `thinking: { display: 'summarized' }`: that becomes `--thinking-display`, which a CLI
+          // before 2.1.94 refuses at start (「unknown option」, measured on 2.1.76), where an unknown setting is ignored.
+          // Not in an unattended step: nobody reads it there, and the screen drops an empty one.
+          settings: {
             ...(webResearch || sandboxed || unattended || ownDenied.length > 0 ? { permissions: { deny: [...new Set([
               ...(webResearch ? CLAUDE_BUILTIN_WEB_TOOLS : []),
               // Only its own read tools (とまり): the rest denied too, a second layer under the allowlist.
@@ -708,7 +749,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             ])] } } : {}),
             ...(withPreset ? { includeGitInstructions: false } : {}),
             ...(compactionWindow ? { autoCompactWindow: compactionWindow, autoCompactEnabled: true } : {}),
-          } } : {}),
+            ...(unattended ? {} : { showThinkingSummaries: true }),
+          },
           // The company sandbox (agent-sandbox.md): --settings layer, so the company
           // repository's .claude/settings.json cannot loosen it (strictAllowlist,
           // allowUnsandboxedCommands: false). failIfUnavailable: a CLI that cannot
@@ -783,7 +825,14 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       }
 
       const primary = createNative(permissionMode)
-      if (!existingCliSessionId && requestedMode !== 'auto' && !enforced) return primary.model
+      if (!existingCliSessionId && requestedMode !== 'auto' && !enforced) return wrapLanguageModel({ model: primary.model, middleware: {
+        specificationVersion: 'v3',
+        // The plain turn too: the provider's synthetic line for a refusal or a refused login never shows as the reply.
+        wrapStream: async ({ doStream }) => {
+          const result = await doStream()
+          return { ...result, stream: result.stream.pipeThrough(withoutRefusalText<StreamPart>()) }
+        },
+      } })
       // The fallback notice is shown once per conversation, as soon as it applies,
       // outside any open text block.
       const takeNotice = (text: string | undefined) => {

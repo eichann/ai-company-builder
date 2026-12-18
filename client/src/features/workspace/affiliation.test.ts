@@ -102,3 +102,11 @@ test('the server\'s answer decides the home and its kind; only an unreadable 所
   assert.deepEqual(unread.bundleKind, companyKind)
   assert.equal(affiliationPlaces({ read: read({ state: 'loading' }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, unreadBundleKind: older }).bundleKind, null)
 })
+
+test('所属が読めないときは部署なし・会社の案件の種類で描き、古い部署ごとの読み方には戻らない', () => {
+  const companyKind = { type: 'project', name: 'プロジェクト', source: 'core' as const }
+  const unread = affiliationPlaces({ read: read({ state: 'unreadable' }), departments: DEPTS, departmentsRead: 'ready', isDownloaded: here, unreadBundleKind: () => companyKind })
+  assert.equal(unread.homeFolder, null)
+  assert.deepEqual(unread.mine, [])
+  assert.deepEqual(unread.bundleKind, companyKind)
+})

@@ -372,3 +372,21 @@ test('a mail 連絡 whose thread\'s people cannot be read: no box to send from, 
   await expect(card(page)).toContainText('いまはスレッドを読めません。')
   await expect(box(page)).toHaveCount(0)
 })
+
+// One flow, one card (inbox.md, owner decision 2026-12-16): a draft the member wrote and the flow outdated is kept with a
+// line under the box; a draft the flow put away is offered back with ［戻す］, which sends only that draft's version.
+test('a draft out of date says 古いかも under the box; a put-away draft comes back with ［戻す］', async ({ page }) => {
+  const state = await openPreview(page, 'inbox', { contact: 'stale' })
+  await openCard(page)
+  await expect(card(page).locator('[data-contact-stale]')).toContainText('古いかもしれません')
+
+  await openPreview(page, 'inbox', { contact: 'tidied' })
+  await openCard(page)
+  const line = card(page).locator('[data-contact-tidied="outbound_message-tidy01a"]')
+  await expect(line).toContainText('古くなった下書きを片付けました')
+  await line.getByRole('button', { name: '戻す', exact: true }).click()
+  await expect(page.locator('#acted')).toContainText('restore outbound_message-tidy01a 3')
+  await expect(card(page)).toContainText('下書きを戻しました')
+  await expect(line).toHaveCount(0)
+  expectNoPageErrors(state)
+})

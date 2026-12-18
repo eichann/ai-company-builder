@@ -15,7 +15,9 @@ function fixture(t: { after: (fn: () => void) => void }) {
   const dir = makeTempDir('acb-handoff-service-')
   const history = new ChatHistoryStore(path.join(dir, 'history'))
   const store = new HandoffStore(path.join(dir, 'memos'), history)
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  // The history writes a saved conversation to disk 250 ms later, asynchronously: a test ending about then had that
+  // write create its temporary file while the folder was being removed (ENOTEMPTY on CI). Everything is on disk first.
+  t.after(async () => { await history.flush(); fs.rmSync(dir, { recursive: true, force: true }) })
   const add = (id: string, n: number, text = `回答${n}`) => {
     const session: ChatSession = history.get('company', id) || { companyId: 'company', id, title: id, messages: [], createdAt: '2026-01-01', updatedAt: '2026-01-01' }
     session.messages.push({ id: `u${n}`, role: 'user', content: `質問${n}`, timestamp: '2026-01-01' }, { id: `a${n}`, role: 'assistant', content: text, timestamp: '2026-01-01' })

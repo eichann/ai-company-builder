@@ -69,6 +69,7 @@ export default function InsightCountsPage() {
                 <TableHead className="text-right">ボタンを押した</TableHead>
                 <TableHead className="text-right">後回し</TableHead>
                 <TableHead className="text-right">要らない</TableHead>
+                <TableHead className="text-right">確認した</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -80,6 +81,7 @@ export default function InsightCountsPage() {
                   <TableCell className="text-right tabular-nums">{figure(r.acted, minMembers)}</TableCell>
                   <TableCell className="text-right tabular-nums">{figure(r.snoozed, minMembers)}</TableCell>
                   <TableCell className="text-right tabular-nums">{figure(r.dismissed, minMembers)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{figure(r.checked ?? null, minMembers)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

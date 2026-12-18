@@ -77,7 +77,7 @@ async function adapter(lookup: (host: string) => Promise<Array<{ address: string
 }
 
 const request = (host: string, allow: string[] = []) => ({
-  host, method: 'GET', path: '/v1beta/models', headers: { 'x-goog-api-key': FAKE_KEY }, body: null,
+  host, method: 'GET', path: '/v1beta/models', headers: { 'x-goog-api-key': FAKE_KEY }, credentialHeaders: ['x-goog-api-key'], body: null,
   allowPrivateHosts: allow, signal: new AbortController().signal, headersTimeoutMs: 5000,
 })
 

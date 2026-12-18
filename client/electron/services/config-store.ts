@@ -30,6 +30,11 @@ export interface AppConfig {
   chatWindowBounds?: { x?: number; y?: number; width: number; height: number }
   /** とまり's settings per account (`features/tomari/settings.ts`; read through `readTomariSettings`). */
   tomariSettings?: Record<string, unknown>
+  /**
+   * 気づき's tuning per account and company (`insightTuning[<userId>][<companyId>]`, `features/insights/tuning.ts`; read
+   * through `readInsightTuning`): only what differs from the defaults. Never sent anywhere but with this member's reads.
+   */
+  insightTuning?: Record<string, unknown>
 }
 
 export interface ConfigStore {

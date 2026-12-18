@@ -54,6 +54,12 @@ export interface IncomingMessage {
   cc?: IncomingParty[]
   /** The reporting member sent it (their Sent folder / their own chat message). */
   outgoing?: boolean
+  /**
+   * ACB itself sent it (a reply from the card, `outbound-mail.md` "Replies"): it has its own way on — the AI checks
+   * what it says, or 「返事を待つ」 — so it never ends a 返事のお願い as a reply seen elsewhere does
+   * (`shared/core/reply-seen.ts`). Set only by the server's own send, never by a connector.
+   */
+  sentFromAcb?: boolean
   /** Newsletter or mass mailing (List-Unsubscribe, Precedence: bulk). */
   bulk?: boolean
   /** Automatic (Auto-Submitted, an out-of-office reply, a no-reply sender). */
@@ -171,6 +177,17 @@ export interface InboxNeedsReplyResult {
 }
 
 /**
+ * `POST /api/companies/:companyId/inbox/items/:interactionId/drafts/:draftId/restore` { expectedVersion } (［戻す］, inbox.md
+ * "One flow, one card"): a reply draft the flow put away as out of date, back in 下書き. Refusals: 404 (not the member's own
+ * draft of a 連絡 they read), 409 `VERSION_CONFLICT` (+ `version`), `NOT_TIDIED` (+ `version`), `DRAFT_GONE`.
+ */
+export interface InboxDraftRestoreResult {
+  draftId: string
+  state: 'draft'
+  version: number
+}
+
+/**
  * `GET /api/records-ai/inbox/items/:recordId` (an interaction, or a 返事のお願い and its interaction):
  * what the AI judges by — pointers, state, what was made for it; never a body (the thread itself is
  * A4's `GET /api/records-ai/threads/:recordId`, shared/types/threads.ts).
@@ -211,7 +228,15 @@ export interface InboxItemView {
    * AI decides each (`POST …/reply-check`); `canComplete: false` = it waits for a check (確かめてから):
    * leave it open with a note.
    */
-  replyCheck?: { tasks: Array<{ id: string; title: string; state: string | null; version: number; canComplete: boolean }> }
+  replyCheck?: {
+    tasks: Array<{ id: string; title: string; state: string | null; version: number; canComplete: boolean }>
+    /**
+     * Present when her reply answered a 返事のお願い of hers and ACB may put a meeting time on her own calendar
+     * (inbox.md "A meeting time settled by her reply"): the AI says whether the reply settled exactly one slot
+     * (`InboxReplyCheckRequest.schedule`), read in this time zone.
+     */
+    schedule?: { timeZone: string; ask: number }
+  }
 }
 
 /**
@@ -223,12 +248,19 @@ export interface InboxItemView {
 export interface InboxReplyCheckRequest {
   expectedVersion: number
   tasks: Array<{ taskId: string; outcome: 'done' | 'open'; note?: string }>
+  /** Only when the item view asked (`replyCheck.schedule`): `shared/core/reply-schedule.ts` `ScheduleReading`. */
+  schedule?: { outcome: 'one'; ask: number; date: string; start: string; end: string; weekday?: string } | { outcome: 'none'; ask?: number } | { outcome: 'unclear'; ask?: number } | { outcome: 'proposed'; ask: number }
 }
 
 export interface InboxReplyCheckResult {
   interactionId: string
   state: string
   tasks: Array<{ taskId: string; outcome: 'done' | 'open'; ok: boolean; version?: number }>
+  /**
+   * The meeting time: `pending` = one slot read, being put on her calendar; `proposed` = her reply offered times (their
+   * pick may be read from her next reply); `skipped` = none (or not read).
+   */
+  schedule?: 'pending' | 'proposed' | 'skipped'
 }
 
 /**
@@ -251,8 +283,11 @@ export interface ContactReplyView {
   guidelineDue: string | null
   /** 返事待ち: 追いかけの日 (返事の見込み). */
   waitUntil: string | null
-  /** Drafts of the reply still in 下書き that the member reads (the AI's prepared ones and the card's own). */
-  drafts: Array<{ id: string; version: number }>
+  /**
+   * Drafts of the reply still in 下書き that the member reads (the AI's prepared ones and the card's own). `stale`: a draft
+   * a person touched, out of date since (the flow went on: 「古いかも」); absent otherwise (and from an older server).
+   */
+  drafts: Array<{ id: string; version: number; stale?: true }>
   /** Which of the finishing actions the member may press now (the engine's own answer: from + who). */
   may: { replied_elsewhere: boolean; close: boolean; drop: boolean }
 }
@@ -272,6 +307,12 @@ export interface ContactView {
   replyRequests: ContactReplyView[]
   /** The やること made from it (`interaction` link) that the member reads. */
   tasks: Array<{ id: string; title: string; state: string | null; version: number; assignee: string | null }>
+  /**
+   * The member's own reply drafts of this contact the flow put away as out of date (「古くなったので片付けました」), newest
+   * first, at most `CONTACT_TIDIED_MAX`; each can be brought back (［戻す］ at `version`). Absent when none (and from an older
+   * server).
+   */
+  tidiedDrafts?: Array<{ id: string; version: number }>
   /** More records were linked than the server reads for one card (200 of a kind): the lists may be incomplete. */
   truncated?: true
 }

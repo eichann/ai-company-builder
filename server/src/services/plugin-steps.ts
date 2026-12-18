@@ -89,6 +89,12 @@ export interface PluginStepDeps {
    * itself, asked or claimed. Absent: none.
    */
   skillsTakenOver?: (companyId: string) => ReadonlyMap<string, string>
+  /**
+   * 「使う記録」 (owner decision 2026-12-17, F20): a step run by itself for `userId` (`<pluginId>__<step>`) does not run while
+   * their やること is off — unless the company marked the step as required (record-switch-work.ts `stops`). Never listed,
+   * never claimed for them; a person's own start (［ボタン］, 「続きをする」) is theirs and unchanged. Absent: never stopped.
+   */
+  switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** The record engine's action (its `who`, `mayAct`, compare-and-set): how a meeting read moves its まとまり. */
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
 }
@@ -409,7 +415,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
      */
     claimRefusal(member: Member, recordId: string, runStep: string): Refusal | null {
       const bound = parsePluginRunStep(runStep)
-      if (!bound || !takenBy(member.companyId, recordId, bound.pluginId, bound.step)) return null
+      if (!bound) return null
+      if (!takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
       return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
     },
 
@@ -465,6 +472,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
           else if (startsByItself(member.companyId, i.pluginId, name, step)) byItself.push({ pluginId: i.pluginId, name, step })
         }
       }
+      // 「使う記録」 (F20): a step that does not run for this member while their やること is off is not theirs to run.
+      const off = (st: { pluginId: string; name: string }) => deps.switchStops?.(member.companyId, member.userId, `${st.pluginId}__${st.name}`) === true
+      for (const list of [steps, byItself]) list.splice(0, list.length, ...list.filter(st => !off(st)))
       // Read once for the whole list (the turns are polled): the Skills a set watch takes over (§3 ④).
       const taken = deps.skillsTakenOver?.(member.companyId)
       // A person's step the company starts by itself: the records a meeting asked it for, at its state, the member's.

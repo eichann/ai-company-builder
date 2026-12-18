@@ -10,9 +10,9 @@ import {
   answerTomariAsked, askTomariSummary, clearTomariAsked, getTomariMade, openTomariMade, getTomariHandedCards, subscribeConsultationSaves, pressTomariFinish, getHandedConsultations, getTomariAsked, observeTomariHandoff, readAskedRecordTitles, subscribeTomari, tomariCardAnswered, type TomariAskedReads, type TomariAskedWrites,
 } from '../api'
 import { TomariAskedPanel, TomariSinceLines } from '../components/TomariAskedPanel'
-import { TomariLineAbout } from '../components/TomariLineAbout'
-import { TomariMadeList } from '../components/TomariMadeList'
-import { TomariFinishLine } from '../components/TomariFinishLine'
+import { LazyTomariFinishLine as TomariFinishLine, LazyTomariLineAbout as TomariLineAbout, LazyTomariMadeList as TomariMadeList, LazyTomariReportLine as TomariReportLine } from '../components/LazyTomariResults'
+import { tomariReportOf, type TomariReport } from '../../../../shared/tomari-report'
+import { runCommand } from '../../../shared/commands/commands'
 import { TOMARI_HANDED_CARDS_WORDS, type TomariHandedCards } from '../../../../shared/tomari-handed-cards'
 import { appCardKindOf } from '../../../../shared/app-card-kinds'
 import { TOMARI_MADE_WORDS, type TomariMadeShown } from '../../../../shared/tomari-made'
@@ -50,8 +50,11 @@ export interface TomariAsked {
   panel: ReactNode
   /** ④ 「昨日から」, for under the inbox box and the head of とまり's conversation (null: nothing to say). */
   since: ReactNode
-  /** ⑥ The consultations とまり started, and their tag in 「AIへの相談」. */
-  started: { ids: ReadonlySet<string>; tag: ReactNode } | null
+  /**
+   * ⑥ The consultations とまり started, and their tag in 「AIへの相談」; `report`: how one ended, as a compact badge
+   * (owner decision 2026-12-17 B; null while it is not over).
+   */
+  started: { ids: ReadonlySet<string>; tag: ReactNode; report?: (sessionId: string) => ReactNode } | null
   /** ② ⌘K 「次のあなたの番へ」: opens the longest waiting one (null: none waits). */
   nextYourTurn: (() => void) | null
   /** The pinned row's line: what waits, by state and count (null: nothing waits). */
@@ -85,6 +88,8 @@ const TOMARI_SUMMARY_PRESS = 'まとめを聞く'
 const TOMARI_SUMMARY_REFUSED = 'いまはまとめを頼めませんでした（とまりが作業中か、送れませんでした）。少し待ってもう一度押してください。'
 const MINUTE = 60_000
 const noOpen = () => {}
+/** The record views read at most this many titles a call (`recordViews:topics`). */
+const TITLE_BATCH = 200
 
 function outcomeWords(r: TomariAnswerResult): { text: string; ok: boolean } {
   return r.ok ? { text: r.waiting ? `${TOMARI_ASKED_WORDS.answered}${TOMARI_ASKED_WORDS.answerWaits}` : TOMARI_ASKED_WORDS.answered, ok: true }
@@ -130,7 +135,20 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   }, !!companyId && shown && !!live)
 
   const [cards, setCards] = useState<{ scope: string; cards: Record<string, TomariHandedCards> } | null>(null)
-  const [made, setMade] = useState<{ scope: string; root: string; made: Record<string, TomariMadeShown> } | null>(null)
+  const [made, setMade] = useState<{ scope: string; root: string; made: Record<string, TomariMadeShown>; titles: Record<string, string | null> } | null>(null)
+  const madeSeq = useRef(0)
+  const titlesSeq = useRef(0)
+  // Made records' titles, read with the member's permission at this very reading (access may have been taken away since),
+  // in the record views' batches; until they come back, or for one not readable now, a record is counted only.
+  const readMadeTitles = useCallback(async (c: string, k: string, shownMade: Record<string, TomariMadeShown>) => {
+    const seq = ++titlesSeq.current
+    setMade(m => (m && m.scope === k && m.made === shownMade ? { ...m, titles: {} } : m))
+    const ids = [...new Set(Object.values(shownMade).flatMap(m => m.items.flatMap(i => (i.kind === 'record' ? [i.recordId] : []))))]
+    if (!ids.length) return
+    const titles: Record<string, string | null> = {}
+    for (let i = 0; i < ids.length; i += TITLE_BATCH) Object.assign(titles, await readAskedRecordTitles(c, ids.slice(i, i + TITLE_BATCH), reads) ?? {})
+    if (onScreen.current === k && titlesSeq.current === seq) setMade(m => (m && m.scope === k && m.made === shownMade ? { ...m, titles } : m))
+  }, [reads, onScreen])
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId || !shown) return undefined
     listener(undefined)
@@ -151,7 +169,13 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     // 「作ったもの」 (stage 2b): checked by main for the folder on screen, read again with each change of とまり.
     if (companyRoot) {
       const root = companyRoot
-      void getTomariMade(c, root, reads).then(made => { if (onScreen.current === k) setMade({ scope: k, root, made }) })
+      // Only the latest reading lands (an older one coming back late never puts back what it read).
+      const seq = ++madeSeq.current
+      void getTomariMade(c, root, reads).then(made => {
+        if (onScreen.current !== k || madeSeq.current !== seq) return
+        setMade({ scope: k, root, made, titles: {} })
+        void readMadeTitles(c, k, made)
+      })
     }
     void getTomariAsked(c, reads).then(view => {
       if (onScreen.current !== k) return
@@ -180,6 +204,15 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     const byId = new Map(sessions.map((id, i) => [id, now_[i] ?? undefined]))
     return tomariAskedRows(items, { now, live: id => byId.get(id), titles, home })
   }, [items, now, sessions, liveKey, titles, home])
+
+  // The rows by request id (a group's members too) and by group: an app line names what it is about from these.
+  const byId = useMemo(() => {
+    const map = new Map<string, TomariAskedRow>()
+    for (const r of [...rows.shown, ...rows.more, ...rows.over]) {
+      if (r.group) { map.set(r.id, r); for (const m of r.group.members) map.set(m.id, m) } else map.set(r.id, r)
+    }
+    return map
+  }, [rows])
 
   const onAnswer = useCallback(async (requestId: string, words: string) => {
     if (!companyId || !view) return outcomeWords({ ok: false, reason: 'failed' })
@@ -226,6 +259,13 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     )
   }, [cardsNow, drawCard, openConsultation])
   const madeNow = made && made.scope === scope && made.root === companyRoot ? made.made : null
+  const madeTitlesNow = made && made.scope === scope && made.root === companyRoot ? made.titles : null
+  // Unfolding 「作ったもの」 reads the titles again (nothing else may have told the app that access changed).
+  const onExpandMade = useCallback(() => {
+    if (companyId && made && made.scope === scope && made.root === companyRoot) void readMadeTitles(companyId, made.scope, made.made)
+  }, [companyId, made, scope, companyRoot, readMadeTitles])
+  const recordTitle = useCallback((recordId: string) => madeTitlesNow?.[recordId], [madeTitlesNow])
+  const onOpenRecord = useCallback((recordId: string) => { void runCommand('record.open', { recordId }).catch(() => {}) }, [])
   const onOpenMade = useCallback(async (requestId: string, itemId: string): Promise<string | null> => {
     if (!companyId || !view || !companyRoot) return TOMARI_MADE_WORDS.refused['not-shown']
     const result = await openTomariMade(companyId, view.conversationId, companyRoot, requestId, itemId, writes)
@@ -235,8 +275,8 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
   }, [companyId, view, companyRoot, writes, openFile])
   const madeExtra = useCallback((requestId: string) => {
     const m = madeNow?.[requestId]
-    return m ? <TomariMadeList requestId={requestId} made={m} onOpen={onOpenMade} /> : null
-  }, [madeNow, onOpenMade])
+    return m ? <TomariMadeList requestId={requestId} made={m} onOpen={onOpenMade} recordTitle={recordTitle} onOpenRecord={onOpenRecord} onExpand={onExpandMade} /> : null
+  }, [madeNow, onOpenMade, recordTitle, onOpenRecord, onExpandMade])
   // A group's finishing (stage 2a): one press at a time per group; what it did comes back as main's next view.
   const finishes = view?.finishes
   const [finishPressing, setFinishPressing] = useState<ReadonlySet<string>>(new Set())
@@ -260,11 +300,35 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
       said={finishSaid?.groupId === groupId ? finishSaid.text : null} onPress={(g, a) => void onFinish(g, a)} />
   ), [finishes, finishPressing, finishSaid, onFinish])
 
+  // How each handed consultation ended (owner decision 2026-12-17 B): the app's facts only — the row's state and what its
+  // status asks, the cards still waiting, what the app recorded it made —, never a reply's words.
+  const reportFor = useCallback((requestId: string): TomariReport | null => {
+    const row = byId.get(requestId)
+    // Only a consultation とまり handed on (never a card in とまり's own conversation); one no longer in this computer's
+    // history (`gone`, only ever a handed one) still says how it ended, without a link.
+    if (!row || row.group || !(row.open?.kind === 'gone' || (row.open?.kind === 'consultation' && handedNow?.has(row.open.sessionId)))) return null
+    const m = madeNow?.[requestId]
+    const found = cardsNow?.[requestId]
+    return tomariReportOf({
+      state: row.state,
+      asks: row.asks ?? null,
+      cards: found ? { waiting: found.others } : null,
+      made: m ? { shown: m.items.length, hidden: m.hidden, more: m.more } : null,
+    })
+  }, [byId, madeNow, cardsNow, handedNow])
+  const reportLine = useCallback((requestId: string): ReactNode => {
+    const report = reportFor(requestId)
+    const row = byId.get(requestId)
+    if (!report || !row) return null
+    return <TomariReportLine report={report} onOpen={row.open?.kind === 'consultation' ? () => onOpen(row) : undefined} />
+  }, [reportFor, byId, onOpen])
+
   const rowExtra = useCallback((requestId: string): ReactNode => {
+    const report_ = reportLine(requestId)
     const made_ = madeExtra(requestId)
     const cards_ = cardsExtra(requestId)
-    return made_ || cards_ ? <>{made_}{cards_}</> : null
-  }, [madeExtra, cardsExtra])
+    return report_ || made_ || cards_ ? <>{report_ && <div className="mb-1 ml-2">{report_}</div>}{made_}{cards_}</> : null
+  }, [reportLine, madeExtra, cardsExtra])
 
   const panel = view ? <TomariAskedPanel shown={rows.shown} more={rows.more} over={rows.over} onOpen={onOpen} onClear={onClear} onAnswer={onAnswer} rowExtra={rowExtra}
     groupExtra={groupId => (finishes?.[groupId]?.status === 'awaiting' ? finishLine(groupId, 'awaiting') : null)} /> : null
@@ -277,7 +341,20 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     : null
 
   const startedIds = handed && handed.scope === scope && shown ? handed.ids : null
-  const started = useMemo(() => (startedIds?.size ? { ids: startedIds, tag } : null), [startedIds, tag])
+  // The list's badge: the same report, by the consultation it was handed to.
+  const reportBySession = useMemo(() => {
+    const map = new Map<string, TomariReport>()
+    for (const row of byId.values()) {
+      if (row.group || row.open?.kind !== 'consultation') continue
+      const report = reportFor(row.id)
+      if (report) map.set(row.open.sessionId, report)
+    }
+    return map
+  }, [byId, reportFor])
+  const started = useMemo(() => (startedIds?.size ? {
+    ids: startedIds, tag,
+    report: (sessionId: string) => { const r = reportBySession.get(sessionId); return r ? <TomariReportLine report={r} compact /> : null },
+  } : null), [startedIds, tag, reportBySession])
   const nextSession = tomariNextYourTurnSession(items, home)
   const nextYourTurn = useMemo(() => (nextSession && openConsultation ? () => openConsultation(nextSession) : null), [nextSession, openConsultation])
 
@@ -285,14 +362,6 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
 
   const summary = useMemo(() => (view ? tomariAskedSummary(items, now) : null), [view, items, now])
 
-  // The rows by request id (a group's members too) and by group: an app line names what it is about from these.
-  const byId = useMemo(() => {
-    const map = new Map<string, TomariAskedRow>()
-    for (const r of [...rows.shown, ...rows.more, ...rows.over]) {
-      if (r.group) { map.set(r.id, r); for (const m of r.group.members) map.set(m.id, m) } else map.set(r.id, r)
-    }
-    return map
-  }, [rows])
   // ［まとめを聞く］ (stage 1b): offered by main per group (once); the press asks main with its mark, then とまり's
   // conversation sends the app's message main gave (a read-only turn: nothing is handed on or passed on there).
   const [summaryRequest, setSummaryRequest] = useState<{ scope: string; value: TomariSummaryRequest } | null>(null)
@@ -339,8 +408,18 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
       )
     }
     const row = byId.get(ref.requestId)
-    return row ? <TomariLineAbout row={row} asks={ref.line === 'yourTurn'} onAnswer={onAnswer} onOpen={onOpen} /> : null
-  }, [byId, onAnswer, onOpen, summaries, summaryAsked, summarySaid, askSummary, finishLine])
+    if (!row) return null
+    // The report and what it made, under the line too (owner 2026-12-17 B: とまり's conversation and the list).
+    const report_ = reportLine(ref.requestId)
+    const made_ = madeExtra(ref.requestId)
+    return (
+      <>
+        <TomariLineAbout row={row} asks={ref.line === 'yourTurn'} onAnswer={onAnswer} onOpen={onOpen} />
+        {report_}
+        {made_}
+      </>
+    )
+  }, [byId, onAnswer, onOpen, summaries, summaryAsked, summarySaid, askSummary, finishLine, reportLine, madeExtra])
 
   const takeSummaryRequest = useCallback(() => setSummaryRequest(null), [])
   const pendingSummary = summaryRequest && summaryRequest.scope === scope ? summaryRequest.value : null

@@ -56,7 +56,7 @@ import { brokerRelayRoute } from './routes/broker-relay'
 import { googleRoute } from './routes/google'
 import { minutesRoute } from './routes/minutes'
 import { notificationsRoute } from './routes/notifications'
-import { calendarRoute } from './routes/calendar'
+import { calendarRoute, recordsAiCalendarRoute } from './routes/calendar'
 import { oauthRoute } from './routes/oauth'
 import { manualAdminRoute, manualRoute } from './routes/manual'
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
@@ -269,6 +269,8 @@ app.route('/api/oauth', oauthRoute)
 app.route('/api/companies/:companyId', approvalsRoute)
 app.route('/api/companies/:companyId', skillAsksRoute)
 app.route('/api/records-ai/google/drive', googleDriveAiRoute)
+// The member's AI asks when the member is taken (calendar.md "Free slots for the AI"): times only, never an event.
+app.route('/api/records-ai/calendar', recordsAiCalendarRoute)
 // The member's AI makes a candidate of a time job (jobs.md "Member proposals"; never from a run-bound token).
 app.route('/api/records-ai/job-proposals-ai', jobProposalsAiRoute)
 app.route('/api/records-ai', recordsAiRoute)

@@ -66,7 +66,19 @@ export interface ContactLook {
   /** Every 返事のお願い it had is over (at least one), and a やること is still open: the line under the title. */
   leftWork: string | null
   truncated: boolean
+  /**
+   * One flow, one card (inbox.md): the reply box's draft — a person touched it — is out of date since the flow went on
+   * (「古いかも」, the server's mark): the line under the box. Null otherwise.
+   */
+  staleLine: string | null
+  /** The member's own drafts the flow put away as out of date, each with ［戻す］ (at its version). */
+  tidied: Array<{ id: string; version: number }>
 }
+
+/** Under the reply box when its draft is marked out of date. */
+export const STALE_DRAFT_LINE = 'この下書きは古いかもしれません（あとから新しいやりとりがありました）。送る前に読み直してください'
+/** A draft the flow put away. */
+export const TIDIED_DRAFT_LINE = '古くなった下書きを片付けました'
 
 const dueLine = (r: ContactReplyView): string | null =>
   r.due ? `${r.guidelineDue && r.guidelineDue === r.due ? '目安' : '期限'} ${shortDue(r.due)}` : null
@@ -178,6 +190,8 @@ export function contactLook(view: ContactView, nameOf: (id: string) => string | 
     main, replyBox, aside, menu, tasks, openTasks,
     leftWork: open.length === 0 && view.replyRequests.length > 0 && openTasks > 0 ? leftWorkLine(openTasks) : null,
     truncated: view.truncated === true,
+    staleLine: draft && mine?.drafts.find(d => d.id === draft)?.stale === true ? STALE_DRAFT_LINE : null,
+    tidied: view.tidiedDrafts ?? [],
   }
 }
 

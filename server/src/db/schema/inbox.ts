@@ -63,6 +63,26 @@ export const inboxSchema = `
       PRIMARY KEY (company_id, interaction_id, entry_version)
     );
 
+    -- A meeting time her own reply settled, put on her own calendar (inbox.md "A meeting time settled by her reply"):
+    -- one row per 来た連絡 (never a second event), its state the done record of the outside write. Times and ids only.
+    CREATE TABLE IF NOT EXISTS inbox_schedules (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      interaction_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      event_id TEXT NOT NULL,
+      start_ms INTEGER,
+      end_ms INTEGER,
+      entry_version INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_try_ms INTEGER NOT NULL DEFAULT 0,
+      asked INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, interaction_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_inbox_schedules_state ON inbox_schedules(company_id, state, next_try_ms);
+
     -- Spans nobody checked (a connection broken for more than 7 days): shown to the member.
     CREATE TABLE IF NOT EXISTS inbox_gaps (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -87,4 +107,15 @@ export function migrateInboxArchiveColumns(conn: Database.Database): void {
   const has = (table: string) => new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(c => c.name))
   if (!has('inbox_messages').has('reporter_id')) conn.exec('ALTER TABLE inbox_messages ADD COLUMN reporter_id TEXT')
   if (!has('inbox_connections').has('left_cursor')) conn.exec('ALTER TABLE inbox_connections ADD COLUMN left_cursor TEXT')
+}
+
+/**
+ * 2026-12-17 (inbox.md "A meeting time settled by her reply"): `from_digest`, who wrote each mail that came in — a digest of
+ * its normalized From, never the address (the record's from_address is the first message's only) — so her reply can be
+ * known to answer the newest one. NULL for our own messages, chat, and rows from before. Added here only (never in the CREATE): every database, new or
+ * upgraded, then has the same table (`jobs-schema.test.ts`, `run-subjects-schema.test.ts`).
+ */
+export function migrateInboxMessageSender(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(inbox_messages)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('from_digest')) conn.exec('ALTER TABLE inbox_messages ADD COLUMN from_digest TEXT')
 }

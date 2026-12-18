@@ -223,6 +223,11 @@ export interface TomariAskedRow {
   still: string | null
   /** ① What the consultation asks, quoted from its status (a question card, or 「確認をお願いします」). */
   question: string | null
+  /**
+   * What the consultation waits on the member for, from its status (owner 2026-12-17 B's report): an approval, a question
+   * card, or 「確認をお願いします」 (`check`); null when it waits for nothing the app can name.
+   */
+  asks?: TomariAsks | null
   /** ① ［答える］ on the row (`tomariAnswerOffered`); otherwise the question shows with ［開く］. */
   answerable: boolean
   /** What ［開く］／［見る］ does (null: nothing to open). */
@@ -245,6 +250,14 @@ const GROUP_STATE_WORDS: Readonly<Record<TomariRequestState, string>> = Object.f
 export function tomariGroupCounts(states: readonly TomariRequestState[]): string {
   const order = tomariRequestOrder(states.map(state => ({ state, since: 0 }))).map(x => x.state)
   return [...new Set(order)].map(s => `${states.filter(x => x === s).length}件${GROUP_STATE_WORDS[s]}`).join('・')
+}
+
+export type TomariAsks = 'approval' | 'question' | 'check'
+
+/** What a handed consultation on the member's turn waits for, by its status's kind (null: nothing named). */
+export function tomariRowAsks(item: Pick<TomariAskedItem, 'state' | 'handoff'>, live: TomariLiveStatus | undefined): TomariAsks | null {
+  if (item.state !== 'yourTurn' || !item.handoff?.sessionId || item.handoff.status !== 'needsYou' || live?.state !== 'needs-you') return null
+  return live.kind === 'approve' ? 'approval' : live.kind === 'question' ? 'question' : live.kind === 'review' ? 'check' : null
 }
 
 /** The handed consultation asks the member something on its row's terms: a question card, or a check after its turn. */
@@ -359,6 +372,7 @@ function tomariAskedOwnRows(items: readonly TomariAskedItem[], input: { now: num
       waited: item.state === 'yourTurn' && input.now >= item.since ? tomariWaitedWords(input.now - item.since) : null,
       still,
       question: asksOnRow(item, live) && live?.line ? quoted(live.line) : null,
+      asks: tomariRowAsks(item, live),
       answerable: tomariAnswerOffered(item, live),
       open: tomariAskedOpen(item, input.home), openWord: item.state === 'result' ? '見る' : '開く',
       clearable: tomariPutAwayAllowed(item.state),

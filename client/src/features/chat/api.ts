@@ -2,6 +2,7 @@
 // (src/shared/ipc/electron-api.ts), one per capability. Every function takes
 // its port as the last parameter, defaulting to window.electronAPI.
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
+import type { ChatAttentionReport } from '../../../shared/chat-attention'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
 import type { BundleChoicesResult } from '../../../shared/tasks'
 import type { NudgeOutcome, NudgeProposalCardRef } from '../../../shared/nudge-proposals'
@@ -766,4 +767,10 @@ export function claimHiddenStart(startId: string, conversationId: string, port: 
 
 export function reportHiddenStatus(startId: string, status: Args<'reportHiddenStatus'>[1], port: HiddenStartPort = window.electronAPI) {
   return port.reportHiddenStatus(startId, status)
+}
+
+/** The chat's Mac notification and the app's badge: which consultations want the member now (ids only; main decides). */
+export type ChatAttentionOutbound = ElectronPort<'reportChatAttention'>
+export function reportChatAttention(companyId: string, report: ChatAttentionReport, outbound: ChatAttentionOutbound = window.electronAPI) {
+  return outbound.reportChatAttention(companyId, report)
 }

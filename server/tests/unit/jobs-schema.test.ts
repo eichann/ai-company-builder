@@ -78,6 +78,8 @@ const LATER_TABLES = [
   'browser_run_log',
   // step ⑤b: a write run's page writes (no value).
   'browser_run_writes',
+  // F20: the work a company marked as required (record-switch-work.ts).
+  'required_work',
   // agent-browser.md "Writes within frames": a run's frames and the writes permitted.
   'browser_frame_runs',
   'browser_frames',
@@ -133,6 +135,8 @@ const LATER_TABLES = [
   'mail_visibility_settings',
   // outbound-mail.md "Who reads a sent mail": who a received message on a sent mail's 「やりとり」 reached.
   'inbox_message_reached',
+  // inbox.md "A meeting time settled by her reply": the calendar event a reply's time became.
+  'inbox_schedules',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
@@ -173,6 +177,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   identity_members: ['marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
   // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
   outbound_mails: ['receipt_id TEXT'],
+  // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
+  inbox_messages: ['from_digest TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)

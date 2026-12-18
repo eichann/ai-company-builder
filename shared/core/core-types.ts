@@ -770,6 +770,7 @@ export function acceptanceOf(type: string) {
  */
 const INBOX_ACTIONS_LEFT = 'left_inbox'
 const INBOX_ACTIONS_ARCHIVED = 'archived_there'
+const INBOX_ACTIONS_CALENDAR_ADDED = 'calendar_added'
 
 export const INBOX_ACTIONS = Object.freeze({
   /** A reply_request: their reply came (waiting_reply → checking). */
@@ -806,6 +807,23 @@ export const INBOX_ACTIONS = Object.freeze({
   archivedThere: INBOX_ACTIONS_ARCHIVED,
   /** An interaction: putting it back did not work (a note only). */
   unarchiveFailed: 'unarchive_failed',
+  /** An interaction: a newer message of the same flow joined it instead of making a second card (a note only; thread-tidy.ts). */
+  flowJoined: 'flow_joined',
+  /** A mail draft: out of date in its flow, put away (draft → discarded); its author restores it (`draftTidyRestored`). */
+  draftTidied: 'draft_tidied',
+  /** A mail draft a person touched, out of date in its flow: kept, marked 「古いかも」 (a note only). */
+  draftMaybeStale: 'draft_maybe_stale',
+  /** A mail draft put away as out of date, brought back to 下書き by its author's ［戻す］. */
+  draftTidyRestored: 'draft_tidy_restored',
+  /**
+   * An interaction: the meeting time her own reply settled was put on her calendar (a note; undo = the event deleted;
+   * inbox.md "A meeting time settled by her reply").
+   */
+  calendarAdded: INBOX_ACTIONS_CALENDAR_ADDED,
+  /** An interaction: no event was put (not read, the counterpart's own already there, not allowed) or ours removed for theirs (a note only). */
+  calendarNoted: 'calendar_noted',
+  /** An interaction: no event was put because her calendar had another one over the slot (a note; she is told). */
+  calendarConflict: 'calendar_conflict',
 })
 
 /**
@@ -816,7 +834,22 @@ export const INBOX_ACTIONS = Object.freeze({
  * actor is a server service (an `acb:` id, kind `external`). Core rules only.
  */
 export const UNDO_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
-  interaction: [INBOX_ACTIONS_LEFT, INBOX_ACTIONS_ARCHIVED],
+  interaction: [INBOX_ACTIONS_LEFT, INBOX_ACTIONS_ARCHIVED, INBOX_ACTIONS_CALENDAR_ADDED],
+}
+
+/**
+ * Of those, the entries whose undo acts on the assignee's own account outside (the event put on her own calendar:
+ * its undo deletes it with her permission): only the assignee may undo them — not an owner or admin, who may undo
+ * other entries (inbox.md "A meeting time settled by her reply").
+ */
+export const UNDO_ONLY_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
+  interaction: [INBOX_ACTIONS_CALENDAR_ADDED],
+}
+
+/** Whether only the record's assignee may undo this entry (`UNDO_ONLY_BY_ASSIGNEE`). */
+export function undoOnlyByAssignee(type: string, action: string): boolean {
+  const actions = Object.prototype.hasOwnProperty.call(UNDO_ONLY_BY_ASSIGNEE, type) ? UNDO_ONLY_BY_ASSIGNEE[type] : undefined
+  return !!actions && actions.includes(action)
 }
 
 /** The inbox as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
@@ -833,6 +866,13 @@ export const MESSAGE_TYPE = 'interaction'
 export function messageOriginLinks(def: { links: Record<string, { target: string; origin?: true; targetIsInterface?: true }> }): string[] {
   return Object.entries(def.links).filter(([, l]) => l.origin === true && !l.targetIsInterface && l.target === MESSAGE_TYPE).map(([name]) => name)
 }
+
+/**
+ * The kinds of record that carry a received message's words: the message (`interaction`, whose title and reason the AI
+ * writes from it) and a 返事のお願い made from one (its title is the message's). What the member's AI makes linking one
+ * is the member's own (records.md "What the AI makes from a message"; `record-engine/create.ts`).
+ */
+export const MESSAGE_SOURCE_TYPES: readonly string[] = [MESSAGE_TYPE, 'reply_request']
 
 /** The interaction state that asks its assignee to decide (確認待ち): the `intake_unsure` notice. */
 export const INTAKE_UNSURE_STATE = 'unsure'

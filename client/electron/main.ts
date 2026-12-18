@@ -124,6 +124,7 @@ import { createWorkingFolders, withoutWorkingFolders } from './services/working-
 import { createMyAffiliationReader } from './services/my-affiliation'
 import { createSkillUseReporter } from './services/skill-use-reporter'
 import type { StoppableTurns } from './services/agent-stop'
+import type { ChatTurns } from './chat-turns'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { registerSlackIpc } from './features/slack/ipc'
@@ -143,9 +144,12 @@ import { registerContactIpc } from './features/inbox/contact-ipc'
 import { registerDecideIpc } from './features/inbox/decide-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
+import { createInsightTuning } from './features/insights/tuning'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
+import { createPrivateMarksStore } from './private-marks-store'
 import { createTomariStore, type TomariMemberStore } from './features/tomari/store'
 import { createTomariSession, tomariConversationId } from './features/tomari/session'
+import { fileChatAttentionStore, registerChatAttentionIpc } from './features/chat-attention/ipc'
 import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
 import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
@@ -313,7 +317,7 @@ receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.fo
 // Chat server info (shared between app.whenReady and IPC handler)
 let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
-let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean } & StoppableTurns) | null = null
+let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay'] } & StoppableTurns) | null = null
 
 // No page may make the resolver look up a name (DNS prefetch), app-wide; before the first renderer
 // (electron-adapter.ts applyBlinkSettings, plugin-frame.md "What leaves the computer").
@@ -512,12 +516,15 @@ registerMinutesIpc(ipc, minutes, createMeetingsApi({
 // bar's look found a change — never on every look; nothing while the member's switch is off.
 // 気づき's Mac notification (features/insights/desktop.ts): ≤ 2 a day, once per insight on this PC, no title or name
 // (the lock screen shows it); a click opens 受け箱, whose top is 「気づき」.
+// The member's own tuning of 気づき per company, kept on this PC only (features/insights/tuning.ts): sent with each read.
+const insightTuning = createInsightTuning({ config, userId: session.userId })
 const insightsDesktop = createInsightsDesktop({
   notify: (title, body, companyId) => desktopShell.notify(title, body, () => {
     mainWindowHost.focus()
     appWindow.send('notifications:openTasks', { companyId })
   }),
   store: fileInsightsNotifiedStore(path.join(userDataDir(), 'insights-notified.json')),
+  perDay: companyId => insightTuning.get(companyId)?.desktopPerDay,
 })
 const insights = createInsightsWatch({
   baseUrl: getServerApiUrl,
@@ -525,6 +532,7 @@ const insights = createInsightsWatch({
   onChanged: companyId => appWindow.send('insights:changed', { companyId }),
   // A review's new ones: one Mac notification when the server allows it (insightsDesktop above).
   onReviewed: (companyId, reviewed) => insightsDesktop.reviewed(companyId, reviewed),
+  tuningOf: companyId => insightTuning.input(companyId),
 })
 onMainWindowFocus = () => insights.focus()
 lifecycle.beforeQuit(() => insights.stop())
@@ -821,6 +829,8 @@ const relayTargets: RelayTargets = {
 const madeFiles = createMadeFiles()
 const relayMouth = createRelayMouth({
   targets: relayTargets,
+  // Words the member asked とまり to tell a consultation go into its running turn (owner 2026-12-17 A; relay.ts).
+  steer: { steer: async (companyId, sessionId, text, mark) => (chatTurns ? (await chatTurns.steerRelay(sessionId, companyId, text, mark)).status : 'unavailable') },
   port: {
     offer: offer => {
       const contents = webContentsForSession(offer.sessionId)
@@ -878,7 +888,7 @@ const tomariSettings = createTomariSettings({ config, userId: session.userId })
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 // The new 受け箱's 「決めること」 (features/inbox/decide-watch.ts): read on the title bar's watcher's moments, only while the switch is on.
 registerDecideIpc(ipc, decideWatch, decideReads, { isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
-registerInsightsIpc(ipc, insights)
+registerInsightsIpc(ipc, insights, insightTuning)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
 // Who sees とまり (owner decision 2026-11-30: every member of the company, with their own 「とまりを使う」 on — 「気づき」
 // is not asked): the one gate every とまり part asks (tomari:shown).
@@ -974,6 +984,13 @@ const tomariSession = createTomariSession({
 })
 // 「とまりを使う」 off closes とまり's conversation in main too (no turn, read or save from a screen still holding its id).
 registerTomariIpc(ipc, tomariSettings, { switchedOff: () => tomariSession.closeAll() })
+// The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3): a click brings the main window forward.
+registerChatAttentionIpc(ipc, {
+  isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  store: fileChatAttentionStore(path.join(userDataDir(), 'chat-attention.json')),
+  notify: notice => desktopShell.notify(notice.title, notice.body, () => mainWindowHost.focus()),
+  setBadge: count => desktopShell.setBadgeCount(count),
+})
 registerTomariConversationIpc(ipc, {
   session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   onScreen: companyId => tomariOnScreen.set(companyId),
@@ -1020,9 +1037,16 @@ registerRelayCardIpc(ipc, {
   showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId),
 })
 // とまり's hand-offs to consultations started behind the shown one (T7), only where とまり is shown (the gate).
+// The private-read mark kept with each consultation (restart, closed tab; とまり's hand-offs named after 「全部忘れる」).
+const privateMarks = createPrivateMarksStore({ dir: () => path.join(userDataDir(), 'private-marks'), userId: session.userId })
 const tomariHandoffs = createTomariHandoffs({
   store: tomariStore,
   starts: hiddenStarts,
+  handedTo: (companyId, conversationId) => {
+    const userId = session.userId()
+    if (!userId) throw new Error('nobody signed in')
+    privateMarks.addSource(companyId, conversationId, tomariConversationId(userId, companyId))
+  },
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   finished: handle => { void tomariMemos.make(handle, 'handoffFinished') },
   every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
@@ -1543,8 +1567,11 @@ app.whenReady().then(async () => {
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
       driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
+      recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
       apiKey: apiKey.read,
       claudeCli,
+      // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).
+      claudeLogin: claudeSignIn,
       shellEnv,
       history: chatHistory.history,
       handoffStore: chatHistory.handoffStore,
@@ -1635,6 +1662,10 @@ app.whenReady().then(async () => {
       carriesPrivateReads: (_companyId, conversationId) => {
         try { return tomariStore.finishingAnywhere(conversationId)?.readPrivate ?? false } catch { return false }
       },
+      // Words とまり put into a consultation (hand-off, 「伝える」) and the handed ones' words in とまり's 「渡した仕事の今」:
+      // their private-read mark comes along (chat-server.ts `wordsFrom`; a throw counts as words from one not known).
+      wordsFrom: (companyId, conversationId, messages) => tomariSession.wordsFrom(companyId, conversationId, messages),
+      privateMarks,
       stepWriteArea: (companyId, conversationId) => {
         // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
         // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).

@@ -82,6 +82,17 @@ describe('a person’s create with nothing given', () => {
   })
 })
 
+describe('人が場所を言わずに作るとき', () => {
+  it('アプリの版にかかわらず、いつも PLACE_REQUIRED で断り何も書かない（全社にしたいなら place: company と言う）', async () => {
+    const before = countTasks()
+    for (const body of [nothing, { ...nothing, personal: false }]) {
+      const r = await person('pg-bob', 'POST', '/records/item', body)
+      expect([r.status, r.body.code], JSON.stringify(body)).toEqual([400, 'PLACE_REQUIRED'])
+    }
+    expect(countTasks()).toBe(before)
+  })
+})
+
 describe('the AI (told by its token, whatever the app sends)', () => {
   it('never the whole company: refused, nothing written; the member alone, and a person’s own press, still work', async () => {
     const token = (await person('pg-alice', 'POST', '/me/record-tokens', { conversationId: 'conv-pg', agent: 'claude-code', scope: 'act' })).body.data.token

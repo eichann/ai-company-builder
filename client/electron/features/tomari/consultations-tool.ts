@@ -64,7 +64,7 @@ export function createTomariConsultationsTool(deps: TomariConsultationsDeps, com
     recordId: z.string().regex(RECORD_ID_RE).describe('件の記録の id（records_find / records_get で見つけたもの） / the record id of the matter'),
   }).strict()
   const spec: RecordToolDescriptor = {
-    name: TOMARI_CONSULTATIONS_TOOL, readOnly: true,
+    name: TOMARI_CONSULTATIONS_TOOL, readOnly: true, pureRead: true,
     display: { label: 'この件の相談を探しました', running: 'この件の相談を探しています', many: 'この件の相談を {n} 回探しました' },
     schema,
     description: 'ある件（記録）について、メンバーがこの PC でしている相談を探す。同じ件＝その記録の出どころでつながる記録（来た連絡→返事のお願い→やること、会議→そこからのやること）。最初のものが「この件を相談する」で開く相談。\n' +

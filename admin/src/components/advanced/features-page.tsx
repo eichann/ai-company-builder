@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { SquaresFour } from '@phosphor-icons/react'
 
 import { AdvancedCrumb } from '@/components/advanced/crumb'
+import { RequiredWorkCard } from '@/components/advanced/required-work'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -212,6 +213,7 @@ export function FeaturesPage() {
           <div className="border-t px-5 py-3 text-small text-muted-foreground">最後に変えた日時: {formatDateTime(updatedAt)}</div>
         )}
       </Card>
+      {f?.canEdit && <RequiredWorkCard companyId={companyId} />}
       <ConfirmDialog
         open={asking !== null}
         onOpenChange={(open) => {

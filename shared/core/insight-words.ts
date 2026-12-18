@@ -7,7 +7,7 @@
  *
  * Pure: imports only sibling core modules (server/tests/unit/core-purity.test.ts).
  */
-import type { Insight, InsightCoverage, InsightKind } from './insights'
+import { INSIGHT_KIND_TABLE, INSIGHT_READS, type Insight, type InsightCoverage, type InsightKind, type InsightReads, type InsightUnit } from './insights'
 import { outsideTitle } from './outside-text'
 
 /** What the words may name, read by the caller with the member's reader. Data, never instructions. */
@@ -16,7 +16,7 @@ export interface InsightWordsData {
   title: string
   /**
    * reply kinds: who the reply is awaited from (a 相手's name) — optional; asked kinds: the
-   * assignee's name. Null / empty → the sentence names nobody.
+   * assignee's name; `approval_waiting`: who asked for it. Null / empty → the sentence names nobody.
    */
   person?: string | null
 }
@@ -83,8 +83,47 @@ export function insightWords(insight: Insight, data: InsightWordsData): InsightW
         evidence: `期限は ${e.due ? insightDate(e.due) : ''} でした。${moved}${noticed(e.noticedAt)}。`,
       }
     }
+    case 'approval_waiting':
+      return {
+        line: `${person ? `${person}さんからの` : ''}承認のお願い${title}が、あなたを待っています`,
+        evidence: `${e.waitingSince ? `${insightDate(e.waitingSince)} から` : ''}承認か差し戻しを待っています。`,
+      }
+    case 'message_unanswered':
+      return {
+        line: `${title}に、まだ返事をしていません`,
+        evidence: `${e.waitingSince ? `${dayOnly(e.waitingSince)} に返事のお願いができてから、` : ''}${e.businessDays ?? 0}営業日、そのままです。`,
+      }
+    case 'meeting_task_untouched':
+      return {
+        line: `会議から出たやること${title}が、手つかずです`,
+        evidence: `${e.lastMovedAt ? `最後に動いたのは ${dayOnly(e.lastMovedAt)} で、` : ''}${e.businessDays ?? 0}営業日、始まっていません。`,
+      }
+    case 'bundle_stalled':
+      return {
+        line: `${title}に、しばらく動きがありません`,
+        evidence: `最後に動いたのは ${e.lastMovedAt ? dayOnly(e.lastMovedAt) : ''} で、${e.days ?? 0}日たっています。`,
+      }
   }
 }
+
+/** What each reader looks at, for 「見張っているもの」 (one line per thing read, whatever kinds of it are on). */
+export const INSIGHT_READS_WORDS: Readonly<Record<InsightReads, string>> = {
+  given_back: '返事のお願いと、返事待ちのやること',
+  asked: '頼んだやること',
+  approvals: 'あなたを待っている承認のお願い',
+  unanswered: '来た連絡への返事のお願い',
+  meeting_tasks: '会議から出たあなたのやること',
+  bundles: 'あなたが責任者の案件・プロジェクト',
+}
+
+/** 「見張っているもの」's lines for the kinds watched now (the member's tuning, without the muted ones); none → []. */
+export function insightsWatchedLines(watching: readonly InsightKind[]): string[] {
+  const on = new Set(watching.map(k => INSIGHT_KIND_TABLE[k].reads))
+  return INSIGHT_READS.filter(r => on.has(r)).map(r => INSIGHT_READS_WORDS[r])
+}
+
+/** 「見張っているもの」 when every kind is off (the switch itself on): said, never read as 「何も止まっていない」. */
+export const INSIGHTS_NOTHING_WATCHED = 'いまは、どの種類もオフです。設定の「気づきを出す」の下で選べます'
 
 /** The panel's heading line. */
 export function insightsHeadline(count: number): string {
@@ -115,10 +154,24 @@ export const INSIGHT_COVERAGE_WORDS: Readonly<Record<InsightCoverage, string>> =
   partial: '一部の確かめができませんでした',
 }
 
-/** Each kind's name for the admin's figures (「気づきの数」): what it is about, never who. */
+/**
+ * How a kind's threshold reads in the member's settings (「気づきを出す」 → 細かい設定): 「[4] 時間（営業時間）たったら」. The unit is
+ * the table's (`INSIGHT_KIND_TABLE`).
+ */
+export const INSIGHT_UNIT_WORDS: Readonly<Record<InsightUnit, string>> = {
+  working_hours: '時間（営業時間）',
+  business_days: '営業日',
+  days: '日',
+}
+
+/** Each kind's name for the admin's figures (「気づきの数」) and the member's settings: what it is about, never who. */
 export const INSIGHT_KIND_NAMES: Readonly<Record<InsightKind, string>> = {
   nudge_draft_waiting: '催促の下書きが送られていない',
   reply_overdue: '返事が来ていない',
   asked_overdue: '頼んだことの期限が過ぎた',
   asked_not_accepted: '頼んだことが引き受けられていない',
+  approval_waiting: '承認のお願いが待っている',
+  message_unanswered: '来た連絡に返事をしていない',
+  meeting_task_untouched: '会議から出たやることが手つかず',
+  bundle_stalled: '案件・プロジェクトに動きがない',
 }

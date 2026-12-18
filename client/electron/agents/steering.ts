@@ -12,7 +12,20 @@ export interface SteerTarget {
    * has the text (the transcript shows it from then on); the promise resolves
    * when it is known whether the agent read it in this turn.
    */
-  send(text: string, accepted: () => void): Promise<Exclude<SteerStatus, 'unavailable'>>
+  send(text: string, accepted: () => void): Promise<SteerOutcome>
+}
+
+/**
+ * How a push went, as the agent can tell it. `…-unconfirmed`: the agent cannot say — a Claude CLI without lifecycle
+ * frames (counted delivered), a Codex request that timed out or lost its connection after it was sent (counted not
+ * delivered). The member's own steering reads them as before (`memberSteerStatus`); 「伝える」's push, which must
+ * never deliver twice, reads them as 「届いたか分からない」 (chat-turns.ts `steerRelay`).
+ */
+export type SteerOutcome = 'delivered' | 'not-delivered' | 'delivered-unconfirmed' | 'not-delivered-unconfirmed'
+
+/** The member's own steering: an unconfirmed outcome counts as it always did. */
+export function memberSteerStatus(outcome: SteerOutcome | 'unavailable'): SteerStatus {
+  return outcome === 'delivered-unconfirmed' ? 'delivered' : outcome === 'not-delivered-unconfirmed' ? 'not-delivered' : outcome
 }
 
 export interface TurnSteering {
@@ -28,7 +41,7 @@ export function createTurnSteering() {
     attach(next: SteerTarget) { if (!closed) target = next },
     detach(old: SteerTarget) { if (target === old) target = undefined },
     close() { closed = true; target = undefined },
-    send(text: string, accepted: () => void): Promise<SteerStatus> {
+    send(text: string, accepted: () => void): Promise<SteerOutcome | 'unavailable'> {
       return target ? target.send(text, accepted) : Promise.resolve('unavailable')
     },
   }
@@ -45,7 +58,7 @@ export interface SteerableQuery {
   interrupt?(): Promise<unknown>
 }
 
-type Settle = (status: 'delivered' | 'not-delivered') => void
+type Settle = (status: SteerOutcome) => void
 
 /**
  * Steering for one Claude Code query. Each instruction is a streamed user
@@ -73,6 +86,7 @@ type Settle = (status: 'delivered' | 'not-delivered') => void
 export function createClaudeSteer(query: SteerableQuery) {
   const pending = new Map<string, Settle>()
   const withdrawn = new Set<string>()
+  const handed = new Set<string>()
   let lifecycle = false
   const inbox: unknown[] = []
   let wake: (() => void) | undefined
@@ -80,13 +94,19 @@ export function createClaudeSteer(query: SteerableQuery) {
   let streaming = false
   async function* messages() {
     for (;;) {
-      if (inbox.length) { yield inbox.shift(); continue }
+      if (inbox.length) {
+        const next = inbox.shift() as { uuid: string }
+        // Handed to the CLI from here on: once the query ends, whether it read it is not known.
+        handed.add(next.uuid)
+        yield next
+        continue
+      }
       if (ended) return
       await new Promise<void>(resolve => { wake = resolve })
       wake = undefined
     }
   }
-  const settle = (uuid: string, status: 'delivered' | 'not-delivered') => {
+  const settle = (uuid: string, status: SteerOutcome) => {
     const done = pending.get(uuid)
     if (!done) return
     pending.delete(uuid)
@@ -96,7 +116,7 @@ export function createClaudeSteer(query: SteerableQuery) {
     send(text, accepted) {
       if (ended) return Promise.resolve('not-delivered')
       const uuid = crypto.randomUUID()
-      const result = new Promise<'delivered' | 'not-delivered'>(resolve => pending.set(uuid, resolve))
+      const result = new Promise<SteerOutcome>(resolve => pending.set(uuid, resolve))
       inbox.push({ type: 'user', uuid, message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null, session_id: '' })
       wake?.()
       // Started lazily: when the iterable ends, streamInput closes the CLI's
@@ -132,7 +152,9 @@ export function createClaudeSteer(query: SteerableQuery) {
       const consumed = Array.isArray(value.user_message_uuids) ? value.user_message_uuids
         : typeof value.user_message_uuid === 'string' ? [value.user_message_uuid] : []
       for (const uuid of [...pending.keys()]) {
-        if (consumed.includes(uuid) || !lifecycle) { settle(uuid, 'delivered'); continue }
+        if (consumed.includes(uuid)) { settle(uuid, 'delivered'); continue }
+        // A CLI without lifecycle frames cannot tell a fold from a late arrival.
+        if (!lifecycle) { settle(uuid, 'delivered-unconfirmed'); continue }
         settle(uuid, 'not-delivered')
         withdrawn.add(uuid)
         query.cancelAsyncMessage?.(uuid).catch(() => {})
@@ -142,7 +164,8 @@ export function createClaudeSteer(query: SteerableQuery) {
     close() {
       ended = true
       wake?.()
-      for (const uuid of [...pending.keys()]) settle(uuid, 'not-delivered')
+      // One the CLI already took may have been read: not known (the member's steering counts it not delivered).
+      for (const uuid of [...pending.keys()]) settle(uuid, handed.has(uuid) ? 'not-delivered-unconfirmed' : 'not-delivered')
     },
   }
 }
