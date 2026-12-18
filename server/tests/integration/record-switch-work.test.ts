@@ -31,6 +31,7 @@ import { services } from '../../src/composition'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import type { AutomaticWorkPath } from '../../src/services/record-switch-work'
 import { REQUIRED_WORK_NOTE, type RequiredWorkKind } from '../../../shared/core/record-switches'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -194,7 +195,7 @@ const SCENARIOS: Record<AutomaticWorkPath, Scenario | { walkedIn: string }> = {
   'job-pc-event': {
     async prepare() {
       const item = publishSkill()
-      const start = ok(services.recordEngine.create(alice(), HUMAN, { type: 'task', title: '面談の準備', fields: { assignee: 'rw-alice' } }) as Parameters<typeof ok>[0] as never as { ok: true; value: Json }).record.id
+      const start = ok(services.recordEngine.create(alice(), HUMAN, companyUnlessSaid({ type: 'task', title: '面談の準備', fields: { assignee: 'rw-alice' } })) as Parameters<typeof ok>[0] as never as { ok: true; value: Json }).record.id
       const job = await runnableJob({
         schema: 3, name: '面談のあとの報告書', actingUser: 'rw-alice',
         trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', assignee: 'responsible', startRecord: start, followMadeTask: false },

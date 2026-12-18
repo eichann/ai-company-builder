@@ -16,6 +16,7 @@ import { createInsightService, type InsightService } from '../../src/services/in
 import type { Member } from '../../src/services/access'
 import { DEFAULT_TASK_SETTINGS } from '../../../shared/core/task-settings'
 import { concernedOver } from './concerned'
+import { companyUnlessSaid } from './company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 export const jst = (local: string) => Date.parse(`${local}:00+09:00`)
@@ -75,7 +76,7 @@ export function insightsWorld(roles: Record<string, string>, start = '2026-11-02
       if (!on.ok) throw new Error('switch')
     },
     ask: (title, by, to) => {
-      const made = engine.create(m(by), { kind: 'human' }, { type: 'task', title, fields: { assignee: to } })
+      const made = engine.create(m(by), { kind: 'human' }, companyUnlessSaid({ type: 'task', title, fields: { assignee: to } }))
       if (!made.ok) throw new Error(JSON.stringify(made.body))
       return made.value.record.id
     },
