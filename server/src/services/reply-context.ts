@@ -259,7 +259,11 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     const texts: string[] = []
     const ids: string[] = []
     const refs = new Map<string, { kind: ReplyContextKind; title: string }>()
-    for (const id of new Set(recordIds)) {
+    // A draft names the 連絡 it answers; its AI turn may have looked up from the 返事のお願い or the やること made from that
+    // 連絡 (follow-up, task-wait-over), whose links can reach more: those starts are checked too (review round 2).
+    const handle = deps.companyData.forCompany(member.companyId)
+    const fromThread = handle.records.linksTo([...recordIds]).filter(l => l.name === 'interaction').map(l => l.sourceId)
+    for (const id of new Set([...recordIds, ...fromThread])) {
       const r = gather(member, id)
       if (!r.ok) continue
       texts.push(...r.value.texts)
@@ -308,10 +312,12 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       const kindOf = new Map(stored.sources.map(s => [s.id, s.kind]))
       const rows = stored.sources.length === 0 ? [] : readableRows(reader, member, handle.records, handle.records.byIds(stored.sources.map(s => s.id)))
       const byId = new Map(rows.map(r => [r.id, r]))
+      // The AI's own lines may tell of what it read: shown only while every source it kept is still the member's to read.
+      const allStillRead = stored.sources.every(s => byId.has(s.id))
       return {
         lookedUp: true,
         sources: stored.sources.flatMap(s => { const r = byId.get(s.id); return r ? [{ id: r.id, kind: kindOf.get(r.id) ?? s.kind, title: r.title }] : [] }),
-        unconfirmed: [...stored.unconfirmed], leftOut: [...stored.leftOut],
+        unconfirmed: allStillRead ? [...stored.unconfirmed] : [], leftOut: allStillRead ? [...stored.leftOut] : [],
       }
     },
   }

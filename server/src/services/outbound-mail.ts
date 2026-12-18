@@ -588,7 +588,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       updatedAt: s.updatedAt,
       attachments: attachmentViews(companyId, mail, s.state ?? '', v.attachments ?? []),
       // What the AI looked up (「調べたこと」): its author's alone, read again for them now; an AI version that kept none says so.
-      ...(mail.authorId === member.userId && (v.basis || v.actorKind === 'ai') ? { basis: replyContext.basisView(member, v.basis ?? null) } : {}),
+      // Never once the body is gone (retention; a version an older build cleaned keeps its column, but it is not shown).
+      ...(mail.authorId === member.userId && mail.bodyDeletedAt === null && body !== null && (v.basis || v.actorKind === 'ai') ? { basis: replyContext.basisView(member, v.basis ?? null) } : {}),
       ...(schedule ? { schedule } : {}),
       // Only her own draft, only with a time the rule still takes now: whether sending it would put it on her calendar (audit H04).
       ...(schedule && s.state === 'draft' && mail.authorId === member.userId ? {

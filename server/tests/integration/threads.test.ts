@@ -872,6 +872,17 @@ describe('返事の下書きは調べてから書く（サーバーの確かめ�
     }
   })
 
+  it('返事のお願い・やることから調べたものも、連絡への下書きの確かめに入る — what the turn looked up from its own record counts too', async () => {
+    // The やること made from the message is filed under a project the message itself does not name.
+    const project = services.recordEngine.create(sato, { kind: 'human' }, { type: 'project', title: '社内だけの値引き交渉プロジェクト（上限二割）', personal: true })
+    expect(project.ok, JSON.stringify(project)).toBe(true)
+    const projectId = (project as { ok: true; value: { record: { id: string } } }).value.record.id
+    const linked = services.recordEngine.create(sato, { kind: 'human' }, { type: 'task', title: '先方へ回答する', personal: true, links: { interaction: [mailInteraction], bundle: [projectId] } })
+    expect(linked.ok, JSON.stringify(linked)).toBe(true)
+    const r = await services.outboundMail.create(sato, aiActor, { interactionId: mailInteraction, toRefs: [await threadRef(mailInteraction)], subject: 'Re: 見積について', body: '社内だけの値引き交渉プロジェクトの件で' })
+    expect(r.ok === false && r.body.code, JSON.stringify(r)).toBe('DRAFT_COPIES_RECORD')
+  })
+
   it('本人が自分で書いた下書きは確かめない（本人の言葉） — a person\'s own draft is theirs', async () => {
     const own = await person('th-sato', 'POST', '/outbound', { interactionId: chatInteraction, body: `社内メモ：${INTERNAL}` })
     expect(own.status, own.text).toBe(201)
@@ -899,9 +910,16 @@ describe('返事の下書きは調べてから書く（サーバーの確かめ�
     const edited = await person('th-sato', 'PUT', `/outbound/${d.id}`, { expectedVersion: d.version + 1, body: 'お見積りは来週中にお送りします。' })
     expect(edited.status, edited.text).toBe(200)
     expect(edited.body.data.draft.basis.sources.map((s: Json) => s.id)).toEqual([task])
-    // Retention takes it with the body.
+    // A source she can no longer read: left out, and the AI's own lines with it (they may tell of it).
+    db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(new Date().toISOString(), CO, task)
+    expect((await person('th-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.basis).toEqual({ lookedUp: true, sources: [], unconfirmed: [], leftOut: [] })
+    db.prepare('UPDATE records SET removed_at = NULL WHERE company_id = ? AND id = ?').run(CO, task)
+    // Retention takes it with the body, and nothing is shown once the body is gone.
     ;(await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db).forCompany(CO).outbound.markBodyDeleted(d.id, new Date().toISOString())
     expect((db.prepare('SELECT COUNT(*) AS n FROM outbound_mail_versions WHERE company_id = ? AND message_id = ? AND basis_json IS NOT NULL').get(CO, d.id) as Json).n).toBe(0)
+    // Also when a column was left behind (an older build cleaned the body without knowing it).
+    db.prepare('UPDATE outbound_mail_versions SET basis_json = ? WHERE company_id = ? AND message_id = ?').run(JSON.stringify({ sources: [], unconfirmed: ['のこり'], leftOut: [] }), CO, d.id)
+    expect((await person('th-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.basis).toBeUndefined()
   })
 
   it('記録を調べずに書いた AI の下書きは、カードでそう分かる — an AI draft without a look-up says so', async () => {
