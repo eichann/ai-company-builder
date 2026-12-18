@@ -1,3 +1,4 @@
+// これを外すと起きる事故：練習用のつなぎ先に、本物のお客さんの鍵が送られる（#1280）
 /**
  * Staging only (milestones 3, 4): requests sent to a redirected host
  * (`api.hubapi.com`; Google's hosts) connect to the practice copy instead

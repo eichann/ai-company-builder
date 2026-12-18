@@ -1911,7 +1911,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     })
 
     for (const kind of ['unknown', 'server-error', 'throws'] as const) {
-      it(`Slack's answer lost after posting (${kind}): 「届いたか分かりません」, posted once, not again by a press or by another reply on the thread; only 「送られていなかった」 lets it go again`, async () => {
+      it(`Slack の答えが分からない時は送り直さない。「送られていなかった」と確かめた時だけもう一度送れる（#1279）— Slack's answer lost after posting (${kind}): 「届いたか分かりません」, posted once, not again by a press or by another reply on the thread; only 「送られていなかった」 lets it go again`, async () => {
         const body = `答えが返らなかった返事（${kind}）`
         const d = await slackDraft(body)
         const heard = replies.length
@@ -2413,7 +2413,7 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
       expect(await shown('m-kato', receipt)).toBe('none')
     })
 
-    it('their reply is its recipients\' alone (F01): a party it did not reach reads at most that it was sent, under every level, its 返事待ち too', async () => {
+    it('返事の中身は、それが届いた人だけが読める。届いていない当事者には「送ったこと」まで（#1270 F01）— their reply is its recipients\' alone (F01): a party it did not reach reads at most that it was sent, under every level, its 返事待ち too', async () => {
       // Their reply reaches 佐藤 (its reporter) and 加藤 (its CC); 田中 was on the sent mail's CC only. Its own message, so
       // the test does not lean on the one above (a second reply of the same people changes nothing there).
       const answered = services.inbox.receive(CO, 'm-sato', {
@@ -2440,7 +2440,7 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
       expect(await shown('m-tanaka', receipt)).toBe('full')
     })
 
-    it('a reply that did not reach the sender: the 「やりとり」 is a stub for them, their own 返事待ち stays theirs to finish (F01, Codex review)', async () => {
+    it('送った人に届いていない返事は、その人には「やりとり」の見出しだけ（#1270 F01）— a reply that did not reach the sender: the 「やりとり」 is a stub for them, their own 返事待ち stays theirs to finish (F01, Codex review)', async () => {
       setLevel('parties_notice')
       const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: meeting })).body.data.recipients as Json[]
       const made = await ai(satoToken, 'POST', '/outbound', {

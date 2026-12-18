@@ -1,3 +1,4 @@
+// これを外すと起きる事故：送ったメールへの返事の中身が、届いていない人にまで見える（#1270）
 /**
  * Who reads a mail that was sent (owner decision 2026-12-13; outbound-mail.md "Who reads a sent mail"): a per-company
  * setting, the one copy of its rule. The server applies it at read time on every road (approval-access.ts
