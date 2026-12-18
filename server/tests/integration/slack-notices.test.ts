@@ -129,14 +129,14 @@ describe('notice DMs (あなたの番)', () => {
   })
 
   it('a task handed to the member: one DM by the company bot to their own Slack, with the title only', async () => {
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書を作る', fields: { assignee: 'u-bob', purpose: 'SECRET-PURPOSE 価格交渉の下限' } }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書を作る', fields: { assignee: 'u-bob', purpose: 'SECRET-PURPOSE 価格交渉の下限' }, place: 'company' }))
     const sent = await dms()
     expect(sent).toEqual([{ teamId: 'T0DIV', by: 'U0BOTDIV', channel: 'D0ONE', text: noticeDmText('提案書を作る', false) }])
     expect(sent[0].text).not.toContain('SECRET-PURPOSE')
   })
 
   it('a result told to the requester is not their turn: no DM (the bell has it)', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     await dms()
     fake.posted.length = 0
     ok(await engine.act(m('u-bob'), HUMAN, t.id, 'start', { expectedVersion: 1 }))
@@ -147,7 +147,7 @@ describe('notice DMs (あなたの番)', () => {
   })
 
   it('a final state is nobody\'s turn: cancelling the assignee\'s task sends no DM', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     await dms()
     fake.posted.length = 0
     ok(await engine.act(m('u-alice'), HUMAN, t.id, 'cancel', { expectedVersion: 1, note: '不要になった' }))
@@ -155,7 +155,7 @@ describe('notice DMs (あなたの番)', () => {
   })
 
   it('what came back to the requester (受けられない) is their turn: a DM to them', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     await dms()
     fake.posted.length = 0
     ok(await engine.act(m('u-bob'), HUMAN, t.id, 'decline', { expectedVersion: 1, note: 'NOTE-TEXT 今週は無理' }))
@@ -165,29 +165,29 @@ describe('notice DMs (あなたの番)', () => {
   })
 
   it('the AI\'s turn reaches nobody yet', async () => {
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-bob' }, place: 'company' }))
     expect(await dms()).toEqual([])
   })
 
   it('the member\'s own switch (知らせの DM off) stops it from the next notice; on again sends again', async () => {
     ok(await connector.setFeature(m('u-bob'), { feature: 'notices', on: false }))
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '一つ目', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '一つ目', fields: { assignee: 'u-bob' }, place: 'company' }))
     expect(await dms()).toEqual([])
     ok(await connector.setFeature(m('u-bob'), { feature: 'notices', on: true }))
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '二つ目', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '二つ目', fields: { assignee: 'u-bob' }, place: 'company' }))
     expect((await dms()).map(s => s.text)).toEqual([noticeDmText('二つ目', false)])
   })
 
   it('a member without a Slack permission, or who stopped it, gets none', async () => {
     await connector.disconnect(m('u-bob'))
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' }, place: 'company' }))
     expect(await dms()).toEqual([])
     expect(warnings).toEqual([])
   })
 
   it('the company\'s Slack off: none', async () => {
     ok(await connector.setEnabled(m('u-admin'), { enabled: false }))
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' }, place: 'company' }))
     expect(await dms()).toEqual([])
   })
 })

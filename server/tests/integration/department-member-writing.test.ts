@@ -9,8 +9,7 @@
  * - a new department: a member who belongs writes, one who does not is
  *   refused at push ([WRITE_DENIED], wire format unchanged) and by
  *   /me/write-access, everyone reads;
- * - adding or removing someone changes their write access (removing runs the
- *   outdated-app guard like a rule change);
+ * - adding or removing someone changes their write access;
  * - a department that existed before is unchanged (inherits everyone: write);
  * - another company's department or membership never counts.
  */
@@ -35,7 +34,6 @@ vi.mock('../../src/lib/auth', () => ({
   },
 }))
 
-import { WRITE_DENIED_RECOVERY_COMMIT_DATE } from '../../src/lib/client-version'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 })
@@ -47,7 +45,7 @@ const USERS = ['owner', 'alice', 'bob', 'manager'] as const
 type User = typeof USERS[number]
 const ROLE: Record<User, string> = { owner: 'owner', alice: 'member', bob: 'member', manager: 'member' }
 const uid = (u: User) => `dmw-${u}`
-const V_NEW = `0.0.1+a031b73.${WRITE_DENIED_RECOVERY_COMMIT_DATE}`
+const APP_VERSION = '0.8.2+a031b73.20261215000000'
 const ts = () => new Date().toISOString()
 
 let db: import('better-sqlite3').Database
@@ -96,7 +94,7 @@ async function pushFile(user: User, rel: string): Promise<{ ok: boolean; output:
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
   for (const k of Object.keys(env)) if (k.startsWith('ACB_')) delete env[k]
   return new Promise((resolve) => {
-    const p = spawn('git', ['-c', `http.extraHeader=X-ACB-Client-Version: ${V_NEW}`, 'push', url, 'HEAD:main'], { cwd: dir, env })
+    const p = spawn('git', ['-c', `http.extraHeader=X-ACB-Client-Version: ${APP_VERSION}`, 'push', url, 'HEAD:main'], { cwd: dir, env })
     let output = ''
     p.stdout.on('data', (d: Buffer) => { output += d.toString() })
     p.stderr.on('data', (d: Buffer) => { output += d.toString() })
@@ -118,14 +116,8 @@ async function effective(path: string): Promise<Map<string, { read: boolean; wri
   return new Map((r.json.data.members as Array<{ userId: string; read: boolean; write: boolean }>).map(m => [m.userId, m]))
 }
 
-const setMembers = (by: User, ids: User[], extra: Record<string, unknown> = {}) =>
-  call(by, 'PUT', `${BASE}/departments/${salesId}/members`, { userIds: ids.map(uid), ...extra })
-
-/** Their app is new enough to recover from [WRITE_DENIED]: the outdated-app guard lets their loss through. */
-function appIsCurrent(user: User) {
-  db.prepare(`INSERT OR REPLACE INTO client_activity (user_id, company_id, client_version, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
-    .run(uid(user), CO, V_NEW, ts(), ts())
-}
+const setMembers = (by: User, ids: User[]) =>
+  call(by, 'PUT', `${BASE}/departments/${salesId}/members`, { userIds: ids.map(uid) })
 
 beforeAll(async () => {
   workDir = makeTempDir('acb-dept-member-')
@@ -238,25 +230,13 @@ describe('a new department: everyone reads, the people who belong to it write', 
     expect((await effective('営業部')).get(uid('bob'))).toMatchObject({ read: true, write: false })
   })
 
-  it('removing someone takes their write away, behind the outdated-app guard', async () => {
-    // Alice's app is unknown to the server (her pushes above told it; forget that):
-    // losing write could leave it retrying forever.
-    db.prepare('DELETE FROM client_activity WHERE company_id = ? AND user_id = ?').run(CO, uid('alice'))
-    const blocked = await setMembers('owner', [])
-    expect(blocked.status).toBe(409)
-    expect(blocked.json).toMatchObject({ code: 'OUTDATED_CLIENTS', canForce: true })
-    expect(blocked.json.members.map((m: { userId: string }) => m.userId)).toEqual([uid('alice')])
+  it('removing someone takes their write away', async () => {
     expect(await appSaysWritable('alice', '営業部/c.md')).toBe(true)
-
-    // A manager may not override; an owner may.
-    expect((await setMembers('manager', [], { force: true })).status).toBe(403)
-    expect((await setMembers('owner', [], { force: true })).status).toBe(200)
+    expect((await setMembers('owner', [])).status).toBe(200)
     expect(await appSaysWritable('alice', '営業部/c.md')).toBe(false)
     expect((await pushFile('alice', '営業部/c.md')).ok).toBe(false)
-
-    // With a current app nothing blocks.
+    // A manager of the department may take people off too.
     expect((await setMembers('owner', ['alice'])).status).toBe(200)
-    appIsCurrent('alice')
     expect((await setMembers('manager', [])).status).toBe(200)
     expect(await appSaysWritable('alice', '営業部/c.md')).toBe(false)
   })

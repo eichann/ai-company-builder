@@ -17,7 +17,7 @@
  * Department membership (所属する部署) is under the departments:
  * GET|PUT /departments/:id/members (routes/departments.ts); all of it at once:
  *   GET  /department-memberships    any member: every member's departments (+ 所属のない人, owner/admin)
- *   PUT  /department-memberships/:userId { add, remove, force? }   owner/admin: one person in / out of the departments named
+ *   PUT  /department-memberships/:userId { add, remove }   owner/admin: one person in / out of the departments named
  *   PUT  /without-department-ok { userId }   owner/admin: 「このままでよい」 from 「部署」 (answers the memberships, not the home)
  * Non-members get 404 like every company route.
  */

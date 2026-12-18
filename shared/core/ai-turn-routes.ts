@@ -16,13 +16,20 @@
  * Pure: imports nothing.
  */
 
+/**
+ * Route names a stored job grant may still hold though no route answers them any more (removed 2026-12-15:
+ * `POST /minutes/:recordId/bundle`, which only refused). A grant naming one still parses — a saved job keeps
+ * running — and the name reaches nothing (`jobs.ts` `parseGrant`).
+ */
+export const RETIRED_AI_ROUTES: readonly string[] = ['POST /minutes/:recordId/bundle']
+
 /** Every route a record token reaches (the path under /api/records-ai). */
 export const AI_ROUTES = [
   'GET /types', 'GET /my-turn', 'GET /ai-turn', 'POST /query',
   'GET /item/:recordId', 'GET /item/:recordId/history', 'POST /item', 'POST /item/:recordId/actions/:action', 'POST /item/:recordId/undo',
   'POST /item/:recordId/file-links', 'POST /item/:recordId/file-links/remove',
   'POST /decisions',
-  'GET /minutes/:recordId/text', 'POST /minutes/:recordId/bundle',
+  'GET /minutes/:recordId/text',
   'GET /plugins', 'POST /plugins/:pluginId/records/:recordId/operations/:operation', 'POST /plugins/:pluginId/calls/:call',
   'POST /plugins/:pluginId/create/:operation', 'GET /plugins/:pluginId/operations/:operationId',
   'GET /approvals', 'GET /approvals/:approvalId',

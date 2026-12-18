@@ -251,7 +251,7 @@ describe('the run puts only into the folder chosen', () => {
     // Never a read of her picked files.
     expect((await ai(token, 'POST', '/google/drive/read', { fileId: GOOGLE_SEED.pastProposalDoc })).body.code).toBe('NOT_IN_STEP')
     // Into its folder: done, a Google document; a recordId in the body is never linked from a run.
-    const task = await as('jd-alice', 'POST', '/records/item', { type: 'task', title: '関係ないやること', fields: { assignee: 'jd-alice' } })
+    const task = await as('jd-alice', 'POST', '/records/item', { type: 'task', title: '関係ないやること', fields: { assignee: 'jd-alice' }, place: 'company' })
     const put = await ai(token, 'POST', '/google/drive/put', { ...putBody(), recordId: task.body.data.record.id })
     expect(put.status, put.text).toBe(200)
     expect(put.body.data.drivePut).toMatchObject({ state: 'done', mimeType: 'application/vnd.google-apps.document', folderId: FOLDER })

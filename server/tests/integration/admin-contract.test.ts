@@ -141,7 +141,6 @@ const TYPES: Record<string, string> = {
   DepartmentSync: '{ success: boolean; added: number; removed: number }',
   MakePublic: '{ path: string; commit: string }',
   PrivateFolderDelete: 'DeletePrivateFolderResult',
-  OutdatedClientsBody: '{ error: string; code: "OUTDATED_CLIENTS"; members: OutdatedMember[]; canForce: boolean }',
   Jobs: 'JobList',
   Job: 'JobView',
   JobUpdated: 'JobView & { changed: boolean }',
@@ -243,7 +242,7 @@ beforeAll(async () => {
   shapes = loadTypeShapes(
     `import type * as A from ${JSON.stringify(ADMIN_API.replace(/\.ts$/, ''))}\n`
     + `type Role = A.Role\n`
-    + Object.entries(TYPES).map(([name, t]) => `export type T_${name} = ${t.replace(/\b([A-Z][A-Za-z]+)\b(?!["'])/g, (m) => (m === 'OUTDATED_CLIENTS' ? m : `A.${m}`))}`).join('\n'),
+    + Object.entries(TYPES).map(([name, t]) => `export type T_${name} = ${t.replace(/\b([A-Z][A-Za-z]+)\b(?!["'])/g, (m) => `A.${m}`)}`).join('\n'),
   )
   workDir = makeTempDir('acb-admin-contract-')
   const Database = (await import('better-sqlite3')).default
@@ -405,38 +404,31 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('AbsenceRemoved', USERS.owner, 'DELETE', `${base}/absences/${created.absence.id}`)
   })
 
-  it('permissions: read, edit, effective access, folders, the outdated-apps refusal', async () => {
+  it('permissions: read, edit, effective access, folders', async () => {
     const set = await expectShape('ScopeRulesResult', USERS.owner, 'POST', `${base}/permissions/rules`,
       { path: '営業部', subjectType: 'user', subjectId: USERS.member, canWrite: true })
     const ruleId = set.rules.find((r: Loose) => r.subjectType === 'user').id
     await expectShape('ScopeRulesResult', USERS.owner, 'PATCH', `${base}/permissions/rules/${ruleId}`, { canWrite: true })
-    // Taking writing away from members whose app version is unknown: 409 with details.
-    const refused = await call(USERS.owner, 'PUT', `${base}/permissions/scopes/by-path`,
-      { path: '営業部/契約書', rules: [{ subjectType: 'everyone', subjectId: null, canWrite: false }] })
-    expect(refused.status).toBe(409)
-    record('PUT …/permissions/scopes/by-path (409) → OutdatedClients body', shapes.check('OutdatedClientsBody', refused.json))
     const replaced = await expectShape('ScopeRulesResult', USERS.owner, 'PUT', `${base}/permissions/scopes/by-path`,
-      { path: '営業部/契約書', rules: [{ subjectType: 'everyone', subjectId: null, canWrite: false }], force: true })
+      { path: '営業部/契約書', rules: [{ subjectType: 'everyone', subjectId: null, canWrite: false }] })
     await expectShape('Permissions', USERS.owner, 'GET', `${base}/permissions`)
     await expectShape('Effective', USERS.owner, 'GET', `${base}/permissions/effective?path=${encodeURIComponent('営業部/契約書')}`)
     await expectShape('Folders', USERS.owner, 'GET', `${base}/permissions/folders?path=`)
-    await expectShape('MoveScope', USERS.owner, 'POST', `${base}/permissions/scopes/${replaced.scope.id}/move`, { toPath: 'development', force: true })
+    await expectShape('MoveScope', USERS.owner, 'POST', `${base}/permissions/scopes/${replaced.scope.id}/move`, { toPath: 'development' })
     await expectShape('ScopeRulesResult', USERS.owner, 'DELETE', `${base}/permissions/rules/${ruleId}`)
     const permissions = await call(USERS.owner, 'GET', `${base}/permissions`)
     const moved = permissions.json.data.scopes.find((s: Loose) => s.path === 'development')
-    await expectShape('ResetScope', USERS.owner, 'DELETE', `${base}/permissions/scopes/${moved.id}/rules?force=true`)
+    await expectShape('ResetScope', USERS.owner, 'DELETE', `${base}/permissions/scopes/${moved.id}/rules`)
   })
 
   it('private folders', async () => {
-    const cv = await import('../../src/lib/client-version')
-    cv.setPrivateFoldersClientCutoffForTests('20260101000000')
     const created = await expectShape('PrivateFolder', USERS.owner, 'POST', `${base}/private-folders`,
-      { parentPath: '人事', name: '評価', viewers: [USERS.member], force: true })
+      { parentPath: '人事', name: '評価', viewers: [USERS.member] })
     await expectShape('PrivateFolders', USERS.owner, 'GET', `${base}/private-folders`)
     await expectShape('PrivateFolder', USERS.owner, 'GET', `${base}/private-folders/${created.scopeId}`)
     await expectShape('PrivateFolder', USERS.owner, 'PUT', `${base}/private-folders/${created.scopeId}/members`, { viewers: [USERS.member, USERS.admin] })
     await expectShape('MakePublic', USERS.owner, 'POST', `${base}/private-folders/${created.scopeId}/make-public`, {})
-    const second = await expectShape('PrivateFolder', USERS.owner, 'POST', `${base}/private-folders`, { parentPath: '人事', name: '給与', force: true })
+    const second = await expectShape('PrivateFolder', USERS.owner, 'POST', `${base}/private-folders`, { parentPath: '人事', name: '給与' })
     await expectShape('PrivateFolderDelete', USERS.owner, 'DELETE', `${base}/private-folders/${second.scopeId}?confirm=${encodeURIComponent('給与')}`)
   })
 
@@ -788,11 +780,6 @@ describe('the admin console\'s requests do what the admin means on the server', 
     db = (await import('../../src/db')).db
     currentUser.id = USERS.owner
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => app.request(String(input), init))
-    // The member runs an app that recovers from a refused push, so taking
-    // writing away from them needs no "save anyway" (outdated-app guard).
-    const { WRITE_DENIED_RECOVERY_COMMIT_DATE } = await import('../../src/lib/client-version')
-    db.prepare(`INSERT OR REPLACE INTO client_activity (user_id, company_id, client_version, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
-      .run(USERS.member, CO, `0.0.1+a031b73.${WRITE_DENIED_RECOVERY_COMMIT_DATE}`, new Date().toISOString(), new Date().toISOString())
   })
   afterAll(() => {
     vi.unstubAllGlobals()

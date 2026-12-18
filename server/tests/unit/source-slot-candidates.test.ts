@@ -33,6 +33,7 @@ import type { Member } from '../../src/services/access'
 import { TASK_VERSION } from '../../shared/core/core-types'
 import { slotMergedNote, slotTitlesClose } from '../../shared/core/source-slot-candidates'
 import { parseTypeFile } from '../../shared/core/record-types'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-06T00:00:00.000Z'
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob', 'u-carol']
@@ -182,7 +183,7 @@ describe('the identity of a candidate is (meeting, kind, quote)', () => {
 
 describe('a person: 「似ているやることがあります」, a hint only (§10 step 4)', () => {
   const byHand = (who: string, title: string, extra: Record<string, unknown> = {}) =>
-    engine.create(m(who), HUMAN, { type: 'task', title, fields: { assignee: who }, links: { meeting: meetingId }, ...extra })
+    engine.create(m(who), HUMAN, companyUnlessSaid({ type: 'task', title, fields: { assignee: who }, links: { meeting: meetingId }, ...extra }, HUMAN))
 
   it('a person’s create is made — never refused or merged — and told of a close item of the meeting they read', () => {
     const a = ok(homework('u-alice', 'conv-a', '見積を送る', { quote: Q1 })).record
@@ -275,7 +276,7 @@ describe('who may 足す・要らない・案に戻す・別のもの: everyone 
   })
 
   it('a task with no meeting is not widened: only its requester (and the roles) dismiss it', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '部署の仕事', fields: { assignee: 'u-alice' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '部署の仕事', fields: { assignee: 'u-alice' }, place: 'company' })).record
     expect(await engine.act(m('u-bob'), HUMAN, t.id, 'dismiss', { expectedVersion: 1 })).toMatchObject({ ok: false, kind: 'forbidden' })
   })
 })
@@ -315,7 +316,7 @@ describe('the titles a person is asked about', () => {
 
 describe('startup moves every task to the core task version (13 and later)', () => {
   it('stores the core definition once and moves the tasks once', () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '前からある', fields: { assignee: 'u-alice' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '前からある', fields: { assignee: 'u-alice' }, place: 'company' })).record
     const json = (conn.prepare("SELECT definition FROM record_types WHERE company_id = 'a' AND name = 'task' AND version = ?").get(TASK_VERSION) as { definition: string }).definition
     conn.prepare("DELETE FROM record_types WHERE company_id = 'a' AND name = 'task' AND version >= 13").run()
     conn.prepare("INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES ('a', 'task', 12, ?, 'core', NULL, ?)")

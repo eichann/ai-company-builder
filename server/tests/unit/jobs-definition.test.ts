@@ -17,6 +17,7 @@ import {
   ledgerRowIsEvent, parseJobAcceptedPlace, parseJobDefinition, triggerMatches, type JobDefinition, type JobRecordTrigger,
 } from '../../shared/core/jobs'
 import { RECORD_ID_RE, newRecordId } from '../../shared/core/records'
+import { AI_ROUTES, RETIRED_AI_ROUTES } from '../../shared/core/ai-turn-routes'
 
 const FP = 'a'.repeat(40)
 function pcJob(): Record<string, unknown> {
@@ -207,8 +208,18 @@ describe('the meeting check (B PR 5a-2)', () => {
     expect(jobRunRouteAllowed(grant, 'GET /minutes/:recordId/text', () => false)).toBe(false)
     expect(jobRunRouteAllowed(grant, 'GET /minutes/:recordId/text')).toBe(false)
     expect(jobRunRouteAllowed({ ...grant, routes: ['GET /item/:recordId'] }, 'GET /minutes/:recordId/text', () => true)).toBe(false)
-    // Never the meeting's other routes.
-    expect(jobRunRouteAllowed({ ...grant, routes: [...grant.routes, 'POST /minutes/:recordId/bundle'] }, 'POST /minutes/:recordId/bundle', () => true)).toBe(false)
+    // A grant saved with a retired route name still parses (the job keeps running); the name reaches nothing.
+    const saved = edit(meetingJob(), 'grant.routes', ['GET /item/:recordId', 'GET /minutes/:recordId/text', 'POST /minutes/:recordId/bundle'])
+    expect(problems(saved)).toEqual([])
+    expect(jobRunRouteAllowed(parsed(saved).grant, 'POST /minutes/:recordId/bundle', () => true)).toBe(false)
+  })
+
+  it('AI は会議を案件につなげない：その道は AI の道に無く、引退した名を持つ保存済みの権限も読めるがどこにも届かない', () => {
+    expect(AI_ROUTES as readonly string[]).not.toContain('POST /minutes/:recordId/bundle')
+    expect(RETIRED_AI_ROUTES).toContain('POST /minutes/:recordId/bundle')
+    const saved = edit(meetingJob(), 'grant.routes', ['GET /minutes/:recordId/text', 'POST /minutes/:recordId/bundle'])
+    expect(problems(saved)).toEqual([])
+    expect(jobRunRouteAllowed(parsed(saved).grant, 'POST /minutes/:recordId/bundle', () => true)).toBe(false)
   })
 })
 

@@ -30,6 +30,7 @@ import type { PushEvent } from '../../../shared/types/agent-stop'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { INBOX_ACTIONS, INBOX_ACTOR } from '../../../shared/core/core-types'
 import { concernedOver } from '../helpers/concerned'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const MEMBERS: Record<string, string[]> = {
@@ -94,10 +95,10 @@ function closeAccounting(userId: string, co = 'a') {
 /** A task alice asked bob for, to be checked first (so bob finishes it on someone's OK), started (version 2). */
 async function startedTask(opts: { folder?: string; co?: string; title?: string; due?: string } = {}) {
   const co = opts.co ?? 'a'
-  const t = ok(engine.create(m('u-alice', co), HUMAN, {
+  const t = ok(engine.create(m('u-alice', co), HUMAN, companyUnlessSaid({
     type: 'task', title: opts.title ?? '提案書を作る', ...(opts.folder ? { folder: opts.folder } : {}),
     fields: { assignee: 'u-bob', when_done: 'check', ...(opts.due ? { due: opts.due } : {}) },
-  })).record
+  }, HUMAN))).record
   ok(await engine.act(m('u-bob', co), HUMAN, t.id, 'start', { expectedVersion: 1 }))
   return t
 }
@@ -171,11 +172,11 @@ describe('notices from the engine', () => {
   })
 
   it('task v5: 受けられない comes back to the requester (on by default); the AI’s preparation tells the assignee', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     ok(await engine.act(m('u-bob'), HUMAN, t.id, 'decline', { expectedVersion: 1, note: '今週は手が空きません' }))
     expect(list('u-alice').items.map(i => [i.kind, i.text])).toEqual([['request_returned', 'Bobさんが「見積書」をあなたに戻しました（受けられない）']])
 
-    const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-bob' } })).record
+    const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-bob' }, place: 'company' })).record
     expect(p.state).toBe('preparing')
     ok(notices.setSettings(m('u-bob'), { kinds: { others: true } }))
     // While it is the AI's turn nobody is told; the AI's hand-over tells the assignee.
@@ -317,12 +318,12 @@ describe('notices computed when read', () => {
     expect(list('u-alice').items).toHaveLength(1)
     expect(list('u-bob').items.filter(i => i.kind !== 'asked')).toEqual([])
     // Their own task (requester = assignee) is no notice.
-    ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '自分の', fields: { assignee: 'u-carol', due: '2026-11-01' } }))
+    ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '自分の', fields: { assignee: 'u-carol', due: '2026-11-01' }, place: 'company' }))
     expect(list('u-carol').items).toEqual([])
   })
 
   it('a stuck AI turn: after 24 h, to the requester, once per version', () => {
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'job', title: '下ごしらえ', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'job', title: '下ごしらえ', fields: { assignee: 'u-bob' }, place: 'company' }))
     nowMs += 23 * 3600_000
     expect(list('u-alice').items).toEqual([])
     nowMs += 2 * 3600_000
@@ -344,7 +345,7 @@ describe('noticing one’s own turn without Slack (owner decision 2026-11-03)', 
     await startedTask({ title: '見積書', due: '2026-11-04' })
     await startedTask({ title: '議事録', due: '2026-11-02' })
     // Not started, no due (「いつか」): in bob's turn but not counted (shared/core/turn-timing.ts).
-    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下書き', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下書き', fields: { assignee: 'u-bob' }, place: 'company' }))
     // 文化の日 (a holiday): no morning.
     nowMs = jst('2026-11-03T09:00')
     notices.sweep('a', 500)
@@ -384,13 +385,13 @@ describe('noticing one’s own turn without Slack (owner decision 2026-11-03)', 
   it('「今日のあなたの番」 counts only this week: a task not started with no due or a due after this week is not counted, nor greeted for', async () => {
     nowMs = jst('2026-11-02T10:00')
     // carol: only resting tasks — no due (いつか) and due next week, not started (先のこと).
-    ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: 'いつか読む', fields: { assignee: 'u-carol' } }))
-    ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '来週の準備', fields: { assignee: 'u-carol', due: '2026-11-12' } }))
+    ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: 'いつか読む', fields: { assignee: 'u-carol' }, place: 'company' }))
+    ok(engine.create(m('u-carol'), HUMAN, { type: 'task', title: '来週の準備', fields: { assignee: 'u-carol', due: '2026-11-12' }, place: 'company' }))
     // bob: one due this week (counted), one started with no due (counted), one resting (not).
-    ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '今週の見積', fields: { assignee: 'u-bob', due: '2026-11-06' } }))
-    const started = ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '進めている', fields: { assignee: 'u-bob' } })).record
+    ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '今週の見積', fields: { assignee: 'u-bob', due: '2026-11-06' }, place: 'company' }))
+    const started = ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '進めている', fields: { assignee: 'u-bob' }, place: 'company' })).record
     ok(await engine.act(m('u-bob'), HUMAN, started.id, 'start', { expectedVersion: 1 }))
-    ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: 'いつか', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: 'いつか', fields: { assignee: 'u-bob' }, place: 'company' }))
     nowMs = jst('2026-11-04T08:30')
     notices.sweep('a', 500)
     expect(rowsOf('morning_summary')).toEqual([{ user_id: 'u-bob', dedupe_key: 'morning_summary:2026-11-04' }])
@@ -458,7 +459,7 @@ describe('noticing one’s own turn without Slack (owner decision 2026-11-03)', 
   it('being asked: once per assignment — by a person, by someone’s AI, and when the own AI hands over', async () => {
     const bobPc = subscribe('a', 'u-bob')
     // A person asks.
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     expect(ofKind('u-bob', 'asked')).toMatchObject([{ recordId: t.id, text: 'Aliceさんから「見積書」を頼まれました', desktop: { title: 'Aliceさんから頼まれました', body: '見積書' } }])
     expect(bobPc.filter(e => e.kind === 'notifications')).toHaveLength(1)
     // The same change told again (a retry) writes and signals nothing more.
@@ -470,7 +471,7 @@ describe('noticing one’s own turn without Slack (owner decision 2026-11-03)', 
     const byAi = ok(engine.create(m('u-alice'), { kind: 'ai' as const, source: 'claude-code' }, { type: 'task', title: '下調べ', folder: '経理', fields: { assignee: 'u-bob' } })).record
     expect(ofKind('u-bob', 'asked').filter(i => i.recordId === byAi.id).map(i => i.text)).toEqual(['Aliceさんから「下調べ」を頼まれました'])
     // Prepared by bob's own AI first: told when his AI hands it over (he did not ask it of himself), once.
-    const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '準備', state: 'preparing', fields: { assignee: 'u-bob' } })).record
+    const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '準備', state: 'preparing', fields: { assignee: 'u-bob' }, place: 'company' })).record
     expect(ofKind('u-bob', 'asked').map(i => i.recordId)).not.toContain(p.id)
     ok(await engine.act(m('u-bob'), { kind: 'ai' as const, source: 'claude-code' }, p.id, 'finish_prep', { expectedVersion: 1, args: { prep_summary: '確かめました' } }))
     expect(ofKind('u-bob', 'asked').filter(i => i.recordId === p.id).map(i => i.text)).toEqual(['Aliceさんから「準備」を頼まれました（AI が用意しました）'])
@@ -488,7 +489,7 @@ describe('noticing one’s own turn without Slack (owner decision 2026-11-03)', 
   it('being asked with team mode on: the 引き受け待ち notice asks to decide, once', async () => {
     autoAccepts = () => false
     notices = wire()
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '見積書', fields: { assignee: 'u-bob' }, place: 'company' })).record
     expect(t.state).toBe('awaiting_acceptance')
     expect(ofKind('u-bob', 'asked').map(i => i.text)).toEqual(['Aliceさんから「見積書」を頼まれました。引き受けるか、受けられないかを決めてください'])
     ok(await engine.act(m('u-bob'), HUMAN, t.id, 'accept', { expectedVersion: 1 }))
@@ -668,7 +669,7 @@ describe('a colleague’s nudge', () => {
     ok(await engine.act(m('u-bob'), HUMAN, t.id, 'request_review', { expectedVersion: 2, args: { reviewer: 'u-carol' } }))
     expect(refusal(nudge('u-alice', t.id, 'u-bob'))).toMatchObject({ kind: 'conflict', code: 'NUDGE_NOT_WAITING' })
     ok(nudge('u-alice', t.id, 'u-carol'))
-    const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-bob' } })).record
+    const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-bob' }, place: 'company' })).record
     expect(refusal(nudge('u-alice', p.id, 'u-bob'))).toMatchObject({ kind: 'conflict', code: 'NUDGE_NOT_WAITING' })
     expect(nudges('u-carol').map(i => i.recordId)).toEqual([t.id])
     expect(nudges('u-bob')).toEqual([])

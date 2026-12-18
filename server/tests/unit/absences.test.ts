@@ -32,6 +32,7 @@ import { createNotificationService, type NotificationService } from '../../src/s
 import { createRecordService, type RecordService } from '../../src/services/records'
 import { createAbsenceService, type AbsenceService } from '../../src/services/absences'
 import type { Member } from '../../src/services/access'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 /** 2026-11-02 10:00 in Japan. */
@@ -83,10 +84,10 @@ function closeAccountingTo(userId: string, co = 'a') {
 function taskForAlice(opts: { folder?: string; co?: string; personal?: boolean; title?: string } = {}) {
   const co = opts.co ?? 'a'
   const by = opts.personal ? 'u-alice' : 'u-owner'
-  return ok(engine.create(m(by, co), HUMAN, {
+  return ok(engine.create(m(by, co), HUMAN, companyUnlessSaid({
     type: 'task', title: opts.title ?? '請求書を確かめる', ...(opts.folder ? { folder: opts.folder } : {}), ...(opts.personal ? { personal: true } : {}),
     fields: { assignee: 'u-alice' },
-  })).record
+  }, HUMAN))).record
 }
 
 const turnOf = (userId: string, co = 'a') => ok(records.myTurn(m(userId, co))).records
@@ -157,7 +158,7 @@ describe('the delegate acts only during the absence', () => {
   })
 
   it('the absentee\'s AI turn is the delegate\'s to claim only during the absence (S10 runs it on the delegate\'s PC)', () => {
-    const p = ok(engine.create(m('u-owner'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-alice' } })).record
+    const p = ok(engine.create(m('u-owner'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-alice' }, place: 'company' })).record
     expect(records.aiTurnOf(m('u-bob'), p.id)).toBe('not-ai-turn')
     ok(away('u-alice', 'u-bob'))
     expect(records.aiTurnOf(m('u-bob'), p.id)).toBe('yes')
@@ -179,7 +180,7 @@ describe('the delegate acts only during the absence', () => {
     ok(away('u-alice', 'u-bob'))
     for (const u of ['u-alice', 'u-bob']) ok(notices.setSettings(m(u), { kinds: { others: true } }))
     // Her own (shared) record: nobody asked her, so the notice is the inbox's alone.
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '打ち合わせ', fields: { assignee: 'u-alice' } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'task', title: '打ち合わせ', fields: { assignee: 'u-alice' } }, HUMAN))).record
     const last = ok(engine.history(m('u-owner'), t.id)).entries.at(-1)!
     const change = (action: string) => ({ type: 'interaction', fields: {}, entry: { ...last, version: last.version + 1, actorId: 'acb:inbox', actorKind: 'external' as const, action } }) as unknown as RecordChange
     notices.recordChange('a', ['u-alice'], change('calendar_added'))

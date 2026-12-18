@@ -24,7 +24,7 @@ import type { RepoStore } from '../ports/repo-store'
 import type { TrackReaderChange } from './holding-tickets'
 import { DEFAULT_COMPANY_FOLDER_KIND, hasCompanyFolder, type CompanyFolderKind } from '../../shared/core/company-folder'
 import { STARTING_SHAPES, type StartingShape } from '../../shared/core/record-use'
-import { clientBuildOf, parseClientVersion, supportsAgentEvents } from '../lib/client-version'
+import { clientBuildOf, parseClientVersion } from '../lib/client-version'
 import { isOwner, type Member } from './access'
 import type { CompanyCreationPolicy } from './company-creation-policy'
 import { ok, refuse, type Outcome } from './outcome'
@@ -67,8 +67,6 @@ export interface MemberActivityView {
   lastSeenAt: string | null
   lastFetchAt: string | null
   lastPushAt: string | null
-  /** Does this build send the AI action log (lib/client-version.ts)? Unknown = false. */
-  supportsAgentEvents: boolean
 }
 
 /**
@@ -319,7 +317,6 @@ export function createCompanyService(deps: CompanyServiceDeps) {
           lastSeenAt: row?.last_seen_at ?? null,
           lastFetchAt: row?.last_fetch_at ?? null,
           lastPushAt: row?.last_push_at ?? null,
-          supportsAgentEvents: supportsAgentEvents(row?.client_version),
         }
       })
     },

@@ -501,9 +501,8 @@ export function creating(ctx: EngineContext) {
         else if (actor.kind === 'ai') {
           // The AI said nowhere and nobody else is named: the member's own (本人だけ); the answer's `placed` says so.
           if (!isPluginType && b.personal !== false && withNamedPeople([member.userId], def, fields).length === 1) personalOwner = member.userId
-        } else if (deps.placeRequired?.(member.companyId)) {
-          // Released apps send nothing for 全社 (a person's create): still the whole company, until every active
-          // member's app says 全社 explicitly (`placeRequired`); then refused.
+        } else {
+          // A person's create names 全社 explicitly (`place: 'company'`): nothing given is refused.
           return bad(PLACE_REQUIRED.error, PLACE_REQUIRED.code)
         }
       }

@@ -30,6 +30,7 @@ import { CORE_TYPE_FILES } from '../../../shared/core/core-types'
 import { canonicalTypeJson, compareTypeDefinitions, parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 import { TASK_V4_TEXT } from '../helpers/task-v4'
 import { concernedOver } from '../helpers/concerned'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-10-31T00:00:00.000Z'
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob', 'u-mallory']
@@ -75,7 +76,7 @@ function company(id: string) {
 const ledger = (id: string, co = 'a') => source.forCompany(co).records.ledger(id)
 // The AI's tasks name a folder everyone here reads: the AI never makes one company-wide (records.md).
 const task = (by: Member, extra: Record<string, unknown> = {}, actor = HUMAN) =>
-  ok(engine.create(by, actor, { type: 'task', title: '提案書を作る', ...extra, fields: { assignee: 'u-bob', ...(extra.fields as object | undefined) } })).record
+  ok(engine.create(by, actor, companyUnlessSaid({ type: 'task', title: '提案書を作る', ...extra, fields: { assignee: 'u-bob', ...(extra.fields as object | undefined) } }, actor))).record
 /** A task requested by alice, assigned to bob, in progress (version 2). */
 async function started(extra: Record<string, unknown> = {}) {
   const t = task(m('u-alice'), extra)
@@ -83,7 +84,7 @@ async function started(extra: Record<string, unknown> = {}) {
   notified = []
   return t
 }
-const effort = (folder?: string) => ok(engine.create(m('u-alice'), HUMAN, { type: 'effort', title: '春の講座', ...(folder ? { folder } : {}), fields: { owner: 'u-alice', purpose: '募集' } })).record
+const effort = (folder?: string) => ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'effort', title: '春の講座', ...(folder ? { folder } : {}), fields: { owner: 'u-alice', purpose: '募集' } }, HUMAN))).record
 const ids = (r: { records: Array<{ id: string }> }) => r.records.map(x => x.id)
 
 beforeEach(() => {
@@ -147,7 +148,7 @@ describe('preparing: the AI’s turn before the person’s', () => {
     expect(ids(ok(service.myTurn(m('u-bob'))))).toEqual([])
     expect(ids(ok(service.aiTurn(m('u-bob'))))).toEqual([t.id])
     // Only a state the type lists may be named.
-    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', state: 'done' })).toMatchObject({ ok: false, body: { code: 'BAD_STATE' } })
+    expect(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', state: 'done', place: 'company' })).toMatchObject({ ok: false, body: { code: 'BAD_STATE' } })
 
     const mail = (co: string, folder?: string) => {
       const r = writer.create(co, { type: 'outbound_message', title: 'お礼', folder: folder ?? null, fields: { requested_by: 'u-alice', assignee: 'u-alice' }, links: {}, actor: { id: 'u-alice', kind: 'ai', source: 'claude-code' } })
@@ -261,7 +262,7 @@ describe('a task made under version 4 keeps working', () => {
     const records = source.forCompany('c').records
     conn.prepare("DELETE FROM record_types WHERE company_id = 'c' AND name = 'task'").run()
     records.insertTypeVersion({ name: 'task', version: 4, definition: canonicalTypeJson(v4), source: 'core', commitSha: null, createdAt: TS })
-    const t = ok(engine.create(m('u-alice', 'c'), HUMAN, { type: 'task', title: '古いタスク', fields: { assignee: 'u-bob' } })).record
+    const t = ok(engine.create(m('u-alice', 'c'), HUMAN, { type: 'task', title: '古いタスク', fields: { assignee: 'u-bob' }, place: 'company' })).record
     expect(t.typeVersion).toBe(4)
     ensureCoreTypes(records, at())
     ok(await engine.act(m('u-bob', 'c'), HUMAN, t.id, 'start', { expectedVersion: 1 }))

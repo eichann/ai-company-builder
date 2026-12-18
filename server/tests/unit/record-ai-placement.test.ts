@@ -100,7 +100,7 @@ beforeEach(() => {
   }
 })
 
-/** The same engine with other deps (the 全社 gate). */
+/** The same engine with other deps. */
 function withDeps(extra: Partial<Parameters<typeof createRecordEngine>[0]>): RecordEngine {
   return createRecordEngine({
     companyData: source, transactions: sqliteTransactions(conn),
@@ -203,12 +203,11 @@ describe('the AI never names someone else (U4, とまり design D7): the 「頼�
     return made.record.id
   }
 
-  it('refused before every other check: a folder the member cannot use, a gate, a plugin’s type — always the same answer', () => {
-    const gated = withDeps({ placeRequired: () => true })
+  it('refused before every other check: a folder the member cannot use, no place, a plugin’s type — always the same answer', () => {
     for (const [e, body] of [
       [engine, { type: 'task', title: 'x', fields: { assignee: 'u-bob' }, defaultFolder: '経理部' }],
       [engine, { type: 'task', title: 'x', fields: { assignee: 'u-mallory' }, defaultFolder: 'コンテンツ' }],
-      [gated, { type: 'task', title: 'x', fields: { assignee: 'u-bob' } }],
+      [engine, { type: 'task', title: 'x', fields: { assignee: 'u-bob' } }],
       [engine, { type: 'deal', title: 'x', fields: { contact: 'u-bob' }, folder: 'コンテンツ' }],
     ] as const) {
       const r = e.createByAi(m('u-alice'), AI, body)
@@ -323,13 +322,11 @@ describe('the AI giving no place (records.md "全社 is a choice", "The AI never
     expect(ok(service.query(m('u-bob'), { type: 'memo' })).records).toEqual([])
   })
 
-  it('a business plugin’s type (never owner-only) with no place → refused, whatever the gate; with a folder → there', () => {
-    for (const e of [engine, withDeps({ placeRequired: () => true })]) {
-      for (const hint of [{ defaultFolder: 'コンテンツ' }, {}, { defaultPlace: 'company' }, { place: 'company' }]) {
-        expect(e.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', ...hint })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
-      }
-      expect(ok(e.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', folder: 'コンテンツ' })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
+  it('a business plugin’s type (never owner-only) with no place → refused; with a folder → there', () => {
+    for (const hint of [{ defaultFolder: 'コンテンツ' }, {}, { defaultPlace: 'company' }, { place: 'company' }]) {
+      expect(engine.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', ...hint })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
     }
+    expect(ok(engine.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', folder: 'コンテンツ' })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
   })
 })
 
@@ -354,7 +351,7 @@ describe('a business plugin whose 「見られる人」 is the whole company (ow
 
 describe('a person’s create keeps its own rules', () => {
   it('no defaults: not owner-only, nobody assigned, a default folder ignored', () => {
-    const made = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', defaultFolder: 'コンテンツ' }))
+    const made = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'x', place: 'company', defaultFolder: 'コンテンツ' }))
     expect(made.record.personal).toBeUndefined()
     expect(made.record.fields.assignee ?? null).toBeNull()
     expect(made.placed).toEqual({ personal: false, folder: null })

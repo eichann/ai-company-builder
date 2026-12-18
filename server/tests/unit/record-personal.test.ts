@@ -26,6 +26,7 @@ import { createRecordEngine, type ActorInput, type RecordEngine } from '../../sr
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 let conn: Database.Database
@@ -74,7 +75,7 @@ function company(id: string) {
 
 /** Alice's own task (assigned to herself), started once so it has a later entry. */
 async function alicesTask(co = 'a', extra: Record<string, unknown> = {}) {
-  const t = ok(engine.create(m('u-alice', co), HUMAN, { type: 'task', title: '自分用：歯医者の予約', personal: true, fields: { assignee: 'u-alice' }, ...extra })).record
+  const t = ok(engine.create(m('u-alice', co), HUMAN, companyUnlessSaid({ type: 'task', title: '自分用：歯医者の予約', personal: true, fields: { assignee: 'u-alice' }, ...extra }, HUMAN))).record
   return ok(await engine.act(m('u-alice', co), HUMAN, t.id, 'start', { expectedVersion: 1 }))
 }
 
@@ -136,7 +137,7 @@ describe('an owner-only record is its owner’s alone', () => {
 
   it('no query, count, text search or 「あなたの番」 of anyone else includes it', async () => {
     const { record } = await alicesTask()
-    const shared = ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '会社の予約', fields: { assignee: 'u-alice' } })).record
+    const shared = ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '会社の予約', fields: { assignee: 'u-alice' }, place: 'company' })).record
     for (const who of ['u-mallory', 'u-admin', 'u-owner']) {
       expect(ok(service.query(m(who), { type: 'task' }))).toMatchObject({ total: 1, records: [{ id: shared.id }] })
       expect(ok(service.query(m(who), { type: 'task', countOnly: true })).total).toBe(1)
@@ -151,15 +152,15 @@ describe('an owner-only record is its owner’s alone', () => {
   it('links: nobody else can link to it, and links from it reach nobody else', async () => {
     const { record } = await alicesTask()
     // Linking to it on create: the same answer as a missing id, nothing made.
-    const toIt = engine.create(m('u-bob'), HUMAN, { type: 'task', title: '関係', links: { related: [record.id] } })
-    const toMissing = engine.create(m('u-bob'), HUMAN, { type: 'task', title: '関係', links: { related: [MISSING] } })
+    const toIt = engine.create(m('u-bob'), HUMAN, { type: 'task', title: '関係', links: { related: [record.id] }, place: 'company' })
+    const toMissing = engine.create(m('u-bob'), HUMAN, { type: 'task', title: '関係', links: { related: [MISSING] }, place: 'company' })
     expect(toIt).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'LINK_TARGET_NOT_FOUND' } })
     expect(toIt).toEqual(toMissing)
-    expect(engine.create(m('u-admin'), HUMAN, { type: 'task', title: '関係', links: { related: [record.id] } })).toEqual(toMissing)
+    expect(engine.create(m('u-admin'), HUMAN, { type: 'task', title: '関係', links: { related: [record.id] }, place: 'company' })).toEqual(toMissing)
     expect(ok(service.query(m('u-alice'), { type: 'task' })).total).toBe(1)
 
     // The owner links her own record to a shared one: the shared one's readers do not see the link.
-    const shared = ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '会社のタスク' })).record
+    const shared = ok(engine.create(m('u-bob'), HUMAN, { type: 'task', title: '会社のタスク', place: 'company' })).record
     const mine = ok(engine.create(m('u-alice'), AI, { type: 'task', title: '自分用メモ', personal: true, links: { related: [shared.id] } })).record
     expect(mine).toMatchObject({ personal: true })
     for (const who of ['u-bob', 'u-admin']) {
@@ -197,7 +198,7 @@ describe('the task list’s lookups (bundle links, finished, sorted) apply it to
     const bundle = ok(engine.create(m('u-alice'), HUMAN, { type: 'effort', title: '自分の取り組み', personal: true })).record
     const missingBundle = 'effort-0000000000000000'
     for (const who of ['u-bob', 'u-admin', 'u-owner']) {
-      const t = ok(engine.create(m(who), HUMAN, { type: 'task', title: `${who} のタスク` })).record
+      const t = ok(engine.create(m(who), HUMAN, { type: 'task', title: `${who} のタスク`, place: 'company' })).record
       const into = await engine.act(m(who), HUMAN, t.id, 'set_bundle', { expectedVersion: 1, links: { bundle: bundle.id } })
       const intoMissing = await engine.act(m(who), HUMAN, t.id, 'set_bundle', { expectedVersion: 1, links: { bundle: missingBundle } })
       expect(into).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'BAD_LINK' } })
@@ -229,7 +230,7 @@ describe('the task list’s lookups (bundle links, finished, sorted) apply it to
 
 describe('records without an owner are unchanged', () => {
   it('a record with no folder and no owner is still seen by the whole company', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '全員の' })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '全員の', place: 'company' })).record
     expect(t.personal).toBeUndefined()
     for (const who of ['u-alice', 'u-mallory', 'u-admin', 'u-owner']) expect(ok(await service.get(m(who), t.id)).record.id).toBe(t.id)
     expect(source.forCompany('a').records.find(t.id)?.personalOwner).toBeNull()

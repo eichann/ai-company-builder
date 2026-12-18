@@ -80,7 +80,7 @@ async function runToken(user: string, run: { id: string; generation: number; con
 
 /** A task in `preparing` (the AI's turn) assigned to bob. */
 async function preparingTask(title: string, company = CO): Promise<string> {
-  const r = await session('u-bob', 'POST', '/records/item', { type: 'task', title, state: 'preparing', fields: { assignee: 'u-bob' } }, company)
+  const r = await session('u-bob', 'POST', '/records/item', { type: 'task', title, state: 'preparing', fields: { assignee: 'u-bob' }, place: 'company' }, company)
   if (r.status !== 201) throw new Error(JSON.stringify(r.body))
   return r.body.data.record.id
 }
@@ -118,7 +118,7 @@ describe('claiming a record’s AI step', () => {
   it('only a record in the member’s 「AI の番」: someone else’s or one not in the AI’s turn cannot be claimed', async () => {
     const id = await preparingTask('段取りを考える')
     expect(await claim('u-carol', id, 'device-cccc')).toMatchObject({ status: 409, body: { code: 'NOT_AI_TURN' } })
-    const todo = await session('u-bob', 'POST', '/records/item', { type: 'task', title: '人の番', fields: { assignee: 'u-bob' } })
+    const todo = await session('u-bob', 'POST', '/records/item', { type: 'task', title: '人の番', fields: { assignee: 'u-bob' }, place: 'company' })
     expect(await claim('u-bob', todo.body.data.record.id, 'device-aaaa')).toMatchObject({ status: 409, body: { code: 'NOT_AI_TURN' } })
   })
 })
@@ -206,7 +206,7 @@ describe('one run per record', () => {
 describe('a task whose wait is over (the PC\'s task-wait-over step)', () => {
   it('only a task the clock put in 準備中 is listed as such and claimable by that step; one a consultation made in 準備中 is not', async () => {
     const made = await preparingTask('相談で作った下ごしらえ')
-    const t = await session('u-bob', 'POST', '/records/item', { type: 'task', title: '見積の返事', fields: { assignee: 'u-bob' } })
+    const t = await session('u-bob', 'POST', '/records/item', { type: 'task', title: '見積の返事', fields: { assignee: 'u-bob' }, place: 'company' })
     const id = t.body.data.record.id as string
     // Task version 12: the 見込み goes with the wait (one action).
     expect((await session('u-bob', 'POST', `/records/item/${id}/actions/wait`, { expectedVersion: 1, args: { waiting_on: '先方の見積', wait_until: '2020-01-06' } })).status).toBe(200)
@@ -724,7 +724,7 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
 
   it('a stop of one member refuses that member only', async () => {
     const bobs = await preparingTask('ボブの下ごしらえ')
-    const c = await session('u-carol', 'POST', '/records/item', { type: 'task', title: 'キャロルの下ごしらえ', state: 'preparing', fields: { assignee: 'u-carol' } })
+    const c = await session('u-carol', 'POST', '/records/item', { type: 'task', title: 'キャロルの下ごしらえ', state: 'preparing', fields: { assignee: 'u-carol' }, place: 'company' })
     const carols = c.body.data.record.id as string
     const release = stop({ userId: 'u-bob' })
     try {

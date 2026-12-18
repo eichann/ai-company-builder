@@ -14,6 +14,7 @@ import { serve, type ServerType } from '@hono/node-server'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -432,7 +433,7 @@ describe('what is written afterwards', () => {
 })
 
 describe('a record of its types made in ACB, not brought in', () => {
-  const makeDeal = (who: Json, title: string, more: Json = {}) => services.recordEngine.create(who, { kind: 'human' }, { type: 'deal', title, folder: '営業部', ...more })
+  const makeDeal = (who: Json, title: string, more: Json = {}) => services.recordEngine.create(who, { kind: 'human' }, companyUnlessSaid({ type: 'deal', title, folder: '営業部', ...more }, { kind: 'human' }))
   const ids: string[] = []
   const made = (r: Json) => { expect(r.ok, JSON.stringify(r)).toBe(true); ids.push(r.value.record.id); return r.value.record.id as string }
   afterEach(() => { for (const id of ids.splice(0)) db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(ts(), CO, id) })

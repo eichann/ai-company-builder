@@ -77,7 +77,7 @@ beforeEach(() => {
 })
 
 /** A task alice asked of bob (both read it), with a shared file linked. */
-const sharedTask = () => ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書を作る', fields: { assignee: 'u-bob' }, links: { files: [SHARED] } })).record
+const sharedTask = () => ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書を作る', fields: { assignee: 'u-bob' }, links: { files: [SHARED] }, place: 'company' })).record
 
 describe('a link into .personal/ is its maker’s alone', () => {
   it('another member never gets the path: detail, linkedToFile, 経緯, replay; the maker gets all of it', async () => {
@@ -135,7 +135,7 @@ describe('a link into .personal/ is its maker’s alone', () => {
   })
 
   it('a link made with the record is its maker’s', async () => {
-    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下書き', fields: { assignee: 'u-bob' }, links: { files: [PERSONAL] } })).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '下書き', fields: { assignee: 'u-bob' }, links: { files: [PERSONAL] }, place: 'company' })).record
     expect(await filesOf('u-alice', t.id)).toEqual([PERSONAL])
     expect(await filesOf('u-bob', t.id)).toEqual([])
     expect(historyText('u-bob', t.id)).not.toContain('.personal')

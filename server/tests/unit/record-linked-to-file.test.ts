@@ -82,8 +82,8 @@ beforeEach(() => {
 
 describe('records linked to a file', () => {
   it('lists the readable records linking to exactly that path', () => {
-    const t = ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '見積を出す', links: { files: ['営業部/見積.md'] } })).record
-    ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: 'ほか', links: { files: ['営業部/見積.md.bak'] } }))
+    const t = ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '見積を出す', links: { files: ['営業部/見積.md'] }, place: 'company' })).record
+    ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: 'ほか', links: { files: ['営業部/見積.md.bak'] }, place: 'company' }))
     expect(ids(m('u-bob'), '営業部/見積.md')).toEqual([t.id])
     expect(linkedTo(m('u-bob'), '営業部/見積.md').total).toBe(1)
     expect(service.query(m('u-bob'), { linkedToFile: '/etc/passwd' })).toMatchObject({ ok: false, kind: 'bad-request' })
@@ -91,7 +91,7 @@ describe('records linked to a file', () => {
   })
 
   it('a file the caller cannot read answers like a file nothing links to', () => {
-    ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '給与', links: { files: ['経理/給与.md'] } }))
+    ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '給与', links: { files: ['経理/給与.md'] }, place: 'company' }))
     expect(ids(m('u-bob'), '経理/給与.md')).toHaveLength(1)
     expect(service.query(m('u-mallory'), { linkedToFile: '経理/給与.md' })).toEqual(service.query(m('u-mallory'), { linkedToFile: '経理/なにもない.md' }))
     expect(linkedTo(m('u-mallory'), '経理/給与.md')).toEqual({ total: 0, records: [] })
@@ -111,7 +111,7 @@ describe('records linked to a file', () => {
   })
 
   it('another company’s links never count', () => {
-    ok(engine.create(m('u-alice', 'b'), { kind: 'human' }, { type: 'task', title: 'b社', links: { files: ['営業部/見積.md'] } }))
+    ok(engine.create(m('u-alice', 'b'), { kind: 'human' }, { type: 'task', title: 'b社', links: { files: ['営業部/見積.md'] }, place: 'company' }))
     expect(linkedTo(m('u-alice', 'a'), '営業部/見積.md')).toEqual({ total: 0, records: [] })
   })
 })

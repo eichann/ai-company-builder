@@ -5,7 +5,6 @@ import { toast } from 'sonner'
 import { ArrowUp, CaretRight, Folder, FolderSimpleDashed } from '@phosphor-icons/react'
 
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
-import { OutdatedClientsDialog, useOutdatedClients } from '@/components/permissions/outdated-clients-dialog'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -49,17 +48,15 @@ export function OrphanedScopesCard({
 }) {
   const [moving, setMoving] = useState<OrphanedScope | null>(null)
   const [deleting, setDeleting] = useState<OrphanedScope | null>(null)
-  const { catchOutdated, dialogProps } = useOutdatedClients()
 
   if (orphans.length === 0) return null
 
-  const remove = async (o: OrphanedScope, force = false) => {
+  const remove = async (o: OrphanedScope) => {
     try {
-      await permissionsApi.resetScope(companyId, o.scopeId, { force })
+      await permissionsApi.resetScope(companyId, o.scopeId)
       toast.success(`「${o.path}」のルールを削除しました`)
       onChanged()
     } catch (err) {
-      if (!force && catchOutdated(err, () => remove(o, true))) return
       toast.error('ルールを削除できませんでした', { description: describeError(err) })
       throw err
     }
@@ -109,7 +106,6 @@ export function OrphanedScopesCard({
           canEdit={canEdit}
           onClose={() => setMoving(null)}
           onMoved={onChanged}
-          catchOutdated={catchOutdated}
         />
       )}
 
@@ -127,8 +123,6 @@ export function OrphanedScopesCard({
           if (deleting) await remove(deleting)
         }}
       />
-
-      <OutdatedClientsDialog {...dialogProps} />
     </Card>
   )
 }
@@ -144,14 +138,12 @@ function MoveRulesDialog({
   canEdit,
   onClose,
   onMoved,
-  catchOutdated,
 }: {
   companyId: string
   orphan: OrphanedScope
   canEdit: (path: string) => boolean
   onClose: () => void
   onMoved: () => void
-  catchOutdated: (err: unknown, retry: () => Promise<void>) => boolean
 }) {
   const [dir, setDir] = useState(() => parentPath(orphan.path))
   const [selected, setSelected] = useState<string | null>(null)
@@ -175,20 +167,15 @@ function MoveRulesDialog({
     setSelected(null)
   }
 
-  const move = async (toPath: string, force = false) => {
+  const move = async (toPath: string) => {
     setBusy(true)
     try {
-      await permissionsApi.moveScope(companyId, orphan.scopeId, toPath, { force })
+      await permissionsApi.moveScope(companyId, orphan.scopeId, toPath)
       toast.success(`ルールを「${toPath}」に移しました`)
       onMoved()
       onClose()
     } catch (err) {
-      if (!force && catchOutdated(err, () => move(toPath, true))) {
-        onClose()
-        return
-      }
       toast.error('ルールを移せませんでした', { description: describeError(err) })
-      if (force) throw err
     } finally {
       setBusy(false)
     }

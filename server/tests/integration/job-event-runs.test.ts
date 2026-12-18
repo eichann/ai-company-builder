@@ -47,6 +47,7 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -93,7 +94,7 @@ const ok = <T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T => {
 }
 /** A やること of alice's (assignee alice), made by her. */
 function task(title: string, extra: Record<string, unknown> = {}, by = alice()): string {
-  return ok(services.recordEngine.create(by, HUMAN, { type: 'task', title, fields: { assignee: 'ej-alice' }, ...extra })).record.id
+  return ok(services.recordEngine.create(by, HUMAN, companyUnlessSaid({ type: 'task', title, fields: { assignee: 'ej-alice' }, ...extra }, HUMAN))).record.id
 }
 const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
 const complete = async (id: string) => ok(await services.recordEngine.act(alice(), HUMAN, id, 'complete', { expectedVersion: versionOf(id) }))

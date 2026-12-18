@@ -65,7 +65,7 @@ beforeEach(() => {
 })
 
 const own = (title: string, who = 'u-alice', personal = true) =>
-  ok(engine.create(m(who), HUMAN, { type: 'task', title, personal, fields: { assignee: who } })).record
+  ok(engine.create(m(who), HUMAN, { type: 'task', title, ...(personal ? { personal } : { place: 'company' }), fields: { assignee: who } })).record
 const archive = async (who: string, id: string, version: number) =>
   ok(await engine.act(m(who), HUMAN, id, 'cancel', { expectedVersion: version, note: 'もう要らない' }))
 

@@ -1,11 +1,10 @@
 /**
  * The permission editor (routes/permission-rules.ts): who may edit which
- * scope, what may be stored, the outdated-app guard, and the views the
+ * scope, what may be stored, and the views the
  * editor shows. The rules are documented on the route module; this is where
  * they run. Storage: ScopeRepository (adapters/sqlite/permission-store.ts).
  */
 import type { AccountDirectory, AccountSummary } from '../ports/accounts'
-import type { ClientActivityRepository, OutdatedMember } from '../ports/client-activity'
 import type { MembershipRepository } from '../ports/memberships'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { PushRejectionRepository } from '../ports/push-rejections'
@@ -13,11 +12,9 @@ import type { RepoStore } from '../ports/repo-store'
 import type { NewRule, ScopeRecord } from '../ports/scopes'
 import type { PermissionHistoryEntry } from '../ports/groups'
 import type { Clock } from '../ports/clock'
+import type { NotPromise } from '../ports/transactions'
 
-import type { NotPromise, Transactions } from '../ports/transactions'
 import type { TrackReaderChange } from './holding-tickets'
-import { supportsWriteDeniedRecovery } from '../lib/client-version'
-import { membersLosingWrite } from '../lib/write-loss'
 import {
   applicableRules,
   findGoverningScope,
@@ -33,7 +30,6 @@ import {
 import { isValidFolderName } from '../../shared/core/names'
 import { hasFullAccess, type Member } from './access'
 import type { CompanyFolders } from './company-folder'
-import { ok, refuse, type Outcome } from './outcome'
 
 export const READ_RESTRICTION_UNAVAILABLE =
   'Restricting read access is not available yet: every rule lets its subject read. Set canWrite only (read restriction comes in a later update).'
@@ -49,9 +45,6 @@ export const PRIVATE_RULES_REQUIRED = 'A private folder always keeps its own rul
 
 export const PRIVATE_SUBJECT_ERROR =
   'On a private folder, everyone and roles can neither read nor edit; add members as viewers or editors instead'
-
-export const OUTDATED_CLIENTS_ERROR =
-  'Some members who would lose edit access use a desktop app that cannot recover from a write restriction; ask them to update the app first'
 
 const FULL_ACCESS_SUBJECT =
   'Owners and admins can always read and edit everything; a rule for them would have no effect'
@@ -96,18 +89,6 @@ export function privateRootRuleError(place: PrivatePlace | null, rule: { subject
   return rule.canWrite && !rule.canRead ? 'An editor of a private folder must also be able to read it' : null
 }
 
-class OutdatedClientsBlock extends Error {
-  constructor(readonly members: OutdatedMember[]) {
-    super('OUTDATED_CLIENTS')
-  }
-}
-
-function latestOf(...values: Array<string | null | undefined>): string | null {
-  let best: string | null = null
-  for (const v of values) if (v && (!best || v > best)) best = v
-  return best
-}
-
 /** How a department rule reads: 「営業部に所属する人」. */
 export function departmentSubjectLabel(name: string | undefined): string {
   return `${name ?? '（削除された部署）'}に所属する人`
@@ -133,13 +114,11 @@ function subjectLabel(
 export interface PermissionEditorDeps {
   companyData: CompanyDataSource
   memberships: MembershipRepository
-  clientActivity: ClientActivityRepository
   pushRejections: PushRejectionRepository
   accounts: AccountDirectory
   repoStore: RepoStore
   /** With or without the shared folder: without, the places that take rules are the company and its departments. */
   companyFolders: CompanyFolders
-  transactions: Transactions
   clock: Clock
   /** A rule on a private folder decides who reads it: every rule change runs inside it (services/holding-tickets.ts). */
   trackReaderChange: TrackReaderChange
@@ -148,7 +127,7 @@ export interface PermissionEditorDeps {
 }
 
 export function createPermissionEditorService(deps: PermissionEditorDeps) {
-  const { companyData, memberships, clientActivity, pushRejections, accounts, repoStore, companyFolders, transactions, clock, managedFolders, trackReaderChange } = deps
+  const { companyData, memberships, pushRejections, accounts, repoStore, companyFolders, clock, managedFolders, trackReaderChange } = deps
   // Company handles (ports/company-data.ts): the company is always the member's / the one just checked.
   const scopesOf = (companyId: string) => companyData.forCompany(companyId).scopes
   const privateFoldersOf = (companyId: string) => companyData.forCompany(companyId).privateFolders
@@ -402,52 +381,6 @@ export function createPermissionEditorService(deps: PermissionEditorDeps) {
       return {
         scope: scope ? { id: scope.id, path: scope.path, kind: scope.kind, inherited: rules.length === 0 } : null,
         rules: serializeRules(companyId, rules),
-      }
-    },
-
-    /**
-     * Run `mutate` in a transaction and keep it only when nobody who loses
-     * write access under `roots` is on an app that cannot recover from
-     * [WRITE_DENIED] (or `force`). Otherwise roll back and refuse with 409
-     * OUTDATED_CLIENTS. Other errors propagate (after the rollback).
-     */
-    guardWrite<T>(actor: Member, force: boolean, roots: string[], mutate: () => NotPromise<T>): Outcome<T> {
-      const companyId = actor.companyId
-      // Without the shared folder nobody pushes, so no app can be stuck on a write refusal.
-      const noPushes = !companyFolders.has(companyId)
-      try {
-        return ok(transactions.run(() => {
-          const before = scopesOf(companyId).listWithRules()
-          const result = mutate()
-          if (force || noPushes) return result
-          const members = memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role }))
-          const losing = membersLosingWrite(companyId, members, before, scopesOf(companyId).listWithRules(), roots)
-          if (losing.length === 0) return result
-          const activity = clientActivity.forCompany(companyId)
-          const blocked = losing.filter(id => !supportsWriteDeniedRecovery(activity.get(id)?.client_version))
-          if (blocked.length === 0) return result
-          const users = accounts.byIds(blocked)
-          const roleOf = new Map(members.map(m => [m.userId, m.role]))
-          throw new OutdatedClientsBlock(blocked.map(id => {
-            const a = activity.get(id)
-            return {
-              userId: id,
-              name: users.get(id)?.name ?? null,
-              email: users.get(id)?.email ?? null,
-              role: roleOf.get(id) ?? 'member',
-              clientVersion: a?.client_version ?? null,
-              version: a?.client_version ?? '不明',
-              lastSeenAt: latestOf(a?.last_seen_at, a?.last_fetch_at, a?.last_push_at),
-            }
-          }))
-        }))
-      } catch (err) {
-        if (!(err instanceof OutdatedClientsBlock)) throw err
-        return refuse('conflict', OUTDATED_CLIENTS_ERROR, {
-          code: 'OUTDATED_CLIENTS',
-          members: err.members,
-          canForce: hasFullAccess(actor.role),
-        })
       }
     },
 

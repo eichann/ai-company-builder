@@ -470,7 +470,7 @@ describe('the guards (T4 / T6 / T21 / §3 ②)', () => {
   it('a business plugin step that runs one of its Skills, asked for that meeting on its まとまり: step_busy, nothing made', async () => {
     const job = await running()
     const m = meeting()
-    const deal = ok(services.recordEngine.create(alice(), HUMAN, { type: 'task', title: 'まとまりの代わり', fields: { assignee: ALICE } })).record.id
+    const deal = ok(services.recordEngine.create(alice(), HUMAN, { type: 'task', title: 'まとまりの代わり', fields: { assignee: ALICE }, place: 'company' })).record.id
     companyData.forCompany(CO).records.replaceLinks(m, [{ sourceId: m, name: 'bundle', position: 0, targetId: deal, targetPath: null }])
     const at = new Date().toISOString()
     db.prepare("INSERT INTO plugin_step_requests (company_id, record_id, plugin_id, step, requested_at, meeting_id, done_at) VALUES (?, ?, 'corporate-sales', 'prepare_proposal', ?, ?, NULL)").run(CO, deal, at, m)
@@ -489,7 +489,7 @@ describe('the guards (T4 / T6 / T21 / §3 ②)', () => {
     const earlier = new Date(Date.now() - 5 * 60_000).toISOString()
     const withRun = (state: string, expires: string | null) => {
       const m = meeting()
-      const deal = ok(services.recordEngine.create(alice(), HUMAN, { type: 'task', title: 'まとまりの代わり', fields: { assignee: ALICE } })).record.id
+      const deal = ok(services.recordEngine.create(alice(), HUMAN, { type: 'task', title: 'まとまりの代わり', fields: { assignee: ALICE }, place: 'company' })).record.id
       companyData.forCompany(CO).records.replaceLinks(m, [{ sourceId: m, name: 'bundle', position: 0, targetId: deal, targetPath: null }])
       db.prepare("INSERT INTO plugin_step_pins (company_id, record_id, plugin_id, step, source, version, skill, fingerprint, pinned_at, updated_at) VALUES (?, ?, 'corporate-sales', 'prepare_proposal', 'company_skill', NULL, ?, ?, ?, ?)").run(CO, deal, ORIGINAL, 'd'.repeat(40), at, at)
       db.prepare(`INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, device_id, conversation_id, claim_expires_at, attempts, created_at, updated_at)

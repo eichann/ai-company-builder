@@ -86,7 +86,6 @@ function activity(userId: string, clientVersion: string | null, build: ClientAct
     lastSeenAt: '2026-10-21T08:00:00.000Z',
     lastFetchAt: '2026-10-21T07:55:00.000Z',
     lastPushAt: '2026-10-20T07:55:00.000Z',
-    supportsAgentEvents: false,
   }
 }
 

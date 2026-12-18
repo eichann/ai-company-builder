@@ -23,6 +23,7 @@ import { createRecordEngine, type RecordEngine } from '../../src/services/record
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { MAX_RECORD_TOPIC_IDS, recordTopicOf } from '../../shared/types/records'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-12-04T00:00:00.000Z'
 const CO = 'a'
@@ -44,7 +45,7 @@ function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
 function rule(id: string, scope: string, type: 'everyone' | 'user', subject: string | null, read: 0 | 1) {
   conn.prepare('INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, scope, type, subject, read, read, TS)
 }
-const create = (who: string, body: Record<string, unknown>) => ok(engine.create(m(who), HUMAN, body)).record
+const create = (who: string, body: Record<string, unknown>) => ok(engine.create(m(who), HUMAN, companyUnlessSaid(body, HUMAN))).record
 
 beforeEach(() => {
   conn = new Database(':memory:')

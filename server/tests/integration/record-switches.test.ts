@@ -101,7 +101,7 @@ describe('「使う機能」: one kind\'s choice is one operation (PUT /record-u
 describe('頼まれごと', () => {
   it('a request to someone with やること off comes with ?include=handed, with its due; any other query answers as before', async () => {
     await call('rs-bob', 'PUT', '/me/record-switches', { switch: 'tasks', value: 'off' })
-    const made = await call('rs-alice', 'POST', '/records/item', { type: 'task', title: '見積を送る', fields: { assignee: 'rs-bob', due: '2026-12-20' } })
+    const made = await call('rs-alice', 'POST', '/records/item', { type: 'task', title: '見積を送る', fields: { assignee: 'rs-bob', due: '2026-12-20' }, place: 'company' })
     expect(made.status, JSON.stringify(made)).toBeLessThan(300)
     const id = (db.prepare("SELECT id FROM records WHERE company_id = ? AND type = 'task'").get(CO) as { id: string }).id
     // As the company's setting accepts it by itself: an ordinary to-do of Bob's.

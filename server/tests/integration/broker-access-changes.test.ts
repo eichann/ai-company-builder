@@ -147,8 +147,8 @@ describe('widening who may use a company key', () => {
 })
 
 describe('the 所属 dialog (one person, the departments named) holds the same rule', () => {
-  const belong = (by: typeof owner, userId: string, add: string[], remove: string[] = [], force?: true) =>
-    services.taskSettings.setBelonging(by, userId, { add, remove, ...(force ? { force } : {}) })
+  const belong = (by: typeof owner, userId: string, add: string[], remove: string[] = []) =>
+    services.taskSettings.setBelonging(by, userId, { add, remove })
   const membersOf = (department: string) => db.prepare('SELECT user_id FROM department_members WHERE department_id = ? ORDER BY user_id').all(department).map((r: Json) => r.user_id)
 
   it('a manager cannot put anyone in a department whose 所属 gives a company key; off, and other departments, stay theirs', () => {
@@ -157,10 +157,9 @@ describe('the 所属 dialog (one person, the departments named) holds the same r
     // All or nothing: 開発 named with it is not written either.
     expect(belong(manager, 'ac-owner', ['ac-d-dev', 'ac-d-sales'])).toMatchObject({ ok: false, body: { code: 'KEY_USERS_OWNER_ONLY' } })
     expect(membersOf('ac-d-dev')).toEqual(['ac-manager'])
-    // A department the manager does not manage, and `force`, are owner / admin only.
+    // A department the manager does not manage is owner / admin only.
     db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('ac-d-hr', CO, '人事', '人事', ts(), ts())
     expect(belong(manager, 'ac-alice', ['ac-d-hr'])).toMatchObject({ ok: false, kind: 'forbidden' })
-    expect(belong(manager, 'ac-alice', ['ac-d-dev'], [], true)).toMatchObject({ ok: false, body: { code: 'FORCE_NOT_ALLOWED' } })
     // Taking off a department that gives the key, and putting into one that does not: the manager's.
     expect(belong(manager, 'ac-alice', ['ac-d-dev'], ['ac-d-sales']).ok).toBe(true)
     expect(membersOf('ac-d-sales')).toEqual([])

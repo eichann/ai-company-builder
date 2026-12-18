@@ -44,7 +44,7 @@ function target(file: string, spec: string): string {
 }
 
 /** Pure lib modules a service may use (no I/O, no database). */
-const PURE_LIB = new Set(['lib/client-version', 'lib/write-loss', 'lib/overview', 'lib/push-rejections',
+const PURE_LIB = new Set(['lib/client-version', 'lib/overview', 'lib/push-rejections',
   // sha256 of fixed content (node crypto, no I/O): the one hashing helper (approvals.md).
   'lib/content-hash',
   // An outside answer's body read up to a limit (the stream it is given; no I/O of its own).

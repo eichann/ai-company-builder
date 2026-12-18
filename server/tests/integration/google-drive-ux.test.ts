@@ -256,7 +256,7 @@ describe('D / H / link only: what a pick says, and what it keeps', () => {
     expect(r.cfg).toMatchObject({ purpose: 'link', mimeTypes: [] })
     expect(r.result.body.data).toMatchObject({ state: 'picked', kept: 1, refused: 0 })
     expect(r.state.picks).toEqual([expect.objectContaining({ id: DOCX, kind: 'file', mimeType: DOCX_MIME })])
-    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '見積書を添える', fields: { assignee: 'm-sato' } })
+    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '見積書を添える', fields: { assignee: 'm-sato' }, place: 'company' })
     const id = made.body.data.record.id as string
     const linked = await person('m-sato', 'POST', `/records/item/${id}/file-links`, { target: { kind: 'drive', fileId: DOCX }, expectedVersion: 1 })
     expect(linked.status, linked.text).toBe(200)
@@ -327,7 +327,7 @@ describe('G / L: what a put tells the AI', () => {
     expect(r.body.data.linkedTo).toBeUndefined()
     expect(r.body.data.notLinked).toEqual({ recordId: hidden.body.data.record.id, code: expect.stringMatching(/^[A-Z_]+$/) })
     // Linked: no notLinked.
-    const own = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '置いてつなぐ', fields: { assignee: 'm-sato' } })
+    const own = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '置いてつなぐ', fields: { assignee: 'm-sato' }, place: 'company' })
     const linked = await ai(token, 'POST', '/put', { ...putBody({ name: 'つながる.pdf' }), recordId: own.body.data.record.id })
     expect(linked.body.data.linkedTo).toEqual({ recordId: own.body.data.record.id })
     expect(linked.body.data.notLinked).toBeUndefined()

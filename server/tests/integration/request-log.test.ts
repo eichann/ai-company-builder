@@ -115,7 +115,7 @@ describe('request log', () => {
     const requests: Array<[string, string, unknown?]> = [
       ['GET', `${base}/files/tree`],
       ['GET', `${base}/departments`],
-      ['POST', `${base}/private-folders`, { parentPath: '営業部', name: SECRET_FOLDER, force: true }],
+      ['POST', `${base}/private-folders`, { parentPath: '営業部', name: SECRET_FOLDER }],
     ]
     for (const [method, path, body] of requests) {
       printed.length = 0
@@ -141,7 +141,7 @@ describe('request log', () => {
       vi.spyOn(services.departments, 'syncWithRepo').mockRejectedValue(gitFailure()),
     ]
     try {
-      const dept = db.prepare('SELECT id FROM departments WHERE company_id = ? LIMIT 1').get(co) as { id: string }
+      const dept = db.prepare("SELECT id FROM departments WHERE company_id = ? AND folder <> '営業部' LIMIT 1").get(co) as { id: string }
       const base = `/api/companies/${co}/departments`
       const requests: Array<[string, string, unknown?]> = [
         ['POST', base, { name: 'rl-new', folder: 'rl-new' }],

@@ -41,7 +41,6 @@ import { gitRoute } from '../../src/routes/git'
 import { gitHttpRoute } from '../../src/routes/git-http'
 import { permissionRulesRoute } from '../../src/routes/permission-rules'
 import { recordsRoute } from '../../src/routes/records'
-import { setPrivateFoldersClientCutoffForTests } from '../../src/lib/client-version'
 import { setRepoGitTimeoutsForTests } from '../../src/adapters/git-repo-store'
 import { services } from '../../src/composition'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -99,8 +98,6 @@ beforeAll(async () => {
   scratch = makeTempDir('acb-no-folder-')
   savedTemplateDir = process.env.GIT_TEMPLATE_DIR
   process.env.GIT_TEMPLATE_DIR = mkdtempSync(join(scratch, 'templates-'))
-  // A released app syncs private folders (else POST /private-folders refuses before anything else).
-  setPrivateFoldersClientCutoffForTests('2026-01-01T00:00:00Z')
   // git-http's session token (accounts.bySessionToken reads Better Auth's table).
   const auth = new Database(join(DATA_DIR, 'auth.sqlite'))
   auth.prepare('INSERT INTO user (id, name, email) VALUES (?, ?, ?)').run('nf-owner', 'Owner', 'nf-owner@example.com')
@@ -120,7 +117,6 @@ beforeAll(async () => {
 
 afterAll(() => {
   delete process.env.OPERATOR_USER_IDS
-  setPrivateFoldersClientCutoffForTests(undefined)
   if (savedTemplateDir === undefined) delete process.env.GIT_TEMPLATE_DIR
   else process.env.GIT_TEMPLATE_DIR = savedTemplateDir
   rmSync(scratch, { recursive: true, force: true })
@@ -259,9 +255,9 @@ describe('records without the shared folder', () => {
   })
 
   it('refuse file links, on create and later', async () => {
-    expectNoFolder(await call('POST', `${records()}/item`, { type: 'task', title: 'ファイル付き', fields: { assignee: 'nf-owner' }, links: { files: ['営業部/見積.md'] } }))
+    expectNoFolder(await call('POST', `${records()}/item`, { type: 'task', title: 'ファイル付き', fields: { assignee: 'nf-owner' }, links: { files: ['営業部/見積.md'] }, place: 'company' }))
 
-    const task = await call('POST', `${records()}/item`, { type: 'task', title: 'あとでつなぐ', fields: { assignee: 'nf-owner' } })
+    const task = await call('POST', `${records()}/item`, { type: 'task', title: 'あとでつなぐ', fields: { assignee: 'nf-owner' }, place: 'company' })
     expect(task.status).toBe(201)
     const id = task.body.data.record.id
     const version = task.body.data.record.version ?? 1
@@ -270,7 +266,7 @@ describe('records without the shared folder', () => {
   })
 
   it('a company with the folder still links files', async () => {
-    const task = await call('POST', `/api/companies/${git}/records/item`, { type: 'task', title: 'ファイル付き', fields: { assignee: 'nf-owner' }, links: { files: ['営業部/見積.md'] } })
+    const task = await call('POST', `/api/companies/${git}/records/item`, { type: 'task', title: 'ファイル付き', fields: { assignee: 'nf-owner' }, links: { files: ['営業部/見積.md'] }, place: 'company' })
     expect(task.status).toBe(201)
   })
 })

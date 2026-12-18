@@ -156,7 +156,7 @@ describe('how long a pick lasts (google-drive.md "How long a pick lasts")', () =
 
   it('a file linked to a record stays readable by the linker\'s AI past its 7 days; taking the link off ends it (and says the pick lapsed)', async () => {
     const token = await tokenFor('m-sato')
-    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '提案の準備', fields: { assignee: 'm-sato' } })
+    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '提案の準備', fields: { assignee: 'm-sato' }, place: 'company' })
     const id = made.body.data.record.id as string
     expect((await linkDrive('m-sato', id, GOOGLE_SEED.pastProposalDoc, 1)).status).toBe(200)
     // The member did not open ACB for weeks: the pick is long over, the link is not.
@@ -184,7 +184,7 @@ describe('how long a pick lasts (google-drive.md "How long a pick lasts")', () =
     const token = await tokenFor('m-sato')
     setPickExpiry('m-sato', GOOGLE_SEED.handNotesPdf, -DAY)
     // A link row of this file made by Tanaka (he picked it himself) is not Sato's.
-    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '他の人のつながり', fields: { assignee: 'm-sato' } })
+    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '他の人のつながり', fields: { assignee: 'm-sato' }, place: 'company' })
     const id = made.body.data.record.id as string
     db.prepare(`INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path, created_by, target_meta) VALUES (?, ?, 'files', 0, NULL, ?, 'm-tanaka', ?)`)
       .run(CO, id, `drive:${GOOGLE_SEED.handNotesPdf}`, JSON.stringify({ revisionId: null, name: 'x', sha256: null, mimeType: null, linkedAt: ts() }))
@@ -216,7 +216,7 @@ describe('how long a pick lasts (google-drive.md "How long a pick lasts")', () =
     expect(pickRow('m-sato', GOOGLE_SEED.proposalsFolder).expires_at).toBe(folderEnds)
     // Linking it to a record renews it too.
     setPickExpiry('m-sato', fileId, 60 * 60_000)
-    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: 'スライドを見る', fields: { assignee: 'm-sato' } })
+    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: 'スライドを見る', fields: { assignee: 'm-sato' }, place: 'company' })
     expect((await linkDrive('m-sato', made.body.data.record.id, fileId, 1)).status).toBe(200)
     expect(Date.parse(pickRow('m-sato', fileId).expires_at)).toBeGreaterThan(Date.now() + 7 * DAY - 60_000)
     // Used for the last time more than 7 days ago: over.
@@ -528,7 +528,7 @@ describe('second review of continuing and keeping (google-drive.md)', () => {
     const fileId = GOOGLE_SEED.pastProposalSlides
     setPickExpiry('m-sato', fileId, DAY)
     const before = pickRow('m-sato', fileId).expires_at
-    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '古い版でつなぐ', fields: { assignee: 'm-sato' } })
+    const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '古い版でつなぐ', fields: { assignee: 'm-sato' }, place: 'company' })
     const stale = await person('m-sato', 'POST', `/records/item/${made.body.data.record.id}/file-links`, { target: { kind: 'drive', fileId }, expectedVersion: 99 })
     expect(stale.status).toBeGreaterThanOrEqual(400)
     expect(pickRow('m-sato', fileId).expires_at).toBe(before)
@@ -558,7 +558,7 @@ describe('second review of continuing and keeping (google-drive.md)', () => {
   it('a press whose member is removed while Drive writes: the file is not linked to the やること (the member read again)', async () => {
     const { services } = await import('../../src/composition')
     const token = await tokenFor('m-sato')
-    const task = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '外された後', fields: { assignee: 'm-sato' } })
+    const task = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '外された後', fields: { assignee: 'm-sato' }, place: 'company' })
     expect(task.status, task.text).toBe(201)
     const recordId = task.body.data.record.id as string
     const doc = await putDoc(token, '# 一版\n', '外された後.md')

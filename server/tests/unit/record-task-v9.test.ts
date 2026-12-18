@@ -26,6 +26,7 @@ import { createRecordEngine, type RecordEngine } from '../../src/services/record
 import type { Member } from '../../src/services/access'
 import { TASK_VERSION } from '../../../shared/core/core-types'
 import { actionWho, parseTypeFile } from '../../../shared/core/record-types'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const MEMBERS: Record<string, string[]> = { a: ['u-owner', 'u-alice', 'u-bob', 'u-carol', 'u-mallory'], b: ['u-owner', 'u-zed'] }
@@ -55,7 +56,7 @@ function company(id: string) {
 
 /** A task alice asks bob for (未着手), with these fields. */
 function asked(fields: Record<string, unknown> = {}, state?: string) {
-  return ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書を作る', ...(state ? { state } : {}), fields: { assignee: 'u-bob', ...fields } })).record
+  return ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid({ type: 'task', title: '提案書を作る', ...(state ? { state } : {}), fields: { assignee: 'u-bob', ...fields } }, HUMAN))).record
 }
 
 const ledger = (id: string, co = 'a') => source.forCompany(co).records.ledger(id)
@@ -147,11 +148,11 @@ describe('確かめる人 must be able to open the task', () => {
     conn.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('a-acc-e', 'a-acc', 'everyone', NULL, 1, 1, ?)").run(TS)
     conn.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('a-acc-m', 'a-acc', 'user', 'u-mallory', 0, 0, ?)").run(TS)
     const body = (reviewer: string) => ({ type: 'task', title: '経理の締め', folder: '経理', fields: { assignee: 'u-bob', when_done: 'check', reviewer } })
-    const created = engine.create(m('u-alice'), HUMAN, body('u-mallory'))
+    const created = engine.create(m('u-alice'), HUMAN, companyUnlessSaid(body('u-mallory'), HUMAN))
     expect(created).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'REVIEWER_CANNOT_READ' } })
     expect(JSON.stringify(created)).not.toMatch(/経理/)
 
-    const t = ok(engine.create(m('u-alice'), HUMAN, body('u-carol'))).record
+    const t = ok(engine.create(m('u-alice'), HUMAN, companyUnlessSaid(body('u-carol'), HUMAN))).record
     for (const [who, action] of [['u-alice', 'set_reviewer'], ['u-bob', 'request_review']] as const) {
       const r = await engine.act(m(who), HUMAN, t.id, action, { expectedVersion: 1, args: { reviewer: 'u-mallory' } })
       expect(r, action).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'REVIEWER_CANNOT_READ' } })
@@ -211,7 +212,7 @@ describe('startup moves every task to version 9', () => {
 
   it('stores the core definition first, moves the tasks once, with no ledger entry', () => {
     const t = asked()
-    const other = ok(engine.create(m('u-zed', 'b'), HUMAN, { type: 'task', title: 'B社の', fields: { assignee: 'u-zed' } })).record
+    const other = ok(engine.create(m('u-zed', 'b'), HUMAN, { type: 'task', title: 'B社の', fields: { assignee: 'u-zed' }, place: 'company' })).record
     asBefore('a')
     asBefore('b')
     conn.prepare("UPDATE records SET type_version = 9 WHERE company_id = 'b'").run()

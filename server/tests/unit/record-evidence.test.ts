@@ -25,6 +25,7 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import type { Member } from '../../src/services/access'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-10-31T00:00:00.000Z'
 const COMMIT = 'c'.repeat(40)
@@ -42,7 +43,7 @@ const admin = () => m('u-admin', 'admin')
 
 type Body = Record<string, unknown>
 const act = (member: Member, id: string, action: string, body: Body) => engine.act(member, { kind: 'human' }, id, action, body)
-const create = (member: Member, body: Body) => engine.create(member, { kind: 'human' }, body)
+const create = (member: Member, body: Body) => engine.create(member, { kind: 'human' }, companyUnlessSaid(body, { kind: 'human' }))
 
 function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
   if (!r.ok) throw new Error(JSON.stringify(r.body))

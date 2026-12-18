@@ -101,7 +101,7 @@ let folderCount = 0
 async function newFolder(viewers: User[], editors: User[] = []): Promise<{ scopeId: string; name: string; path: string }> {
   const name = `f${++folderCount}`
   const r = await as('owner', 'POST', `${base}/private-folders`, {
-    parentPath: '人事', name, viewers: viewers.map(v => `u-${v}`), editors: editors.map(v => `u-${v}`), force: true,
+    parentPath: '人事', name, viewers: viewers.map(v => `u-${v}`), editors: editors.map(v => `u-${v}`),
   })
   if (r.status !== 201) throw new Error(`create failed: ${r.status} ${JSON.stringify(r.body)}`)
   return { scopeId: r.body.data.scopeId, name, path: `人事/${name}` }
@@ -147,8 +147,6 @@ beforeAll(async () => {
   git(['commit', '-q', '--no-verify', '-m', 'seed'], seed)
   git(['push', '-q', bare, 'HEAD:main'], seed)
 
-  const cv = await import('../../src/lib/client-version')
-  cv.setPrivateFoldersClientCutoffForTests('20260101000000')
 
   const { Hono } = await import('hono')
   const { companiesRoute } = await import('../../src/routes/companies')

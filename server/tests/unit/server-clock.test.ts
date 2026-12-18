@@ -112,7 +112,7 @@ function wire(limits?: { moves: number; notices: number }) {
 
 /** A task alice asked bob for, now waiting for a reply expected at `waitUntil`. */
 async function waitingTask(waitUntil: string, co = 'a') {
-  const t = ok(engine.create(m('u-alice', co), HUMAN, { type: 'task', title: '見積の返事', fields: { assignee: 'u-bob' } })).record
+  const t = ok(engine.create(m('u-alice', co), HUMAN, { type: 'task', title: '見積の返事', fields: { assignee: 'u-bob' }, place: 'company' })).record
   // Task version 12: the 見込み is set with the wait, in one entry.
   ok(await engine.act(m('u-bob', co), HUMAN, t.id, 'wait', { expectedVersion: 1, args: { waiting_on: '先方の返事', wait_until: waitUntil } }))
   return t.id
@@ -239,7 +239,7 @@ describe('the server clock: a wait that is over', () => {
 describe('the server clock: notices', () => {
   /** alice asked bob, due `due` (bob started it). */
   async function dueTask(due: string, co = 'a') {
-    const t = ok(engine.create(m('u-alice', co), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob', due } })).record
+    const t = ok(engine.create(m('u-alice', co), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob', due }, place: 'company' })).record
     ok(await engine.act(m('u-bob', co), HUMAN, t.id, 'start', { expectedVersion: 1 }))
     return t.id
   }

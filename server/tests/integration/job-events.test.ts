@@ -55,6 +55,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 import { jobConsentCanonical, type JobDefinition } from '../../../shared/core/jobs'
 import { canonicalJson } from '../../../shared/core/fixed-content'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', jobsRoute)
@@ -163,7 +164,7 @@ const ok = <T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T => {
 }
 /** A やること alice (by default) is the assignee of, made by `by` (a person). */
 function task(title: string, extra: Record<string, unknown> = {}, by = alice()): string {
-  return ok(services.recordEngine.create(by, HUMAN, { type: 'task', title, fields: { assignee: 'u-alice' }, ...extra })).record.id
+  return ok(services.recordEngine.create(by, HUMAN, companyUnlessSaid({ type: 'task', title, fields: { assignee: 'u-alice' }, ...extra }, HUMAN))).record.id
 }
 const versionOf = (id: string, co = CO) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(co, id) as { version: number }).version
 async function complete(id: string, who = alice(), actor: Json = HUMAN) {
@@ -273,7 +274,7 @@ describe('the watched record (the narrowing every event trigger needs)', () => {
 
   it('an admin approving their own event job does not start its watch: only their own separate 受け取る does', async () => {
     const admin = m('u-admin', 'admin')
-    const start = ok(services.recordEngine.create(admin, HUMAN, { type: 'task', title: '自分の報告', fields: { assignee: 'u-admin' } })).record.id
+    const start = ok(services.recordEngine.create(admin, HUMAN, { type: 'task', title: '自分の報告', fields: { assignee: 'u-admin' }, place: 'company' })).record.id
     const made = ok(await jobs.create(owner(), { definition: chain(start, { actingUser: 'u-admin' }) }, READS_2))
     expect(ok(await jobs.approve(admin, made.id, { version: 1 }, READS_2))).toMatchObject({ accepted: false, waiting: 'NOT_ACCEPTED' })
     // The acceptance an old admin console sends with the approval's press is refused: nothing is watched yet.

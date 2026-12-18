@@ -115,10 +115,10 @@ beforeAll(async () => {
   expect((await services.plugins.install(owner2, 'sample-flow', { version: '0.3.0', keyId: null })).ok).toBe(true)
   expect((await services.plugins.setEnabled(owner2, 'sample-flow', { enabled: true })).ok).toBe(true)
 
-  const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '見本の案件', fields: { assignee: member.userId } })
+  const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '見本の案件', fields: { assignee: member.userId }, place: 'company' })
   expect(made.ok, JSON.stringify(made)).toBe(true)
   deal = made.value.record.id
-  const t = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: '見本のやること', fields: { assignee: member.userId } })
+  const t = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: '見本のやること', fields: { assignee: member.userId }, place: 'company' })
   expect(t.ok, JSON.stringify(t)).toBe(true)
   task = t.value.record.id
 })

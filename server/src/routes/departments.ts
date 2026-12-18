@@ -300,8 +300,7 @@ departmentsRoute.put('/:id/managers', companyMember, serviceBody, async (c) => {
 //
 // Who belongs to a department: any member reads; owner/admin and that
 // department's managers replace it. Where a rule names the department (every
-// department created since 2026-11-06), who belongs decides who writes there,
-// so a change runs the outdated-app guard (409 OUTDATED_CLIENTS, `force`).
+// department created since 2026-11-06), who belongs decides who writes there.
 // ============================================================================
 
 // GET /api/companies/:companyId/departments/:id/members - any member (read-only)

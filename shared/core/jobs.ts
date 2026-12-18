@@ -17,7 +17,7 @@
  * Pure (server/tests/unit/core-purity.test.ts). The server hashes `jobDefinitionCanonical` /
  * `jobConsentCanonical` (sha256) — this module never hashes.
  */
-import { AI_ROUTES, AI_TURN_BASE_ROUTES } from './ai-turn-routes'
+import { AI_ROUTES, AI_TURN_BASE_ROUTES, RETIRED_AI_ROUTES } from './ai-turn-routes'
 import { BUILTIN_CONNECTORS, isBuiltinConnectorId, type DeliveryPlaceKind } from './builtin-connectors'
 import { canonicalJson } from './fixed-content'
 import { isValidFolderName, isValidSkillName } from './names'
@@ -821,7 +821,8 @@ function parseGrant(v: unknown, problems: string[]): JobGrant | null {
   if (!tools) problems.push('grant.tools.BAD')
   const creates = uniqueStrings(v.creates, s => JOB_CREATABLE_TYPES.includes(s), JOB_CREATABLE_TYPES.length)
   if (!creates) problems.push('grant.creates.BAD')
-  const routes = uniqueStrings(v.routes, s => (AI_ROUTES as readonly string[]).includes(s), MAX_ROUTES)
+  // A retired name still parses (a saved job keeps running); it reaches no route.
+  const routes = uniqueStrings(v.routes, s => (AI_ROUTES as readonly string[]).includes(s) || RETIRED_AI_ROUTES.includes(s), MAX_ROUTES)
   if (!routes) problems.push('grant.routes.BAD')
   let reads: JobGrant['reads'] | null = null
   // `skills` is optional (absent = none, schema 5 only: checked by the definition): without it a grant is what it was.

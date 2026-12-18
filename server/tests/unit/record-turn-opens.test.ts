@@ -28,6 +28,7 @@ import { createAbsenceService, type AbsenceService } from '../../src/services/ab
 import { currentTypes } from '../../src/services/record-index'
 import { turnsOf } from '../../../shared/core/record-turns'
 import type { Member } from '../../src/services/access'
+import { companyUnlessSaid } from '../helpers/company-place'
 
 const TS = '2026-11-01T00:00:00.000Z'
 /** 2026-11-02 10:00 in Japan. */
@@ -74,10 +75,10 @@ function company(id: string) {
 function taskForAlice(opts: { folder?: string; co?: string; personal?: boolean; title?: string } = {}) {
   const co = opts.co ?? 'a'
   const by = opts.personal ? 'u-alice' : 'u-owner'
-  return ok(engine.create(m(by, co), HUMAN, {
+  return ok(engine.create(m(by, co), HUMAN, companyUnlessSaid({
     type: 'task', title: opts.title ?? '請求書を確かめる', ...(opts.folder ? { folder: opts.folder } : {}), ...(opts.personal ? { personal: true } : {}),
     fields: { assignee: 'u-alice' },
-  })).record
+  }, HUMAN))).record
 }
 
 const away = (userId: string, delegateId: string, from = '2026-11-02', until = '2026-11-02', by = userId, co = 'a') =>
@@ -177,7 +178,7 @@ describe('the turn-holder\'s first opening', () => {
     const done = taskForAlice()
     ok(await engine.act(m('u-owner'), HUMAN, done.id, 'cancel', { expectedVersion: 1, note: '不要' }))
     ok(records.opened(m('u-alice'), done.id))
-    const prep = ok(engine.create(m('u-owner'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-alice' } })).record
+    const prep = ok(engine.create(m('u-owner'), HUMAN, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-alice' }, place: 'company' })).record
     ok(records.opened(m('u-alice'), prep.id))
     expect([...opens(done.id), ...opens(prep.id)]).toEqual([])
   })

@@ -42,9 +42,7 @@
  *   a rule that edits must also read (400 WRITE_NEEDS_READ).
  * - A private folder always keeps rules of its own (never back to
  *   inheriting, which would make it readable): clearing them, removing the
- *   last rule or moving them away is refused. Changes inside private folders
- *   skip the outdated-app guard: only apps that handle private folders ever
- *   receive them.
+ *   last rule or moving them away is refused.
  * - Rules for owner/admin (by role or by user) are refused: owners and admins
  *   always read and write everywhere (shared/core/permissions.ts), so such a rule
  *   would only mislead. That is also why no edit can lock the company out.
@@ -57,15 +55,6 @@
  *   member not named by any rule would lose read access there, which is a
  *   read restriction by another name.
  *
- * Outdated apps (guardWrite): a desktop app older than #114 does not
- * understand a `[WRITE_DENIED]` rejection and retries it on every sync
- * forever. So every change above (and the move below) is applied in a
- * transaction, the members who would lose write access anywhere in the
- * affected subtree are computed (lib/write-loss.ts), and if any of them runs
- * an app without the recovery — or one whose version is unknown — the change
- * is rolled back and answered 409 OUTDATED_CLIENTS with those members. An
- * owner/admin may override with `force: true` (body, or `?force=true` on a
- * DELETE); a manager sending it gets 403. Nothing else is recorded.
  *   POST   /permissions/scopes/:scopeId/move  { toPath } move the rules of a
  *          folder (and of folders inside it) to another existing folder — for
  *          rules left behind by a rename made by a sync push
@@ -83,9 +72,8 @@ import type { ScopeRule } from '../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../shared/core/permissions'
 import { parseScopePath } from '../../shared/core/names'
 import { services } from '../composition'
-import { hasFullAccess, requireFullAccess, type Member } from '../services/access'
+import { requireFullAccess } from '../services/access'
 import {
-  OUTDATED_CLIENTS_ERROR,
   PRIVATE_RULES_REQUIRED,
   PRIVATE_SUBJECT_ERROR,
   READ_RESTRICTION_UNAVAILABLE,
@@ -95,10 +83,9 @@ import {
   privateRootRuleError,
 } from '../services/permission-editor'
 import { refusal } from './respond'
-import type { NotPromise } from '../ports/transactions'
 import { companyMember, serviceBody } from './guards'
 
-export { OUTDATED_CLIENTS_ERROR, PRIVATE_SUBJECT_ERROR, READ_RESTRICTION_UNAVAILABLE }
+export { PRIVATE_SUBJECT_ERROR, READ_RESTRICTION_UNAVAILABLE }
 
 export const permissionRulesRoute = new Hono()
 const { permissionEditor: editor } = services
@@ -115,25 +102,6 @@ function objectBody(body: unknown): Record<string, unknown> | null {
 
 function scopeResponse(c: Ctx, companyId: string, scopeId: string, status: 200 | 201 = 200) {
   return c.json({ success: true, data: editor.scopeView(companyId, scopeId) }, status)
-}
-
-/**
- * `force` from the body or the query string. A manager may not override.
- * Returns a Response to send when the request must be refused.
- */
-function parseForce(c: Ctx, actor: Member, body: Record<string, unknown> | null): boolean | Response {
-  const q = c.req.query('force')
-  const force = body?.force === true || q === 'true' || q === '1'
-  if (force && !hasFullAccess(actor.role)) {
-    return c.json({ error: 'Only owners and admins can save despite outdated apps', code: 'FORCE_NOT_ALLOWED' }, 403)
-  }
-  return force
-}
-
-/** A guarded write's 409 OUTDATED_CLIENTS as a Response, else its value. */
-function guarded<T>(c: Ctx, actor: Member, force: boolean, roots: string[], mutate: () => NotPromise<T>): T | Response {
-  const outcome = editor.guardWrite(actor, force, roots, mutate)
-  return outcome.ok ? outcome.value : refusal(c, outcome)
 }
 
 const MAX_RULES_PER_SCOPE = 200
@@ -156,8 +124,6 @@ permissionRulesRoute.put('/permissions/scopes/by-path', companyMember, serviceBo
   // not there (reach 'missing'; private-folders.md "Names never leak"), nothing written.
   const reach = editor.reach(actor, parsed.path)
   if (reach === 'refuse') return forbiddenEdit(c)
-  const force = parseForce(c, actor, body)
-  if (force instanceof Response) return force
 
   if (!Array.isArray(body.rules)) return replaceError(c, 'rules must be an array')
   if (body.rules.length > MAX_RULES_PER_SCOPE) return replaceError(c, `At most ${MAX_RULES_PER_SCOPE} rules per folder`)
@@ -194,10 +160,7 @@ permissionRulesRoute.put('/permissions/scopes/by-path', companyMember, serviceBo
     return c.json({ error: 'Folder not found in the company repository' }, 400)
   }
 
-  const scope = place
-    ? editor.replaceRules(actor, parsed.path, rules)
-    : guarded(c, actor, force, [parsed.path], () => editor.replaceRules(actor, parsed.path, rules))
-  if (scope instanceof Response) return scope
+  const scope = editor.replaceRules(actor, parsed.path, rules)
   if (!scope) return c.json({ success: true, data: { scope: null, rules: [] } })
   return scopeResponse(c, c.var.member.companyId, scope.id)
 })
@@ -213,8 +176,6 @@ permissionRulesRoute.post('/permissions/rules', companyMember, serviceBody, asyn
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
   const reach = editor.reach(actor, parsed.path)
   if (reach === 'refuse') return forbiddenEdit(c)
-  const force = parseForce(c, actor, body)
-  if (force instanceof Response) return force
   const place = reach === 'missing' ? null : editor.privatePlaceOf(actor.companyId, parsed.path)
   const ruleAccess = parseAccess(body, editor.readRestrictable(actor.companyId, parsed.path, place))
   if ('error' in ruleAccess) return c.json({ error: ruleAccess.error, code: ruleAccess.error === READ_RESTRICTION_UNAVAILABLE ? 'READ_RESTRICTION_UNAVAILABLE' : undefined }, 400)
@@ -229,9 +190,7 @@ permissionRulesRoute.post('/permissions/rules', companyMember, serviceBody, asyn
     return c.json({ error: 'Folder not found in the company repository' }, 400)
   }
 
-  const upsert = () => editor.upsertRule(actor, parsed.path, { ...subject, canRead: ruleAccess.canRead, canWrite: ruleAccess.canWrite })
-  const result = place ? upsert() : guarded(c, actor, force, [parsed.path], upsert)
-  if (result instanceof Response) return result
+  const result = editor.upsertRule(actor, parsed.path, { ...subject, canRead: ruleAccess.canRead, canWrite: ruleAccess.canWrite })
   return scopeResponse(c, c.var.member.companyId, result.scope.id, result.created ? 201 : 200)
 })
 
@@ -246,8 +205,6 @@ permissionRulesRoute.patch('/permissions/rules/:ruleId', companyMember, serviceB
 
   const body = objectBody(c.var.body)
   if (!body) return c.json({ error: 'Invalid JSON body' }, 400)
-  const force = parseForce(c, actor, body)
-  if (force instanceof Response) return force
   const place = editor.privatePlaceOf(actor.companyId, found.scope.path)
   const ruleAccess = parseAccess(body, editor.readRestrictable(actor.companyId, found.scope.path, place))
   if ('error' in ruleAccess) return c.json({ error: ruleAccess.error, code: ruleAccess.error === READ_RESTRICTION_UNAVAILABLE ? 'READ_RESTRICTION_UNAVAILABLE' : undefined }, 400)
@@ -256,12 +213,7 @@ permissionRulesRoute.patch('/permissions/rules/:ruleId', companyMember, serviceB
   if (editor.writeNeedsRead(actor.companyId, ruleAccess)) return c.json({ error: WRITE_NEEDS_READ, code: 'WRITE_NEEDS_READ' }, 400)
   if (!place && editor.readersChangeRefusal(actor, found.scope.path, [ruleAccess])) return readersOwnerOnly(c)
 
-  const update = () => {
-    editor.updateRuleAccess(actor, found.rule.id, ruleAccess.canRead, ruleAccess.canWrite, found.scope.path)
-    return true
-  }
-  const done = place ? update() : guarded(c, actor, force, [found.scope.path], update)
-  if (done instanceof Response) return done
+  editor.updateRuleAccess(actor, found.rule.id, ruleAccess.canRead, ruleAccess.canWrite, found.scope.path)
   return scopeResponse(c, c.var.member.companyId, found.scope.id)
 })
 
@@ -273,8 +225,6 @@ permissionRulesRoute.delete('/permissions/rules/:ruleId', companyMember, service
   // A rule of a private folder the manager does not read is one that does not exist (reach 'missing').
   if (!found || editor.reach(actor, found.scope.path) === 'missing') return c.json({ error: 'Rule not found' }, 404)
   if (!editor.canEditPath(actor, found.scope.path)) return forbiddenEdit(c)
-  const force = parseForce(c, actor, objectBody(c.var.body))
-  if (force instanceof Response) return force
 
   const rules = editor.rulesOf(actor, found.scope.id)
   const place = editor.privatePlaceOf(actor.companyId, found.scope.path)
@@ -289,12 +239,7 @@ permissionRulesRoute.delete('/permissions/rules/:ruleId', companyMember, service
     }, 400)
   }
 
-  const remove = () => {
-    editor.deleteRule(actor, found.rule.id, found.scope)
-    return true
-  }
-  const done = place ? remove() : guarded(c, actor, force, [found.scope.path], remove)
-  if (done instanceof Response) return done
+  editor.deleteRule(actor, found.rule.id, found.scope)
   return scopeResponse(c, c.var.member.companyId, found.scope.id)
 })
 
@@ -308,15 +253,12 @@ permissionRulesRoute.delete('/permissions/scopes/:scopeId/rules', companyMember,
   if (scope.path === '') return c.json({ error: 'The company-wide rule cannot be removed; change it instead' }, 400)
   const place = editor.privatePlaceOf(actor.companyId, scope.path)
   if (place?.root) return c.json({ error: PRIVATE_RULES_REQUIRED, code: 'PRIVATE_RULES_REQUIRED' }, 400)
-  const force = parseForce(c, actor, objectBody(c.var.body))
-  if (force instanceof Response) return force
 
-  const removed = place ? editor.clearRules(actor, scope) : guarded(c, actor, force, [scope.path], () => editor.clearRules(actor, scope))
-  if (removed instanceof Response) return removed
+  const removed = editor.clearRules(actor, scope)
   return c.json({ success: true, data: { removed } })
 })
 
-// POST /permissions/scopes/:scopeId/move  { toPath, force? }
+// POST /permissions/scopes/:scopeId/move  { toPath }
 // Move the rules of a folder (and of the folders inside it) to another
 // existing folder that has no rules yet. For rules left behind when a folder
 // was renamed by a sync push (GET /permissions → orphanedScopes).
@@ -344,8 +286,6 @@ permissionRulesRoute.post('/permissions/scopes/:scopeId/move', companyMember, se
   if (editor.sourceTouchesPrivate(actor.companyId, scope.path) || editor.touchesPrivate(actor, parsed.path)) {
     return c.json({ error: 'Rules of or inside a private folder cannot be moved', code: 'PRIVATE_FOLDER' }, 400)
   }
-  const force = parseForce(c, actor, body)
-  if (force instanceof Response) return force
 
   if (reach === 'missing' || !(await editor.folderExists(actor.companyId, parsed.path, null))) {
     return c.json({ error: 'Folder not found in the company repository' }, 400)
@@ -354,9 +294,7 @@ permissionRulesRoute.post('/permissions/scopes/:scopeId/move', companyMember, se
     return c.json({ error: 'The destination folder (or a folder inside it) already has rules', code: 'TARGET_HAS_RULES' }, 409)
   }
 
-  const moved = guarded(c, actor, force, [scope.path, parsed.path], () =>
-    editor.moveRules(actor, scope.path, parsed.path))
-  if (moved instanceof Response) return moved
+  const moved = editor.moveRules(actor, scope.path, parsed.path)
   const dest = editor.getScopeByPath(actor.companyId, parsed.path)
   return c.json({ success: true, data: { moved, toPath: parsed.path, scopeId: dest?.id ?? null } })
 })

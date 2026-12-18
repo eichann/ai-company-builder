@@ -1,7 +1,7 @@
 /**
  * Keeps Drive picks the way the app makes them (google-drive.md "Picker and its token"): a pick ticket with the member's
  * session, the Picker page's config and result (the ticket is the proof), then the app reads the result and closes the
- * ticket. `POST …/me/google/drive/picks` fails closed ("Viewing a video"), so a test that needs picks makes them here.
+ * ticket. there is no route that keeps a pick without a ticket, so a test that needs picks makes them here.
  *
  * Answers in the old route's shape (`{ status, body: { data: { picks, refused } } }`) so a setup reads as before. The
  * Google side (the member pressed 選択 on these ids) is the fake's `pick(clientId, email, ids)`, as before.
