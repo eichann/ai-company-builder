@@ -27,7 +27,7 @@ actor	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# simi
 actor	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
 actor	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
 actor	code	server/src/services/record-find.ts	sameActor	# a counterpart hub in 探す goes on from the other readable counterpart records of its identity
-actor	code	server/src/services/records.ts	query	# POST /records/query { actor }: the start and its 名寄せ must be readable records of a type claiming actor
+actor	code	server/src/services/records.ts	liveActors	# POST /records/query { actor }: the start and its 名寄せ must be live, readable records of a type claiming actor
 actor	code	shared/core/record-types.ts	autoMatchesIdentity	# whether a counterpart type's records are matched automatically (auto_match, else yes for the old spelling)
 actor	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: auto_match only on a type claiming counterpart
 actor	field	counterpart_kind	choice
