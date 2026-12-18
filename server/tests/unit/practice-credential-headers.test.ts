@@ -29,10 +29,16 @@ const SRC = resolve(__dirname, '../../src')
 let practice: Server
 let port: number
 const arrived: string[] = []
+const bodies: string[] = []
 const realWayOut: UpstreamClient = { async send() { throw new Error('a redirected host never goes the real way') } }
 
 beforeAll(async () => {
-  practice = createServer((req, res) => { arrived.push(req.url ?? ''); req.resume(); res.writeHead(200); res.end('{}') })
+  practice = createServer((req, res) => {
+    arrived.push(req.url ?? '')
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => { bodies.push(Buffer.concat(chunks).toString('utf8')); res.writeHead(200); res.end('{}') })
+  })
   await new Promise<void>(r => practice.listen(0, '127.0.0.1', r))
   port = (practice.address() as AddressInfo).port
 })
@@ -87,7 +93,7 @@ describe('練習用のつなぎ先には、どの欄に入っていても本物�
   })
 
   it('the function writes down where it put each key, in lower case, and replaces a header of the same name in another case', () => {
-    const one = keyIn('X-Portal-Key', REAL, '{key}', { 'x-portal-key': 'old', accept: 'a' })
+    const one = keyIn('x-portal-key', REAL, '{key}', { 'X-Portal-Key': 'old', accept: 'a' })
     expect(one.headers).toEqual({ accept: 'a', 'x-portal-key': REAL })
     const two = formWithSecrets({ a: '1' }, { client_secret: secretNotYetSealed(REAL) }, one.secrets)
     expect(placesOf(two.secrets)).toEqual([{ in: 'header', name: 'x-portal-key' }, { in: 'form', field: 'client_secret' }])
@@ -107,7 +113,21 @@ describe('練習用のつなぎ先には、どの欄に入っていても本物�
     expect(arrived.length - before).toBe(0)
   })
 
-  it('a practice key, in any header or a form, goes to the practice copy', async () => {
+  it('a practice key in a form body goes to the practice copy as the form, every field in place', async () => {
+    const way = wayOut()
+    for (const s of SERVICES) {
+      const before = arrived.length
+      const bodiesBefore = bodies.length
+      const form = formWithSecrets({ grant_type: 'refresh_token', client_id: 'cid' }, { refresh_token: secretNotYetSealed(s.practiceKey), client_secret: secretNotYetSealed(s.practiceKey) })
+      const sent = await way.send({ ...request(s.host, { headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(form.body.byteLength) }, secrets: form.secrets }), method: 'POST', body: (async function* () { yield form.body })() })
+      expect([s.service, sent.ok]).toEqual([s.service, true])
+      if (sent.ok) for await (const chunk of sent.response.body) void chunk
+      expect(arrived.length - before).toBe(1)
+      expect(Object.fromEntries(new URLSearchParams(bodies[bodiesBefore]))).toEqual({ grant_type: 'refresh_token', client_id: 'cid', refresh_token: s.practiceKey, client_secret: s.practiceKey })
+    }
+  })
+
+  it('a practice key, in any header, goes to the practice copy', async () => {
     const way = wayOut()
     for (const s of SERVICES) {
       for (const name of HEADER_NAMES) {

@@ -256,10 +256,11 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       const last = () => r.lastCheck?.() ?? (precheck as Precheck).now?.() ?? null
       const late = last()
       if (late) return { ok: false, kind: 'not-sent', reason: late }
-      const plain: Record<string, string> = { accept: 'application/json', ...r.headers, 'accept-encoding': 'identity' }
-      if (body) { plain['content-type'] = 'application/json'; plain['content-length'] = String(body.byteLength) }
-      // The key goes in through the one function that writes down where (ports/opened-secret.ts, #1280).
-      const { headers, secrets } = withSecretHeader(plain, credential.header, key, credential.format)
+      // The key goes in through the one function that writes down where (ports/opened-secret.ts, #1280); what is set
+      // after it wins over a declaration naming the same header, as before.
+      const { headers, secrets } = withSecretHeader({ accept: 'application/json', ...r.headers }, credential.header, key, credential.format)
+      headers['accept-encoding'] = 'identity'
+      if (body) { headers['content-type'] = 'application/json'; headers['content-length'] = String(body.byteLength) }
       const controller = new AbortController()
       r.onSend?.()
       const sent = await deps.upstream.send({

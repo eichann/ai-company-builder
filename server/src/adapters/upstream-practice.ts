@@ -37,7 +37,7 @@ export function practiceUpstream(real: UpstreamClient, upstreams: readonly Pract
       // A real secret never goes to the practice copy (review §5.8): only practice keys pass,
       // each service's own kind (HubSpot `pat-fake-…`, Google `ya29.fake-…`, Slack `xoxp-fake-…` / `xoxb-fake-…`).
       // (Registration refuses them too; this holds even for a key saved before the redirect was on.)
-      const service = upstream.service === 'google' ? 'google' : upstream.service === 'slack' ? 'slack' : 'hubspot'
+      const service = upstream.service === 'google' ? 'google' : upstream.service === 'slack' ? 'slack' : 'broker'
       // Every credential the caller put in, wherever it went: written down by the function that put it there
       // (ports/opened-secret.ts), so a header of a new name is checked like any other (#1280). And a placed key copied
       // into another header, or a record not made by that function, is refused too.

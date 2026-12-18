@@ -85,8 +85,11 @@ export function secretNotYetSealed(value: string): OpenedSecret {
   return make(value)
 }
 
+/** Which practice copy's keys: the key broker's (`pat-fake-…`), Google's or Slack's. */
+export type PracticeKind = 'broker' | 'google' | 'slack'
+
 /** The practice copies' own kinds of key: true when this is one (adapters/upstream-practice.ts, and the callers' own checks). */
-export function isPracticeKeyOf(service: 'hubspot' | 'google' | 'slack', secret: OpenedSecret): boolean {
+export function isPracticeKeyOf(service: PracticeKind, secret: OpenedSecret): boolean {
   const value = valueOf(secret)
   return service === 'google' ? isPracticeGoogleSecret(value) : service === 'slack' ? isPracticeSlackSecret(value) : isPracticeSecret(value)
 }
@@ -148,7 +151,7 @@ export function placesOf(p: SecretsPlaced): SecretPlace[] {
  * placed secrets was not made here, when a placed credential is not that service's practice key, or when a placed
  * credential's value shows up in a header it was not placed in (copied out of the header it was put in).
  */
-export function practiceRequestProblem(p: SecretsPlaced, service: 'hubspot' | 'google' | 'slack', headers: Readonly<Record<string, string>>): 'not-recorded' | 'real-secret' | 'secret-elsewhere' | null {
+export function practiceRequestProblem(p: SecretsPlaced, service: PracticeKind, headers: Readonly<Record<string, string>>): 'not-recorded' | 'real-secret' | 'secret-elsewhere' | null {
   const list = placements.get(p)
   if (!list) return 'not-recorded'
   const practice = (v: string) => (service === 'google' ? isPracticeGoogleSecret(v) : service === 'slack' ? isPracticeSlackSecret(v) : isPracticeSecret(v))
