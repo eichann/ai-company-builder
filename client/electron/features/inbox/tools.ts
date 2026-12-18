@@ -110,7 +110,7 @@ export async function createInboxTools(access: RecordTurnAccess, signal?: AbortS
         deadlineNote: z.string().max(200).optional().describe('reply: 締切が書いてあった文'),
         taskId: z.string().regex(RECORD_ID).optional().describe('task: この連絡を links.interaction につないだタスクの id'),
       }).strict(),
-      description: '来た連絡の判断を記録する。reply＝返事のお願いを作る（期限は本文の締切、なければ会社の返事の目安）／task＝作ったタスクがこの連絡の仕事／no_reply＝読めば済む／set_aside＝やることにしない（わけは本人の「やることにしなかった一覧」に出る）／unsure＝確認待ち（本人が決める）。何も送らない。\n' +
+      description: '来た連絡の判断を記録する。reply＝返事のお願いを作る（期限は本文の締切、なければ会社の返事の目安）／task＝作ったタスクがこの連絡の仕事／no_reply＝読めば済む／set_aside＝やることにしない（本人があとで「AI が済ませたもの」で見直す）／unsure＝確認待ち（本人が決める）。何も送らない。\n' +
         'Record the judgement of an incoming message. Sends nothing.',
       run: async input => {
         const { recordId, ...body } = input

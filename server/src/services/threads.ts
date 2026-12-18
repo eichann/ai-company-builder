@@ -27,6 +27,7 @@ import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { NOT_IN_STEP } from './not-in-step'
 import { recordReader, type ConcernedReading } from './record-access'
+import { openReadable, readRow } from './readable-row'
 import { RECORDS_DISABLED } from './records'
 
 export const THREAD_NOT_FOUND = { error: '元の連絡が見つかりません', code: 'THREAD_NOT_FOUND' }
@@ -156,10 +157,18 @@ export function createThreadService(deps: ThreadServiceDeps) {
     if (typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return null
     const handle = companyData.forCompany(member.companyId)
     const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+    // Read in full only (`readRow`): a record the member may know only as sent (a stub) opens no thread — its words
+    // reached others, not them (#1270 F01).
     const readable = (id: string | null | undefined): RecordRow | null => {
       if (!id) return null
       const row = handle.records.byIds([id])[0]
-      return row && row.removedAt === null && reader.record(row) ? row : null
+      if (!row) return null
+      const read = readRow(reader, member, handle.records, row)
+      switch (read.kind) {
+        case 'readable': return openReadable(read.proof, member, id)
+        case 'who-and-when-only': return null
+        case 'none': return null
+      }
     }
     const record = readable(recordId)
     if (!record) return null

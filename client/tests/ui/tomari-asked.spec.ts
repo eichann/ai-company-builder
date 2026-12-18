@@ -236,8 +236,8 @@ test('how a handed consultation ended (owner 2026-12-17 B): the state, what need
   await expect(check).toHaveText('確認')
   await check.click()
   await expect(page.locator('#opened')).toHaveText('s-prop')
-  // ファイルの整理 waits for a permission (its status's kind), named 承認1件.
-  await expect(inbox.locator('[data-report-need="approval"]').first()).toHaveText('承認1件')
+  // ファイルの整理 waits for a permission (its status's kind), named 許可1件 (the AI asks to run a tool; 承認 is a business approval).
+  await expect(inbox.locator('[data-report-need="approval"]').first()).toHaveText('許可1件')
   // 議事録のまとめ finished and made three things; under とまり's 「終わりました」 line too.
   const finished = page.getByRole('region', { name: 'とまりの会話' }).locator('[data-preview-line="finished"]')
   await expect(finished.locator('[data-tomari-report]')).toHaveAttribute('data-tomari-report', 'finished')

@@ -322,6 +322,25 @@ describe('who a message belongs to', () => {
     if (!again.ok) expect(again.body.code).toBe('NOT_UNCLAIMED')
   })
 
+  it('部署の番は新しい順に 200 件まで：読める行に絞っても順番は変わらない — the department\'s list keeps the newest first when more than 200 wait', () => {
+    settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
+    for (let i = 0; i < 201; i++) inbox.receive('a', 'u-alice', mail({ to: [{ address: 'info@acme.example' }] }))
+    const newestFirst = handle().records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).map(r => r.id)
+    // `byIds` promises no order (SQLite may answer by its index): here it answers oldest first.
+    const reversing = {
+      forCompany: (co: string) => {
+        const h = source.forCompany(co)
+        return { ...h, records: Object.assign(Object.create(h.records), { byIds: (ids: string[]) => h.records.byIds(ids).reverse() }) }
+      },
+    } as typeof source
+    const lone = createInboxService({
+      companyData: reversing, concerned: concernedOver(reversing), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }, ids: { newId: () => 'x', newToken: () => 'x' }, transactions: sqliteTransactions(conn),
+      writer: { create: () => { throw new Error('no') }, transition: () => { throw new Error('no') }, retitle: () => { throw new Error('no') } },
+      resolveAddress: () => ({ ok: true, value: { person: [], company: [] } }), roleOf: (_co: string, u: string) => (MEMBERS.includes(u) ? ROLES[u] ?? 'member' : null), memberAddresses: () => [], taskSettings: () => defaultTaskSettings(),
+    })
+    expect(ok(lone.department(m('u-bob'))).records.map(r => r.id)).toEqual(newestFirst.slice(0, 200))
+  })
+
   it('a department message taken by Bob: another reader\'s AI cannot set it aside or hand it on (audit B-M4)', async () => {
     settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
     inbox.receive('a', 'u-alice', mail({ to: [{ address: 'info@acme.example' }] }))
