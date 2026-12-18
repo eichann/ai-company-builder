@@ -215,7 +215,7 @@ export const AI_DONE_WORDS: Record<AiDoneWhy, string> = {
 
 /** The button of a row, by what it sends. */
 export const AI_DONE_PUT_BACK_LABELS: Record<NonNullable<AiDoneItemView['putBack']>, string> = {
-  take_up: '決めることに戻す',
+  take_up: 'やることに戻す',
   needs_reply: '返事が要る',
 }
 
@@ -239,6 +239,17 @@ export function needsReplyResultOf(data: unknown): InboxNeedsReplyResult | null 
 
 /** The note of ［取り消す］ after 「返事が要る」 (the 返事のお願い's 返事をしない, whose note its type requires). */
 export const NEEDS_REPLY_UNDO_NOTE = '返事が要るを取り消しました'
+
+/**
+ * What the list says after 「やることに戻す」 (the type's `take_up`: back to 届いた, the AI's turn). Whether the AI looks
+ * again is said from the member's 「自動で進める」 as main reads it (`aiTurns:settings`: the company's switch and theirs;
+ * unreadable is off) — never promised when it will not run. 決めること is not where it goes: 届いた is the AI's turn.
+ */
+export function takeUpWords(aiRunsByItself: boolean): string {
+  return aiRunsByItself
+    ? 'やることに戻しました。AI の番です。'
+    : 'やることに戻しました。AI が見るのは「自動で進める」がオンのときです。'
+}
 
 /** What the list says after 「返事が要る」 made one: who writes the reply now. */
 export function needsReplyMadeWords(state: InboxNeedsReplyResult['state']): string {

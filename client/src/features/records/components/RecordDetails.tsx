@@ -6,7 +6,7 @@ import { CalendarBlank, CheckCircle } from '@phosphor-icons/react'
 import type { IncomingDetailView, MeetingDetailView, OpenLink, ReplyRequestDetailView } from '../../../../shared/record-details'
 import type { RecordViewSummary } from '../../../../shared/record-views'
 import { runCommand } from '../../../shared/commands/commands'
-import { DECISION_PROPOSAL_NAME, NEXT_STEP } from '../../../../shared/thing-words'
+import { DECISION_PROPOSAL_NAME, NEXT_STEP, SET_ASIDE_WORDS } from '../../../../shared/thing-words'
 import { MoreMenu, type MoreMenuItem } from '../../../shared/ui/MoreMenu'
 import { Chip, MAIN_BUTTON, SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { SourceIcon, ThingIcon } from '../../../shared/ui/ThingIcon'
@@ -168,7 +168,7 @@ export function IncomingActions({ m, busy, openReplies, onAct, onUndo }: {
   return <>
     <button type="button" disabled={busy} onClick={() => onAct('settle')} className={MAIN_BUTTON}><CheckCircle size={13} weight="fill" />{NEXT_STEP.settle}</button>
     {menu([{
-      label: NEXT_STEP.dropMessage, hint: 'やることにしなかった一覧に移します。消しません',
+      label: NEXT_STEP.dropMessage, hint: SET_ASIDE_WORDS.hint,
       onClick: () => { if (!busy) onAct('drop') },
     }, ...inBrowser])}
     {openReplies > 0 && (

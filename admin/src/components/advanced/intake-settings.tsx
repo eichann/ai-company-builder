@@ -109,7 +109,7 @@ function IntakeForm({ view, departments, onSaved }: { view: InboxSettingsView; d
 
       <Question label="メルマガ・自動で送られたメール">
         <RadioCard checked={draft.excludeBulk} onSelect={() => change((d) => { d.excludeBulk = true })}
-          label="やることにしない" help="「やることにしなかった一覧」で、本人があとから確かめられます。" />
+          label="やることにしない" help="本人あてのものは、新しい受け箱の「AI が済ませたもの」で本人があとから確かめられます。" />
         <RadioCard checked={!draft.excludeBulk} onSelect={() => change((d) => { d.excludeBulk = false })}
           label="ほかのメールと同じに扱う" help="AI が返事が要るかを見ます。" />
       </Question>
