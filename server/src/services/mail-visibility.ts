@@ -1,6 +1,6 @@
 /**
  * Who reads a sent mail, as a company setting (owner decision 2026-12-13; outbound-mail.md "Who reads a sent mail";
- * the rule: `shared/core/mail-visibility.ts`, applied on every road by approval-access.ts `concernedReadingOf`).
+ * the rule: `shared/core/mail-visibility.ts`, applied on every road by mail-reading.ts `mailReadingOf`).
  *
  * - No row = `MAIL_VISIBILITY_DEFAULT` (当事者だけ（チームには送ったことだけ）), the existing companies included.
  * - Owners and admins read and change it. Widening (C→B, B→A, C→A) shows mail already sent to more people, so it

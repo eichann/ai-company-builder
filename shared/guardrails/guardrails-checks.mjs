@@ -9,7 +9,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { GATES, GUARDED_TYPES } from './gates.mjs'
 import guardrails from './eslint-rule.mjs'
-import { findUnguarded, countsOf } from './unguarded-calls.mjs'
+import { findUnguarded, countsOf, serverProgram } from './unguarded-calls.mjs'
 import { compareToBaseline } from '../design-tokens/design-lint.mjs'
 
 const DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -156,6 +156,27 @@ test('the counter finds raw console calls, record reads through any name, and lo
     '10 console', '11 record-read-boolean', '11 record-read-boolean', '2 send-outcome-union',
     '4 console', '6 record-read-boolean', '6 record-read-boolean', '8 record-read-boolean', '9 console',
   ])
+})
+
+/**
+ * The mail, received-message and thread reads (#1270 F01): their records are read through readable-row.ts `readRow`, which
+ * returns a checked row, never through RecordReader.record / .stub's true / false. What is left, each with its reason;
+ * a new boolean read in one of these files fails here even when one went away elsewhere (the ratchet alone would allow
+ * that). A new file that reads mail adds to the ratchet's count instead (unguarded-calls.mjs).
+ */
+const MAIL_READ_FILES = {
+  'server/src/services/contact-threads.ts': 0,
+  'server/src/services/threads.ts': 0,
+  'server/src/services/mail-reading.ts': 0,
+  // continueThread's `mayName` and receive's `reporterReads`: whether someone else's 返事のお願い / やりとり may be moved by
+  // a message they reported — a decision of the intake, nothing of it is shown or returned.
+  'server/src/services/inbox.ts': 2,
+}
+
+test('メールの読み出しのファイルに true/false の読み方を足すと落ちる（読み出しは確かめた行を返す関数を通す）', () => {
+  const found = findUnguarded(serverProgram(), { inFile: f => Object.keys(MAIL_READ_FILES).some(m => path.resolve(f) === path.join(ROOT, m) || f.endsWith(m)) })
+  const counts = Object.fromEntries(Object.keys(MAIL_READ_FILES).map(f => [f, found.filter(x => x.file === f && x.kind === 'record-read-boolean').length]))
+  assert.deepEqual(counts, MAIL_READ_FILES, found.filter(x => x.kind === 'record-read-boolean').map(x => `${x.file}:${x.line} ${x.text}`).join('\n'))
 })
 
 test('a count that grows fails; one that only moves between files does not (the design lint\'s comparison)', () => {
