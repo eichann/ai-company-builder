@@ -14,8 +14,7 @@
  * - **A fixed order and a fixed amount** (`REPLY_CONTEXT_LIMITS`: 20 items, 8,000 characters): the counterpart, its open
  *   まとまり (案件・プロジェクト), open やること, 決めたこと, the last 3 meetings and the last 5 other exchanges. Cut → said so.
  * - **Everything is 「社外に出さない」 by default** (`keep`); a 決めたこと not yet confirmed and a まとまり not changed for
- *   `STALE_DAYS` are 「確かめてから」 (`confirm`); only the counterpart's own name and a meeting's date with them are
- *   sayable. No field of a まとまり but its state is read (an amount stays where it is).
+ *   `STALE_DAYS` are 「確かめてから」 (`confirm`); only the counterpart's own name is sayable. No field of a まとまり but its state is read (an amount stays where it is).
  */
 import { REPLY_CONTEXT_LIMITS, type ReplyContextItem, type ReplyContextView } from '../../shared/types/reply-context'
 import { implementsInterface, type TypeDefinition } from '../../shared/core/record-types'
@@ -25,9 +24,10 @@ import type { RecordRow } from '../ports/records'
 import type { Clock } from '../ports/clock'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader, type ConcernedReading } from './record-access'
+import { linkAllowed, recordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
-import { openReadable, readableRows, readRow } from './readable-row'
+import { keepReadable, openReadable, readableRows, readRow } from './readable-row'
+import { readableCandidates } from './records'
 
 const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' } as const
 const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' } as const
@@ -77,7 +77,31 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     const isCounterpart = (row: RecordRow) => implementsInterface(def(row.type), 'counterpart')
     /** Only rows the member reads in full (the one check, #1293), live. */
     const readable = (ids: readonly string[]): RecordRow[] => (ids.length === 0 ? [] : readableRows(reader, member, handle.records, handle.records.byIds([...new Set(ids)])))
-    const linked = (ids: readonly string[], name: string): string[] => handle.records.linksFrom([...ids]).filter(l => l.name === name && l.targetId).map(l => l.targetId as string)
+    /** The records `from` link to (any link name), read in full, each link one that may be followed (`linkAllowed`). */
+    const linkedFrom = (from: readonly RecordRow[]): RecordRow[] => {
+      const byId = new Map(from.map(r => [r.id, r]))
+      const links = handle.records.linksFrom([...byId.keys()]).filter(l => l.targetId)
+      const targets = new Map(readable(links.map(l => l.targetId as string)).map(r => [r.id, r]))
+      return [...new Map(links.flatMap(l => {
+        const t = targets.get(l.targetId as string)
+        const src = byId.get(l.sourceId)
+        return t && src && linkAllowed(src, t) ? [[t.id, t] as const] : []
+      })).values()]
+    }
+    /**
+     * Live records of `types` whose link `name` (null: any link) holds one of `targets`, read in full — the read check
+     * before the cut, so an unreadable record never takes a readable one's place —, each link one that may be followed.
+     */
+    const linking = (types: string[], name: string | null, targets: readonly RecordRow[]): RecordRow[] => {
+      const out = new Map<string, RecordRow>()
+      for (const target of targets) {
+        const ids = name !== null
+          ? readableCandidates(handle.records, { types, link: { name, id: target.id } }, keepReadable(reader), CANDIDATES).rows.map(r => r.id)
+          : handle.records.linksTo([target.id]).map(l => l.sourceId)
+        for (const row of readable(ids)) if (types.includes(row.type) && linkAllowed(row, target)) out.set(row.id, row)
+      }
+      return [...out.values()]
+    }
 
     const startRow = handle.records.byIds([recordId])[0]
     if (!startRow) return notFound
@@ -87,36 +111,31 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     if (!(START_TYPES as readonly string[]).includes(start.type) && !isBundle(start) && !isCounterpart(start)) return notFound
 
     // The exchange itself (the thread the AI reads with inbox_read): the 連絡 and what answers it.
-    const thread = new Set<string>()
-    if (start.type === 'interaction') thread.add(start.id)
-    for (const row of readable(linked([start.id], 'interaction'))) if (row.type === 'interaction') thread.add(row.id)
-    if (start.type === 'reply_request') thread.add(start.id)
-    const anchorIds = [start.id, ...thread]
+    const threadRows = [...(start.type === 'interaction' ? [start] : []), ...linkedFrom([start]).filter(r => r.type === 'interaction')]
+    const thread = new Set<string>([...threadRows.map(r => r.id), ...(start.type === 'reply_request' ? [start.id] : [])])
+    const anchors = [start, ...threadRows.filter(r => r.id !== start.id)]
 
-    // The counterpart and the まとまり: from the records' own links, never from the text.
-    const counterparts = readable([...(isCounterpart(start) ? [start.id] : []), ...linked(anchorIds, 'counterpart')]).filter(isCounterpart)
-    const bundleIds = new Set<string>([...(isBundle(start) ? [start.id] : []), ...linked(anchorIds, 'bundle')])
-    // A counterpart's open まとまり: the records linking it that are まとまり.
-    const linkingCounterpart = counterparts.length === 0 ? [] : handle.records.linksTo(counterparts.map(c => c.id)).filter(l => l.name === 'counterpart').map(l => l.sourceId)
+    // The counterpart and the まとまり: from the records' own links (whatever a type names the link), never from the text.
+    const anchorTargets = linkedFrom(anchors)
+    const counterparts = [...(isCounterpart(start) ? [start] : []), ...anchorTargets.filter(r => isCounterpart(r) && r.id !== start.id)]
     const states = (ids: string[]) => new Map(handle.records.states(ids).map(s => [s.recordId, s]))
     const fieldsOf = (stateRow: { fields: string } | undefined): Record<string, unknown> => {
       try { return stateRow ? JSON.parse(stateRow.fields) as Record<string, unknown> : {} } catch { return {} }
     }
-    const bundleRows = readable([...bundleIds, ...linkingCounterpart]).filter(isBundle)
+    const bundleTypes = [...types.entries()].filter(([, t]) => implementsInterface(t.definition, 'bundle')).map(([name]) => name)
+    // Open まとまり only: the one the exchange is filed under, and the counterpart's.
+    const bundleRows = [...new Map([
+      ...(isBundle(start) ? [start] : []), ...anchorTargets.filter(isBundle), ...linking(bundleTypes, null, counterparts),
+    ].map(b => [b.id, b] as const)).values()]
     const bundleStates = states(bundleRows.map(b => b.id))
     const openBundles = bundleRows.filter(b => {
-      const s = bundleStates.get(b.id)?.state ?? null
-      return bundleIds.has(b.id) || s === null || !(def(b.type)?.final ?? []).includes(s)
+      const st = bundleStates.get(b.id)?.state ?? null
+      return st === null || !(def(b.type)?.final ?? []).includes(st)
     })
-
-    const counterpartIds = counterparts.map(c => c.id)
-    const topicIds = openBundles.map(b => b.id)
-    /** Live records of `type` linking one of `targets` by `name`, newest first (the reader applied). */
-    const linking = (type: string, name: string, targets: readonly string[]): RecordRow[] => readable(
-      targets.flatMap(id => handle.records.candidates({ types: [type], link: { name, id } }, CANDIDATES).map(r => r.id)),
-    )
     const stateWord = (row: RecordRow, state: string | null) => (state ? def(row.type)?.stateLabels?.[state] ?? state : null)
     const nowMs = deps.clock.nowMs()
+    /** Newest first by a full timestamp, then the id (one order whatever the storage gives). */
+    const newestFirst = (at: (r: RecordRow) => string) => (a: RecordRow, b: RecordRow) => at(b).localeCompare(at(a)) || a.id.localeCompare(b.id)
 
     const items: ReplyContextItem[] = []
     for (const c of counterparts) {
@@ -129,7 +148,8 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       const facts = [stateWord(b, st?.state ?? null) ? `段階：${stateWord(b, st?.state ?? null)}` : null, `最後に変わった日：${changed.slice(0, 10)}`].filter((f): f is string => f !== null)
       items.push({ ref: b.id, kind: 'bundle', title: b.title, facts, sayable: [], ...(stale ? { outside: 'confirm' as const, why: `${STALE_DAYS}日以上変わっていない記録です。いまも同じか確かめてから` } : { outside: 'keep' as const }) })
     }
-    const taskRows = [...linking('task', 'counterpart', counterpartIds), ...linking('task', 'bundle', topicIds)]
+    // The やること made from this exchange first (what the member promised in it), then the counterpart's and the まとまり's.
+    const taskRows = [...linking(['task'], 'interaction', threadRows), ...linking(['task'], 'counterpart', counterparts), ...linking(['task'], 'bundle', openBundles)]
     const taskStates = states(taskRows.map(t => t.id))
     const seenTasks = new Set<string>()
     for (const t of taskRows) {
@@ -141,7 +161,7 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       const facts = [stateWord(t, st?.state ?? null) ? `状態：${stateWord(t, st?.state ?? null)}` : null, day(f.due) ? `期限：${day(f.due)}` : null].filter((x): x is string => x !== null)
       items.push({ ref: t.id, kind: 'task', title: t.title, facts, sayable: [], outside: 'keep' })
     }
-    const decisionRows = linking('decision', 'bundle', topicIds)
+    const decisionRows = linking(['decision'], 'bundle', openBundles)
     const decisionStates = states(decisionRows.map(d => d.id))
     for (const d of decisionRows) {
       const st = decisionStates.get(d.id)
@@ -157,24 +177,23 @@ export function createReplyContextService(deps: ReplyContextDeps) {
           : exception ? { outside: 'keep' as const, why: 'この件だけの例外です。ほかの件の前例にしない' } : { outside: 'keep' as const }),
       })
     }
-    const meetingRows = [...linking('meeting', 'counterpart', counterpartIds), ...linking('meeting', 'bundle', topicIds)]
+    const meetingRows = [...linking(['meeting'], 'counterpart', counterparts), ...linking(['meeting'], 'bundle', openBundles)]
     const meetingStates = states(meetingRows.map(mt => mt.id))
-    const meetingAt = (mt: RecordRow) => { const f = fieldsOf(meetingStates.get(mt.id)); return day(f.occurred_at) ?? day(f.meeting_at) }
-    const meetings = [...new Map(meetingRows.filter(mt => mt.id !== start.id).map(mt => [mt.id, mt])).values()]
-      .sort((a, b) => (meetingAt(b) ?? '').localeCompare(meetingAt(a) ?? '')).slice(0, MEETINGS_MAX)
+    const meetingAt = (mt: RecordRow) => { const f = fieldsOf(meetingStates.get(mt.id)); return str(f.occurred_at) ?? str(f.meeting_at) ?? mt.createdAt }
+    const meetings = [...new Map(meetingRows.filter(mt => mt.id !== start.id).map(mt => [mt.id, mt] as const)).values()].sort(newestFirst(meetingAt)).slice(0, MEETINGS_MAX)
     for (const mt of meetings) {
-      const at = meetingAt(mt)
-      // The date of a meeting with the counterpart is a fact about them (they were there): it may be said.
-      items.push({ ref: mt.id, kind: 'meeting', title: mt.title, facts: at ? [`日付：${at}`] : [], sayable: at ? [at] : [], outside: 'keep' })
+      // Not sayable: a meeting filed under a まとまり is no proof the person written to was there.
+      const at = day(meetingAt(mt))
+      items.push({ ref: mt.id, kind: 'meeting', title: mt.title, facts: at ? [`日付：${at}`] : [], sayable: [], outside: 'keep' })
     }
-    const exchangeRows = linking('interaction', 'counterpart', counterpartIds).filter(x => !thread.has(x.id))
+    const exchangeRows = linking(['interaction'], 'counterpart', counterparts).filter(x => !thread.has(x.id))
     const exchangeStates = states(exchangeRows.map(x => x.id))
-    const exchangeAt = (x: RecordRow) => day(fieldsOf(exchangeStates.get(x.id)).occurred_at) ?? x.createdAt.slice(0, 10)
-    for (const x of [...exchangeRows].sort((a, b) => exchangeAt(b).localeCompare(exchangeAt(a))).slice(0, EXCHANGES_MAX)) {
+    const exchangeAt = (x: RecordRow) => str(fieldsOf(exchangeStates.get(x.id)).occurred_at) ?? x.createdAt
+    for (const x of [...exchangeRows].sort(newestFirst(exchangeAt)).slice(0, EXCHANGES_MAX)) {
       const f = fieldsOf(exchangeStates.get(x.id))
       const colleague = str(f.assignee) !== null && f.assignee !== member.userId
       items.push({
-        ref: x.id, kind: 'exchange', title: x.title, facts: [`日付：${exchangeAt(x)}`], sayable: [], outside: 'keep',
+        ref: x.id, kind: 'exchange', title: x.title, facts: [`日付：${exchangeAt(x).slice(0, 10)}`], sayable: [], outside: 'keep',
         why: colleague ? 'ほかの人のやりとりです。引用しない' : '別のスレッドのやりとりです。引用しない',
       })
     }
@@ -197,7 +216,7 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     // not the exchange itself (a やること's or a meeting's title is the company's).
     const texts = [
       ...((THREAD_TYPES as readonly string[]).includes(start.type) ? [] : [start.title]),
-      ...kept.flatMap(i => [...(i.outside === 'say' ? [] : [i.title]), ...i.facts.filter(f => !i.sayable.includes(f))]),
+      ...kept.flatMap(i => [...(i.outside === 'say' ? [] : [i.title]), ...i.facts.filter(f => !i.sayable.some(x => f.includes(x)))]),
     ]
     const ids = [start.id, ...thread, ...kept.map(i => i.ref)]
     return ok({ view: { about: start.id, items: kept, notConfirmed, truncated, rule: REPLY_CONTEXT_RULE }, texts, ids })
@@ -209,6 +228,5 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       const r = gather(member, recordId)
       return r.ok ? ok(r.value.view) : r
     },
-
   }
 }

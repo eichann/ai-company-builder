@@ -156,8 +156,49 @@ describe('返事の下調べ：本人が読めるものだけ', () => {
   })
 })
 
+describe('返事の下調べ：読めない記録は数にも順にも響かない', () => {
+  it('読めない記録がたくさんあっても、読める記録は押し出されない — unreadable records never push readable ones out', () => {
+    const deal = record('project', 'A社 導入案件', { state: 'active', links: { counterpart: [customer] } })
+    const mine = record('task', 'わたしのやること', { state: 'todo', at: '2026-12-01T00:00:00.000Z', links: { bundle: [deal] } })
+    for (let i = 0; i < 70; i++) record('task', `ボブだけ${i}`, { state: 'todo', place: { personalOwner: 'u-bob' }, links: { bundle: [deal] } })
+    expect(refs(lookUp('u-alice', message()))).toContain(mine)
+  })
+
+  it('非公開フォルダの中の記録へのつながりは、外の記録からはたどらない — a link into a private folder is not followed from outside', () => {
+    conn.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('priv', 'a', '人事', 'folder', 'a-repo', ?)").run(TS)
+    const inside = record('customer', '人事の相手', { place: { scopeId: 'priv', path: '人事/相手.md', folder: '人事' } })
+    // Inside the folder, its records reach each other (the owner reads the folder)…
+    const insideMessage = record('interaction', '人事の連絡', { place: { scopeId: 'priv', path: '人事/連絡.md', folder: '人事' }, fields: { assignee: 'u-owner' }, links: { counterpart: [inside] } })
+    const outsideTask = record('task', '外のやること', { state: 'todo', links: { counterpart: [inside] } })
+    const insideView = refs(lookUp('u-owner', insideMessage))
+    expect(insideView).toContain(inside)
+    // A record outside linking into it holds a link nobody follows: not listed from inside either.
+    expect(insideView).not.toContain(outsideTask)
+    // …but a record outside it never reaches one inside, for anyone.
+    const outsideMessage = record('interaction', '外の連絡', { place: { personalOwner: 'u-owner' }, fields: { assignee: 'u-owner' }, links: { counterpart: [inside] } })
+    expect(refs(lookUp('u-owner', outsideMessage))).not.toContain(inside)
+  })
+
+  it('型がつながりを別の名前で呼んでも、相手と案件はたどれる — a plugin type\'s link to the counterpart by another name', () => {
+    const t = parseTypeFile('deal', '---\nlabel: 商談\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 責任者, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\nlinks:\n  customer: { label: 顧客, target: customer, cardinality: one }\nstates: [open, won, lost]\nfinal: [won, lost]\n---\n')
+    if (!t.ok) throw new Error(t.errors.join())
+    records().insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(t.definition), source: 'file', commitSha: null, createdAt: TS })
+    const deal = record('deal', 'A社 商談', { state: 'open', links: { customer: [customer] } })
+    const won = record('deal', 'A社 終わった商談', { state: 'won', links: { customer: [customer] } })
+    const v = lookUp('u-alice', message())
+    expect(refs(v)).toContain(deal)
+    expect(refs(v)).not.toContain(won)
+  })
+
+  it('連絡に直接つながった案件でも、終わっていれば出さない — a finished まとまり is left out even when the message names it', () => {
+    const done = record('project', '終わった案件', { state: 'done' })
+    const msg = record('interaction', '終わった件について', { place: { personalOwner: 'u-alice' }, fields: { assignee: 'u-alice' }, links: { counterpart: [customer], bundle: [done] } })
+    expect(refs(lookUp('u-alice', msg))).not.toContain(done)
+  })
+})
+
 describe('返事の下調べ：社外に出さない・確かめてから', () => {
-  it('調べたものは既定で「社外に出さない」、言ってよいのは相手の名前と会議の日だけ — everything is keep by default', () => {
+  it('調べたものは既定で「社外に出さない」、言ってよいのは相手の名前だけ — everything is keep by default', () => {
     const deal = record('project', 'A社 導入案件', { state: 'active', links: { counterpart: [customer] } })
     record('meeting', 'A社 定例', { fields: { occurred_at: '2026-12-15T10:00:00.000Z' }, links: { bundle: [deal] } })
     const v = lookUp('u-alice', message())
@@ -165,7 +206,8 @@ describe('返事の下調べ：社外に出さない・確かめてから', () =
       if (i.kind === 'counterpart') expect(i).toMatchObject({ outside: 'say', sayable: ['A社'] })
       else expect(i.outside, i.kind).not.toBe('say')
     }
-    expect(v.items.find(i => i.kind === 'meeting')?.sayable).toEqual(['2026-12-15'])
+    // A meeting filed under the まとまり is no proof they were there: its date is not sayable either.
+    expect(v.items.find(i => i.kind === 'meeting')?.sayable).toEqual([])
     expect(v.rule).toContain('社外に出さない')
   })
 
