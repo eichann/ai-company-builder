@@ -20,7 +20,7 @@ import { REPLY_CONTEXT_LIMITS, type ReplyContextItem, type ReplyContextView } fr
 import { implementsInterface, type TypeDefinition } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { RecordRow } from '../ports/records'
+import type { RecordCandidateFilter, RecordRow } from '../ports/records'
 import type { Clock } from '../ports/clock'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
@@ -92,12 +92,14 @@ export function createReplyContextService(deps: ReplyContextDeps) {
      * Live records of `types` whose link `name` (null: any link) holds one of `targets`, read in full — the read check
      * before the cut, so an unreadable record never takes a readable one's place —, each link one that may be followed.
      */
-    const linking = (types: string[], name: string | null, targets: readonly RecordRow[]): RecordRow[] => {
+    let scanCut = false
+    const linking = (types: string[], name: string | null, targets: readonly RecordRow[], only: Pick<RecordCandidateFilter, 'states' | 'sort'> = {}): RecordRow[] => {
       const out = new Map<string, RecordRow>()
       for (const target of targets) {
-        const ids = name !== null
-          ? readableCandidates(handle.records, { types, link: { name, id: target.id } }, keepReadable(reader), CANDIDATES).rows.map(r => r.id)
-          : handle.records.linksTo([target.id]).map(l => l.sourceId)
+        // Only what may be listed (open, not retracted…) and newest by when it happened, before the cut (review round 2).
+        const found = name !== null ? readableCandidates(handle.records, { types, link: { name, id: target.id }, ...only }, keepReadable(reader), CANDIDATES) : null
+        if (found?.more) scanCut = true
+        const ids = found ? found.rows.map(r => r.id) : handle.records.linksTo([target.id]).map(l => l.sourceId)
         for (const row of readable(ids)) if (types.includes(row.type) && linkAllowed(row, target)) out.set(row.id, row)
       }
       return [...out.values()]
@@ -149,7 +151,8 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       items.push({ ref: b.id, kind: 'bundle', title: b.title, facts, sayable: [], ...(stale ? { outside: 'confirm' as const, why: `${STALE_DAYS}日以上変わっていない記録です。いまも同じか確かめてから` } : { outside: 'keep' as const }) })
     }
     // The やること made from this exchange first (what the member promised in it), then the counterpart's and the まとまり's.
-    const taskRows = [...linking(['task'], 'interaction', threadRows), ...linking(['task'], 'counterpart', counterparts), ...linking(['task'], 'bundle', openBundles)]
+    const openTask = { states: (def('task')?.states ?? []).filter(st => !(def('task')?.final ?? []).includes(st)) }
+    const taskRows = [...linking(['task'], 'interaction', threadRows, openTask), ...linking(['task'], 'counterpart', counterparts, openTask), ...linking(['task'], 'bundle', openBundles, openTask)]
     const taskStates = states(taskRows.map(t => t.id))
     const seenTasks = new Set<string>()
     for (const t of taskRows) {
@@ -161,7 +164,7 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       const facts = [stateWord(t, st?.state ?? null) ? `状態：${stateWord(t, st?.state ?? null)}` : null, day(f.due) ? `期限：${day(f.due)}` : null].filter((x): x is string => x !== null)
       items.push({ ref: t.id, kind: 'task', title: t.title, facts, sayable: [], outside: 'keep' })
     }
-    const decisionRows = linking(['decision'], 'bundle', openBundles)
+    const decisionRows = linking(['decision'], 'bundle', openBundles, { states: (def('decision')?.states ?? []).filter(st => st !== 'retracted') })
     const decisionStates = states(decisionRows.map(d => d.id))
     for (const d of decisionRows) {
       const st = decisionStates.get(d.id)
@@ -177,7 +180,8 @@ export function createReplyContextService(deps: ReplyContextDeps) {
           : exception ? { outside: 'keep' as const, why: 'この件だけの例外です。ほかの件の前例にしない' } : { outside: 'keep' as const }),
       })
     }
-    const meetingRows = [...linking(['meeting'], 'counterpart', counterparts), ...linking(['meeting'], 'bundle', openBundles)]
+    const newestOccurred = { sort: { field: 'occurred_at', order: 'desc' as const } }
+    const meetingRows = [...linking(['meeting'], 'counterpart', counterparts, newestOccurred), ...linking(['meeting'], 'bundle', openBundles, newestOccurred)]
     const meetingStates = states(meetingRows.map(mt => mt.id))
     const meetingAt = (mt: RecordRow) => { const f = fieldsOf(meetingStates.get(mt.id)); return str(f.occurred_at) ?? str(f.meeting_at) ?? mt.createdAt }
     const meetings = [...new Map(meetingRows.filter(mt => mt.id !== start.id).map(mt => [mt.id, mt] as const)).values()].sort(newestFirst(meetingAt)).slice(0, MEETINGS_MAX)
@@ -186,7 +190,7 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       const at = day(meetingAt(mt))
       items.push({ ref: mt.id, kind: 'meeting', title: mt.title, facts: at ? [`日付：${at}`] : [], sayable: [], outside: 'keep' })
     }
-    const exchangeRows = linking(['interaction'], 'counterpart', counterparts).filter(x => !thread.has(x.id))
+    const exchangeRows = linking(['interaction'], 'counterpart', counterparts, newestOccurred).filter(x => !thread.has(x.id))
     const exchangeStates = states(exchangeRows.map(x => x.id))
     const exchangeAt = (x: RecordRow) => str(fieldsOf(exchangeStates.get(x.id)).occurred_at) ?? x.createdAt
     for (const x of [...exchangeRows].sort(newestFirst(exchangeAt)).slice(0, EXCHANGES_MAX)) {
@@ -201,7 +205,8 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     // The limits: whole items, in this order, until either is reached.
     const kept: ReplyContextItem[] = []
     let chars = 0
-    let truncated = false
+    // More candidates than were read for one of them: said too (never looks complete when it is not).
+    let truncated = scanCut
     for (const item of items) {
       const size = item.title.length + item.facts.reduce((n, f) => n + f.length, 0)
       if (kept.length >= REPLY_CONTEXT_LIMITS.items || chars + size > REPLY_CONTEXT_LIMITS.chars) { truncated = true; break }
@@ -216,7 +221,9 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     // not the exchange itself (a やること's or a meeting's title is the company's).
     const texts = [
       ...((THREAD_TYPES as readonly string[]).includes(start.type) ? [] : [start.title]),
-      ...kept.flatMap(i => [...(i.outside === 'say' ? [] : [i.title]), ...i.facts.filter(f => !i.sayable.some(x => f.includes(x)))]),
+      // An exchange's title is a mail's subject, which the counterpart already has: not the company's own words (a reply
+      // that keeps a subject used in another 連絡 of the same conversation is not a copy; review round 2).
+      ...kept.flatMap(i => [...(i.outside === 'say' || i.kind === 'exchange' ? [] : [i.title]), ...i.facts.filter(f => !i.sayable.some(x => f.includes(x)))]),
     ]
     const ids = [start.id, ...thread, ...kept.map(i => i.ref)]
     return ok({ view: { about: start.id, items: kept, notConfirmed, truncated, rule: REPLY_CONTEXT_RULE }, texts, ids })

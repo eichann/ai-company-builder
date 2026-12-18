@@ -164,6 +164,24 @@ describe('返事の下調べ：読めない記録は数にも順にも響かな�
     expect(refs(lookUp('u-alice', message()))).toContain(mine)
   })
 
+  it('終わったやることがたくさんあっても、開いているやることは押し出されない — finished work never pushes open work out', () => {
+    const deal = record('project', 'A社 導入案件', { state: 'active', links: { counterpart: [customer] } })
+    const open = record('task', 'まだのやること', { state: 'todo', at: '2026-11-01T00:00:00.000Z', links: { bundle: [deal] } })
+    for (let i = 0; i < 60; i++) record('task', `済んだ${i}`, { state: 'done', links: { bundle: [deal] } })
+    const v = lookUp('u-alice', message())
+    expect(refs(v)).toContain(open)
+  })
+
+  it('会議は開いた日の新しい順（記録を直した日ではない） — meetings by when they took place', () => {
+    const deal = record('project', 'A社 導入案件', { state: 'active', links: { counterpart: [customer] } })
+    const recent = record('meeting', '先週の会議', { at: '2026-01-01T00:00:00.000Z', fields: { occurred_at: '2026-12-15T10:00:00.000Z' }, links: { bundle: [deal] } })
+    for (let i = 0; i < 60; i++) record('meeting', `昔の会議${i}`, { fields: { occurred_at: '2025-01-01T10:00:00.000Z' }, links: { bundle: [deal] } })
+    const v = lookUp('u-alice', message())
+    expect(v.items.filter(i => i.kind === 'meeting')[0]?.ref).toBe(recent)
+    // More candidates than were read: said (never looks complete).
+    expect(v.truncated).toBe(true)
+  })
+
   it('非公開フォルダの中の記録へのつながりは、外の記録からはたどらない — a link into a private folder is not followed from outside', () => {
     conn.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('priv', 'a', '人事', 'folder', 'a-repo', ?)").run(TS)
     const inside = record('customer', '人事の相手', { place: { scopeId: 'priv', path: '人事/相手.md', folder: '人事' } })
