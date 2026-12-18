@@ -402,7 +402,10 @@ describe('切り替える', () => {
     const gone = oldIds().find(id => answerKey[id].result === 'migrated')!
     conn.close()
     let n = 0
-    open(real => ({ run: fn => { if (++n === EXPECT.all + 1) sqliteCompanyData(conn).forCompany(CO).records.markRemoved(gone, TS); return real.run(fn) } }))
+    // Write 1 starts the run, then one write per new record: write EXPECT.all + 2 is the first leave, after every make.
+    // (EXPECT.all + 1 was the last make: when `gone` was one of its old records — record ids are random — that make
+    // refused 'old-record-missing' before the verify step was reached.)
+    open(real => ({ run: fn => { if (++n === EXPECT.all + 2) sqliteCompanyData(conn).forCompany(CO).records.markRemoved(gone, TS); return real.run(fn) } }))
     const r = migration.apply(CO, conversion, pkg, OWNER)
     expect(r).toMatchObject({ ok: false, reason: 'not-verified' })
     expect(!r.ok && r.detail).toContain(`${gone}: the old record is gone`)
