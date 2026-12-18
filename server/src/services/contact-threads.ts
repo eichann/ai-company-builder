@@ -23,7 +23,8 @@ import type {
 } from '../../shared/types/inbox'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { keepPrimed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { keepReadable, openReadable, readableRows, readRow } from './readable-row'
 import type { ActorInput, RecordEngine } from './record-engine'
 import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
@@ -88,11 +89,20 @@ export function createContactThreads(deps: ContactThreadDeps) {
     return { handle, reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned) }
   }
 
-  /** A live record of `type` the member reads, else null (missing, unreadable, another type, another company: one answer). */
+  /**
+   * A live record of `type` the member reads in full, else null (missing, unreadable, only that it was sent, another type,
+   * another company: one answer). Read through `readRow`: the card shows nothing of a record read only as a stub.
+   */
   function readable(handle: CompanyData, reader: RecordReader, id: unknown, type: string): RecordRow | null {
     if (typeof id !== 'string' || !RECORD_ID_RE.test(id)) return null
     const row = handle.records.byIds([id])[0]
-    return row && row.removedAt === null && row.type === type && reader.record(row) ? row : null
+    if (!row || row.type !== type) return null
+    const read = readRow(reader, handle.records, row)
+    switch (read.kind) {
+      case 'readable': return openReadable(read.proof, reader.member, id)
+      case 'who-and-when-only': return null
+      case 'none': return null
+    }
   }
 
   function stateOf(handle: CompanyData, id: string): { state: string | null; version: number; fields: Record<string, LedgerValue> } {
@@ -111,9 +121,9 @@ export function createContactThreads(deps: ContactThreadDeps) {
    * cannot read — and the view never looks complete when it is not.
    */
   function linkedTo(handle: CompanyData, reader: RecordReader, interactionId: string, type: string, link: string, cut: { truncated: boolean }): RecordRow[] {
-    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, keepPrimed(reader, r => reader.record(r)), CONTACT_READ_LIMIT)
+    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, keepReadable(reader), CONTACT_READ_LIMIT)
     if (found.more) cut.truncated = true
-    return handle.records.byIds(found.rows.map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
+    return readableRows(reader, handle.records, handle.records.byIds(found.rows.map(r => r.id)))
   }
 
   function partResult(handle: CompanyData, recordId: string, outcome: ContactPartResult['outcome'], version: number | null): ContactPartResult {
@@ -152,8 +162,8 @@ export function createContactThreads(deps: ContactThreadDeps) {
       const maySettle = deps.engine.whoMay(member, asked.id, [SETTLE])?.may[SETTLE] === true
       // The card's own reply drafts to this contact, and each request's prepared ones: still 下書き, read by the member.
       // A draft a person touched and the flow outdated since says 「古いかも」 (thread-tidy.ts; the inbox wrote the mark).
-      const draftsOf = (ids: string[]) => handle.records.byIds([...new Set(ids)])
-        .filter(r => r.type === 'outbound_message' && r.removedAt === null && reader.record(r))
+      const draftsOf = (ids: string[]) => readableRows(reader, handle.records, handle.records.byIds([...new Set(ids)]))
+        .filter(r => r.type === 'outbound_message')
         .map(r => ({ id: r.id, ...stateOf(handle, r.id) }))
         .filter(d => d.state === 'draft')
         .map(d => ({ id: d.id, version: d.version, ...(markedStale(handle.records.ledger(d.id), INBOX_ACTIONS.draftMaybeStale) ? { stale: true as const } : {}) }))
@@ -178,9 +188,9 @@ export function createContactThreads(deps: ContactThreadDeps) {
       })
       // Her own drafts the flow put away as out of date, still restorable (［戻す］, its body kept — retention clears it 30
       // days after: `inbox.restoreDraft` refuses one without): newest first.
-      const tidiedDrafts = handle.records.byIds([...new Set([...threadDrafts, ...allPrepared])])
+      const tidiedDrafts = readableRows(reader, handle.records, handle.records.byIds([...new Set([...threadDrafts, ...allPrepared])]))
         .filter(r => {
-          if (r.type !== 'outbound_message' || r.removedAt !== null || !reader.record(r)) return false
+          if (r.type !== 'outbound_message') return false
           const mail = handle.outbound.mail(r.id)
           return mail?.authorId === member.userId && mail.bodyDeletedAt === null
         })

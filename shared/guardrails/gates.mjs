@@ -20,6 +20,11 @@ export const GATES = [
   { file: 'shared/core/mail-visibility.ts', types: [] },
   { file: 'server/src/services/google-client.ts', types: [] },
   { file: 'server/src/adapters/upstream-practice.ts', types: [] },
+  // A mail read: who may read a mail (the judgement), the checked rows a read returns, and where what the AI makes from
+  // a received message goes (#1270 F01, F02).
+  { file: 'server/src/services/mail-reading.ts', types: [] },
+  { file: 'server/src/services/readable-row.ts', types: ['ReadableRow', 'WhoAndWhenOnlyRow', 'RowRead'] },
+  { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */
