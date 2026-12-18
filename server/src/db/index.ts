@@ -328,10 +328,8 @@ export function migrateRecordContents(conn: Database.Database): void {
  * `migrateCompanyRetiredInterfaceNames`): forward only, idempotent. Here because it runs an adapter (layering test).
  */
 export function migrateRetiredInterfaceNames(conn: Database.Database): void {
-  for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
-    const changed = migrateCompanyRetiredInterfaceNames(conn, id)
-    if (changed > 0 && conn === sqlite) console.log(`[records] interface names: ${changed} stored type definition(s) rewritten in company ${id}`)
-  }
+  // No log line of its own (the console ratchet): the rewrite is idempotent and its test says what it changes.
+  for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) migrateCompanyRetiredInterfaceNames(conn, id)
 }
 
 /**

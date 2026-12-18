@@ -754,8 +754,11 @@ export function createRecordService(deps: RecordServiceDeps) {
       const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       /** The linked records were cut (more than `MAX_NEIGHBOURS`, or the scan budget spent): 「続きあり」. */
       let linksCut = false
+      /** The rows of these ids the member reads: where a query starts from (linkedTo, actor, link). */
+      const readable = (ids: string[]) => records.byIds(ids).filter(r => reader.record(r))
+      const liveActors = (ids: string[]) => readable(ids).filter(r => r.removedAt === null && implementsInterface(types.get(r.type)?.definition, 'actor'))
       if (q.linkedTo) {
-        const start = records.byIds([q.linkedTo.id]).filter(r => reader.record(r))
+        const start = readable([q.linkedTo.id])
         if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
         const hop1 = linkedReadable(records, reader, start)
         const reached = new Map(hop1.rows.map(r => [r.id, r]))
@@ -772,14 +775,14 @@ export function createRecordService(deps: RecordServiceDeps) {
         // A 相手 across 案件 (design 2026-12-13 §4-2): what links to it or to any record of its 名寄せ the caller is told
         // about — each start a live, readable 相手 (else the missing record's answer, as linkedTo), each record found
         // readable as every answer here; an unreadable one is neither listed nor counted.
-        const start = records.byIds([q.actor]).filter(r => r.removedAt === null && reader.record(r) && implementsInterface(types.get(r.type)?.definition, 'actor'))
+        const start = liveActors([q.actor])
         if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
         // Records of an earlier connection neither join the group nor tie two others (as 探す's hub), unless asked for;
         // one named itself answers nothing (it is left out of every default query too).
         const leaveOut: ReadonlySet<string> = q.includeOldConnection ? new Set() : oldConnectionIds(member)
         if (leaveOut.has(q.actor)) return ok({ total: 0, records: [] })
         const others = (deps.sameActor?.(member, [q.actor], leaveOut) ?? []).filter(id => id !== q.actor)
-        const group = [...start, ...records.byIds(others).filter(r => r.removedAt === null && reader.record(r) && implementsInterface(types.get(r.type)?.definition, 'actor'))]
+        const group = [...start, ...liveActors(others)]
         const linked = linkedReadable(records, reader, group)
         linksCut = linked.more
         const groupIds = new Set(group.map(r => r.id))
@@ -804,7 +807,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       // may not be followed (public → private) never matches.
       let linkTarget: RecordAccessRow | undefined
       if (q.link) {
-        linkTarget = records.byIds([q.link.id]).find(r => reader.record(r))
+        linkTarget = readable([q.link.id])[0]
         if (!linkTarget) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
         filter.link = q.link
       }
