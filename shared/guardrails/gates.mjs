@@ -25,6 +25,9 @@ export const GATES = [
   { file: 'server/src/services/mail-reading.ts', types: [] },
   { file: 'server/src/services/readable-row.ts', types: ['ReadableRow', 'WhoAndWhenOnlyRow', 'RowRead'] },
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
+  // What a person approved (the sender's 「確かめて送る」, an approver's 「承認」) and what leaves because of it: the senders'
+  // ports take only a mail / reply built from approved content (design 「成果物の版と承認」 2026-12-18).
+  { file: 'server/src/services/approved-content.ts', types: ['ApprovedContent', 'MailToSend', 'ChatReplyToSend'] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */
