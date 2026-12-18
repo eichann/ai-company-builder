@@ -56,7 +56,7 @@ const request = (host: string, headers: Record<string, string>, credentialHeader
   allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: 5000,
 })
 
-describe('practice mode never sends a real customer key to the practice copy, whatever header carries it', () => {
+describe('練習用のつなぎ先には、どの欄に入っていても本物の鍵を送らない（#1280）— practice mode never sends a real customer key to the practice copy, whatever header carries it', () => {
   it('a value that is not a practice key, in any header the caller names, is refused before anything connects', async () => {
     const way = wayOut()
     const before = arrived.length

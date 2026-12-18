@@ -16,7 +16,8 @@ import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPa
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
 import { enteredByWaitOver, SERVICE_STATE_TYPES, TASK_WAIT_OVER_STEP, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
-import { featuresFrom, typeIsViewOnly, type CompanyFeatures } from '../../shared/core/features'
+import { featuresFrom, type CompanyFeatures } from '../../shared/core/features'
+import { recordTypeViewOnly, type TypeRetirements } from '../../shared/core/type-retirement'
 import type {
   RecordDetail, RecordFieldValue, RecordIndexProblem, RecordLinkView, RecordQueryResult, RecordSettings, RecordSummary, RecordTopic, RecordTopicsResult, RecordTypeView,
 } from '../../shared/types/records'
@@ -30,7 +31,8 @@ import { requireFullAccess } from './access'
 import { logError } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
-import { MAIL_STUB_FIELDS, MAIL_STUB_NOTICE, mailStubFields, mailStubTitle } from '../../shared/core/mail-visibility'
+import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
+import { whoAndWhenOnlySummary } from './readable-row'
 import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView } from './source-fields'
 
@@ -87,6 +89,11 @@ export interface RecordServiceDeps {
    * action can be taken on them). Absent → every feature on.
    */
   features?: (companyId: string) => CompanyFeatures
+  /**
+   * The types a migration keeps 「見るだけ」 in the company now, and why (`services/type-retirement.ts`, records.md
+   * "Retired types"): like a feature that is off, and told to the app with the definitions. Absent → none.
+   */
+  retirements?: (companyId: string) => TypeRetirements
   /**
    * The member's role now (null = no longer a member): read again after an await before answering
    * (second authorization review #3). Without it the role the request started with stands.
@@ -277,16 +284,9 @@ export function recordSummaries(records: RecordRepository, rows: RecordRow[], ol
     const s = states.get(r.id)
     let fields: Record<string, Scalar> = {}
     try { fields = s ? JSON.parse(s.fields) as Record<string, Scalar> : {} } catch { fields = {} }
-    // 「送ったことだけ」 (outbound-mail.md "Who reads a sent mail"): the same record, reduced — who, when, the channel.
-    if (reduced?.(r)) {
-      return [r.id, {
-        id: r.id, type: r.type, typeVersion: r.typeVersion, title: mailStubTitle(r.type), summary: '', path: null,
-        state: s?.state ?? null, fields: mailStubFields(fields), version: s?.version ?? 0, updatedAt: s && s.updatedAt > r.updatedAt ? s.updatedAt : r.updatedAt,
-        reduced: true as const, reducedNotice: MAIL_STUB_NOTICE,
-        ...(r.personalOwner !== null ? { personal: true as const } : {}),
-        ...(r.members !== null ? { membersOnly: true as const } : {}),
-      } satisfies RecordSummary]
-    }
+    // 「送ったことだけ」 (outbound-mail.md "Who reads a sent mail"): who, when, the channel — built new from the allowed
+    // fields only (readable-row.ts), never this row with fields taken away.
+    if (reduced?.(r)) return [r.id, whoAndWhenOnlySummary(r, s)]
     fields = sources.project(r, fields)
     return [r.id, {
       id: r.id, type: r.type, typeVersion: r.typeVersion, title: r.title, summary: r.summary, path: r.path,
@@ -481,10 +481,12 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
   const handleOf = (member: Member) => companyData.forCompany(member.companyId)
   const featuresOf = (member: Member): CompanyFeatures => deps.features?.(member.companyId) ?? featuresFrom(null)
-  /** Whether a type's records are 「見るだけ」 for this member's company now (read once per answer). */
+  const retiredOf = (member: Member): TypeRetirements => deps.retirements?.(member.companyId) ?? {}
+  /** Whether a type's records are 「見るだけ」 for this member's company now — its feature off or the type retired (read once per answer). */
   const viewOnlyOf = (member: Member) => {
     const f = featuresOf(member)
-    return (type: string) => typeIsViewOnly(type, f)
+    const retired = retiredOf(member)
+    return (type: string) => recordTypeViewOnly(type, f, retired)
   }
   /** Records of an earlier connection of an outside system (plugins.md "Connections"). */
   const oldConnectionIds = (member: Member): Set<string> => new Set(handleOf(member).plugins.oldConnectionRecordIds())
@@ -661,7 +663,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     },
 
     /** Every current definition as written (an interface's old or new name alike: records.md "Interface names"). */
-    types(member: Member, runId?: string): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
+    types(member: Member, runId?: string): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[]; retiredTypes?: TypeRetirements }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
@@ -672,7 +674,13 @@ export function createRecordService(deps: RecordServiceDeps) {
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
       // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.
       const onlyWhenAsked = deps.onlyWhenAsked?.(member, runId) ?? []
-      return ok({ types, features: featuresOf(member), ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}) })
+      // The types a migration keeps 「見るだけ」, and why, ride along too (an older app ignores them; the server refuses any change anyway).
+      const retiredTypes = retiredOf(member)
+      return ok({
+        types, features: featuresOf(member),
+        ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}),
+        ...(Object.keys(retiredTypes).length > 0 ? { retiredTypes } : {}),
+      })
     },
 
     query(member: Member, body: unknown): Outcome<RecordQueryResult> {

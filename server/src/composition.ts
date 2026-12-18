@@ -102,6 +102,10 @@ import { createBrokerRelay } from './services/broker-relay'
 import { createBrokerKeyCheck, type BrokerKeyCheckService } from './services/broker-key-check'
 import { createRecordIndexer } from './services/record-index'
 import { createRecordService } from './services/records'
+import { createTypeRetirement, recordedMigrationRuns } from './services/type-retirement'
+import { closedTypeGatedCompanyData } from './services/closed-type-gate'
+import type { TypeRetirementReason } from '../shared/core/type-retirement'
+import type { TypeMigrationRunShape } from '../shared/core/type-retirement'
 import { createBundleKinds } from './services/bundle-kinds'
 import { createAffiliationService } from './services/affiliation'
 import { createRecordFind } from './services/record-find'
@@ -218,6 +222,11 @@ export interface ServiceOptions {
   browserConnectors?: BrowserConnectorCatalog
   /** The opened list of maps and lines (default: shared/browser-connectors/opened.json). */
   browserOpened?: BrowserOpenedListSource
+  /**
+   * A company's type migration runs (records.md "Retired types"; default: the run table, `record_migration_runs`).
+   * Tests: runs that retire a type without a run row.
+   */
+  typeMigrationRuns?: (companyId: string) => readonly TypeMigrationRunShape[]
 }
 
 export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), options: ServiceOptions = {}) {
@@ -238,9 +247,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     brokerKeys: sqliteKeyBrokerRepository(conn),
     brokerTokens: sqliteBrokerTokenRepository(conn),
   }
+  // The closed-type gate (services/closed-type-gate.ts): every content write of a record of a type a migration keeps
+  // 「見るだけ」 is refused by the repository itself. Its answers are set once the retirement is built (below); no
+  // record is written before that.
+  const closedTypes: { reasonOf: (companyId: string, type: string) => TypeRetirementReason | null; list: (companyId: string) => readonly string[] } = {
+    reasonOf: () => null, list: () => [],
+  }
   const shared = {
     // Company handles (ports/company-data.ts): services only; routes never get one.
-    companyData: sqliteCompanyData(conn, { readerChanges }),
+    companyData: closedTypeGatedCompanyData(sqliteCompanyData(conn, { readerChanges }), (c, t) => closedTypes.reasonOf(c, t), c => closedTypes.list(c)),
     accounts: betterAuthAccountDirectory(),
     transactions: sqliteTransactions(conn),
     clock: systemClock,
@@ -399,7 +414,18 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const recordFiles = gitRecordFileSource()
   // A business plugin's 見られる人 (plugins.md "Who sees its records"; built below, called only after construction).
   const typeAudience = (companyId: string, type: string) => pluginAudiences.typeAudience(companyId, type)
-  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience })
+  // Retired types (records.md "Retired types"): a migration keeps its old type 「見るだけ」 from 切替中 on, its new
+  // types until it is done (and again after a rollback). The one answer is `typeRetirement.reasonOf`; `typeOff` folds
+  // it in, so every writer, list and notice that asks whether a type is 「見るだけ」 covers it too. The runs are the run
+  // table's, read on every ask: the operator's command (cli/type-migration.ts) writes them from its own process.
+  const typeRetirement = createTypeRetirement({ runsOf: options.typeMigrationRuns ?? recordedMigrationRuns(shared.companyData) })
+  const retirementOf = (companyId: string, type: string) => typeRetirement.reasonOf(companyId, type)
+  closedTypes.reasonOf = retirementOf
+  closedTypes.list = companyId => Object.keys(typeRetirement.retirements(companyId))
+  // A retired type's name takes no new definition, the company's file or a plugin's (records.md "Retired names are
+  // never used again"): the index reports `retired_type`, a plugin version naming it is a conflict.
+  const typeRetired = (companyId: string, type: string) => retirementOf(companyId, type) === 'retired'
+  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience, retiredType: typeRetired })
 
   const access = createAccessPolicy(repos.memberships)
   // The state engine (4-3): the only writer of record_state / record_ledger.
@@ -416,7 +442,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     changed: readAgain,
   })
-  const typeOff = (companyId: string, type: string) => features.typeOff(companyId, type)
+  const typeOff = (companyId: string, type: string) => retirementOf(companyId, type) !== null || features.typeOff(companyId, type)
   const featureOn = (feature: 'meetings' | 'inbox' | 'decisions' | 'projects') => (companyId: string) => features.isOn(companyId, feature)
   // 受信を読む follows the inbox feature too: off, it is off for everyone (as the company's own switch),
   // without changing what the company chose for it.
@@ -548,7 +574,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 大事な知らせを Slack の DM で (lane A, composition/connectors.ts): called after construction only.
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
     // A feature turned off writes none of its notices, nor any about its 「見るだけ」 records.
-    noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType),
+    noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType) || (recordType !== null && retirementOf(companyId, recordType) !== null),
+    // A nudge about such a record is refused in the migration's words (not the feature's).
+    typeRetirement: retirementOf,
     // Nor what its recipient turned off for themselves (「使う記録」, tasks.md).
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
@@ -607,6 +635,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return replyTarget(receivedAt, s.reply, s.companyHolidays.map(h => h.date)).date
     },
     featureOff: typeOff,
+    typeRetirement: retirementOf,
     ownAiMakes,
     typeAudience,
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
@@ -648,6 +677,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
+    retiredType: typeRetired,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
       const row = repos.brokerKeys.find(companyId, keyId)
@@ -679,6 +709,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   const externalRecords = createExternalRecordWriter({
     ...shared,
+    typeRetirement: retirementOf,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     notify: notifyRecords,
@@ -690,7 +721,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain, concerned })
   const pluginUsers = createPluginUsersService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginImport = createPluginImportService({
-    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,
+    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
   })
 
@@ -822,6 +853,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const records = createRecordService({
     ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
+    retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     // A run of required work (F20) is not told to hold back the kinds the company requires it to make.
     onlyWhenAsked: (member, runId) => {
@@ -1226,10 +1258,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     }),
     // 「決めること」 of the new inbox (decide-list.md): read only, the member's own.
     decideList: createDecideListService({ ...shared, actsFor, typeOff, concerned }),
-    // とまりの数 (notifications.md "とまりの数"): per-metric day totals only; とまり comes with the member's 「気づき」.
+    // とまりの数 (notifications.md "とまりの数"): per-metric day totals only, taken from members whose 「気づき」 is on.
     tomariCounts: createTomariCountService({
       ...shared,
-      tomariOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
+      countsTaken: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
       timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     }),
     // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").

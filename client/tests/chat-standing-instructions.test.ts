@@ -162,6 +162,13 @@ test('the API key\'s default system prompt never asks the model to write out its
   assert.doesNotMatch(prompt, /<think>|思考過程|思考には/)
 })
 
+// Fable F18 (audit 12-17): a Skill's tools/ web app was abolished on 2026-12-13 (#1207: the app no longer runs it), so
+// the AI is never taught to make one.
+test('the AI is never told to make a Skill\'s tools/ folder', async () => {
+  const { buildSystemPrompt } = await import('../electron/features/chat/system-prompt')
+  assert.doesNotMatch(buildSystemPrompt('/tmp/company'), /tools\//)
+})
+
 // Sub-agents (chat-and-agents.md "Sub-agents", owner 2026-12-17): the AI is told when to split its reading into helpers,
 // in words that follow the conversation's own tools — never offering a sub-agent the turn cannot start.
 test('sub-agents: an ordinary consultation is told when to use them, a read-only one only its helper, a held one and other agents nothing', async () => {

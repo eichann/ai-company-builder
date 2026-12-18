@@ -1,3 +1,4 @@
+// これを外すと起きる事故：エラーの本文（フォルダ名・非公開フォルダの名前・社員が送った中身）が、全社共通のログに出る（#1278）
 /**
  * Error lines on the shared stdout log (2026-10-31). An error's text is not
  * printed: a git error carries its command line and stderr (folder and file

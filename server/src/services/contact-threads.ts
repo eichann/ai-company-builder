@@ -23,7 +23,8 @@ import type {
 } from '../../shared/types/inbox'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { keepPrimed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { keepReadable, openReadable, readableRows, readRow } from './readable-row'
 import type { ActorInput, RecordEngine } from './record-engine'
 import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
@@ -88,11 +89,20 @@ export function createContactThreads(deps: ContactThreadDeps) {
     return { handle, reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned) }
   }
 
-  /** A live record of `type` the member reads, else null (missing, unreadable, another type, another company: one answer). */
-  function readable(handle: CompanyData, reader: RecordReader, id: unknown, type: string): RecordRow | null {
+  /**
+   * A live record of `type` the member reads in full, else null (missing, unreadable, only that it was sent, another type,
+   * another company: one answer). Read through `readRow`: the card shows nothing of a record read only as a stub.
+   */
+  function readable(handle: CompanyData, reader: RecordReader, member: Member, id: unknown, type: string): RecordRow | null {
     if (typeof id !== 'string' || !RECORD_ID_RE.test(id)) return null
     const row = handle.records.byIds([id])[0]
-    return row && row.removedAt === null && row.type === type && reader.record(row) ? row : null
+    if (!row || row.type !== type) return null
+    const read = readRow(reader, member, handle.records, row)
+    switch (read.kind) {
+      case 'readable': return openReadable(read.proof, member, id)
+      case 'who-and-when-only': return null
+      case 'none': return null
+    }
   }
 
   function stateOf(handle: CompanyData, id: string): { state: string | null; version: number; fields: Record<string, LedgerValue> } {
@@ -110,10 +120,10 @@ export function createContactThreads(deps: ContactThreadDeps) {
    * more than `CONTACT_READ_LIMIT` of them — counted after the read check, so the flag tells nothing of records they
    * cannot read — and the view never looks complete when it is not.
    */
-  function linkedTo(handle: CompanyData, reader: RecordReader, interactionId: string, type: string, link: string, cut: { truncated: boolean }): RecordRow[] {
-    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, keepPrimed(reader, r => reader.record(r)), CONTACT_READ_LIMIT)
+  function linkedTo(handle: CompanyData, reader: RecordReader, member: Member, interactionId: string, type: string, link: string, cut: { truncated: boolean }): RecordRow[] {
+    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, keepReadable(reader), CONTACT_READ_LIMIT)
     if (found.more) cut.truncated = true
-    return handle.records.byIds(found.rows.map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
+    return readableRows(reader, member, handle.records, handle.records.byIds(found.rows.map(r => r.id)))
   }
 
   function partResult(handle: CompanyData, recordId: string, outcome: ContactPartResult['outcome'], version: number | null): ContactPartResult {
@@ -141,10 +151,10 @@ export function createContactThreads(deps: ContactThreadDeps) {
       const o = open(member)
       if (!o) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { handle, reader } = o
-      const asked = readable(handle, reader, recordId, 'interaction')
+      const asked = readable(handle, reader, member, recordId, 'interaction')
         ?? (() => {
-          const rr = readable(handle, reader, recordId, 'reply_request')
-          return rr ? readable(handle, reader, interactionOf(handle, rr.id), 'interaction') : null
+          const rr = readable(handle, reader, member, recordId, 'reply_request')
+          return rr ? readable(handle, reader, member, interactionOf(handle, rr.id), 'interaction') : null
         })()
       if (!asked) return notFound()
       const cur = stateOf(handle, asked.id)
@@ -152,14 +162,14 @@ export function createContactThreads(deps: ContactThreadDeps) {
       const maySettle = deps.engine.whoMay(member, asked.id, [SETTLE])?.may[SETTLE] === true
       // The card's own reply drafts to this contact, and each request's prepared ones: still 下書き, read by the member.
       // A draft a person touched and the flow outdated since says 「古いかも」 (thread-tidy.ts; the inbox wrote the mark).
-      const draftsOf = (ids: string[]) => handle.records.byIds([...new Set(ids)])
-        .filter(r => r.type === 'outbound_message' && r.removedAt === null && reader.record(r))
+      const draftsOf = (ids: string[]) => readableRows(reader, member, handle.records, handle.records.byIds([...new Set(ids)]))
+        .filter(r => r.type === 'outbound_message')
         .map(r => ({ id: r.id, ...stateOf(handle, r.id) }))
         .filter(d => d.state === 'draft')
         .map(d => ({ id: d.id, version: d.version, ...(markedStale(handle.records.ledger(d.id), INBOX_ACTIONS.draftMaybeStale) ? { stale: true as const } : {}) }))
-      const threadDrafts = linkedTo(handle, reader, asked.id, 'outbound_message', 'interaction', cut).map(r => r.id)
+      const threadDrafts = linkedTo(handle, reader, member, asked.id, 'outbound_message', 'interaction', cut).map(r => r.id)
       const allPrepared: string[] = []
-      const replyRequests: ContactReplyView[] = linkedTo(handle, reader, asked.id, 'reply_request', 'interaction', cut).map(r => {
+      const replyRequests: ContactReplyView[] = linkedTo(handle, reader, member, asked.id, 'reply_request', 'interaction', cut).map(r => {
         const s = stateOf(handle, r.id)
         const prepared = handle.records.linksFrom([r.id]).filter(l => l.name === 'prepared' && l.targetId).map(l => l.targetId as string)
         allPrepared.push(...prepared)
@@ -172,15 +182,15 @@ export function createContactThreads(deps: ContactThreadDeps) {
         }
       })
       replyRequests.sort((a, b) => Number(REPLY_FINAL.includes(a.state ?? '')) - Number(REPLY_FINAL.includes(b.state ?? '')))
-      const tasks = linkedTo(handle, reader, asked.id, 'task', 'interaction', cut).map(t => {
+      const tasks = linkedTo(handle, reader, member, asked.id, 'task', 'interaction', cut).map(t => {
         const s = stateOf(handle, t.id)
         return { id: t.id, title: t.title, state: s.state, version: s.version, assignee: str(s.fields.assignee) }
       })
       // Her own drafts the flow put away as out of date, still restorable (［戻す］, its body kept — retention clears it 30
       // days after: `inbox.restoreDraft` refuses one without): newest first.
-      const tidiedDrafts = handle.records.byIds([...new Set([...threadDrafts, ...allPrepared])])
+      const tidiedDrafts = readableRows(reader, member, handle.records, handle.records.byIds([...new Set([...threadDrafts, ...allPrepared])]))
         .filter(r => {
-          if (r.type !== 'outbound_message' || r.removedAt !== null || !reader.record(r)) return false
+          if (r.type !== 'outbound_message') return false
           const mail = handle.outbound.mail(r.id)
           return mail?.authorId === member.userId && mail.bodyDeletedAt === null
         })
@@ -208,7 +218,7 @@ export function createContactThreads(deps: ContactThreadDeps) {
       const o = open(member)
       if (!o) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { handle, reader } = o
-      const contact = readable(handle, reader, interactionId, 'interaction')
+      const contact = readable(handle, reader, member, interactionId, 'interaction')
       if (!contact) return notFound()
       if (!isObject(body) || !isObject(body.interaction) || !isObject(body.replyRequest)) return badBody()
       const ib = body.interaction
@@ -217,7 +227,7 @@ export function createContactThreads(deps: ContactThreadDeps) {
       if (!CONTACT_REPLY_ENDS.includes(rb.action as ContactReplyEnd)) return badBody()
       if (rb.note !== undefined && typeof rb.note !== 'string') return badBody()
       const action = rb.action as ContactReplyEnd
-      const request = readable(handle, reader, rb.id, 'reply_request')
+      const request = readable(handle, reader, member, rb.id, 'reply_request')
       if (!request) return notFound()
       if (interactionOf(handle, request.id) !== contact.id) return refuse('conflict', NOT_THIS_CONTACT.error, { code: NOT_THIS_CONTACT.code })
 
@@ -260,14 +270,14 @@ export function createContactThreads(deps: ContactThreadDeps) {
       const o = open(member)
       if (!o) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { handle, reader } = o
-      const contact = readable(handle, reader, interactionId, 'interaction')
+      const contact = readable(handle, reader, member, interactionId, 'interaction')
       if (!contact) return notFound()
       if (!isObject(body) || !isObject(body.replyRequest) || (body.interaction !== undefined && !isObject(body.interaction))) return badBody()
       const rb = body.replyRequest
       const ib = body.interaction as Record<string, unknown> | undefined
       if (typeof rb.id !== 'string' || !isVersion(rb.version) || !isVersion(rb.expectedVersion)) return badBody()
       if (ib && (!isVersion(ib.version) || !isVersion(ib.expectedVersion))) return badBody()
-      const request = readable(handle, reader, rb.id, 'reply_request')
+      const request = readable(handle, reader, member, rb.id, 'reply_request')
       if (!request) return notFound()
       if (interactionOf(handle, request.id) !== contact.id) return refuse('conflict', NOT_THIS_CONTACT.error, { code: NOT_THIS_CONTACT.code })
 
