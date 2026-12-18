@@ -103,7 +103,7 @@ export interface RecordServiceDeps {
    * The 相手 records the caller is told are one with these (名寄せ, services/identities.ts `sameActor`: their group as the
    * caller sees it — live, readable, tied through readable members only). For `actor` queries; absent → the record alone.
    */
-  sameActor?: (member: Member, recordIds: string[]) => string[]
+  sameActor?: (member: Member, recordIds: string[], leaveOut: ReadonlySet<string>) => string[]
 }
 
 /**
@@ -774,7 +774,9 @@ export function createRecordService(deps: RecordServiceDeps) {
         // readable as every answer here; an unreadable one is neither listed nor counted.
         const start = records.byIds([q.actor]).filter(r => r.removedAt === null && reader.record(r) && implementsInterface(types.get(r.type)?.definition, 'actor'))
         if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-        const others = (deps.sameActor?.(member, [q.actor]) ?? []).filter(id => id !== q.actor)
+        // Records of an earlier connection neither join the group nor tie two others (as 探す's hub), unless asked for.
+        const leaveOut: ReadonlySet<string> = q.includeOldConnection ? new Set() : oldConnectionIds(member)
+        const others = (deps.sameActor?.(member, [q.actor], leaveOut) ?? []).filter(id => id !== q.actor && !leaveOut.has(id))
         const group = [...start, ...records.byIds(others).filter(r => r.removedAt === null && reader.record(r) && implementsInterface(types.get(r.type)?.definition, 'actor'))]
         const linked = linkedReadable(records, reader, group)
         linksCut = linked.more

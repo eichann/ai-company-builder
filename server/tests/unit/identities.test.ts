@@ -694,7 +694,7 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
 })
 
 describe('一つの相手を案件をまたいで一覧にする（POST /records/query { actor }、設計 2026-12-13 §4-2）', () => {
-  const records = () => createRecordService({ companyData: source, concerned: concernedOver(source), clock: { now: () => TS, nowMs: () => 0 }, indexer: { schedule: async () => {} }, sameActor: (member, ids) => svc.sameActor(member, ids) })
+  const records = () => createRecordService({ companyData: source, concerned: concernedOver(source), clock: { now: () => TS, nowMs: () => 0 }, indexer: { schedule: async () => {} }, sameActor: (member, ids, leaveOut) => svc.sameActor(member, ids, leaveOut) })
   /** A task (any folder) linked to these 相手 under `counterpart`. */
   function task(title: string, to: string, folder: string | null = null, co = 'a'): string {
     const id = `task-${String(++n).padStart(8, '0')}`
@@ -732,6 +732,19 @@ describe('一つの相手を案件をまたいで一覧にする（POST /records
     expect(ids('u-alice', t1)).toEqual(missing)
     // Another company's 相手 is missing too.
     expect(ids('u-alice', hub, 'b')).toEqual(missing)
+  })
+
+  it('前のつなぎ先から取り込んだ相手は、名寄せの仲間として広げない（includeOldConnection のときだけ）', () => {
+    const hub = customer('高橋さん', person('takahashi@c-corp.example'))
+    const old = customer('高橋さん（前のつなぎ先）', person('takahashi@c-corp.example'))
+    const t1 = task('見積', hub)
+    const t2 = task('前のつなぎ先の件', old)
+    expect(ids('u-alice', hub)).toEqual({ total: 2, ids: [t1, t2].sort() })
+    // `old` came in through a connection no install has now.
+    conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'sales', 'conn-gone', 'acct', 'company', '1', ?, ?)").run(old, TS)
+    expect(ids('u-alice', hub)).toEqual({ total: 1, ids: [t1] })
+    const all = records().query(m('u-alice'), { actor: hub, includeOldConnection: true })
+    expect(all.ok && all.value.records.map(r => r.id).sort()).toEqual([t1, t2].sort())
   })
 
   it('印のない相手（自動でまとめない型）は、その記録だけを起点にする', () => {

@@ -232,10 +232,11 @@ export function migrateCompanyRetiredInterfaceNames(conn: Database.Database, com
         const next: string[] = []
         for (const i of def.implements) {
           const now = renamed(i)
-          if (now !== i) touched = true
-          // An interface claimed under both names would now be claimed twice: once is enough.
-          if (!next.includes(now)) next.push(now)
-          else touched = true
+          if (now === i) { next.push(i); continue }
+          touched = true
+          // An interface claimed under both names would now be claimed twice: the renamed copy goes (a list written
+          // with the current names only is left exactly as stored).
+          if (!next.includes(now) && !def.implements.includes(now)) next.push(now)
         }
         def.implements = next
       }

@@ -158,8 +158,9 @@ describe('保存してある型の定義の古い名前は、起動時に一度�
     // An extension of the core task stored by a company file, one version up.
     store('a', { ...old(coreTask), version: coreTask.version + 1 }, 'file')
     store('a', customer(['counterpart', 'actor', 'outside_event']), 'plugin')
-    // Company b already says the new names: untouched, byte for byte.
+    // Company b already says the new names: untouched, byte for byte — a list naming one current name twice too.
     store('b', coreTask, 'core', canonicalTypeJson(coreTask))
+    store('b', { ...customer(['actor', 'actor']), name: 'twice', links: {} }, 'plugin')
     const bBefore = stored('b')
 
     migrateRetiredInterfaceNames(conn)

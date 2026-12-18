@@ -159,6 +159,8 @@ describe('type versions', () => {
     }
     expect(compareTypeDefinitions(prev, next(y => y.replace('states: [todo, in_progress, review, done]', 'states: [todo, in_progress, review, done, waiting]'))).breaking).toEqual([])
     expect(compareTypeDefinitions(prev, next(y => y.replace(/ {2}waiting_on: .*\n/, '').replace('implements: [work]', 'implements: []'))).breaking.length).toBeGreaterThan(0)
+    // Dropping the interface alone (every field kept) is breaking on its own.
+    expect(compareTypeDefinitions(prev, next(y => y.replace('implements: [work]', 'implements: []'))).breaking).toEqual(['共通の型「work」をやめる'])
     expect(compareTypeDefinitions(prev, next(y => y.replace(/ {2}customer: .*\n/, ''))).breaking.length).toBeGreaterThan(0)
     expect(compareTypeDefinitions(prev, next(y => y.replace(/ {2}send_back: .*\n/, ''))).breaking.length).toBeGreaterThan(0)
     expect(compareTypeDefinitions(prev, next(y => y.replace('kind: text, source: file', 'kind: long_text, source: file'))).breaking.length).toBeGreaterThan(0)
