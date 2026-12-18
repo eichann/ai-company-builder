@@ -1686,7 +1686,10 @@ export function createInboxService(deps: InboxDeps) {
       const handle = handleOf(member.companyId)
       if (!handle.records.settings().enabled) return disabled()
       const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
-      const rows = readableRows(reader, member, handle.records, handle.records.byIds(handle.records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).map(r => r.id)))
+      // In the candidates' order (newest first): `byIds` keeps none, and the list is cut at 200 below.
+      const ids = handle.records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).map(r => r.id)
+      const byId = new Map(handle.records.byIds(ids).map(r => [r.id, r]))
+      const rows = readableRows(reader, member, handle.records, ids.flatMap(id => byId.get(id) ?? []))
       const sums = recordSummaries(handle.records, rows, undefined, undefined, reader)
       return ok({ records: rows.map(r => sums.get(r.id)).filter((s): s is RecordSummary => !!s).slice(0, 200) })
     },
