@@ -40,6 +40,7 @@ import { findPrivateScope } from '../../shared/core/permissions'
 import {
   canonicalTypeJson, compareTypeDefinitions, parseTypeFile, storedTypeDefinition, typeNameOfPath, type TypeDefinition,
 } from '../../shared/core/record-types'
+import { retiredTypeWords, reusedRetiredNames, type StoredTypeVersion } from '../../shared/core/record-type-retired'
 import { fileLinkPath, parseRecordFile, RECORD_ID_RE, type ParsedRecordFile } from '../../shared/core/records'
 import type { ScopeWithRules } from '../../shared/core/permissions'
 import type { Clock } from '../ports/clock'
@@ -65,6 +66,17 @@ export function currentTypes(records: RecordRepository): Map<string, CurrentType
     if (!prev || row.version > prev.version) {
       out.set(row.name, { version: row.version, definition: storedTypeDefinition(row.definition), source: row.source })
     }
+  }
+  return out
+}
+
+/** Every stored version of every type, oldest first per name (what `reusedRetiredNames` reads). */
+export function typeHistory(records: RecordRepository): Map<string, StoredTypeVersion[]> {
+  const out = new Map<string, StoredTypeVersion[]>()
+  for (const row of records.typeVersions()) {
+    const list = out.get(row.name) ?? []
+    list.push({ definition: storedTypeDefinition(row.definition), createdAt: row.createdAt })
+    out.set(row.name, list)
   }
   return out
 }
@@ -99,6 +111,11 @@ export interface ApplyInput {
   scopes: ScopeWithRules[]
   /** The audience every record of a type is in now (records.md "Audiences"); absent → none. */
   typeAudience?: (type: string) => RecordAudience | null
+  /**
+   * Types a migration retired (records.md "Kinds of type change"): their file takes no new
+   * definition (`retired_type`). Absent → none retired.
+   */
+  retiredType?: (type: string) => boolean
 }
 
 /**
@@ -153,6 +170,7 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
 
   // 1. Type definitions (company repository only), before the records that use them.
   const types = currentTypes(records)
+  const history = typeHistory(records)
   const recordChanges: RecordFileChange[] = []
   for (const c of input.changes) {
     const name = scopeId === null ? typeNameOfPath(c.path) : null
@@ -163,6 +181,7 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
       if (cur) problem(c.path, 'type_file_removed', PROBLEM_TEXT.type_file_removed)
       continue
     }
+    if (input.retiredType?.(name)) { problem(c.path, 'retired_type', retiredTypeWords(name)); continue }
     const parsed = parseTypeFile(name, c.text)
     if (!parsed.ok) { problem(c.path, 'invalid_type', parsed.errors.slice(0, 5).join(' / ')); continue }
     const def = parsed.definition
@@ -172,6 +191,8 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
         problem(c.path, 'breaking_type_change', `消す・名前を変える変更はまだできません: ${change.breaking.slice(0, 5).join(' / ')}`)
         continue
       }
+      const reused = reusedRetiredNames(history.get(name) ?? [], def)
+      if (reused.length > 0) { problem(c.path, 'retired_name_reused', reused.slice(0, 5).join(' / ')); continue }
       if (change.versionProblem) { problem(c.path, 'type_version', change.versionProblem); continue }
       if (def.version === cur.version) continue
     }
@@ -297,9 +318,11 @@ export interface RecordIndexerDeps {
   hasCompanyFolder?: (companyId: string) => boolean
   /** As the engine's (`RecordEngineDeps.typeAudience`): a record file of such a type is in it too. */
   typeAudience: (companyId: string, type: string) => RecordAudience | null
+  /** Types a migration retired in the company (`ApplyInput.retiredType`). Absent → none. */
+  retiredType?: (companyId: string, type: string) => boolean
 }
 
-export function createRecordIndexer({ companyData, transactions, clock, recordFiles, hasCompanyFolder, typeAudience }: RecordIndexerDeps) {
+export function createRecordIndexer({ companyData, transactions, clock, recordFiles, hasCompanyFolder, typeAudience, retiredType }: RecordIndexerDeps) {
   const runs = new Map<string, { again: boolean; done: Promise<void> }>()
 
   async function indexCompany(companyId: string): Promise<void> {
@@ -321,6 +344,7 @@ export function createRecordIndexer({ companyData, transactions, clock, recordFi
       transactions.run(() => applyRecordChanges(handle.records, {
         repoKey: r.key, scopeId: r.scopeId, prefix: r.prefix, full: read.full, tip, at: clock.now(), changes: read.changes, renames: read.renames, scopes,
         typeAudience: type => typeAudience(companyId, type),
+        ...(retiredType ? { retiredType: (type: string) => retiredType(companyId, type) } : {}),
       }))
     }
   }

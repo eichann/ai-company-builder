@@ -8,6 +8,7 @@
 *	code	server/src/services/record-engine/bundle-place.ts	parentFits	# a place_follows parent fits its link when its type claims the link's interface
 *	code	server/src/services/record-engine/links.ts	interfaceLinkMisses	# a create's interface link takes only live, readable records whose type claims the interface (else BAD_LINK)
 *	code	server/src/services/record-engine/links.ts	interfaceLinkRefusal	# an interface link's BAD_LINK refusal names the interface by its label (interfaceDef)
+*	code	server/src/services/record-engine/migration-writer.ts	linkRows	# a migrated record's interface link takes only live records whose type claims the interface (else bad-link)
 *	code	server/src/services/record-engine/record-links.ts	recordLink	# linking a record later: the target fits an interface link when its type claims the interface
 *	code	server/src/services/records.ts	query	# POST /records/query { implements }: the types claiming the asked interface
 *	code	shared/core/interface-usage.ts	has	# a proposal keeps an interface when it has the canonical name
