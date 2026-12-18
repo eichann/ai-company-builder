@@ -11,7 +11,7 @@ import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordFileRepo } from '../../ports/record-files'
 import type { RecordAccessRow, RecordRepository, RecordRow } from '../../ports/records'
-import { logError } from '../../lib/error-log'
+import { logError, logId } from '../../lib/error-log'
 import type { Member } from '../access'
 import type { Outcome } from '../outcome'
 import { BY_PLACE, recordReader, type RecordReader } from '../record-access'
@@ -92,7 +92,7 @@ export function engineContext(deps: RecordEngineDeps) {
     // Facts by the machine, a few words by a person: no names in files (13.10) — the member's id.
     const line = `${at.slice(0, 10)} ${label}（${member.userId}${actor.kind === 'ai' ? '・AI 経由' : ''}）${note ? `：${note.slice(0, 200)}` : ''}`
     deps.files.appendHistoryLine(member.companyId, file.repo, file.path, line)
-      .catch(err => logError('records', 'Writing the history line failed', err, { company: member.companyId }))
+      .catch(err => logError('records', 'Writing the history line failed', err, { company: logId(member.companyId) }))
   }
 
   /** Every reader of the record learns it changed (the `records` signal; never throws into the engine). */

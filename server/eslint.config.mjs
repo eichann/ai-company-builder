@@ -4,6 +4,11 @@ import globals from 'globals';
 import guardrails from '../shared/guardrails/eslint-rule.mjs';
 import { GUARDED_TYPES } from '../shared/guardrails/gates.mjs';
 
+// The shared log's other doors (#1278): the console module and process's streams, imported instead of reached as globals.
+const NO_RAW_OUTPUT_IMPORTS = ['console', 'node:console', 'process', 'node:process'].map(name => ({
+  name, message: 'Log through src/lib/error-log.ts (the process global is still there for env and exit).',
+}))
+
 export default tseslint.config(
   {
     ignores: ['dist', 'node_modules', '**/*.tsbuildinfo'],
@@ -45,6 +50,29 @@ export default tseslint.config(
     },
   },
 
+  // The shared log (#1278): stdout / stderr are every company's, so a line is written only through
+  // src/lib/error-log.ts (logError / logInfo / logWarn: a fixed sentence and log-safe values, never an
+  // error's text or what a member wrote). src/cli prints to the operator's own terminal.
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/lib/error-log.ts', 'src/cli/**'],
+    rules: {
+      'no-restricted-globals': ['error', { name: 'console', message: 'Log through src/lib/error-log.ts (logError / logInfo / logWarn, or safeLog as a dep).' }],
+      'no-restricted-imports': ['error', { paths: NO_RAW_OUTPUT_IMPORTS }],
+      'no-restricted-properties': ['error',
+        { object: 'globalThis', property: 'console', message: 'Log through src/lib/error-log.ts.' },
+        { object: 'global', property: 'console', message: 'Log through src/lib/error-log.ts.' },
+        { object: 'process', property: 'stdout', message: 'Log through src/lib/error-log.ts.' },
+        { object: 'process', property: 'stderr', message: 'Log through src/lib/error-log.ts.' },
+      ],
+    },
+  },
+  // The push checker runs as git's pre-receive hook: its stderr goes back to the member who pushed, not to the log.
+  {
+    files: ['src/lib/push-check/entry.ts'],
+    rules: { 'no-restricted-properties': 'off' },
+  },
+
   // Route guards (server.md "Route guards"): a route's handler gets the
   // signed-in user / company member from src/routes/guards.ts and its input
   // from body() / query() / serviceBody, never by hand.
@@ -57,7 +85,7 @@ export default tseslint.config(
     ],
     rules: {
       'no-restricted-imports': ['error', {
-        paths: [{
+        paths: [...NO_RAW_OUTPUT_IMPORTS, {
           name: '../lib/auth',
           importNames: ['getUserFromRequest'],
           message: 'Use a guard from ./guards (companyMember, signedIn, publicRoute) as the first handler.',

@@ -805,6 +805,20 @@ describe('返事を待つ: a new mail we send first waits for their answer (outb
     expect(stateOf(d.id).state).toBe('draft')
   })
 
+  it('Gmail が送信を断っても、件名・本文・宛先は全社共通のログに出ない（#1278）— 出るのは決まった文と id とコードだけ', async () => {
+    const SUBJECT = '値上げのご相談ZQX1278'
+    const BODY = '社外秘の見積もり本文ZQX1278'
+    const d = await draft({ subject: SUBJECT, body: BODY })
+    const from = logLines.length
+    const sentBefore = sentCount()
+    google.faults.failOn('/gmail/v1/users', 1, 403, 'insufficientPermissions')
+    await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })
+    expect(sentCount()).toBe(sentBefore)
+    const lines = logLines.slice(from).join('\n')
+    expect(lines).toMatch(/\[google\] call refused: no error object .*status=403 reason=insufficientPermissions/)
+    for (const marker of [SUBJECT, BODY, GOOGLE_SEED.customerSuzuki, 'suzuki@']) expect(lines, marker).not.toContain(marker)
+  })
+
   it('nothing waits when the send fails', async () => {
     const d = await draft({ expectsReply: true })
     const before = requestCount()

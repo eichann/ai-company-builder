@@ -177,7 +177,7 @@ describe('what comes back', () => {
       expect(r.value.failure).toBe('permission')
       expect(r.value.details).toEqual({ reason: 'call', kind: 'refused', status: 403, cause: 'not-permitted' })
       const lines = warn.mock.calls.map(a => a.map(String).join(' ')).join('\n')
-      expect(lines).toContain('[plugins] call failed')
+      expect(lines).toContain('[plugins] a call failed stage=call')
       expect(lines).toContain('status=403')
       for (const secret of [KEY, '<html', 'Forbidden']) expect(lines).not.toContain(secret)
     } finally { fake.clearFaults() }
@@ -705,7 +705,7 @@ describe('the account and its environment', () => {
       // Refused at the account: the read itself was not asked.
       expect(asked().length).toBe(before)
       const lines = warn.mock.calls.map(a => a.map(String).join(' ')).join('\n')
-      expect(lines).toContain('[plugins] account-check failed')
+      expect(lines).toContain('[plugins] a call failed stage=account-check')
       expect(lines).toContain('status=403')
       for (const secret of [KEY, '<html', 'Forbidden']) {
         expect(lines).not.toContain(secret)

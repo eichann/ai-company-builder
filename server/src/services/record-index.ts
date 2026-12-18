@@ -49,7 +49,7 @@ import type { RecordAudience } from '../ports/records'
 import type { RecordFileChange, RecordFileRename, RecordFileSource } from '../ports/record-files'
 import type { RecordLinkRow, RecordProblemRow, RecordRepoKey, RecordRepository, RecordRow } from '../ports/records'
 import type { Transactions } from '../ports/transactions'
-import { logError } from '../lib/error-log'
+import { logError, logId } from '../lib/error-log'
 import { linkAllowed } from './record-access'
 
 export interface CurrentType {
@@ -365,7 +365,7 @@ export function createRecordIndexer({ companyData, transactions, clock, recordFi
           try {
             await indexCompany(companyId)
           } catch (err) {
-            logError('records', 'Indexing the company map failed', err, { company: companyId })
+            logError('records', 'Indexing the company map failed', err, { company: logId(companyId) })
           }
         } while (state.again)
       } finally {

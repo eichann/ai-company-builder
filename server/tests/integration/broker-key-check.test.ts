@@ -217,7 +217,7 @@ describe('checking a key when it is saved', () => {
     expect(leaks(logs)).toEqual([])
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(t => t.name)
     expect(leaks(tables.map(t => JSON.stringify(db.prepare(`SELECT * FROM "${t}"`).all())))).toEqual([])
-    expect(logs.some(l => l.includes('[broker] key check gemini: timeout'))).toBe(true)
+    expect(logs.some(l => /\[broker\] key check: unreachable .*service=gemini reason=timeout/.test(l))).toBe(true)
   })
 })
 

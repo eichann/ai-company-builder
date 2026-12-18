@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { authSettingsFrom, SIGN_IN_RATE_LIMIT } from '../../src/lib/auth-settings'
 import { trustedProxyList, withClientAddress } from '../../src/lib/address-limit'
+import { captureLogOutput } from '../helpers/log-output'
 
 const PUBLIC = 'https://acb.example.com'
 
@@ -63,6 +64,24 @@ describe('Better Auth with the production settings', () => {
     expect((await auth.handler(signOut('http://admin:3100'))).status).toBe(403)
     expect((await auth.handler(signOut(PUBLIC))).status).not.toBe(403)
     expect((await auth.handler(signOut('app://'))).status).not.toBe(403)
+  })
+
+  it('Better Auth が断った要求の中身（戻り先の URL・その検索語）は全社共通のログに出ない（#1278）— 出るのは決まった文とレベルだけ', async () => {
+    const auth = await productionAuth()
+    const output = captureLogOutput()
+    try {
+      const r = await auth.handler(new Request('http://127.0.0.1:3001/api/auth/sign-in/email', {
+        method: 'POST',
+        headers: { origin: 'app://', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'nobody@example.com', password: 'wrong-password', callbackURL: 'https://other.invalid/?q=給与の検索語ZQX1278' }),
+      }))
+      expect(r.status).toBe(403)
+    } finally {
+      output.stop()
+    }
+    expect(output.text()).toContain('[auth] Better Auth reported a problem (its message is not printed)')
+    // (Better Auth's origin check also prints its own fixed "Invalid callbackURL" through a logger of its own: no value.)
+    for (const marker of ['ZQX1278', '給与', 'other.invalid']) expect(output.text(), marker).not.toContain(marker)
   })
 
   it('takes its base URL from PUBLIC_URL, not from the request', async () => {
