@@ -7,7 +7,7 @@
  * Guards: registering (pending; asked twice → the same one; after a stop a new one; the name; the limit), who enables and
  * stops (owner / admin; their own PC too), stopped is final, leaving stops every registration and coming back revives
  * none; the gate on the new path (no registration, pending, stopped, another member's or another company's registration
- * of the same PC, a malformed key → refused; the owner's transition exception and nobody else's); a plan goes on only on
+ * of the same PC, a malformed key → refused; no header refused for every role, an owner included); a plan goes on only on
  * the registration that made it (another PC, or this PC registered again); a refused permit ends the execution; no key
  * stored anywhere; the lines the member may use.
  */
@@ -262,15 +262,18 @@ describe('the gate on the new path (an inspection: create)', () => {
     expect(code(svc.create(aliceElsewhere, { line: refOf(approvedRow()), values: VALUES }, key))).toBe('ok')
   })
 
-  it('the transition exception: no header at all passes for an owner only — not an admin, a member, or an owner with a bad header', () => {
-    expect(code(inspect(owner, undefined))).toBe('ok')
-    expect(code(inspect(admin, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
-    expect(code(inspect(alice, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
-    expect(code(inspect(owner, 'v1.bad'))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
-    expect(code(inspect(owner, newKey()))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
-    // The owner demoted to admin loses it at once (the role is the server's, per request).
-    conn.prepare("UPDATE memberships SET role = 'admin' WHERE company_id = ? AND user_id = ?").run(CO, owner.userId)
-    expect(code(inspect({ ...owner, role: 'admin' }, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+  it('no header, a bad header or an unregistered key is refused for every role, an owner included (D5); an owner passes only with an enabled registration', () => {
+    for (const m of [owner, admin, alice]) {
+      expect(code(inspect(m, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+      expect(code(inspect(m, 'v1.bad'))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+      expect(code(inspect(m, newKey()))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+    }
+    // Nothing was made by a refused step.
+    expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_line_plans').get()).toEqual({ n: 0 })
+    const { key } = enabledPc(owner)
+    expect(code(inspect(owner, key))).toBe('ok')
+    // The owner's own registered PC still does not let a request without its header through.
+    expect(code(inspect(owner, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
   })
 
   it('the PC check comes first: a stopped PC is refused even where the line or grant would refuse too', () => {
@@ -314,12 +317,13 @@ function insertWritePlan(state: BrowserLinePlanRow['state'], bindTo: string | nu
 }
 
 describe('a plan goes on only on the PC that made it', () => {
-  it('an inspection is bound to the registration that made it (none under the owner\'s exception)', () => {
+  it('an inspection is bound to the registration that made it, the owner\'s too', () => {
     const { key, device } = enabledPc(alice)
     const p = value(inspect(alice, key))
     expect(data.forCompany(CO).browserDevices.planDevice('line', p.id)).toBe(device.id)
-    const o = value(inspect(owner, undefined))
-    expect(data.forCompany(CO).browserDevices.planDevice('line', o.id)).toBeNull()
+    const ownerPc = enabledPc(owner)
+    const o = value(inspect(owner, ownerPc.key))
+    expect(data.forCompany(CO).browserDevices.planDevice('line', o.id)).toBe(ownerPc.device.id)
     expect(() => conn.prepare("UPDATE browser_plan_devices SET device_id = 'x' WHERE plan_id = ?").run(p.id)).toThrow(/never changes/)
     expect(() => conn.prepare('DELETE FROM browser_plan_devices WHERE plan_id = ?').run(p.id)).toThrow(/never changes/)
   })
@@ -342,13 +346,15 @@ describe('a plan goes on only on the PC that made it', () => {
     expect(code(svc.cancel(alice, approved.id))).toBe('ok')
   })
 
-  it('the owner: a plan made without a registration goes on only without one; a registered PC cannot take it over', () => {
+  it('a plan made without a registration (under the former owner exception) goes on nowhere; it can only be stopped', () => {
     const pc = enabledPc(owner)
     const draft = insertWritePlan('draft', null, owner)
     expect(code(svc.approve(owner, draft.id, { contentHash: draft.contentHash }, pc.key))).toBe('BROWSER_DEVICE_ELSEWHERE')
-    expect(code(svc.approve(owner, draft.id, { contentHash: draft.contentHash }, undefined))).toBe('BROWSER_LINE_NOT_APPROVED')
-    const bound = insertWritePlan('draft', pc.device.id, owner)
-    expect(code(svc.approve(owner, bound.id, { contentHash: bound.contentHash }, undefined))).toBe('BROWSER_DEVICE_ELSEWHERE')
+    expect(code(svc.approve(owner, draft.id, { contentHash: draft.contentHash }, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+    const approved = insertWritePlan('approved', null, owner)
+    expect(code(svc.claim(owner, approved.id, pc.key))).toBe('BROWSER_DEVICE_ELSEWHERE')
+    expect(code(svc.claim(owner, approved.id, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+    expect(code(svc.cancel(owner, approved.id))).toBe('ok')
   })
 
   it('a permit from another PC is refused and ends the claimed execution for good (the reason kept)', () => {

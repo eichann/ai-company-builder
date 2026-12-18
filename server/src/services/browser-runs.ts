@@ -6,7 +6,7 @@
  *
  * Invariants (each tested in tests/unit/browser-runs.test.ts):
  * - **The gate** (start — after the body's shape — and every continue, in this order): this PC (`devices.check`: an enabled registration of the
- *   member — the owner's transition exception as on the plan paths —, and on a continue the very registration the run
+ *   member, for every role as on the plan paths, and on a continue the very registration the run
  *   started from), the company's mode with the member's override on and the domain registered exactly
  *   (`BROWSER_NOT_ALLOWED`), the AI not stopped (`BROWSER_AI_STOPPED`), the member's own level on the domain at least
  *   見るだけ (`siteGrants.allows(…, 'read')`, `BROWSER_TYPE_NOT_GRANTED`). A refusal at a continue ends the run

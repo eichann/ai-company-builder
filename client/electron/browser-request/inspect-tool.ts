@@ -5,7 +5,7 @@
  * (GET only) and puts the card into the reply. The AI gets back fixed words and each check's mark: never a value the
  * site showed (owner decision, the PC-registration memo v2).
  *
- * Given only while the switch is on (off unless this PC's opt-in: the tool does not exist), only to an agent with
+ * Given only while the switch is on (off unless this PC's enabled registration: the tool does not exist), only to an agent with
  * `capabilities.browserOperator` (Claude Code, in process; agents/claude.ts) and never in an unattended step — the same
  * gates as `browser_request`.
  *
@@ -281,7 +281,7 @@ export function createBrowserInspectTools(
 
 /** The wiring's side the tool needs (features/browser/inspect.ts). */
 export interface BrowserInspectPlans {
-  /** The switch (this PC's opt-in): off = the tool does not exist this turn. */
+  /** The switch (this PC's enabled registration): off = the tool does not exist this turn. */
   inspectAvailable(): boolean
   /** What can be inspected in this company, from the site data this build carries (`browserLineCatalog`). */
   catalog?(companyId: string): string

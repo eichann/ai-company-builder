@@ -9,8 +9,8 @@
  * - **The gate** (`check`, asked first by the plan services' own gate at every step they gate: making a plan, approving,
  *   claiming, every permit, on the old path and on the opened lines): an `enabled` registration of this member for the
  *   key in this company, and for a plan, the registration that made it (`BROWSER_DEVICE_ELSEWHERE` otherwise: another PC
- *   can only 「やめる」, which is not gated). The transition exception (`BROWSER_DEVICE_OWNER_TRANSITION`): no header at all
- *   → an owner passes with no registration. The rule itself is the core's `browserDeviceDecision`.
+ *   can only 「やめる」, which is not gated). No header → refused for every role, an owner included (the owner's transition
+ *   exception ended with D5). The rule itself is the core's `browserDeviceDecision`.
  * - Clean-up never asks it (reports, confirms, cancels, the lists): a stopped PC never keeps a plan from settling.
  */
 import {
@@ -40,11 +40,11 @@ export interface BrowserDeviceDeps {
 export interface BrowserDeviceGate {
   /**
    * The device check of one gated step: `plan` null when the step makes the plan, else the plan whose registration must
-   * be the one the request comes from. Answers the registration (null under the transition exception) or the refusal.
+   * be the one the request comes from. Answers the enabled registration or the refusal.
    */
-  check(member: Member, deviceKey: string | undefined, plan: { path: BrowserPlanPath; planId: string } | null): Outcome<{ deviceId: string | null }>
-  /** Bind a plan just made to the registration that made it (inside the caller's transaction; nothing for none). */
-  bind(member: Member, path: BrowserPlanPath, planId: string, deviceId: string | null): void
+  check(member: Member, deviceKey: string | undefined, plan: { path: BrowserPlanPath; planId: string } | null): Outcome<{ deviceId: string }>
+  /** Bind a plan just made to the registration that made it (inside the caller's transaction). */
+  bind(member: Member, path: BrowserPlanPath, planId: string, deviceId: string): void
 }
 
 const W = BROWSER_DEVICE_WORDS
@@ -89,18 +89,15 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
       const decision = browserDeviceDecision({
         key: deviceKey === undefined ? 'absent' : key ? 'present' : 'malformed',
         registration,
-        role: member.role,
         plan: plan ? { boundTo: r.planDevice(plan.path, plan.planId) } : null,
       })
       if (!decision.ok) return refuse(STATUS[decision.code], W.refusals[decision.code], { code: decision.code })
-      if (decision.deviceId) {
-        const now = clock.nowMs()
-        r.touch(decision.deviceId, iso(now), iso(now - DAY_MS))
-      }
+      const now = clock.nowMs()
+      r.touch(decision.deviceId, iso(now), iso(now - DAY_MS))
       return ok({ deviceId: decision.deviceId })
     },
     bind(member, path, planId, deviceId) {
-      if (deviceId) repo(member.companyId).bindPlan(path, planId, deviceId, iso(clock.nowMs()))
+      repo(member.companyId).bindPlan(path, planId, deviceId, iso(clock.nowMs()))
     },
   }
 

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import AiSafetyPage from '@/app/companies/[id]/advanced/ai-safety/page'
 import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/page'
 import {
-  BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_NOT_YET_NOTE, BROWSER_PARTS_NOTE,
+  BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_PARTS_NOTE,
   SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO, SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING,
 } from '@/lib/agent-browser'
 import type { AgentBrowserView, Capabilities } from '@/lib/api'
@@ -69,8 +69,8 @@ describe('ブラウザ操作', () => {
     renderInCompany(<AgentBrowserPage />)
     expect(await screen.findByText(BROWSER_INTRO)).toBeInTheDocument()
     expect(await screen.findByText(BROWSER_LOGIN_NOTE)).toBeInTheDocument()
-    // The app does nothing with it yet: said next to the choice.
-    expect(screen.getByText(BROWSER_NOT_YET_NOTE)).toBeInTheDocument()
+    // The AI operates sites now (D5): no "not yet" sentence next to the choice.
+    expect(screen.queryByText(/準備中/)).not.toBeInTheDocument()
     expect(screen.getByRole('radio', { name: new RegExp(`^${BROWSER_MODE_LABELS.off}`) })).toBeChecked()
     expect(screen.getByText('まだサイトはありません。')).toBeInTheDocument()
   })

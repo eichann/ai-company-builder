@@ -6,6 +6,7 @@
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
 import { SERVER_URL, loadMain, type MainHarness } from './ipc-harness/main-harness.ts'
 import { BrowserWindow } from './ipc-harness/fake-electron.ts'
 import { BROWSER_DEVICE_HEADER, parseBrowserDeviceKey } from '../../shared/core/browser-device.ts'
@@ -83,4 +84,22 @@ test('without a keychain the screen says this PC cannot be used and registering 
     assert.deepEqual(await fromMain('browserDevice:register', CO, 'pc'), { ok: false, message: BROWSER_PC_WORDS.unavailable })
     assert.equal(h.server.requests.filter(r => r.path.includes('browser-devices')).length, before)
   } finally { h.fake.encryptionAvailable = true }
+})
+
+test('D5: an old hand-placed opt-in file in userData turns nothing on; only this PC\'s enabled registration does (main\'s own composition)', async () => {
+  // The transition's file, valid for this server and this member, as the owner once wrote it.
+  fs.writeFileSync(path.join(h.userData, 'browser-ai-this-pc.json'), JSON.stringify({ browserAi: 'this-pc', server: SERVER_URL, userId: 'u1', until: new Date(Date.now() + 86_400_000).toISOString() }))
+  h.server.on('GET', `/api/companies/${CO}/browser-plans-open`, { json: { success: true, data: { items: [], more: false } } })
+  h.server.on('GET', `/api/companies/${CO}/browser-executions-waiting`, { json: { success: true, data: { items: [], next: null } } })
+  const asked = () => h.server.requests.filter(r => /browser-plans-open|browser-executions-waiting/.test(r.path)).length
+  for (const s of ['none', 'pending', 'revoked'] as const) {
+    state = s
+    await fromMain('browserDevice:get', CO)
+    assert.deepEqual(await fromMain('browserPlans:list', CO), { ok: true, inbox: { plans: [], unsure: [] } }, s)
+    assert.equal(asked(), 0, `${s}: switched off, nothing asked`)
+  }
+  state = 'enabled'
+  await fromMain('browserDevice:get', CO)
+  await fromMain('browserPlans:list', CO)
+  assert.ok(asked() > 0, 'an enabled registration turns it on')
 })
