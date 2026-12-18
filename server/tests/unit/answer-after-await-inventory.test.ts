@@ -62,6 +62,9 @@ const NAMES_SOURCE_FIELDS: Record<string, string> = {
   'services/plugin-operation-approvals.ts': 'builds that payload `basis` from the request',
   'adapters/sqlite/outbound-mail.ts': 'outbound_sends.source_key: a send\'s internal key, never answered',
   'db/schema/outbound-mail.ts': 'that column',
+  // 「返事の下調べ」 (owner decision 2026-12-18): a draft's `basis` is the AI's own list of what it looked up — not the task field.
+  'services/reply-context.ts': 'a draft\'s basis: sources kept only when its look-up answered them for the member; shown to the author alone, each read again through the reader (basisView)',
+  'services/outbound-mail.ts': 'hands the AI\'s basis to reply-context.ts\'s checkDraft / basisView; the view carries it for the draft\'s author only',
 }
 
 /** Files handing back a run's references; each reads them through runRefReader. */
