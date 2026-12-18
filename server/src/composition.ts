@@ -1258,10 +1258,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     }),
     // 「決めること」 of the new inbox (decide-list.md): read only, the member's own.
     decideList: createDecideListService({ ...shared, actsFor, typeOff, concerned }),
-    // とまりの数 (notifications.md "とまりの数"): per-metric day totals only; とまり comes with the member's 「気づき」.
+    // とまりの数 (notifications.md "とまりの数"): per-metric day totals only, taken from members whose 「気づき」 is on.
     tomariCounts: createTomariCountService({
       ...shared,
-      tomariOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
+      countsTaken: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
       timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     }),
     // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").

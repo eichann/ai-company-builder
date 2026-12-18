@@ -4,7 +4,7 @@
 // inbox; the words after a press or a refusal. The two records stay two on the server; nothing here is stored.
 import { OPEN_TASK_STATES } from '../../../shared/tasks'
 import { shortDue } from '../../../shared/notifications-app'
-import { NEXT_STEP, stateWord } from '../../../shared/thing-words'
+import { NEXT_STEP, SET_ASIDE_WORDS, stateWord } from '../../../shared/thing-words'
 import type {
   ContactFinishRequest, ContactFinishResult, ContactRefusal, ContactReplyEnd, ContactReplyView, ContactUndoRequest, ContactUndoResult, ContactView,
 } from '../../../shared/contact-card'
@@ -152,7 +152,7 @@ function unsureButtons(view: ContactView): { main: ContactButton | null; aside: 
   if (view.interaction.state !== 'unsure' || !view.interaction.maySettle) return { main: null, aside: null, menu: [] }
   return {
     main: { kind: 'act', action: 'settle', label: NEXT_STEP.settle, hint: '返事も作業も要らない、または済んでいるとき（取り消すと戻ります）' },
-    aside: { kind: 'act', action: 'drop', label: NEXT_STEP.setAside, hint: 'やることにしなかった一覧に移します。消しません（取り消すと戻ります）' },
+    aside: { kind: 'act', action: 'drop', label: NEXT_STEP.setAside, hint: `${SET_ASIDE_WORDS.hint}（取り消すと戻ります）` },
     menu: [],
   }
 }
@@ -160,7 +160,7 @@ function unsureButtons(view: ContactView): { main: ContactButton | null; aside: 
 /** The words after the card's own ［済んだ］ / ［やることにしない］ (the record page's). */
 export const ACTED_WORDS: Record<ContactOwnAction, string> = {
   settle: '済んだにしました',
-  drop: 'やることにしなかった一覧に移しました',
+  drop: SET_ASIDE_WORDS.done,
 }
 
 /**

@@ -29,7 +29,7 @@ import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { MigrationResult, MigrationRunRow } from '../../ports/record-migrations'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
-import { recordReader } from '../record-access'
+import { recordReaders } from '../record-access'
 import { currentTypes } from '../record-index'
 import { followLinkName, placeWithin } from './bundle-place'
 import { MAX_LINK_TARGETS } from './links'
@@ -127,7 +127,7 @@ export function placeWithinOld(deps: Pick<RecordEngineDeps, 'companyData' | 'rol
   const scopes = deps.companyData.forCompany(companyId).scopes.listWithRules()
   if (next.personalOwner !== null) {
     const role = deps.roleOf(companyId, next.personalOwner)
-    return role !== null && recordReader({ companyId, userId: next.personalOwner, role }, scopes).record(old)
+    return role !== null && recordReaders(companyId, old, [{ userId: next.personalOwner, role }], scopes).length > 0
   }
   return placeWithin(companyId, scopes, u => deps.roleOf(companyId, u), next, old)
 }
