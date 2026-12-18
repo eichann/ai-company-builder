@@ -81,13 +81,34 @@ describe('練習用のつなぎ先には、どの欄に入っていても本物�
           expect([s.service, name, format, sent]).toEqual([s.service, name, format, { ok: false, reason: 'practice-real-secret' }])
         }
       }
-      // In a form body too.
+      // In a form body too, sent as a form.
       const form = formWithSecrets({ grant_type: 'refresh_token' }, { client_secret: secretNotYetSealed(REAL) })
-      expect(await way.send(request(s.host, { headers: {}, secrets: form.secrets }))).toEqual({ ok: false, reason: 'practice-real-secret' })
+      expect(await way.send({ ...request(s.host, { headers: { 'content-type': 'application/x-www-form-urlencoded' }, secrets: form.secrets }), method: 'POST', body: (async function* () { yield form.body })() }))
+        .toEqual({ ok: false, reason: 'practice-real-secret' })
       // Two keys, the second real.
       const first = keyIn('x-first', s.practiceKey)
       const both = withSecretHeader(first.headers, 'x-second', secretNotYetSealed(REAL), '{key}', first.secrets)
       expect(await way.send(request(s.host, both))).toEqual({ ok: false, reason: 'practice-real-secret' })
+    }
+    expect(arrived.length - before).toBe(0)
+  })
+
+  it('a key whose record was dropped, or a placed header replaced afterwards in any spelling, is still refused', async () => {
+    const way = wayOut()
+    const before = arrived.length
+    for (const s of SERVICES) {
+      // A second key put in without passing the first one's record: the first, real, is still known.
+      const first = keyIn('x-first', REAL)
+      const second = withSecretHeader(first.headers, 'x-second', secretNotYetSealed(s.practiceKey))
+      expect(await way.send(request(s.host, second))).toEqual({ ok: false, reason: 'practice-real-secret' })
+      // Headers copied from another request, with a practice key of its own recorded.
+      const elsewhere = keyIn('x-other-service', REAL)
+      const own = keyIn('authorization', s.practiceKey, 'Bearer {key}', { ...elsewhere.headers })
+      expect(await way.send(request(s.host, own))).toEqual({ ok: false, reason: 'practice-real-secret' })
+      // The placed header written over afterwards, under another spelling or the same.
+      const placed = keyIn('x-key', s.practiceKey)
+      expect(await way.send(request(s.host, { ...placed, headers: { ...placed.headers, 'X-Key': 'something-else' } }))).toEqual({ ok: false, reason: 'practice-real-secret' })
+      expect(await way.send(request(s.host, { ...placed, headers: { ...placed.headers, 'x-key': 'something-else' } }))).toEqual({ ok: false, reason: 'practice-real-secret' })
     }
     expect(arrived.length - before).toBe(0)
   })

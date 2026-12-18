@@ -19,7 +19,7 @@ import type { PracticeUpstream } from '../lib/config'
 import { isPracticeSecret } from '../../shared/core/key-broker'
 import { isPracticeGoogleSecret } from '../../shared/core/google'
 import { isPracticeSlackSecret } from '../../shared/core/slack'
-import { practiceRequestProblem } from '../ports/opened-secret'
+import { practiceRequestProblem, rememberPlacedKeys } from '../ports/opened-secret'
 import type { UpstreamClient } from '../ports/upstream'
 import { withUserAgent } from './upstream-https'
 
@@ -28,6 +28,8 @@ const CREDENTIAL_HEADERS = ['authorization', 'x-api-key', 'x-goog-api-key']
 
 export function practiceUpstream(real: UpstreamClient, upstreams: readonly PracticeUpstream[]): UpstreamClient {
   if (upstreams.length === 0) return real
+  // Staging: keys put into any request are remembered, so one whose record was dropped is still recognised here.
+  rememberPlacedKeys()
   const byHost = new Map(upstreams.map(u => [u.host, u]))
   return {
     async send(req) {

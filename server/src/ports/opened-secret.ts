@@ -60,7 +60,28 @@ function valueOf(secret: OpenedSecret): string {
   return value
 }
 
+/**
+ * Staging only: every key put into any request since the practice redirect was set up, so a key whose record was
+ * dropped (a second `withSecretHeader` without `before`, headers copied from another request) is still recognised in
+ * a header going to the practice copy. Never on in production: `rememberPlacedKeys` is called only by the practice way
+ * out (adapters/upstream-practice.ts), which exists only on staging. Bounded; the oldest is forgotten first.
+ */
+let remembered: Set<string> | null = null
+const REMEMBER_MAX = 10_000
+
+export function rememberPlacedKeys(): void {
+  remembered ??= new Set()
+}
+
+function remember(value: string): void {
+  if (!remembered || value.length === 0) return
+  remembered.delete(value)
+  remembered.add(value)
+  if (remembered.size > REMEMBER_MAX) remembered.delete(remembered.values().next().value!)
+}
+
 function makePlaced(list: ReadonlyArray<{ place: SecretPlace; value: string }>): SecretsPlaced {
+  for (const x of list) remember(x.value)
   const p = Object.freeze({ toString: () => HIDDEN, toJSON: () => HIDDEN, [Symbol.for('nodejs.util.inspect.custom')]: () => HIDDEN })
   placements.set(p, Object.freeze([...list]))
   return p as unknown as SecretsPlaced
@@ -147,19 +168,26 @@ export function placesOf(p: SecretsPlaced): SecretPlace[] {
 }
 
 /**
- * The practice copy's question (adapters/upstream-practice.ts): may this request go there? No when the record of
- * placed secrets was not made here, when a placed credential is not that service's practice key, or when a placed
- * credential's value shows up in a header it was not placed in (copied out of the header it was put in).
+ * The practice copy's question (adapters/upstream-practice.ts): may this request go there? No when
+ * - the record of placed secrets was not made here;
+ * - a placed credential is not that service's practice key (headers and form fields);
+ * - a header a credential was placed in (any spelling of its name) no longer holds it (replaced afterwards);
+ * - a placed credential shows up in a header it was not placed in (copied out of the header it was put in);
+ * - any header holds a key put into some request before that is not a practice key (`rememberPlacedKeys`): a record
+ *   dropped or headers copied from another request do not hide it.
  */
 export function practiceRequestProblem(p: SecretsPlaced, service: PracticeKind, headers: Readonly<Record<string, string>>): 'not-recorded' | 'real-secret' | 'secret-elsewhere' | null {
   const list = placements.get(p)
   if (!list) return 'not-recorded'
   const practice = (v: string) => (service === 'google' ? isPracticeGoogleSecret(v) : service === 'slack' ? isPracticeSlackSecret(v) : isPracticeSecret(v))
   if (list.some(x => !practice(x.value))) return 'real-secret'
-  const headerPlaces = new Set(list.flatMap(x => (x.place.in === 'header' ? [x.place.name] : [])))
+  const inHeaders = list.flatMap(x => (x.place.in === 'header' ? [{ name: x.place.name, value: x.value }] : []))
   for (const [h, v] of Object.entries(headers)) {
-    if (headerPlaces.has(h.toLowerCase())) continue
-    if (list.some(x => x.value.length > 0 && v.includes(x.value))) return 'secret-elsewhere'
+    const name = h.toLowerCase()
+    const placedHere = inHeaders.filter(x => x.name === name)
+    if (placedHere.some(x => !v.includes(x.value))) return 'secret-elsewhere'
+    if (placedHere.length === 0 && list.some(x => x.value.length > 0 && v.includes(x.value))) return 'secret-elsewhere'
+    if (remembered) for (const known of remembered) if (!practice(known) && v.includes(known)) return 'real-secret'
   }
   return null
 }
