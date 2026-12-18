@@ -73,7 +73,6 @@ server/src/services/record-engine/evidence.ts record-read-boolean=2
 server/src/services/record-engine/file-links.ts record-read-boolean=1
 server/src/services/record-engine/history.ts record-read-boolean=4
 server/src/services/record-engine/make-private.ts record-read-boolean=3
-server/src/services/record-engine/migration-writer.ts record-read-boolean=1
 server/src/services/record-engine/personal-links.ts record-read-boolean=1
 server/src/services/record-engine/record-links.ts record-read-boolean=3
 server/src/services/record-engine/service-writer.ts record-read-boolean=2
