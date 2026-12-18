@@ -1031,3 +1031,69 @@ describe('a push racing the creation of a private folder at its path', () => {
     expect(sectionPaths(p.output, 'RESERVED_PATH')).toEqual(['sales/Race2/plan.md'])
   })
 })
+
+describe('when a private folder\'s history cannot be archived, deleting it or making it public removes nothing', () => {
+  let keptId: string
+  let keptRepoId: string
+  const keptRepo = () => join(process.env.REPOS_DIR!, `${CO}.scopes`, `${keptRepoId}.git`)
+
+  /** Everything either action would remove or change: the rows, the scope repository and both repositories' main. */
+  const state = () => ({
+    scope: db.prepare(`SELECT id, path, repo_id FROM scopes WHERE id = ?`).get(keptId),
+    rules: db.prepare(`SELECT subject_type, subject_id, can_read, can_write FROM scope_rules WHERE scope_id = ? ORDER BY subject_type, subject_id`).all(keptId),
+    reservation: db.prepare(`SELECT id FROM scope_repos WHERE id = ?`).get(keptRepoId),
+    archives: db.prepare(`SELECT COUNT(*) AS n FROM private_folder_archives WHERE scope_id = ?`).get(keptId),
+    repo: existsSync(keptRepo()) ? git(['-C', keptRepo(), 'rev-parse', 'refs/heads/main']).trim() : null,
+    company: git(['-C', bare, 'rev-parse', 'refs/heads/main']).trim(),
+  })
+
+  /** The archive cannot be written: its folder would have to be made under a file. */
+  async function withArchiveUnwritable<T>(fn: () => Promise<T>): Promise<T> {
+    const blocker = join(workDir, 'archive-blocker')
+    writeFileSync(blocker, 'not a folder\n')
+    const before = process.env.PRIVATE_FOLDER_ARCHIVE_DIR
+    process.env.PRIVATE_FOLDER_ARCHIVE_DIR = join(blocker, 'private-folders')
+    try {
+      return await fn()
+    } finally {
+      if (before === undefined) delete process.env.PRIVATE_FOLDER_ARCHIVE_DIR
+      else process.env.PRIVATE_FOLDER_ARCHIVE_DIR = before
+    }
+  }
+
+  it('setup: a private folder with some history', async () => {
+    const r = await create('owner', { parentPath: 'sales', name: '保管', viewers: ['u-editor'] })
+    expect(r.status).toBe(201)
+    keptId = r.body.data.scopeId
+    keptRepoId = (db.prepare(`SELECT repo_id FROM scopes WHERE id = ?`).get(keptId) as { repo_id: string }).repo_id
+    const c = await cloneAs(scopeUrl(keptId), 'editor')
+    writeFile(c.dir, 'memo.md', 'kept memo\n')
+    commitAll(c.dir, 'memo')
+    expect((await pushAs(c.dir, scopeUrl(keptId), 'editor')).ok).toBe(true)
+  })
+
+  it('deleting it fails and leaves its rows, its repository and its reservation', async () => {
+    const before = state()
+    expect(before.repo).not.toBeNull()
+    expect(before.reservation).toBeDefined()
+    const r = await withArchiveUnwritable(() => as('owner', 'DELETE', `${base}/private-folders/${keptId}?confirm=${encodeURIComponent('保管')}`))
+    expect(r.status).toBeGreaterThanOrEqual(500)
+    expect(state()).toEqual(before)
+    expect((await cloneAs(scopeUrl(keptId), 'editor')).ok).toBe(true)
+  })
+
+  it('making it public fails and leaves it private, its repository and the company repository as they were', async () => {
+    const before = state()
+    const r = await withArchiveUnwritable(() => as('owner', 'POST', `${base}/private-folders/${keptId}/make-public`))
+    expect(r.status).toBeGreaterThanOrEqual(500)
+    expect(state()).toEqual(before)
+    expect((await as('other', 'POST', `${base}/paths/check`, { paths: ['sales/保管/a.md'] })).body.data.results[0].usable).toBe(false)
+  })
+
+  it('once the archive can be written again, deleting it archives first and then removes it', async () => {
+    const r = await as('owner', 'DELETE', `${base}/private-folders/${keptId}?confirm=${encodeURIComponent('保管')}`)
+    expect(r.status).toBe(200)
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM private_folder_archives WHERE scope_id = ?`).get(keptId)).toEqual({ n: 1 })
+    expect(existsSync(keptRepo())).toBe(false)
+  })
+})

@@ -4,7 +4,7 @@ import { Button } from '../../../shared/ui/primitives'
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
 import { useDismiss } from '../../../shared/hooks/useDismiss'
 import type { WatchState } from '../../../../shared/watch-character'
-import { DISMISS_REASONS, INSIGHTS_NAME, INSIGHTS_NEVER_SEEN, INSIGHTS_WATCHED, insightsConsultationsLine, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
+import { DISMISS_REASONS, INSIGHTS_NAME, INSIGHTS_NEVER_SEEN, insightsConsultationsLine, SNOOZE_CHOICES, type InsightButton, type InsightCard, type InsightsPanelView } from '../model'
 import type { InsightDismissReason, InsightSnooze } from '../../../../shared/insights'
 
 export interface InsightsPanelProps {
@@ -13,6 +13,8 @@ export interface InsightsPanelProps {
   onPress: (card: InsightCard, button: InsightButton) => void
   onSnooze: (card: InsightCard, until: InsightSnooze) => void
   onDismiss: (card: InsightCard) => void
+  /** 「確認した」: seen and handled — put away like 要らない, no reason asked. */
+  onChecked: (card: InsightCard) => void
   /** After 「要らない」: the optional reason for the card just put away (null: none asked now). */
   reasonFor: string | null
   onReason: (reason: InsightDismissReason) => void
@@ -40,7 +42,7 @@ export interface InsightsPanelProps {
  * §2-4: silence is never read as 「何も止まっていない」). Without its part the character is a round mark: it says nothing
  * by itself, the words carry everything.
  */
-export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, onReason, onReasonClose, error, status, character, characterPress, talk, asked }: InsightsPanelProps) {
+export function InsightsPanel({ view, onPress, onSnooze, onDismiss, onChecked, reasonFor, onReason, onReasonClose, error, status, character, characterPress, talk, asked }: InsightsPanelProps) {
   const [foldedOpen, setFoldedOpen] = useState(false)
   // The switch off: no panel, only the optional reason after 「要らない」 (or a refusal) until answered or closed.
   if (!view) {
@@ -75,7 +77,7 @@ export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, o
       {asked}
       {pressLines}
       {view.head.length > 0 && <ul className="px-3 pb-2">
-        {view.head.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} />)}
+        {view.head.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} onChecked={onChecked} />)}
       </ul>}
       {view.folded.length > 0 && (
         <div className="px-3 pb-2">
@@ -84,7 +86,7 @@ export function InsightsPanel({ view, onPress, onSnooze, onDismiss, reasonFor, o
             {foldedOpen ? <><CaretUp size={12} aria-hidden />たたむ</> : <><CaretRight size={12} aria-hidden />ほかに {view.folded.length} 件</>}
           </button>
           {foldedOpen && <ul className="pt-1">
-            {view.folded.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} />)}
+            {view.folded.map(card => <Card key={card.key} card={card} offline={view.unreached} onPress={onPress} onSnooze={onSnooze} onDismiss={onDismiss} onChecked={onChecked} />)}
           </ul>}
         </div>
       )}
@@ -107,7 +109,7 @@ function PressLines({ reasonFor, onReason, onReasonClose, error, status }: Pick<
   </>
 }
 
-function Card({ card, offline, onPress, onSnooze, onDismiss }: { card: InsightCard; offline: boolean } & Pick<InsightsPanelProps, 'onPress' | 'onSnooze' | 'onDismiss'>) {
+function Card({ card, offline, onPress, onSnooze, onDismiss, onChecked }: { card: InsightCard; offline: boolean } & Pick<InsightsPanelProps, 'onPress' | 'onSnooze' | 'onDismiss' | 'onChecked'>) {
   return (
     <li data-insight={card.key} className="mt-1.5 rounded-control border border-[color:var(--color-border)] bg-surface-raised px-3 py-2">
       <p className="text-body font-strong text-text">{card.line}</p>
@@ -116,6 +118,7 @@ function Card({ card, offline, onPress, onSnooze, onDismiss }: { card: InsightCa
         <Button size="sm" variant="primary" onClick={() => onPress(card, card.primary)}>{card.primary.label}</Button>
         {card.others.map(b => <Button key={b.label} size="sm" variant="secondary" onClick={() => onPress(card, b)}>{b.label}</Button>)}
         {/* Off line the marks cannot reach the server: only opening is offered (design §2-4). */}
+        {!offline && <Button size="sm" variant="ghost" onClick={() => onChecked(card)}>確認した</Button>}
         {!offline && <MoreMenu compact label="この気づきのほかの操作" items={[
           ...SNOOZE_CHOICES.map(c => ({ label: c.label, hint: 'その時まで出しません', onClick: () => onSnooze(card, c.until) })),
           { label: '要らない', hint: 'この気づきは二度と出しません（材料が変わると、別の気づきとして出ます）', onClick: () => onDismiss(card) },
@@ -138,7 +141,7 @@ function Watched({ view, tomariShown }: { view: InsightsPanelView; tomariShown: 
         <div role="dialog" aria-label="見張っているもの" data-insights-watched
           className="absolute right-0 top-full z-menu mt-1 w-72 rounded-card border border-[color:var(--color-border)] bg-surface-raised p-3 text-small text-text shadow-pop">
           <p className="font-strong">見張っているもの</p>
-          <ul className="mt-1 list-disc pl-4 text-text-muted">{INSIGHTS_WATCHED.map(w => <li key={w}>{w}</li>)}</ul>
+          <ul className="mt-1 list-disc pl-4 text-text-muted">{view.watched.map(w => <li key={w}>{w}</li>)}</ul>
           <p data-insights-consultations className="mt-1 text-text-muted">{insightsConsultationsLine(tomariShown)}</p>
           {view.checked && <p className="mt-2 text-text-muted">サーバーで {view.checked}</p>}
           <p className="mt-2 font-strong">確かめられていないもの</p>

@@ -25,6 +25,8 @@ export interface RecordSwitchesDeps {
   clock: Clock
   /** After a change: the apps it concerns read again — that member's, or (`userId` null) everyone's. No content. */
   changed?(companyId: string, userId: string | null): void
+  /** F20: the kinds for which work the company requires still runs for the member (record-switch-work.ts). Absent: none. */
+  requiredKindsFor?(companyId: string, userId: string): ReadonlySet<RecordSwitch>
 }
 
 function parsed(raw: string | null): RecordSwitchSet {
@@ -64,7 +66,14 @@ export function createRecordSwitches(deps: RecordSwitchesDeps) {
   function mine(member: Member): MyRecordSwitches {
     const company = companySet(member.companyId)
     const own = memberSet(member.companyId, member.userId)
-    return { switches: perSwitch(s => ({ ...recordSwitchAnswer(company, own, s), chosen: own[s] ?? null, companyDefault: companyDefaultOf(company, s) })) }
+    let required: ReadonlySet<RecordSwitch> = new Set()
+    try { required = deps.requiredKindsFor?.(member.companyId, member.userId) ?? required } catch { /* the note is only a note */ }
+    return {
+      switches: perSwitch(s => {
+        const answer = recordSwitchAnswer(company, own, s)
+        return { ...answer, chosen: own[s] ?? null, companyDefault: companyDefaultOf(company, s), ...(!answer.runs && required.has(s) ? { requiredRuns: true } : {}) }
+      }),
+    }
   }
 
   /** Per switch, the current members who never chose it: whose screen the company's value decides. */

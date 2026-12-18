@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ContactReplyView, ContactView } from '../../../shared/contact-card'
-import { contactLook, contactPlace, finishRequestOf, NO_REPLY_NOTE, refusalWords, undoRequestOf, type ContactButton } from './contactModel'
+import { contactLook, contactPlace, finishRequestOf, NO_REPLY_NOTE, refusalWords, STALE_DRAFT_LINE, undoRequestOf, type ContactButton } from './contactModel'
 
 const NONE = { replied_elsewhere: false, close: false, drop: false }
 const ALL = { replied_elsewhere: true, close: true, drop: true }
@@ -162,4 +162,17 @@ test('a 確認待ち contact with no 返事のお願い of the member\'s offers 
   // A 返事のお願い of theirs is open: its own buttons, not these.
   const withReply = contactLook(contact([reply({ state: 'open' })], [], { state: 'unsure', maySettle: true }))
   assert.equal(withReply.main?.kind, 'finish')
+})
+
+// One flow, one card (inbox.md): a draft the member touched and the flow outdated says so under the box; the put-away
+// drafts are offered back.
+test('the reply box\'s draft marked 古いかも gets the line under the box; put-away drafts are listed with ［戻す］', () => {
+  const stale = contactLook(contact([reply({ drafts: [{ id: 'outbound_message-ccc333', version: 2, stale: true }] })]), undefined, true)
+  assert.equal(stale.replyBox?.draftId, 'outbound_message-ccc333')
+  assert.equal(stale.staleLine, STALE_DRAFT_LINE)
+  const fresh = contactLook(contact([reply({ drafts: [{ id: 'outbound_message-ccc333', version: 2 }] })]), undefined, true)
+  assert.equal(fresh.staleLine, null)
+  const tidied = contactLook({ ...contact([reply()]), tidiedDrafts: [{ id: 'outbound_message-ddd444', version: 3 }] }, undefined, true)
+  assert.deepEqual(tidied.tidied, [{ id: 'outbound_message-ddd444', version: 3 }])
+  assert.deepEqual(contactLook(contact([reply()])).tidied, [])
 })

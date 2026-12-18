@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import { CLAUDE_LOGIN_REJECTED_WORDS } from '../shared/claude-sign-in'
 import type { ConsultationTopic } from '../shared/consultation-topics'
 import { useState } from 'react'
 import type { AiTurnItemsView } from '../shared/ai-turns'
@@ -136,6 +137,7 @@ const historyChanged = emitter<{ companyId: string; sessionId?: string; kind?: '
 const RECORD_LINKS: Record<string, string[]> = { 'rec-price': ['deal-0000bb', 'task-0000dd', 'task-0000ff'], 'rec-meeting': ['task-0000aa'] }
 const RECORD_TITLES: Record<string, string> = { 'task-0000aa': '見積書を作り直す', 'task-0000cc': '備品の発注をまとめる' }
 let signedOut = params.get('auth') === 'none'
+let loginRejected = false
 const signInCalls = { statusRoots: [] as Array<string | undefined>, startRoots: [] as Array<string | undefined> }
 ;(window as unknown as { __acbSignIn: typeof signInCalls }).__acbSignIn = signInCalls
 
@@ -421,6 +423,7 @@ installElectronAPI({
   },
   getClaudeCodeStatus: async (root) => {
     signInCalls.statusRoots.push(root)
+    if (loginRejected) return { available: true, authenticated: false, cliPath: '/usr/local/bin/claude', version: '2.1.330', error: null, checkedAt: now, signIn: { state: 'rejected', account: 'team', email: 'old@example.com', orgName: '前の会社' }, signInSupported: true }
     return signedOut
       ? { available: true, authenticated: false, cliPath: '/usr/local/bin/claude', version: 'installed', error: null, checkedAt: now, signIn: { state: 'signed-out' }, signInSupported: true }
       : { available: true, authenticated: true, cliPath: '/usr/local/bin/claude', version: '2.1.304', error: null, checkedAt: now, signIn: { state: 'signed-in', account: 'team' }, signInSupported: true }
@@ -428,6 +431,7 @@ installElectronAPI({
   startClaudeSignIn: async (root) => {
     signInCalls.startRoots.push(root)
     signedOut = false
+    loginRejected = false
     return { outcome: 'signed-in', message: 'Claude にログインできました。', signIn: { state: 'signed-in', account: 'team' } }
   },
   cancelClaudeSignIn: async () => false,
@@ -575,6 +579,7 @@ const manual = params.get('turn') === 'manual'
 let current: ReadableStreamDefaultController<Uint8Array> | null = null
 let currentSessionId: string | null = null
 let steerCount = 0
+let steerHeld: Promise<void> | null = null
 const control = {
   /** ?archive=1: what the panes reported holding, what came back from the archive, the 「（前の版）」 brought back. */
   archive: archiveCalls,
@@ -600,11 +605,15 @@ const control = {
   /** The next /api/chat refused by the server before its turn (another JSON refusal), or broken after it began. */
   refuseNext: false,
   breakNext: false,
+  /** The next turn fails as main's chat server answers a login Anthropic refuses (`CLAUDE_LOGIN_REJECTED_WORDS`). */
+  rejectLoginNext: false,
   /** The conversation the last /api/chat was for. */
   sessionId: () => currentSessionId,
   /** Metadata changes the chat asked main for (the topic taken off). */
   patches: [] as Array<Record<string, unknown>>,
   steerStatus: 'delivered' as SteerStatus,
+  /** The next /api/steer answers only when the returned function is called (the answer comes back late). */
+  holdSteer() { let go!: () => void; steerHeld = new Promise<void>(r => { go = r }); return () => { steerHeld = null; go() } },
   suggestion: null as string | null,
   open: () => current !== null,
   failNextFlush: false,
@@ -701,6 +710,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       control.refuseNext = false
       return new Response(JSON.stringify({ error: 'いまは AI が止められています。', code: 'AI_STOPPED' }), { status: 403, headers: { 'content-type': 'application/json' } })
     }
+    if (control.rejectLoginNext) {
+      control.rejectLoginNext = false
+      // Main remembers the rejection: its status now answers `rejected` with the account signed in.
+      loginRejected = true
+      const parts = [{ type: 'start' }, { type: 'error', errorText: CLAUDE_LOGIN_REJECTED_WORDS }]
+      return new Response(parts.map(p => `data: ${JSON.stringify(p)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
+    }
     if (control.breakNext) {
       control.breakNext = false
       return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"type":"start"}\n\n')); c.error(new Error('Claude Code process exited with code 1')) } }), { headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
@@ -713,6 +729,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (manual && path === '/api/steer') {
     const id = `s${++steerCount}`
+    if (steerHeld) await steerHeld
     if (control.steerStatus !== 'unavailable') control.send({ type: STEER_PART_TYPE, id: `steer-${id}`, data: { id, text: body?.text } })
     return json({ status: control.steerStatus, ...(control.steerStatus !== 'unavailable' ? { id } : {}) })
   }

@@ -22,7 +22,8 @@ export interface MinutesReviewDeps {
   tokenDigest: TokenDigest
   /**
    * Whether the member's 会議 runs by itself (「使う記録」, tasks.md): 「裏で読む」 does — without anyone to check the reading
-   * the company's business could not use it. Absent → yes.
+   * the company's business could not use it. Absent → yes. Since F20 also their やること: the review is a やること made for
+   * them by itself, so it stops with that switch too (composition.ts).
    */
   runsFor?: (companyId: string, userId: string) => boolean
 }

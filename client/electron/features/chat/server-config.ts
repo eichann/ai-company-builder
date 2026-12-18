@@ -60,6 +60,8 @@ export interface ChatServerConfigDeps {
   /** The API key in clear text (services/api-key-store.ts), read per use. */
   apiKey: () => string | undefined
   claudeCli: ClaudeCli
+  /** The sign-in the app keeps for Claude Code (services/claude-sign-in.ts): told of a turn's rejected or accepted login. */
+  claudeLogin?: { loginRejected(cwd: string | undefined): void; loginAccepted(startedAt: number): void }
   shellEnv: ShellEnvironment
   history: ChatHistoryStore
   handoffStore: HandoffStore
@@ -157,6 +159,8 @@ export interface ChatServerConfigDeps {
   madeFiles?: { note(companyId: string, conversationId: string, companyPath: string): void }
   /** A Drive put of a consultation made a new file (records/tool-providers.ts): とまり's 「作ったもの」. */
   driveMade?: RecordToolProviderDeps['driveMade']
+  /** The records tool created a record in a consultation (its success, by id): とまり's 「作ったもの」 (owner 2026-12-17 B). */
+  recordMade?: (companyId: string, conversationId: string, recordId: unknown) => void
 }
 
 function hostOf(url: string): string | undefined {
@@ -180,6 +184,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     // Unset → 'auto'. A mode the user saved explicitly is kept as-is.
     getPermissionMode: () => normalizePermissionMode(deps.config.load().permissionMode),
     isClaudeCodeAuthenticated: deps.claudeCli.isAuthenticated,
+    ...(deps.claudeLogin ? { claudeLogin: { rejected: (cwd: string | undefined) => deps.claudeLogin!.loginRejected(cwd), accepted: (startedAt: number) => deps.claudeLogin!.loginAccepted(startedAt) } } : {}),
     getClaudeCodeCliPath: deps.claudeCli.path,
     getShellEnv: deps.shellEnv.env,
     buildSystemPrompt,
@@ -197,6 +202,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
           root,
           folderKind: 'none' as const,
           getAccess: () => undefined,
+          // No shared folder, so no private folder: known empty, not unknown (a carried mark never fails closed here).
+          getPrivateFolders: () => [],
           getShelfPaths: () => deps.skillShelf?.managedPaths(companyId, root) ?? [],
           getInstructionAuthority: () => deps.privateFolders.authority(companyId),
         }
@@ -236,6 +243,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     secondOpinionAllowed: async companyId => secondOpinionAllowed(await deps.agentPolicy.refresh(companyId, { timeoutMs: 3000 })),
     // A narrowed turn (とまり's): no 「もう一方の AI に聞く」, not even told of it (its connection drops the tool too).
     secondOpinionOffered: conversationId => toolsOf(conversationId).secondOpinion,
+    // What the AI is told about sub-agents follows the conversation's own tools (chat-and-agents.md "Sub-agents").
+    ownToolsOf: conversationId => toolsOf(conversationId).ownTools,
     beforeAiTurn: deps.beforeAiTurn,
     getAgentSandbox: async (companyId, root) => {
       const policy = await deps.agentPolicy.refresh(companyId, { timeoutMs: 3000 })
@@ -268,7 +277,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         instructions: companyFilesInstructions(notDownloaded),
       }
     },
-    createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, companyRoot, department, largeContext, jobProposals, ownWords, memberMessageId, onAppCard }, signal) => {
+    createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, companyRoot, department, largeContext, jobProposals, ownWords, memberMessageId, onAppCard, onConsultationRead }, signal) => {
       // A turn that may only read (とまり's summing up): a read token, so nothing is written through it whatever is asked.
       const readOnly = narrowedReadOnly(deps.narrowing, conversationId, memberMessageId)
       const opened = await deps.records.openTurnFor(companyId, { conversationId, agent, scope: actions && !readOnly ? 'act' : 'read', ...(requireRun ? { requireRun } : {}), ...(memberTurn && actions && !readOnly ? { memberTurn } : {}), ...(renewExpired ? { renewExpired } : {}) })
@@ -281,11 +290,12 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       // A company without the shared folder: its folder is the member's own working folder (Drive's words say so).
       const workingFolder = !!companyRoot && deps.workingFolders?.has(companyRoot) === true
       const tools = toolsOf(conversationId)
-      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}) })
+      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}), ...(onConsultationRead ? { onConsultationRead } : {}) })
       const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, ...(onAppCard ? { onAppCard } : {}), workingFolder, tools, ...(reads ? { reads } : {}) })
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).
       const onRecordCreated = (made: { id: unknown; type: unknown }) => {
+        try { deps.recordMade?.(companyId, conversationId, made.id) } catch { /* the made list is a nicety */ }
         const topic = topicAfterTaskMade(deps.history.get(companyId, conversationId), made)
         if (topic && deps.history.patch(companyId, conversationId, { topicRecordId: topic })) deps.chatHistory.changed({ companyId, sessionId: conversationId, kind: 'patch' })
       }
@@ -318,7 +328,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     runSecondOpinion: (target, request) => runSecondOpinion(target, {
       ...request, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env(), claudeReady: deps.claudeCli.isAuthenticated },
     }),
-    createReferences: (company, id, signal) => new ConsultationReferences(deps.history, deps.handoffStore).forTurn(company, id, signal),
+    createReferences: (company, id, signal, onRead) => new ConsultationReferences(deps.history, deps.handoffStore).forTurn(company, id, signal, onRead),
     prepareRecovery: (company, id, messages) => recoveryContext(deps.history.get(company, id), deps.handoffStore.read(company, id), messages),
     onRecovery: (company, id, recovery) => deps.handoffs.recordRecovery(company, id, recovery),
     persistAgentSession: (company, id, session) => {

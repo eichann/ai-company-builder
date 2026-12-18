@@ -82,6 +82,11 @@ export interface OutboundMailRepository {
   setFinished(messageId: string, at: string | null): void
   /** Drafts finished before `before` whose body is not yet deleted. */
   finishedBefore(before: string, limit: number): OutboundMailRow[]
+  /**
+   * Mails not marked finished whose body is still kept, by message id after `after` (paging): the ones a draft's end
+   * reached without the mail service's finish (the inbox putting a reply draft away) are judged by their record.
+   */
+  unfinishedWithBody(after: string, limit: number): OutboundMailRow[]
   markBodyDeleted(messageId: string, at: string): void
 
   insertVersion(row: OutboundVersionRow): void
@@ -99,9 +104,9 @@ export interface OutboundMailRepository {
    * Drafts not finished (never sent or discarded), with no send under way, unknown or sent (a send row `sent` before
    * its mail was marked finished — a stop between the two writes), that still
    * keep some file's bytes and whose content has not changed since `before` (no version made at or
-   * after it): retention of idle drafts' files (outbound-mail.md "Retention").
+   * after it): retention of idle drafts' files (outbound-mail.md "Retention"). By message id after `after` (paging).
    */
-  idleDraftsWithFiles(before: string, limit: number): string[]
+  idleDraftsWithFiles(before: string, after: string, limit: number): string[]
 
   /** Addresses a person typed for this draft (「あなたが入力」). */
   typedRecipients(messageId: string): OutboundRecipientRow[]

@@ -33,7 +33,7 @@
  * practice value is never sent (`practice-real-secret`).
  */
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
-import { GOOGLE_API_HOSTS, GOOGLE_AUTHORIZE_PATH, GOOGLE_SCOPE, docsCallAllowed, driveMetadataCallAllowed, gmailCallAllowed, googleCallFeature, googleCompanyFeatureOn, isPracticeGoogleSecret, type GoogleApi, type GoogleFeature } from '../../shared/core/google'
+import { GOOGLE_API_HOSTS, GOOGLE_AUTHORIZE_PATH, GOOGLE_SCOPE, calendarCallAllowed, docsCallAllowed, driveMetadataCallAllowed, gmailCallAllowed, googleCallFeature, googleCompanyFeatureOn, isPracticeGoogleSecret, type GoogleApi, type GoogleFeature } from '../../shared/core/google'
 import { isDriveId, isDrivePickerTokenScope } from '../../shared/core/google-drive'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorGrantRow, ConnectorRepository } from '../ports/connectors'
@@ -286,6 +286,8 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     const sent = await deps.upstream.send({
       host: GOOGLE_API_HOSTS.oauth, method: 'POST', path,
       headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.byteLength), accept: 'application/json', 'accept-encoding': 'identity' },
+      // The client secret is in the form body, checked for the practice copy by the caller (`clientFor`).
+      credentialHeaders: [],
       body: (async function* () { yield body })(),
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
@@ -455,7 +457,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       if (deps.practiceGoogle && !isPracticeGoogleSecret(accessToken)) return null
       const sent = await deps.upstream.send({
         host: GOOGLE_API_HOSTS.userinfo, method: 'GET', path: '/oauth2/v3/userinfo',
-        headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json', 'accept-encoding': 'identity' },
+        headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json', 'accept-encoding': 'identity' }, credentialHeaders: ['authorization'],
         body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
       })
       if (!sent.ok || sent.response.status !== 200) return null
@@ -575,7 +577,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
 
         const sent = await deps.upstream.send({
           host, method: 'GET', path,
-          headers: { authorization: `Bearer ${token.token}`, accept: '*/*', 'accept-encoding': 'identity', range: `bytes=${req.start}-${req.end}` },
+          headers: { authorization: `Bearer ${token.token}`, accept: '*/*', 'accept-encoding': 'identity', range: `bytes=${req.start}-${req.end}` }, credentialHeaders: ['authorization'],
           body: null, allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         })
         connectors.touchGrant('google', userId, deps.clock.now())
@@ -631,17 +633,23 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       if (!host) return notSent('bad-path')
       const path = pathWithQuery(req)
       if (!path) return notSent('bad-path')
+      // The guards read the JSON that will be sent, not the value handed in (a value's `toJSON` could make it say
+      // something else once written out).
+      const jsonText = req.rawBody || req.body === undefined ? undefined : JSON.stringify(req.body)
+      const sentBody: unknown = jsonText === undefined ? undefined : JSON.parse(jsonText)
       // The one place every Gmail call passes (owner decision 2026-11-05): `gmail.modify` only ever
       // takes a thread out of the inbox or puts it back; no other Gmail write but a send.
-      if (!gmailCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: req.rawBody ? undefined : req.body, query: req.query, rawContentType: req.rawBody?.contentType })) {
+      if (!gmailCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: sentBody, query: req.query, rawContentType: req.rawBody?.contentType })) {
         return notSent('call-not-allowed')
       }
       // `drive.metadata.readonly` (the relay's owner lookup, B-H1) reads one file's owners, nothing else.
       if (!driveMetadataCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, query: req.query })) return notSent('call-not-allowed')
       // `documents` (the relay's Docs calls, U2') reads one Doc or sends one batchUpdate; no Docs write under another scope.
       if (!docsCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope })) return notSent('call-not-allowed')
+      // `calendar.events` (予定を入れる) creates or deletes one event of ACB's own, never a guest; no calendar write under another scope.
+      if (!calendarCallAllowed({ api: req.api, method: req.method, path: req.path, scope: req.scope, body: req.rawBody ? null : sentBody, query: req.query })) return notSent('call-not-allowed')
       const isRead = req.method === 'GET'
-      const body = req.rawBody ? req.rawBody.bytes : req.body === undefined ? null : new TextEncoder().encode(JSON.stringify(req.body))
+      const body = req.rawBody ? req.rawBody.bytes : jsonText === undefined ? null : new TextEncoder().encode(jsonText)
       const contentType = req.rawBody ? req.rawBody.contentType : 'application/json'
       let retriedAfter401 = false
       for (let attempt = 0; ; attempt++) {
@@ -663,7 +671,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
         const headers: Record<string, string> = { authorization: `Bearer ${token.token}`, accept: 'application/json', 'accept-encoding': 'identity' }
         if (body) { headers['content-type'] = contentType; headers['content-length'] = String(body.byteLength) }
         const sent = await deps.upstream.send({
-          host, method: req.method, path, headers,
+          host, method: req.method, path, headers, credentialHeaders: ['authorization'],
           body: body ? (async function* () { yield body })() : null,
           allowPrivateHosts: [], signal: req.signal ?? new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         })

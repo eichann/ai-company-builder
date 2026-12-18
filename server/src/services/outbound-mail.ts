@@ -44,7 +44,8 @@ import {
 } from '../../shared/core/mail'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../shared/core/minutes'
-import type { LedgerValue } from '../../shared/core/record-ledger'
+import { OUTBOUND_CHANNEL_WORDS } from '../../shared/core/outbound-words'
+import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { Clock, IdGenerator } from '../ports/clock'
@@ -66,11 +67,23 @@ import { RECORDS_DISABLED } from './records'
 import { findMeetingOutput } from './meeting-outputs'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../shared/core/meeting-outputs'
 import { createSourceSlots, type SourceSlots } from './source-slots'
-import { fieldsOf, mailThreadIdOf, threadPointerOf, type ThreadPointer } from './threads'
+import { fieldsOf, mailThreadIdOf, replyPointerOf, type ThreadPointer } from './threads'
 import { implementsInterface } from '../../shared/core/record-types'
+import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../shared/core/reply-schedule'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
+/** A draft's record in one of these has ended (the type's final states): its body goes `MAIL_BODY_RETENTION_DAYS` later. */
+export const ENDED_STATES: ReadonlySet<string> = new Set(['sent', 'discarded'])
+/** When a record now in `state` moved into it (its newest entry into that state from another), or null when `state` is no ending. */
+export function endedAtOf(ledger: readonly LedgerEntry[], state: string | null): string | null {
+  if (state === null || !ENDED_STATES.has(state)) return null
+  for (let i = ledger.length - 1; i >= 0; i--) {
+    const e = ledger[i]
+    if (e.toState === state && e.fromState !== state) return e.at
+  }
+  return null
+}
 /**
  * How long the files' bytes of a draft nobody changed stay on the server (owner decision 2026-12-14,
  * audit 2026-12-05 中12: no size quota, but no copy kept forever). Counted from the draft's last
@@ -95,24 +108,29 @@ const MAIL_NARROWER_PLACE_REFUSED = 'この下書きは、もとの記録を見�
 /** A list-only draft that also comes from a record some of that list cannot read (names neither). */
 const MAIL_LIST_WIDER_REFUSED = 'もとの記録の中に、この下書きを見る人たちの一部が見られないものがあるため、下書きを作れません。どの記録についてのメールかを見直してください。'
 export const MAIL_NOT_FOUND = { error: 'メールの下書きが見つかりません', code: 'MAIL_NOT_FOUND' }
-export const MAIL_UNKNOWN_TEXT = '届いたか分かりません。Gmail の送信済みを確かめてください。'
+export const MAIL_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.email.unknown
 /**
  * A send of a version with files from an app that did not show them (a released app knows no
  * attachments: it echoes the hash but never lists the files). Said so that such an app's card,
  * which shows the server's sentence as is, tells the person what to do.
  */
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
-/** The daily send limit reached (outbound-mail.md "Daily send limit"): how many today and when it opens again. */
-const dailyLimitText = (sentToday: number) => `今日はもう ${sentToday} 通送りました。1日に送れる数を超えるため、明日 0:00 からまた送れます。何も送っていません。`
+/**
+ * The daily send limit reached (outbound-mail.md "Daily send limit"): how many sends were started today — every attempt
+ * counts, one that did not go out too (audit 2026-12-17 H07), so it never says they were all sent — and when it opens again.
+ */
+const dailyLimitText = (startedToday: number) => `今日は ${startedToday} 回送ろうとしました（届かなかったものも数えます）。1日に送れる回数を超えるため、明日 0:00 からまた送れます。何も送っていません。`
 /**
  * Why a file's bytes are gone, by the rule that took them (shown on the card, the download and the send; the AI reads it
- * too): deleted while the mail was not finished → the idle draft's rule; else the finished mail's, sent or discarded.
+ * too): deleted while the mail had not ended or before the ended mail's 30 days were over (`endedAt` null, or the deletion
+ * earlier than 30 days after it — only the idle draft's rule deletes then) → the idle draft's rule; else the ended mail's,
+ * sent or discarded.
  */
 const FILE_GONE_AFTER_SENT_TEXT = 'このファイルは、送ってから30日たったためサーバーから消しました（Gmail の送信済みには残っています）。'
 const FILE_GONE_AFTER_DISCARD_TEXT = 'このファイルは、下書きを捨ててから30日たったためサーバーから消しました。'
 const FILE_GONE_IDLE_DRAFT_TEXT = `このファイルは、下書きが${MAIL_DRAFT_FILE_RETENTION_DAYS}日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。`
-function fileGoneText(mail: OutboundMailRow, state: string, deletedAt: string | null): string {
-  if (mail.finishedAt === null || (deletedAt !== null && deletedAt < mail.finishedAt)) return FILE_GONE_IDLE_DRAFT_TEXT
+function fileGoneText(endedAt: string | null, state: string, deletedAt: string | null): string {
+  if (endedAt === null || (deletedAt !== null && Date.parse(deletedAt) < Date.parse(endedAt) + MAIL_BODY_RETENTION_DAYS * DAY_MS)) return FILE_GONE_IDLE_DRAFT_TEXT
   return state === 'sent' ? FILE_GONE_AFTER_SENT_TEXT : FILE_GONE_AFTER_DISCARD_TEXT
 }
 const ATTACHMENT_CHANGED_TEXT = '付いているファイルが、確かめたときのものと違っています。もう一度確かめてください。何も送っていません。'
@@ -151,6 +169,11 @@ export interface OutboundMailDeps {
    * 「返事を待つ」 needs the inbox to see their answer, so it is offered only then. Absent → on.
    */
   inboxOn?: (companyId: string) => boolean
+  /**
+   * Whether her reply to this 来た連絡, sent now, would put its meeting time on her calendar (the inbox's
+   * `replyTimeWouldBePut`; audit H04: the card promises the calendar only then). Absent → no (fails closed).
+   */
+  scheduleOnCalendar?: (companyId: string, userId: string, interactionId: string, recipients: readonly string[]) => boolean
   /** sha256 hex of a text (the refs; not a secret). */
   digest: (text: string) => string
   /** sha256 hex of bytes (an attachment's fingerprint); without it no file can be attached. */
@@ -225,10 +248,17 @@ export interface ReplySent {
   references: string[]
   occurredAt: string
   from: string
+  /** Who the reply was sent to (mail: the verified recipients; chat: none) — so the inbox knows it answered the sender. */
+  to: string[]
+  /**
+   * The meeting time the sent version settles, as its AI chose it from her free time (inbox.md "A meeting time the AI
+   * chose for a reply"); null when that version is a person's (she edited it), a proposal, or none was given.
+   */
+  schedule: DraftSchedule | null
 }
 
 const CHAT_REPLY_TITLE = 'Slack の返事'
-const CHAT_UNKNOWN_TEXT = '届いたか分かりません。Slack のスレッドを確かめてください。'
+const CHAT_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.slack.unknown
 const SLACK_CONSENT = '返事を Slack に送るには、Slack で「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。'
 const SLACK_TURNED_OFF = '「返事を送る」をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。'
 const SLACK_UNAVAILABLE = 'いまは Slack に返事を送れません（止められているか、つながりません）。何も送っていません。'
@@ -304,8 +334,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
   /** The 連絡's thread pointer and its own message id. */
   function pointerOf(companyId: string, interactionId: string): { pointer: ThreadPointer | null; messageId: string | null } {
-    const { fields } = fieldsOf(companyData.forCompany(companyId), interactionId)
-    return { pointer: threadPointerOf(fields), messageId: typeof fields.message_id === 'string' ? fields.message_id : null }
+    const handle = companyData.forCompany(companyId)
+    const { fields } = fieldsOf(handle, interactionId)
+    // A Slack DM flow's reply goes under its newest message (inbox.md "One flow, one card").
+    return { pointer: replyPointerOf(handle, interactionId, fields), messageId: typeof fields.message_id === 'string' ? fields.message_id : null }
   }
 
   /** The reply's mail thread in the member's own mailbox, read now (null: cannot be read). */
@@ -501,6 +533,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (typeof c.body === 'string') body = c.body
       } catch { /* shown without a body */ }
     }
+    const schedule = scheduleIn(payload.canonical)
     const sentDomains = sentDomainsFor(member)
     const internal = internalDomains(companyId, mail.fromEmail)
     const shown = (r: OutboundRecipientRow): MailRecipientView => ({
@@ -514,6 +547,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       channel: fields.channel === 'slack' ? 'slack' : 'email',
       interactionId: interactionOf(companyId, mail.messageId),
       from: mail.fromEmail,
+      byMe: mail.authorId === member.userId,
       to: v.to.map(shown),
       cc: v.cc.map(shown),
       subject,
@@ -527,6 +561,17 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       lastChangedBy: v.actorKind,
       updatedAt: s.updatedAt,
       attachments: attachmentViews(companyId, mail, s.state ?? '', v.attachments ?? []),
+      ...(schedule ? { schedule } : {}),
+      // Only her own draft, only with a time the rule still takes now: whether sending it would put it on her calendar (audit H04).
+      ...(schedule && s.state === 'draft' && mail.authorId === member.userId ? {
+        scheduleOnCalendar: (() => {
+          const interactionId = interactionOf(companyId, mail.messageId)
+          if (interactionId === null) return false
+          if (!draftScheduleSlot(schedule, { timeZone: DEFAULT_COMPANY_TIME_ZONE, nowMs: deps.clock.nowMs() }).ok) return false
+          const recipients = [...v.to, ...v.cc].map(r => r.email)
+          return deps.scheduleOnCalendar?.(companyId, member.userId, interactionId, recipients) ?? false
+        })(),
+      } : {}),
       ...(offersAwait(companyId, mail.messageId, fields) ? {
         awaitReply: {
           expected: fields.expects_reply === true,
@@ -537,12 +582,21 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
   }
 
+  /**
+   * When the mail ended (sent or discarded), or null while it has not: the mail service's own finish (`finished_at`), else
+   * — a draft another writer ended, the inbox putting a reply draft away — its record's move into the ending state it is in
+   * now (`endedAtOf`).
+   */
+  function endedAt(companyId: string, mail: OutboundMailRow, state: string | null): string | null {
+    return mail.finishedAt ?? endedAtOf(companyData.forCompany(companyId).records.ledger(mail.messageId), state)
+  }
+
   /** A version's files as shown: name, size, sha256 and whether the bytes were deleted (retention). */
   function attachmentViews(companyId: string, mail: OutboundMailRow, state: string, list: readonly MailAttachment[]): MailAttachmentView[] {
     if (list.length === 0) return []
     const deleted = new Map(companyData.forCompany(companyId).outbound.deletedAttachmentBytes(mail.messageId).map(r => [r.sha256, r.deletedAt]))
     return list.map(a => deleted.has(a.sha256)
-      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(mail, state, deleted.get(a.sha256) ?? null) }
+      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(endedAt(companyId, mail, state), state, deleted.get(a.sha256) ?? null) }
       : { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: false })
   }
 
@@ -615,10 +669,36 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { meetingId: meeting?.id ?? null, bundleId: bundle?.id ?? null, interactionId: interaction?.id ?? null, taskId: task?.id ?? null, meeting, bundle, interaction, task }
   }
 
+  /** The meeting time a version's fixed content settles (`MailContent.schedule`), or none. */
+  function scheduleIn(canonical: string | null): DraftSchedule | null {
+    if (canonical === null) return null
+    try {
+      const s = (JSON.parse(canonical) as { schedule?: unknown }).schedule
+      if (s === undefined) return null
+      const parsed = parseDraftSchedule(s)
+      return 'error' in parsed ? null : parsed
+    } catch { return null }
+  }
+
   /** The drafting AI's mark 「返事が来るはず」 (absent = no; an older app never sends it). */
   function expectsReplyOf(body: Record<string, unknown>): boolean | Refusal | undefined {
     if (body.expectsReply === undefined) return undefined
     return typeof body.expectsReply === 'boolean' ? body.expectsReply : bad('expectsReply: true when the mail asks something the other side should answer')
+  }
+
+  /**
+   * The meeting time the drafting AI chose for a reply (`calendar_free_slots`' `chosen`): only the AI's, only on a reply to
+   * a 連絡, a time the settled-slot rule takes now (`draftScheduleSlot`); absent / null = none (proposals carry none).
+   */
+  function draftScheduleOf(body: Record<string, unknown>, actor: ActorInput, isReply: boolean): DraftSchedule | null | Refusal {
+    if (body.schedule === undefined || body.schedule === null) return null
+    if (actor.kind !== 'ai') return bad('schedule: only the drafting AI gives the meeting time it chose', 'MAIL_INVALID')
+    if (!isReply) return bad('schedule: only a reply to a 連絡 settles a meeting time', 'MAIL_INVALID')
+    const parsed = parseDraftSchedule(body.schedule)
+    if ('error' in parsed) return bad(parsed.error, 'MAIL_INVALID')
+    const slot = draftScheduleSlot(parsed, { timeZone: DEFAULT_COMPANY_TIME_ZONE, nowMs: deps.clock.nowMs() })
+    if (!slot.ok) return bad(`schedule: この日時は予定に入れられません（${slot.why}）。calendar_free_slots で選び直してください`, 'MAIL_INVALID')
+    return parsed
   }
 
   /** Resolve refs: from `known` first (kept from the current version), else from fresh sources (read once, lazily). */
@@ -644,9 +724,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { to, cc, still: () => rightsOf([...to, ...cc]) }
   }
 
-  function contentCheck(from: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[], subject: unknown, body: unknown, reply?: MailReplyHeaders, attachments: readonly MailAttachment[] = []): { canonical: string; subject: string } | Refusal {
+  function contentCheck(from: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[], subject: unknown, body: unknown, reply?: MailReplyHeaders, attachments: readonly MailAttachment[] = [], schedule: DraftSchedule | null = null): { canonical: string; subject: string } | Refusal {
     if (typeof subject !== 'string' || typeof body !== 'string') return bad('subject and body: text', 'MAIL_INVALID')
-    const content = { from, to: to.map(r => r.email), cc: cc.map(r => r.email), subject, body, ...(reply ? { reply } : {}), attachments }
+    const content = { from, to: to.map(r => r.email), cc: cc.map(r => r.email), subject, body, ...(reply ? { reply } : {}), attachments, schedule }
     const problems = mailContentProblems(content)
     if (problems.length > 0) return bad(problems[0], 'MAIL_INVALID', { problems })
     return { canonical: mailContentCanonical(content), subject: subject.normalize('NFC') }
@@ -871,7 +951,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const row = handle.outbound.attachment(d.mail.messageId, f.sha256)
       const bytes = row?.bytes ?? null
       // Deleted by retention (an idle draft's files): said so, not as a changed file.
-      if (row && !bytes) return refuse('conflict', `${fileGoneText(d.mail, d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
+      if (row && !bytes) return refuse('conflict', `${fileGoneText(endedAt(member.companyId, d.mail, d.state), d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
       if (!bytes || !deps.digestBytes || bytes.byteLength !== f.size || deps.digestBytes(bytes) !== f.sha256 || !looksLikePdf(bytes)) {
         logError('outbound-mail', 'attachment does not match its version', undefined, { message: d.mail.messageId })
         return refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
@@ -956,7 +1036,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const interactionId = interactionOf(member.companyId, mail.messageId)
     const ownId = sendId ? ourMessageId(sendId, mail.fromEmail) : null
     // A reply belongs to its 連絡's thread (one interaction per thread, inbox.md): the inbox hears it; no new receipt.
-    if (interactionId) tellReplySent(member, interactionId, 'email', ownId, gmailId ? `gmail:${gmailId}` : null, at, mail.fromEmail)
+    if (interactionId) tellReplySent(member, interactionId, mail.messageId, 'email', ownId, gmailId ? `gmail:${gmailId}` : null, at, mail.fromEmail, recipients)
     else {
       const waiting = awaiting.waitDay && ownId ? { messageId: ownId, threadId: awaiting.threadId } : null
       const receipt = recordInteraction(member, mail, at, gmailId, recipients, waiting)
@@ -982,11 +1062,17 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** The Message-ID ACB gives a mail it sends (known afterwards, for the inbox's thread). */
   const ourMessageId = (sendId: string, from: string) => `<acb.${sendId.replace(/[^A-Za-z0-9.-]/g, '')}@${emailDomain(from)}>`
 
-  function tellReplySent(member: Member, interactionId: string, channel: 'email' | 'chat', messageId: string | null, sourceRef: string | null, at: string, from: string) {
+  /** The meeting time the content that went out settles (its fixed content; only its AI gives one). */
+  function sentSchedule(companyId: string, outboundId: string): DraftSchedule | null {
+    return scheduleIn(deps.payloads.current(companyId, KIND, outboundId)?.canonical ?? null)
+  }
+
+  function tellReplySent(member: Member, interactionId: string, outboundId: string, channel: 'email' | 'chat', messageId: string | null, sourceRef: string | null, at: string, from: string, to: string[] = []) {
     const own = pointerOf(member.companyId, interactionId).messageId
     if (!own || !messageId) return
     const reply: ReplySent = {
-      companyId: member.companyId, userId: member.userId, interactionId, channel, messageId, sourceRef: sourceRef ?? `acb:${messageId}`, references: [own], occurredAt: at, from,
+      companyId: member.companyId, userId: member.userId, interactionId, channel, messageId, sourceRef: sourceRef ?? `acb:${messageId}`, references: [own], occurredAt: at, from, to,
+      schedule: sentSchedule(member.companyId, outboundId),
     }
     for (const listen of replyListeners) {
       try { listen(reply) } catch (err) { logError('outbound-mail', 'reply listener failed', err) }
@@ -1060,7 +1146,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: mail.messageId, reason: moved.reason })
     companyData.forCompany(member.companyId).outbound.setFinished(mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
-    if (interactionId && ts) tellReplySent(member, interactionId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)
+    if (interactionId && ts) tellReplySent(member, interactionId, mail.messageId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)
     const view = viewOf(member, mail, mail.messageId)
     return view ? ok({ outcome: 'sent', draft: view }) : notFound()
   }
@@ -1185,11 +1271,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     ...(ctx.taskId ? { task: [ctx.taskId] } : {}),
   })
 
-  function chatCheck(from: string, ref: { channelId: string; threadTs: string }, body: unknown): { canonical: string } | Refusal {
+  function chatCheck(from: string, ref: { channelId: string; threadTs: string }, body: unknown, schedule: DraftSchedule | null = null): { canonical: string } | Refusal {
     if (typeof body !== 'string') return bad('body: text', 'MAIL_INVALID')
     const problems = chatReplyProblems({ body })
     if (problems.length > 0) return bad(problems[0], 'MAIL_INVALID', { problems })
-    return { canonical: chatReplyCanonical({ from, channelId: ref.channelId, threadTs: ref.threadTs, body }) }
+    return { canonical: chatReplyCanonical({ from, channelId: ref.channelId, threadTs: ref.threadTs, body, schedule }) }
   }
 
   /** A Slack reply's draft: no recipients, no subject; the thread fixed with it. */
@@ -1198,7 +1284,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (given(body.toRefs) || given(body.ccRefs)) return bad('Slack への返事には宛先がありません（スレッドに返します）。', 'MAIL_INVALID')
     const from = fromOf(member)
     if (!from) return notFound()
-    const checked = chatCheck(from, ref, body.body)
+    const schedule = draftScheduleOf(body, actor, true)
+    if (schedule !== null && 'ok' in schedule) return schedule
+    const checked = chatCheck(from, ref, body.body, schedule)
     if ('ok' in checked) return checked
     const messageId = `outbound_message-${deps.ids.newToken().slice(0, 16)}`
     const at = deps.clock.now()
@@ -1353,6 +1441,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (pointer?.kind === 'chat') return createChatReply(asked, actor, body, ctx, pointer)
       const expects = expectsReplyOf(body)
       if (expects !== undefined && typeof expects !== 'boolean') return expects
+      const schedule = draftScheduleOf(body, actor, ctx.interactionId !== null)
+      if (schedule !== null && 'ok' in schedule) return schedule
       const to = refList(body.toRefs, MAIL_LIMITS.to, 'toRefs')
       if (!Array.isArray(to)) return to
       const cc = refList(body.ccRefs, MAIL_LIMITS.cc, 'ccRefs')
@@ -1374,7 +1464,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const again = contextOf(member, body)
       if ('ok' in again) return again
       if (again.meetingId !== ctx.meetingId || again.bundleId !== ctx.bundleId || again.interactionId !== ctx.interactionId || again.taskId !== ctx.taskId) return notFound()
-      const checked = contentCheck(from, resolved.to, resolved.cc, body.subject, body.body, reply)
+      const checked = contentCheck(from, resolved.to, resolved.cc, body.subject, body.body, reply, [], schedule)
       if ('ok' in checked) return checked
       const handle = companyData.forCompany(member.companyId)
       // A meeting's mail made once (minutes.md "Outputs made once"): the member's own draft of this meeting with
@@ -1446,6 +1536,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (ccRefs !== null && !Array.isArray(ccRefs)) return ccRefs
       const expects = expectsReplyOf(body)
       if (expects !== undefined && typeof expects !== 'boolean') return expects
+      const schedule = draftScheduleOf(body, actor, interactionOf(member.companyId, d.mail.messageId) !== null)
+      if (schedule !== null && 'ok' in schedule) return schedule
       if (d.state !== 'draft') return refuse('conflict', 'この下書きはもう直せません。', { code: 'NOT_DRAFT', state: d.state })
       const handle = companyData.forCompany(member.companyId)
       const accepted = acceptedSend(member.companyId, d.mail.messageId)
@@ -1460,7 +1552,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (d.fields.channel === 'slack') {
         if ((toRefs?.length ?? 0) > 0 || (ccRefs?.length ?? 0) > 0) return bad('Slack への返事には宛先がありません（スレッドに返します）。', 'MAIL_INVALID')
         if (!old.thread || !old.from) return notFound()
-        const chatChecked = chatCheck(old.from, { channelId: old.thread.channel, threadTs: old.thread.ts }, body.body ?? old.body)
+        // A version settles a meeting time only when given with it: a person's edit (or the AI's without one) settles none.
+        const chatChecked = chatCheck(old.from, { channelId: old.thread.channel, threadTs: old.thread.ts }, body.body ?? old.body, schedule)
         if ('ok' in chatChecked) return chatChecked
         return newVersion(member, actor, d, version, chatChecked.canonical, '', [], [])
       }
@@ -1474,7 +1567,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!ownDraft(now, messageId)) return notFound()
       // A reply keeps the thread it was drafted for, every edit the files attached (the hash covers both).
       const kept = current.attachments ?? []
-      const checked = contentCheck(d.mail.fromEmail, resolved.to, resolved.cc, body.subject ?? old.subject, body.body ?? old.body, old.reply, kept)
+      const checked = contentCheck(d.mail.fromEmail, resolved.to, resolved.cc, body.subject ?? old.subject, body.body ?? old.body, old.reply, kept, schedule)
       if ('ok' in checked) return checked
       const mark: Record<string, LedgerValue> = expects !== undefined && offersAwait(member.companyId, d.mail.messageId, d.fields) ? { expects_reply: expects } : {}
       return newVersion(now, actor, d, version, checked.canonical, checked.subject, resolved.to, resolved.cc, mark, { list: kept })
@@ -1542,7 +1635,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const named = handle.outbound.version(d.mail.messageId, version)?.attachments?.find(a => a.sha256 === sha256)
       if (!named) return ATTACHMENT_NOT_FOUND()
       const row = handle.outbound.attachment(d.mail.messageId, sha256)
-      if (!row?.bytes) return refuse('gone', fileGoneText(d.mail, d.state, row?.bytesDeletedAt ?? null), { code: 'ATTACHMENT_GONE' })
+      if (!row?.bytes) return refuse('gone', fileGoneText(endedAt(member.companyId, d.mail, d.state), d.state, row?.bytesDeletedAt ?? null), { code: 'ATTACHMENT_GONE' })
       return ok({ name: named.name, bytes: row.bytes })
     },
 
@@ -1584,7 +1677,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const d = ownDraft(member, messageId)
       if (!d) return notFound()
       const body = isObj(rawBody) ? rawBody : {}
-      if (typeof body.sent !== 'boolean') return bad('sent: true (it is in Gmail\'s sent mail) or false')
+      if (typeof body.sent !== 'boolean') return bad('sent: true (it went out: Gmail\'s sent mail or the Slack thread has it) or false')
       if (d.state !== 'unknown') return refuse('conflict', 'この下書きは、結果を確かめる状態ではありません。', { code: 'NOT_UNKNOWN', state: d.state })
       const handle = companyData.forCompany(member.companyId)
       const last = handle.outbound.lastSend(d.mail.messageId)
@@ -1677,24 +1770,61 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       let draftFiles = 0
       for (const companyId of deps.companyIds()) {
         const outbound = companyData.forCompany(companyId).outbound
+        // `still`: asked again inside the transaction (another process may have brought the draft back since it was read).
+        const clear = (messageId: string, still: () => boolean = () => true) => {
+          const done = deps.transactions.run(() => {
+            if (!still()) return false
+            deps.payloads.clearBodies(companyId, KIND, [messageId])
+            // The files' bytes go with the body; their names, sizes and sha256 stay in the versions.
+            outbound.deleteAttachmentBytes(messageId, at)
+            outbound.markBodyDeleted(messageId, at)
+            return true
+          })
+          if (done) deleted++
+        }
         for (;;) {
           const due = outbound.finishedBefore(cutoff, CLEANUP_CHUNK)
-          for (const m of due) {
-            deps.transactions.run(() => {
-              deps.payloads.clearBodies(companyId, KIND, [m.messageId])
-              // The files' bytes go with the body; their names, sizes and sha256 stay in the versions.
-              outbound.deleteAttachmentBytes(m.messageId, at)
-              outbound.markBodyDeleted(m.messageId, at)
-            })
-            deleted++
-          }
+          for (const m of due) clear(m.messageId)
           if (due.length < CLEANUP_CHUNK) break
         }
+        // A draft that ended without the mail service's finish — the inbox put it away (「もう返した」, her reply seen in
+        // the thread, the flow moved on) or any other writer: its record is in an ending state (`ENDED_STATES`) and its move
+        // into it starts the clock (`endedAtOf`: a later write that changes no state does not; a draft brought back is a
+        // draft again and kept). Every way a draft ends is a record transition, so this covers them all — also the drafts
+        // ended before this rule, with no clean-up step.
+        const records = companyData.forCompany(companyId).records
+        const states = (ids: string[]) => new Map(records.states(ids).map(r => [r.recordId, r.state]))
+        const endedBefore = (messageId: string, state: string | null) => {
+          // The state first: a draft still open costs no ledger read.
+          if (state === null || !ENDED_STATES.has(state)) return false
+          const ended = endedAtOf(records.ledger(messageId), state)
+          return ended !== null && ended < cutoff
+        }
+        for (let after = ''; ;) {
+          const page = outbound.unfinishedWithBody(after, CLEANUP_CHUNK)
+          const now = states(page.map(m => m.messageId))
+          for (const m of page) {
+            if (endedBefore(m.messageId, now.get(m.messageId) ?? null)) {
+              clear(m.messageId, () => endedBefore(m.messageId, states([m.messageId]).get(m.messageId) ?? null))
+            }
+          }
+          if (page.length < CLEANUP_CHUNK) break
+          after = page[page.length - 1].messageId
+        }
         // Rows are per draft (company, message, sha256): the same file in another draft is that draft's own copy, judged by its own clock.
-        for (;;) {
-          const idle = outbound.idleDraftsWithFiles(idleCutoff, CLEANUP_CHUNK)
-          for (const messageId of idle) draftFiles += outbound.deleteAttachmentBytes(messageId, at)
+        // A draft that ended is not idle while its body is kept: its files go with its body, 30 days after it ended (above),
+        // as a discarded one's. One whose body is gone some other way (an operator's erasure) is idle again: nothing else
+        // would ever take its files.
+        for (let after = ''; ;) {
+          const idle = outbound.idleDraftsWithFiles(idleCutoff, after, CLEANUP_CHUNK)
+          const now = states(idle)
+          for (const messageId of idle) {
+            const state = now.get(messageId) ?? null
+            const waitsForBody = state !== null && ENDED_STATES.has(state) && outbound.mail(messageId)?.bodyDeletedAt === null
+            if (!waitsForBody) draftFiles += outbound.deleteAttachmentBytes(messageId, at)
+          }
           if (idle.length < CLEANUP_CHUNK) break
+          after = idle[idle.length - 1]
         }
       }
       return { deleted, draftFiles }

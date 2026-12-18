@@ -415,6 +415,9 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults` }), MEMBERS),
   r('PUT /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  // 会社が必須にする仕事 (F20): owner / admin only, before the body; no object id in the URL (an id in the body is a work of this company only).
+  r('GET /api/companies/:companyId/required-work', w => ({ path: `${C(w)}/required-work` }), [200, 200, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/required-work', w => ({ path: `${C(w)}/required-work`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/record-use', w => ({ path: `${C(w)}/record-use`, body: {} }), [400, 400, 403, 403, 404, 401]),
   // 見られる人 (records.md "Who can see it"): any member, only what they read is answered.
   r('POST /api/companies/:companyId/viewers', w => ({ path: `${C(w)}/viewers`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
@@ -491,6 +494,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/insights-review', w => ({ path: `${C(w)}/me/insights-review` }), [200, 200, 200, 200, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/snooze', w => ({ path: `${C(w)}/me/insights/x/snooze`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/dismiss', w => ({ path: `${C(w)}/me/insights/x/dismiss`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/me/insights/:key/checked', w => ({ path: `${C(w)}/me/insights/x/checked`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/me/insights/:key/acted', w => ({ path: `${C(w)}/me/insights/x/acted`, body: {} }), [400, 400, 400, 400, 404, 401]),
   // 「決めること」 of the new inbox (decide-list.md): any member, their own only; read only.
   r('GET /api/companies/:companyId/me/decide', w => ({ path: `${C(w)}/me/decide` }), [200, 200, 200, 200, 404, 401]),
@@ -689,6 +693,8 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/google/drive/trusted-folders', w => ({ path: `${C(w)}/me/google/drive/trusted-folders` }), MEMBERS, 'only the caller\'s own trusted folders (google-drive-audience.test.ts)'),
   r('DELETE /api/companies/:companyId/me/google/drive/trusted-folders/:folderId', w => ({ path: `${C(w)}/me/google/drive/trusted-folders/fake-folder-nosuch-0001` }), [404, 404, 404, 404, 404, 401], 'the member\'s own trust only (google-drive-audience.test.ts)'),
   r('GET /api/companies/:companyId/me/google/drive/view/:fileId', w => ({ path: `${C(w)}/me/google/drive/view/fake-video-nosuch-0001` }), [403, 403, 403, 403, 404, 401], 'session only; the member\'s own view pick (google-drive-stream.test.ts); Google is not set up here: GOOGLE_STOPPED'),
+  // The member's AI asks when the member is taken (calendar.md "Free slots for the AI"): its own calendar only, times only.
+  r('GET /api/records-ai/calendar/busy', () => ({ path: '/api/records-ai/calendar/busy' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('GET /api/records-ai/google/drive/status', () => ({ path: '/api/records-ai/google/drive/status' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/google/drive/read', () => ({ path: '/api/records-ai/google/drive/read', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/google/drive/put', () => ({ path: '/api/records-ai/google/drive/put', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
@@ -787,6 +793,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/inbox/items/:recordId/contact', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/contact` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/inbox/items/:recordId/finish', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/finish`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/inbox/items/:recordId/finish/undo', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/finish/undo`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/inbox/items/:recordId/drafts/:draftId/restore', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/drafts/outbound_message-nosuch01/restore`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/records-ai/inbox/items/:recordId', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/inbox/items/:recordId/judgement', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01/judgement', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/inbox/items/:recordId/reply-check', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01/reply-check', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
@@ -966,6 +973,7 @@ const CROSS: CrossRow[] = [
   // 気づき: a key names a record; another company's is a key about a record that exists nowhere.
   x('POST /api/companies/:companyId/me/insights/:key/snooze', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/snooze`, body: { until: 'tomorrow' } }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/me/insights/:key/dismiss', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/dismiss`, body: {} }), w => w.other.record, 'deal-nosuch01'),
+  x('POST /api/companies/:companyId/me/insights/:key/checked', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/checked`, body: {} }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/me/insights/:key/acted', (w, id) => ({ path: `${C(w)}/me/insights/asked_not_accepted:${id}:v1/acted`, body: { action: 'openRecord' } }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/records/item/:recordId/actions/:action', (w, id) => ({ path: `${C(w)}/records/item/${id}/actions/start`, body: { expectedVersion: 0 } }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/records/item/:recordId/undo', (w, id) => ({ path: `${C(w)}/records/item/${id}/undo`, body: { version: 1, expectedVersion: 1 } }), w => w.other.record, 'deal-nosuch01'),
@@ -1106,6 +1114,7 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/inbox/items/:recordId/contact', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/contact` }), w => w.other.record, 'interaction-nosuch01'),
   x('POST /api/companies/:companyId/inbox/items/:recordId/finish', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/finish`, body: { interaction: { expectedVersion: 1 }, replyRequest: { id: 'reply_request-nosuch01', expectedVersion: 1, action: 'close' } } }), w => w.other.record, 'interaction-nosuch01'),
   x('POST /api/companies/:companyId/inbox/items/:recordId/finish/undo', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/finish/undo`, body: { replyRequest: { id: 'reply_request-nosuch01', version: 2, expectedVersion: 2 } } }), w => w.other.record, 'interaction-nosuch01'),
+  x('POST /api/companies/:companyId/inbox/items/:recordId/drafts/:draftId/restore', (w, id) => ({ path: `${C(w)}/inbox/items/${id}/drafts/outbound_message-nosuch01/restore`, body: { expectedVersion: 1 } }), w => w.other.record, 'interaction-nosuch01'),
   // lane B ▲
   // lane C ▼
   x('GET /api/companies/:companyId/plugins/:pluginId/package/:version', (w, id) => ({ path: `${C(w)}/plugins/${id}/package/0.1.0` }), w => w.other.plugin, 'no-such-plugin'),

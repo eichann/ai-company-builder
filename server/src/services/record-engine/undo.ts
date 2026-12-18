@@ -1,5 +1,5 @@
 /** Reversing an earlier ledger entry with a new one (records.md "The state engine"). */
-import { undoableByAssignee } from '../../../shared/core/core-types'
+import { undoableByAssignee, undoOnlyByAssignee } from '../../../shared/core/core-types'
 import { AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_UNDO_WINDOW_MS, aiAskedNeedsSetting, aiOnRequestField, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ACT_TOGETHER_MAX, AskedLimitReached, VERSION_CONFLICT_TEXT, withStep, writeAllOrNone, type PreparedWrite } from './act'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
@@ -132,6 +132,10 @@ export function undoing(ctx: EngineContext) {
       // that left the mailbox inbox, or taking it out there — each told with ［元に戻す］).
       const assigneeMay = undoableByAssignee(row.type, target, now.fields.assignee, member.userId)
       let undoNeedsSetting = false
+      // Her own calendar's event: only she takes it back (its undo deletes it with her permission).
+      if (undoOnlyByAssignee(row.type, target.action) && !assigneeMay) {
+        return refuse('forbidden', '本人のカレンダーの予定なので、本人だけが取り消せます', { code: 'NOT_ALLOWED' })
+      }
       if (askedTurn) {
         // The inbox's own entries its assignee may take back put mail back in Gmail: the person's ［元に戻す］ only.
         if (assigneeMay) return refuse('forbidden', AI_ASKED_REFUSALS.undoMailbox.error, { code: AI_ASKED_REFUSALS.undoMailbox.code })

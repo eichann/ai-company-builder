@@ -3,6 +3,7 @@
 // and what the per-member log (runs today, failures in a row, the usage pause)
 // becomes after a run. The hook (hooks/useAiTurnRunner.ts) only carries them out.
 import { agentCan } from '../../../shared/agents/registry'
+import { CLAUDE_LOGIN_REJECTED_WORDS } from '../../../shared/claude-sign-in'
 import type { AiTurnItemView, AutoTurnSettings } from '../../../shared/ai-turns'
 import type { AiTurnCandidate } from '../../../shared/ai-turn-steps/types'
 import type { RateLimitSnapshot } from '../../../shared/rate-limits'
@@ -69,13 +70,18 @@ export const URGENT_WITHIN_MS = 2 * 60 * 60_000
 const USAGE_PAUSE_FALLBACK_MS = 60 * 60_000
 
 export type AiTurnWait =
-  | 'off' | 'not-ready' | 'needs-claude' | 'stop-unconfirmed' | 'paused-usage' | 'stopped' | 'daily-limit' | 'busy' | 'pass-cap' | 'empty'
+  | 'off' | 'not-ready' | 'login-rejected' | 'needs-claude' | 'stop-unconfirmed' | 'paused-usage' | 'stopped' | 'daily-limit' | 'busy' | 'pass-cap' | 'empty'
 
 export interface AiTurnDecisionInput {
   settings: AutoTurnSettings | null
   /** The chosen AI (registry id) and whether it is set up and signed in. */
   agent: string
   agentReady: boolean
+  /**
+   * Anthropic no longer accepts the Claude login (a turn said so: main's status `rejected`): nothing starts, and the
+   * runner says so, until the member signs in again — rather than each record failing in turn.
+   */
+  loginRejected?: boolean
   /**
    * The company's stop policy is confirmed by the server in this app run, recently (main's
    * `aiTurns:stopConfirmed`). No person is present in an AI turn, so without it nothing starts
@@ -155,6 +161,7 @@ export function nextAiTurn(input: AiTurnDecisionInput): { run: AiTurnCandidate }
   if (waiting.length === 0) return { wait: 'empty' }
   // Codex and the API key cannot take the record's AI actions (registry recordActions).
   if (!agentCan(input.agent, 'recordActions')) return { wait: 'needs-claude' }
+  if (input.loginRejected) return { wait: 'login-rejected' }
   if (!input.agentReady) return { wait: 'not-ready' }
   if (!input.stopConfirmed) return { wait: 'stop-unconfirmed' }
   if (log.stopped) return { wait: 'stopped' }
@@ -315,6 +322,7 @@ export function aiTurnItems(input: {
         return { recordId: c.id, state: 'not-allowed', reason: '会社の設定で、AI の番は自動では進めません。', canRetry: false, canHand: true }
       case 'needs-claude':
       case 'not-ready':
+      case 'login-rejected':
         return { recordId: c.id, state: 'not-allowed', reason: noticeText ?? '', canRetry: true, canHand: true }
       case 'paused-usage':
       case 'stopped':
@@ -507,6 +515,8 @@ export function aiTurnNoticeText(wait: AiTurnWait, ctx: { log: AiTurnLog; settin
       return 'AI の番の自動実行には Claude Code が必要です。相談の設定で Claude Code を選ぶと、議事録の読み取りなどを自動で進めます。'
     case 'not-ready':
       return 'AI の番の自動実行には Claude Code へのログインが必要です。相談の設定から Claude Code にログインしてください。'
+    case 'login-rejected':
+      return `AI の番を自動では始めていません。${CLAUDE_LOGIN_REJECTED_WORDS}`
     case 'stop-unconfirmed':
       return STOP_UNCONFIRMED_TEXT
     case 'paused-usage': {

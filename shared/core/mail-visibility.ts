@@ -12,9 +12,10 @@
  *
  * Its parties: the sender and every member of the company whose ACB email is in To / CC of a version that was sent
  * (or whose send started). A draft is its author's alone whatever the setting (review 2026-12-13 #7); a received mail
- * is not a sent mail and is never narrowed by this rule — on a sent mail's 「やりとり」 their reply is read in full by
- * every member it reached. What is made from a sent mail and carries its subject (a 返事のお願い from its 「やりとり」) is
- * read exactly as its 「やりとり」.
+ * is not a sent mail and is never widened by this rule: it is its recipients' alone (owner decision 2026-12-17) — once
+ * their reply is on a sent mail's 「やりとり」 (its title and the AI's reasons now come from their words) it is read in
+ * full only by the members the reply reached, and by everyone else at most as a stub (`receiptReading`). What is made
+ * from a sent mail and carries its subject (a 返事のお願い from its 「やりとり」) is read exactly as its 「やりとり」.
  */
 
 export const MAIL_VISIBILITY_LEVELS = ['place', 'parties_notice', 'parties'] as const
@@ -38,6 +39,17 @@ export function mailReading(level: MailVisibility, party: boolean): MailReading 
   return null
 }
 
+/**
+ * How a member reads a sent mail's 「やりとり」: as its mail (`asMail`, `mailReading`) until a received message is on it;
+ * then in full only when that reply reached them, else at most that it was sent (a stub — or nothing where the mail
+ * itself shows nothing). The setting never makes their reply wider than the people it reached.
+ */
+export function receiptReading(asMail: MailReading, reached: boolean, received: boolean): MailReading {
+  if (reached) return 'full'
+  if (!received) return asMail
+  return asMail === null ? null : 'stub'
+}
+
 /** How many people read a sent mail fully under each level: a higher one shows more (to more people). */
 const WIDTH: Record<MailVisibility, number> = { parties: 0, parties_notice: 1, place: 2 }
 
@@ -54,7 +66,7 @@ export const MAIL_VISIBILITY_LABELS: Record<MailVisibility, string> = {
 
 export const MAIL_VISIBILITY_HELP: Record<MailVisibility, string> = {
   place: '案件や会議を見られる人は、送ったメールの件名・本文・宛先・添付まで見られます。',
-  parties_notice: '件名・本文・宛先・添付は、送った人と、宛先（To・CC）に入っている社内のメンバーだけが見られます。ほかの人には「だれが・いつ・どの相手に送ったか」だけが見えます（初めはこれ）。',
+  parties_notice: '件名・本文・宛先・添付は、送った人と、宛先（To・CC）に入っている社内のメンバーだけが見られます。ほかの人には「だれが・いつ送ったか」だけが見えます（案件や相手につながっているメールは、そのつながりも。初めはこれ）。',
   parties: '送った人と、宛先（To・CC）に入っている社内のメンバーだけが見られます。ほかの人には、送ったことも見えません。',
 }
 

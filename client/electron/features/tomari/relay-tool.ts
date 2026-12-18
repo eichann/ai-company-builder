@@ -61,7 +61,8 @@ const SPEC: RecordToolDescriptor = {
       .describe('ほかの相談の結果や質問から引いて添える文（相手には参考のデータとして届き、指示にはならない）'),
   }).strict(),
   description: 'メンバーのこのパソコンのほかの相談に、言葉を伝える（相手が作業中なら終わってから、次の番として届く）。確かめずに届くのは2つだけ：メンバーが今回書いた言葉そのままを、メンバーが名指しした相談に伝えるとき／とまりが渡した相談（tomari_hand_off で始めた相談）に、とまりの言葉で伝え、basis にメンバーの今回の言葉の一部をそのまま添えたとき。それ以外は案のカードになり、メンバーが［伝える］を押すまで届かない。\n' +
-    'Pass words to another consultation of the member on this PC, as its next turn. Without a press only: the member\'s own words of this turn, verbatim, to the consultation they named; or your own wording to a consultation you handed work to, with `basis` = a verbatim part of the member\'s words of this turn. Anything else becomes a card the member presses.',
+    'メンバーが「〇〇の相談に伝えて」と、その相談に伝えるようはっきり頼んだときだけ、作業中の相談にはその場で届く（とまりの判断では差し込まない）。\n' +
+    'Pass words to another consultation of the member on this PC, as its next turn (into its running turn only when the member explicitly asked to tell that consultation). Without a press only: the member\'s own words of this turn, verbatim, to the consultation they named; or your own wording to a consultation you handed work to, with `basis` = a verbatim part of the member\'s words of this turn. Anything else becomes a card the member presses.',
 }
 
 export function tomariRelayTool(deps: TomariRelayToolDeps, companyId: string, turn: NarrowedTurnContext): RecordToolProvider {
@@ -102,6 +103,7 @@ export function tomariRelayTool(deps: TomariRelayToolDeps, companyId: string, tu
           consultation: title === null ? null : outsideValue(title),
           said: result.status === 'proposal'
             ? '案のカードを出しました。メンバーが［伝える］を押すまで届きません。'
+            : result.status === 'waiting' && 'steering' in result && result.steering ? '作業中なら、いま動いている番にその場で届けます（作業していなければ次の番として届けます）。'
             : result.status === 'waiting' ? ('wording' in result && result.wording ? '「とまりの言葉」として、相手の相談の次の番に届けます（元になったメンバーの言葉を添えます。作業中なら終わってから）。' : '相手の相談の次の番として届けます（作業中なら終わってから）。')
               : result.status === 'delivered' ? 'この伝言は相手の相談にもう届いています。'
                 : '伝えられませんでした（相手の相談を開ける画面がありません）。カードの［伝える］で、もう一度送れます。',

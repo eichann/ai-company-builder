@@ -19,7 +19,7 @@ interface Attachments {
  * attachments).
  */
 export function useComposerAttachments(
-  onSend: (text: string, files?: File[], filePaths?: string[]) => void,
+  onSend: (text: string, files?: File[], filePaths?: string[], now?: boolean) => void,
   onAttachmentsChange?: (count: number) => void,
   onDropRecord?: (record: DraggedRecord & { word: string }) => void,
 ) {
@@ -127,9 +127,9 @@ export function useComposerAttachments(
     update({ images: [...value.files], filePaths: [...value.filePaths] })
   }, [update])
 
-  const sendWithAttachments = useCallback((text: string) => {
+  const sendWithAttachments = useCallback((text: string, now = false) => {
     const { images, filePaths } = currentRef.current
-    onSend(text, images.length > 0 ? [...images] : undefined, filePaths.length > 0 ? [...filePaths] : undefined)
+    onSend(text, images.length > 0 ? [...images] : undefined, filePaths.length > 0 ? [...filePaths] : undefined, now)
     update({ images: [], filePaths: [] })
   }, [onSend, update])
 

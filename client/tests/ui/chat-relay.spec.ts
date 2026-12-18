@@ -190,3 +190,21 @@ test('relay: records the person dropped on the input stay for their own next mes
   expect(((await chatBodies(page))[1] as { droppedRecordIds?: string[] }).droppedRecordIds).toBeUndefined()
   await expect(page.locator('[data-pending-records]')).toHaveText('やること『見積書を作り直す』を AI に渡します')
 })
+
+test('relay: words main pushed into the running turn read as 「とまりから（あなたの頼み）」, never the person\'s typing; unread, they go next once', async ({ page }) => {
+  const sessionId = await firstTurn(page)
+  // Main's chat turns put the relay's record into the running reply under its own id (owner decision 2026-12-17 A).
+  await chat(page, c => c.send({ type: 'data-steer', id: 'steer-relay-tomari-r9', data: { id: 'relay-tomari-r9', text: '【とまりからの伝言：ご本人がとまりに頼んだことです】\n金額は税込で' } }))
+  const steered = page.locator('[data-steered-relay]').locator('visible=true')
+  await expect(steered).toContainText('とまりから（あなたの頼み）')
+  await expect(steered).toContainText('金額は税込で')
+  await expect(steered).not.toContainText('とまりからの伝言')
+  await expect(page.getByLabel('作業中に追加した指示')).toHaveCount(0)
+
+  // The AI did not read it before the turn ended: main offers it as the next turn, naming the part to take away.
+  await relay(page, { ...offer(sessionId, 'r9'), unreadSteerPartId: 'steer-relay-tomari-r9' })
+  await finishTurn(page, '作りました。')
+  await expect.poll(async () => (await chatBodies(page)).length).toBe(2)
+  await expect(page.locator('[data-steered-relay]').locator('visible=true')).toHaveCount(0)
+  await expect(page.locator('[data-relayed-message]').locator('visible=true')).toHaveCount(1)
+})

@@ -56,6 +56,7 @@ export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
       let rejected: readonly number[]
       let limited: readonly number[] = []
       const headers: Record<string, string> = { accept: 'application/json', 'accept-encoding': 'identity' }
+      let credentialHeader: string
       if (builtin) {
         host = builtin.defaultHosts[0]
         if (!hosts.includes(host)) return 'not-checkable'
@@ -63,14 +64,16 @@ export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
         rejected = builtin.check.rejected
         limited = builtin.check.limited ?? []
         Object.assign(headers, builtin.check.headers)
-        headers[builtin.credential] = builtin.credential === 'authorization' ? `Bearer ${secret}` : secret
+        credentialHeader = builtin.credential
+        headers[credentialHeader] = builtin.credential === 'authorization' ? `Bearer ${secret}` : secret
       } else {
         const relay = deps.keyBroker.relayService(companyId, service)
         if (!relay?.checkPath || !hosts.includes(relay.host)) return 'not-checkable'
         host = relay.host
         path = `${relay.basePath}${relay.checkPath}`
         rejected = RELAY_CHECK_REJECTED
-        headers[relay.header] = relayCredentialValue(relay.format, secret)
+        credentialHeader = relay.header
+        headers[credentialHeader] = relayCredentialValue(relay.format, secret)
       }
 
       const result = await deps.upstream.send({
@@ -78,6 +81,7 @@ export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
         method: 'GET',
         path,
         headers,
+        credentialHeaders: [credentialHeader],
         body: null,
         allowPrivateHosts: deps.keyBroker.internalHosts(companyId),
         signal: AbortSignal.timeout(timeoutMs + 5_000),

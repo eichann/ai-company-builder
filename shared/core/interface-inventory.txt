@@ -69,6 +69,8 @@ bundle	code	server/src/services/approvals.ts	sameAs	# 「同じものがある�
 bundle	code	server/src/services/bundle-kinds.ts	businessBundles	# a department's 束ねる種類: an enabled business plugin's type claiming bundle
 bundle	code	server/src/services/decisions.ts	fits	# a decision's bundle link takes any record whose type claims bundle
 bundle	code	server/src/services/decisions.ts	record	# a decision's bad bundle link is refused naming the bundle interface's label
+bundle	code	server/src/services/insights.ts	bundleTypesOf	# 気づき's bundle_stalled reads the open records of every type claiming bundle whose owner is the member
+bundle	code	server/src/services/insights.ts	recordsFor	# 気づき marks each record of a type claiming bundle for the rules (InsightRecord.bundle)
 bundle	code	server/src/services/outbound-mail.ts	readable	# a mail draft's source of kind bundle must be a record whose type claims bundle
 bundle	code	server/src/services/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
 bundle	code	server/src/services/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle

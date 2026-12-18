@@ -42,6 +42,11 @@ export function useRelayDelivery(deps: {
   send: RelaySend
   /** Takes a message that never reached the AI out of the conversation (and its saved copy); false = not saved. */
   drop: (messageId: string) => Promise<boolean>
+  /**
+   * Takes out of a reply the part showing words main pushed into the running turn that its AI did not read
+   * (`RelayOffer.unreadSteerPartId`): they go as the next turn instead, never shown twice.
+   */
+  dropSteerPart?: (partId: string) => void
 }) {
   const depsRef = useLatestRef(deps)
   const queueRef = useRef<RelayOffer[]>([])
@@ -108,10 +113,13 @@ export function useRelayDelivery(deps: {
   const take = useCallback((value: unknown) => {
     const offer = readRelayOffer(value)
     if (!offer) return
+    // Pushed into a turn that ended before its AI read them: out of the conversation at once (never shown as read, never
+    // kept as 「届いていた」), whether they go next or are taken back.
+    if (offer.unreadSteerPartId) depsRef.current.dropSteerPart?.(offer.unreadSteerPartId)
     const known = queueRef.current.some(o => o.relayId === offer.relayId) || inFlightRef.current?.offer.relayId === offer.relayId
     if (!known) queueRef.current = [...queueRef.current, offer]
     void deliverNext()
-  }, [deliverNext])
+  }, [depsRef, deliverNext])
 
   useIpcEvent(onRelayOffer, offer => {
     const tab = depsRef.current.read()

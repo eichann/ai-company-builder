@@ -190,9 +190,20 @@ export function groupSameCalls(items: readonly ToolOrAgent[]): ToolOrAgent[] {
   return out
 }
 
-/** Parts that render nothing and therefore do not break a run of tool rows. */
-function isInvisible(part: Part): boolean {
-  return part.type === 'text' && !part.text
+/**
+ * A 「考えたこと」 with words in it. A model that sends its thinking `omitted` (no summary asked) streams reasoning parts
+ * with no text: they are not shown, counted or folded (owner's screenshot, 0.8.x: folds that opened onto nothing).
+ */
+export function hasThinkingWords(part: Part): boolean {
+  return part.type === 'reasoning' && !!part.text.trim()
+}
+
+/**
+ * Parts that render nothing and therefore do not break a run of tool rows. A reasoning part with no words stays only as
+ * the last part (「考えています…」 while the reply is written; `MessageParts` drops it once the reply ended).
+ */
+function isInvisible(part: Part, last: boolean): boolean {
+  return (part.type === 'text' && !part.text) || (part.type === 'reasoning' && !last && !hasThinkingWords(part))
 }
 
 /**
@@ -279,12 +290,27 @@ export function planParts(parts: readonly Part[]): PlanItem[] {
       continue
     }
     const part = parts[index]
-    if (isInvisible(part)) continue
+    if (isInvisible(part, index === parts.length - 1)) continue
     flush()
     plan.push({ kind: 'part', key: `part:${index}`, index, part })
   }
   flush()
   return plan
+}
+
+/**
+ * Sub-agents side by side in one run (chat-and-agents.md "Sub-agents"): how many, and how many still run — the run's one
+ * line 「3 つに手分けしています（作業中 2）」 above their rows. Null for fewer than two (one sub-agent's row says it already).
+ */
+export function parallelSubagents(items: readonly ToolOrAgent[]): { total: number; running: number } | null {
+  let total = 0
+  let running = 0
+  for (const item of items) {
+    if (item.kind !== 'agent') continue
+    total++
+    if (isRunningState(item.row.state)) running++
+  }
+  return total >= 2 ? { total, running } : null
 }
 
 /** Rows a collapsed run keeps visible: the latest few, anything running, and

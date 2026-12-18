@@ -38,6 +38,14 @@ const getInitialChatMarkdownRender = (): boolean => {
   return true
 }
 
+/**
+ * 「作業の見え方」 (chat UI memo 2026-12-16, item 7): a finished reply's work folds into one line (`summary`, the default)
+ * or shows whole (`all`). This PC only; anything else stored reads as the default.
+ */
+export type ChatWorkView = 'summary' | 'all'
+const getInitialChatWorkView = (): ChatWorkView =>
+  typeof window !== 'undefined' && localStorage.getItem('chatWorkView') === 'all' ? 'all' : 'summary'
+
 // Get initial language from localStorage or browser settings
 const getInitialLanguage = (): Language => {
   if (typeof window !== 'undefined') {
@@ -87,6 +95,8 @@ interface AppState {
 
   // Chat: render assistant messages as decorated markdown (vs raw text)
   chatMarkdownRender: boolean
+  /** How a finished reply's work shows (「まとめだけ」 or 「全部見る」). */
+  chatWorkView: ChatWorkView
 
   // Actions
   toggleTheme: () => void
@@ -100,6 +110,7 @@ interface AppState {
 
   // Chat markdown rendering toggle
   setChatMarkdownRender: (enabled: boolean) => void
+  setChatWorkView: (view: ChatWorkView) => void
 }
 
 /** The company on screen changes (or goes: a sign-out): what was remembered of it goes, and its era ends. */
@@ -117,6 +128,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   currentCompany: null,
   companyToChoose: null,
   chatMarkdownRender: getInitialChatMarkdownRender(),
+  chatWorkView: getInitialChatWorkView(),
 
   toggleTheme: () => {
     const newTheme = get().theme === 'dark' ? 'light' : 'dark'
@@ -173,5 +185,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setChatMarkdownRender: (enabled) => {
     localStorage.setItem('chatMarkdownRender', String(enabled))
     set({ chatMarkdownRender: enabled })
+  },
+
+  setChatWorkView: (view) => {
+    localStorage.setItem('chatWorkView', view)
+    set({ chatWorkView: view })
   },
 }))

@@ -304,6 +304,10 @@ export function noticeKind(userId: string, change: RecordChange, final: Readonly
   // archived there because it was closed here. Each with ［元に戻す］.
   if (type === 'interaction' && entry.actorId === INBOX_ACTOR.id && entry.action === INBOX_ACTIONS.leftInbox) return 'mail_left_inbox'
   if (type === 'interaction' && entry.actorId === INBOX_ACTOR.id && entry.action === INBOX_ACTIONS.archivedThere) return 'mail_archived'
+  // A meeting time her reply settled, put on her own calendar (inbox.md "A meeting time settled by her reply"), with ［元に戻す］.
+  if (type === 'interaction' && entry.actorId === INBOX_ACTOR.id && entry.action === INBOX_ACTIONS.calendarAdded) return 'calendar_added'
+  // None put: something else of hers was over that time by then (a line only; nothing to undo).
+  if (type === 'interaction' && entry.actorId === INBOX_ACTOR.id && entry.action === INBOX_ACTIONS.calendarConflict) return 'calendar_not_added'
   if (type === 'approval' && stateChanged && entry.fromState !== null && str(fields.requested_by) === userId) return 'approval_result'
   // What the member asked was accepted (引き受ける, or accepted by itself on a change): the assignee's turn now.
   const acceptance = acceptanceOf(type)
@@ -835,6 +839,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return `${entry()?.note || 'メールでアーカイブ済み'}のため、閉じました：${t}`
       case 'mail_archived':
         return `${entry()?.note || 'メールでもアーカイブしました'}：${t}`
+      case 'calendar_added':
+        return `${entry()?.note || 'カレンダーに予定を入れました'}：${t}`
+      case 'calendar_not_added':
+        return `${entry()?.note || '予定が重なっていたので、カレンダーには入れませんでした'}：${t}`
       case 'intake_unsure':
         return `${t}は誰が受け持つか決めきれませんでした。自分の担当にするか、やることにしないかを決めてください`
       case 'ai_turn_stuck':
@@ -934,7 +942,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const cover = deps.coverOf?.(companyId, userId) ?? null
         if (!cover || rec === undefined) continue
         if (cover.kind === 'delegate' && mayRead(cover.delegateId)) {
-          if (cover.delegateId !== change.entry.actorId && !recipients.has(cover.delegateId)) {
+          // Her own calendar's time is hers alone (inbox.md "A meeting time settled by her reply"): never passed on.
+          if (kind !== 'calendar_added' && kind !== 'calendar_not_added' && cover.delegateId !== change.entry.actorId && !recipients.has(cover.delegateId)) {
             rows.push({ id: deps.ids.newId(), userId: cover.delegateId, kind, ...base, forUserId: userId })
           }
         } else if (change.fields.next_actor === userId || (change.fields.next_actor == null && change.fields.assignee === userId)) {

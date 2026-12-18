@@ -20,6 +20,7 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
 import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
@@ -91,8 +92,9 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 // lane A ▲
 // lane B ▼
 import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings'
-import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
+import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest, DraftRestoreAnswer } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
+import type { InsightTuning } from '../../shared/core/insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
 import type { TomariAnswerResult, TomariAskedView, TomariFinishPressResult, TomariSummaryAsk } from './tomari-asked'
 import type { TomariMadeOpenResult, TomariMadeShown } from './tomari-made'
@@ -1049,11 +1051,17 @@ export interface IpcInvokeChannels {
   'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
   // After that ［取り消す］: whether the mail stays archived in Gmail (ACB's archive note after the finish's entry `afterVersion`).
   'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
+  // ［戻す］ of a reply draft the flow put away as out of date (inbox.md "One flow, one card").
+  'inbox:restoreDraft': { args: [companyId: string, interactionId: string, draftId: string, expectedVersion: number]; result: DraftRestoreAnswer }
   // 気づき (notifications.md "気づき in the app"): what main read for the company on screen, and a card's press.
   'insights:state': { args: [companyId: string]; result: InsightsState }
   /** The panel asks: read now when the answer is older than a minute, then answer it (another company: nothing). */
   'insights:refresh': { args: [companyId: string]; result: InsightsState }
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
+  /** The member's own tuning of 気づき for this company on this PC (the defaults when none); null = nobody signed in. */
+  'insights:tuning': { args: [companyId: string]; result: InsightTuning | null }
+  /** Keep a whole tuning (`readInsightTuning` decides; refused → null, nothing kept), then 気づき is read again with it. */
+  'insights:setTuning': { args: [companyId: string, tuning: InsightTuning]; result: InsightTuning | null }
   // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
   // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
   /** Whether anything of とまり shows for the member in this company (a member of it with 「とまりを使う」 on). */
@@ -1061,6 +1069,8 @@ export interface IpcInvokeChannels {
   'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
   /** とまり's conversation is the one shown in the main window's chat now (`companyId`), or none (null): T15's 「開いている間は鳴らさない」. */
   'tomari:onScreen': { args: [companyId: string | null]; result: void }
+  /** The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3, `chat-attention.ts`): ids only, main window only. */
+  'chatAttention:report': { args: [companyId: string, report: ChatAttentionReport]; result: void }
   'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
   'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
   'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
@@ -1669,13 +1679,17 @@ export interface ElectronAPI {
   finishContact: Invoke<'inbox:finishContact'>
   undoContactFinish: Invoke<'inbox:undoContact'>
   getContactArchived: Invoke<'inbox:contactArchived'>
+  restoreContactDraft: Invoke<'inbox:restoreDraft'>
   getInsightsState: Invoke<'insights:state'>
   refreshInsights: Invoke<'insights:refresh'>
   markInsight: Invoke<'insights:mark'>
+  getInsightTuning: Invoke<'insights:tuning'>
+  setInsightTuning: Invoke<'insights:setTuning'>
   onInsightsChanged: Subscribe<'insights:changed'>
   isTomariShown: Invoke<'tomari:shown'>
   openTomari: Invoke<'tomari:open'>
   setTomariOnScreen: Invoke<'tomari:onScreen'>
+  reportChatAttention: Invoke<'chatAttention:report'>
   getTomariSession: Invoke<'tomari:getSession'>
   saveTomariSession: Invoke<'tomari:saveSession'>
   flushTomariSession: (...args: SyncArgs<'tomari:flushSession'>) => ChatSaveReceipt

@@ -100,6 +100,7 @@ import {
   taskSettingsSchema,
   featuresSchema,
   recordSwitchDefaultsSchema,
+  requiredWorkSchema,
   recordUseSchema,
   departmentBelongingSchema,
   departmentMembershipsSchema,
@@ -1083,6 +1084,15 @@ export const recordSwitchDefaultsApi = {
   get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/record-switch-defaults`, recordSwitchDefaultsSchema),
   set: (companyId: string, which: RecordSwitch, value: RecordSwitchValue) =>
     getData(`/api/companies/${enc(companyId)}/record-switch-defaults`, recordSwitchDefaultsSchema, { method: 'PUT', body: { switch: which, value } }),
+}
+
+// 会社が必須にする仕事 (tasks.md "Automatic work"): runs for a member whose 「使う記録」 is off. Owner / admin only.
+export type { RequiredWorkView, RequiredWorkItem } from '../../../shared/types/record-switches'
+
+export const requiredWorkApi = {
+  get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/required-work`, requiredWorkSchema),
+  set: (companyId: string, kind: 'job' | 'plugin-step', id: string, required: boolean) =>
+    getData(`/api/companies/${enc(companyId)}/required-work`, requiredWorkSchema, { method: 'PUT', body: { kind, id, required } }),
 }
 
 export type { RecordUseView } from '../../../shared/types/record-switches'

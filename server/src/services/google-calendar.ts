@@ -13,11 +13,11 @@
  * Nothing is stored or logged: titles and attendees are only passed through,
  * and attendee addresses never leave this module (a count and a flag do).
  */
-import { companyTimeMs, type CalendarTodayReason } from '../../shared/core/calendar'
-import { GOOGLE_SCOPE } from '../../shared/core/google'
+import { companyNow, companyTimeMs, type CalendarTodayReason } from '../../shared/core/calendar'
+import { GOOGLE_SCOPE, googleCompanyFeatureOn } from '../../shared/core/google'
 import { isExternalAddress } from '../../shared/core/mail'
 import { isPrivateEventVisibility } from '../../shared/core/minutes'
-import type { CalendarRead, CalendarReadEvent, CalendarReader } from '../ports/calendar'
+import type { CalendarBusy, CalendarBusyRead, CalendarNeighbour, CalendarRead, CalendarReadEvent, CalendarReader, CalendarWriteFailure, CalendarWriter } from '../ports/calendar'
 import type { GoogleResult } from './google-client'
 import type { GoogleRequester } from './google-meetings'
 
@@ -102,8 +102,86 @@ export function calendarEventOf(raw: unknown, domain: string | null, fromMs: num
   }
 }
 
+/** Pages of busy times read at most (250 each): more answers `unavailable`, never a list cut short. */
+const BUSY_MAX_PAGES = 8
+/**
+ * Google is asked a day more on each side, then every time is cut to the span: Google picks all-day events by the
+ * calendar's own time zone, so one of another zone's day could fall outside a narrow ask and be missed.
+ */
+const BUSY_ASK_MARGIN_MS = 86_400_000
+/** An instant Google wrote with its zone (`Z` or an offset); without one the time cannot be placed. */
+const ZONED_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+
+/**
+ * One Google event as a taken time of the member's (`calendar.md` "Free slots for the AI"): null when it does not
+ * take their time — cancelled, declined by them, a working-location marker, shown as available (`transparency:
+ * transparent`; an all-day event takes its days whatever it is shown as: a trip or a day off is often left
+ * "available"), or outside [fromMs, toMs) — and `unreadable` when it would take time but its times cannot be read
+ * (the whole read is then no answer: a time it held must never be called free). Tentative and unanswered invitations
+ * take the time. Only the times come out: nothing of what the event is.
+ */
+export function busyOf(raw: unknown, fromMs: number, toMs: number, timeZone: string): CalendarBusy | null | 'unreadable' {
+  if (!isObj(raw)) return 'unreadable'
+  if (raw.status === 'cancelled' || raw.eventType === 'workingLocation') return null
+  const attendees = (Array.isArray(raw.attendees) ? raw.attendees : []).filter(isObj)
+  if (attendees.some(a => a.self === true && a.responseStatus === 'declined')) return null
+  // All-day when either side names a date (a half-written one is unreadable, never "shown as available").
+  const allDay = (isObj(raw.start) && raw.start.date !== undefined) || (isObj(raw.end) && raw.end.date !== undefined)
+  let start: number, end: number
+  if (allDay) {
+    const startDate = isObj(raw.start) ? dateOnly(str(raw.start.date)) : null
+    const endDate = isObj(raw.end) ? dateOnly(str(raw.end.date)) : null
+    if (!startDate || !endDate) return 'unreadable'
+    start = companyTimeMs(`${startDate}T00:00`, timeZone)
+    end = companyTimeMs(`${endDate}T00:00`, timeZone)
+    if (!(end > start)) return 'unreadable'
+  } else {
+    const s = isObj(raw.start) ? str(raw.start.dateTime) ?? '' : ''
+    const e = isObj(raw.end) ? str(raw.end.dateTime) ?? '' : ''
+    if (!ZONED_INSTANT_RE.test(s) || !ZONED_INSTANT_RE.test(e)) return 'unreadable'
+    if (raw.transparency === 'transparent') return null
+    start = Date.parse(s)
+    end = Date.parse(e)
+  }
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return 'unreadable'
+  start = Math.max(start, fromMs)
+  end = Math.min(end, toMs)
+  return end > start ? { startMs: start, endMs: end } : null
+}
+
 export function createGoogleCalendar(deps: GoogleCalendarDeps): CalendarReader {
   return {
+    async busyBetween(companyId, userId, fromMs, toMs, timeZone): Promise<CalendarBusyRead> {
+      const busy: CalendarBusy[] = []
+      let pageToken: string | null = null
+      for (let page = 0; ; page++) {
+        if (page >= BUSY_MAX_PAGES) return { ok: false, reason: 'unavailable' }
+        const r = await deps.request(companyId, userId, {
+          api: 'calendar', method: 'GET', path: '/calendar/v3/calendars/primary/events',
+          query: {
+            timeMin: new Date(fromMs - BUSY_ASK_MARGIN_MS).toISOString(), timeMax: new Date(toMs + BUSY_ASK_MARGIN_MS).toISOString(), singleEvents: 'true', maxResults: '250',
+            // An invitation she has not answered takes the time; Google leaves "hidden" ones out unless asked.
+            showHiddenInvitations: 'true',
+            ...(pageToken ? { pageToken } : {}),
+          },
+          scope: GOOGLE_SCOPE.calendarEventsReadonly, operation: 'calendar.events.list',
+        })
+        if (!r.ok) return { ok: false, reason: calendarReasonOf(r) }
+        const body = isObj(r.json) ? r.json : {}
+        // An answer that does not read is no answer: an empty list would call every time free.
+        if (!Array.isArray(body.items)) return { ok: false, reason: 'unavailable' }
+        for (const item of body.items) {
+          const b = busyOf(item, fromMs, toMs, timeZone)
+          if (b === 'unreadable') return { ok: false, reason: 'unavailable' }
+          if (b) busy.push(b)
+        }
+        // A next page named in a way that cannot be asked is no answer (never the end of the list).
+        if (body.nextPageToken !== undefined && body.nextPageToken !== null && !str(body.nextPageToken)) return { ok: false, reason: 'unavailable' }
+        pageToken = str(body.nextPageToken)
+        if (!pageToken) break
+      }
+      return { ok: true, busy }
+    },
     async eventsBetween(companyId, userId, fromMs, toMs, timeZone): Promise<CalendarRead> {
       const domain = deps.internalDomain(companyId)
       const events: CalendarReadEvent[] = []
@@ -126,6 +204,116 @@ export function createGoogleCalendar(deps: GoogleCalendarDeps): CalendarReader {
         }
         pageToken = str(body.nextPageToken)
         if (!pageToken) break
+      }
+      return { ok: true, events }
+    },
+  }
+}
+
+/** Why a calendar write did not happen, as the neutral failure (a lost answer stays `unknown`: the id makes a retry safe). */
+export function calendarWriteFailureOf(r: Extract<GoogleResult, { ok: false }>): CalendarWriteFailure {
+  if (r.kind === 'unknown') return 'unknown'
+  const reason = calendarReasonOf(r)
+  return reason === 'not-connected' ? 'not-allowed' : reason === 'stopped' ? 'stopped' : 'unavailable'
+}
+
+/** The calendar's own date-time for a company-time instant (`2026-12-23T10:00:00` in `Asia/Tokyo`). */
+const zonedDateTime = (ms: number, timeZone: string) => ({ dateTime: `${companyNow(ms, timeZone)}:00`, timeZone })
+
+/**
+ * Whether the member's grant can put an event on their calendar, without a call (the inbox's gate: no AI turn is
+ * spent on a reply's time for someone who has not allowed it): the company's client on with 予定と議事録を読む on, the grant active with `calendar.events`, the
+ * 予定と議事録を読む feature not turned off by them. The client checks every switch again on the call itself.
+ */
+export function googleCalendarWritable(
+  client: (Parameters<typeof googleCompanyFeatureOn>[1] & { enabled: boolean }) | null,
+  grant: { status: string; scopes: readonly string[]; featuresOff: readonly string[] } | null,
+): boolean {
+  return !!client && client.enabled && googleCompanyFeatureOn('minutes', client)
+    && !!grant && grant.status === 'active' && grant.scopes.includes(GOOGLE_SCOPE.calendarEvents) && !grant.featuresOff.includes('minutes')
+}
+
+/** Pages of a slot's neighbours read at most (250 each): more answers `unavailable`. */
+const AROUND_MAX_PAGES = 4
+
+/**
+ * Google's side of 予定を入れる (owner decision 2026-12-16): one event on `primary` with ACB's own id, no guest,
+ * `sendUpdates=none` — the one Google client refuses any other shape (`calendarCallAllowed`). The slot's
+ * neighbours are read with the read permission like 「今日の予定」; the counterpart's addresses are compared here
+ * and never leave this module.
+ */
+export function createGoogleCalendarWriter(deps: Pick<GoogleCalendarDeps, 'request'>): CalendarWriter {
+  return {
+    async create(companyId, userId, draft) {
+      const r = await deps.request(companyId, userId, {
+        api: 'calendar', method: 'POST', path: '/calendar/v3/calendars/primary/events', query: { sendUpdates: 'none' },
+        body: {
+          id: draft.eventId, summary: draft.title, description: draft.description,
+          start: zonedDateTime(draft.startMs, draft.timeZone), end: zonedDateTime(draft.endMs, draft.timeZone),
+          visibility: 'private',
+        },
+        scope: GOOGLE_SCOPE.calendarEvents, operation: 'calendar.events.insert',
+      })
+      if (r.ok) return { ok: true, outcome: 'created' }
+      if (!(r.kind === 'refused' && r.status === 409)) return { ok: false, reason: calendarWriteFailureOf(r) }
+      // The id was used before — never a second event. Is it there (an earlier try whose answer was lost), or deleted since?
+      const found = await deps.request(companyId, userId, {
+        api: 'calendar', method: 'GET', path: `/calendar/v3/calendars/primary/events/${draft.eventId}`,
+        scope: GOOGLE_SCOPE.calendarEventsReadonly, operation: 'calendar.events.get',
+      })
+      if (!found.ok) return found.kind === 'refused' && (found.status === 404 || found.status === 410) ? { ok: true, outcome: 'gone' } : { ok: false, reason: calendarWriteFailureOf(found) }
+      return { ok: true, outcome: isObj(found.json) && found.json.status !== 'cancelled' ? 'already' : 'gone' }
+    },
+    async remove(companyId, userId, eventId) {
+      const r = await deps.request(companyId, userId, {
+        api: 'calendar', method: 'DELETE', path: `/calendar/v3/calendars/primary/events/${eventId}`, query: { sendUpdates: 'none' },
+        scope: GOOGLE_SCOPE.calendarEvents, operation: 'calendar.events.delete',
+      })
+      if (r.ok) return { ok: true, outcome: 'removed' }
+      if (r.kind === 'refused' && (r.status === 404 || r.status === 410)) return { ok: true, outcome: 'gone' }
+      return { ok: false, reason: calendarWriteFailureOf(r) }
+    },
+    async around(companyId, userId, fromMs, toMs, addresses) {
+      const listed = addresses.map(a => a.trim().toLowerCase()).filter(Boolean)
+      // `@domain` names everyone of that company (an assistant sending the invitation); else a whole address.
+      const domains = listed.filter(a => a.startsWith('@'))
+      const exact = new Set(listed.filter(a => !a.startsWith('@')))
+      const wanted = { has: (email: string) => exact.has(email) || domains.some(d => email.endsWith(d)) }
+      const items: unknown[] = []
+      let pageToken: string | null = null
+      for (let page = 0; ; page++) {
+        // Every page, or no answer: a list cut short could miss their invitation.
+        if (page >= AROUND_MAX_PAGES) return { ok: false, reason: 'unavailable' }
+        const r = await deps.request(companyId, userId, {
+          api: 'calendar', method: 'GET', path: '/calendar/v3/calendars/primary/events',
+          query: {
+            timeMin: new Date(fromMs).toISOString(), timeMax: new Date(toMs).toISOString(), singleEvents: 'true', maxResults: '250',
+            ...(pageToken ? { pageToken } : {}),
+          },
+          scope: GOOGLE_SCOPE.calendarEventsReadonly, operation: 'calendar.events.list',
+        })
+        if (!r.ok) return { ok: false, reason: calendarWriteFailureOf(r) }
+        const body = isObj(r.json) ? r.json : {}
+        // An answer that does not read is no answer: an empty list would miss their invitation.
+        if (!Array.isArray(body.items)) return { ok: false, reason: 'unavailable' }
+        items.push(...body.items)
+        pageToken = str(body.nextPageToken)
+        if (!pageToken) break
+      }
+      const events: CalendarNeighbour[] = []
+      for (const raw of items) {
+        if (!isObj(raw) || raw.status === 'cancelled') continue
+        const id = str(raw.id)
+        if (!id || id.length > ID_MAX) continue
+        const attendees = (Array.isArray(raw.attendees) ? raw.attendees : []).filter(isObj)
+        if (attendees.some(a => a.self === true && a.responseStatus === 'declined')) continue
+        const organizer = isObj(raw.organizer) ? str(raw.organizer.email)?.toLowerCase() ?? null : null
+        const people = attendees.filter(a => a.resource !== true && typeof a.email === 'string').map(a => (a.email as string).toLowerCase())
+        events.push({
+          id,
+          withAddress: (organizer !== null && wanted.has(organizer)) || people.some(p => wanted.has(p)),
+          attendeeCount: new Set(people).size,
+        })
       }
       return { ok: true, events }
     },

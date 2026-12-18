@@ -99,6 +99,7 @@ contract.invoke chat-server:getInfo
 contract.invoke chat:hiddenClaim
 contract.invoke chat:hiddenStatus
 contract.invoke chat:markOwnWords
+contract.invoke chatAttention:report
 contract.invoke chatHistory:archive
 contract.invoke chatHistory:archivedAbout
 contract.invoke chatHistory:archivedList
@@ -218,10 +219,13 @@ contract.invoke inbox:decideAiDone
 contract.invoke inbox:decideWatch
 contract.invoke inbox:finishContact
 contract.invoke inbox:needsReply
+contract.invoke inbox:restoreDraft
 contract.invoke inbox:undoContact
 contract.invoke insights:mark
 contract.invoke insights:refresh
+contract.invoke insights:setTuning
 contract.invoke insights:state
+contract.invoke insights:tuning
 contract.invoke jobProposals:candidate
 contract.invoke jobProposals:createSetWatch
 contract.invoke jobProposals:discard
@@ -624,6 +628,7 @@ contract.type ElectronAPI.getGoogleRelay = getGoogleRelay: Invoke<'google:relay'
 contract.type ElectronAPI.getGoogleStatus = getGoogleStatus: Invoke<'google:status'>
 contract.type ElectronAPI.getHandedConsultations = getHandedConsultations: Invoke<'tomari:handedConsultations'>
 contract.type ElectronAPI.getHandoff = getHandoff: Invoke<'handoff:get'>
+contract.type ElectronAPI.getInsightTuning = getInsightTuning: Invoke<'insights:tuning'>
 contract.type ElectronAPI.getInsightsState = getInsightsState: Invoke<'insights:state'>
 contract.type ElectronAPI.getInviteChoices = getInviteChoices: Invoke<'minutes:inviteChoices'>
 contract.type ElectronAPI.getJobCandidate = getJobCandidate: Invoke<'jobProposals:candidate'>
@@ -797,6 +802,7 @@ contract.type ElectronAPI.removeAbsence = removeAbsence: Invoke<'absences:remove
 contract.type ElectronAPI.removeOutboundMailAttachment = removeOutboundMailAttachment: Invoke<'outboundMail:removeAttachment'>
 contract.type ElectronAPI.removeWritingStyle = removeWritingStyle: Invoke<'writingStyle:remove'>
 contract.type ElectronAPI.renameItem = renameItem: Invoke<'fs:rename'>
+contract.type ElectronAPI.reportChatAttention = reportChatAttention: Invoke<'chatAttention:report'>
 contract.type ElectronAPI.reportChatWindowStatus = reportChatWindowStatus: Invoke<'chatWindow:reportStatus'>
 contract.type ElectronAPI.reportHeldChatSessions = reportHeldChatSessions: (...args: SendArgs<'chatHistory:holding'>) => void
 contract.type ElectronAPI.reportHiddenStatus = reportHiddenStatus: Invoke<'chat:hiddenStatus'>
@@ -810,6 +816,7 @@ contract.type ElectronAPI.respondAgentInteraction = respondAgentInteraction: Inv
 contract.type ElectronAPI.respondToolApproval = respondToolApproval: Invoke<'tool-approval-response'>
 contract.type ElectronAPI.restoreChatSession = restoreChatSession: Invoke<'chatHistory:restore'>
 contract.type ElectronAPI.restoreCompanySkill = restoreCompanySkill: Invoke<'skillShelf:restoreCompany'>
+contract.type ElectronAPI.restoreContactDraft = restoreContactDraft: Invoke<'inbox:restoreDraft'>
 contract.type ElectronAPI.restorePreviousChatVersion = restorePreviousChatVersion: Invoke<'chatHistory:restorePrevious'>
 contract.type ElectronAPI.resumeJob = resumeJob: Invoke<'jobs:resume'>
 contract.type ElectronAPI.retryAiTurn = retryAiTurn: Invoke<'aiTurns:retry'>
@@ -844,6 +851,7 @@ contract.type ElectronAPI.setDocViewZoom = setDocViewZoom: Invoke<'docView:setZo
 contract.type ElectronAPI.setGoogleArchive = setGoogleArchive: Invoke<'google:setArchive'>
 contract.type ElectronAPI.setGoogleDrive = setGoogleDrive: Invoke<'google:setDrive'>
 contract.type ElectronAPI.setGoogleRelay = setGoogleRelay: Invoke<'google:setRelay'>
+contract.type ElectronAPI.setInsightTuning = setInsightTuning: Invoke<'insights:setTuning'>
 contract.type ElectronAPI.setJobRepeatAsk = setJobRepeatAsk: Invoke<'jobRepeatAsks:set'>
 contract.type ElectronAPI.setMeetingAutoRead = setMeetingAutoRead: Invoke<'minutes:setAutoRead'>
 contract.type ElectronAPI.setMeetingAutoSeries = setMeetingAutoSeries: Invoke<'minutes:autoSeries'>
@@ -1110,6 +1118,7 @@ contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': {
 contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
 contract.type IpcInvokeChannels.'chat:hiddenStatus' = 'chat:hiddenStatus': { args: [startId: string, status: ChatWindowStatus | 'closed']; result: boolean }
 contract.type IpcInvokeChannels.'chat:markOwnWords' = 'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
+contract.type IpcInvokeChannels.'chatAttention:report' = 'chatAttention:report': { args: [companyId: string, report: ChatAttentionReport]; result: void }
 contract.type IpcInvokeChannels.'chatHistory:archive' = 'chatHistory:archive': { args: [companyId: string, sessionIds: string[]]; result: string[] }
 contract.type IpcInvokeChannels.'chatHistory:archivedAbout' = 'chatHistory:archivedAbout': { args: [companyId: string, recordIds: string[]]; result: ChatSessionSummary[] }
 contract.type IpcInvokeChannels.'chatHistory:archivedList' = 'chatHistory:archivedList': { args: [companyId: string, options: { limit: number; linked?: boolean }]; result: ArchivedList }
@@ -1229,10 +1238,13 @@ contract.type IpcInvokeChannels.'inbox:decideAiDone' = 'inbox:decideAiDone': { a
 contract.type IpcInvokeChannels.'inbox:decideWatch' = 'inbox:decideWatch': { args: [companyId: string | null, handed?: boolean]; result: void }
 contract.type IpcInvokeChannels.'inbox:finishContact' = 'inbox:finishContact': { args: [companyId: string, interactionId: string, input: ContactFinishRequest]; result: ContactFinishAnswer }
 contract.type IpcInvokeChannels.'inbox:needsReply' = 'inbox:needsReply': { args: [companyId: string, recordId: string, expectedVersion: number]; result: NeedsReplyAnswer }
+contract.type IpcInvokeChannels.'inbox:restoreDraft' = 'inbox:restoreDraft': { args: [companyId: string, interactionId: string, draftId: string, expectedVersion: number]; result: DraftRestoreAnswer }
 contract.type IpcInvokeChannels.'inbox:undoContact' = 'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
 contract.type IpcInvokeChannels.'insights:mark' = 'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
 contract.type IpcInvokeChannels.'insights:refresh' = 'insights:refresh': { args: [companyId: string]; result: InsightsState }
+contract.type IpcInvokeChannels.'insights:setTuning' = 'insights:setTuning': { args: [companyId: string, tuning: InsightTuning]; result: InsightTuning | null }
 contract.type IpcInvokeChannels.'insights:state' = 'insights:state': { args: [companyId: string]; result: InsightsState }
+contract.type IpcInvokeChannels.'insights:tuning' = 'insights:tuning': { args: [companyId: string]; result: InsightTuning | null }
 contract.type IpcInvokeChannels.'jobProposals:candidate' = 'jobProposals:candidate': { args: [companyId: string, candidateId: string]; result: JobCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:createSetWatch' = 'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
 contract.type IpcInvokeChannels.'jobProposals:discard' = 'jobProposals:discard': { args: [companyId: string, candidateId: string]; result: JobCandidateDiscardResult }
@@ -1554,6 +1566,7 @@ main.handle chat-server:getInfo @ main.ts ()
 main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
 main.handle chat:hiddenStatus @ features/chat/hidden-starts.ts (startId: unknown, status: unknown)
 main.handle chat:markOwnWords @ features/chat/own-words-ipc.ts (companyId: unknown, conversationId: unknown, text: unknown)
+main.handle chatAttention:report @ features/chat-attention/ipc.ts (companyId, raw)
 main.handle chatHistory:archive @ features/chat-history/ipc.ts (companyId: string, sessionIds: string[])
 main.handle chatHistory:archivedAbout @ features/chat-history/ipc.ts (companyId: string, recordIds: string[])
 main.handle chatHistory:archivedList @ features/chat-history/ipc.ts (companyId: string, options: { limit?: unknown; linked?: unknown })
@@ -1673,10 +1686,13 @@ main.handle inbox:decideAiDone @ features/inbox/decide-ipc.ts (companyId)
 main.handle inbox:decideWatch @ features/inbox/decide-ipc.ts (companyId, handed)
 main.handle inbox:finishContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle inbox:needsReply @ features/inbox/contact-ipc.ts (companyId, interactionId, expectedVersion)
+main.handle inbox:restoreDraft @ features/inbox/contact-ipc.ts (companyId, interactionId, draftId, expectedVersion)
 main.handle inbox:undoContact @ features/inbox/contact-ipc.ts (companyId, interactionId, input)
 main.handle insights:mark @ features/insights/ipc.ts (companyId, key, input)
 main.handle insights:refresh @ features/insights/ipc.ts (companyId)
+main.handle insights:setTuning @ features/insights/ipc.ts (companyId, next)
 main.handle insights:state @ features/insights/ipc.ts (companyId)
+main.handle insights:tuning @ features/insights/ipc.ts (companyId)
 main.handle jobProposals:candidate @ features/jobs/proposals.ts (companyId, candidateId)
 main.handle jobProposals:createSetWatch @ features/jobs/proposals.ts (companyId, choice)
 main.handle jobProposals:discard @ features/jobs/proposals.ts (companyId, candidateId)
@@ -2136,6 +2152,8 @@ preload getHandedConsultations -> invoke tomari:handedConsultations($0)
 preload getHandedConsultations : (companyId: string) => Promise<string[]>
 preload getHandoff -> invoke handoff:get($0, $1)
 preload getHandoff : (company: string, id: string) => Promise<HandoffView>
+preload getInsightTuning -> invoke insights:tuning($0)
+preload getInsightTuning : (companyId: string) => Promise<InsightTuning | null>
 preload getInsightsState -> invoke insights:state($0)
 preload getInsightsState : (companyId: string) => Promise<InsightsState>
 preload getInviteChoices -> invoke minutes:inviteChoices($0, $1)
@@ -2482,6 +2500,8 @@ preload removeWritingStyle -> invoke writingStyle:remove($0, $1, $2)
 preload removeWritingStyle : (companyId: string, connectorId?: string | null | undefined, audience?: WritingAudience | null | undefined) => Promise<WritingStyleResult>
 preload renameItem -> invoke fs:rename($0, $1)
 preload renameItem : (oldPath: string, newPath: string) => Promise<FileOpResult & { newPath?: string | undefined; }>
+preload reportChatAttention -> invoke chatAttention:report($0, $1)
+preload reportChatAttention : (companyId: string, report: ChatAttentionReport) => Promise<void>
 preload reportChatWindowStatus -> invoke chatWindow:reportStatus($0)
 preload reportChatWindowStatus : (status: ChatWindowStatus) => Promise<boolean>
 preload reportHeldChatSessions -> send chatHistory:holding($0, $1, $2, $3)
@@ -2508,6 +2528,8 @@ preload restoreChatSession -> invoke chatHistory:restore($0, $1)
 preload restoreChatSession : (companyId: string, sessionId: string) => Promise<"missing" | "restored" | "active" | "deleted">
 preload restoreCompanySkill -> invoke skillShelf:restoreCompany($0, $1)
 preload restoreCompanySkill : (rootPath: string, skillPath: string) => Promise<SkillShelfRestoreResult>
+preload restoreContactDraft -> invoke inbox:restoreDraft($0, $1, $2, $3)
+preload restoreContactDraft : (companyId: string, interactionId: string, draftId: string, expectedVersion: number) => Promise<DraftRestoreAnswer>
 preload restorePreviousChatVersion -> invoke chatHistory:restorePrevious($0, $1)
 preload restorePreviousChatVersion : (companyId: string, key: string) => Promise<string | null>
 preload resumeJob -> invoke jobs:resume($0, $1)
@@ -2576,6 +2598,8 @@ preload setGoogleDrive -> invoke google:setDrive($0, $1)
 preload setGoogleDrive : (companyId: string, on: boolean) => Promise<GoogleStatusResult>
 preload setGoogleRelay -> invoke google:setRelay($0, $1, $2)
 preload setGoogleRelay : (companyId: string, on: boolean, service?: "sheets" | "docs" | undefined) => Promise<GoogleRelayResult>
+preload setInsightTuning -> invoke insights:setTuning($0, $1)
+preload setInsightTuning : (companyId: string, tuning: InsightTuning) => Promise<InsightTuning | null>
 preload setJobRepeatAsk -> invoke jobRepeatAsks:set($0, $1)
 preload setJobRepeatAsk : (companyId: string, on: boolean) => Promise<JobRepeatAskSetting>
 preload setMeetingAutoRead -> invoke minutes:setAutoRead($0, $1)

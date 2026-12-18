@@ -3,7 +3,7 @@
 // ［取り消す］. Pure: main checks the server's answer here, the renderer reads the same shapes.
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { INBOX_ACTIONS, INBOX_ACTOR } from '../../shared/core/core-types'
-import type { ContactFinishResult, ContactPartResult, ContactReplyView, ContactUndoResult, ContactView } from '../../shared/types/inbox'
+import type { ContactFinishResult, ContactPartResult, ContactReplyView, ContactUndoResult, ContactView, InboxDraftRestoreResult } from '../../shared/types/inbox'
 
 export type { ContactFinishRequest, ContactFinishResult, ContactPartResult, ContactReplyEnd, ContactUndoRequest, ContactUndoResult, ContactView, ContactReplyView } from '../../shared/types/inbox'
 
@@ -28,6 +28,16 @@ export interface ContactRefusal {
 
 export type ContactFinishAnswer = { success: true; result: ContactFinishResult } | ContactRefusal
 export type ContactUndoAnswer = { success: true; result: ContactUndoResult } | ContactRefusal
+/** ［戻す］ of a reply draft the flow put away (inbox.md "One flow, one card"): back in 下書き, or why not. */
+export type DraftRestoreAnswer = { success: true; result: InboxDraftRestoreResult } | ContactRefusal
+
+/** The server's restore answer, checked. */
+export function readDraftRestoreResult(v: unknown): InboxDraftRestoreResult | null {
+  const r = record(v)
+  const did = id(r?.draftId)
+  const dv = int(r?.version)
+  return r && did && dv !== null && r.state === 'draft' ? { draftId: did, state: 'draft', version: dv } : null
+}
 
 export const CONTACT_OFFLINE_TEXT = 'サーバーにつながらないため、できませんでした。つながってから、もう一度押してください'
 
@@ -47,7 +57,7 @@ function replyOf(v: unknown): ContactReplyView | null {
     const dr = record(d)
     const did = id(dr?.id)
     const dv = int(dr?.version)
-    if (did && dv !== null) drafts.push({ id: did, version: dv })
+    if (did && dv !== null) drafts.push({ id: did, version: dv, ...(dr?.stale === true ? { stale: true as const } : {}) })
   }
   return {
     id: rid, title: str(r.title) ?? '', state: str(r.state), version, assignee: str(r.assignee),
@@ -78,9 +88,20 @@ export function readContactView(v: unknown): ContactView | null {
     if (!tr || !tid || tv === null) return null
     tasks.push({ id: tid, title: str(tr.title) ?? '', state: str(tr.state), version: tv, assignee: str(tr.assignee) })
   }
+  // Put-away drafts are an addition: a malformed list is left out (nothing offered), never the whole card.
+  const tidiedDrafts: Array<{ id: string; version: number }> = []
+  if (Array.isArray(c.tidiedDrafts)) {
+    for (const d of c.tidiedDrafts) {
+      const dr = record(d)
+      const did = id(dr?.id)
+      const dv = int(dr?.version)
+      if (did && dv !== null) tidiedDrafts.push({ id: did, version: dv })
+    }
+  }
   return {
     interaction: { id: iid, title: str(it.title) ?? '', state: str(it.state), version: iv, assignee: str(it.assignee), maySettle: it.maySettle === true },
     replyRequests, tasks, ...(c.truncated === true ? { truncated: true as const } : {}),
+    ...(tidiedDrafts.length > 0 ? { tidiedDrafts } : {}),
   }
 }
 

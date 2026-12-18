@@ -41,6 +41,8 @@ export interface DesktopShell {
    * Does nothing where the system has none.
    */
   notify(title: string, body: string, onClick?: () => void): void
+  /** The number on the app's icon (macOS: the Dock badge); 0 takes it away. Does nothing where the system has none. */
+  setBadgeCount(count: number): void
 }
 
 /** The app quitting, in the order the hooks were added. */

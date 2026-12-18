@@ -22,8 +22,9 @@ function item(kind: InsightItem['kind'], over: Partial<InsightItem> = {}, data =
   }
   return { ...base, words: insightWords(base, data) } as InsightItem
 }
+const ON_BY_DEFAULT = ['nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted'] as const
 const state = (items: InsightItem[], over: Partial<InsightsState> = {}): InsightsState =>
-  ({ available: true, checkedAt: `${TODAY}T14:30`, coverage: [], items, pending: 0, mutedKinds: [], unreached: false, ...over })
+  ({ available: true, checkedAt: `${TODAY}T14:30`, coverage: [], items, pending: 0, mutedKinds: [], watching: [...ON_BY_DEFAULT], unreached: false, ...over } as InsightsState)
 const NONE = new Set<string>()
 
 test('the switch off (the default) → no panel at all', () => {
@@ -46,6 +47,18 @@ test('the switch on with nothing to show → the head row still (design §2-4): 
   assert.equal(partial.character, 'stale')
   // With cards it is not quiet.
   assert.equal(insightsPanelView(state([item('asked_overdue')]), NONE, TODAY)!.quiet, false)
+})
+
+test('「見張っているもの」 says only what the kinds on look at; every kind off (or muted) → said, never 「いまは気になることはありません」', () => {
+  const all = insightsPanelView(state([]), NONE, TODAY)!
+  assert.deepEqual(all.watched, ['返事のお願いと、返事待ちのやること', '頼んだやること'])
+  const asked = insightsPanelView(state([], { watching: ['asked_overdue'] }), NONE, TODAY)!
+  assert.deepEqual(asked.watched, ['頼んだやること'])
+  const muted = insightsPanelView(state([], { watching: ['asked_overdue'], mutedKinds: ['asked_overdue'] }), NONE, TODAY)!
+  assert.deepEqual(muted.watched, ['いまは、どの種類もオフです。設定の「気づきを出す」の下で選べます'])
+  assert.equal(muted.headline, '見張っている種類がありません')
+  const none = insightsPanelView(state([], { watching: [] }), NONE, TODAY)!
+  assert.equal(none.headline, '見張っている種類がありません')
 })
 
 test('not checked yet or off line with nothing to show → the head row, honest: never 「いまは気になることはありません」, still', () => {
@@ -109,6 +122,15 @@ test('each card: one blue button for the next step, by kind; every one only open
   assert.deepEqual(asked.others.map(b => b.label), ['中村さんにひとこと…'])
   // A name not known: no id in its place.
   assert.deepEqual(insightButtons(item('asked_overdue')).others.map(b => b.label), ['ひとこと伝える文を作る…'])
+
+  // The kinds of 2026-12-15: an approval opens its card (approving is the card's), the rest the record's card.
+  const approval = insightButtons(item('approval_waiting', { recordId: 'approval-abc001' }))
+  assert.deepEqual(approval.primary.press, { kind: 'openCard', card: 'approval', id: 'approval-abc001' })
+  assert.equal(approval.primary.acted, 'openApprovalCard')
+  for (const kind of ['message_unanswered', 'meeting_task_untouched', 'bundle_stalled'] as const) {
+    const b = insightButtons(item(kind, { recordId: 'project-abc001' }))
+    assert.deepEqual([b.primary.press, b.primary.acted, b.others], [{ kind: 'openRecord', recordId: 'project-abc001' }, 'openRecord', []])
+  }
 })
 
 test('plain Japanese on the panel: the server\'s words, the check time, never an id or a kind code', () => {

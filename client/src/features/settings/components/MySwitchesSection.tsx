@@ -14,6 +14,7 @@ import { CALM } from '../../../../shared/thing-words'
 import { useWorkSwitches } from '../hooks/useWorkSwitches'
 import { MeetingAutoReadSetting } from './MeetingAutoReadSetting'
 import { TomariSettingsCard } from './TomariSettingsCard'
+import { InsightTuningCard } from './InsightTuningCard'
 import { STOP_ICON, STOP_TEXT } from '../../../shared/ui/stateStyles'
 import { STOP_LOOK } from '../../../../../shared/design-tokens/stop-meaning'
 
@@ -83,6 +84,7 @@ export function MySwitchesSection({ companyId, onOpenGoogle }: { companyId: stri
                         {onOpenGoogle && <Button size="sm" onClick={onOpenGoogle}>Google で許可する</Button>}
                       </p>
                     )}
+                    {w.key === 'insights' && s.on && <InsightTuningCard companyId={companyId} />}
                   </div>
                   <Switch on={s.on} label={w.title} disabled={!s.allowed || busy !== null} onToggle={() => void change(w.key, !s.on)} className="" />
                 </div>

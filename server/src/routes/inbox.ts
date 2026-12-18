@@ -17,6 +17,8 @@
  *   POST /inbox/items/:recordId/finish        { interaction, replyRequest } the 返事のお願い's end + 「済んだ」, both or neither
  *   POST /inbox/items/:recordId/finish/undo   { interaction?, replyRequest } that finish taken back, both or neither
  *                                             (inbox.md "One contact"; services/contact-threads.ts)
+ *   POST /inbox/items/:recordId/drafts/:draftId/restore  { expectedVersion } ［戻す］: a reply draft the flow put away
+ *                                             as out of date, back in 下書き (inbox.md "One flow, one card")
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
@@ -82,4 +84,9 @@ inboxRoute.post('/inbox/items/:recordId/finish', companyMember, serviceBody, asy
 inboxRoute.post('/inbox/items/:recordId/finish/undo', companyMember, serviceBody, async (c) => {
   const m = c.var.member
   return answer(c, contactThreads.undo(m, person(c.var.body), c.req.param('recordId'), c.var.body))
+})
+
+inboxRoute.post('/inbox/items/:recordId/drafts/:draftId/restore', companyMember, serviceBody, async (c) => {
+  const m = c.var.member
+  return answer(c, inbox.restoreDraft(m, c.req.param('recordId'), c.req.param('draftId'), c.var.body))
 })

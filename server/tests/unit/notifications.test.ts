@@ -551,7 +551,7 @@ describe('a task from a message (owner FB #13)', () => {
     expect(ofKind('u-alice', 'from_message').map(i => i.recordId)).toEqual([p.id])
   })
 
-  it('a department’s message: only the assignee is told, and not once they cannot read it', async () => {
+  it('a department’s message: only the assignee is told; her AI’s task from it is hers alone', async () => {
     const msg = message({ folder: '経理' })
     // Made for bob by alice (he is `asked`; her AI cannot name him, U4); her AI later giving it to her is not a task made from a message for her.
     const forBob = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '請求を確かめる', folder: '経理', fields: { assignee: 'u-bob' }, links: { interaction: [msg] } })).record
@@ -559,12 +559,14 @@ describe('a task from a message (owner FB #13)', () => {
     expect(ofKind('u-bob', 'from_message')).toEqual([])
     ok(await engine.act(m('u-alice'), AI_ACTOR, forBob.id, 'assign', { expectedVersion: 1, note: '私がやります', args: { assignee: 'u-alice' } }))
     expect(ofKind('u-alice', 'from_message')).toEqual([])
-    const t = ok(engine.createByAi(m('u-alice'), AI_ACTOR, { type: 'task', title: '支払いを確かめる', personal: false, folder: '経理', fields: { assignee: 'u-alice' }, links: { interaction: [msg] } })).record
+    // Her AI cannot put what it makes from the message in the department (records.md "What the AI makes from a message"):
+    // it is hers alone, and only she is told.
+    expect(engine.createByAi(m('u-alice'), AI_ACTOR, { type: 'task', title: '支払いを確かめる', personal: false, folder: '経理', fields: { assignee: 'u-alice' }, links: { interaction: [msg] } }))
+      .toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
+    const t = ok(engine.createByAi(m('u-alice'), AI_ACTOR, { type: 'task', title: '支払いを確かめる', fields: { assignee: 'u-alice' }, links: { interaction: [msg] } })).record
+    expect(t.personal).toBe(true)
     expect(ofKind('u-alice', 'from_message').map(i => i.recordId)).toEqual([t.id])
     expect(ofKind('u-carol', 'from_message')).toEqual([])
-    closeAccounting('u-alice')
-    expect(list('u-alice').items).toEqual([])
-    expect(JSON.stringify(list('u-alice'))).not.toMatch(/支払い/)
   })
 })
 
