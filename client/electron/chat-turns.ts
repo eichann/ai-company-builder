@@ -10,6 +10,8 @@ import { relayMessageId, relaySteerPartId, type RelayMark, type RelaySteerStatus
 interface Turn {
   steering: ReturnType<typeof createTurnSteering>
   inject: Pick<ChunkInjector, 'push'>
+  /** Words another consultation passed in are about to reach this turn: its private-read mark comes along (chat-server.ts). */
+  wordsArrived?: () => void
 }
 interface SuggestionSlot { value: Promise<string | null>; settle: (value: string | null) => void }
 
@@ -108,9 +110,9 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
      * A turn starts in `appSessionId`. Returns what the agent connection
      * receives, and `end()` for when the response is over.
      */
-    open(appSessionId: string, inject: Pick<ChunkInjector, 'push'>, options: { suggestions: boolean }) {
+    open(appSessionId: string, inject: Pick<ChunkInjector, 'push'>, options: { suggestions: boolean; wordsArrived?: () => void }) {
       turns.get(appSessionId)?.steering.close()
-      const turn: Turn = { steering: createTurnSteering(), inject }
+      const turn: Turn = { steering: createTurnSteering(), inject, ...(options.wordsArrived ? { wordsArrived: options.wordsArrived } : {}) }
       turns.set(appSessionId, turn)
       suggestions.get(appSessionId)?.settle(null)
       const suggestion = options.suggestions ? slot() : undefined
@@ -216,6 +218,9 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       const live = [...running].some(r => r.info.appSessionId === appSessionId && r.info.companyId === companyId && !r.controller.signal.aborted)
       if (!turn || !live || !canSteerText(text)) return { status: 'unavailable' }
       const record: SteerRecord = { id: relayMessageId(mark), text }
+      // Before the words reach the agent: a later call of this very turn is decided with the mark (a throw: the turn
+      // takes no words it could not mark).
+      try { turn.wordsArrived?.() } catch { return { status: 'unavailable' } }
       const outcome = await turn.steering.send(record.text, () => {
         turn.inject.push({ type: STEER_PART_TYPE, id: relaySteerPartId(mark), data: record })
       })

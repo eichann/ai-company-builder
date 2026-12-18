@@ -5,7 +5,7 @@
  * - a notice is left out for the member who turned its kind off alone, and never one about what someone else asked of
  *   them, a wait they began, or a department's message;
  * - their AI working by itself makes none of a kind they turned off — except for someone else, or from a meeting others
- *   are on; a consultation, a business plugin's step and a job are not touched.
+ *   are on, or a business plugin's step the company marked as required (F20); a consultation is not touched.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -16,6 +16,7 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type RecordEngine } from '../../src/services/record-engine'
 import { createOwnAiMakes, type OwnAiMakes } from '../../src/services/own-ai-makes'
+import { createRecordSwitchWork } from '../../src/services/record-switch-work'
 import { createRecordSwitches } from '../../src/services/record-switches'
 import { createRecordSwitchNotices } from '../../src/services/record-switch-notices'
 import { RECORD_SWITCHES, type RecordSwitch } from '../../../shared/core/record-switches'
@@ -60,7 +61,8 @@ beforeEach(() => {
   }
   const on = (_c: string, u: string, which: RecordSwitch) => !off.has(`${u}:${which}`)
   writer = createServiceRecordWriter(shared)
-  makes = createOwnAiMakes({ companyData: source, runs: on })
+  const work = createRecordSwitchWork({ companyData: source, clock: shared.clock, runs: on, shelf: { find: () => null } })
+  makes = createOwnAiMakes({ companyData: source, stops: work.stops })
   engine = createRecordEngine({ ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], ownAiMakes: makes })
   const hiddenFrom = createRecordSwitchNotices({ companyData: source, hiddenKinds: co => u => new Set(RECORD_SWITCHES.filter(s => !on(co, u, s))) })
   hidden = (user, kind, id) => hiddenFrom('a')(user, kind, id)
@@ -135,9 +137,17 @@ describe('what their AI makes by itself', () => {
     off.add('u-alice:tasks').add('u-alice:decisions')
     expect(makes(m('u-alice'), run, { type: 'task', assignee: 'u-alice' })).toMatchObject({ ok: false, body: { code: 'RECORD_SWITCH_OFF' } })
     expect(makes(m('u-alice'), run, { type: 'decision' })).not.toBeNull()
-    // A consultation, a business plugin's step, the member themselves: untouched.
+    // A consultation, the member themselves: untouched.
     expect(makes(m('u-alice'), { kind: 'ai' }, { type: 'task' })).toBeNull()
-    expect(makes(m('u-alice'), { kind: 'ai', runId: 'run-plugin' }, { type: 'task' })).toBeNull()
+    // A business plugin's step (F20): stopped too — unless the company marked that step as required.
+    expect(makes(m('u-alice'), { kind: 'ai', runId: 'run-plugin' }, { type: 'task', assignee: 'u-alice' })).toMatchObject({ ok: false, body: { code: 'RECORD_SWITCH_OFF' } })
+    source.forCompany('a').tasks.setRequiredWork('plugin-step', 'sales__other_step', true, 'u-owner', TS)
+    expect(makes(m('u-alice'), { kind: 'ai', runId: 'run-plugin' }, { type: 'task', assignee: 'u-alice' })).not.toBeNull()
+    source.forCompany('a').tasks.setRequiredWork('plugin-step', 'sales__after_meeting', true, 'u-owner', TS)
+    expect(makes(m('u-alice'), { kind: 'ai', runId: 'run-plugin' }, { type: 'task', assignee: 'u-alice' })).toBeNull()
+    // A built-in step is never required (a job mark of the same name does not reach it).
+    source.forCompany('a').tasks.setRequiredWork('job', 'minutes-reading', true, 'u-owner', TS)
+    expect(makes(m('u-alice'), run, { type: 'task', assignee: 'u-alice' })).not.toBeNull()
     expect(makes(m('u-alice'), { kind: 'human', runId: 'run-read' }, { type: 'task' })).toBeNull()
   })
 

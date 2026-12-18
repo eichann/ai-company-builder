@@ -202,6 +202,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
           root,
           folderKind: 'none' as const,
           getAccess: () => undefined,
+          // No shared folder, so no private folder: known empty, not unknown (a carried mark never fails closed here).
+          getPrivateFolders: () => [],
           getShelfPaths: () => deps.skillShelf?.managedPaths(companyId, root) ?? [],
           getInstructionAuthority: () => deps.privateFolders.authority(companyId),
         }

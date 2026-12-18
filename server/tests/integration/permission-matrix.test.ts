@@ -417,6 +417,9 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults` }), MEMBERS),
   r('PUT /api/companies/:companyId/record-switch-defaults', w => ({ path: `${C(w)}/record-switch-defaults`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  // 会社が必須にする仕事 (F20): owner / admin only, before the body; no object id in the URL (an id in the body is a work of this company only).
+  r('GET /api/companies/:companyId/required-work', w => ({ path: `${C(w)}/required-work` }), [200, 200, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/required-work', w => ({ path: `${C(w)}/required-work`, body: {} }), [400, 400, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/record-use', w => ({ path: `${C(w)}/record-use`, body: {} }), [400, 400, 403, 403, 404, 401]),
   // 見られる人 (records.md "Who can see it"): any member, only what they read is answered.
   r('POST /api/companies/:companyId/viewers', w => ({ path: `${C(w)}/viewers`, body: 'x' }), [400, 400, 400, 400, 404, 401]),

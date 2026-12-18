@@ -97,3 +97,29 @@ export function parseRecordSwitchChange(body: unknown): { which: RecordSwitch; v
   if (!isRecordSwitchValue(which, value)) return { error: `value must be one of ${recordSwitchValues(which).join(', ')}` }
   return { which, value }
 }
+
+/**
+ * Automatic work for a member and their switches (owner decision 2026-12-17, F20): when a member turns a kind off, the
+ * automatic work that would make or act on that kind **for them** stops too — a built-in 「AI の番」, a business plugin's
+ * step run by itself, a scheduled job — unless the company marked that work as required (必須). Work the company can mark:
+ * a scheduled job and a business plugin's step (`REQUIRED_WORK_KINDS`); a built-in step never (it is the member's own AI).
+ * What is for somebody else is never stopped by this member's switch (the caller decides whose work it is).
+ */
+export const REQUIRED_WORK_KINDS = ['job', 'plugin-step'] as const
+export type RequiredWorkKind = typeof REQUIRED_WORK_KINDS[number]
+export const isRequiredWorkKind = (v: unknown): v is RequiredWorkKind => (REQUIRED_WORK_KINDS as readonly unknown[]).includes(v)
+
+/** The automatic work asked about: a built-in step (never required), or a job / a plugin step (`<pluginId>__<step>`) by its id. */
+export type AutomaticWork = { kind: 'built-in' } | { kind: RequiredWorkKind; id: string }
+
+/** `runs`: the kind runs for the member; `required`: off, but the company requires this work; `stopped`: it does not run. */
+export type AutomaticWorkAnswer = 'runs' | 'required' | 'stopped'
+
+/** The one rule (pure): the member's answer for the kind, and whether the company marked this work as required. */
+export function automaticWorkAnswer(kindRuns: boolean, work: AutomaticWork, required: boolean): AutomaticWorkAnswer {
+  if (kindRuns) return 'runs'
+  return work.kind !== 'built-in' && required ? 'required' : 'stopped'
+}
+
+/** Said next to a switch that is off while required work still runs for the member. */
+export const REQUIRED_WORK_NOTE = '会社が必須にしている仕事なので、オフでも動いています'
