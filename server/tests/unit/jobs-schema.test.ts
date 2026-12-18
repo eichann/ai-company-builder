@@ -78,6 +78,8 @@ const LATER_TABLES = [
   'browser_run_log',
   // step ⑤b: a write run's page writes (no value).
   'browser_run_writes',
+  // F20: the work a company marked as required (record-switch-work.ts).
+  'required_work',
   // agent-browser.md "Writes within frames": a run's frames and the writes permitted.
   'browser_frame_runs',
   'browser_frames',

@@ -83,6 +83,12 @@ export interface JobOccurrenceDeps {
   minutesReviewId?: MinutesReviewId
   /** The responsible person's own 会議 (job-events.ts). Absent → on. */
   meetingsRunFor?: JobEventDeps['meetingsRunFor']
+  /**
+   * 「使う記録」 (owner decision 2026-12-17, F20): this job's やること for its responsible person does not run while their
+   * やること is off — unless the company marked the job as required (record-switch-work.ts `stops`). Asked before the
+   * server makes it and before a PC run starts (`eventCondition` with `absentToo`). Absent → never stopped.
+   */
+  tasksStopFor?: (companyId: string, userId: string, jobId: string) => boolean
 }
 
 /** Company time `YYYY-MM-DDTHH:MM` in `timeZone` → the UTC instant (ISO). Two passes settle a zone's offset. */
@@ -433,6 +439,9 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
           const why = events.recheck(handle, occ, definition)
           if (why) return end('skipped', why, null, job, acting)
         }
+        // 「使う記録」 (F20): the responsible person turned やること off and the job is not required — skipped, no occurrence
+        // notice (an event job's chain stops once and is told, as for an absence: they choose the next watched やること).
+        if (deps.tasksStopFor?.(companyId, definition.actingUser, job.id)) return end('skipped', 'RECORD_SWITCH_OFF', null, job, acting)
         // Absent that day (D5): nobody runs it for them.
         const day = dayOf(occ)
         if (handle.tasks.absencesFrom(day).some(a => a.userId === definition.actingUser && a.from <= day && day <= a.until)) {
@@ -622,6 +631,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       const why = setWatchCondition(handle, definition, responsible, occ)
       if (why) return why
       if (absentToo) {
+        if (deps.tasksStopFor?.(handle.companyId, definition.actingUser, job.id)) return 'RECORD_SWITCH_OFF'
         const day = dayOf(occ)
         if (handle.tasks.absencesFrom(day).some(a => a.userId === definition.actingUser && a.from <= day && day <= a.until)) return 'OWNER_ABSENT'
       }
@@ -640,6 +650,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     if (definition.check.kind === 'source_record' && definition.check.doneMark === 'file_linked'
       && handle.records.linksFrom([recordId]).some(l => l.targetPath !== null)) return 'EVENT_DONE_MARK'
     if (absentToo) {
+      // 「使う記録」 (F20): before a run starts, as the absence — the run would make the responsible person's やること.
+      if (deps.tasksStopFor?.(handle.companyId, definition.actingUser, job.id)) return 'RECORD_SWITCH_OFF'
       const day = dayOf(occ)
       if (handle.tasks.absencesFrom(day).some(a => a.userId === definition.actingUser && a.from <= day && day <= a.until)) return 'OWNER_ABSENT'
     }

@@ -71,10 +71,15 @@ function world() {
   const running = new Set<string>()
   /** A turn of とまり is prepared or runs (its group may still grow). */
   const tomariTurn = { busy: false }
-  const make = () => createTomariHandoffs({ store, starts, now: () => clock, newId: () => `sess-placeholder-${++ids}`, log: { warn: () => {} }, stopWork: (_c, id) => { stopped.push(id); return running.has(id) ? 1 : 0 }, busy: () => tomariTurn.busy })
+  /** Where the words come from, kept with the consultation (main.ts `handedTo`); `keep.fail` makes keeping it throw. */
+  const keep = { kept: [] as Array<{ companyId: string; conversationId: string; request: string | undefined }>, fail: false }
+  const make = () => createTomariHandoffs({ store, starts, now: () => clock, handedTo: (companyId, conversationId) => {
+    if (keep.fail) throw new Error('disk full')
+    keep.kept.push({ companyId, conversationId, request: store.read('co1')?.state.requests.find(r => r.handoff?.sessionId === conversationId)?.handoff?.status ?? 'not started' })
+  }, newId: () => `sess-placeholder-${++ids}`, log: { warn: () => {} }, stopWork: (_c, id) => { stopped.push(id); return running.has(id) ? 1 : 0 }, busy: () => tomariTurn.busy })
   const handoffs = make()
   return {
-    store, handoffs, offered, stopped, running, tomariTurn,
+    store, handoffs, offered, stopped, running, tomariTurn, keep,
     /** The app opened again: a new queue over the same file (this run follows nothing). */
     reopen: make,
     handle: () => store.forSignedIn('co1')!,
@@ -100,6 +105,21 @@ test('one consultation per request: the same request again starts nothing more',
   // A claim taken twice: the second is refused.
   assert.equal(w.offered[0].owner.claim('conv-1'), '来週の会議の議題を作って')
   assert.equal(w.offered[0].owner.claim('conv-2'), null)
+})
+
+test("the hand-off's source is kept with the consultation before its first message goes; not kept, not started", () => {
+  const w = world()
+  const h = w.handle()
+  w.handoffs.handOff(h, job('req-1'))
+  w.handoffs.handOff(h, job('req-2'))
+  // Kept first (the request still waiting), then the first message is handed out.
+  assert.equal(w.offered[0].owner.claim('conv-1'), '来週の会議の議題を作って')
+  assert.deepEqual(w.keep.kept, [{ companyId: 'co1', conversationId: 'conv-1', request: 'not started' }])
+  assert.equal(w.request('req-1')?.handoff?.status, 'working')
+  // Could not be kept: refused, nothing written as started.
+  w.keep.fail = true
+  assert.equal(w.offered[1].owner.claim('conv-2'), null)
+  assert.notEqual(w.request('req-2')?.handoff?.status, 'working')
 })
 
 /** The tool for one turn, its gate held until `open()` (so calls are in flight together), request ids in call order. */

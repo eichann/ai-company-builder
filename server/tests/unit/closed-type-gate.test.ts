@@ -119,7 +119,8 @@ describe('the closed-type gate', () => {
   it('every company handle a request reaches is the gated one: only composition.ts builds it, wrapped; cli/ opens its own', () => {
     // A new service, route or job that wrote records through a handle of its own would skip the gate; the inbox's,
     // outbound mail's and retention's writes all reach records through composition's handle (via the engine or the
-    // service writer). Outside composition.ts only the operator's commands (cli/, never imported by a request:
+    // service writer), and so do F20's automatic paths (record-switch-work.ts AUTOMATIC_WORK_PATHS: a job's やること,
+    // a plugin step's turn and claim, a set watch's meeting) — `required_work` is no record table (company-scoped-sql). Outside composition.ts only the operator's commands (cli/, never imported by a request:
     // layering.test.ts) and the company archive's read of its rows build one.
     const src = join(__dirname, '../../src')
     const files = (dir: string): string[] => readdirSync(dir).flatMap(n => statSync(join(dir, n)).isDirectory() ? files(join(dir, n)) : n.endsWith('.ts') ? [join(dir, n)] : [])

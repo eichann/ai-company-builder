@@ -165,6 +165,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   company_features: ['adapters/sqlite/task-settings.ts'],
   company_record_switches: ['adapters/sqlite/task-settings.ts'],
   member_record_switches: ['adapters/sqlite/task-settings.ts'],
+  required_work: ['adapters/sqlite/task-settings.ts'],
   department_members: ['adapters/sqlite/task-settings.ts'],
   admin_setup_marks: ['adapters/sqlite/task-settings.ts'],
   member_absences: ['adapters/sqlite/task-settings.ts'],

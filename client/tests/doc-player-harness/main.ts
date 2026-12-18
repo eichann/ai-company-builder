@@ -63,12 +63,12 @@ function indexFarAtTheEnd(file: string): Buffer {
 
 /** The server's stream route, faked: ranges of at most 512 KB (a shorter 206, as the real route's ceiling), A refused until picked. */
 async function fakeServer(clip: Buffer) {
-  const requests: Array<{ path: string; range: string | null; cookie: string | null; status: number; closedEarly: boolean }> = []
+  const requests: Array<{ path: string; range: string | null; cookie: string | null; status: number; closedEarly: boolean; open: boolean }> = []
   let picked = false
   const server = http.createServer((req, res) => {
-    const entry = { path: req.url ?? '', range: (req.headers.range as string | undefined) ?? null, cookie: (req.headers.cookie as string | undefined) ?? null, status: 0, closedEarly: false }
+    const entry = { path: req.url ?? '', range: (req.headers.range as string | undefined) ?? null, cookie: (req.headers.cookie as string | undefined) ?? null, status: 0, closedEarly: false, open: true }
     requests.push(entry)
-    res.on('close', () => { if (!res.writableFinished) entry.closedEarly = true })
+    res.on('close', () => { entry.open = false; if (!res.writableFinished) entry.closedEarly = true })
     const m = /^\/api\/companies\/c1\/me\/google\/drive\/view\/([A-Za-z0-9_-]+)$/.exec(req.url ?? '')
     const refuse = (status: number, code: string, error: string) => {
       entry.status = status
@@ -193,7 +193,6 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
   const doc = allWebContents.fromId(viewId)!
   for (let i = 0; i < 50 && (doc.isLoading() || !doc.getURL()); i++) await wait(100)
   await wait(300)
-  result.blockedTold = [...blockedTold]
   const area = { x: 20, y: 30, width: 800, height: 600 }
   views.place(viewId, win.webContents.id, area)
   /** The players' views in the window, by the page they show. */
@@ -207,6 +206,11 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
   const placedAt = (want: Array<{ x: number; y: number; width: number; height: number }>) => () => JSON.stringify(visibleBounds()) === JSON.stringify(want)
   await settle(placedAt([{ x: 120, y: 230, width: 320, height: 180 }, { x: 480, y: 430, width: 240, height: 135 }]))
   result.placedAtZoom1 = visibleBounds()
+  // The band's tally once the page's refusals have arrived: Chromium reports each one when it gets to it, and a busy CI
+  // runner had reported none 300 ms after the load. Read after the players were placed, so main had read the
+  // document's videos by then (a Drive refusal held until that read is decided before this).
+  await settle(() => blockedTold.some(t => t.hosts.includes('cdn.example')))
+  result.blockedTold = [...blockedTold]
   // Scrolled by 100 px: the player follows the embed.
   await doc.executeJavaScript('window.scrollTo(0, 100)', true).catch(() => 'threw')
   await settle(placedAt([{ x: 120, y: 130, width: 320, height: 180 }, { x: 480, y: 330, width: 240, height: 135 }]))
@@ -289,6 +293,18 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
   // Another player's page cannot reach A's video: its own CSP (media-src 'self') and the session's hook by page id.
   const playerB = playerViews().find(v => v !== playerA)!
   const aToken = /\/\/([0-9a-f]{32})\//.exec(pa.getURL())![1]
+  // A's own video stops reading first: left loaded, it went on asking for more of its file, and CI counted those
+  // requests (1, 2: A's file, the next range) as the other page's. Its video unloaded, then quiet for a whole second —
+  // no stream of a player in main, no answer open on the server (a range A asked just before reaches main a moment
+  // later) — so a request now can only be B's. A itself stays `playing`: its token still serves bytes.
+  await pa.executeJavaScript('(() => { const v = document.querySelector("video"); if (v) { v.pause(); v.removeAttribute("src"); v.load() } })()', true).catch(() => {})
+  const quiet = () => players.counts().streams === 0 && !fake.requests.some(r => r.open)
+  for (let i = 0, since = 0; i < 300; i++) {
+    if (!quiet()) since = 0
+    else if (!since) since = Date.now()
+    else if (Date.now() - since >= 1000) break
+    await wait(50)
+  }
   const before = fake.requests.length
   result.otherPlayerReach = await playerB.webContents.executeJavaScript(`new Promise(resolve => { const v = document.createElement('video'); v.onloadedmetadata = () => resolve('loaded'); v.onerror = () => resolve('refused'); setTimeout(() => resolve('timeout'), 3000); v.src = '${DRIVE_PLAYER_SCHEME}://${aToken}/video'; document.body.appendChild(v) })`, true).catch(() => 'threw')
   result.otherPlayerServerRequests = fake.requests.length - before

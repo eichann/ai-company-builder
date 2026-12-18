@@ -83,7 +83,7 @@ import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
 import { createRecordSwitchNotices } from './services/record-switch-notices'
-import { createOwnAiMakes } from './services/own-ai-makes'
+import { createOwnAiMakes, workOfRun } from './services/own-ai-makes'
 import { AI_MADE_RECORD_SWITCHES, type RecordSwitch } from '../shared/core/record-switches'
 import { slackFeaturesOf } from './services/slack-client'
 
@@ -116,6 +116,7 @@ import { companyNow, createNotificationService } from './services/notifications'
 import { createAiRunService } from './services/ai-runs'
 import { createRecordRunSubjects, runSubjectsByKind } from './services/run-subjects'
 import { createJobRuns } from './services/job-runs'
+import { createRecordSwitchWork } from './services/record-switch-work'
 import { setDeclinedNotice } from './services/job-set-watch'
 import { createSkillUseService } from './services/skill-uses'
 import { createInsightService } from './services/insights'
@@ -478,11 +479,19 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     memberships: repos.memberships,
     changed: (companyId, userId) => userId === null ? readAgain(companyId)
       : push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
+    // F20: 「会社が必須にしている仕事なので、オフでも動いています」 next to a switch that is off (built just below).
+    requiredKindsFor: (companyId, userId) => recordSwitchWork.requiredKindsFor(companyId, userId),
   })
   /** The member's own 「使う記録」 answer, as every service below gets it: does it run by itself. */
   const recordRuns = (companyId: string, userId: string, which: RecordSwitch) => recordSwitches.answer(companyId, userId, which).runs
   const meetingsRunFor = (companyId: string, userId: string) => recordRuns(companyId, userId, 'meetings')
-  const ownAiMakes = createOwnAiMakes({ companyData: shared.companyData, runs: recordRuns })
+  // F20 (owner decision 2026-12-17): automatic work for a member stops with their switch unless the company requires it —
+  // the one judgement every automatic path asks (services/record-switch-work.ts). The shelf is built below (called later).
+  const recordSwitchWork = createRecordSwitchWork({ ...shared, runs: recordRuns, shelf: { find: (...a) => pluginShelf.find(...a) } })
+  const ownAiMakes = createOwnAiMakes({ companyData: shared.companyData, stops: recordSwitchWork.stops })
+  /** A job's やること / 会議 for its responsible person (job-occurrences.ts, job-runs.ts, job-events.ts). */
+  const jobStopsFor = (which: RecordSwitch) => (companyId: string, userId: string, jobId: string) =>
+    recordSwitchWork.stops(companyId, userId, which, { kind: 'job', id: jobId })
   const readIncoming = {
     allowed: (companyId: string) => settingsWithFeatures(companyId).readIncoming.allowed,
     on: (companyId: string, userId: string) => workSwitches.isOn(companyId, userId, 'readIncoming'),
@@ -648,7 +657,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     notify: notifyRecords,
     recordChanged,
   })
-  const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: meetingsRunFor })
+  const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: (c, u) => meetingsRunFor(c, u) && recordRuns(c, u, 'tasks'),
+  })
   // The content store's eraser: only the server clock's retention run here (no route; records.md).
   const contentEraser = sqliteRecordContentEraser(conn)
   const decisions = createDecisionService({
@@ -845,7 +855,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     features: companyId => features.of(companyId),
     retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    onlyWhenAsked: member => AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)),
+    // A run of required work (F20) is not told to hold back the kinds the company requires it to make.
+    onlyWhenAsked: (member, runId) => {
+      const work = runId ? workOfRun(shared.companyData, member.companyId, runId) : null
+      return AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)
+        && (work === null || recordSwitchWork.stops(member.companyId, member.userId, s, work)))
+    },
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
   })
@@ -864,7 +879,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
   const jobRuns = createJobRuns({
-    ...shared, concerned, jobs, writer: serviceRecords,
+    ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
     // A `new_meetings` check (B PR 5a-2): the meetings the responsible person attended, as minutes knows them.
     meetings: (member, since, until, limit) => minutes.attendedSince(member, since, until, limit),
     // A deliverable place outside: usable at the claim; what the run put there linked to its やること after a done finish.
@@ -986,6 +1001,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
+    switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
   })
   // lanes ▲
@@ -1002,7 +1018,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     placeUsable: (companyId, userId, place) => deliveryPlaces.live(companyId, userId, place) !== null,
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
-    meetingsRunFor,
+    meetingsRunFor: (companyId, userId, jobId) => !jobStopsFor('meetings')(companyId, userId, jobId),
+    tasksStopFor: jobStopsFor('tasks'),
   })
 
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
@@ -1095,6 +1112,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     taskSettings,
     features,
     recordSwitches,
+    recordSwitchWork,
     // 「使う機能」's one choice per kind: its feature and 最初の値 in one transaction (services/record-use.ts).
     recordUse: createRecordUse({ transactions: shared.transactions, features, recordSwitches }),
     workSwitches,
