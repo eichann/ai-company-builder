@@ -58,30 +58,61 @@ const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/gu
  * mapping comes from the runtime's ICU: Node 20.0 (engines: >=20) knows
  * Unicode 15.0, Node 22.20 16.0, Electron 45 and node:20-slim 20.20.2 17.0.
  * Without this table diskKey would depend on the runtime that runs it, and a
- * runtime older than the newest macOS would call `꟒.md` / `ꟓ.md` two files
+ * runtime older than the newest macOS would call U+A7D2 / U+A7D3 (double thorn) two files
  * while macOS 26 makes them one. An older macOS that does not know a capital
  * refuses it as a file name (macOS 15: U+A7D2, U+A7D4), so folding it is the
  * safe side there. Add the next Unicode version's pairs when a runtime moves.
  */
 const NEWER_CASE_PAIRS: ReadonlyArray<readonly [number, number, number]> = [
   [0x1C89, 0x1C89, 1], // Cyrillic TJE (16.0)
-  [0xA7CB, 0xA7CB, 0x0264 - 0xA7CB], // Latin capital ramshorn → ɤ (16.0)
+  [0xA7CB, 0xA7CB, 0x0264 - 0xA7CB], // Latin capital ramshorn → \u0264 (16.0)
   [0xA7CC, 0xA7CC, 1], // Latin S with diagonal stroke (16.0)
   [0xA7CE, 0xA7CE, 1], // Latin pharyngeal voiced fricative (17.0)
   [0xA7D2, 0xA7D2, 1], // Latin double thorn (17.0)
   [0xA7D4, 0xA7D4, 1], // Latin double wynn (17.0)
   [0xA7DA, 0xA7DA, 1], // Latin lambda (16.0)
-  [0xA7DC, 0xA7DC, 0x019B - 0xA7DC], // Latin lambda with stroke → ƛ (16.0)
+  [0xA7DC, 0xA7DC, 0x019B - 0xA7DC], // Latin lambda with stroke → \u019B (16.0)
   [0x10D50, 0x10D65, 0x20], // Garay (16.0)
   [0x16EA0, 0x16EB8, 0x1B], // Beria Erfe (17.0)
 ]
-const NEWER_CAPITAL_RE = /[ᲉꟋꟌ꟎꟒꟔ꟚꟜ\u{10D50}-\u{10D65}\u{16EA0}-\u{16EB8}]/gu
+const NEWER_CAPITAL_RE = /[\u1C89\uA7CB\uA7CC\uA7CE\uA7D2\uA7D4\uA7DA\uA7DC\u{10D50}-\u{10D65}\u{16EA0}-\u{16EB8}]/gu
 
 function foldNewerCapital(c: string): string {
   const cp = c.codePointAt(0)!
   const pair = NEWER_CASE_PAIRS.find(([from, to]) => cp >= from && cp <= to)
   return pair ? String.fromCodePoint(cp + pair[2]) : c
 }
+
+/**
+ * Canonical compositions Unicode added after 15.0 (UnicodeData.txt 15.0 → 17.0,
+ * all in 16.0: Todhri, Tulu-Tigalari, Gurung Khema, Kirat Rai), each with its
+ * full decomposition. NFC composes them only on a runtime that knows 16.0, and
+ * APFS (macOS 26) treats both spellings as one name, so the key spells them
+ * decomposed on every runtime. Only keys are compared; no name is written so.
+ */
+const NEWER_COMPOSITES: Readonly<Record<string, string>> = {
+  '\u{105C9}': '\u{105D2}\u0307',
+  '\u{105E4}': '\u{105DA}\u0307',
+  '\u{11383}': '\u{11382}\u{113C9}',
+  '\u{11385}': '\u{11384}\u{113BB}',
+  '\u{1138E}': '\u{1138B}\u{113C2}',
+  '\u{11391}': '\u{11390}\u{113C9}',
+  '\u{113C5}': '\u{113C2}\u{113C2}',
+  '\u{113C7}': '\u{113C2}\u{113B8}',
+  '\u{113C8}': '\u{113C2}\u{113C9}',
+  '\u{16121}': '\u{1611E}\u{1611E}',
+  '\u{16122}': '\u{1611E}\u{16129}',
+  '\u{16123}': '\u{1611E}\u{1611F}',
+  '\u{16124}': '\u{16129}\u{1611F}',
+  '\u{16125}': '\u{1611E}\u{16120}',
+  '\u{16126}': '\u{1611E}\u{1611E}\u{1611F}',
+  '\u{16127}': '\u{1611E}\u{16129}\u{1611F}',
+  '\u{16128}': '\u{1611E}\u{1611E}\u{16120}',
+  '\u{16D68}': '\u{16D67}\u{16D67}',
+  '\u{16D69}': '\u{16D63}\u{16D67}',
+  '\u{16D6A}': '\u{16D63}\u{16D67}\u{16D67}',
+}
+const NEWER_COMPOSITE_RE = new RegExp(`[${Object.keys(NEWER_COMPOSITES).join('')}]`, 'gu')
 
 /**
  * Where a spelling lands on a case-insensitive disk: pathKey, then Unicode full
@@ -94,14 +125,21 @@ function foldNewerCapital(c: string): string {
  *
  * Across macOS versions the key is on the safe side: two spellings that ANY
  * supported macOS (13 and later) makes one file get one key, whatever Unicode
- * the runtime knows (NEWER_CASE_PAIRS). Where an older macOS keeps them apart it
- * is because it refuses the newer letter as a name at all (macOS 15: `꟒`).
+ * the runtime knows (NEWER_CASE_PAIRS, NEWER_COMPOSITES). Where an older macOS
+ * keeps them apart it is because it refuses the newer letter as a name at all
+ * (macOS 15: U+A7D2). Final sigma ς is spelled σ: JavaScript picks ς from the
+ * letters around it, and whether a newer letter counts as one depends on the
+ * runtime (sigma before U+A7D2 / U+A7D3); the disk folds both to σ.
  */
 export function diskKey(path: string): string {
   // Each piece on its own: JavaScript upper-cases ı to I, a disk does not.
   return pathKey(path)
     .split('ı')
-    .map(s => s.toLowerCase().toUpperCase().toLowerCase().replace(NEWER_CAPITAL_RE, foldNewerCapital).normalize('NFC'))
+    .map(s => s.toLowerCase().toUpperCase().toLowerCase()
+      .replace(NEWER_CAPITAL_RE, foldNewerCapital)
+      .replace(/\u03C2/g, '\u03C3')
+      .normalize('NFC')
+      .replace(NEWER_COMPOSITE_RE, c => NEWER_COMPOSITES[c]))
     .join('ı')
 }
 
