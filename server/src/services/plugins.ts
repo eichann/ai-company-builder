@@ -501,7 +501,9 @@ export function createPluginService(deps: PluginServiceDeps) {
       const install = companyData.forCompany(companyId).plugins.install(pluginId)
       if (!install) return refuse('conflict', '先にプラグインを入れてください', { code: 'NOT_INSTALLED' })
       if (!isBusinessInstall(companyId, install)) return refuse('conflict', NOT_A_BUSINESS.error, { code: NOT_A_BUSINESS.code })
-      const pkg = shelf.find(companyId, pluginId, install.version)?.pkg
+      // The package the company chose: a different one under the same version is not it (`package-changed`).
+      const found = shelf.find(companyId, pluginId, install.version)
+      const pkg = found && found.fingerprint === install.fingerprint ? found.pkg : undefined
       return ok({ folders: mappingFolders(companyId, pluginId, install.mappingVersion), types: pkg?.manifest.types ?? [], onShelf: pkg !== undefined })
     },
 

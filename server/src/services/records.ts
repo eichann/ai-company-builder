@@ -774,9 +774,11 @@ export function createRecordService(deps: RecordServiceDeps) {
         // readable as every answer here; an unreadable one is neither listed nor counted.
         const start = records.byIds([q.actor]).filter(r => r.removedAt === null && reader.record(r) && implementsInterface(types.get(r.type)?.definition, 'actor'))
         if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-        // Records of an earlier connection neither join the group nor tie two others (as 探す's hub), unless asked for.
+        // Records of an earlier connection neither join the group nor tie two others (as 探す's hub), unless asked for;
+        // one named itself answers nothing (it is left out of every default query too).
         const leaveOut: ReadonlySet<string> = q.includeOldConnection ? new Set() : oldConnectionIds(member)
-        const others = (deps.sameActor?.(member, [q.actor], leaveOut) ?? []).filter(id => id !== q.actor && !leaveOut.has(id))
+        if (leaveOut.has(q.actor)) return ok({ total: 0, records: [] })
+        const others = (deps.sameActor?.(member, [q.actor], leaveOut) ?? []).filter(id => id !== q.actor)
         const group = [...start, ...records.byIds(others).filter(r => r.removedAt === null && reader.record(r) && implementsInterface(types.get(r.type)?.definition, 'actor'))]
         const linked = linkedReadable(records, reader, group)
         linksCut = linked.more

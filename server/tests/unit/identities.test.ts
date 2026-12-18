@@ -745,6 +745,10 @@ describe('一つの相手を案件をまたいで一覧にする（POST /records
     expect(ids('u-alice', hub)).toEqual({ total: 1, ids: [t1] })
     const all = records().query(m('u-alice'), { actor: hub, includeOldConnection: true })
     expect(all.ok && all.value.records.map(r => r.id).sort()).toEqual([t1, t2].sort())
+    // Named itself: nothing, unless asked for.
+    expect(ids('u-alice', old)).toEqual({ total: 0, ids: [] })
+    const own = records().query(m('u-alice'), { actor: old, includeOldConnection: true })
+    expect(own.ok && own.value.records.map(r => r.id).sort()).toEqual([t1, t2].sort())
   })
 
   it('印のない相手（自動でまとめない型）は、その記録だけを起点にする', () => {
