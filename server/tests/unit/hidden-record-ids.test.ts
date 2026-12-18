@@ -51,8 +51,8 @@ function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
   return r.value
 }
 
-const EFFORT = '---\nlabel: 取り組み\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 持ち主, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\nlinks:\n  counterpart: { label: 相手, interface: counterpart, cardinality: one }\nstates: [active, done]\nfinal: [done]\n---\n'
-const CUSTOMER = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
+const EFFORT = '---\nlabel: 取り組み\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 持ち主, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\nlinks:\n  counterpart: { label: 相手, interface: actor, cardinality: one }\nstates: [active, done]\nfinal: [done]\n---\n'
+const CUSTOMER = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
 
 function company() {
   const run = (sql: string, ...args: unknown[]) => conn.prepare(sql).run(...args)

@@ -16,7 +16,7 @@ import type {
   MeetingEventRow,
 } from '../../ports/records'
 import { BUNDLE_PART_ENDED_ACTION, coreTypeDefinitions, DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, MIGRATION_ACTOR, OUTSIDE_TIME_ACTION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
-import { canonicalTypeJson } from '../../../shared/core/record-types'
+import { canonicalTypeJson, RETIRED_INTERFACE_NAMES, type TypeDefinition } from '../../../shared/core/record-types'
 import { driveLinkTarget } from '../../../shared/core/records'
 import { CONTENT_REF_PREFIX } from '../../../shared/core/record-contents'
 import { sqliteContentStore } from './record-contents'
@@ -205,6 +205,50 @@ export function migrateCompanyCoreInterfaceLinks(conn: Database.Database, compan
     `).run(companyId, companyId)
     conn.prepare(`DELETE FROM record_types WHERE company_id = ? AND name = 'minutes' AND source = 'core'`).run(companyId)
     return { records, links }
+  })()
+}
+
+/**
+ * The retired interface names rewritten in a company's stored type definitions (owner decision 2026-12-18,
+ * 「全部最新の型の型にする」: `request` → `work`, `counterpart` → `actor`, `prepared` → `artifact`,
+ * `RETIRED_INTERFACE_NAMES`). Since then no reader takes an old name as an interface, so every stored version —
+ * core, a plugin's, a company's own `.acb/types/` file — is rewritten once, in place: its `implements` and the
+ * target of every link to an interface (`targetIsInterface`). Nothing else changes: not the version (the core's
+ * shipped definitions carry the new names at the same versions, so a rewritten core row equals the shipped one),
+ * not a link's or a field's name (`counterpart_kind`, the links named `counterpart` / `prepared` keep their names:
+ * design §5-1/§5-2), not a record, a link row or the ledger. Forward only and idempotent: a row already written
+ * with the new names is left as it is, so a second run changes nothing. One transaction per company.
+ */
+export function migrateCompanyRetiredInterfaceNames(conn: Database.Database, companyId: string): number {
+  const renamed = (name: string): string => (Object.prototype.hasOwnProperty.call(RETIRED_INTERFACE_NAMES, name) ? RETIRED_INTERFACE_NAMES[name] : name)
+  return conn.transaction(() => {
+    const rows = conn.prepare(`SELECT name, version, definition FROM record_types WHERE company_id = ?`).all(companyId) as Array<{ name: string; version: number; definition: string }>
+    const update = conn.prepare(`UPDATE record_types SET definition = ? WHERE company_id = ? AND name = ? AND version = ?`)
+    let changed = 0
+    for (const row of rows) {
+      const def = JSON.parse(row.definition) as TypeDefinition
+      let touched = false
+      if (Array.isArray(def.implements)) {
+        const next: string[] = []
+        for (const i of def.implements) {
+          const now = renamed(i)
+          if (now !== i) touched = true
+          // An interface claimed under both names would now be claimed twice: once is enough.
+          if (!next.includes(now)) next.push(now)
+          else touched = true
+        }
+        def.implements = next
+      }
+      for (const l of Object.values(def.links ?? {})) {
+        if (!l.targetIsInterface) continue
+        const now = renamed(l.target)
+        if (now !== l.target) { l.target = now; touched = true }
+      }
+      if (!touched) continue
+      update.run(canonicalTypeJson(def), companyId, row.name, row.version)
+      changed++
+    }
+    return changed
   })()
 }
 

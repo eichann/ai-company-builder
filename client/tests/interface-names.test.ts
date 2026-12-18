@@ -1,6 +1,6 @@
-// The interfaces' new names in the app (design 2026-12-13 §9: request → work, counterpart → actor,
-// prepared → artifact). The server sends definitions as stored and plugins may write either name, so a
-// definition written either way is read the same (a link drop, a kind word, a record's view).
+// The interfaces' names in the app (design 2026-12-13 §9: work, actor, artifact). The old names were retired on
+// 2026-12-18 (owner decision): the server sends only the current names (stored definitions were rewritten), and the app
+// reads an old one as no interface at all.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
@@ -11,29 +11,20 @@ import { actionToolSpecs } from '../electron/records/tools'
 import { decideAnswerOf, decideLine } from '../shared/decide-inbox'
 
 const defs = new Map(coreTypeDefinitions().map(d => [d.name, d]))
-const customerOld: TypeDefinition = { ...defs.get('project')!, name: 'customer', label: '顧客', implements: ['counterpart'], links: {} }
-const customerNew: TypeDefinition = { ...customerOld, implements: ['actor'] }
-/** The core task as an app after the rename would get it from a server that wrote its links new. */
-const taskNew: TypeDefinition = (() => {
-  const task = defs.get('task')!
-  const links = Object.fromEntries(Object.entries(task.links).map(([n, l]) => [n, l.targetIsInterface && l.target === 'counterpart' ? { ...l, target: 'actor' } : l]))
-  return { ...task, implements: task.implements.map(i => (i === 'request' ? 'work' : i)), links }
-})()
+const customer: TypeDefinition = { ...defs.get('project')!, name: 'customer', label: '顧客', implements: ['actor'], links: {} }
+const customerOld: TypeDefinition = { ...customer, implements: ['counterpart'] }
 
-test('a link drop reads old and new names alike, both ways', () => {
-  const plans = [
-    dropLinkPlan({ type: 'task', def: defs.get('task') }, { type: 'customer', def: customerOld }),
-    dropLinkPlan({ type: 'task', def: defs.get('task') }, { type: 'customer', def: customerNew }),
-    dropLinkPlan({ type: 'task', def: taskNew }, { type: 'customer', def: customerOld }),
-    dropLinkPlan({ type: 'task', def: taskNew }, { type: 'customer', def: customerNew }),
-  ]
-  assert.ok('choices' in plans[0] && plans[0].choices.some(c => c.link === 'counterpart'), JSON.stringify(plans[0]))
-  for (const p of plans) assert.deepEqual(p, plans[0])
+test('a record of an actor drops onto the task\'s 相手 link; a type still saying counterpart is no actor', () => {
+  const plan = dropLinkPlan({ type: 'task', def: defs.get('task') }, { type: 'customer', def: customer })
+  assert.ok('choices' in plan && plan.choices.some(c => c.link === 'counterpart'), JSON.stringify(plan))
+  const old = dropLinkPlan({ type: 'task', def: defs.get('task') }, { type: 'customer', def: customerOld })
+  assert.ok(!('choices' in old) || !old.choices.some(c => c.link === 'counterpart'), JSON.stringify(old))
 })
 
-test('the kind word of a record whose type claims actor or counterpart is the same', () => {
+test('the kind word of a record whose type claims actor is 相手; counterpart is no longer read', () => {
   const kind = (impl: string[]) => thingKindOf({ type: 'customer', implements: impl, typeLabel: '顧客' } as Parameters<typeof thingKindOf>[0])
-  assert.equal(kind(['actor']), kind(['counterpart']))
+  assert.equal(kind(['actor']), 'counterpart')
+  assert.notEqual(kind(['counterpart']), 'counterpart')
 })
 
 test('the AI is told 「始めた人」 where the card says it, never 「依頼した人」 of a work', () => {

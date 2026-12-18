@@ -43,7 +43,7 @@ const STEP_TASK = 'task-manual000p1'
 // The manual's 法人営業 (labels from plugins.md's contract-2 example; the real package lives outside this repository).
 const MANUAL_MANIFEST = [
   'id: corporate-sales', 'label: 法人営業', 'version: 0.1.0', 'kind: official', 'contract: 2', 'description: 取説の見本', 'types: [deal]', '',
-  'ui:', '  bridge: 1', '  tab: { label: 案件, icon: Briefcase, entry: ui/index.html }', '  peek: { implements: request, state_group: mine }',
+  'ui:', '  bridge: 1', '  tab: { label: 案件, icon: Briefcase, entry: ui/index.html }', '  peek: { implements: work, state_group: mine }',
   '  file_actions:', '    - { label: 案件の資料にする, entry: ui/attach.html, kinds: [pdf, markdown] }', '',
 ].join('\n')
 const PACKAGE_FILES = new Set(['plugin.yaml', 'ui/index.html', 'ui/plan.html', 'ui/attach.html', 'ui/app.js', 'ui/app.css'])

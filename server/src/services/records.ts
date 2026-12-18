@@ -11,7 +11,7 @@
  */
 import type { RecordSwitch } from '../../shared/core/record-switches'
 import { findPrivateScope, type ScopeWithRules } from '../../shared/core/permissions'
-import { aiTurnStates, implementsInterface, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, type FieldKind } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, interfaceNameProblem, isInterfaceName, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, RETIRED_INTERFACE_NAMES, type FieldKind } from '../../shared/core/record-types'
 import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPath, RECORD_ID_RE } from '../../shared/core/records'
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
@@ -99,6 +99,11 @@ export interface RecordServiceDeps {
    * (second authorization review #3). Without it the role the request started with stands.
    */
   roleOf?: (companyId: string, userId: string) => string | null
+  /**
+   * The 相手 records the caller is told are one with these (名寄せ, services/identities.ts `sameActor`: their group as the
+   * caller sees it — live, readable, tied through readable members only). For `actor` queries; absent → the record alone.
+   */
+  sameActor?: (member: Member, recordIds: string[]) => string[]
 }
 
 /**
@@ -156,6 +161,8 @@ interface ParsedQuery {
   /** Records whose outgoing link `name` holds `id` (e.g. a task's `bundle`). */
   link?: { name: string; id: string }
   linkedTo?: { id: string; hops: 1 | 2 }
+  /** Records linked to this 相手 or to any record of its 名寄せ the caller reads, across 案件 (design 2026-12-13 §4-2). */
+  actor?: string
   /** Records linking to this company path (a file or folder). */
   linkedToFile?: string
   /** Only these records (1–200 ids; the app's 「議事録を確認する」 rows read their meetings' times in one query). */
@@ -170,7 +177,7 @@ interface ParsedQuery {
 function parseQuery(body: unknown): ParsedQuery | string {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'The query must be an object'
   const b = body as Record<string, unknown>
-  const known = ['type', 'implements', 'state', 'fields', 'linkedTo', 'linkedToFile', 'link', 'ids', 'sort', 'finishedSince', 'text', 'limit', 'offset', 'countOnly', 'includeOldConnection']
+  const known = ['type', 'implements', 'state', 'fields', 'linkedTo', 'actor', 'linkedToFile', 'link', 'ids', 'sort', 'finishedSince', 'text', 'limit', 'offset', 'countOnly', 'includeOldConnection']
   for (const k of Object.keys(b)) if (!known.includes(k)) return `Unknown query key: ${k}`
   const q: ParsedQuery = { fields: [], contains: [], ranges: [], limit: 50, offset: 0, countOnly: b.countOnly === true, includeOldConnection: false }
   if (b.type !== undefined) {
@@ -179,6 +186,8 @@ function parseQuery(body: unknown): ParsedQuery | string {
   }
   if (b.implements !== undefined) {
     if (typeof b.implements !== 'string' || !ONTOLOGY_NAME_RE.test(b.implements)) return 'implements must be an interface name'
+    // A retired name (owner decision 2026-12-18) is refused naming the new one, never read as it.
+    if (!isInterfaceName(b.implements) && Object.prototype.hasOwnProperty.call(RETIRED_INTERFACE_NAMES, b.implements)) return interfaceNameProblem(b.implements) ?? 'implements must be an interface name'
     q.implements = b.implements
   }
   if (b.state !== undefined) {
@@ -221,14 +230,19 @@ function parseQuery(body: unknown): ParsedQuery | string {
     if (l.hops !== undefined && l.hops !== 1 && l.hops !== 2) return 'linkedTo.hops is 1 or 2'
     q.linkedTo = { id: l.id, hops: (l.hops as 1 | 2 | undefined) ?? 1 }
   }
+  if (b.actor !== undefined) {
+    if (typeof b.actor !== 'string' || !RECORD_ID_RE.test(b.actor)) return 'actor must be a record id'
+    if (q.linkedTo) return 'actor and linkedTo cannot be used together'
+    q.actor = b.actor
+  }
   if (b.linkedToFile !== undefined) {
-    if (q.linkedTo) return 'linkedTo and linkedToFile cannot be used together'
+    if (q.linkedTo || q.actor) return 'linkedTo / actor and linkedToFile cannot be used together'
     const p = typeof b.linkedToFile === 'string' && b.linkedToFile.length <= 1000 ? fileLinkPath(b.linkedToFile) : null
     if (!p) return 'linkedToFile must be a path inside the company folder'
     q.linkedToFile = p
   }
   if (b.ids !== undefined) {
-    if (q.linkedTo || q.linkedToFile) return 'ids cannot be used with linkedTo or linkedToFile'
+    if (q.linkedTo || q.linkedToFile || q.actor) return 'ids cannot be used with linkedTo, actor or linkedToFile'
     if (!Array.isArray(b.ids) || b.ids.length === 0 || b.ids.length > 200 || !b.ids.every(id => typeof id === 'string' && RECORD_ID_RE.test(id))) return 'ids must be a list of 1–200 record ids'
     q.ids = [...new Set(b.ids as string[])]
   }
@@ -403,7 +417,7 @@ function parseFields(raw: string | undefined): Record<string, Scalar> {
 }
 
 /**
- * Records of every type implementing `request` that wait for one of
+ * Records of every type implementing `work` that wait for one of
  * `userIds` — `next_actor` is them, or nobody is next and they are the
  * `assignee` — in a state that is neither final nor the AI's turn, with whom
  * each waits for. Only records `keep` accepts (the caller's read check),
@@ -754,6 +768,19 @@ export function createRecordService(deps: RecordServiceDeps) {
         reached.delete(q.linkedTo.id)
         filter.ids = [...reached.keys()]
       }
+      if (q.actor) {
+        // A 相手 across 案件 (design 2026-12-13 §4-2): what links to it or to any record of its 名寄せ the caller is told
+        // about — each start a live, readable 相手 (else the missing record's answer, as linkedTo), each record found
+        // readable as every answer here; an unreadable one is neither listed nor counted.
+        const start = records.byIds([q.actor]).filter(r => r.removedAt === null && reader.record(r) && implementsInterface(types.get(r.type)?.definition, 'actor'))
+        if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+        const others = (deps.sameActor?.(member, [q.actor]) ?? []).filter(id => id !== q.actor)
+        const group = [...start, ...records.byIds(others).filter(r => r.removedAt === null && reader.record(r) && implementsInterface(types.get(r.type)?.definition, 'actor'))]
+        const linked = linkedReadable(records, reader, group)
+        linksCut = linked.more
+        const groupIds = new Set(group.map(r => r.id))
+        filter.ids = linked.rows.map(r => r.id).filter(id => !groupIds.has(id))
+      }
       if (q.linkedToFile) {
         // Only for a file the caller reads; a link into a private folder counts only from inside that folder
         // (linkAllowed). Otherwise the answer is the same empty one as for a file nothing links to.
@@ -798,7 +825,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     },
 
     /**
-     * 「あなたの番」 (4-4): records of every type implementing `request` that
+     * 「あなたの番」 (4-4): records of every type implementing `work` that
      * wait for the member — `next_actor` is them, or nobody is next and they
      * are the `assignee` — in a state that is not final. The type does not
      * matter: a new kind of request appears here without changing this.

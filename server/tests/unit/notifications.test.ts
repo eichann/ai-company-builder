@@ -57,7 +57,7 @@ const JOB_TYPE = `---
 label: 下ごしらえ
 version: 1
 storage: server
-implements: [request]
+implements: [work]
 fields:
   requested_by: { label: 依頼した人, kind: person, source: server }
   assignee:     { label: 担当, kind: person, source: server }

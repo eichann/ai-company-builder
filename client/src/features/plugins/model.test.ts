@@ -13,7 +13,7 @@ const screens = (over: Partial<PluginScreens> & { id: string }): PluginScreens =
 const PLANNING = screens({
   id: 'planning',
   tab: { label: '番組', icon: 'FilmSlate', entry: 'ui/index.html' },
-  peek: { implements: 'request', stateGroup: 'mine' },
+  peek: { implements: 'work', stateGroup: 'mine' },
   recordSections: [{ type: 'program_plan', label: '構成', entry: 'ui/plan.html' }],
   fileActions: [{ label: '企画の資料にする', entry: 'ui/attach.html', kinds: ['pdf', 'markdown'] }],
 })
@@ -39,10 +39,10 @@ test('② the peek lists the task list items of its group whose type implements 
   const items = [item('a', 'mine', ['request']), item('b', 'acceptance', ['request']), item('c', 'others', ['request']),
     item('d', 'mine', ['outside_event']), item('e', 'mine'), item('f', 'ai', ['request'])]
   assert.deepEqual(peekItems(PLANNING.peek, items).map(i => i.id), ['a', 'b'])
-  assert.deepEqual(peekItems({ implements: 'request', stateGroup: 'waiting' }, items).map(i => i.id), ['c'])
-  assert.deepEqual(peekItems({ implements: 'request', stateGroup: 'ai_turn' }, items).map(i => i.id), ['f'])
+  assert.deepEqual(peekItems({ implements: 'work', stateGroup: 'waiting' }, items).map(i => i.id), ['c'])
+  assert.deepEqual(peekItems({ implements: 'work', stateGroup: 'ai_turn' }, items).map(i => i.id), ['f'])
   assert.deepEqual(peekItems(null, items), [])
-  assert.deepEqual(peekItems({ implements: 'request', stateGroup: 'someday' }, items), [])
+  assert.deepEqual(peekItems({ implements: 'work', stateGroup: 'someday' }, items), [])
 })
 
 test('③ a record card shows every plugin\'s sections for its type, and none for another type', () => {
