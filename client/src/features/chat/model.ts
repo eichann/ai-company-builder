@@ -1,5 +1,3 @@
-import type { ChatSessionSummary } from '../../../shared/chat-history'
-import { isEmptyConversation } from './conversationRows'
 
 /**
  * What a conversation's tab holds at the moment the member leaves it for
@@ -22,14 +20,4 @@ export interface LeftConversation {
 /** Nothing typed, attached, sent or running: the tab itself holds nothing worth keeping. */
 export function isBlankWhenLeft(left: LeftConversation): boolean {
   return left.ready && !left.hasMessages && !left.draft.trim() && left.attachments === 0 && !left.busy
-}
-
-/**
- * A conversation the member left for another is removed (tab closed, history
- * deleted) only when it is blank in the tab and its stored copy, if any, is
- * one closing would delete too (never sent, no draft, not renamed, not pinned).
- * `stored` is undefined when it was never saved.
- */
-export function discardWhenLeft(left: LeftConversation, stored: ChatSessionSummary | undefined): boolean {
-  return isBlankWhenLeft(left) && isEmptyConversation(stored)
 }

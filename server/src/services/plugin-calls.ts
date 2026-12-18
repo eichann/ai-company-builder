@@ -13,7 +13,8 @@
  * passed `who`; a sensitive field only comes through a call declaring it, so its
  * `who` is what guards it.
  */
-import { CALL_CURSOR_RE, keepDeclared, citeLink, pointersOf, type CallResultState, type KeptEntry, type PluginCall, type PluginCallRequest, type PluginCallListing, type PluginCalling } from '../../shared/core/plugins'
+import { CALL_CURSOR_RE, CALL_TEXT_INPUT_MAX, keepDeclared, citeLink, pointersOf, type CallResultState, type KeptEntry, type PluginCall, type PluginCallRequest, type PluginCallListing, type PluginCalling } from '../../shared/core/plugins'
+import type { PluginDataField, PluginReturn } from '../../shared/core/plugin-declaration'
 import type { AiRunFailureClass } from '../../shared/core/ai-runs'
 import type { AgentStopPolicy, AgentStopToolKind } from '../../shared/types/agent-stop'
 import type { PluginAccessLogEntry, PluginCallAnswer, PluginCallFailureDetails, PluginPacedCount } from '../../shared/types/plugins'
@@ -22,11 +23,12 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { EXTERNAL_ID_RE, type ConnectorResult, type PluginConnector } from './plugin-connector'
+import { EXTERNAL_ID_RE, withNow, type ConnectorResult, type PluginConnector, type Precheck } from './plugin-connector'
 import { notActive, type OperationActor } from './plugin-operation-common'
 import type { PluginOperationService } from './plugin-operations'
 import type { ActivePlugin, PluginService } from './plugins'
 import { PLUGINS_FORBIDDEN, PLUGIN_NOT_FOUND } from './plugin-service-common'
+import { PROCEDURE_UNAVAILABLE } from './procedure-refusals'
 import { RECORDS_DISABLED } from './records'
 
 export const ACCESS_LOG_RETENTION_DAYS = 365
@@ -34,7 +36,6 @@ const ACCESS_LOG_LIMIT = 200
 /** How far back the access log's view shows the paced counts. */
 const PACED_SHOWN_DAYS = 30
 const ACCESS_LOG_CURSOR_RE = /^\d{4}-\d{2}-\d{2}T[0-9:.]{1,20}Z~[A-Za-z0-9-]{1,64}$/
-const TEXT_INPUT_MAX = 2000
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T[0-9:.+Z-]{1,30})?$/
 const EMAIL_RE = /^[^\s@]{1,100}@[^\s@]{1,200}$/
 /** How long a checked account stands: a service's limit is small, and every read asking it too would halve it. */
@@ -72,6 +73,33 @@ export interface PluginCallDeps {
   recordAiRead: (companyId: string, userId: string, e: { conversationId: string | null; call: string; host: string; path: string; status: number | null; ok: boolean }) => void
 }
 
+/**
+ * A read an outside work asks for (outside-works.md "Reads around a work"; design memo 「外から届いた仕事に相手を固定した
+ * 読む道具」 §5-2 step 8). Made only by services/outside-works.ts, inside the server — never from a request — so a
+ * consultation's AI can never hold one. The AI stays the AI: its stops and the logs are the AI's.
+ */
+export interface WorkReadPermit {
+  /**
+   * A read about the work's person (`id: whose` / `id_from`, its `{id}` filled by the server): owner decision D2 — a
+   * call whose `who` lacks `ai` passes when the member passes it as a person, at the first check and before every send.
+   */
+  personLinked: boolean
+  /** Leave the call's sensitive fields out of the answer, lists' entries too (owner decision D3). */
+  dropSensitive: boolean
+  /**
+   * The work's own checks (its run, generation, lease, plugins, state), synchronous: asked before every attempt and
+   * once more right before the request leaves, after the key was revealed. Non-null: nothing is sent.
+   */
+  check: () => string | null
+  /** Set when the read went out (a work gives its reserved count back only when nothing did). */
+  sent: { value: boolean }
+  /**
+   * The business plugin + connector pair (`ActivePlugin.fingerprint`) the work's run is pinned to: the read is made only
+   * with exactly that pair's declaration (its path and its fields' classes), never another loaded meanwhile. Null: none.
+   */
+  fingerprint: string | null
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const own = <T>(map: Record<string, T> | undefined, key: string): T | undefined => (map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined)
 const badInput = (error: string) => refuse('bad-request', error, { code: 'CALL_INPUT_INVALID' })
@@ -93,8 +121,8 @@ function inputProblem(request: PluginCallRequest, input: Record<string, unknown>
     const v = input[name]
     if (v === undefined || v === null) { if (rule.required) return `入力「${name}」が要ります`; continue }
     const fits = rule.kind === 'id' ? typeof v === 'string' && EXTERNAL_ID_RE.test(v)
-      : rule.kind === 'text' ? typeof v === 'string' && v !== '' && v.length <= TEXT_INPUT_MAX
-        : rule.kind === 'number' ? typeof v === 'number' && Number.isFinite(v)
+      : rule.kind === 'text' ? typeof v === 'string' && v !== '' && v.length <= CALL_TEXT_INPUT_MAX && (!rule.choices || rule.choices.includes(v))
+        : rule.kind === 'number' ? typeof v === 'number' && Number.isFinite(v) && !(rule.min !== undefined && v < rule.min) && !(rule.max !== undefined && v > rule.max)
           : rule.kind === 'boolean' ? typeof v === 'boolean'
             : typeof v === 'string' && DATE_RE.test(v)
     if (!fits) return `入力「${name}」の形が違います`
@@ -135,6 +163,19 @@ function logFailure(companyId: string, pluginId: string, d: PluginCallFailureDet
   console.warn(`[plugins] ${d.reason} failed: company=${companyId} plugin=${pluginId} kind=${d.kind} status=${d.status ?? '-'} cause=${d.cause}`)
 }
 
+/** An entry without the fields its rules declare sensitive, lists' entries too (a work's reads: owner decision D3). */
+function withoutSensitive(entry: KeptEntry, rules: Record<string, PluginReturn | PluginDataField>): KeptEntry {
+  const out: KeptEntry = {}
+  for (const [name, value] of Object.entries(entry)) {
+    const rule = own(rules, name)
+    if (!rule) continue
+    if ('each' in rule) { if (Array.isArray(value)) out[name] = value.map(e => withoutSensitive(e, rule.each)); continue }
+    if (rule.dataClass === 'sensitive') continue
+    out[name] = value
+  }
+  return out
+}
+
 /** The plain id inputs of a read: what the log may keep of them. A search word, or an id declared personal, is not. */
 function loggedInputs(request: PluginCallRequest, input: Record<string, unknown>): Record<string, string> {
   return Object.fromEntries(Object.entries(input).filter((e): e is [string, string] => {
@@ -172,7 +213,7 @@ export function createPluginCalls(deps: PluginCallDeps) {
    * be (`expected_environment`): stated and the same, or nothing reads. The account is
    * bound on first sight; another one → refused. Asked as `system`.
    */
-  async function accountRefusal(member: Member, plugin: ActivePlugin, precheck: () => Promise<string | null>) {
+  async function accountRefusal(member: Member, plugin: ActivePlugin, precheck: Precheck) {
     const info = plugin.manifest.accountInfo
     if (!info?.idField || !info.environmentField) return refuse('conflict', 'つなぎ先のアカウントを確かめられません', { code: 'ACCOUNT_UNREADABLE' })
     if (!info.expectedEnvironment) return refuse('conflict', 'このつなぎ先は、どの環境につなぐかが決められていないため読めません', { code: 'ENVIRONMENT_NOT_STATED' })
@@ -194,6 +235,8 @@ export function createPluginCalls(deps: PluginCallDeps) {
     const changed = () => refuse('conflict', 'つなぎ先のアカウントが変わっています。管理者が新しいつなぎ先として始めるまで読めません', { code: 'ACCOUNT_CHANGED' })
     if (plugin.accountId !== null && plugin.accountId !== seen) return changed()
     if (plugin.accountId === null) {
+      // The first bind is a write after the account's await: the call's precheck asked again first (as an import's).
+      if (precheck.now?.()) return refuse('conflict', 'つなぎ先のアカウントを確かめられません', { code: 'ACCOUNT_UNREADABLE' })
       const repo = companyData.forCompany(member.companyId).plugins
       const bound = repo.bindAccount(plugin.connectorId, plugin.connectionId, seen, {
         id: deps.ids.newId(), pluginId: plugin.connectorId, action: 'account', at: clock.now(), by: 'connector', change: JSON.stringify({ connectionId: plugin.connectionId, accountId: seen }),
@@ -215,8 +258,9 @@ export function createPluginCalls(deps: PluginCallDeps) {
     /**
      * `inWork`: asked by an outside work (services/outside-works.ts), which pins `{id}` to its own subject. A call that is
      * a work's read is refused anywhere else, so the generic call routes never read another subject with it.
+     * `permit`: a work's read (`WorkReadPermit`), its checks before every send and after the key.
      */
-    async read(member: Member, actor: CallActor, pluginId: string, name: string, body: unknown, inWork = false, workRun = false): Promise<Outcome<PluginCallAnswer>> {
+    async read(member: Member, actor: CallActor, pluginId: string, name: string, body: unknown, inWork = false, workRun = false, permit: WorkReadPermit | null = null): Promise<Outcome<PluginCallAnswer>> {
       // `workRun`: the caller (outside-works.ts) checked the actor's run is this very work's own (its route scope did too).
       const stepRefusal = workRun ? null : await gate.callStepRefusal(member, actor, pluginId, name)
       if (stepRefusal) return stepRefusal
@@ -226,12 +270,17 @@ export function createPluginCalls(deps: PluginCallDeps) {
       if (!active.ok) return notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId))
       if (aiStop(member, actor)) return refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' })
       const plugin = active.plugin
+      // A work's read uses the very declaration its run is pinned to (the request and the answer's classes).
+      if (permit?.fingerprint && plugin.fingerprint !== permit.fingerprint) return refuse('conflict', PROCEDURE_UNAVAILABLE.error, { code: PROCEDURE_UNAVAILABLE.code })
       const call = own(plugin.manifest.calls, name)
       if (!call) return refuse('not-found', 'この呼び出しはありません', { code: 'CALL_NOT_FOUND' })
       if (!inWork && Object.values(plugin.manifest.works ?? {}).some(w => w.read === name)) {
         return refuse('forbidden', 'この呼び出しは、仕事の中でだけ使えます', { code: 'CALL_IN_A_WORK' })
       }
-      if (!gate.mayRunAt(member, actor, call.who, {}, '', { pluginId, recordId: null })) {
+      // D2: a work's read about its person, whose `who` lacks `ai`, is asked of the member as a person (never widened
+      // for anything else: a consultation holds no permit). Before every send too (`precheckFor` below).
+      const whoActor: CallActor = permit?.personLinked && actor.kind === 'ai' && !call.who.includes('ai') ? { kind: 'human', held: actor.held } : actor
+      if (!gate.mayRunAt(member, whoActor, call.who, {}, '', { pluginId, recordId: null })) {
         return refuse('forbidden', actor.kind === 'ai' && !call.who.includes('ai') ? 'この呼び出しは AI からはできません' : 'この呼び出しをする権限がありません', { code: 'NOT_ALLOWED' })
       }
       if (!isObj(body)) return badInput('{ input } の形で送ってください')
@@ -249,10 +298,14 @@ export function createPluginCalls(deps: PluginCallDeps) {
         return refuse('rate-limited', '読む回数が多すぎます。少し待ってから、もう一度お試しください', { code: 'CALL_PACED' })
       }
 
-      // The checks repeated before every attempt; a stop there is a refusal, not a read.
-      const repeated = gate.precheckFor(member, actor, plugin, call.who, null, '', () => true)
+      // The checks repeated before every attempt; a stop there is a refusal, not a read. A work's own checks after the
+      // awaits (and once more after the key, `lastCheck`).
+      const repeated = gate.precheckFor(member, whoActor, plugin, call.who, null, '', () => true)
       let stopped: string | null = null
-      const precheck = async () => { stopped = aiStop(member, actor) ?? await repeated(); return stopped }
+      // The synchronous part (`now`) is asked again inside the way out, after the host lookup (Codex follow-up round 2).
+      const nowCheck = () => { stopped = aiStop(member, actor) ?? repeated.now?.() ?? permit?.check() ?? null; return stopped }
+      const precheck = withNow(async () => { stopped = aiStop(member, actor) ?? await repeated() ?? permit?.check() ?? null; return stopped }, nowCheck)
+      const lastCheck = permit ? nowCheck : undefined
       const stoppedRefusal = (reason: string | null) => refuse('conflict', 'いまは読めません', { code: 'CALL_STOPPED', reason })
       const account = await accountRefusal(member, plugin, precheck)
       if (account) return stopped ? stoppedRefusal(stopped) : account
@@ -264,16 +317,26 @@ export function createPluginCalls(deps: PluginCallDeps) {
       const r = await connector.callDeclared(member.companyId, plugin, {
         method: target.method, path: target.request.path, ...(typeof id === 'string' ? { id } : {}),
         ...(target.method === 'GET' ? { query: Object.fromEntries(Object.entries(outsideValues).map(([k, v]) => [k, String(v)])) } : { body: outsideValues }),
-        actor: { member: `${ACTOR_PREFIX}${member.userId}`, email: verifiedEmail(member) }, onSend: () => { out.sent = true },
+        actor: { member: `${ACTOR_PREFIX}${member.userId}`, email: verifiedEmail(member) },
+        onSend: () => { out.sent = true; if (permit) permit.sent.value = true }, ...(lastCheck ? { lastCheck } : {}),
       }, precheck)
+      // The checks asked again after the outside answered (no await since): a stop meanwhile is a refusal, not a read. A
+      // caller with its own permit (a work's read) asks its own after, with its own answer (WORK_MOVED, CONTEXT_MOVED…).
+      if (!stopped && !permit) nowCheck()
 
       const empty = { call: name, part: target.part, data: null, items: null, next: null, cite: null }
       let answer: PluginCallAnswer
       let returned: ReturnType<typeof pointersOf> = { ids: [], more: 0 }
       if (r.ok) {
         const kept = keepDeclared(r.body, target.request.returns, target.listing?.items ?? null)
+        if (permit?.dropSensitive) {
+          if (kept.data) kept.data = withoutSensitive(kept.data, target.request.returns)
+          if (kept.items) kept.items = kept.items.map(e => withoutSensitive(e, target.request.returns))
+        }
         let { dropped } = kept
+        // Who was read: a list's entries, or a single answer's own ids (a single answer's were missing before 2026-12-05).
         if (kept.items) returned = pointersOf(kept.items, target.request.returns)
+        else if (kept.data) returned = pointersOf([kept.data], target.request.returns)
         // The next page's cursor reaches the AI and a URL: only its own shape, else the list ends here.
         const rawNext = target.listing?.cursor && isObj(r.body) ? r.body[target.listing.cursor.next] : undefined
         const next = typeof rawNext === 'string' && CALL_CURSOR_RE.test(rawNext) ? rawNext : null
@@ -340,7 +403,9 @@ export function createPluginCalls(deps: PluginCallDeps) {
       }
       const repeated = gate.precheckFor(member, actor, plugin, call.who, null, '', () => true)
       let stopped: string | null = null
-      const precheck = async () => { stopped = aiStop(member, actor) ?? await repeated(); return stopped }
+      // The synchronous part (`now`) is asked again inside the way out, after the host lookup (Codex follow-up round 2).
+      const precheck = withNow(async () => { stopped = aiStop(member, actor) ?? await repeated(); return stopped },
+        () => { stopped = aiStop(member, actor) ?? repeated.now?.() ?? null; return stopped })
       const account = await accountRefusal(member, plugin, precheck)
       if (account) return stopped ? refuse('conflict', 'いまは書けません', { code: 'CALL_STOPPED', reason: stopped }) : account
 

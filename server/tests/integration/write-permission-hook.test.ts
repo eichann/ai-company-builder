@@ -180,7 +180,7 @@ describe('write permission on push (git-http → hook → push checker)', () => 
     expect(r.ok).toBe(true)
   })
 
-  it('skill files through git-http: a member is refused, an app that says it is old is not, a name on the list is', async () => {
+  it('skill files through git-http: a member is refused whatever build the app says it is, a name on the list is not', async () => {
     const change = (n: number) => {
       const clone = freshClone()
       writeFile(clone, '.claude/skills/report/make.py', `v${n}\n`)
@@ -190,10 +190,28 @@ describe('write permission on push (git-http → hook → push checker)', () => 
     const refused = await httpPush(change(1), 'member')
     expect(refused.ok).toBe(false)
     expect(refused.output).toContain('[PROTECTED_CONFIG]')
-    expect((await httpPush(change(1), 'member', '0.0.1+1234567.20261101000000')).ok).toBe(true)
+    // X-ACB-Client-Version is the caller's own word: an old (or forged) build relaxes nothing (audit #1).
+    for (const build of ['0.0.1+1234567.20261101000000', '0.0.1+1234567.00000000000000']) {
+      const old = await httpPush(change(1), 'member', build)
+      expect(old.ok, old.output).toBe(false)
+      expect(old.output).toContain('[PROTECTED_CONFIG]')
+    }
     db.prepare(`INSERT INTO skill_editors (company_id, department_id, user_id, created_at) VALUES (?, NULL, 'u-member', ?)`).run(companyId, new Date().toISOString())
     expect((await httpPush(change(2), 'member')).ok).toBe(true)
     db.prepare(`DELETE FROM skill_editors WHERE company_id = ?`).run(companyId)
+  })
+
+  it('the rest of .claude/ and .agents/ through git-http: refused for a member whatever build the app says it is', async () => {
+    for (const [i, build] of [undefined, '0.0.1+1234567.20261104203000', '0.0.1+1234567.00000000000000'].entries()) {
+      const clone = freshClone()
+      writeFile(clone, '.claude/output-styles/x.md', `v${i}\n`)
+      writeFile(clone, '.agents/skills/report/run.py', `v${i}\n`)
+      commitAll(clone, 'agent folders')
+      const r = await httpPush(clone, 'member', build)
+      expect(r.ok, r.output).toBe(false)
+      expect(r.output).toContain('.claude/output-styles/x.md')
+      expect(r.output).toContain('.agents/skills/report/run.py')
+    }
   })
 
   describe('with sales read-only for everyone (manager has a user rule)', () => {

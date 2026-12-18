@@ -31,8 +31,7 @@ import { RECORD_ID_RE } from './records'
  * D2) — a record's event run by the responsible person's PC AI (a procedure, placement `a`, the check
  * `source_record`); `4` (member proposals, owner memo 「AIへの相談から定期の仕事」 第4版 §10-3) — schema 1's content (a time of day,
  * a Skill run by the responsible person's PC AI) with the mark `origin: 'member_proposal'`: a job a member proposed from the AI
- * chat. Every version of such a job stays schema 4 and only the proposal entrance makes one (jobs.md "Member proposals"), so the
- * rollback floor, which does not know 4, freezes it; `5` (4b-4 PR1, owner memo 「4b-4 商談から提案書」 第6版 §2-1) — the set
+ * chat. Every version of such a job stays schema 4 and only the proposal entrance makes one (jobs.md "Member proposals"); `5` (4b-4 PR1, owner memo 「4b-4 商談から提案書」 第6版 §2-1) — the set
  * watch 「これから来る、条件に合うもの全部」 (`JobSetTrigger`): a combination of fixed words that must be one of
  * `JOB_SET_WATCH_OPENED`, a department Skill run by the responsible person's PC AI. A version of a schema is made only by a client
  * that announced it reads that schema (`JOB_SCHEMAS_HEADER`): the screens announce what they can show (`ADMIN_JOB_SCHEMAS` /
@@ -416,8 +415,6 @@ export interface JobDecisionReason { code: string; label: string }
 export interface JobDecision { reasons: JobDecisionReason[] }
 export const JOB_DECISION_REASONS_MAX = 20
 export const JOB_DECISION_LABEL_MAX = 40
-/** The file a set watch's procedure Skill declares its reasons in (`<skill folder>/decision.json`). */
-export const JOB_DECISION_FILE = 'decision.json'
 const DECISION_CODE_RE = /^[a-z][a-z0-9_]{0,39}$/
 
 /**
@@ -790,11 +787,6 @@ export function jobDeliveryUpdateHowTo(place: { connector: string; kind: string 
 /** Whether a value is a file id of this kind of place (the connector's own rule); false for a place this build does not know. */
 export function jobDeliveryFileId(place: { connector: string; kind: string }, v: unknown): v is string {
   return typeof v === 'string' && deliveryKind(place.connector, place.kind)?.isFileId(v) === true
-}
-
-/** How long a chosen place of this kind lasts (the connector's sentence), or null for one this build does not know. */
-export function jobDeliveryLapseNote(place: { connector: string; kind: string }): string | null {
-  return deliveryKind(place.connector, place.kind)?.lapseNote ?? null
 }
 
 /** The words of a deliverable place's kind (「Google Drive のフォルダ」), or null for one this build does not know. */
@@ -1225,6 +1217,9 @@ export const JOB_OUTCOME_CODES = [
   // 4b-4 PR2, a set watch's occurrence (schema 5): its combination is no longer one of `JOB_SET_WATCH_OPENED` (a line taken
   // out: its jobs stop), or the meeting it was made for is no longer the record's (the meeting link changed).
   'SET_WATCH_NOT_OPENED', 'SET_WATCH_MEETING_CHANGED',
+  // 「使う記録」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
+  // company did not mark the job as required (record-switches.ts `automaticWorkAnswer`).
+  'RECORD_SWITCH_OFF',
 ] as const
 export type JobOutcomeCode = typeof JOB_OUTCOME_CODES[number]
 

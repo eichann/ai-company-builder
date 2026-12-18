@@ -20,8 +20,21 @@ export interface NarrowedTurnContext {
   conversationId: string
   /** The person's own words of this turn (main's redeemed marks, own-words.ts); null = none this turn. */
   ownWords: OwnWords | null
+  /**
+   * The id of the person-side message this turn answers (the request's last message, when it is a user message): with
+   * own words, the person's own message — what one turn's work is grouped by. Null when there is none. An id only: it
+   * grants nothing.
+   */
+  memberMessageId: string | null
+  /**
+   * This turn may only read (`NarrowedTurn.readOnlyFor`): its record token is a read one, and the narrowed turn's own
+   * tools that hand on, pass on or write refuse where they run. False for every ordinary turn.
+   */
+  readOnly: boolean
   /** Puts one of the app's cards into this turn's reply (app-card.ts); absent = the turn cannot show one. */
   onAppCard?: AppCardSink
+  /** A tool of this turn read another consultation's words: its private-read mark comes along (private-read-guard.ts `carryFromConsultation`). */
+  onConsultationRead?: (consultationId: string) => void
 }
 
 /** One conversation's narrowed turn. */
@@ -29,6 +42,11 @@ export interface NarrowedTurn {
   tools: TurnTools
   /** Why an agent with these capabilities cannot run it (null: it can). Asked besides `agentCanNarrowTo`. */
   refusedFor(can: AgentCapabilities): string | null
+  /**
+   * Whether the turn answering this person-side message may only read (とまり's summing up). Asked before the turn's
+   * record token is opened; a throw counts as read only (narrower, never wider). Absent: never.
+   */
+  readOnlyFor?: (memberMessageId: string) => boolean
   /** Tools only this turn gets, on its record token (for the company of the turn, and what it knows of the turn). */
   reads?: (companyId: string, turn: NarrowedTurnContext) => readonly RecordToolProvider[]
   /**
@@ -42,6 +60,12 @@ export interface NarrowedTurn {
    * choice. It may refuse by throwing.
    */
   inputMessages?: (conversationId: string, messages: UIMessage[]) => UIMessage[] | undefined
+  /**
+   * A turn of the conversation was refused by the provider's safety system (`AgentConnection.isSafetyRefusal`): the
+   * conversation's own step so the next turn does not run into it again (とまり: a new session), and the words the member
+   * reads. Undefined answer or a throw: the chat's general words.
+   */
+  safetyRefused?: (conversationId: string) => string | undefined
 }
 
 type ChatModelRequest = Parameters<AgentConnection['createChatModel']>[0]
@@ -86,7 +110,7 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
         ...(tools.webResearch && webResearch ? { webResearch } : {}),
         ...(tools.browser && browserRequest ? { browserRequest } : {}),
         ...(tools.browser && browserInspect ? { browserInspect } : {}),
-        ...(tools.ownTools === 'read' ? { ownTools: 'read' as const } : {}),
+        ...(tools.ownTools !== 'all' ? { ownTools: tools.ownTools } : {}),
       }
       if (!turn.prepare) return connection.createChatModel(narrowed)
       // The conversation's own settings: only the session to resume and the compaction step, nothing else.
@@ -99,9 +123,22 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
         ...(settings.contextCompaction ? { contextCompaction: settings.contextCompaction } : {}),
       })
     },
+    afterSafetyRefusal(appSessionId) {
+      const turn = narrowing.turnOf(appSessionId)
+      if (!turn) return connection.afterSafetyRefusal?.(appSessionId)
+      try { return turn.safetyRefused?.(appSessionId) } catch { return undefined }
+    },
     inputMessages(messages, appSessionId) {
       const turn = appSessionId ? narrowing.turnOf(appSessionId) : null
       return turn?.inputMessages && appSessionId ? turn.inputMessages(appSessionId, messages) : connection.inputMessages?.(messages, appSessionId)
     },
   }
+}
+
+/** Whether a turn of `conversationId` answering `memberMessageId` may only read (a throw: read only). */
+export function narrowedReadOnly(narrowing: TurnNarrowing | undefined, conversationId: string, memberMessageId: string | null | undefined): boolean {
+  if (!memberMessageId) return false
+  const turn = narrowing?.turnOf(conversationId)
+  if (!turn?.readOnlyFor) return false
+  try { return turn.readOnlyFor(memberMessageId) } catch { return true }
 }

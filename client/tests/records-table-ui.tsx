@@ -127,7 +127,7 @@ export function Preview() {
           renderView={name => name === RECORDS_TABLE_VIEW ? renderRecordsTable('demo', id => open(recordTabKey(id))) : null} />
       </div>
       {palette && (
-        <FindPalette onClose={() => setPalette(false)} rootPath={ROOT} companyId="demo" departmentFolder="" recent={[]}
+        <FindPalette onClose={() => setPalette(false)} rootPath={ROOT} companyId="demo" recent={[]}
           onSelectFile={open} onOpenRecord={id => open(recordTabKey(id))}
           actions={[RECORDS_TABLE_PALETTE_ACTION]} onAction={id => { if (id === RECORDS_TABLE_PALETTE_ACTION.id) showTable() }} />
       )}

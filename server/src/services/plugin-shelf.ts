@@ -58,6 +58,12 @@ export interface PluginShelf {
   /** Stopped for every company by the operator (read on every call). */
   isStopped(pluginId: string, version: string): Promise<boolean>
   /**
+   * The operator's stop as last read by `isStopped` (any plugin's read refreshes it), with no await: for a caller that
+   * awaited `isStopped` (or a listing that did) and checks again in one synchronous stretch before acting (the bridge's
+   * `listedNow`). Never read yet → not stopped by this answer (the awaited read decides first).
+   */
+  stoppedNow(pluginId: string, version: string): boolean
+  /**
    * The files of one version this company may use, read from disk now (plan
    * C2), with the v2 fingerprint of what was read — the caller compares it
    * with the one the shelf loaded (a package replaced on disk since is not
@@ -66,8 +72,14 @@ export interface PluginShelf {
   files(companyId: string, pluginId: string, version: string): Promise<{ files: Array<{ path: string; bytes: Uint8Array }>; fingerprintV2: string } | null>
 }
 
+const stops = (list: readonly string[], pluginId: string, version: string): boolean =>
+  list.includes('*') || list.includes(pluginId) || list.includes(`${pluginId}@${version}`)
+
 export function createPluginShelf(source: PluginShelfSource): PluginShelf {
   let packages: ShelfPackage[] = []
+  let lastStopped: readonly string[] = []
+  let stopReads = 0
+  let stopSeenAt = 0
 
   /** `available_to` (§8-4). */
   const usableBy = (p: ShelfPackage, companyId: string): boolean => pluginAvailableTo(p.pkg.manifest, companyId)
@@ -108,8 +120,14 @@ export function createPluginShelf(source: PluginShelfSource): PluginShelf {
       return packages.find(p => p.pkg.manifest.id === pluginId && p.pkg.manifest.version === version && usableBy(p, companyId)) ?? null
     },
     async isStopped(pluginId, version) {
+      const asked = ++stopReads
       const list = await source.stopped()
-      return list.includes('*') || list.includes(pluginId) || list.includes(`${pluginId}@${version}`)
+      // A slower read that started earlier never replaces a newer one.
+      if (asked > stopSeenAt) { stopSeenAt = asked; lastStopped = list }
+      return stops(list, pluginId, version)
+    },
+    stoppedNow(pluginId, version) {
+      return stops(lastStopped, pluginId, version)
     },
     async files(companyId, pluginId, version) {
       const found = packages.find(p => p.pkg.manifest.id === pluginId && p.pkg.manifest.version === version && usableBy(p, companyId))

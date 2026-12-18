@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { World, FAKE_AWS_KEY, ESSENTIAL_GITIGNORE, type Member, type SyncOutcome } from '../sync-harness/world'
 import { readNestedRepoExcludes } from '../../electron/sync/nested-repos'
+import { PUSH_TOO_LARGE_MESSAGE, SERVER_DISK_LOW_MESSAGE } from '../../shared/sync-notice-text'
 import { assertConverged, assertNoLostWork, settleAndCheck } from '../sync-harness/invariants'
 
 const CONCURRENCY = Number(process.env.SYNC_HARNESS_CONCURRENCY) || 4
@@ -663,6 +664,119 @@ describe('git:sync multi-member scenarios', { concurrency: CONCURRENCY }, () => 
     await settleAndCheck(world)
   })
 
+  test('a push over the server\'s size limit: plain words, one push only, no PENDING_PUSH; once the large file is moved away the rest arrives', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    const [a, b] = world.members
+    const BIG = 'stands in for more than the server takes at once\n'
+    a.write('big.bin', BIG).write('note.md', 'the rest of the work\n').refusePushesCarrying(BIG)
+    const failed = await a.sync()
+    assert.equal(failed.result.success, false)
+    assert.equal(failed.result.errorType, 'push_too_large')
+    assert.equal(failed.result.error, PUSH_TOO_LARGE_MESSAGE)
+    // Sending the same data again is refused again: no master retry, no PENDING_PUSH.
+    assert.equal(a.pushAttempts, 1)
+    assert.deepEqual(world.serverBranches(), ['refs/heads/main'])
+    assert.equal(a.hasPendingPush(), false)
+    assert.equal(world.serverFile('note.md'), null)
+    assert.equal(a.readText('big.bin'), BIG)
+
+    // The member moves the large file out of the company folder: the commit the server refused still holds it, so the
+    // next sync sends the unpushed work as it is now (one commit) and the rest arrives under the same limit.
+    a.remove('big.bin')
+    ok(await a.sync(), 'a')
+    assert.equal(world.serverFile('note.md')?.toString(), 'the rest of the work\n')
+    assert.equal(world.serverFile('big.bin'), null)
+    ok(await b.sync(), 'b')
+    await settleAndCheck(world)
+  })
+
+  test('after a push too large, combining the unpushed commits fails: the sync stops, nothing is sent and the commits stay', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    const [a, b] = world.members
+    const BIG = 'more than the server takes at once\n'
+    a.write('big.bin', BIG).write('note.md', 'the rest of the work\n').refusePushesCarrying(BIG)
+    assert.equal((await a.sync()).result.errorType, 'push_too_large')
+    const refused = a.git(['rev-parse', 'HEAD']).trim()
+    a.remove('big.bin')
+    // The combine has put the branch back on the server's commit when its next step fails.
+    const serverHead = a.git(['rev-parse', 'origin/main']).trim()
+    a.failNextRaw(args => args.join(' ') === `diff --cached --name-only -z ${serverHead}`, 'fatal: unable to read tree')
+    const failed = await a.sync()
+    assert.equal(failed.result.success, false, 'never 「同期が完了しました」 with the work not sent')
+    assert.equal(failed.result.errorType, 'push_failed')
+    assert.equal(world.serverFile('note.md'), null)
+    assert.ok(a.git(['rev-list', 'HEAD']).split('\n').includes(refused), 'the refused commits are on the branch again')
+    assert.ok(a.git(['rev-list', 'origin/main..HEAD']).trim().split('\n').length >= 2, 'not combined: the commits as they were')
+    assert.equal(a.exists('.git/ACB_PUSH_TOO_LARGE'), true, 'the next sync combines again')
+
+    ok(await a.sync(), 'a')
+    assert.equal(world.serverFile('note.md')?.toString(), 'the rest of the work\n')
+    assert.equal(world.serverFile('big.bin'), null)
+    assert.equal(a.exists('.git/ACB_PUSH_TOO_LARGE'), false)
+    ok(await b.sync(), 'b')
+    await settleAndCheck(world)
+  })
+
+  test('a push too large, then a retry left pending lands: the size refusal is over (no later work is combined for it)', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    const [a, b] = world.members
+    const BIG = 'more than the server takes at once\n'
+    a.write('big.bin', BIG).write('note.md', 'the rest\n').refusePushesCarrying(BIG)
+    assert.equal((await a.sync()).result.errorType, 'push_too_large')
+    a.remove('big.bin')
+    a.failNextPush('disk-low')
+    assert.equal((await a.sync()).result.error, SERVER_DISK_LOW_MESSAGE)
+    assert.equal(a.hasPendingPush(), true)
+    ok(await a.sync(), 'a')
+    assert.equal(world.serverFile('note.md')?.toString(), 'the rest\n')
+    assert.equal(a.exists('.git/ACB_PUSH_TOO_LARGE'), false)
+    ok(await b.sync(), 'b')
+    await settleAndCheck(world)
+  })
+
+  test('a pending push refused as too large: the sync stops there after one upload, the work kept', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    const [a] = world.members
+    const BIG = 'more than the server takes at once\n'
+    a.write('big.bin', BIG).write('note.md', 'written offline\n').offline()
+    assert.equal((await a.sync()).result.success, false)
+    assert.equal(a.hasPendingPush(), true)
+
+    a.online().refusePushesCarrying(BIG)
+    const before = a.pushAttempts
+    const failed = await a.sync()
+    assert.equal(failed.result.errorType, 'push_too_large')
+    assert.equal(failed.result.error, PUSH_TOO_LARGE_MESSAGE)
+    assert.equal(a.pushAttempts - before, 1, 'the same commits are not sent a second time in one sync')
+    assert.equal(a.hasPendingPush(), false)
+    assert.equal(a.readText('note.md'), 'written offline\n')
+
+    a.remove('big.bin')
+    ok(await a.sync(), 'a')
+    assert.equal(world.serverFile('note.md')?.toString(), 'written offline\n')
+    await settleAndCheck(world)
+  })
+
+  test('a push refused because the server is out of disk: plain words, no second push, PENDING_PUSH for later', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    const [a, b] = world.members
+    a.write('later.md', 'waits for room\n').failNextPush('disk-low')
+    const failed = await a.sync()
+    assert.equal(failed.result.success, false)
+    assert.equal(a.pushAttempts, 1, 'no second push to master')
+    assert.equal(failed.result.errorType, 'push_failed')
+    assert.equal(failed.result.error, SERVER_DISK_LOW_MESSAGE)
+    assert.deepEqual(world.serverBranches(), ['refs/heads/main'])
+    assert.equal(a.hasPendingPush(), true)
+    assert.equal(world.serverFile('later.md'), null)
+
+    const out = ok(await a.sync(), 'a')
+    assert.ok(logged(out, 'Pending push succeeded'))
+    assert.equal(world.serverFile('later.md')?.toString(), 'waits for room\n')
+    ok(await b.sync(), 'b')
+    await settleAndCheck(world)
+  })
+
   test('a re-push after a PROTECTED_CONFIG restore that lands but fails counts as pushed', async t => {
     const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
     const [a] = world.members
@@ -861,6 +975,35 @@ describe('git:sync multi-member scenarios', { concurrency: CONCURRENCY }, () => 
     assert.deepEqual(restored.result.restoredFolders, ['営業部'])
     assert.equal(a.readText('営業部/顧客.md'), 'c\n')
     assert.equal(world.serverFile('営業部/顧客.md')?.toString(), 'c\n')
+    await settleAndCheck(world)
+  })
+
+  // Guard: every path a member named reaches git as a literal pathspec
+  // (client/shared/git-pathspec.ts): `note[1].md` is that one file, not a pattern
+  // that also matches `note1.md` (audit 2026-12-05 中18 follow-up).
+  test('a deleted file named like a pattern is restored alone: the look-alike file\'s unsynced edit survives', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { '営業部/note[1].md': 'n0\n', '営業部/note1.md': 'v0\n' } })
+    const [a] = world.members
+    a.remove('営業部/note[1].md').write('営業部/note1.md', 'member edit\n')
+    a.willAnswer('deletedFiles', 'restore')
+    const out = ok(await a.sync(), 'a')
+    assert.deepEqual(out.dialogs.map(d => d.kind), ['deletedFiles'])
+    assert.equal(a.readText('営業部/note[1].md'), 'n0\n')
+    assert.equal(a.readText('営業部/note1.md'), 'member edit\n', 'restoring note[1].md must not check note1.md out over the member\'s edit')
+    assert.equal(world.serverFile('営業部/note1.md')?.toString(), 'member edit\n')
+    await settleAndCheck(world)
+  })
+
+  test('a server deletion of a file named like a pattern is followed for that file only: the look-alike stays shared', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { '営業部/note[1].md': 'n0\n', '営業部/note1.md': 'keep\n' } })
+    const [a, b] = world.members
+    b.remove('営業部/note[1].md')
+    ok(await b.sync(), 'b')
+    a.write('営業部/note[1].md', 'n0\nmember edit\n')
+    const out = ok(await a.sync(), 'a')
+    assert.deepEqual(out.result.deletedConflictFiles, ['営業部/note[1].md'])
+    assert.equal(a.readText('営業部/note1.md'), 'keep\n', 'following the deletion of note[1].md must not delete note1.md')
+    assert.equal(world.serverFile('営業部/note1.md')?.toString(), 'keep\n')
     await settleAndCheck(world)
   })
 

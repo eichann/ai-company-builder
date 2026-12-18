@@ -41,11 +41,6 @@ export const BROWSER_OPERATOR_FAILURES = [
 ] as const
 export type BrowserOperatorFailure = typeof BROWSER_OPERATOR_FAILURES[number]
 
-/** The one sentence a member is shown when the operator could not run (never the CLI's own text). */
-export function browserOperatorFailureSentence(code: BrowserOperatorFailure): string {
-  return `この PC では AI のブラウザ操作を始められませんでした（${code}）`
-}
-
 export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
   'あなたは「ブラウザ操作」の下見をする係です。道具は1つもありません。アプリが読んだページから取り出した項目の一覧（JSON）だけを受け取り、',
   '頼みに合う対象を選びます。答えは、次のどれか1つの JSON オブジェクトだけを、前後に何も付けずに返してください。',

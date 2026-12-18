@@ -9,7 +9,9 @@
 //   audience of the same connector standing in), after the thread block — never inside it;
 // - the member's correction is checked like the AI's; 「消す」 removes the file; a month-old summary is made again;
 // - a tool allowed after the check was turned on gets its summary from the next thread read through it, making only
-//   that one (a fresh summary is never made twice), at most every few hours.
+//   that one (a fresh summary is never made twice), at most every few hours;
+// - an AI-made phrase stays only when it is seen in two different messages; a summary made before the current method
+//   is made again by the next thread read (owner decision D3), one the member corrected is kept.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'fs'
@@ -19,7 +21,7 @@ import { OUTSIDE_TEXT_FOOTER } from '../../shared/core/outside-text'
 import { THREAD_TEXT_FOOTER } from '../../shared/core/intake-settings'
 import type { WritingSample, WritingStyle } from '../../shared/core/writing-style'
 import type { WritingSamplesView, WritingSourcesView } from '../../shared/types/writing-style'
-import { readWritingStyleAnswer, writingStyleInput } from '../shared/writing-style'
+import { phrasesSeenTwice, readWritingStyleAnswer, writingStyleInput } from '../shared/writing-style'
 import { createWritingStyles, type WritingSourcesPort } from '../electron/features/writing-style/service'
 import { createWritingSummarizer } from '../electron/features/writing-style/summarize'
 import { threadForAi } from '../electron/features/inbox/tools'
@@ -76,9 +78,12 @@ test('the member\'s own agent, as a one-shot of its own job, with the messages a
     settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeReady: () => true, getCli: () => 'claude', getEnv: () => ({}), cwd: () => path.join(dir, 'work'), log: quiet,
     adapter: async (agent, request) => { calls.push({ agent, job: request.job, input: request.input }); return `<writing_style>${JSON.stringify(STYLE)}</writing_style>` },
   })
-  assert.deepEqual(await summarize(samples(5, 0), new AbortController().signal), STYLE)
+  // 「承知しました」 is in none of the messages: not kept as a phrase (seen in two at least).
+  assert.deepEqual(await summarize(samples(5, 0), new AbortController().signal), { ...STYLE, phrases: [] })
   assert.deepEqual(calls.map(c => [c.agent, c.job]), [['api-key', 'writingStyle']])
   assert.match(JSON.stringify(calls[0].input), /外から来た文/)
+  const seen = [...samples(3, 0), { text: '承知しました！', at: null, audience: 'inside' as const }, { text: '承知 しました。資料は明日', at: null, audience: 'inside' as const }]
+  assert.deepEqual(await summarize(seen, new AbortController().signal), STYLE)
   const failing = createWritingSummarizer({
     settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeReady: () => true, getCli: () => 'claude', getEnv: () => ({}), cwd: () => path.join(dir, 'work'), log: quiet,
     adapter: async () => { throw new Error('boom') },
@@ -134,6 +139,33 @@ test('a sign-in during a build writes nothing under the new account', async () =
   const sato = JSON.parse(fs.readFileSync(path.join(w.dir, 'u-sato', 'co-a.json'), 'utf8'))
   assert.deepEqual(sato.styles, {})
   assert.equal(fs.existsSync(path.join(w.dir, 'u-tanaka', 'co-a.json')), false)
+})
+
+test('an AI-made phrase stays only when seen in two different messages (the same text twice counts once)', () => {
+  const s = (text: string): WritingSample => ({ text, at: null, audience: 'inside' })
+  const style = { ...STYLE, phrases: ['承知しました', '取り急ぎ', 'AD列を確認'] }
+  assert.deepEqual(phrasesSeenTwice(style, [s('承知しました。'), s('はい、承知しました！'), s('取り急ぎ'), s('AD列を確認してください')]).phrases, ['承知しました'])
+  assert.deepEqual(phrasesSeenTwice(style, [s('取り急ぎ'), s('取り急ぎ')]).phrases, [])
+  assert.deepEqual(phrasesSeenTwice(style, [s('取り急ぎ、'), s('取り急ぎ ご連絡まで')]).phrases, ['取り急ぎ'])
+})
+
+test('a summary made before the current method is made again by the next thread read; one the member corrected stays', async () => {
+  const w = world()
+  await w.styles.setEnabled('co-a', true)
+  await w.styles.whenIdle()
+  await w.styles.update('co-a', 'mailco', 'inside', { ...STYLE, closing: 'では！' })
+  // As made before 2026-12-03 (no method), still within the month.
+  const file = path.join(w.dir, 'u-sato', 'co-a.json')
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8'))
+  for (const a of ['inside', 'outside']) delete kept.styles.mailco[a].method
+  fs.writeFileSync(file, JSON.stringify(kept))
+  const before = w.summarized.length
+  w.styles.forTurn('co-a')?.({ connectorId: 'mailco', audience: 'outside' })
+  await w.styles.whenIdle()
+  assert.equal(w.summarized.length, before + 1, 'only the automatic one is made again')
+  const after = (await w.styles.status('co-a'))!.styles
+  assert.deepEqual(after.map(s => [s.audience, s.kept.method ?? null, s.kept.edited]).sort(), [['inside', null, true], ['outside', 2, false]])
+  assert.equal(after.find(s => s.audience === 'inside')!.kept.style.closing, 'では！')
 })
 
 test('the member corrects (checked like the AI\'s) and deletes; a month later it is made again unless edited', async () => {
@@ -318,3 +350,162 @@ test('a summary the member removed is not made again by a thread read, only by �
   await w.styles.whenIdle()
   assert.deepEqual((await w.styles.status('co-a'))!.styles.map(s => s.connectorId).sort(), ['chatco', 'chatco', 'mailco', 'mailco'])
 })
+
+// ── The history read (a connector whose `history` is `on`) ─────────────────────────────────────────────────────────
+
+type HistoryAnswer = Awaited<ReturnType<NonNullable<WritingSourcesPort['history']>>>
+
+/** A world whose one connector hands its last months page by page; `answer(page)` decides each page. */
+function historyWorld(answer: (page: number, call: number) => HistoryAnswer | Promise<HistoryAnswer>, opts: { history?: 'on' | 'off' | 'not-granted' } = {}) {
+  const dir = makeTempDir('acb-writing-history-')
+  const user = { id: 'u-sato' as string | null }
+  const signIn = { now: {} as object }
+  const pages: number[] = []
+  const latest: string[] = []
+  const historySet: boolean[] = []
+  const summarized: Array<{ samples: readonly WritingSample[]; facts: unknown }> = []
+  const logs: string[] = []
+  let nowMs = Date.parse('2026-12-03T00:00:00Z')
+  let call = 0
+  const server: WritingSourcesPort = {
+    async sources() { return { sources: [{ connectorId: 'chatco', label: 'チャットの道具', readable: true, history: opts.history ?? 'on' }] } },
+    async samples(_c, connectorId) {
+      latest.push(connectorId)
+      return { ok: true, value: { connectorId, samples: samples(6, 0).map(s => ({ ...s, text: `NEWEST ${s.text}` })) } }
+    },
+    async history(_c, _id, _after, page) { pages.push(page); return answer(page, call++) },
+    async setHistory(_c, on) { historySet.push(on); return null },
+  }
+  const hooks: { beforeSummary?: () => void } = {}
+  const waits: number[] = []
+  const styles = createWritingStyles({
+    dir: () => dir, userId: () => user.id, session: () => signIn.now, server, now: () => nowMs,
+    log: { info: m => logs.push(String(m)), warn: m => logs.push(String(m)) },
+    wait: async ms => { waits.push(ms); nowMs += ms },
+    summarize: async (s, _signal, facts) => { hooks.beforeSummary?.(); summarized.push({ samples: s, facts }); return STYLE },
+  })
+  return { dir, user, signIn, pages, latest, historySet, summarized, logs, styles, hooks, waits, advance: (ms: number) => { nowMs += ms } }
+}
+const page = (texts: string[], next: number | null, total: number | null = 1200, audience: 'inside' | 'outside' = 'inside'): HistoryAnswer => ({
+  ok: true, value: { connectorId: 'chatco', samples: texts.map((text, i) => ({ text, at: new Date(Date.parse('2026-11-01T00:00:00Z') + i * 60_000).toISOString(), audience, place: `p${i % 7}` })), next, total },
+})
+const many = (n: number, mark: string) => Array.from({ length: n }, (_, i) => `${mark} ${i} 了解です、確認します。`)
+
+test('the history: every page read, the AI reads a chosen few with counts over all, nothing of the texts kept or logged', async () => {
+  const w = historyWorld(p => page(many(100, `HISTORY-MARK-${p}`), p < 3 ? p + 1 : null))
+  await w.styles.setEnabled('co-a', true)
+  await w.styles.whenIdle()
+  assert.deepEqual(w.pages, [1, 2, 3])
+  assert.deepEqual(w.latest, [], 'the newest are not read when the history is')
+  assert.equal(w.summarized.length, 1)
+  assert.ok(w.summarized[0].samples.length <= 40)
+  assert.equal((w.summarized[0].facts as { count: number }).count, 300)
+  const st = (await w.styles.status('co-a'))!
+  assert.match(st.note ?? '', /まとめました（チャットの道具：社内 300 件・社外 0 件から選んで）/)
+  const kept = fs.readFileSync(path.join(w.dir, 'u-sato', 'co-a.json'), 'utf8')
+  assert.ok(!kept.includes('HISTORY-MARK'), 'no text in the kept file')
+  assert.ok(!w.logs.join('\n').includes('HISTORY-MARK'), 'no text in a log line')
+  assert.deepEqual(w.historySet, [true], 'turning the check on turns the history on for the account')
+})
+
+test('the history\'s permission missing or turned off — first or halfway — reads the newest as before, never what was read', async () => {
+  for (const offAt of [1, 2]) {
+    const w = historyWorld(p => (p === offAt ? { ok: false, status: 409, code: 'WRITING_HISTORY_OFF', retryAfterSeconds: null } : page(many(100, 'BEFORE-OFF'), p + 1)))
+    await w.styles.setEnabled('co-a', true)
+    await w.styles.whenIdle()
+    assert.deepEqual(w.latest, ['chatco'])
+    assert.equal(w.summarized.length, 1)
+    assert.ok(w.summarized[0].samples.every(s => s.text.startsWith('NEWEST')), `off at page ${offAt}: only the newest, nothing read before`)
+  }
+  // Not readable at all (another 409): its summaries go, as before.
+  const gone = historyWorld(() => ({ ok: false, status: 409, code: 'WRITING_SOURCE_NOT_READABLE', retryAfterSeconds: null }))
+  await gone.styles.setEnabled('co-a', true)
+  await gone.styles.whenIdle()
+  assert.deepEqual([gone.latest, gone.summarized.length], [[], 0])
+})
+
+test('busy: a short wait is honoured and reading goes on; one longer than the time left ends with what was read', async () => {
+  const short = historyWorld((p, call) => (call === 1 ? { ok: false, status: 429, code: 'WRITING_SOURCE_BUSY', retryAfterSeconds: 20 } : page(many(10, 'P'), p < 2 ? p + 1 : null)))
+  await short.styles.setEnabled('co-a', true)
+  await short.styles.whenIdle()
+  assert.deepEqual(short.pages, [1, 2, 2])
+  assert.deepEqual(short.waits, [20_000], 'the wait asked, in full, before page 2 is asked again')
+  assert.equal((short.summarized[0].facts as { count: number }).count, 20)
+  const long = historyWorld(p => (p === 2 ? { ok: false, status: 429, code: 'WRITING_SOURCE_BUSY', retryAfterSeconds: 600 } : page(many(10, 'P'), p + 1)))
+  await long.styles.setEnabled('co-a', true)
+  await long.styles.whenIdle()
+  assert.deepEqual(long.pages, [1, 2])
+  assert.equal((long.summarized[0].facts as { count: number }).count, 10)
+  assert.match((await long.styles.status('co-a'))!.note ?? '', /混み合っていたため、読めた分（10 件）でまとめました/)
+})
+
+test('a sign-out while the AI is summarizing aborts that call and saves nothing', async () => {
+  const dir = makeTempDir('acb-writing-signout-')
+  let aborted = false
+  let started!: () => void
+  const inAi = new Promise<void>(r => { started = r })
+  const styles = createWritingStyles({
+    dir: () => dir, userId: () => 'u-sato', session: () => 'one', log: quiet, now: () => Date.parse('2026-12-03T00:00:00Z'),
+    server: {
+      async sources() { return { sources: [{ connectorId: 'chatco', label: 'チャットの道具', readable: true, history: 'on' }] } },
+      async samples() { return null },
+      async history() { return page(many(10, 'SIGNOUT'), null) },
+    },
+    summarize: (_s, signal) => new Promise(resolve => {
+      started()
+      signal.addEventListener('abort', () => { aborted = true; resolve(STYLE) }, { once: true })
+    }),
+  })
+  await styles.setEnabled('co-a', true)
+  await inAi
+  styles.signedOut()
+  await styles.whenIdle()
+  assert.equal(aborted, true, 'the AI call was aborted')
+  const kept = JSON.parse(fs.readFileSync(path.join(dir, 'u-sato', 'co-a.json'), 'utf8'))
+  assert.deepEqual(kept.styles, {}, 'nothing saved')
+})
+
+test('the session refused halfway: nothing of what was read is summarized', async () => {
+  for (const status of [401, 403]) {
+    const w = historyWorld(p => (p === 2 ? { ok: false, status, code: null, retryAfterSeconds: null } : page(many(10, 'P'), p + 1)))
+    await w.styles.setEnabled('co-a', true)
+    await w.styles.whenIdle()
+    assert.equal(w.summarized.length, 0, String(status))
+  }
+})
+
+test('at most 20 pages and 5 minutes', async () => {
+  const pages20 = historyWorld(p => page(many(5, 'P'), p + 1))
+  await pages20.styles.setEnabled('co-a', true)
+  await pages20.styles.whenIdle()
+  assert.equal(pages20.pages.length, 20)
+  const slow = historyWorld(p => { slow.advance(70_000); return page(many(5, 'P'), p + 1) })
+  await slow.styles.setEnabled('co-a', true)
+  await slow.styles.whenIdle()
+  assert.equal(slow.pages.length, 5)
+  assert.match((await slow.styles.status('co-a'))!.note ?? '', /時間内に読めた分/)
+})
+
+test('the check off, 「消す」 or another sign-in while reading: no further page, no AI call, nothing saved', async () => {
+  for (const stop of ['off', 'remove', 'sign-in'] as const) {
+    let release!: () => void
+    const held = new Promise<void>(r => { release = r })
+    const w = historyWorld(async p => { if (p === 2) await held; return page(many(10, 'STOPPED'), p + 1) })
+    await w.styles.setEnabled('co-a', true)
+    await new Promise(r => setTimeout(r, 10))
+    if (stop === 'off') await w.styles.setEnabled('co-a', false)
+    if (stop === 'remove') await w.styles.remove('co-a')
+    if (stop === 'sign-in') w.signIn.now = {}
+    release()
+    await w.styles.whenIdle()
+    assert.deepEqual(w.pages, [1, 2], stop)
+    assert.equal(w.summarized.length, 0, stop)
+    if (stop !== 'remove') {
+      const file = path.join(w.dir, 'u-sato', 'co-a.json')
+      const kept = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+      assert.ok(!kept.includes('STOPPED') && !kept.includes('"inside"'), stop)
+    }
+    if (stop !== 'sign-in') assert.equal(w.historySet.at(-1), false, `${stop} turns the history off for the account`)
+  }
+})
+

@@ -91,6 +91,24 @@ export function clientAddress(peer: string | undefined, forwardedFor: string | u
   return last.address
 }
 
+/**
+ * The header sign-in's per-address limit reads (Better Auth `advanced.ipAddress.ipAddressHeaders`, lib/auth.ts): the
+ * server's own answer of `clientAddress`, never what the client sent (audit #10). Better Auth alone read
+ * `X-Forwarded-For` whoever sent it — a client reaching the server without the proxy could name a fresh address for
+ * each attempt — and, for a chain of two hops or more (an edge in front of Caddy), counted everyone under one key, so
+ * ten wrong passwords anywhere locked every sign-in out.
+ */
+export const CLIENT_ADDRESS_HEADER = 'x-acb-client-address'
+
+/** `req` with CLIENT_ADDRESS_HEADER set to the client's address (or removed when it is unknown); any value sent is dropped. */
+export function withClientAddress(req: Request, peer: string | undefined, trusted: BlockList): Request {
+  const headers = new Headers(req.headers)
+  headers.delete(CLIENT_ADDRESS_HEADER)
+  const address = clientAddress(peer, req.headers.get('x-forwarded-for') ?? undefined, trusted)
+  if (address !== null) headers.set(CLIENT_ADDRESS_HEADER, address)
+  return new Request(req, { headers })
+}
+
 /** The key an address is counted under: IPv4 itself, IPv6 its /64. */
 export function addressKey(address: string): string {
   const a = normalizeAddress(address)

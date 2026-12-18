@@ -10,14 +10,13 @@
  *   written, before any other check (とまり design D7, piece U4: the 「頼む案」 card asks them); a person's own create still
  *   may; a meeting's homework (a task linking a meeting the member reads, not started in 準備中) keeps the minutes'
  *   own rules; a meeting not read, removed or of another kind, and a type without the proposal rule, count as none;
- * - a department asked for (`personal: false`) → the consultation's
- *   department (`defaultFolder`), the member assigned; the 全社 tab said on purpose
- *   (`defaultPlace: 'company'`) → the whole company; a released app's 全社 tab (no default at all) → the
- *   whole company only until every active member's app says 全社 (`placeRequired`), then refused;
+ * - a department asked for (`personal: false`) → the consultation's department (`defaultFolder`), else the
+ *   member's own (所属), the member assigned; no department at all → refused;
  * - nothing given and nobody else named (any type the member may keep for themself) → owner-only, and the
- *   answer says so; otherwise (a plugin's type) as released apps send it until the gate,
- *   then refused (`PLACE_REQUIRED`, naming nothing);
- * - `place: 'company'` said by the AI → the whole company; never with another place;
+ *   answer says so; otherwise (a plugin's type) → refused (`PLACE_REQUIRED`, naming nothing);
+ * - **the AI never makes what the whole company sees** (owner decision 2026-12-11), whatever is said —
+ *   `place: 'company'`, a released app's 全社 tab (`defaultPlace`), nothing — and nothing is written; only a record
+ *   made for a 案件 (or a meeting) a person already shows to the whole company goes there; a person still may;
  * - a folder the AI names wins over the default; the default is checked like any folder (a private
  *   one is refused, never placed company-wide instead);
  * - the answer says where it went (`placed`), for the AI to tell the member;
@@ -33,7 +32,10 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type ActorInput, type RecordEngine, type ServiceCreateInput } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
-import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { canonicalTypeJson, implementsInterface, parseTypeFile } from '../../../shared/core/record-types'
+import { MESSAGE_SOURCE_TYPES, SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
+import { currentTypes } from '../../src/services/record-index'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-03T00:00:00.000Z'
 let conn: Database.Database
@@ -158,20 +160,17 @@ describe('another person, or a department asked for', () => {
     expect(made.record.fields).toMatchObject({ assignee: 'u-alice', next_actor: 'u-alice' })
   })
 
-  it('from the 全社 tab said on purpose (`defaultPlace: company`) → the whole company', () => {
-    const made = ok(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '原稿を見る', personal: false, defaultPlace: 'company' }))
-    expect(made.placed).toEqual({ personal: false, folder: null })
-    expect(ids('u-mallory')).toContain(made.record.id)
-  })
-
-  it('a released app’s 全社 tab (no default at all) → the whole company until the gate, then refused', () => {
-    const body = { type: 'task', title: '原稿を見る', personal: false }
-    const made = ok(engine.createByAi(m('u-alice'), AI, body))
-    expect(made.placed).toEqual({ personal: false, folder: null })
-    expect(ids('u-mallory')).toContain(made.record.id)
-    const gated = withDeps({ placeRequired: () => true })
-    expect(gated.createByAi(m('u-alice'), AI, body)).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
-    expect(ids('u-mallory')).toEqual([made.record.id])
+  it('no department said or on screen → the member’s own department, the first when several', () => {
+    department('d-sales', '営業部', 1, ['u-alice'])
+    department('d-content', 'コンテンツ', 0, ['u-alice', 'u-mallory'])
+    for (const hint of [{}, { defaultPlace: 'company' }]) {
+      const made = ok(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '棚卸し', personal: false, ...hint }))
+      expect(made.placed).toEqual({ personal: false, folder: 'コンテンツ' })
+      expect(made.record.fields.assignee).toBe('u-alice')
+      expect(ids('u-mallory')).toEqual([])
+    }
+    // Their own department when it is a folder they cannot use (u-mallory may not read コンテンツ): refused, never placed elsewhere.
+    expect(engine.createByAi(m('u-mallory'), AI, { type: 'task', title: 'x', personal: false })).toMatchObject({ ok: false, body: { code: 'FOLDER_NOT_PLACEABLE' } })
   })
 
   it('the department on screen is never overridden by the 全社 hint', () => {
@@ -264,28 +263,55 @@ describe('the AI never names someone else (U4, とまり design D7): the 「頼�
   })
 })
 
-describe('全社 is a choice: the AI giving no place (records.md "全社 is a choice")', () => {
+/** A department (folder `name`, the `order`-th) with its members. */
+function department(id: string, name: string, order: number, members: string[]) {
+  conn.prepare('INSERT INTO departments (id, company_id, name, folder, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, 'a', name, name, order, TS, TS)
+  for (const u of members) conn.prepare('INSERT INTO department_members (company_id, department_id, user_id, created_at) VALUES (?, ?, ?, ?)').run('a', id, u, TS)
+}
+
+describe('the AI giving no place (records.md "全社 is a choice", "The AI never makes it company-wide")', () => {
   it('a project with no department of the member’s and no screen → owner-only, said in the answer', () => {
     const made = ok(engine.createByAi(m('u-owner'), AI, { type: 'project', title: '新しい取り組み' }))
     expect(made.placed).toEqual({ personal: true, folder: null })
     for (const who of ['u-alice', 'u-admin']) expect(ok(service.query(m(who), { type: 'project' })).records).toEqual([])
   })
 
-  it('the same on the 全社 tab said on purpose → the whole company, as the screen says', () => {
-    const made = ok(engine.createByAi(m('u-owner'), AI, { type: 'project', title: '全社の取り組み', defaultPlace: 'company' }))
-    expect(made.placed).toEqual({ personal: false, folder: null })
-    expect(ok(service.query(m('u-mallory'), { type: 'project' })).records.map(r => r.id)).toEqual([made.record.id])
+  it('the same on a released app’s 全社 tab (`defaultPlace`): a tab is not a person choosing everyone', () => {
+    const made = ok(engine.createByAi(m('u-owner'), AI, { type: 'project', title: '新しい取り組み', defaultPlace: 'company' }))
+    expect(made.placed).toEqual({ personal: true, folder: null })
+    expect(ok(service.query(m('u-mallory'), { type: 'project' })).records).toEqual([])
   })
 
-  it('`place: company` said by the AI → the whole company; with another place → refused', () => {
-    const made = ok(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '全員へ', place: 'company', defaultFolder: 'コンテンツ' }))
-    expect(made.placed).toEqual({ personal: false, folder: null })
-    expect(ids('u-mallory')).toContain(made.record.id)
-    // As the app sends it (with personal: false, for older servers): the same.
-    expect(ok(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '全員へ2', place: 'company', personal: false })).placed).toEqual({ personal: false, folder: null })
+  it('`place: company`, or a department asked for with none of the member’s → refused in words for the member, nothing written; a person’s own still goes', () => {
+    for (const type of ['task', 'project', 'memo', 'deal']) {
+      for (const said of [{ place: 'company' }, { place: 'company', personal: false, defaultFolder: 'コンテンツ' }, { personal: false }, { personal: false, defaultPlace: 'company' }]) {
+        const r = engine.createByAi(m('u-alice'), AI, { type, title: '秘密の題', ...said })
+        expect(r, `${type} ${JSON.stringify(said)}`).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'PLACE_REQUIRED' } })
+        const words = JSON.stringify(r)
+        expect(words).toContain('どの部署に置くか')
+        expect(words).not.toContain('秘密の題')
+        expect(words).not.toContain('コンテンツ')
+        // The member alone is offered only where it is possible (never a business plugin's type).
+        expect(words.includes('あなただけに見える記録としてなら')).toBe(type !== 'deal')
+      }
+      expect(ok(service.query(m('u-alice'), { type })).records).toEqual([])
+      expect(ok(engine.create(m('u-alice'), HUMAN, { type, title: '全員へ', place: 'company' })).placed).toEqual({ personal: false, folder: null })
+    }
     expect(engine.createByAi(m('u-alice'), AI, { type: 'task', title: 'x', place: 'company', folder: 'コンテンツ' })).toMatchObject({ ok: false, body: { code: 'PLACE_CONFLICT' } })
-    expect(engine.createByAi(m('u-alice'), AI, { type: 'task', title: 'x', place: 'company', personal: true })).toMatchObject({ ok: false, body: { code: 'PLACE_CONFLICT' } })
     expect(engine.createByAi(m('u-alice'), AI, { type: 'task', title: 'x', place: 'everyone' })).toMatchObject({ ok: false, body: { code: 'BAD_PLACE' } })
+  })
+
+  it('for a 案件 a person already shows to everyone → there, as before; for a department’s → the department', () => {
+    const wide = ok(engine.create(m('u-owner'), HUMAN, { type: 'project', title: '全社の取り組み', place: 'company' })).record.id
+    for (const said of [{}, { place: 'company' }]) {
+      const made = ok(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '棚卸し', personal: false, links: { bundle: wide }, ...said }))
+      expect(made.placed).toEqual({ personal: false, folder: null })
+    }
+    const dept = ok(engine.create(m('u-alice'), HUMAN, { type: 'project', title: '部署の', folder: 'コンテンツ' })).record.id
+    expect(ok(engine.createByAi(m('u-alice'), AI, { type: 'task', title: '棚卸し', personal: false, links: { bundle: dept } })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
+    // Linked some other way, it is not made for it.
+    const own = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'もと', place: 'company' })).record.id
+    expect(engine.createByAi(m('u-alice'), AI, { type: 'task', title: 'x', place: 'company', links: { related: own } })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
   })
 
   it('any other kind of record about the member alone → owner-only; naming someone else → refused (U4), whatever its type', () => {
@@ -297,24 +323,32 @@ describe('全社 is a choice: the AI giving no place (records.md "全社 is a ch
     expect(ok(service.query(m('u-bob'), { type: 'memo' })).records).toEqual([])
   })
 
-  it('a business plugin’s type (never owner-only) with no place: as released apps send it until the gate, then refused', () => {
-    const gated = withDeps({ placeRequired: () => true })
-    // Released apps send `defaultFolder` on a department tab and nothing on 全社, and their tool cannot say `place`.
-    for (const hint of [{ defaultFolder: 'コンテンツ' }, {}, { defaultPlace: 'company' }]) {
-      expect(ok(engine.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', ...hint })).placed).toEqual({ personal: false, folder: null })
-      expect(gated.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', ...hint })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
+  it('a business plugin’s type (never owner-only) with no place → refused, whatever the gate; with a folder → there', () => {
+    for (const e of [engine, withDeps({ placeRequired: () => true })]) {
+      for (const hint of [{ defaultFolder: 'コンテンツ' }, {}, { defaultPlace: 'company' }, { place: 'company' }]) {
+        expect(e.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', ...hint })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
+      }
+      expect(ok(e.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', folder: 'コンテンツ' })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
     }
-    // Said: a folder or 全社 on purpose, also after the gate.
-    expect(ok(gated.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x', folder: 'コンテンツ' })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
-    expect(ok(gated.createByAi(m('u-alice'), AI, { type: 'deal', title: 'y', place: 'company' })).placed).toEqual({ personal: false, folder: null })
   })
+})
 
-  it('the refusal names no place or title', () => {
-    const r = withDeps({ placeRequired: () => true }).createByAi(m('u-alice'), AI, { type: 'deal', title: '秘密の案件', defaultFolder: 'コンテンツ' })
-    expect(r).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
-    const text = JSON.stringify(r)
-    expect(text).not.toContain('秘密の案件')
-    expect(text).not.toContain('コンテンツ')
+describe('a business plugin whose 「見られる人」 is the whole company (owner decision 2026-12-12)', () => {
+  // The plugin's audience as stored (one per plugin); the engine is told it by type, as composition does.
+  const audience = (subjects: { type: 'everyone' | 'department'; id: string; memberIds?: string[] }[]) => {
+    conn.prepare('INSERT OR IGNORE INTO record_audiences (company_id, id, created_at, created_by) VALUES (?, ?, ?, ?)').run('a', 'aud-1', TS, 'u-owner')
+    return withDeps({ typeAudience: (_c, type) => (type === 'deal' ? { id: 'aud-1', subjects } : null) })
+  }
+
+  it('set to the whole company: the AI may make it with no place; departments named, or nothing chosen: refused as before', () => {
+    const everyone = ok(audience([{ type: 'everyone', id: '' }]).createByAi(m('u-alice'), AI, { type: 'deal', title: '全社の案件' }))
+    expect(everyone.placed).toEqual({ personal: false, folder: null })
+    const dept = audience([{ type: 'department', id: 'd-1', memberIds: ['u-alice', 'u-bob'] }])
+    expect(dept.createByAi(m('u-alice'), AI, { type: 'deal', title: 'x' })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
+    expect(ok(dept.createByAi(m('u-alice'), AI, { type: 'deal', title: 'y', folder: 'コンテンツ' })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
+    expect(engine.createByAi(m('u-alice'), AI, { type: 'deal', title: 'z' })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
+    // Only the plugin's own types: a task stays refused when asked for no department.
+    expect(audience([{ type: 'everyone', id: '' }]).createByAi(m('u-alice'), AI, { type: 'task', title: 't', personal: false })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
   })
 })
 
@@ -356,5 +390,91 @@ describe('a private folder\'s name is never confirmed by the answer (audit B-M1)
       expect(await answerOf('u-bob', 'コンテンツ', how)).toBe('"created"')
     }
     expect(ids('u-owner').length).toBe(2)
+  })
+})
+
+describe('what the AI makes from a message that came in is the member’s own (F02, owner decisions #712 and 2026-12-13)', () => {
+  const writer = () => createServiceRecordWriter({
+    companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => 0 },
+    ids: { newId: () => 'x', newToken: () => Math.random().toString(16).slice(2).padEnd(16, '0') },
+    files: { appendHistoryLine: async () => true, fileAtCommit: async () => true },
+    managedFolders: () => [], isMember: (_c, u) => PEOPLE.includes(u), roleOf: (_c, u) => (PEOPLE.includes(u) ? ROLES[u] ?? 'member' : null), notify: () => {},
+  })
+  /** The engine as composed: a 来た連絡 is read through the concerned rule (default deny without it). */
+  const eng = () => withDeps({ concerned: concernedOver(source) })
+  const INBOX = { id: 'acb:inbox', kind: 'external' as const, source: null }
+  function message(place: { personalOwner: string } | { folder: string }): string {
+    const made = writer().create('a', { type: 'interaction', title: '見積の依頼（社外秘）', fields: { assignee: 'u-alice' }, actor: INBOX, ...place } as ServiceCreateInput)
+    if (!made.ok) throw new Error(made.reason)
+    return made.record.id
+  }
+  function replyRequest(interactionId: string): string {
+    const made = writer().create('a', { type: 'reply_request', title: '見積の依頼（社外秘）', fields: { assignee: 'u-alice' }, links: { interaction: [interactionId] }, actor: INBOX, personalOwner: 'u-alice' } as ServiceCreateInput)
+    if (!made.ok) throw new Error(made.reason)
+    return made.record.id
+  }
+  /** A company's type and a business plugin's type, each with a link to a message (the list below must find them). */
+  function typesLinkingMessages() {
+    const records = source.forCompany('a').records
+    for (const [name, text, src] of [
+      ['inquiry_memo', '---\nlabel: 問い合わせメモ\nversion: 1\nstorage: server\nlinks:\n  from_mail: { label: もとのメール, target: interaction, cardinality: one }\nstates: [open]\n---\n', 'file'],
+      // A company's まとまり (the AI's default for one is the member's department: not for one made from a message).
+      ['inquiry_case', '---\nlabel: 問い合わせの件\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 責任者, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\nlinks:\n  from_mail: { label: もとのメール, target: interaction, cardinality: one }\nstates: [open, done]\nfinal: [done]\n---\n', 'file'],
+      ['lead', '---\nlabel: 見込み\nversion: 1\nstorage: server\nlinks:\n  source: { label: もと, target: reply_request, cardinality: one }\nstates: [open]\n---\n', 'plugin'],
+    ] as const) {
+      const t = parseTypeFile(name, text)
+      if (!t.ok) throw new Error(t.errors.join())
+      records.insertTypeVersion({ name, version: 1, definition: canonicalTypeJson(t.definition), source: src, commitSha: null, createdAt: TS })
+    }
+  }
+
+  it('a task for a 案件 of a department, made from her own message → hers alone, not the 案件’s place; nobody else finds it', async () => {
+    const msg = message({ personalOwner: 'u-alice' })
+    const dept = ok(eng().create(m('u-alice'), HUMAN, { type: 'project', title: '部署の', folder: 'コンテンツ' })).record.id
+    const made = ok(eng().createByAi(m('u-alice'), AI, { type: 'task', title: '見積を作る', personal: false, links: { bundle: dept, interaction: msg } }))
+    expect(made.placed).toEqual({ personal: true, folder: null })
+    for (const who of ['u-bob', 'u-owner', 'u-admin']) expect((await service.get(m(who), made.record.id)).ok).toBe(false)
+    // A person's own create keeps its rules (widening is her act).
+    expect(ok(eng().create(m('u-alice'), HUMAN, { type: 'task', title: '手で', folder: 'コンテンツ', links: { interaction: msg } })).placed).toEqual({ personal: false, folder: 'コンテンツ' })
+  })
+
+  it('a department, a list or the whole company said by the AI → refused, nothing written; also from a department’s message and from its 返事のお願い', () => {
+    const own = message({ personalOwner: 'u-alice' })
+    const department = message({ folder: 'コンテンツ' })
+    const before = ids('u-owner').length
+    for (const link of [{ interaction: own }, { interaction: department }, { related: replyRequest(own) }]) {
+      for (const place of [{ folder: 'コンテンツ' }, { personal: false, folder: 'コンテンツ' }, { members: ['u-bob'] }, { place: 'company' }]) {
+        expect(eng().createByAi(m('u-alice'), AI, { type: 'task', title: 'x', links: link, ...place })).toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
+      }
+    }
+    expect(ids('u-owner').length).toBe(before)
+  })
+
+  it('every kind of record the AI may make that can link a message (core, a company’s, a business plugin’s) is held to it', () => {
+    typesLinkingMessages()
+    const msg = message({ personalOwner: 'u-alice' })
+    const sources: Record<string, string> = { interaction: msg, reply_request: replyRequest(msg) }
+    const records = source.forCompany('a').records
+    const types = currentTypes(records)
+    const sourceDefs = MESSAGE_SOURCE_TYPES.map(t => types.get(t)!.definition)
+    const paths: string[] = []
+    for (const [name, { definition: def }] of types) {
+      if (SERVICE_OWNED_TYPES.includes(name)) continue
+      for (const [linkName, l] of Object.entries(def.links)) {
+        const target = l.targetIsInterface ? sourceDefs.find(d => implementsInterface(d, l.target))?.name : MESSAGE_SOURCE_TYPES.find(t => t === l.target)
+        if (!target) continue
+        paths.push(`${name}.${linkName}`)
+        const plugin = records.typeVersions().some(t => t.name === name && t.source === 'plugin')
+        const body = { type: name, title: 'x', links: { [linkName]: sources[target] } }
+        expect(eng().createByAi(m('u-alice'), AI, { ...body, folder: 'コンテンツ' }), `${name}.${linkName} with a folder`).toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
+        // The department on screen is no reason to widen it (a まとまり's default is the member's department).
+        const r = eng().createByAi(m('u-alice'), AI, { ...body, defaultFolder: 'コンテンツ' })
+        if (plugin) expect(r, `${name}.${linkName}`).toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
+        else expect(r.ok && r.value.placed, `${name}.${linkName}: ${JSON.stringify(r)}`).toMatchObject({ personal: true })
+      }
+    }
+    expect(paths).toEqual(expect.arrayContaining(['task.interaction', 'inquiry_memo.from_mail', 'inquiry_case.from_mail', 'lead.source']))
+    // The screen's department is no reason either: still the member's own.
+    expect(eng().createByAi(m('u-alice'), AI, { type: 'task', title: 'x', defaultFolder: 'コンテンツ', links: { interaction: msg } })).toMatchObject({ ok: true, value: { placed: { personal: true } } })
   })
 })

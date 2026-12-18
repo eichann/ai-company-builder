@@ -6,11 +6,12 @@ import type { ReactNode } from 'react'
 import type { LinkedGroupExtra, LinkedRow } from './LinkedColumn'
 
 /** One consultation linked to the record (this PC's history); `main`: the record is its main topic (主な話題). */
-export interface LinkedConsultation { sessionId: string; title: string; updatedAt: string; main?: boolean }
+export interface LinkedConsultation { sessionId: string; title: string; updatedAt: string; main?: boolean; /** Put away (「しまったもの」): opening it brings it back. */ archived?: boolean }
 
 const NAME = 'AIへの相談'
 
-function when(at: string): string {
+/** A consultation's time as its lists show it (「12/1 09:08」; empty when unreadable). */
+export function consultationWhen(at: string): string {
   const d = new Date(at)
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
@@ -35,7 +36,7 @@ export type ConsultPress = 'start' | 'fresh' | 'ask'
  */
 export function consultationLinks(consultations: readonly LinkedConsultation[], onConsult?: (press: ConsultPress) => void, onDetach?: (sessionId: string) => void): { rows: LinkedRow[]; extra: LinkedGroupExtra | null; ask: ReactNode } {
   const rows: LinkedRow[] = consultations.map(c => ({
-    key: `consultation:${c.sessionId}`, name: NAME, kind: 'consultation', label: c.title, sub: when(c.updatedAt),
+    key: `consultation:${c.sessionId}`, name: NAME, kind: 'consultation', label: c.title, sub: c.archived ? `しまったもの・${consultationWhen(c.updatedAt)}` : consultationWhen(c.updatedAt),
     onOpen: () => { void runCommand('chat.openConsultation', { sessionId: c.sessionId }).catch(() => {}) },
     // A task's consultation (owner decision 2026-11-03): taken off, it no longer links its new files here.
     // Only a main topic is taken off here; another link is not this card's topic to take off.

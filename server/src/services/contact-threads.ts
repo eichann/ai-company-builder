@@ -17,16 +17,19 @@ import type { RecordRow } from '../ports/records'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { INBOX_ACTIONS, INBOX_ACTOR } from '../../shared/core/core-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { CONTACT_TIDIED_MAX, draftOfContact, markedStale, tidiedAway } from '../../shared/core/thread-tidy'
 import type {
   ContactFinishResult, ContactPartResult, ContactReplyEnd, ContactReplyView, ContactUndoResult, ContactView,
 } from '../../shared/types/inbox'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { recordReader, type RecordReader } from './record-access'
+import { keepPrimed, recordReader, type RecordReader, type ConcernedReading } from './record-access'
 import type { ActorInput, RecordEngine } from './record-engine'
-import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
 export interface ContactThreadDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   engine: Pick<RecordEngine, 'actTogether' | 'undoTogether' | 'whoMay'>
 }
@@ -55,7 +58,7 @@ const badBody = () => refuse('bad-request', 'リクエストの形が正しく�
  * The inbox's own notes that change nothing of a record: 「Gmail でもアーカイブしました」 (written right after a 「済んだ」, once
  * Google answered), 「Gmail ではアーカイブ済み」 and 「Gmail の受信トレイに戻せませんでした」.
  */
-const QUIET_NOTES: ReadonlySet<string> = new Set([INBOX_ACTIONS.archivedThere, INBOX_ACTIONS.leftInboxNoted, INBOX_ACTIONS.unarchiveFailed])
+const QUIET_NOTES: ReadonlySet<string> = new Set([INBOX_ACTIONS.archivedThere, INBOX_ACTIONS.leftInboxNoted, INBOX_ACTIONS.unarchiveFailed, INBOX_ACTIONS.calendarAdded, INBOX_ACTIONS.calendarNoted, INBOX_ACTIONS.calendarConflict])
 const isQuietNote = (e: LedgerEntry) =>
   QUIET_NOTES.has(e.action) && e.actorKind === INBOX_ACTOR.kind && e.actorId === INBOX_ACTOR.id && e.changes.length === 0 && e.fromState === e.toState
 
@@ -82,7 +85,7 @@ export function createContactThreads(deps: ContactThreadDeps) {
   function open(member: Member): { handle: CompanyData; reader: RecordReader } | null {
     const handle = deps.companyData.forCompany(member.companyId)
     if (!handle.records.settings().enabled) return null
-    return { handle, reader: recordReader(member, handle.scopes.listWithRules()) }
+    return { handle, reader: recordReader(member, handle.scopes.listWithRules(), deps.concerned) }
   }
 
   /** A live record of `type` the member reads, else null (missing, unreadable, another type, another company: one answer). */
@@ -103,14 +106,14 @@ export function createContactThreads(deps: ContactThreadDeps) {
     handle.records.linksFrom([replyRequestId]).find(l => l.name === 'interaction' && l.targetId)?.targetId ?? null
 
   /**
-   * The records of `type` linking the contact by `link`, live and read by the member. `cut` is set when more were linked
-   * than `CONTACT_READ_LIMIT` (counted before the reader: the flag tells nothing of who reads them), so the view never
-   * looks complete when it is not (review of this PR).
+   * The records of `type` linking the contact by `link`, live and read by the member. `cut` is set when the member reads
+   * more than `CONTACT_READ_LIMIT` of them — counted after the read check, so the flag tells nothing of records they
+   * cannot read — and the view never looks complete when it is not.
    */
   function linkedTo(handle: CompanyData, reader: RecordReader, interactionId: string, type: string, link: string, cut: { truncated: boolean }): RecordRow[] {
-    const found = handle.records.candidates({ types: [type], link: { name: link, id: interactionId } }, CONTACT_READ_LIMIT + 1)
-    if (found.length > CONTACT_READ_LIMIT) cut.truncated = true
-    return handle.records.byIds(found.slice(0, CONTACT_READ_LIMIT).map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
+    const found = readableCandidates(handle.records, { types: [type], link: { name: link, id: interactionId } }, keepPrimed(reader, r => reader.record(r)), CONTACT_READ_LIMIT)
+    if (found.more) cut.truncated = true
+    return handle.records.byIds(found.rows.map(r => r.id)).filter(r => r.removedAt === null && reader.record(r))
   }
 
   function partResult(handle: CompanyData, recordId: string, outcome: ContactPartResult['outcome'], version: number | null): ContactPartResult {
@@ -148,15 +151,18 @@ export function createContactThreads(deps: ContactThreadDeps) {
       const cut = { truncated: false }
       const maySettle = deps.engine.whoMay(member, asked.id, [SETTLE])?.may[SETTLE] === true
       // The card's own reply drafts to this contact, and each request's prepared ones: still 下書き, read by the member.
+      // A draft a person touched and the flow outdated since says 「古いかも」 (thread-tidy.ts; the inbox wrote the mark).
       const draftsOf = (ids: string[]) => handle.records.byIds([...new Set(ids)])
         .filter(r => r.type === 'outbound_message' && r.removedAt === null && reader.record(r))
         .map(r => ({ id: r.id, ...stateOf(handle, r.id) }))
         .filter(d => d.state === 'draft')
-        .map(d => ({ id: d.id, version: d.version }))
+        .map(d => ({ id: d.id, version: d.version, ...(markedStale(handle.records.ledger(d.id), INBOX_ACTIONS.draftMaybeStale) ? { stale: true as const } : {}) }))
       const threadDrafts = linkedTo(handle, reader, asked.id, 'outbound_message', 'interaction', cut).map(r => r.id)
+      const allPrepared: string[] = []
       const replyRequests: ContactReplyView[] = linkedTo(handle, reader, asked.id, 'reply_request', 'interaction', cut).map(r => {
         const s = stateOf(handle, r.id)
         const prepared = handle.records.linksFrom([r.id]).filter(l => l.name === 'prepared' && l.targetId).map(l => l.targetId as string)
+        allPrepared.push(...prepared)
         const may = deps.engine.whoMay(member, r.id, CONTACT_REPLY_ENDS)?.may
         return {
           id: r.id, title: r.title, state: s.state, version: s.version, assignee: str(s.fields.assignee),
@@ -170,9 +176,25 @@ export function createContactThreads(deps: ContactThreadDeps) {
         const s = stateOf(handle, t.id)
         return { id: t.id, title: t.title, state: s.state, version: s.version, assignee: str(s.fields.assignee) }
       })
+      // Her own drafts the flow put away as out of date, still restorable (［戻す］, its body kept — retention clears it 30
+      // days after: `inbox.restoreDraft` refuses one without): newest first.
+      const tidiedDrafts = handle.records.byIds([...new Set([...threadDrafts, ...allPrepared])])
+        .filter(r => {
+          if (r.type !== 'outbound_message' || r.removedAt !== null || !reader.record(r)) return false
+          const mail = handle.outbound.mail(r.id)
+          return mail?.authorId === member.userId && mail.bodyDeletedAt === null
+        })
+        // One of this contact's (`draftOfContact`): a prepared link to another contact's draft offers nothing here.
+        .filter(r => draftOfContact(handle.records.linksFrom([r.id]).filter(l => l.name === 'interaction' && l.targetId).map(l => l.targetId as string), asked.id, allPrepared.includes(r.id)))
+        .map(r => ({ id: r.id, ...stateOf(handle, r.id), ledger: handle.records.ledger(r.id) }))
+        .filter(d => d.state === 'discarded' && tidiedAway(d.ledger, INBOX_ACTIONS.draftTidied, INBOX_ACTOR.id))
+        .sort((a, b) => (b.ledger.at(-1)?.at ?? '').localeCompare(a.ledger.at(-1)?.at ?? ''))
+        .slice(0, CONTACT_TIDIED_MAX)
+        .map(d => ({ id: d.id, version: d.version }))
       return ok({
         interaction: { id: asked.id, title: asked.title, state: cur.state, version: cur.version, assignee: str(cur.fields.assignee), maySettle },
         replyRequests, tasks,
+        ...(tidiedDrafts.length > 0 ? { tidiedDrafts } : {}),
         ...(cut.truncated ? { truncated: true as const } : {}),
       })
     },

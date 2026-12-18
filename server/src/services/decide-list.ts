@@ -18,35 +18,48 @@
  * - **Cost**: proportional to the member's own open turns (plus pages of what they cannot read); ledger rows are
  *   read only for records in the member's turn, at most `TURN_ENTRIES_MAX` each, no note or content; titles only for
  *   the items answered.
+ * - **The member's other tasks only when asked for** (`handed`): without it no other `task` is added; 頼まれごと are
+ *   the first cut at `DECIDE_MAX`, so they never push a decision out.
+ * - **Another type's work that first came to the member** (design 型の型の入れ替え §9-4): the same candidates, read check
+ *   and ledger rows as every other row; the rule is the core's (`workArrivalOf` through `decisionKindOf`), and its rows
+ *   are 頼まれごと (`detail: handed`): cut first.
  */
+import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/record-origin'
 import {
   aiDoneOf, AI_DONE_DAYS, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
   decisionKindOf, needsOlderRows, DECIDE_MAX, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
+import { SKILL_SHARE_OPERATION } from '../../shared/core/approvals'
 import { turnHolder } from '../../shared/core/record-turns'
-import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository, RecordStateFieldsRow } from '../ports/records'
 import type { Member } from './access'
-import { linkAllowed, recordReader } from './record-access'
+import { linkAllowed, recordReader, type ConcernedReading } from './record-access'
+import { memberReads, seenWorkFrom } from './message-work'
 import { currentTypes } from './record-index'
+
+/** The core's approval type (decide-list.md: `approval` ④). */
+const APPROVAL_TYPE = 'approval'
 
 /** Ledger rows read first per record; the newest `TURN_ENTRIES_MAX` only where they could change the answer. */
 export const FIRST_ROWS = 5
 /** Rows per page of a candidate read (a page is read, checked, then the next). */
 export const DECIDE_PAGE = 500
 /** The fields the rule reads from a record's state (short ones only). */
-const FIELDS = ['assignee', 'next_actor', TASK_KIND_FIELD, 'due'] as const
+const FIELDS = ['assignee', 'next_actor', TASK_KIND_FIELD, 'due', 'requested_by', 'waiting_on'] as const
 /** The link a reply request names its contact by (core `reply_request` → `interaction`, origin). */
 const CONTACT_LINK = MESSAGE_TYPE
 const REPLY_REQUEST_TYPE = 'reply_request'
 const TASK_TYPE = 'task'
 
 export interface DecideListDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   /** Whom the member covers today (services/absences.ts, the one resolution point). */
@@ -60,12 +73,13 @@ interface Candidate {
   department: boolean
 }
 
-/** Every page of a candidate query, each row kept only when `keep` says so (the read check). */
-function readAll(records: RecordRepository, filter: RecordCandidateFilter, keep: (r: RecordAccessRow) => boolean): RecordAccessRow[] {
+/** Every page of a candidate query, each row kept only when `keep` says so (the read check, `prime`d a page at a time). */
+function readAll(records: RecordRepository, filter: RecordCandidateFilter, keep: (r: RecordAccessRow) => boolean, prime: (rows: readonly RecordAccessRow[]) => void): RecordAccessRow[] {
   const out: RecordAccessRow[] = []
   let after: string | null = null
   for (;;) {
     const page = records.candidatePage(filter, after, DECIDE_PAGE)
+    prime(page)
     for (const r of page) if (keep(r)) out.push(r)
     if (page.length < DECIDE_PAGE) return out
     after = page[page.length - 1].id
@@ -87,13 +101,18 @@ function compareItems(a: DecideItemView, b: DecideItemView): number {
 
 export function createDecideListService(deps: DecideListDeps) {
   return {
-    list(member: Member): DecideListAnswer {
+    /**
+     * `handed`: the app asked for 頼まれごと too (tasks in the member's turn they did not make). `skillShare`: the app
+     * shows a Skill asked to be shared (approvals.md "Skills asked to be shared"); to any other app such an approval
+     * is no decision (it would approve it without placing it).
+     */
+    list(member: Member, ask: { handed?: boolean; skillShare?: boolean } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
       if (!records.settings().enabled) return { available: false, items: [], total: 0, coverage: [], checkedAt }
 
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const old = new Set(handle.plugins.oldConnectionRecordIds())
       const types = currentTypes(records)
       const defOf = (type: string): TypeDefinition | undefined => types.get(type)?.definition
@@ -101,7 +120,7 @@ export function createDecideListService(deps: DecideListDeps) {
       // The read check, before anything else is looked at.
       const reads = (r: RecordAccessRow) => !old.has(r.id) && usable(r.type) && reader.record(r)
 
-      const requestTypes = [...types].filter(([name, t]) => t.definition.implements.includes('request') && usable(name))
+      const requestTypes = [...types].filter(([name, t]) => implementsInterface(t.definition, 'work') && usable(name))
       const people = [member.userId, ...deps.actsFor(member.companyId, member.userId).filter(u => u !== member.userId)]
       const candidates = new Map<string, Candidate>()
       const add = (row: RecordAccessRow, department = false) => {
@@ -116,12 +135,12 @@ export function createDecideListService(deps: DecideListDeps) {
           const none = noTurnStates(t.definition)
           return t.definition.states.filter(s => !none.has(s))
         }))]
-        for (const r of readAll(records, { types: names, states, fields: [{ name: 'next_actor', values: people }], notOwnerOnlyOfOthers: member.userId }, reads)) add(r)
-        for (const r of readAll(records, { types: names, states, fields: [{ name: 'assignee', values: people }, { name: 'next_actor', values: [null] }], notOwnerOnlyOfOthers: member.userId }, reads)) add(r)
+        for (const r of readAll(records, { types: names, states, fields: [{ name: 'next_actor', values: people }], notOwnerOnlyOfOthers: member.userId }, reads, reader.prime)) add(r)
+        for (const r of readAll(records, { types: names, states, fields: [{ name: 'assignee', values: people }, { name: 'next_actor', values: [null] }], notOwnerOnlyOfOthers: member.userId }, reads, reader.prime)) add(r)
       }
       // ② for the department: unclaimed messages the member reads (inbox.md "Routing": never a private folder or owner-only).
       if (types.has(MESSAGE_TYPE) && usable(MESSAGE_TYPE)) {
-        for (const r of readAll(records, { types: [MESSAGE_TYPE], states: [UNCLAIMED_STATE], notOwnerOnlyOfOthers: member.userId }, reads)) add(r, true)
+        for (const r of readAll(records, { types: [MESSAGE_TYPE], states: [UNCLAIMED_STATE], notOwnerOnlyOfOthers: member.userId }, reads, reader.prime)) add(r, true)
       }
       // ⑦ stopped: the member's own open runs waiting for a person, every page; their records through the same check.
       const runsByRecord = new Map<string, DecideRun[]>()
@@ -138,11 +157,17 @@ export function createDecideListService(deps: DecideListDeps) {
       }
       const stoppedIds = [...runsByRecord.keys()].filter(id => !candidates.has(id))
       for (let i = 0; i < stoppedIds.length; i += DECIDE_PAGE) {
-        for (const r of records.byIds(stoppedIds.slice(i, i + DECIDE_PAGE))) {
-          if (defOf(r.type)?.implements.includes('request') && reads(r)) add(r)
+        const rows = records.byIds(stoppedIds.slice(i, i + DECIDE_PAGE))
+        reader.prime(rows)
+        for (const r of rows) {
+          if (implementsInterface(defOf(r.type), 'work') && reads(r)) add(r)
         }
       }
 
+      if (ask.skillShare !== true) {
+        const approvals = [...candidates.values()].filter(c => c.row.type === APPROVAL_TYPE).map(c => c.row.id)
+        for (const f of records.stateFields(approvals, ['operation'])) if (f.values.operation === SKILL_SHARE_OPERATION) candidates.delete(f.recordId)
+      }
       const ids = [...candidates.keys()]
       const facts = new Map(records.stateFields(ids, [...FIELDS]).map(f => [f.recordId, f]))
       const proposals = openProposalsOf(records, reads, ids.filter(id => {
@@ -183,6 +208,14 @@ export function createDecideListService(deps: DecideListDeps) {
         const holder = turnHolder(f.def, f.state, f.fields)
         return holder !== null && people.includes(holder)
       }).map(([id]) => id)
+      if (ask.handed === true) {
+        const tasks = turnIds.filter(id => inputs.get(id)!.type === TASK_TYPE)
+        const origins = new Map(records.newestEntries(tasks, ORIGIN_ACTIONS).map(e => [e.recordId, e]))
+        for (const id of tasks) {
+          const f = inputs.get(id)!
+          f.handed = !madeBySelf(origins.get(id) ?? null, f.fields.requested_by, f.actingFor ? [f.me, f.actingFor] : [f.me])
+        }
+      }
       const more: string[] = []
       for (const [id, rows] of readEntries(turnIds, FIRST_ROWS)) {
         const f = inputs.get(id)!
@@ -209,7 +242,11 @@ export function createDecideListService(deps: DecideListDeps) {
       }
 
       verdicts.sort((a, b) => compareItems(a.view, b.view))
-      const shown = verdicts.slice(0, DECIDE_MAX)
+      const isHanded = (v: { view: DecideItemView }) => v.view.detail === 'handed'
+      const handed = verdicts.filter(isHanded)
+      // 頼まれごと are cut first: they never push one of the other decisions out.
+      const shown = handed.length === 0 ? verdicts.slice(0, DECIDE_MAX)
+        : [...verdicts.filter(v => !isHanded(v)), ...handed].slice(0, DECIDE_MAX).sort((a, b) => compareItems(a.view, b.view))
       // Titles and contacts only for what is answered (they change no item, total or order).
       const titles = new Map(records.byIds(shown.map(s => s.view.recordId)).map(r => [r.id, r.title]))
       const contacts = contactsOf(records, reads, shown.filter(s => s.view.kind === 'reply_needed' && s.row.type === REPLY_REQUEST_TYPE).map(s => s.row))
@@ -217,7 +254,7 @@ export function createDecideListService(deps: DecideListDeps) {
         ...s.view, title: titles.get(s.view.recordId) ?? '',
         ...(contacts.has(s.view.recordId) ? { contactId: contacts.get(s.view.recordId)! } : {}),
       }))
-      return { available: true, items, total: verdicts.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt }
+      return { available: true, items, total: verdicts.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
     },
 
     /**
@@ -234,9 +271,7 @@ export function createDecideListService(deps: DecideListDeps) {
       if (!records.settings().enabled) return none
       const types = currentTypes(records)
       if (!types.has(MESSAGE_TYPE) || deps.typeOff(member.companyId, MESSAGE_TYPE)) return none
-      const reader = recordReader(member, handle.scopes.listWithRules())
-      const old = new Set(handle.plugins.oldConnectionRecordIds())
-      const reads = (r: RecordAccessRow) => !old.has(r.id) && !deps.typeOff(member.companyId, r.type) && reader.record(r)
+      const reads = memberReads(member, handle, deps.typeOff, deps.concerned)
       const since = new Date(deps.clock.nowMs() - AI_DONE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
       // The member's own closed messages changed within the window (a close inside it changed the record then, so its
@@ -245,7 +280,7 @@ export function createDecideListService(deps: DecideListDeps) {
       const rows = readAll(records, {
         types: [MESSAGE_TYPE], states: [...AI_DONE_STATES], fields: [{ name: 'assignee', values: [member.userId] }],
         changedSince: since, notOwnerOnlyOfOthers: member.userId,
-      }, reads)
+      }, reads, () => {}) // messages: not a concerned type, nothing to prime
       const ids = rows.map(r => r.id)
       const facts = new Map<string, RecordStateFieldsRow>()
       for (let i = 0; i < ids.length; i += DECIDE_PAGE) {
@@ -255,17 +290,9 @@ export function createDecideListService(deps: DecideListDeps) {
       for (const e of records.turnEntries(ids, AI_DONE_ENTRIES, [])) {
         entries.get(e.recordId)?.push({ ...e, turnChanges: [] })
       }
-      // Work made from a message counts only when it is live, allowed to link it (`linkAllowed`, as 決めること's contacts)
-      // and read by the member: an unreadable record never changes the answer. Only handled messages can have any.
-      const byId = new Map(rows.map(r => [r.id, r]))
-      const handledIds = ids.filter(id => facts.get(id)?.state === 'handled')
-      const sources = records.linksTo(handledIds).filter(l => l.name === MESSAGE_TYPE)
-      const sourceRows = new Map(records.byIds([...new Set(sources.map(l => l.sourceId))]).map(r => [r.id, r]))
-      const made = new Set(sources.filter(l => {
-        const s = sourceRows.get(l.sourceId)
-        const message = l.targetId ? byId.get(l.targetId) : undefined
-        return !!s && !!message && WORK_TYPES.has(s.type) && linkAllowed(s, message) && reads(s)
-      }).map(l => l.targetId))
+      // Work made from a message as the member sees it (message-work.ts, the one judgement 「返事が要る」 uses too): an
+      // unreadable record never changes the answer. Only handled messages can have any.
+      const made = seenWorkFrom(handle, rows.filter(r => facts.get(r.id)?.state === 'handled'), reads)
 
       const found: Array<Omit<AiDoneItemView, 'title'>> = []
       for (const id of ids) {
@@ -280,7 +307,8 @@ export function createDecideListService(deps: DecideListDeps) {
         if (!verdict || verdict.at < since) continue
         found.push({
           key: `record:${id}`, recordId: id, why: verdict.why, at: verdict.at, version: f.version,
-          ...(f.state === 'excluded' ? { putBack: 'take_up' as const } : {}),
+          // 「やることにする」 for what was set aside; 「返事が要る」 (inbox.needsReply, the same core rule) for 「返事は要らない」.
+          ...(f.state === 'excluded' ? { putBack: 'take_up' as const } : verdict.why === 'no_reply' ? { putBack: 'needs_reply' as const } : {}),
         })
       }
       found.sort((a, b) => (a.at !== b.at ? (a.at < b.at ? 1 : -1) : a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0))
@@ -293,8 +321,6 @@ export function createDecideListService(deps: DecideListDeps) {
 
 /** The short fields 「AI が済ませたもの」 reads of a message (no content field). */
 const AI_DONE_FIELDS = ['intake_reason'] as const
-/** What made from a message means the AI did not close it alone: a task or a 返事のお願い naming it as もとの連絡. */
-const WORK_TYPES = new Set([TASK_TYPE, REPLY_REQUEST_TYPE])
 
 /**
  * The minutes review tasks (of `tasks`) whose meeting has at least one proposal the member reads (`reads`: the reader,

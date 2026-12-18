@@ -80,7 +80,7 @@ export function isGoogleSignInUrl(url: unknown): url is string {
 }
 
 /** A grant from before the Docs API: reading works, without Gemini's notes. */
-export const GOOGLE_RENEW_MINUTES_TEXT = 'Google の許可をし直すと、メモも読めるようになります'
+export const GOOGLE_RENEW_MINUTES_TEXT = 'Google の許可をし直すと、会議のメモも読め、返事で決まった打ち合わせの日時をカレンダーに入れられるようになります'
 
 /** What the section shows for the member's state. */
 export interface GoogleSectionView {

@@ -150,6 +150,27 @@ test('[RESERVED_PATH] section: paths and the reason lines, verbatim', () => {
   assert.equal(r.reasons[0], '（『人事/評価』というフォルダ名は使えません。別の名前にしてください。）')
 })
 
+test('[RESERVED_PATH] section from a server since 2026-12-13: paths and the one generic reason, no folder', () => {
+  const msg = [
+    'remote: ========================================',
+    'remote: [RESERVED_PATH] 使えない名前のフォルダが含まれています',
+    'remote: ========================================',
+    'remote: ',
+    'remote: 以下のファイルは、使えない名前のフォルダの中にあります:',
+    'remote:   - 人事/評価/メモ.md',
+    'remote:       （この場所は使えません。別の名前のフォルダに保存してください。）',
+    'remote:   - hr/SECRET/a.md',
+    'remote:       （この場所は使えません。別の名前のフォルダに保存してください。）',
+    'remote: ',
+    'remote: プッシュをブロックしました。',
+    'remote: ========================================',
+  ].join('\n')
+  const r = parseReservedPathRejection(msg)
+  assert.deepEqual(r.paths, ['人事/評価/メモ.md', 'hr/SECRET/a.md'])
+  assert.deepEqual(r.folderOf, {})
+  assert.deepEqual(r.reasons, ['（この場所は使えません。別の名前のフォルダに保存してください。）'])
+})
+
 test('a left-out private folder\'s clone is not removed when git cannot say what changed in it', async t => {
   const root = fs.realpathSync(makeTempDir('acb-excluded-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))

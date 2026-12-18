@@ -58,6 +58,9 @@ const versions = () => (db.prepare('SELECT COUNT(*) AS n FROM plugin_mappings WH
 const install = () => db.prepare('SELECT * FROM plugin_installs WHERE company_id = ? AND plugin_id = ?').get(CO, 'sample-sales') as Json
 const check = (who: Json, body: unknown) => services.pluginMappingCheck.check(who, 'sample-sales', body)
 
+/** Run once inside the next outside request (after it left, before it is answered). */
+let onRequest: (() => void) | null = null
+
 beforeAll(async () => {
   for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')) })
   kekDir = makeTempDir('acb-mc-kek-')
@@ -69,7 +72,7 @@ beforeAll(async () => {
 
   fake = createFakeHubSpot()
   fake.addKey(KEY)
-  way = fakeUpstream(() => fake.app)
+  way = fakeUpstream(() => { const hook = onRequest; onRequest = null; hook?.(); return fake.app })
 
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
@@ -118,6 +121,18 @@ describe('「HubSpot に聞いて確かめる」', () => {
     expect(versions()).toBe(0)
     expect(install().account_id).toBeNull()
     expect((db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ?').get(CO) as Json).n).toBe(0)
+  })
+
+  it('the admin demoted while HubSpot answers: the report is not handed out (Codex follow-up round 2)', async () => {
+    onRequest = () => db.prepare("UPDATE memberships SET role = 'member' WHERE company_id = ? AND user_id = 'mc-admin'").run(CO)
+    try {
+      const r = await check(admin, { text: MAPPING })
+      expect(r.ok).toBe(false)
+      expect(JSON.stringify(r)).not.toContain('hs_next_stepp')
+    } finally {
+      onRequest = null
+      db.prepare("UPDATE memberships SET role = 'admin' WHERE company_id = ? AND user_id = 'mc-admin'").run(CO)
+    }
   })
 
   it('is for owners and admins only, and refuses an invalid text or a stopped package with nothing sent', async () => {

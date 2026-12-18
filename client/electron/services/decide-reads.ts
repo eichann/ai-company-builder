@@ -5,10 +5,14 @@
 
 import type { InFlightReads, SharedRead } from './in-flight-reads'
 import type { DecideRead } from '../../shared/decide-inbox'
+import { APPROVAL_KINDS_HEADER, APPROVAL_KIND_SKILL_SHARE } from '../../../shared/types/approvals'
 
 export interface DecideReads {
-  /** `GET /me/decide` of the company, shared with whoever asks it at the same time (null value: no answer at all). */
-  decide(companyId: string): Promise<SharedRead<DecideRead>>
+  /**
+   * `GET /me/decide` of the company, shared with whoever asks it at the same time (null value: no answer at all);
+   * `handed`: `?include=handed`, 頼まれごと too (a read of its own: the two answers are never shared).
+   */
+  decide(companyId: string, handed?: boolean): Promise<SharedRead<DecideRead>>
   /** `GET /me/decide/ai-done` (「AI が済ませたもの」), shared the same way. */
   aiDone(companyId: string): Promise<SharedRead<DecideRead>>
 }
@@ -29,7 +33,8 @@ export function createDecideReads(deps: DecideReadsDeps): DecideReads {
     try {
       const res = await (deps.fetch ?? fetch)(`${base}/api/companies/${encodeURIComponent(companyId)}${path}`, {
         method: 'GET', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 20_000),
-        headers: { Cookie: cookies.join('; ') },
+        // 決めること holds a Skill asked to be shared only for an app that shows its card (approvals.md).
+        headers: { Cookie: cookies.join('; '), [APPROVAL_KINDS_HEADER]: APPROVAL_KIND_SKILL_SHARE },
       })
       return { status: res.status, json: await res.json().catch(() => null) as NonNullable<DecideRead>['json'] }
     } catch {
@@ -37,7 +42,9 @@ export function createDecideReads(deps: DecideReadsDeps): DecideReads {
     }
   }
   return {
-    decide: companyId => deps.reads.read(companyId, 'decide', () => get(companyId)),
+    decide: (companyId, handed) => handed === true
+      ? deps.reads.read(companyId, 'decideHanded', () => get(companyId, '/me/decide?include=handed'))
+      : deps.reads.read(companyId, 'decide', () => get(companyId)),
     aiDone: companyId => deps.reads.read(companyId, 'decideAiDone', () => get(companyId, '/me/decide/ai-done')),
   }
 }

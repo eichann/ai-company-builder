@@ -7,7 +7,7 @@ import type { IncomingDetailView, MeetingDetailView, OpenLink, ReplyRequestDetai
 import type { RecordViewSummary } from '../../../../shared/record-views'
 import { runCommand } from '../../../shared/commands/commands'
 import { DECISION_PROPOSAL_NAME, NEXT_STEP } from '../../../../shared/thing-words'
-import { MoreMenu } from '../../../shared/ui/MoreMenu'
+import { MoreMenu, type MoreMenuItem } from '../../../shared/ui/MoreMenu'
 import { Chip, MAIN_BUTTON, SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { SourceIcon, ThingIcon } from '../../../shared/ui/ThingIcon'
 import { openOutside } from '../api'
@@ -48,7 +48,9 @@ function Items({ records }: { records: RecordViewSummary[] }) {
 /** The thin line under a meeting's title: when, who attended, whose it is. */
 export function MeetingLine({ m }: { m: MeetingDetailView }) {
   const at = when(m.at)
-  const people = [...m.attendees, ...(m.externalCount > 0 ? [`社外 ${m.externalCount}人`] : [])]
+  // external_count counts listed addresses outside the company's Google domain, not "people outside the company":
+  // a member invited by another address counts too, so the words say what was counted.
+  const people = [...m.attendees, ...(m.externalCount > 0 ? [`会社のアドレス以外の人 ${m.externalCount}人`] : [])]
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-gray-500 dark:text-zinc-400">
       {at && <span className="inline-flex items-center gap-1"><CalendarBlank size={12} className="text-sky-500" />{at}</span>}
@@ -129,29 +131,46 @@ export function ReplyRequestActions({ m, busy, onAct }: {
 /**
  * A 来た連絡's actions (owner FB #20), where a task has its 完了: ［済んだ］ as the one main button and
  * ［取り込まない］ in 「…」 on a 確認待ち message that is the member's; once they closed it, 「済んだ」 and
- * ［元に戻す］. An open 返事のお願い of it is its own record: the member is told to end it there.
+ * ［元に戻す］. An open 返事のお願い of it is its own record: the member is told to end it there. A 届いた message of
+ * theirs the AI does not work on now (`handle`): ［対応済みにする］, so it never sits in 「AI の番」 with nothing to press.
  */
 export function IncomingActions({ m, busy, openReplies, onAct, onUndo }: {
   m: IncomingDetailView
   busy: boolean
   /** Its 返事のお願い still open (each ends with its own ［もう返した］). */
   openReplies: number
-  onAct: (action: 'settle' | 'drop') => void
+  onAct: (action: 'settle' | 'drop' | 'handle') => void
   onUndo: () => void
 }) {
+  // 「ブラウザで開く」 (owner decision 2026-12-02): when 「〜で開く」 opens the service's desktop app, the web page alone —
+  // the way out when the app opens another workspace or is not signed in. In this one 「…」, never a second one; words
+  // name no service.
+  const open = m.open
+  const inBrowser: MoreMenuItem[] = open?.appUrl
+    ? [{ label: 'ブラウザで開く', hint: 'アプリで違う画面が開くときや、アプリにログインしていないときに', onClick: () => { void openOutside({ url: open.url }) } }]
+    : []
+  const menu = (items: MoreMenuItem[]) => items.length > 0 && <MoreMenu compact items={items} />
   if (m.close === 'settled') {
     return <>
       <Chip tone="green"><CheckCircle size={11} weight="fill" />{NEXT_STEP.settle}</Chip>
       <button type="button" disabled={busy} onClick={onUndo} className={SMALL_BUTTON}>{NEXT_STEP.unsettle}</button>
+      {menu(inBrowser)}
     </>
   }
-  if (m.close !== 'settle') return null
+  if (m.close !== 'settle' && m.handle) {
+    return <>
+      <button type="button" disabled={busy} onClick={() => onAct('handle')} className={MAIN_BUTTON}
+        title="AI を待たずに、この連絡を終わりにします（取り消すと戻ります）"><CheckCircle size={13} weight="fill" />{NEXT_STEP.handleMessage}</button>
+      {menu(inBrowser)}
+    </>
+  }
+  if (m.close !== 'settle') return menu(inBrowser) || null
   return <>
     <button type="button" disabled={busy} onClick={() => onAct('settle')} className={MAIN_BUTTON}><CheckCircle size={13} weight="fill" />{NEXT_STEP.settle}</button>
-    <MoreMenu compact items={[{
+    {menu([{
       label: NEXT_STEP.dropMessage, hint: 'やることにしなかった一覧に移します。消しません',
       onClick: () => { if (!busy) onAct('drop') },
-    }]} />
+    }, ...inBrowser])}
     {openReplies > 0 && (
       <p role="note" className="basis-full text-small text-amber-700 dark:text-amber-300">
         この連絡の返事のお願いが残っています。返事が済んでいれば、そちらで［もう返した］を押してください。

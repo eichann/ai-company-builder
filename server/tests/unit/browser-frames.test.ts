@@ -1303,7 +1303,7 @@ describe('frames: a department Skill (agent-browser.md "Department Skills")', ()
   })
 })
 
-describe('a run of a source this build does not know (the rollback floor of the drafts\' runs)', () => {
+describe('a run of a source this build does not know (fail closed)', () => {
   /** A row a later build wrote (its table rebuilt with another source allowed), read by this build after a rollback. */
   function asLaterBuildsSource(runId: string, source: string) {
     conn.exec('DROP TRIGGER browser_frame_runs_fixed')

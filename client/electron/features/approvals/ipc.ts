@@ -11,6 +11,7 @@
 import { APPROVALS_OFFLINE_TEXT, namedMembers, type ApprovalResult } from '../../../shared/approvals'
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { ApprovalView } from '../../../../shared/types/approvals'
+import { APPROVAL_KINDS_HEADER, APPROVAL_KIND_SKILL_SHARE } from '../../../../shared/types/approvals'
 import type { IpcRegistrar } from '../../ipc/registrar'
 
 export interface ApprovalsDeps {
@@ -37,7 +38,7 @@ export function createApprovalsApi(deps: ApprovalsDeps) {
     try {
       const res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}${path}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 30_000),
-        headers: { Cookie: cookies.join('; '), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Cookie: cookies.join('; '), [APPROVAL_KINDS_HEADER]: APPROVAL_KIND_SKILL_SHARE, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       })
       return { status: res.status, json: (await res.json().catch(() => null)) as Record<string, unknown> | null }

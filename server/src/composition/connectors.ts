@@ -33,7 +33,7 @@ import type { UpstreamClient } from '../ports/upstream'
 import type { BrokerVault } from '../services/broker-vault'
 import type { MemberOAuth } from '../services/member-oauth'
 import { createSlackChat } from '../services/slack-chat'
-import { createSlackClient } from '../services/slack-client'
+import { createSlackClient, slackFeaturesOf } from '../services/slack-client'
 import { createSlackConnector } from '../services/slack-connector'
 import { createSlackEvents, type SlackSignal } from '../services/slack-events'
 import { createWebhooks } from '../services/webhooks'
@@ -41,15 +41,17 @@ import type { PluginShelf } from '../services/plugin-shelf'
 import { createSlackNames } from '../services/slack-names'
 import { createSlackNotices } from '../services/slack-notices'
 import { createThreadService } from '../services/threads'
+import type { ConcernedReading } from '../services/record-access'
 import { createGoogleSentSamples } from '../services/google-writing'
 import { createSlackSentSamples } from '../services/slack-writing'
+import { createAcbSends } from '../services/acb-sends'
 import { createWritingSamples } from '../services/writing-samples'
 import type { ReplySent } from '../services/outbound-mail'
 import type { ConnectorRoleChoiceRepository } from '../ports/connector-roles'
 import { createConnectorRoles } from '../services/connector-roles'
 import { createRoleProviders } from '../services/connector-role-providers'
 import { createCoreConnectors } from '../services/core-connectors'
-import { createGoogleCalendar } from '../services/google-calendar'
+import { createGoogleCalendar, createGoogleCalendarWriter } from '../services/google-calendar'
 import type { GoogleClient } from '../services/google-client'
 import type { GoogleConnector } from '../services/google-connector'
 import { createGoogleMail, googleMailInboxSource } from '../services/google-mail'
@@ -67,8 +69,9 @@ export function replyAsIncoming(r: ReplySent) {
     sourceRef: r.sourceRef,
     occurredAt: r.occurredAt,
     from: { address: r.from, memberId: r.userId },
-    to: [],
+    to: r.to.map(address => ({ address })),
     outgoing: true,
+    sentFromAcb: true,
   }
 }
 
@@ -96,6 +99,7 @@ export function wireCoreConnectors(deps: CoreConnectorsWiringDeps) {
   const roleProviders = createRoleProviders(connectorRoles, {
     google: {
       calendar: createGoogleCalendar({ request, internalDomain: companyId => companyData.forCompany(companyId).connectors.client()?.domain ?? null }),
+      calendarWriter: createGoogleCalendarWriter({ request }),
       meetings: createGoogleMeetings(request),
       mailReader: googleMail,
       mailSender: googleMail,
@@ -112,6 +116,8 @@ export type CoreConnectorsWiring = ReturnType<typeof wireCoreConnectors>
 
 export interface ConnectorsLaneDeps {
   conn: Database.Database
+  /** Who reads an approval request or a draft (services/record-access.ts `CONCERNED_TYPES`): 元のスレッド's record. */
+  concerned: ConcernedReading
   core: CoreConnectorsWiring
   companyData: CompanyDataSource
   accounts: AccountDirectory
@@ -131,8 +137,12 @@ export interface ConnectorsLaneDeps {
   publicUrl(): string
   /** The member's own 受信を読む (services/work-switches.ts): Slack's signals only while it is on. */
   readsIncoming(companyId: string, userId: string): boolean
+  /** …and their own 来た連絡 too (「使う記録」, tasks.md): what Slack's signals ask. */
+  takesIncoming(companyId: string, userId: string): boolean
   /** The company's own mail domains (the inbox's, lane B; called after construction only): 身内 by mail. */
   internalDomains(companyId: string): readonly string[]
+  /** A member's address or one of the company's domains (the inbox's, lane B; called after construction only). */
+  insideAddress(companyId: string, address: string): boolean
   transactions: Transactions
   /** The plugin shelf: webhooks reads a connector's declaration (`events`, `signature`) and its stops. */
   shelf: Pick<PluginShelf, 'find' | 'isStopped'>
@@ -176,7 +186,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
   const slackEvents = createSlackEvents({
     companyData, slackData, slack: slackClient, clock, isMember, operatorStopped,
     vaultEnabled: () => brokerVault.status().enabled,
-    readsIncoming: deps.readsIncoming,
+    readsIncoming: deps.takesIncoming,
     onSignal: signal => { for (const listen of signalListeners) listen(signal) },
     names: slackNames,
   })
@@ -203,6 +213,8 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
 
   // 「返事の下書きを、わたしの書き方に合わせる」 (shared/core/writing-style.ts): the role capability 本人が送った文を読む.
   // Each connector registers its own reader under its id; the core asks the role, never a service by name.
+  // What ACB sent as the member is never one of their samples (writing-style.md "ACB's own sends").
+  const acbSends = createAcbSends({ companyData })
   const writingSamples = createWritingSamples({
     roles: deps.core.connectorRoles,
     labelOf: id => Object.values(BUILTIN_CONNECTORS).find(c => c.id === id)?.label ?? id,
@@ -212,19 +224,33 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     ready: async (companyId, userId) => (await deps.core.inboxSources[BUILTIN_CONNECTORS.google.id].ready?.(companyId, userId)) === true,
     internalDomains: companyId => deps.internalDomains(companyId),
     emailOf,
+    acbSends: acbSends('mail'),
     nowMs: () => clock.nowMs(),
   }))
+  // A conversation's key for spreading the choice of samples: an HMAC with a key new at each start, kept in memory
+  // only (not a secret, just not a channel id).
+  const placeKey = `${ids.newId()}${ids.newId()}`
   writingSamples.register(BUILTIN_CONNECTORS.slack.id, createSlackSentSamples({
-    slack: slackClient, companyData, slackData, readsIncoming: deps.readsIncoming, nowMs: () => clock.nowMs(),
+    slack: slackClient, companyData, slackData, readsIncoming: deps.readsIncoming, acbSends: acbSends('chat'), nowMs: () => clock.nowMs(),
+    names: slackNames,
+    placeOf: channel => nodeHmacSigner.sha256Hex(placeKey, channel).slice(0, 16),
+    // 自分が送ったメッセージを探す on / off for the member's account (only when granted).
+    setOwnHistory: (companyId, userId, on) => {
+      const grant = companyData.forCompany(companyId).connectors.grant('slack', userId)
+      if (!grant || grant.status !== 'active' || !slackFeaturesOf(grant.scopes).includes('own_history')) return false
+      return memberOAuth.setFeatureOff('slack', { companyId, userId, role: 'member' }, 'own_history', !on).ok
+    },
   }))
 
   // The card's 元のスレッド (outbound-mail.md "Replies"): read now through the roles, with the viewer's own permission.
   const threads = createThreadService({
     companyData,
+    concerned: deps.concerned,
     mailReader: deps.core.roleProviders.mailReader,
     chatReader: deps.core.roleProviders.chatReader,
     emailOf,
     writingKeyOf: (member, role, thread) => writingSamples.keyForThread(member, role, thread),
+    insideAddress: (companyId, address) => deps.insideAddress(companyId, address),
   })
 
   // Webhooks (webhooks.md): mouths outside services send events to, by their connector's declaration.

@@ -30,6 +30,7 @@ import {
   signaturePropsEqual,
   toolRowPropsEqual,
   visibleRunItems,
+  parallelSubagents,
   type AgentItem,
   type RunItem,
   type SameItem,
@@ -74,7 +75,7 @@ function ToolOutputDetail({ row }: { row: ToolRow }) {
         <div className="mb-1 text-text-muted">{t('chat.toolTechnicalName', { name: row.line.technical })}</div>
       )}
       {row.state === 'output-error' && row.errorText && (
-        <div className="p-2 rounded-control bg-danger-bg border border-danger-border text-danger-text font-mono whitespace-pre-wrap">
+        <div className="p-2 rounded-control bg-danger-bg border border-danger-border text-danger-text font-mono whitespace-pre-wrap max-h-48 overflow-auto">
           {row.errorText}
         </div>
       )}
@@ -263,7 +264,9 @@ function renderToolItem(item: ToolOrAgent) {
 export const ToolRunGroup = memo(function ToolRunGroup({ item }: { item: RunItem }) {
   const { t } = useTranslation()
   const [isExpanded, setIsExpanded] = useState(false)
-  if (!item.collapsible) return <>{item.items.map(renderToolItem)}</>
+  const parallel = parallelSubagents(item.items)
+  const head = parallel ? [<ParallelSubagentsLine key="__parallel" total={parallel.total} running={parallel.running} />] : []
+  if (!item.collapsible) return <>{[...head, ...item.items.map(renderToolItem)]}</>
 
   const visible = isExpanded ? item.items : visibleRunItems(item.items)
   const hidden = item.items.length - visible.length
@@ -286,5 +289,16 @@ export const ToolRunGroup = memo(function ToolRunGroup({ item }: { item: RunItem
       )}
     </button>
   )
-  return <>{[summary, ...visible.map(renderToolItem)]}</>
+  return <>{[...head, summary, ...visible.map(renderToolItem)]}</>
 }, signaturePropsEqual)
+
+/** One line above sub-agents side by side: how many, and how many still work (each row keeps its own progress line). */
+function ParallelSubagentsLine({ total, running }: { total: number; running: number }) {
+  const { t } = useTranslation()
+  return (
+    <div className="mt-1.5 px-2 flex items-center gap-2 text-caption text-text-muted" data-testid="parallel-subagents">
+      <Robot size={14} className="flex-shrink-0" />
+      <span>{running > 0 ? t('chat.parallelSubagentsRunning', { n: total, running }) : t('chat.parallelSubagentsDone', { n: total })}</span>
+    </div>
+  )
+}

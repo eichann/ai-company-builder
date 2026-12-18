@@ -75,6 +75,7 @@ import { attachedInput, noteOf, recordInput } from './plugin-operation-inputs'
 import { createOperationRecords, kindOf } from './plugin-operation-records'
 import { createOperationSending } from './plugin-operation-sending'
 import { createOperationUndo } from './plugin-operation-undo'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 
 export {
@@ -135,7 +136,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const { plugin, op, link, place } = c
 
       if (op.kind === 'read') {
-        const r = await importer.refreshRecord(member, pluginId, recordId)
+        // The operation's own `who` asked too, before the read leaves and after it (its precheck), not only reading the record.
+        const r = await importer.refreshRecord(member, pluginId, recordId, precheckFor(member, actor, plugin, op.who, recordId, place, () => true), actor)
         return r.ok ? ok({ operation: null, record: { id: recordId, version: r.value.version } }) : r
       }
       const b = isObj(body) ? body : null
@@ -163,12 +165,17 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       }
       const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, fieldsAuto(operation, names, writeValues))
 
-      return serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
+      // What is answered after the outside system was read is for whoever reads the record now (refusalNow).
+      return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
         const properties = Object.keys(translated.properties)
         const outside = await readOutside(member.companyId, plugin, link.object, link.externalId, properties, precheck)
+        // The outside read was awaited: its answer is written locally only while the precheck still holds (as an approval's).
         if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+        // Refused, not unreachable (a 4xx: nothing was sent, so a run never waits on it as an unknown outcome).
+        const stop = precheck.now?.()
+        if (stop) return conflict(words(member.companyId, pluginId).currentUnreadableNothingChanged, 'OUTSIDE_UNAVAILABLE', { reason: stop })
         // Someone changed it in the outside system: bring that in first, and refuse the stale request.
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
         if (seen?.changed) {
@@ -192,7 +199,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         companyData.forCompany(member.companyId).plugins.insertOperation(row0)
         const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${pluginId}.${operation}`, note, decision: op.decision })
         return answerFor(member, settled)
-      })
+      }), true)
     },
 
     /**
@@ -215,7 +222,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (policy === 'off') return operationOff()
       if (policy !== 'auto') return (await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired()
       // Not reached while createPolicy holds (a create of a record is never auto); kept as the one send path.
-      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) === 'auto')
+      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) === 'auto', true)
       return sendNewRecord(member, actor, plugin, operation, op, input, precheck, { note: noted.note, approvedBy: null })
     },
 
@@ -253,9 +260,17 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const account = await importer.verifyAccount(member.companyId, active.plugin, async () => null)
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccount, 'ACCOUNT_CHANGED')
       const kind = kindOf(op)
-      if (kind === 'create') return ok({ operation: view(member.companyId, await reconcileCreate(member.companyId, active.plugin, op)) })
-      if (kind === 'undo' && op.previous === '{}') return ok({ operation: view(member.companyId, await reconcileArchive(member.companyId, active.plugin, op)) })
-      return ok({ operation: view(member.companyId, await reconcileUpdate(member.companyId, active.plugin, op)) })
+      const settled = kind === 'create' ? await reconcileCreate(member.companyId, active.plugin, op)
+        : kind === 'undo' && op.previous === '{}' ? await reconcileArchive(member.companyId, active.plugin, op)
+          : await reconcileUpdate(member.companyId, active.plugin, op)
+      // Answered after the outside system: the operation's record is read as it is now (the facts are kept either way);
+      // one on no record, by the same rule as before the awaits with the role now — its actor, or an owner / admin.
+      if (settled.recordId === null) {
+        const role = deps.roleOf(member.companyId, member.userId)
+        if (role === null || (op.actorId !== member.userId && !FULL_ACCESS_ROLES.has(role))) return opNotFound()
+      }
+      const answer = records.refusalNow(member, settled.recordId, ok({ operation: view(member.companyId, settled) }), true)
+      return answer.ok ? answer : opNotFound()
     },
 
     /**
@@ -290,10 +305,15 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       } else {
         result = await service.run(member, human, pluginId, op.recordId, op.operation, asked)
       }
-      if (result.ok && result.value.operation) companyData.forCompany(member.companyId).plugins.updateOperation(op.id, { replacedBy: result.value.operation.id }, clock.now())
+      // The replacement is recorded whenever one was sent — also when its answer is withheld from someone who lost the
+      // record meanwhile (`effect`): the original is then no longer recreatable, so it is never sent a third time.
+      const replacement = result.ok ? result.value.operation?.id ?? null : result.effect?.ref.kind === 'plugin-operation' ? result.effect.ref.id : null
+      if (replacement) companyData.forCompany(member.companyId).plugins.updateOperation(op.id, { replacedBy: replacement }, clock.now())
       return result
     },
 
+    /** Who sees a record this plugin makes now (plugins.md "Who sees its records"); null = its folder alone decides. */
+    newRecordAudience: (companyId: string, pluginId: string) => pluginAudience(companyData.forCompany(companyId), pluginId),
     prepareApproval: approvals.prepareApproval,
     executeApproved: approvals.executeApproved,
     /** Business roles in an operation's `who` (plan C3): bound once by the plugins lane. */

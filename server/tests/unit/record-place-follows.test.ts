@@ -276,6 +276,10 @@ describe('the AI making a business plugin’s follower without its parent', () =
     expect(r.placed).toEqual({ personal: false, folder: '営業部' })
     expect(r.record.fields.assignee).toBe('u-alice')
     expect(code(engine.createByAi(m('u-alice'), AI, { type: 'booking', title: '出演のお願い2' }))).toBe('PLACE_REQUIRED')
+    // Nor is the member's own department taken for it (that is for a やること: 「部署のやることにして」).
+    conn.prepare('INSERT INTO departments (id, company_id, name, folder, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('d-sales', CO, '営業部', '営業部', 0, TS, TS)
+    conn.prepare('INSERT INTO department_members (company_id, department_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(CO, 'd-sales', 'u-alice', TS)
+    expect(code(engine.createByAi(m('u-alice'), AI, { type: 'booking', title: '出演のお願い3', personal: false }))).toBe('PLACE_REQUIRED')
   })
 
   it('a まとまり that follows a parent takes the parent’s place, not the member’s department', () => {

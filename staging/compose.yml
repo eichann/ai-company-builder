@@ -43,6 +43,9 @@ services:
       - OPERATOR_USER_IDS=
       - COMPANY_CREATION_POLICY=operator
       - APP_DOWNLOAD_URL=
+      # Limits on receiving members' syncs: empty = the defaults (20GB per sync, 10GB free disk).
+      - PUSH_MAX_SIZE=
+      - PUSH_MIN_FREE_DISK=
       # Staging only (deployment.md): every HubSpot / Google / Slack / portal request goes to the practice copy.
       - ACB_ALLOW_FAKE_UPSTREAMS=1
       - ACB_FAKE_HUBSPOT_URL=http://host.docker.internal:${FAKE_HUBSPOT_PORT}
@@ -87,7 +90,7 @@ services:
       - /app/admin/.next/cache:mode=1777
 
   front:
-    image: caddy:2.8.4-alpine
+    image: caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
     ports:
       # Loopback only; host and container ports differ (OrbStack ≤ 2.2.0 drops a loopback
       # forward when they match).

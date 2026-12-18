@@ -32,7 +32,6 @@ import {
 } from '../../shared/core/ai-runs'
 import { parseClientVersion } from '../../shared/core/client-version'
 import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
-import { aiTurnRouteScopeApplies } from '../lib/client-version'
 import { notInStep } from './not-in-step'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -47,6 +46,9 @@ import type { TokenDigest } from '../ports/key-broker'
 import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { type ConcernedReading } from './record-access'
+import { RECORD_NOT_FOUND } from './records'
+import { runRefReader } from './run-refs'
 
 export interface AiRunDeps {
   companyData: CompanyDataSource
@@ -62,18 +64,29 @@ export interface AiRunDeps {
   subjects: RunSubjects<Refusal>
   /** The emergency stop in force for this member (everyone's stops and their own: agent-stops.ts `policyFor`). */
   aiStops: (member: Member) => AgentStopPolicy
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
 }
 
 /** Who sends an outside operation within a run: the holder of a run-bound record token. */
 export interface RunBoundCaller {
   companyId: string
   userId: string
+  /** The member's role now (the token's member): a replay is shown by what they read now. */
+  role: string
   runId: string
   generation: number
+  /** The record the request acts on (its URL's record), when it names one: a replay is answered only while it is readable. */
+  target?: string | null
 }
 
 /** An HTTP answer as the route built it (status + JSON body). */
-export interface KeyedAnswer { status: number; body: unknown }
+export interface KeyedAnswer {
+  status: number
+  body: unknown
+  /** What happened outside when the caller is refused the answer (outcome.ts `Refusal.effect`); kept, never answered. */
+  effect?: { state: 'done' | 'unknown'; ref: { kind: string; id: string } }
+}
 
 const RUN_NOT_FOUND = { error: '実行の記録が見つかりません', code: 'RUN_NOT_FOUND' }
 export const RUN_SUPERSEDED = {
@@ -113,6 +126,7 @@ function requestText(method: string, path: string, body: unknown): string {
 
 /** What an answer made (`ref`) and whether it is known to have had an effect. */
 function outcomeOf(answer: KeyedAnswer): { state: 'done' | 'unknown' | 'none'; ref: { kind: string; id: string } | null } {
+  if (answer.effect) return { state: answer.effect.state, ref: answer.effect.ref }
   if (answer.status >= 500) return { state: 'unknown', ref: null }
   if (answer.status < 200 || answer.status >= 300) return { state: 'none', ref: null }
   const data = isObj(answer.body) && isObj(answer.body.data) ? answer.body.data : {}
@@ -141,8 +155,10 @@ export function createAiRunService(deps: AiRunDeps) {
   const repo = (companyId: string): AiRunRepository => companyData.forCompany(companyId).aiRuns
   const nowIso = (ms: number) => new Date(ms).toISOString()
 
-  function view(r: AiRunRepository, run: AiRunRow): AiRunView {
+  function view(r: AiRunRepository, run: AiRunRow, viewer?: Member): AiRunView {
     const operations = r.operations(run.id)
+    // Shown to its member (every route of theirs): each operation's target only while they read it now (review #11).
+    const refs = viewer ? runRefReader(viewer, companyData.forCompany(viewer.companyId), deps.concerned) : null
     return {
       // `recordId` is the contract's (released apps match on it): a record run's id, nothing for another kind.
       id: run.id, recordId: run.subject.kind === 'record' ? run.subject.id : '', subject: { kind: run.subject.kind, id: run.subject.id }, step: run.step, state: run.state, label: AI_RUN_STATE_LABELS[run.state], generation: run.generation,
@@ -152,7 +168,7 @@ export function createAiRunService(deps: AiRunDeps) {
       procedure: parseAiRunProcedure(run.procedure),
       needsPerson: AI_RUN_PERSON_STATES.includes(run.state),
       operations: operations.map(o => ({
-        key: o.key, kind: o.kind, state: o.state, ref: o.refKind && o.refId ? { kind: o.refKind, id: o.refId } : null, updatedAt: o.updatedAt,
+        key: o.key, kind: o.kind, state: o.state, ref: o.refKind && o.refId && (!refs || refs.shows({ kind: o.refKind, id: o.refId })) ? { kind: o.refKind, id: o.refId } : null, updatedAt: o.updatedAt,
       })),
       createdAt: run.createdAt, updatedAt: run.updatedAt,
     }
@@ -163,10 +179,10 @@ export function createAiRunService(deps: AiRunDeps) {
    * sent the claim (its X-ACB-Client-Version, kept only when it parses) and the plugins turned
    * on for the company now — read here, never taken from the app.
    */
-  function procedureOf(companyId: string, step: string, appBuild: string | null | undefined, pin: PluginStepProcedurePin | null, job?: AiRunProcedure['job']): AiRunProcedure {
+  function procedureOf(companyId: string, step: string, appBuild: string | null | undefined, pin: PluginStepProcedurePin | null, job?: AiRunProcedure['job'], uses?: AiRunProcedure['uses']): AiRunProcedure {
     const plugins = companyData.forCompany(companyId).plugins.installs()
       .filter(i => i.enabled).map(i => ({ id: i.pluginId, version: i.version })).sort((a, b) => a.id.localeCompare(b.id))
-    return { step, app: parseClientVersion(appBuild)?.raw.slice(0, 120) ?? null, plugins, ...(pin ? { pin } : {}), ...(job ? { job } : {}) }
+    return { step, app: parseClientVersion(appBuild)?.raw.slice(0, 120) ?? null, plugins, ...(pin ? { pin } : {}), ...(job ? { job } : {}), ...(uses ? { uses } : {}) }
   }
 
   /** A subject's in-transaction refusal: thrown to roll the transaction back, then answered. */
@@ -178,18 +194,34 @@ export function createAiRunService(deps: AiRunDeps) {
   }
   const liveRun = (run: AiRunRow) => ({ id: run.id, subject: run.subject, step: run.step, userId: run.userId, state: run.state })
 
+  /** Whether the member reads this record now (a missing one: no) — every type by its own rule, approvals and drafts too. */
+  function readsNow(member: Member): (recordId: string) => boolean {
+    return runRefReader(member, companyData.forCompany(member.companyId), deps.concerned).readsRecord
+  }
+
+  /**
+   * A record's run is shown to its member only while they read the record now (review #11): one they lost reading
+   * is as if it did not exist in the list and the detail (its record, its consultation, its operations' targets).
+   */
+  function shownTo(member: Member, run: AiRunRow, reads = readsNow(member)): boolean {
+    return run.subject.kind !== 'record' || reads(run.subject.id)
+  }
+
   /** The member's own run (anyone else's, another company's or a missing one: the same 404). */
   function ownRun(member: Member, runId: string): { r: AiRunRepository; run: AiRunRow } | Refusal {
     const r = repo(member.companyId)
     const run = typeof runId === 'string' && runId.length <= 100 ? r.byId(runId) : null
     if (!run || run.userId !== member.userId) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
-    // A job occurrence's run the subject does not show the member (a frozen occurrence; an event occurrence unless a PC's of
+    // A job occurrence's run the subject does not show the member (an event occurrence unless a PC's of
     // schema 3 whose record they read now — stage 4b-1, ⑥) is a missing run too: no get, renew, finish or token binding.
-    // Without the subject's say (an older composition), every event or frozen occurrence's run stays hidden (4-0.1's rule).
+    // Without the subject's say (an older composition), every event occurrence's run stays hidden (4-0.1's rule).
     if (run.subject.kind === 'occurrence') {
       const hidden = subjects.hides ? subjects.hides(member, liveRun(run)) : companyData.forCompany(member.companyId).jobs.isHiddenOccurrence(run.subject.id)
       if (hidden) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
     }
+    // A record's run whose record the member no longer reads is a missing run on every route of theirs — get, renew,
+    // finish, retry, reconcile, token binding — not only the reading ones (review #11; Codex round 1 on #1203).
+    if (!shownTo(member, run)) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
     return { r, run }
   }
 
@@ -275,18 +307,22 @@ export function createAiRunService(deps: AiRunDeps) {
     const answer = subjects.resolve(member, subject, step)
     const resolved = answer instanceof Promise ? await answer : answer
     if (!resolved.ok) return resolved
-    const { pin, job } = resolved.value
+    const { pin, job, uses } = resolved.value
 
     const r = repo(member.companyId)
     const nowMs = clock.nowMs()
     const at = nowIso(nowMs)
     const expires = nowIso(nowMs + AI_RUN_CLAIM_TTL_MS)
-    const versions = { ...reported, procedure: JSON.stringify(procedureOf(member.companyId, step, appBuild, pin, job)) }
+    const versions = { ...reported, procedure: JSON.stringify(procedureOf(member.companyId, step, appBuild, pin, job, uses)) }
     const taken = (run: AiRunRow) => {
       const refused = subjects.claimed?.(member, liveRun(run), subject) ?? null
       if (refused) throw new SubjectRefused(refused)
     }
     return subjectRefusal(() => transactions.run((): Outcome<{ run: AiRunView; created: boolean }> => {
+      // The subject's own check first, before any run is looked at or changed (outside-works.md "The handover": a member
+      // who lost the race to take a work learns nothing of the winner's run and changes nothing).
+      const before = subjects.claiming?.(member, subject) ?? null
+      if (before) return before as Outcome<{ run: AiRunView; created: boolean }>
       // One run per record (ai-turns.md "One claim per record"): another step's live claim on the same
       // record — a core step and a business plugin's, say — refuses this one. The answer names neither
       // that run nor its step (it may be another member's).
@@ -301,21 +337,21 @@ export function createAiRunService(deps: AiRunDeps) {
         r.insert(run)
         event(r, run, { event: 'claimed', code: null }, at)
         taken(run)
-        return ok({ run: view(r, run), created: true })
+        return ok({ run: view(r, run, member), created: true })
       }
       const live = open.state === 'running' && open.claimExpiresAt !== null && Date.parse(open.claimExpiresAt) > nowMs
-      if (live && open.deviceId !== deviceId) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code, run: view(r, open) })
-      if (open.state === 'waiting_reconcile') return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, open) })
+      if (live && open.deviceId !== deviceId) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code, run: view(r, open, member) })
+      if (open.state === 'waiting_reconcile') return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, open, member) })
       if (open.state === 'waiting_setup' || open.state === 'waiting_person'
         || (open.state === 'retry_later' && open.retryAt !== null && Date.parse(open.retryAt) > nowMs)) {
-        return refuse('conflict', RUN_WAITING.error, { code: RUN_WAITING.code, run: view(r, open) })
+        return refuse('conflict', RUN_WAITING.error, { code: RUN_WAITING.code, run: view(r, open, member) })
       }
       // Taking it over: whatever the previous holder had in flight is unknown, and blocks resuming.
       inFlightToUnknown(r, open, at)
       if (unsettled(r.operations(open.id)).length > 0) {
         const waiting: AiRunRow = { ...open, state: 'waiting_reconcile', deviceId: null, claimExpiresAt: null, failureClass: 'unknown-result', failureCode: 'RESULT_UNKNOWN', updatedAt: at }
         if (save(r, open, waiting)) event(r, waiting, { event: 'claimed', code: 'RESULT_UNKNOWN' }, at)
-        return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, waiting) })
+        return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, waiting, member) })
       }
       const run: AiRunRow = {
         ...open, userId: member.userId, state: 'running', generation: open.generation + 1, deviceId, conversationId,
@@ -324,7 +360,7 @@ export function createAiRunService(deps: AiRunDeps) {
       if (!save(r, open, run)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
       event(r, run, { event: 'claimed', code: null }, at)
       taken(run)
-      return ok({ run: view(r, run), created: false })
+      return ok({ run: view(r, run, member), created: false })
     }))
   }
 
@@ -338,7 +374,7 @@ export function createAiRunService(deps: AiRunDeps) {
   }
 
   /** A person says whether an operation of unknown result happened; with nothing unknown left, a run waiting for it is `open` (`mayGoOn`). */
-  function reconcileRun(companyId: string, r: AiRunRepository, run: AiRunRow, key: string, done: boolean, byUserId: string): Outcome<{ run: AiRunView }> {
+  function reconcileRun(companyId: string, r: AiRunRepository, run: AiRunRow, key: string, done: boolean, byUserId: string, viewer?: Member): Outcome<{ run: AiRunView }> {
     const op = OPERATION_KEY_RE.test(key) ? r.operation(run.id, key) : null
     if (!op) return refuse('not-found', '操作が見つかりません', { code: 'OPERATION_NOT_FOUND' })
     const at = clock.now()
@@ -352,7 +388,7 @@ export function createAiRunService(deps: AiRunDeps) {
         if (save(r, run, next)) current = next
       }
       event(r, current, { event: 'reconciled', code: done ? 'DONE' : 'NOT_DONE' }, at)
-      return ok({ run: view(r, current) })
+      return ok({ run: view(r, current, viewer) })
     })
   }
 
@@ -435,7 +471,7 @@ export function createAiRunService(deps: AiRunDeps) {
       const at = clock.nowMs()
       const next: AiRunRow = { ...run, claimExpiresAt: nowIso(at + AI_RUN_CLAIM_TTL_MS), updatedAt: nowIso(at) }
       if (!save(r, run, next)) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
-      return ok({ run: view(r, next) })
+      return ok({ run: view(r, next, member) })
     },
 
     /** POST …/ai-runs/:runId/finish — done, or failed with a class that decides where it goes. */
@@ -488,13 +524,13 @@ export function createAiRunService(deps: AiRunDeps) {
         // The subject's part, all or nothing with the finish (a job's occurrence and its one やること).
         const refused = subjects.finishing?.(member, liveRun(next), b) ?? null
         if (refused) throw new SubjectRefused(refused)
-        return ok({ run: view(r, next) })
+        return ok({ run: view(r, next, member) })
       }))
       if (finished.ok && finished.value.run.state === 'done') {
         try { subjects.afterDone(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt }) } catch { /* asked again by the next meeting */ }
       }
       if (finished.ok && cls !== null) {
-        try { subjects.afterFailed(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt }) } catch { /* the 30-minute rule catches up */ }
+        try { subjects.afterFailed(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt, state: finished.value.run.state }) } catch { /* the 30-minute rule catches up */ }
       }
       return finished
     },
@@ -510,16 +546,16 @@ export function createAiRunService(deps: AiRunDeps) {
       if (run.subject.kind === 'occurrence' || run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       const nowMs = clock.nowMs()
       if (run.state === 'done') return refuse('conflict', 'この実行はもう終わっています', { code: 'RUN_DONE' })
-      if (run.state === 'open') return ok({ run: view(r, run) })
+      if (run.state === 'open') return ok({ run: view(r, run, member) })
       if (run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs) {
         return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
       }
-      if (unsettled(r.operations(run.id)).length > 0) return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, run) })
+      if (unsettled(r.operations(run.id)).length > 0) return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, run, member) })
       const next = givenBack(run, nowIso(nowMs))
       return transactions.run((): Outcome<{ run: AiRunView }> => {
         if (!save(r, run, next)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
         event(r, next, { event: 'given_back', code: 'RETRY' }, next.updatedAt)
-        return ok({ run: view(r, next) })
+        return ok({ run: view(r, next, member) })
       })
     },
 
@@ -533,6 +569,12 @@ export function createAiRunService(deps: AiRunDeps) {
       return !!run && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > clock.nowMs()
     },
 
+    /** The AI's run of the step on this record stopped with a failure (not held, not waiting for a reconciliation). */
+    stoppedOn(companyId: string, recordId: string, step: string): boolean {
+      const run = repo(companyId).openRun({ kind: 'record', id: recordId }, step)
+      return !!run && (['waiting_person', 'waiting_setup', 'retry_later'] as AiRunRow['state'][]).includes(run.state)
+    },
+
     /**
      * A person asked for the record's step anew (［AI に読ませる］, minutes.md): that is the answer the
      * stopped run waits for, whoever's run it was (another attendee may press; `retry` is the run's
@@ -541,7 +583,7 @@ export function createAiRunService(deps: AiRunDeps) {
     askedAgain(companyId: string, recordId: string, step: string): void {
       const r = repo(companyId)
       const run = r.openRun({ kind: 'record', id: recordId }, step)
-      if (!run || !(['waiting_person', 'waiting_setup', 'retry_later'] as AiRunRow['state'][]).includes(run.state)) return
+      if (!run || !this.stoppedOn(companyId, recordId, step)) return
       const next = givenBack(run, clock.now())
       transactions.run(() => { if (save(r, run, next)) event(r, next, { event: 'given_back', code: 'ASKED_AGAIN' }, next.updatedAt) })
     },
@@ -559,7 +601,7 @@ export function createAiRunService(deps: AiRunDeps) {
       // route's — the version's responsible person while they read its record, or an owner / admin who does): missing here.
       if (own.run.subject.kind === 'occurrence' || own.run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       if (!isObj(body) || typeof body.done !== 'boolean') return refuse('bad-request', 'done is true or false')
-      return reconcileRun(member.companyId, own.r, own.run, key, body.done, member.userId)
+      return reconcileRun(member.companyId, own.r, own.run, key, body.done, member.userId, member)
     },
 
     /**
@@ -577,13 +619,14 @@ export function createAiRunService(deps: AiRunDeps) {
     /** GET …/ai-runs — the member's open runs of records only: the app's 「AI の番」 knows no other kind. */
     list(member: Member): Outcome<{ runs: AiRunView[] }> {
       const r = repo(member.companyId)
-      return ok({ runs: r.openOf(member.userId).filter(run => run.subject.kind === 'record').map(run => view(r, run)) })
+      const reads = readsNow(member)
+      return ok({ runs: r.openOf(member.userId).filter(run => run.subject.kind === 'record' && shownTo(member, run, reads)).map(run => view(r, run, member)) })
     },
 
     get(member: Member, runId: string): Outcome<{ run: AiRunView }> {
       const own = ownRun(member, runId)
       if ('ok' in own) return own
-      return ok({ run: view(own.r, own.run) })
+      return ok({ run: view(own.r, own.run, member) })
     },
 
     /**
@@ -639,20 +682,18 @@ export function createAiRunService(deps: AiRunDeps) {
     /**
      * The server's scope of a built-in step's token (ai-turns.md, `shared/core/ai-turn-routes.ts`):
      * a record token bound to a run of a built-in step may use only that step's routes; anything
-     * else is 403 `NOT_IN_STEP` before the handler. `build` is the calling app's self-reported
-     * X-ACB-Client-Version: a build older than `AI_TURN_ROUTE_SCOPE_COMMIT_DATE` (or none) is not
-     * scoped, so released apps keep working. A business plugin's step (the C4 gate) and a missing
-     * run (the token check fences it) are not decided here.
+     * else is 403 `NOT_IN_STEP` before the handler, whatever build the caller says it is
+     * (X-ACB-Client-Version is the caller's own word and relaxes nothing). A business plugin's
+     * step (the C4 gate) and a missing run (the token check fences it) are not decided here.
      */
-    routeRefusal(member: Member, runId: string, route: string, params: Readonly<Record<string, string | undefined>>, build: string | null | undefined): Refusal | null {
+    routeRefusal(member: Member, runId: string, route: string, params: Readonly<Record<string, string | undefined>>): Refusal | null {
       const run = repo(member.companyId).byId(runId)
-      // Only a record's run is the built-in steps' (and only for them is the released apps' version gate):
+      // Only a record's run is the built-in steps':
       // a run of any other kind reaches only what its subject allows now (a PC job's grant, checked at every
       // call, B PR 5a; any other: nothing), whatever build calls.
       if (run && run.userId === member.userId && run.subject.kind !== 'record') {
         return subjects.routeRefusal ? subjects.routeRefusal(member, liveRun(run), route, params) : notInStep()
       }
-      if (!aiTurnRouteScopeApplies(build)) return null
       if (!run || run.userId !== member.userId) return null
       return aiTurnRouteAllowed(run.step, route, params) ? null : notInStep()
     },
@@ -681,6 +722,12 @@ export function createAiRunService(deps: AiRunDeps) {
           if (existing.fingerprint !== fingerprint) return refusal(409, 'この Idempotency-Key は別の操作に使われています', 'OPERATION_KEY_REUSED')
           if (existing.state === 'done') {
             const ref = existing.refKind && existing.refId ? { kind: existing.refKind, id: existing.refId } : null
+            // A replay runs no route, so it is authorized here, for the reader as they are now (second authorization
+            // review #4): the record the request acts on and what it made, else the ordinary missing-record answer.
+            const refs = runRefReader({ companyId: caller.companyId, userId: caller.userId, role: caller.role }, companyData.forCompany(caller.companyId), deps.concerned)
+            if ((caller.target && !refs.readsRecord(caller.target)) || (ref && !refs.shows(ref))) {
+              return refusal(404, RECORD_NOT_FOUND.error, RECORD_NOT_FOUND.code)
+            }
             return { status: 200, body: { success: true, data: { replayed: true, operationKey: key, ref } } }
           }
           if (existing.state === 'in_progress') return refusal(409, 'この操作はまだ答えを待っています', 'OPERATION_IN_PROGRESS')

@@ -23,11 +23,10 @@ export function useAgentAuth(root: string | undefined) {
   async function checkAuth(background = false) {
     if (!background) setIsChecking(true)
     try {
-      const [ccStatus, savedAuthMode, hasApiKey] = await Promise.all([
-        getClaudeCodeStatus(root),
-        getAuthMode(),
-        isApiKeySaved(),
-      ])
+      // The saved API key is asked only when the chat uses it: reading it opens the OS keychain, which on a Mac can
+      // hold main for seconds at startup (8 s in the owner's startup of 0.7.8, 2026-12-04) and every request with it.
+      const modeAndKey = getAuthMode().then(async mode => ({ mode, hasApiKey: mode === 'api-key' ? await isApiKeySaved() : false }))
+      const [ccStatus, { mode: savedAuthMode, hasApiKey }] = await Promise.all([getClaudeCodeStatus(root), modeAndKey])
 
       const ccAvailable = claudeCodeReady(ccStatus)
       setClaudeCodeAvailable(ccAvailable)

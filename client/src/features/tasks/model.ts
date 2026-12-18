@@ -1,6 +1,7 @@
 // The task list's pure rules (tasks-ui.md): where each item and meeting goes by turn or by
 // date, which part of the future folds, how a due reads, and the tag filter. "Today" is the
 // company's day (Japan time until a company setting exists, calendar.md).
+import { isNumberTag } from '../../../shared/tag-suggest'
 import type { CalendarEvent } from '../../../shared/calendar'
 import type { TaskListData, TaskListItem } from '../../../shared/tasks'
 import type { TaskCardResult } from '../../../shared/task-card'
@@ -11,9 +12,9 @@ import { isBusinessDay, nextBusinessDay } from '../../../../shared/core/business
 import { isPathWithin, normalizePathSeparators } from '../../shared/lib/path'
 import { bundleWords } from '../../../shared/thing-words'
 import type { BundleKind, BundleKindsResult } from '../../../../shared/types/records'
-import { defaultBundleFolder } from '../../../../shared/core/bundle-place'
 import { suggestFolderName } from '../../../../shared/core/names'
 import { featuresFrom } from '../../../../shared/core/features'
+import type { WhereWorkGoes } from '../../types'
 
 /** 番ごと ｜ 〇〇ごと (what the items belong to: 案件, プロジェクト…) ｜ 日付ごと. */
 export type ListMode = 'turn' | 'bundle' | 'date'
@@ -310,27 +311,69 @@ export function privateBundleFolderNames(title: string, word: string): string[] 
 }
 
 /**
- * Where 「新しい〇〇にする」 puts a new one (records.md "A task and its 案件・プロジェクト"): the
- * departments in the tabs' order — plus 全社 when that is the default — and the default, the
- * creator's own department (`defaultBundleFolder`, the server's rule for the AI too).
+ * Where 「新しい〇〇にする」 may put a new one and where it goes unless the member changes it (records.md "A task and its
+ * 案件・プロジェクト"). `defaultFolder`: the member's home department (所属, the first in the company's order); absent =
+ * nothing chosen for them — they belong nowhere or 所属 could not be read — so the dialog asks. Never 全社 by default:
+ * without the department tab, an unknown place used to mean 「全社を選んだ」. `waiting`: 所属 is still being read.
  */
-export function bundlePlacesOf(
-  departments: ReadonlyArray<{ id: string; name: string; folder: string }>,
-  kinds: BundleKindsResult | null | undefined,
-  mine: readonly string[] | null,
-  onScreen: string | null,
-): { choices: BundlePlace[]; defaultFolder: string | null } {
-  const listed = departments.filter(d => d.folder)
-  const defaultFolder = defaultBundleFolder({ departments: listed, mine, onScreen: onScreen || null })
-  const choices: BundlePlace[] = listed.map(d => ({ folder: d.folder, name: d.name, kind: departmentBundleKind(kinds, d.folder), departmentId: d.id }))
-  if (defaultFolder === null) choices.push({ folder: null, name: '全社', kind: kinds?.core ?? null, departmentId: null })
-  return { choices, defaultFolder }
+export interface NewBundlePlaces {
+  choices: BundlePlace[]
+  defaultFolder?: string
+  waiting?: true
 }
 
-/** Tags in use, most used first, with how many items carry each. */
+/**
+ * The departments in the company's order, each with what it makes, from 所属's answer for what the server keeps
+ * (`affiliationPlaces().request`, the same answer as a request's place); 全社 only for a company **known** to have no
+ * department (`company`) — never for departments that could not be read (`loading`: waits). The default from 所属, never 全社.
+ */
+export function bundlePlacesOf(kinds: BundleKindsResult | null | undefined, where: BundlePlacesAnswer): NewBundlePlaces {
+  if (where.state === 'loading') return { choices: [], waiting: true }
+  if (where.state === 'company') return { choices: [{ folder: null, name: '全社', kind: kinds?.core ?? null, departmentId: null }] }
+  const choices: BundlePlace[] = where.choices.map(d => ({ folder: d.folder, name: d.name, kind: departmentBundleKind(kinds, d.folder), departmentId: d.id }))
+  return where.home ? { choices, defaultFolder: where.home.folder } : { choices }
+}
+
+/** 所属's answer as `bundlePlacesOf` reads it (`affiliationPlaces().request`, handed in by the screen). */
+export type BundlePlacesAnswer = WhereWorkGoes<{ id: string; folder: string; name: string }>
+
+/**
+ * The place 「新しい〇〇にする」 puts it in: the member's pick (null = 全社) while offered, else the default; with neither,
+ * 全社 only when it is the one place (a company with no department). One department is never chosen for a member who
+ * belongs nowhere or whose 所属 could not be read: they are asked (Codex review).
+ */
+export function chosenBundlePlace(places: NewBundlePlaces, picked: string | null | undefined): BundlePlace | undefined {
+  const of = (folder: string | null | undefined) => (folder !== undefined ? places.choices.find(c => c.folder === folder) : undefined)
+  const only = places.choices.length === 1 && places.choices[0].folder === null ? places.choices[0] : undefined
+  return of(picked) ?? of(places.defaultFolder) ?? only
+}
+
+/**
+ * Where a task asked of someone from the list's one line is shown (tasks-ui.md: its readers are the folder's): the
+ * member's home department; `loading` while 所属 is read; `ask` (the line asks which department) when they belong nowhere
+ * or 所属 could not be read — never 全社, which the server takes as said on purpose. `company` only in a company known to
+ * have no department at all: there the company is the one place (Codex review: such a request was always refused).
+ */
+export type RequestPlace =
+  | { kind: 'department'; folder: string; name: string }
+  | { kind: 'loading' }
+  | { kind: 'ask'; choices: Array<{ folder: string; name: string }> }
+  | { kind: 'company' }
+
+/** 所属's answer for what the server keeps (`affiliationPlaces().request`, handed in by the screen). */
+export type RequestPlacesAnswer = WhereWorkGoes<{ folder: string; name: string }>
+
+export function askPlaceOf(where: RequestPlacesAnswer): RequestPlace {
+  if (where.state === 'loading') return { kind: 'loading' }
+  if (where.state === 'company') return { kind: 'company' }
+  if (where.home) return { kind: 'department', folder: where.home.folder, name: where.home.name }
+  return { kind: 'ask', choices: where.choices.map(d => ({ folder: d.folder, name: d.name })) }
+}
+
+/** Tags in use, most used first, with how many items carry each; a number alone (「#1」) is not offered (owner 2026-12-10). */
 export function tagCounts(items: readonly TaskListItem[]): Array<{ tag: string; count: number }> {
   const counts = new Map<string, number>()
-  for (const i of items) for (const t of i.tags) counts.set(t, (counts.get(t) ?? 0) + 1)
+  for (const i of items) for (const t of i.tags) if (!isNumberTag(t)) counts.set(t, (counts.get(t) ?? 0) + 1)
   return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ja'))
 }
 
@@ -339,42 +382,37 @@ export function filterByTag(items: readonly TaskListItem[], tag: string | null):
   return tag === null ? [...items] : items.filter(i => i.tags.includes(tag))
 }
 
-/** Whether the list shows for the department on screen (the company setting; 全社 = any department shows it). */
-export function listShownFor(departmentId: string | null, listDepartmentIds: readonly string[] | null): boolean {
-  if (listDepartmentIds === null) return true
-  return departmentId === null ? listDepartmentIds.length > 0 : listDepartmentIds.includes(departmentId)
-}
-
-/** What decides the やること tab: records on, 「やることの一覧」 on (使う機能) and the departments that show it. */
+/**
+ * What decides the やること tab: records on and 「やることの一覧」 on (使う機能). The admin's 「どの部署で、やることの一覧を
+ * 使いますか？」 (`listDepartmentIds`, still in the answer for released apps) decides nothing here: it chose by the department
+ * tab, which is gone (design memo 2026-12-11 §3; tasks.md "Company task settings").
+ */
 export interface TaskTabFacts {
   available: boolean
   taskList: boolean
-  listDepartmentIds: string[] | null
 }
 
 /** The tab's facts from a list answer (an older main without `features` = everything on). */
 export function taskTabFactsOf(data: TaskListData): TaskTabFacts {
-  return { available: data.available, taskList: featuresFrom(data.features).taskList, listDepartmentIds: data.listDepartmentIds }
+  return { available: data.available, taskList: featuresFrom(data.features).taskList }
 }
 
-/** Facts this PC kept from an earlier answer (localStorage): anything malformed is none. */
+/** Facts this PC kept from an earlier answer (localStorage; an older app's extra keys are ignored): anything malformed is none. */
 export function keptTaskTabFacts(raw: unknown): TaskTabFacts | null {
   if (typeof raw !== 'object' || raw === null) return null
   const r = raw as Record<string, unknown>
-  const ids = r.listDepartmentIds
   if (typeof r.available !== 'boolean' || typeof r.taskList !== 'boolean') return null
-  if (ids !== null && !(Array.isArray(ids) && ids.every(x => typeof x === 'string'))) return null
-  return { available: r.available, taskList: r.taskList, listDepartmentIds: ids as string[] | null }
+  return { available: r.available, taskList: r.taskList }
 }
 
 /**
- * Whether the やること tab shows for the department on screen. `facts`: the list's answer, else (while it is read) what an
- * earlier answer said. Not known yet → shown, with 「読み込んでいます」 inside: the tab is hidden only once an answer says the
- * list is off here (a busy company's first list took long enough that the tab looked gone; 2026-11-25).
+ * Whether the やること tab shows. `facts`: the list's answer, else (while it is read) what an earlier answer said. Not known
+ * yet → shown, with 「読み込んでいます」 inside: the tab is hidden only once an answer says the list is off (a busy company's
+ * first list took long enough that the tab looked gone; 2026-11-25). Which departments the admin named does not hide it.
  */
-export function taskTabShown(facts: TaskTabFacts | null, departmentId: string | null): boolean {
+export function taskTabShown(facts: TaskTabFacts | null): boolean {
   if (!facts) return true
-  return facts.available && facts.taskList && listShownFor(departmentId, facts.listDepartmentIds)
+  return facts.available && facts.taskList
 }
 
 /**

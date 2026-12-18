@@ -7,7 +7,9 @@ import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 import type { GoogleFeature, GoogleRelayService } from '../../../shared/google'
 import type { SlackFeature } from '../../../shared/slack'
 import type { WorkSwitch } from '../../../shared/work-switches'
+import type { RecordSwitch, RecordSwitchValue } from '../../../shared/record-switches'
 import type { TomariSettingsChange } from '../../../shared/tomari-settings'
+import type { InsightTuning } from '../../../../shared/core/insights'
 import type { BrowserRecordingEdit } from '../../../shared/browser-recorder'
 import type { BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { FULL_ACCESS_ROLES } from '../../../../shared/core/permissions'
@@ -250,6 +252,25 @@ export function setWorkSwitch(companyId: string, which: WorkSwitch, on: boolean,
   return writes.setWorkSwitch(companyId, which, on)
 }
 
+/** 「使う記録」: the member's own record switches, as the company server holds them (an older server: `unsupported`). */
+export type RecordSwitchPort = ElectronPort<'getRecordSwitches' | 'setRecordSwitch'>
+
+/**
+ * A company's records signal (`records:changed`): a change of 「使う記録」 — the member's own in another app, or the
+ * company's 最初の値 — sends it (tasks.md "Each member's record switches"), so what is held is read again.
+ */
+export function onRecordSwitchesMayChange(listener: (companyId: string) => void, port: Partial<ElectronPort<'onRecordsChanged'>> | undefined = window.electronAPI) {
+  return port?.onRecordsChanged?.(change => listener(change.companyId)) ?? (() => {})
+}
+
+export function getRecordSwitches(companyId: string, port: Pick<RecordSwitchPort, 'getRecordSwitches'> | undefined = window.electronAPI) {
+  return port.getRecordSwitches(companyId)
+}
+
+export function setRecordSwitch(companyId: string, which: RecordSwitch, value: RecordSwitchValue, port: Pick<RecordSwitchPort, 'setRecordSwitch'> | undefined = window.electronAPI) {
+  return port.setRecordSwitch(companyId, which, value)
+}
+
 /** AI に任せること →「届いた議事録を AI が自動で読む」: the member's own choice, as the company server holds it. */
 export type MeetingAutoReadSettingPort = ElectronPort<'getMeetingAutoRead' | 'setMeetingAutoRead'>
 
@@ -350,4 +371,15 @@ export function getTomariSettings(port: TomariSettingsPort = window.electronAPI)
 
 export function setTomariSettings(change: TomariSettingsChange, port: TomariSettingsPort = window.electronAPI) {
   return port.setTomariSettings(change)
+}
+
+/** 気づき's tuning on this PC (main keeps it per account × company: notifications.md "気づき in the app" "The member's tuning"). */
+export type InsightTuningPort = ElectronPort<'getInsightTuning' | 'setInsightTuning'>
+
+export function getInsightTuning(companyId: string, port: InsightTuningPort = window.electronAPI) {
+  return port.getInsightTuning(companyId)
+}
+
+export function setInsightTuning(companyId: string, tuning: InsightTuning, port: InsightTuningPort = window.electronAPI) {
+  return port.setInsightTuning(companyId, tuning)
 }

@@ -50,12 +50,13 @@ export {
 } from './record-engine/refusals'
 export { linkLedgerValue } from './record-engine/links'
 export { mayAct, NOT_VIA } from './record-engine/act'
-export { callVia } from './record-engine/types'
+export { actorGone, callVia, credentialGone } from './record-engine/types'
 export { INVITE_ACTION, REMOVE_MEMBERS_ACTION, SHARE_ACTION } from './record-engine/share'
 export { MAKE_PRIVATE_ACTION, type MakePrivatePlan } from './record-engine/make-private'
 export {
   createExternalRecordWriter, type ExternalRecordInput, type ExternalRecordResult, type ExternalRecordWriter,
 } from './record-engine/external-writer'
+export { audienceOfSources, recordsMadeFrom } from './record-engine/audience'
 export {
   createServiceRecordWriter, listReadsSources, placeOfRow, restrictedPlaceOf, type ServiceActor, type ServicePlace, type ServiceCreateInput, type ServiceRecordWriter, type ServiceTransitionInput,
   type ServiceWriteFailed, type ServiceWriteFailure, type ServiceWriteResult,

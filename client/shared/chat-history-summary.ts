@@ -1,31 +1,37 @@
 import type { ChatSession, ChatSessionSummary } from './chat-history'
 import { linksOf, summaryLinks } from './consultation-links'
 import { automaticStartRecordId, isAutomaticStartText } from './automatic-start'
+import { replyAnswerText, splitReply, type ReplyPart } from './reply-answer'
+import { RESTORED_TOOL_PART_TYPE } from './tool-display'
 
 /** Longest preview kept in a summary (the sidebar shows one truncated line). */
 export const SUMMARY_PREVIEW_CHARS = 120
 
 /**
- * The sidebar's one-line preview: the last words of the last message that has any — in a reply, its last text between
- * tool calls (what the AI said once its work was done), tool markers and runs of whitespace removed. A reply's earlier
- * texts are the AI's notes to itself while working, often English (staging 2026-11-29: 「Retry tasks without minutes
- * link.」 headed the row of a consultation that ended in a Japanese summary).
+ * The sidebar's one-line preview: the last words of the last message that has any — for a reply, its answer
+ * (`reply-answer.ts`: the words after its last tool call, what the AI said once its work was done), tool markers and runs
+ * of whitespace removed. A reply's earlier texts are the AI's notes to itself while working, often English (staging
+ * 2026-11-29: 「Retry tasks without minutes link.」 headed the row of a consultation that ended in a Japanese summary);
+ * a reply with no answer (only tool work, or an answer without any Japanese) is skipped for the words before it.
  */
 export function sessionPreview(session: Pick<ChatSession, 'messages'>): string {
   for (let i = session.messages.length - 1; i >= 0; i--) {
     const message = session.messages[i]
     // The app's instruction to the AI is not the member's words (app-instruction.ts).
     if (message.id === '1' || message.appInstruction || !message.content.trim() || isAutomaticStart(message)) continue
-    const pieces = message.content.split(/\[Tool:[^\]]*\]/)
-    for (let p = pieces.length - 1; p >= 0; p--) {
-      // Fenced blocks go first over the whole piece (one linear pass), then only a bounded head is cleaned: a piece can be
-      // tens of KB and only 120 characters are shown.
-      const line = plainPreviewText(withoutFencedBlocks(pieces[p]).slice(0, SUMMARY_PREVIEW_CHARS * 8)).slice(0, SUMMARY_PREVIEW_CHARS)
-      if (line) return line
-    }
-    // A reply that was only tool work has no words: the words before it are the preview.
+    const words = message.role === 'assistant' ? storedReplyAnswer(message.content) : message.content
+    // Fenced blocks go first over the whole text (one linear pass), then only a bounded head is cleaned: a reply can be
+    // tens of KB and only 120 characters are shown.
+    const line = plainPreviewText(withoutFencedBlocks(words).slice(0, SUMMARY_PREVIEW_CHARS * 8)).slice(0, SUMMARY_PREVIEW_CHARS)
+    if (line) return line
   }
   return ''
+}
+
+/** A stored reply's answer: its `[Tool: …]` markers read as the tool calls they were (one rule, `splitReply`). */
+function storedReplyAnswer(content: string): string {
+  const parts = content.split(/\[Tool:[^\]]*\]/).flatMap((text, i): ReplyPart[] => (i === 0 ? [{ type: 'text', text }] : [{ type: RESTORED_TOOL_PART_TYPE }, { type: 'text', text }]))
+  return replyAnswerText(parts, splitReply(parts, 'ended'))
 }
 
 /**
@@ -110,6 +116,31 @@ function aiOnlyOf(session: ChatSession): Pick<ChatSessionSummary, 'aiOnly' | 'au
   const aiOnly = users.length > 0 && users.every(isAutomaticStart) && !session.draftInput?.trim()
     && !session.messages.some(message => (message.steerInstructions?.length ?? 0) > 0)
   return { ...(aiOnly ? { aiOnly: true as const } : {}), ...(recordId ? { automaticRecordId: recordId } : {}) }
+}
+
+/**
+ * Started by the app and ended without the member (archive memo §5, owner decision 2): every user message is one the app
+ * sent in the member's place, the first is the app's automatic start (an AI の番, a 来た連絡's judgement, a scheduled job,
+ * an outside work: automatic-start.ts), nothing was steered and there is no draft. A Skill's ［実行］ (`chat.newConsultation`:
+ * `appSent`, but not an automatic start) and anything the member wrote in are the member's (the 14-day rule).
+ */
+export function isAppStarted(session: Pick<ChatSession, 'messages' | 'draftInput'>): boolean {
+  const users = session.messages.filter(message => message.role === 'user')
+  return users.length > 0 && isAutomaticStart(users[0]) && users.every(message => message.appSent === true)
+    && !session.draftInput?.trim() && !session.messages.some(message => (message.steerInstructions?.length ?? 0) > 0)
+}
+
+/** Nothing sent yet: no stored conversation, or one without a member's message (a draft may exist). */
+export function isUnsent(session: Pick<ChatSessionSummary, 'sent'> | undefined): boolean {
+  return !session || session.sent === false
+}
+
+/**
+ * Unsent, no draft, never renamed or pinned: nothing worth keeping once its tab is closed. The one rule of a blank
+ * conversation, for the list (renderer) and `deleteIfBlank` (main, which decides on the live copy).
+ */
+export function isEmptyConversation(session: Pick<ChatSessionSummary, 'sent' | 'draftInput' | 'pinned' | 'titleAutoGenerated'> | undefined): boolean {
+  return isUnsent(session) && !session?.draftInput?.trim() && !session?.pinned && session?.titleAutoGenerated !== false
 }
 
 /** Everything the session lists need, without the message bodies. */

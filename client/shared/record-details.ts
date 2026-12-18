@@ -2,6 +2,7 @@
 // built by main from the record's fields, which hold pointers only — never the minutes or the
 // message body. Links out go to Google / Slack, where the member's own permission decides. Pure.
 import type { RecordSummary } from '../../shared/types/records'
+import type { AiRunView } from '../../shared/types/ai-runs'
 import { actionWho, type TypeDefinition } from '../../shared/core/record-types'
 import { connectorAppLinkFor } from '../../shared/core/builtin-connectors'
 import type { ViewersLabel } from '../../shared/types/viewers'
@@ -50,6 +51,12 @@ export interface IncomingDetailView {
    * else's). The server still decides each press.
    */
   close: 'settle' | 'settled' | null
+  /**
+   * A 届いた message (the AI's turn) that is the member's own — owner-only, theirs as assignee: ［対応済みにする］
+   * (`handle`) may end it unless the AI works on it now (`incomingHandle`; owner reports 2026-12-04 and 12-10, messages
+   * that sat in 「AI の番」 with nothing to press). Absent otherwise.
+   */
+  handle?: true
 }
 
 /** One of a bundle's やること, by whose turn it is (「みんなのやること」). */
@@ -299,6 +306,17 @@ export function incomingClose(state: string | null, f: RecordSummary['fields'], 
 }
 
 /**
+ * `IncomingDetailView.handle`: 届いた, owner-only for the reader (`personal`), theirs as assignee, and no run of the AI's
+ * works on it now (a live claim). Not only after a failure the server knows: the runner also stops on this PC alone, and
+ * a run cut off stays 「running」 with its claim run out (owner report 2026-12-10: three such rows could not be ended).
+ */
+export function incomingHandle(r: Pick<RecordSummary, 'id' | 'type' | 'fields' | 'personal'> & { state?: string | null }, me: string | null,
+  runs: ReadonlyArray<Pick<AiRunView, 'recordId' | 'state' | 'claimExpiresAt'>>, now: number): boolean {
+  return !!me && r.type === 'interaction' && r.state === 'received' && r.personal === true && r.fields.assignee === me &&
+    !runs.some(run => run.recordId === r.id && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > now)
+}
+
+/**
  * A 返事のお願い's action `action` for `me`: its assignee, in a state the type's action (who: the
  * assignee) starts from — read from the server's definition, so an older server (`close` only from
  * 返事をする / 返事待ち) shows ［終わりにする］ only there.
@@ -342,6 +360,14 @@ export function recordDetailOf(r: Pick<RecordSummary, 'type' | 'fields' | 'summa
     }
   }
   return null
+}
+
+/**
+ * Whether a 来た連絡's card says 「返事が要る」: the AI judged so (`needs_reply`), or an open 返事のお願い the member reads links
+ * it — the member's own 「返事が要る」 (inbox.md) makes one without rewriting the AI's judgement on the message.
+ */
+export function incomingNeedsReply(judged: boolean, linked: ReadonlyArray<{ type: string; finished?: boolean }>): boolean {
+  return judged || linked.some(r => r.type === 'reply_request' && !r.finished)
 }
 
 /**

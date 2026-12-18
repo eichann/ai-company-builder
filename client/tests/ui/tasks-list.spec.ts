@@ -185,6 +185,39 @@ test('担当 another person makes it 「頼む」 with 「終わったら」; th
   expectNoPageErrors(state)
 })
 
+// No department tab (design memo 2026-12-11 §3): with no department of the member's, a request is never shown to 全社.
+test('asking someone with no department of the member\'s: the line asks which department, and sends nothing until chosen', async ({ page }) => {
+  const state = await openPreview(page, 'tasks-list', { ask: 'none' })
+  const input = page.getByRole('textbox', { name: 'やることを足す' })
+  await input.fill('見積を直す')
+  const chips = page.getByTestId('quick-add-chips')
+  await chips.getByRole('button', { name: '担当 自分' }).click()
+  await chips.getByRole('button', { name: '田中さん' }).click()
+  await input.press('Enter')
+  await expect(page.getByRole('alert')).toHaveText('どの部署の人に見せるかを選んでから頼んでください。')
+  await expect(page.locator('#acted')).not.toContainText('create')
+  await chips.getByLabel('見せる部署').selectOption({ label: '開発部の人に見せる' })
+  await input.press('Enter')
+  await expect(page.locator('#acted')).toContainText('"assignee":"u-tanaka","whenDone":"notify","folder":"開発部"')
+  expectNoPageErrors(state)
+})
+
+// Codex review: a company known to have no department refused every request without a 案件 (nothing to pick, 全社 not
+// offered). There the company is the one place: the request goes with no folder.
+test('asking someone in a company with no department: sent at once, with no folder (the company is the place)', async ({ page }) => {
+  const state = await openPreview(page, 'tasks-list', { ask: 'company' })
+  const input = page.getByRole('textbox', { name: 'やることを足す' })
+  await input.fill('見積を直す')
+  const chips = page.getByTestId('quick-add-chips')
+  await chips.getByRole('button', { name: '担当 自分' }).click()
+  await chips.getByRole('button', { name: '田中さん' }).click()
+  await input.press('Enter')
+  await expect(page.locator('#acted')).toContainText('"assignee":"u-tanaka"')
+  await expect(page.locator('#acted')).not.toContainText('"folder"')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('a tag suggested for the title (a reading variant) is added to the line only when picked', async ({ page }) => {
   const state = await openPreview(page, 'tasks-list')
   const input = page.getByRole('textbox', { name: 'やることを足す' })
@@ -254,6 +287,31 @@ test('a meeting read without a まとまり asks in このあと (the member\'s 
   await expect(page.locator('#acted')).toHaveText('meeting-00aa11:bundle deal-c00001')
   await expect(dialog).toHaveCount(0)
   await expect(mine).not.toContainText('C社 打ち合わせ')
+  expectNoPageErrors(state)
+})
+
+test('a kind only found by name: the chooser and the one line say so, and the name finds it', async ({ page }) => {
+  const state = await openPreview(page, 'tasks-list', { byname: '1' })
+  const mine = page.getByRole('region', { name: 'このあと' })
+  await mine.getByTestId('task-row').filter({ hasText: 'C社 打ち合わせ' }).getByRole('button', { name: '案件を選ぶ', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'どの案件の会議ですか？' })
+  await expect(dialog).toContainText('案件は、名前で探すと出ます')
+  await dialog.getByLabel('案件を探す').fill('ない名前')
+  await expect(dialog).toContainText('見つかりません。')
+  // An earlier search answering after a later one changes nothing.
+  await dialog.getByLabel('案件を探す').fill('遅い')
+  await page.waitForTimeout(400)
+  await dialog.getByLabel('案件を探す').fill('サンプル')
+  await page.waitForTimeout(1300)
+  await dialog.getByRole('button', { name: /株式会社サンプル 研修/ }).click()
+  await expect(page.locator('#acted')).toHaveText('meeting-00aa11:bundle deal-c00009')
+  const input = page.getByRole('textbox', { name: 'やることを足す' })
+  await input.fill('見積を直す')
+  await page.getByTestId('quick-add-chips').locator('[data-quick-chip="bundle"]').click()
+  await page.getByRole('textbox', { name: '案件を探す' }).fill('サンプル')
+  await page.getByRole('button', { name: '株式会社サンプル 研修' }).click()
+  await input.press('Enter')
+  await expect(page.locator('#acted')).toContainText('"bundleId":"deal-c00009"')
   expectNoPageErrors(state)
 })
 
@@ -356,4 +414,16 @@ test('with the new 受け箱: 自分の番 / 待っている / 終わった, no 
   // The other views are unchanged.
   await page.getByRole('button', { name: '日付ごと' }).click()
   await expect(list).not.toContainText('自分の番')
+})
+
+test('a 来た連絡 of the member\'s own the AI stopped on is ended on its row by 「対応済みにする」; a shared one keeps 「人に渡す」', async ({ page }) => {
+  await openPreview(page, 'tasks-list', { newInbox: '1', stopped: '1' })
+  const own = page.getByTestId('task-row').filter({ hasText: '講座の骨子の共有' })
+  const shared = page.getByTestId('task-row').filter({ hasText: '共有の窓口への連絡' })
+  await expect(own.getByRole('button', { name: 'もう一度' })).toBeVisible()
+  await expect(own.getByRole('button', { name: '人に渡す' })).toHaveCount(0)
+  await expect(shared.getByRole('button', { name: '対応済みにする' })).toHaveCount(0)
+  await expect(shared.getByRole('button', { name: '人に渡す' })).toBeVisible()
+  await own.getByRole('button', { name: '対応済みにする' }).click()
+  await expect(page.locator('#acted')).toHaveText(/interaction-st01:handle@/)
 })

@@ -8,6 +8,8 @@
 // still shows the first until it reads again); an approve with another hash than the server's newest is refused as the
 // server does (409 CONTENT_CHANGED). `?direct=1`: the card alone with `onDone` (as the inbox shows it), counted in `#done`.
 // `?openLarge=1`: something opens a record's tab (［大きく開く（タブ）］), the ids asked for in `#opened`.
+// `?kind=skill`: 「管理する人に頼む」 — a Skill to share in 営業部; 「承認して置く」 / 「断る」 shown in `#sent` (`&place=fail`: approved, placing failed;
+// `&opened=unplaced`: the card opened afresh on one approved and not placed).
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { UIMessage } from 'ai'
@@ -21,6 +23,7 @@ import { useCommandHandler } from '../src/shared/commands/commands'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { JOB_PROPOSAL_PART_TYPE } from '../shared/job-proposals'
 import { MANUAL_JOB_DEFINITION, MANUAL_JOB_FINGERPRINT } from './ui/fixtures/manual-job'
+import { useAppStore } from '../src/stores/appStore'
 
 const params = new URLSearchParams(location.search)
 // `?theme=dark` for dark mode (the status-colours spec reads the card's awaiting frame in both themes).
@@ -51,9 +54,24 @@ const createView: ApprovalView = {
   },
   precedents: { total: 0, items: [] }, materials: [],
 }
+const skillView: ApprovalView = {
+  ...updateView, pluginId: '', operation: 'skill.share', operationLabel: 'Skill をみんなで使う', systemLabel: '', recordId: null, recordTitle: null,
+  changes: [], basis: { meetingId: null, meetingTitle: null, quote: null }, precedents: { total: 0, items: [] }, materials: [],
+  proposedReason: null, requestedByAi: false, approverRuleLabel: '部署の管理役',
+  skill: {
+    place: '営業部', name: 'visit-report', version: 'f'.repeat(64), placed: false, superseded: false, viewerMayPlace: false,
+    files: [
+      { path: 'templates/report.md', size: 60, text: '# 訪問報告\n\n- 会った人：\n- 次にすること：\n' },
+      { path: 'SKILL.md', size: 180, text: `---\nname: visit-report\ndescription: 訪問のあとに報告をまとめる\n---\n\n# 訪問報告\n\n1. 会った人と話したことを聞く\n2. 次にすることを書く\n${'補足の行。\n'.repeat(5000)}最後の行：報告は templates/report.md の形で。\n` },
+    ],
+  },
+}
 // `?manual=1`: the user manual's picture (manual/README.md): a fictional system name, nothing real.
 const manualView: ApprovalView = { ...updateView, pluginId: 'customer-ledger', operationLabel: '案件の金額を顧客台帳に書き戻す', systemLabel: '顧客台帳' }
-const firstView = params.get('kind') === 'create' ? createView : params.get('manual') === '1' ? manualView : updateView
+/** Approved, as the server now says, placed or not (`viewerMayPlace` is the server's: shown whenever the card opens). */
+const skillAfter = (v: ApprovalView, placed: boolean): ApprovalView => (v.skill ? { ...v, skill: { ...v.skill, placed, viewerMayPlace: !placed } } : v)
+const firstView = params.get('kind') === 'skill'
+  ? (params.get('opened') === 'unplaced' ? skillAfter({ ...skillView, state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: 'よい', resultOperationId: null } }, false) : skillView) : params.get('kind') === 'create' ? createView : params.get('manual') === '1' ? manualView : updateView
 // `?change=1`: the second version the server holds after `__acbChangeContent()` — another amount, another hash.
 const changedView: ApprovalView = {
   ...firstView, version: 2, hash: `sha256:${'7d2a'.repeat(16)}`,
@@ -103,6 +121,8 @@ function RecordTabs({ onOpen }: { onOpen: (recordId: string) => void }) {
   return null
 }
 
+useAppStore.setState({ currentCompany: { id: 'co-preview', name: '見本商事', rootPath: '/Users/preview/見本商事' } as never })
+
 function Preview() {
   const [sent, setSent] = useState<string>('')
   const [hashes, setHashes] = useState<string[]>([])
@@ -119,6 +139,17 @@ function Preview() {
     },
     getJobCandidate: async () => (net.online ? { success: true, candidate: jobCandidate, proposal: net.landed ? jobProposal : null } : OFFLINE_ANSWER),
     submitJobProposal: async () => (press() === 'dropped' ? OFFLINE_ANSWER : { success: true, proposal: jobProposal }),
+    placeAskedSkill: async (rootPath, _id, hash, reason) => {
+      setSent(JSON.stringify({ rootPath, hash, reason }))
+      if (params.get('place') === 'fail') { view = skillAfter(approvedView(reason), false); return { success: false, approved: true, error: 'Skill をフォルダに置けませんでした。' } }
+      view = skillAfter(approvedView(reason), true)
+      return { success: true }
+    },
+    sendBackApproval: async (_companyId, _id, reason) => {
+      setSent(JSON.stringify({ sendBack: reason }))
+      view = { ...view, state: 'sent_back', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: reason, resultOperationId: null } }
+      return { success: true, approval: view, names }
+    },
     sameAsApproval: async (_companyId, _id, recordId, linkMeeting) => {
       setSent(JSON.stringify({ recordId, linkMeeting }))
       return { success: true, approval: { ...view, state: 'withdrawn', similar: null, viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: 'すでにある記録と同じため、作りませんでした', resultOperationId: null } }, names, meeting: 'linked' }

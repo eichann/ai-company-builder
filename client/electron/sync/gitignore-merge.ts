@@ -37,6 +37,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspecs } from '../../shared/git-pathspec'
 import type { SyncLogger } from './types'
 
 export const GITIGNORE_UNION_ATTRIBUTE = '.gitignore merge=union'
@@ -141,7 +142,7 @@ export async function tidyMergedGitignores(opts: {
     tidied.push(file)
   }
   if (tidied.length > 0) {
-    await git.raw(['add', '--sparse', '--', ...tidied])
+    await git.raw(['add', '--sparse', '--', ...literalPathspecs(tidied)])
     await git.commit(`Remove duplicate lines from ${tidied.join(', ')} after merging`)
     log.log('Git sync: Removed duplicate .gitignore lines left by merging:', tidied)
   }

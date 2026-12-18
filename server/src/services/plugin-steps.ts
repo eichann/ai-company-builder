@@ -58,10 +58,8 @@ import { currentTypes } from './record-index'
 
 export const PLUGIN_STEP_NOT_FOUND = { error: 'この手順はありません', code: 'PLUGIN_STEP_NOT_FOUND' } as const
 export const NOT_AT_STEP = { error: 'この記録はいま、この手順の状態ではありません', code: 'NOT_AT_STEP' } as const
-export const PROCEDURE_STOPPED = { error: 'この手順は運用担当者が止めています', code: 'PROCEDURE_STOPPED' } as const
-export const PROCEDURE_UNAVAILABLE = {
-  error: 'この仕事が使う手順の版がもう使えません。運用担当者に確かめてもらってください', code: 'PROCEDURE_UNAVAILABLE',
-} as const
+import { PROCEDURE_STOPPED, PROCEDURE_UNAVAILABLE } from './procedure-refusals'
+export { PROCEDURE_STOPPED, PROCEDURE_UNAVAILABLE }
 export const STEP_SKILL_MISSING = {
   error: '会社のスキルが見つかりません。.claude/skills/ に置いて同期してから、もう一度ためしてください', code: 'STEP_SKILL_MISSING',
 } as const
@@ -91,6 +89,12 @@ export interface PluginStepDeps {
    * itself, asked or claimed. Absent: none.
    */
   skillsTakenOver?: (companyId: string) => ReadonlyMap<string, string>
+  /**
+   * 「使う記録」 (owner decision 2026-12-17, F20): a step run by itself for `userId` (`<pluginId>__<step>`) does not run while
+   * their やること is off — unless the company marked the step as required (record-switch-work.ts `stops`). Never listed,
+   * never claimed for them; a person's own start (［ボタン］, 「続きをする」) is theirs and unchanged. Absent: never stopped.
+   */
+  switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** The record engine's action (its `who`, `mayAct`, compare-and-set): how a meeting read moves its まとまり. */
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
 }
@@ -378,7 +382,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       // fewer than the まとまり's; the name is left out even when they are the same people).
       const place = row ? (row.path ?? row.folder ?? '') : ''
       const gated = !!row && place !== '' && handle.scopes.listWithRules().some(s => isGate(s) && isSameOrAncestorPath(s.path, place))
-      const restricted = !row || row.personalOwner !== null || row.members !== null || gated
+      const restricted = !row || row.personalOwner !== null || row.members !== null || row.audience !== null || gated
       const note = restricted ? '会議を読んだあと' : `会議「${row.title.slice(0, 80)}」（${done.recordId}）を読んだあと`.slice(0, 200)
       // A person's choice moves it as their AI too: the step it leads to is the AI's turn.
       const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null }
@@ -411,7 +415,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
      */
     claimRefusal(member: Member, recordId: string, runStep: string): Refusal | null {
       const bound = parsePluginRunStep(runStep)
-      if (!bound || !takenBy(member.companyId, recordId, bound.pluginId, bound.step)) return null
+      if (!bound) return null
+      if (!takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
       return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
     },
 
@@ -467,6 +472,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
           else if (startsByItself(member.companyId, i.pluginId, name, step)) byItself.push({ pluginId: i.pluginId, name, step })
         }
       }
+      // 「使う記録」 (F20): a step that does not run for this member while their やること is off is not theirs to run.
+      const off = (st: { pluginId: string; name: string }) => deps.switchStops?.(member.companyId, member.userId, `${st.pluginId}__${st.name}`) === true
+      for (const list of [steps, byItself]) list.splice(0, list.length, ...list.filter(st => !off(st)))
       // Read once for the whole list (the turns are polled): the Skills a set watch takes over (§3 ④).
       const taken = deps.skillsTakenOver?.(member.companyId)
       // A person's step the company starts by itself: the records a meeting asked it for, at its state, the member's.

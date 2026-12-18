@@ -230,6 +230,26 @@ describe('「済んだメールを Gmail でもアーカイブする」: opt-in,
     expect((await services.googleClient.request(CO, 'ga-sato', { api: 'gmail', method: 'POST', path: `/gmail/v1/users/me/messages/${id}/modify`, scope: MODIFY, body: { addLabelIds: ['INBOX'] }, operation: 'test' })).ok).toBe(true)
     expect(inboxOf(SATO, thread)).toBe(true)
   })
+
+  it('the guard reads what is sent: an INBOX-label body beside other bytes, or one written out as another label, is refused with nothing sent', async () => {
+    const { thread, id } = deliver(SATO, '2026-11-06T23:30:00.000Z', '守るもの（バイト）')
+    const before = fake.requests.length
+    const wider = new TextEncoder().encode(JSON.stringify({ removeLabelIds: ['INBOX'], addLabelIds: ['TRASH'] }))
+    for (const contentType of ['application/json', 'message/rfc822']) {
+      const r = await services.googleClient.request(CO, 'ga-sato', {
+        api: 'gmail', method: 'POST', path: `/gmail/v1/users/me/messages/${id}/modify`, scope: MODIFY, operation: 'test',
+        body: { removeLabelIds: ['INBOX'] }, rawBody: { contentType, bytes: wider },
+      })
+      expect(r, contentType).toMatchObject({ ok: false, kind: 'not-sent', reason: 'call-not-allowed' })
+    }
+    // A body that reads as the archive but is written out as something else (its `toJSON`): judged as written.
+    const disguised = { removeLabelIds: Object.assign(['INBOX'], { toJSON: () => ['INBOX', 'UNREAD'] }) }
+    expect(await services.googleClient.request(CO, 'ga-sato', {
+      api: 'gmail', method: 'POST', path: `/gmail/v1/users/me/messages/${id}/modify`, scope: MODIFY, operation: 'test', body: disguised,
+    })).toMatchObject({ ok: false, kind: 'not-sent', reason: 'call-not-allowed' })
+    expect(fake.requests.length).toBe(before)
+    expect(fake.threadLabels(SATO, thread)).toEqual([['INBOX']])
+  })
 })
 
 describe('the server clock and the member\'s own closes', () => {
@@ -383,15 +403,17 @@ describe('review of #607: the archive never loses mail nor closes what the membe
   it('C1: two records of one Gmail conversation: closing one archives only its message, the other stays open', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
+      // One flow is one card while it is in front of him (thread-tidy.ts): a second card of the conversation comes when
+      // the first was already settled — its message arriving before the archive runs.
       const a = deliver(SATO, '2026-11-08T02:01:00.000Z', '定例のご案内')
-      fake.deliver({ id: 'fakemailsame2', threadId: a.thread, account: SATO, labelIds: ['INBOX'], receivedAt: '2026-11-08T02:02:00.000Z',
-        headers: { From: '"鈴木 一郎" <suzuki@a-corp.example>', To: SATO, Subject: '定例のご案内', 'Message-ID': '<same-2@a-corp.example>' }, text: '別の依頼' })
       await clockAt('2026-11-08T02:05:00.000Z')
       const one = interactionOf(a.messageId)
+      await settleIt(one)
+      fake.deliver({ id: 'fakemailsame2', threadId: a.thread, account: SATO, labelIds: ['INBOX'], receivedAt: '2026-11-08T02:06:00.000Z',
+        headers: { From: '"鈴木 一郎" <suzuki@a-corp.example>', To: SATO, Subject: '定例のご案内', 'Message-ID': '<same-2@a-corp.example>' }, text: '別の依頼' })
+      await clockAt('2026-11-08T02:10:00.000Z')
       const two = interactionOf('<same-2@a-corp.example>')
       expect(one).not.toBe(two)
-      await settleIt(one)
-      await clockAt('2026-11-08T02:10:00.000Z')
       expect(stateOf(two).state).toBe('received')
       expect(ledger(two).some(e => e.action === 'left_inbox')).toBe(false)
       expect(fake.threadLabels(SATO, a.thread)).toEqual([[], ['INBOX']])

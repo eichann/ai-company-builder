@@ -57,6 +57,7 @@ export function AgentEnvSettings({ unsavedRef }: { unsavedRef?: Ref<UnsavedChang
         <p id={descriptionId} className="mt-1 text-body leading-relaxed text-zinc-500 dark:text-zinc-400">
           AI（Claude Code・Codex）には、動作に必要な環境変数（<code className={CODE}>PATH</code>・<code className={CODE}>HOME</code>・言語設定・プロキシなど）だけを渡しています。
           Skill がほかの環境変数を必要とするときだけ、その名前を1行に1つ書いてください。値はこのPCの環境から読まれます。
+          AI に SSH の鍵（<code className={CODE}>ssh-agent</code>）を使わせたいときは <code className={CODE}>SSH_AUTH_SOCK</code> と書きます。
         </p>
       </div>
       <Callout tone="warning" title="ここに書いた環境変数は、AIと、AIが実行するコマンドから見えるようになります">

@@ -18,8 +18,6 @@ interface Props {
   fileContents: Map<string, OpenFile>
   activeFilePath: string | null
   previewFilePath?: string | null
-  /** Department label for tabs whose file is outside the selected department. */
-  tabLabels?: Record<string, string>
   /** Record tabs' titles and kinds (by record id); a record not read yet shows 「読み込んでいます」. */
   recordLooks?: Readonly<Record<string, RecordTabLook>>
   /** Screen tabs' titles and icons (by view name, `viewTabKey`). */
@@ -57,7 +55,7 @@ function keepInView(tab: HTMLElement, strip: HTMLElement): void {
  * a file from elsewhere; a record by its kind's icon and its title (plan A, no 「ファイルではありません」 line).
  * A tab dragged inside the bar moves (an insertion line shows where); dropped anywhere else it links.
  */
-export function EditorTabBar({ openFiles, fileContents, activeFilePath, previewFilePath, tabLabels, recordLooks, viewLooks, onSelect, onPin, onClose, pinnedTabs, onTogglePinned, arrangement, end }: Props) {
+export function EditorTabBar({ openFiles, fileContents, activeFilePath, previewFilePath, recordLooks, viewLooks, onSelect, onPin, onClose, pinnedTabs, onTogglePinned, arrangement, end }: Props) {
   const [menu, setMenu] = useState<Menu | null>(null)
   // The tab being dragged from this bar (a ref: changing the dragged element during dragstart can cancel the drag).
   const dragKey = useRef<string | null>(null)
@@ -132,7 +130,6 @@ export function EditorTabBar({ openFiles, fileContents, activeFilePath, previewF
       ? (look ? <RecordIcon record={look} size={14} /> : null)
       : view ? (viewLook?.icon ?? null)
       : <FileIcon size={14} className="flex-shrink-0" />
-    const deptLabel = tabLabels?.[filePath]
     const pinned = !!pinnedTabs?.has(filePath)
     const line = dropAt && 'key' in dropAt && dropAt.key === filePath ? dropAt.place : null
 
@@ -189,7 +186,7 @@ export function EditorTabBar({ openFiles, fileContents, activeFilePath, previewF
         className={`
           relative group flex items-center gap-2 px-3 py-2 cursor-pointer
           outline-none focus-visible:ring-focus focus-visible:ring-inset focus-visible:ring-focus-ring
-          border-r border-gray-200 dark:border-zinc-800/50 min-w-[96px] ${deptLabel ? 'max-w-[260px]' : 'max-w-[200px]'}
+          border-r border-gray-200 dark:border-zinc-800/50 min-w-[96px] max-w-[200px]
           ${section.group ? `border-b-2 ${GROUP_COLOR_CLASSES[section.group.color].line}` : ''}
           ${isActive
             ? 'bg-white dark:bg-zinc-900/80 text-gray-800 dark:text-zinc-200'
@@ -199,12 +196,7 @@ export function EditorTabBar({ openFiles, fileContents, activeFilePath, previewF
       >
         {line && <span aria-hidden className={`pointer-events-none absolute inset-y-1 w-0.5 rounded-small bg-indigo-500 ${line === 'before' ? '-left-px' : '-right-px'}`} />}
         {icon}
-        {deptLabel && (
-          <span data-tab-dept className="text-caption font-normal text-gray-400 dark:text-zinc-500 truncate max-w-[96px] flex-shrink-[2]" title={`${deptLabel} のファイル`}>
-            {deptLabel} /
-          </span>
-        )}
-        <span className={`text-xs truncate ${isPreview ? 'italic' : ''} ${deptLabel ? '-ml-1' : ''}`} title={recordId ? (look ? `${thingName(look)}：${look.title}` : undefined) : filePath}>{fileName}</span>
+        <span className={`text-xs truncate ${isPreview ? 'italic' : ''}`} title={recordId ? (look ? `${thingName(look)}：${look.title}` : undefined) : filePath}>{fileName}</span>
         {pinned && (
           <button type="button" aria-label="固定をやめる" title="固定しています（片づけても残ります）。押すと固定をやめます"
             onClick={e => { e.stopPropagation(); onTogglePinned?.(filePath) }}

@@ -5,10 +5,12 @@
  *
  *   GET /me/writing-sources                         the connectors that could hand them, readable or not
  *   GET /me/writing-sources/:connectorId/samples    that connector's samples
+ *   GET /me/writing-sources/:connectorId/history    one page of the member's own messages of the last months
+ *   PUT /me/writing-history { on }                  the member's history permission on / off (every connector)
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
-import { companyMember, type CompanyEnv } from './guards'
+import { companyMember, serviceBody, type CompanyEnv } from './guards'
 import { refusal } from './respond'
 
 export const writingSamplesRoute = new Hono<CompanyEnv>()
@@ -16,6 +18,19 @@ const { writingSamples } = services
 
 writingSamplesRoute.get('/me/writing-sources', companyMember, async (c) => {
   const r = await writingSamples.sources(c.var.member)
+  if (!r.ok) return refusal(c, r)
+  return c.json({ success: true, data: r.value }, 200)
+})
+
+writingSamplesRoute.get('/me/writing-sources/:connectorId/history', companyMember, async (c) => {
+  const r = await writingSamples.history(c.var.member, c.req.param('connectorId'), c.req.query('after'), c.req.query('page'))
+  c.header('Cache-Control', 'no-store')
+  if (!r.ok) return refusal(c, r)
+  return c.json({ success: true, data: r.value }, 200)
+})
+
+writingSamplesRoute.put('/me/writing-history', companyMember, serviceBody, async (c) => {
+  const r = await writingSamples.setHistory(c.var.member, c.var.body)
   if (!r.ok) return refusal(c, r)
   return c.json({ success: true, data: r.value }, 200)
 })

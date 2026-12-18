@@ -1,5 +1,5 @@
 // Which paths the renderer may hand to the main process (fs:*, local-file://,
-// git:*, backup:*, skills:*, tools:*): only paths inside a registered company
+// git:*, backup:*, skills:*): only paths inside a registered company
 // root — and, since a teammate can commit a symbolic link, only paths whose
 // REAL location (links resolved) stays inside that same root. A lexical check
 // alone let a link `営業/メモ.md -> ~/.zshrc` be read and overwritten through
@@ -74,6 +74,12 @@ export class AllowedRoots implements Iterable<string> {
     const resolved = path.resolve(dirPath)
     this.roots.add(resolved)
     this.realRoots.delete(resolved)
+  }
+
+  /** Signed out, or another account signed in: no folder stays reachable (the screen opens the new one's again). */
+  clear(): void {
+    this.roots.clear()
+    this.realRoots.clear()
   }
 
   [Symbol.iterator](): Iterator<string> {

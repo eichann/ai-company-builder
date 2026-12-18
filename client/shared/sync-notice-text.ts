@@ -19,6 +19,18 @@ export const YOUR_EDITED_VERSION_IN_BACKUP_HISTORY = `あなたが編集した�
  */
 export const PUSH_FAILED_MESSAGE = 'このPCには保存しましたが、サーバーに届けられませんでした。インターネットにつながっているか確かめて、もう一度［サーバーと同期］を押してください。'
 
+/**
+ * The server refused what this sync sent because one push was over its size limit (push-check.md "Limits on
+ * receiving"): sending it again changes nothing until less is sent at once. The next sync sends the unpushed work as
+ * it is then (git-sync.ts squashes it), so moving newly added large files out of the company folder is a way through
+ * (a shared file moved out is deleted for everyone: the sentence says so). It never
+ * promises the admins were told: their notice can be switched off.
+ */
+export const PUSH_TOO_LARGE_MESSAGE = 'このPCには保存しましたが、一度に送る量がサーバーの上限を超えたため、サーバーに届けられませんでした。新しく加えた大きなファイルを会社フォルダの外へ移してから、もう一度［サーバーと同期］を押すと、残りの変更が届きます。前から共有しているファイルを移すと、ほかの人の手元からも消えます。わからないときは管理者に相談してください。'
+
+/** The server's disk is nearly full (same rule): nothing to do on this PC but wait, or ask an admin. */
+export const SERVER_DISK_LOW_MESSAGE = 'このPCには保存しましたが、サーバーの空き容量が足りないため、サーバーに届けられませんでした。空きができたら、もう一度［サーバーと同期］を押すと届きます。しばらくしても届かないときは、管理者に相談してください。'
+
 /** Refused files were put back, then the rest did not reach the server. */
 export function refusedThenPushFailedMessage(refusedWhat: string, toServerVersion: boolean): string {
   return `${refusedWhat}ファイルを${toServerVersion ? 'サーバーの状態に戻しました' : '元に戻しました'}。${PUSH_FAILED_MESSAGE}`

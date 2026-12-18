@@ -105,21 +105,37 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
         .run(companyId, before, companyId, companyId).changes
     },
     events(page) {
+      const plugin = page.pluginId ?? null
       if (page.externalId !== undefined) {
-        return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? AND external_id = ? ORDER BY received_at DESC, id DESC LIMIT ?`)
-          .all(companyId, page.externalId, page.limit) as EventDbRow[]).map(eventOf)
+        return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? AND external_id = ? AND (? IS NULL OR plugin_id = ?)
+            ORDER BY received_at DESC, id DESC LIMIT ?`).all(companyId, page.externalId, plugin, plugin, page.limit) as EventDbRow[]).map(eventOf)
       }
       if (page.before) {
-        return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? AND (received_at < ? OR (received_at = ? AND id < ?))
-            ORDER BY received_at DESC, id DESC LIMIT ?`).all(companyId, page.before.receivedAt, page.before.receivedAt, page.before.id, page.limit) as EventDbRow[]).map(eventOf)
+        return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? AND (? IS NULL OR plugin_id = ?)
+            AND (received_at < ? OR (received_at = ? AND id < ?))
+            ORDER BY received_at DESC, id DESC LIMIT ?`).all(companyId, plugin, plugin, page.before.receivedAt, page.before.receivedAt, page.before.id, page.limit) as EventDbRow[]).map(eventOf)
       }
-      return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? ORDER BY received_at DESC, id DESC LIMIT ?`)
-        .all(companyId, page.limit) as EventDbRow[]).map(eventOf)
+      return (conn.prepare(`SELECT ${EVENT_COLUMNS} FROM outside_events WHERE company_id = ? AND (? IS NULL OR plugin_id = ?) ORDER BY received_at DESC, id DESC LIMIT ?`)
+        .all(companyId, plugin, plugin, page.limit) as EventDbRow[]).map(eventOf)
     },
     pollCursor(pluginId, connectionId, poll) {
       const r = conn.prepare('SELECT cursor FROM outside_poll_cursors WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND poll = ?')
         .get(companyId, pluginId, connectionId, poll) as { cursor: string } | undefined
       return r?.cursor ?? null
+    },
+    pollRun(pluginId, connectionId, poll) {
+      const r = conn.prepare('SELECT polled_at AS polledAt, ended FROM outside_poll_runs WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND poll = ?')
+        .get(companyId, pluginId, connectionId, poll) as { polledAt: string; ended: string } | undefined
+      return r ?? null
+    },
+    pollFailing(pluginId, connectionId) {
+      return conn.prepare(`SELECT 1 FROM outside_poll_runs WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND ended IN ('failed', 'cursor-expired') LIMIT 1`)
+        .get(companyId, pluginId, connectionId) !== undefined
+    },
+    setPollRun(pluginId, connectionId, poll, at, ended) {
+      conn.prepare(`INSERT INTO outside_poll_runs (company_id, plugin_id, connection_id, poll, polled_at, ended) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(company_id, plugin_id, connection_id, poll) DO UPDATE SET polled_at = excluded.polled_at, ended = excluded.ended`)
+        .run(companyId, pluginId, connectionId, poll, at, ended)
     },
     setPollCursor(pluginId, connectionId, poll, cursor, at) {
       conn.prepare(`INSERT INTO outside_poll_cursors (company_id, plugin_id, connection_id, poll, cursor, updated_at) VALUES (?, ?, ?, ?, ?, ?)

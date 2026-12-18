@@ -216,6 +216,11 @@ export const EXTERNAL_ID_RE = /^[A-Za-z0-9_-]{1,100}$/
 /** What a call's input is; an input filling a path placeholder is an `id` (a plain outside id). */
 export const CALL_INPUT_KINDS = ['id', 'text', 'number', 'boolean', 'date'] as const
 export type CallInputKind = typeof CALL_INPUT_KINDS[number]
+/** The longest text input a call takes (characters; the server refuses more, a work's tool offers no more). */
+export const CALL_TEXT_INPUT_MAX = 2000
+/** A text input's closed list of values (`choices`): at most this many, each this long at most. */
+export const CALL_INPUT_CHOICES_MAX = 50
+export const CALL_INPUT_CHOICE_LENGTH_MAX = 100
 /** What an outside error code means to ACB (`errors.map`): the core's own failure classes, each with its place to go (`failureDestination`). */
 export const CALL_FAILURE_KINDS = AI_RUN_FAILURE_CLASSES
 export type CallFailureKind = AiRunFailureClass
@@ -261,6 +266,11 @@ export interface PluginCallInput {
   dataClass: DataClass
   required: boolean
   label: string | null
+  /** `kind: text` only: the values it may take (absent: any text). Optional: manifests parsed before it lack it. */
+  choices?: readonly string[]
+  /** `kind: number` only: the smallest and largest value (absent: no bound). */
+  min?: number
+  max?: number
 }
 
 /** A list of entries with fixed fields, one level deep (`each`). */
@@ -432,7 +442,64 @@ export interface WorkUse {
    * subject as a required `id` field of the same name. Empty: only a person starts one.
    */
   startOn: string[]
+  /**
+   * The AI's procedure for such a work: a `steps/<name>.md` of the package (2026-12-03, outside-works.md "The
+   * procedure"). Absent: the app's fixed first message only. Optional: manifests parsed before it lack it.
+   */
+  procedure?: string
+  /**
+   * Whose work it is (design memo 「外から届いた仕事に相手を固定した読む道具」 第3版 §3, owner-approved 2026-12-05):
+   * a plain id field at the top of the work's read answer, filled by the outside only once the person is confirmed
+   * (the FDE's and the outside's promise, not something the core can see). The server takes the person from it, never
+   * from the inquiry's text or the AI. Absent: the work has no person, so only the subject-less reads below.
+   */
+  whose?: string
+  /** The reads the work's AI may make around the subject (`WorkContextUse`, at most `WORK_CONTEXT_MAX`). Absent: none. */
+  context?: Record<string, WorkContextUse>
+  /** At most this many reads and characters for one work (the work's own read counted too), within `WORK_CONTEXT_LIMITS_MAX`. Absent: the maxima. */
+  limits?: { reads: number; chars: number }
 }
+
+/**
+ * The core's ceiling on what one work may read (memo §5-4, owner decision D4): a declaration's `limits` may only go
+ * lower — one above is refused, never clamped.
+ */
+export const WORK_CONTEXT_LIMITS_MAX = Object.freeze({ reads: 25, chars: 200_000 })
+/** The most characters one read around a work may hand the AI (its answer as kept); a larger one is not handed on. Not a declaration's to change. */
+export const WORK_CONTEXT_ANSWER_MAX = 60_000
+/** The most ids one work remembers for its `from` reads (memo §5-3); past it more are not remembered. */
+export const WORK_CONTEXT_IDS_MAX = 500
+/** At most this many reads around one kind of work (one AI tool each). */
+export const WORK_CONTEXT_MAX = 20
+/** At most this many places a second-hop id may come from (`id_from`). */
+export const WORK_CONTEXT_SOURCES_MAX = 20
+/** The name of the work's own read as a source of ids (`read.<field>`); never a context name. */
+export const WORK_READ_SOURCE = 'read'
+
+/**
+ * Where a second-hop id may come from: a field of the work's read answer (`from: 'read'`) or of a `whose` read's
+ * answer (`from: <its name>`) — one hop only, never a `from` or subject-less read's answer. `list`: the field is one
+ * of each entry of that list (`<from>.<list>.<field>`).
+ */
+export interface WorkContextSource { from: string; list: string | null; field: string }
+
+/**
+ * One read around a work (memo §3-1), one of three kinds:
+ * - `whose` (`id: whose`): the person's own data; the server fills `{id}` with the work's person.
+ * - `from` (`id_from`): an id seen in a declared field of an earlier answer of the same work and person.
+ * - `free`: a read about nobody (a manual) — no `{id}` of a person, no personal or sensitive value in or out.
+ * The first two are a `read` call whose answer's `owner` field must be the person, or the answer is not handed on.
+ * `sendWhose` (`send_whose`, optional, those two only): an optional `kind: id` input of the call the server also fills
+ * with the work's person, so an outside system that checks the owner itself refuses another one's data (defense in
+ * depth, 2026-12-05). Never the AI's to fill; absent: only `{id}` is sent.
+ */
+export type WorkContextUse =
+  | { kind: 'whose'; label: string; call: string; owner: string; sendWhose?: string }
+  | { kind: 'from'; label: string; call: string; idFrom: WorkContextSource[]; owner: string; sendWhose?: string }
+  | { kind: 'free'; label: string; call: string; part: WorkContextPart | null }
+/** A document call's part a subject-less read names (a `read` call has none). */
+export const WORK_CONTEXT_PARTS = ['page', 'list', 'search'] as const
+export type WorkContextPart = typeof WORK_CONTEXT_PARTS[number]
 
 export interface OperationUse {
   who: string[]
@@ -683,9 +750,6 @@ export function priorFieldWriters(manifest: Pick<PluginManifest, 'operations'>, 
     .filter(([, op]) => (op.reaches === 'external' || op.movesMoney) && op.fields === 'mapped' && (objectName === undefined || op.object === objectName))
     .map(([n]) => n)
 }
-
-/** `<id> >= <version>` of the connector a business plugin uses (null when it uses none). */
-export const connectorName = (m: Pick<PluginManifest, 'uses'>): string | null => m.uses ? `${m.uses.connector.id} >= ${m.uses.connector.minVersion}` : null
 
 /** Whether the package may be used by `companyId` (§8-4): no list = every company. The shelf filters with it (P4). */
 export function pluginAvailableTo(manifest: Pick<PluginManifest, 'availableTo'>, companyId: string): boolean {

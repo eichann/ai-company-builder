@@ -8,8 +8,9 @@ import { useInterval } from '../../../shared/hooks/useInterval'
 import { actOnTask, createTask, declineMeetingBundle, linkMeetingBundle, undoTaskAction } from '../api'
 import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
+import { NEXT_STEP } from '../../../../shared/thing-words'
 import { useCalendarToday } from '../hooks/useCalendarToday'
-import { bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, turnSectionsForNewInbox, workOrder, type ListGroup, type ListMode, type ListRow, type ListSection } from '../model'
+import { bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, turnSectionsForNewInbox, workOrder, type RequestPlace, type ListGroup, type ListMode, type ListRow, type ListSection } from '../model'
 import type { RowMark } from '../../../../shared/decide-inbox'
 import { commandArea } from '../../../shared/commands/commands'
 import { workListRef } from '../../../shared/lib/workThrough'
@@ -43,8 +44,11 @@ interface Props {
    * consultation themselves, or puts it aside. Absent where the company reads no minutes.
    */
   meetingActions?: { read: (recordId: string) => void; skip: (recordId: string) => Promise<string | null> }
-  /** The department folder on screen: a task asked of someone from the one line is shown to its readers. */
-  askFolder?: string | null
+  /**
+   * Where a task asked of someone from the one line is shown (`askPlaceOf`: the home department, or asked of the member
+   * while they belong nowhere or 所属 is not readable — never 全社). Absent = asked of the member, with no department.
+   */
+  askPlace?: RequestPlace
   /** 「相談する」 on a task row (AppShell: `chat.consultAbout`). */
   onConsult?: (task: { id: string; title: string }) => void
   /**
@@ -67,11 +71,14 @@ interface Props {
   newInbox?: { marks: ReadonlyMap<string, RowMark> }
 }
 
+const NO_ASK_PLACE: RequestPlace = { kind: 'ask', choices: [] }
+const ASK_PLACE_WAITING = 'あなたの部署を確かめています。少しあとで、もう一度頼んでください。'
+const ASK_PLACE_MISSING = 'どの部署の人に見せるかを選んでから頼んでください。'
 const GROUP_TITLE: Record<ListGroup, string> = { mine: '自分の番', waiting: '待っている', done: '終わった' }
 const GROUP_HEAD = 'flex w-full items-center gap-1.5 px-2.5 pb-0.5 text-small font-semibold text-text'
 
 /** The task list tab (やること): the list; an item opens in a tab in the middle (records and files share the tabs). */
-export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askFolder = null, onCompleted, showCalendar = true, localFiles = false, onShowTable, newInbox }: Props) {
+export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askPlace = NO_ASK_PLACE, onCompleted, showCalendar = true, localFiles = false, onShowTable, newInbox }: Props) {
   const [choosing, setChoosing] = useState<TaskListItem | null>(null)
   const [mode, setMode] = useState<ListMode>('turn')
   const [tag, setTag] = useState<string | null>(null)
@@ -90,6 +97,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
   const events = useMemo(() => (shownTag === null ? listEvents(calendar?.events ?? [], now) : []), [calendar, now, shownTag])
   const kinds = list.data?.bundleKinds
   // The one line's ［〇〇］: what the department on screen makes (全社: the company's own kind).
+  const askFolder = askPlace.kind === 'department' ? askPlace.folder : null
   const deptKind = departmentBundleKind(kinds, askFolder)
   // 「どの〇〇の会議ですか？」 in the department's kind's name (never 「まとまり」).
   const meetingWords = meetingBundleWords(deptKind?.name ?? 'プロジェクト')
@@ -132,6 +140,16 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
       list.reload()
     }
   }
+  // One press that ends the item: its tab goes too, and the undo is that one entry (the version after the one the list knows).
+  const end = (item: TaskListItem, action: 'complete' | 'settle' | 'handle') => {
+    const entry = item.version + 1
+    const undo = async () => {
+      const r = await undoTaskAction(companyId, item.id, entry, entry)
+      list.reload()
+      return r.success ? null : r.error
+    }
+    void run(item, [{ action }]).then(ok => { if (ok) onCompleted?.(item.id, undo) })
+  }
   // ☑ (task v9): complete from any state but 準備中 — no made-up start; 確かめてから → 見てもらう; done → やり直す.
   const press = (item: TaskListItem) => {
     const c = item.check
@@ -139,16 +157,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
     if (c.action === 'request_review') void run(item, [{ action: 'request_review', args: { reviewer: c.reviewer } }])
     // Checked off (a task's 完了, a 来た連絡's 済んだ — owner FB #20): its tab in the middle goes too
     // (owner FB #15); やり直す / 元に戻す do not bring it back.
-    else if (c.action === 'complete' || c.action === 'settle') {
-      // One step: its ledger entry is the version after the one the list knows.
-      const entry = item.version + 1
-      const undo = async () => {
-        const r = await undoTaskAction(companyId, item.id, entry, entry)
-        list.reload()
-        return r.success ? null : r.error
-      }
-      void run(item, [{ action: c.action }]).then(ok => { if (ok) onCompleted?.(item.id, undo) })
-    }
+    else if (c.action === 'complete' || c.action === 'settle') end(item, c.action)
     // A 来た連絡 closed today: 元に戻す is the undo of that 済んだ (the server refuses when something changed since).
     else if (c.action === 'undo') void undoOne(item, c.version)
     else void run(item, [{ action: c.action }])
@@ -221,7 +230,17 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
   const dropOverdue = (item: TaskListItem) =>
     void fixOverdue([item], { action: 'cancel', note: '期限切れのため、やめました' }, () => `「${item.title}」をやめました（アーカイブ）`)
   const add = async (input: TaskCreateInput): Promise<string | null> => {
-    const r = await createTask(companyId, input.assignee ? { ...input, folder: askFolder } : input)
+    // Asked of someone: shown to a department, never to 全社 by default (a 案件 chosen gives its own place).
+    let asked = input
+    if (input.assignee && !input.bundleId) {
+      if (askPlace.kind === 'loading') return ASK_PLACE_WAITING
+      // A company with no department at all: the company itself (no folder), known — not 所属 unread.
+      const folder = askPlace.kind === 'department' ? askPlace.folder : askPlace.kind === 'company' ? null : input.folder
+      if (askPlace.kind === 'company') asked = { ...input, folder: undefined }
+      else if (!folder) return ASK_PLACE_MISSING
+      else asked = { ...input, folder }
+    } else if (input.assignee && askFolder) asked = { ...input, folder: askFolder }
+    const r = await createTask(companyId, asked)
     if (!r.success) return r.error
     list.reload()
     return null
@@ -245,6 +264,9 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
       extra.push({ label: '自分で読み取る', run: () => meetingActions.read(i.id) })
       extra.push({ label: '今は読まない', run: () => void meetingActions.skip(i.id).then(e => { setMessage(e); list.reload() }) })
     }
+    // A 来た連絡 of the member's own the AI stopped on: ended here (［対応済みにする］), in place of 「人に渡す」, which left it listed.
+    const endable = i.type === 'interaction' && i.personal && i.state === 'received' && (ai?.state === 'failed' || ai?.state === 'handed') && ai.canRetry
+    if (endable) extra.push({ label: NEXT_STEP.handleMessage, run: () => end(i, 'handle') })
     return (
       <Fragment key={i.id}>
       <TaskRow
@@ -253,7 +275,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
         onFinish={i.check ? () => press(i) : null}
         onAccept={i.turn === 'acceptance' && i.type === 'task' ? () => void run(i, [{ action: 'accept' }]) : null}
         onRetry={ai?.canRetry ? () => aiTurns?.retry(i.id) : null}
-        onHand={ai?.canHand ? () => aiTurns?.handOver(i.id) : null}
+        onHand={ai?.canHand && !endable ? () => aiTurns?.handOver(i.id) : null}
         onDrop={i.type === 'task' && i.turn !== 'done' ? e => { setMessage(null); return linkDrop.drop(i.id, e) } : null}
         onConsult={i.type === 'task' && onConsult ? () => onConsult({ id: i.id, title: i.title }) : null}
         extra={extra}
@@ -365,7 +387,8 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
             </button>
           )}
         </div>
-        <QuickAdd companyId={companyId} now={now} tagsInUse={tags.map(t => t.tag)} me={list.data?.me} members={list.data?.members} bundleWord={deptKind?.name ?? bundleWord} bundleType={askFolder ? deptKind?.type : undefined} onAdd={add} />
+        <QuickAdd companyId={companyId} now={now} tagsInUse={tags.map(t => t.tag)} me={list.data?.me} members={list.data?.members} bundleWord={deptKind?.name ?? bundleWord} bundleType={askFolder ? deptKind?.type : undefined}
+          {...(askPlace.kind === 'ask' ? { askChoices: askPlace.choices } : {})} onAdd={add} />
         {tags.length > 0 && (
           <div role="group" aria-label="タグで絞る" className="flex flex-shrink-0 flex-wrap items-center gap-1 px-3 py-1.5 text-caption font-normal">
             <button type="button" aria-pressed={shownTag === null} onClick={() => setTag(null)} className={`rounded-full px-2 py-px ${shownTag === null ? 'bg-gray-800 text-white dark:bg-zinc-100 dark:text-zinc-900' : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800'}`}>すべて</button>

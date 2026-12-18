@@ -26,87 +26,80 @@
  * Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome } from '../services/outcome'
-import { refusal } from './respond'
-import { companyMember, serviceBody } from './guards'
+import { answerNoStore } from './respond'
+import { companyMember, serviceBody, sessionMemberNow } from './guards'
 
 export const minutesRoute = new Hono()
 const { minutes } = services
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  c.header('Cache-Control', 'no-store')
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
-
 minutesRoute.get('/google/minutes-folder', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.folderSetting(member))
+  return answerNoStore(c, minutes.folderSetting(member))
 })
 
 minutesRoute.put('/google/minutes-folder', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.setFolder(member, c.var.body))
+  return answerNoStore(c, minutes.setFolder(member, c.var.body))
 })
 
 minutesRoute.post('/me/minutes/check', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await minutes.check(member))
+  return answerNoStore(c, await minutes.check(member))
 })
 
 minutesRoute.get('/me/minutes/arrivals', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.arrivals(member))
+  return answerNoStore(c, minutes.arrivals(member))
 })
 
 minutesRoute.get('/me/minutes/auto-read', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.autoRead(member))
+  return answerNoStore(c, minutes.autoRead(member))
 })
 
 minutesRoute.put('/me/minutes/auto-read', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.setAutoRead(member, c.var.body))
+  return answerNoStore(c, minutes.setAutoRead(member, c.var.body))
 })
 
 minutesRoute.post('/me/minutes/item/:recordId/read-request', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await minutes.requestReading(member, c.req.param('recordId'), c.var.body))
+  return answerNoStore(c, await minutes.requestReading(member, c.req.param('recordId'), c.var.body))
 })
 
 minutesRoute.post('/me/minutes/item/:recordId/skip', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.skipReading(member, c.req.param('recordId'), c.var.body))
+  return answerNoStore(c, minutes.skipReading(member, c.req.param('recordId'), c.var.body))
 })
 
 minutesRoute.put('/me/minutes/item/:recordId/auto-series', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.setAutoSeries(member, c.req.param('recordId'), c.var.body))
+  return answerNoStore(c, minutes.setAutoSeries(member, c.req.param('recordId'), c.var.body))
 })
 
 minutesRoute.get('/me/minutes/item/:recordId/text', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await minutes.text(member, c.req.param('recordId')))
+  // The session and the membership read again after Google answered (signed out, removed or their role changed meanwhile).
+  return answerNoStore(c, await minutes.text(member, c.req.param('recordId'), { current: () => sessionMemberNow(c, member) }))
 })
 
 minutesRoute.post('/me/minutes/item/:recordId/bundle', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await minutes.linkBundle(member, { kind: 'human', source: null }, c.req.param('recordId'), c.var.body))
+  return answerNoStore(c, await minutes.linkBundle(member, { kind: 'human', source: null }, c.req.param('recordId'), c.var.body))
 })
 
 minutesRoute.post('/me/minutes/item/:recordId/no-bundle', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.noBundle(member, { kind: 'human', source: null }, c.req.param('recordId'), c.var.body))
+  return answerNoStore(c, minutes.noBundle(member, { kind: 'human', source: null }, c.req.param('recordId'), c.var.body))
 })
 
 minutesRoute.get('/me/minutes/item/:recordId/bundle-question', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.bundleQuestion(member, c.req.param('recordId')))
+  return answerNoStore(c, minutes.bundleQuestion(member, c.req.param('recordId')))
 })
 
 minutesRoute.get('/me/minutes/bundle-questions', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, minutes.bundleQuestions(member))
+  return answerNoStore(c, minutes.bundleQuestions(member))
 })

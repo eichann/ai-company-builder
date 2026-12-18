@@ -12,6 +12,8 @@
  *   POST    /records/find         any member: 探す — records found by words, with department, mine, 案件, summaries
  *   POST    /records/find-home    any member: 探す with nothing typed — their unfinished 案件, this week's meetings
  *   GET     /records/item/:recordId  any member: one record and its links
+ *   POST    /records/topics       any member: { ids } (at most 200) → each record and its 案件 as the
+ *                                 single read shows them, null where it answers not found (「AIへの相談」)
  *   GET     /records/my-turn      any member: 「あなたの番」 across types implementing request
  *   GET     /records/ai-turn      any member: 「AI の番」 — their records waiting for an AI-only action
  *   POST    /records/decisions    any member: record a decision (the server writes its file;
@@ -50,12 +52,11 @@
  * Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { services } from '../composition'
 import type { Outcome } from '../services/outcome'
 import { selfReportedProvenance } from '../services/record-engine'
-import { refusal } from './respond'
-import { companyMember, serviceBody } from './guards'
+import { answer, refusal } from './respond'
+import { companyMember, serviceBody, sessionMemberNow } from './guards'
 
 export const recordsRoute = new Hono()
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
@@ -63,11 +64,6 @@ const HUMAN = { kind: 'human' } as const
 /** A person's action, with the provenance their app reports (informational only, never authorizes: record-engine.ts). */
 const humanWith = (body: unknown) => ({ ...HUMAN, ...selfReportedProvenance(body) })
 const { records, recordEngine, recordAiTokens, decisions, meetingOutputs, bundleKinds, recordFind } = services
-
-function answer<T>(c: Context, result: Outcome<T>) {
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
 
 recordsRoute.get('/records/settings', companyMember, async (c) => {
   const member = c.var.member
@@ -114,7 +110,12 @@ recordsRoute.post('/records/find-home', companyMember, serviceBody, async (c) =>
 
 recordsRoute.get('/records/item/:recordId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await records.get(member, c.req.param('recordId')))
+  // The session read again after git answered (signed out meanwhile → the missing-record answer).
+  return answer(c, await records.get(member, c.req.param('recordId'), () => sessionMemberNow(c, member)))
+})
+
+recordsRoute.post('/records/topics', companyMember, serviceBody, async (c) => {
+  return answer(c, await records.topics(c.var.member, c.var.body))
 })
 
 recordsRoute.get('/records/my-turn', companyMember, async (c) => {

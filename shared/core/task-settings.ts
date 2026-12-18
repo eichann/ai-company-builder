@@ -324,3 +324,15 @@ export function replyTarget(
   const dueAt = new Date(Date.UTC(y, mo - 1, d + 1) - JAPAN_OFFSET_MS - 1).toISOString()
   return { date: due, dueAt }
 }
+
+/** Why a department manager may not put people in a department (403 with this code when they try; tasks.md). */
+export type DepartmentAddHeldBack = 'READERS_OWNER_ONLY' | 'KEY_USERS_OWNER_ONLY'
+
+/**
+ * The one sentence for each reason: the server's 403 `error` and the admin console's line under the department (shown
+ * before anyone tries) read this copy.
+ */
+export const DEPARTMENT_ADD_HELD_BACK_WORDS: Readonly<Record<DepartmentAddHeldBack, string>> = Object.freeze({
+  READERS_OWNER_ONLY: 'この部署の人は見られる人を決めた場所を見られるため、人を足せるのはオーナーと管理者だけです。',
+  KEY_USERS_OWNER_ONLY: 'この部署の人は会社の API キーを使えるため、人を足せるのはオーナーと管理者だけです。',
+})

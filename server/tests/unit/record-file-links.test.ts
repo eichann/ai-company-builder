@@ -23,6 +23,7 @@ import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-i
 import { createRecordEngine, type ActorInput, type RecordEngine } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-10-31T00:00:00.000Z'
 let conn: Database.Database
@@ -70,6 +71,7 @@ beforeEach(() => {
   const clock = { now: at, nowMs: () => 0 }
   engine = createRecordEngine({
     companyData: source,
+    concerned: concernedOver(source),
     transactions: sqliteTransactions(conn),
     clock,
     ids: { newId: () => 'x', newToken: () => Math.random().toString(16).slice(2).padEnd(16, '0') },
@@ -79,7 +81,7 @@ beforeEach(() => {
     roleOf: (_c, userId) => (userId === 'u-owner' ? 'owner' : PEOPLE.includes(userId) ? 'member' : null),
     notify: (companyId, userIds) => notified.push([companyId, userIds]),
   })
-  service = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} } })
+  service = createRecordService({ companyData: source, concerned: concernedOver(source), clock, indexer: { schedule: async () => {} } })
   company('a')
   company('b')
 })

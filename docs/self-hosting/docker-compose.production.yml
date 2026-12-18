@@ -32,6 +32,7 @@ services:
       - ACB_WEBHOOK_FAILURES_PER_MINUTE=${ACB_WEBHOOK_FAILURES_PER_MINUTE:-60}
       - ACB_WEBHOOK_REQUESTS_PER_MINUTE=${ACB_WEBHOOK_REQUESTS_PER_MINUTE:-600}
       - ACB_WEBHOOK_LIMIT_ADDRESSES=${ACB_WEBHOOK_LIMIT_ADDRESSES:-10000}
+      - MAIL_DAILY_SEND_LIMIT=${MAIL_DAILY_SEND_LIMIT:-300}
       - SERVER_HOST=${SERVER_HOST}
       - SERVER_USER=${SERVER_USER}
       - HOST_REPOS_DIR=${HOST_REPOS_DIR}
@@ -49,6 +50,9 @@ services:
       # (comma-separated). Policy: operator (default; the only one so far).
       - OPERATOR_USER_IDS=${OPERATOR_USER_IDS:-}
       - COMPANY_CREATION_POLICY=${COMPANY_CREATION_POLICY:-operator}
+      # Limits on receiving members' syncs: most one sync sends, least free disk (default 20GB / 10GB).
+      - PUSH_MAX_SIZE=${PUSH_MAX_SIZE:-}
+      - PUSH_MIN_FREE_DISK=${PUSH_MIN_FREE_DISK:-}
     # Runs the code baked into the image (no source mount, read-only root
     # filesystem): updates need `up -d --build`, as in the guide's Updating
     # section. The server writes only under /app/data and /tmp.

@@ -161,16 +161,26 @@ export const FRAME_CSS = `
 `
 
 /**
- * The frame's whole document: its policy first (before anything of the reply is read), the app's look, then the
- * reply's own CSS in a <style> of its own (it cannot reach into ours), then the reply.
+ * A frame drawn still: every animation and transition over at once, as it ends (a bar at its width, something faded in
+ * shown — `animation: none` would drop what a `forwards` animation leaves). The reply's own motion cannot outrank it:
+ * the cleaning drops `!important` from animation and transition (replyHtmlCleaning `cleanDeclarations`).
  */
-export function frameDocument({ body, css }: FrameContent, isDark: boolean): string {
+export const STILL_CSS = '*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important }'
+
+/**
+ * The frame's whole document: its policy first (before anything of the reply is read), the app's look, then the
+ * reply's own CSS in a <style> of its own (it cannot reach into ours), then the reply. `still`: nothing in it moves
+ * (a reply being written, or one already shown moving once: ChatRichReply).
+ */
+export function frameDocument({ body, css }: FrameContent, isDark: boolean, still = false): string {
   const font = getComputedStyle(document.body).fontFamily.replace(/[<>{};]/g, '')
   return `<!doctype html><html lang="ja"${isDark ? ' class="dark"' : ''}><head>`
     + `<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><meta charset="utf-8">`
     // No name lookups ahead of a press for the links' hosts (Blink does that on http pages).
     + '<meta http-equiv="x-dns-prefetch-control" content="off"><base target="_blank">'
-    + `<style>${appCss()}\nbody { font-family: ${font}; }\n${FRAME_CSS}</style><style>${css}</style></head>`
+    + `<style>${appCss()}\nbody { font-family: ${font}; }\n${FRAME_CSS}</style>`
+    + (still ? `<style>${STILL_CSS}</style>` : '')
+    + `<style>${css}</style></head>`
     + `<body><div class="acb-root ${CHAT_MARKDOWN_CLASS}">${body}</div></body></html>`
 }
 
@@ -205,7 +215,8 @@ function measureFrame(): Promise<HTMLIFrameElement> {
     frame.dataset.richReplyMeasure = ''
     frame.style.cssText = 'position:fixed;left:-20000px;top:0;height:100px;border:0;visibility:hidden;pointer-events:none'
     frame.onload = () => resolve(frame)
-    frame.srcdoc = frameDocument({ body: '', css: '' }, false)
+    // Drawn still: measured as each animation ends, as a still frame shows it and a moving one comes to rest.
+    frame.srcdoc = frameDocument({ body: '', css: '' }, false, true)
     measurerFrame = frame
     document.body.append(frame)
   })

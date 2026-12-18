@@ -25,6 +25,7 @@ import {
 } from '../electron/protected-config'
 import { renderPreReceiveHook } from '../../server/src/lib/git-server/hook'
 import { isServerRejection } from '../electron/sync/push-landed'
+import { untrackReservedPaths } from '../electron/sync/reserved-path'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 // Rendered by the server's own installer (thin caller of the TypeScript push checker).
@@ -460,4 +461,124 @@ test('untrackPersonalPaths refuses paths outside .personal/', async t => {
     untrackPersonalPaths({ git: memberGit(member), repoPath: member, paths: ['notes.md'] }),
     ProtectedConfigRecoveryError,
   )
+})
+
+/**
+ * The member's git with `ls-tree` failing on one commit (a lock, an object a
+ * partial clone cannot fetch): the lookup errs, it does not answer "absent".
+ */
+function lsTreeFailsAt(git: SimpleGit, rev: string): SimpleGit {
+  return new Proxy(git, {
+    get(target, prop) {
+      if (prop === 'raw') {
+        return (args: string[]) => args[0] === 'ls-tree' && args.includes(rev)
+          ? Promise.reject(new Error('fatal: not a tree object'))
+          : target.raw(args)
+      }
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+for (const side of ['member', 'server'] as const) {
+  test(`a lookup that fails on the ${side}'s version stops the restore with the member's file in place`, async t => {
+    const { bare, member } = setupServer(t)
+    const git = memberGit(member)
+    const serverHead = sh(['rev-parse', 'main'], bare).trim()
+    write(member, '.mcp.json', '{"mcpServers":{"mine":{"command":"node"}}}\n')
+    await git.raw(['add', '--sparse', '.'])
+    await git.commit('mine')
+    const head = (await git.revparse(['HEAD'])).trim()
+    // Read as "not there", the member's file was replaced without a backup
+    // (member side) or the server's file deleted by the next push (server side).
+    await assert.rejects(
+      restoreProtectedPaths({
+        git: lsTreeFailsAt(git, side === 'member' ? head : serverHead),
+        repoPath: member, paths: ['.mcp.json'], backupPath: path.join(member, '.backups', 'fail_protected'),
+      }),
+      ProtectedConfigRecoveryError,
+    )
+    assert.match(fs.readFileSync(path.join(member, '.mcp.json'), 'utf-8'), /mine/)
+    assert.equal((await git.revparse(['HEAD'])).trim(), head)
+    assert.equal((await git.status()).isClean(), true)
+  })
+
+  test(`a lookup that fails on the ${side}'s version stops the [RESERVED_PATH] recovery with every file in place`, async t => {
+    const { bare, member } = setupServer(t)
+    const git = memberGit(member)
+    const serverHead = sh(['rev-parse', 'main'], bare).trim()
+    // A new file and an exact move into a name the member may not use.
+    write(member, '人事/評価/メモ.md', 'notes\n')
+    fs.renameSync(path.join(member, '.mcp.json'), path.join(member, '人事', '評価', 'mcp.json'))
+    await git.raw(['add', '--sparse', '-A', '.'])
+    await git.commit('private notes')
+    const head = (await git.revparse(['HEAD'])).trim()
+    const rejection = { paths: ['人事/評価/メモ.md', '人事/評価/mcp.json'], reasons: ['（この場所は使えません。）'], folderOf: {} }
+    // Read as "not there", the files were deleted without a backup (member
+    // side), or the move was not put back and its deletion shared (server side).
+    await assert.rejects(
+      untrackReservedPaths({
+        git: lsTreeFailsAt(git, side === 'member' ? head : serverHead),
+        repoPath: member, rejection, backupPath: path.join(member, '.backups', 'fail_reserved_path'), now: new Date(),
+      }),
+      ProtectedConfigRecoveryError,
+    )
+    assert.equal(fs.readFileSync(path.join(member, '人事/評価/メモ.md'), 'utf-8'), 'notes\n')
+    assert.equal(fs.existsSync(path.join(member, '人事/評価/mcp.json')), true)
+    assert.equal((await git.revparse(['HEAD'])).trim(), head)
+    assert.equal((await git.status()).isClean(), true)
+  })
+}
+
+test('[WRITE_DENIED]: a lookup of where a moved file came from that fails stops the restore before anything changes', async t => {
+  const { member } = setupServer(t)
+  const git = memberGit(member)
+  fs.mkdirSync(path.join(member, '経理部'), { recursive: true })
+  fs.renameSync(path.join(member, '.mcp.json'), path.join(member, '経理部', 'mcp.json'))
+  await git.raw(['add', '--sparse', '-A', '.'])
+  await git.commit('move')
+  const head = (await git.revparse(['HEAD'])).trim()
+  const failing = new Proxy(git, {
+    get(target, prop) {
+      if (prop === 'raw') {
+        return (args: string[]) => args[0] === 'ls-tree' && args.includes(':(literal).mcp.json')
+          ? Promise.reject(new Error('fatal: unable to read tree'))
+          : target.raw(args)
+      }
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  // Read as "not there", the move was not put back and the next push deleted the server's file.
+  await assert.rejects(
+    restoreProtectedPaths({ git: failing, repoPath: member, paths: ['経理部/mcp.json'], backupPath: path.join(member, '.backups', 'move_write_denied'), reason: 'write_denied' }),
+    ProtectedConfigRecoveryError,
+  )
+  assert.equal(fs.existsSync(path.join(member, '経理部', 'mcp.json')), true)
+  assert.equal((await git.revparse(['HEAD'])).trim(), head)
+  assert.equal((await git.status()).isClean(), true)
+})
+
+test('[RESERVED_PATH] at a path that is a folder now: recovery stops instead of deleting the folder unbacked', async t => {
+  const { member } = setupServer(t)
+  const git = memberGit(member)
+  // An earlier unpushed commit had a file at the reserved name; the folder there now holds work.
+  write(member, '人事/評価', 'a file once\n')
+  await git.raw(['add', '--sparse', '.'])
+  await git.commit('file')
+  fs.rmSync(path.join(member, '人事', '評価'))
+  write(member, '人事/評価/大事.md', 'work\n')
+  await git.raw(['add', '--sparse', '-A', '.'])
+  await git.commit('folder')
+  const head = (await git.revparse(['HEAD'])).trim()
+  await assert.rejects(
+    untrackReservedPaths({
+      git, repoPath: member, rejection: { paths: ['人事/評価'], reasons: ['（この場所は使えません。）'], folderOf: {} },
+      backupPath: path.join(member, '.backups', 'folder_reserved_path'), now: new Date(),
+    }),
+    ProtectedConfigRecoveryError,
+  )
+  assert.equal(fs.readFileSync(path.join(member, '人事/評価/大事.md'), 'utf-8'), 'work\n')
+  assert.equal((await git.revparse(['HEAD'])).trim(), head)
 })

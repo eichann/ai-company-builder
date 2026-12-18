@@ -1,5 +1,6 @@
 // Settings: the API key, which AI the member signs in with (and whether its
-// CLI is there), the chat's permission mode, the server URL, and which extra
+// CLI is there), the chat's permission mode, the server URL (read only; changed in
+// ./server-address-ipc.ts), and which extra
 // environment variable names AI processes may see; 「ブラウザ操作」's operator tool set on this PC.
 //   config:*, codex:status
 
@@ -101,12 +102,7 @@ export function registerSettingsIpc(ipc: IpcRegistrar, deps: SettingsDeps): void
     return config.load().serverUrl || process.env.API_URL || null
   })
 
-  ipc.handle('config:setServerUrl', (_, url: string) => {
-    const current = config.load()
-    current.serverUrl = url
-    config.save(current)
-    return true
-  })
+  // Changing it is main's decision after the member confirmed: ./server-address-ipc.ts.
 
   // Extra variable names the member lets AI processes see (agents/agent-env.ts).
   // Secret-looking names are refused, never stored; names only, never values.
@@ -122,25 +118,5 @@ export function registerSettingsIpc(ipc: IpcRegistrar, deps: SettingsDeps): void
     current.agentEnvPassthrough = normalizePassthroughNames(list)
     config.save(current)
     return { names: current.agentEnvPassthrough, invalid, denied }
-  })
-
-  ipc.handle('config:validateServerUrl', async (_, url: string) => {
-    try {
-      const normalizedUrl = url.replace(/\/+$/, '')
-      const response = await fetch(`${normalizedUrl}/api/config`, {
-        signal: AbortSignal.timeout(10000),
-      })
-      if (!response.ok) {
-        return { valid: false, error: `Server responded with status ${response.status}` }
-      }
-      const data = await response.json()
-      if (data.success && data.data?.name === 'AI Company Builder') {
-        return { valid: true, serverName: data.data.name, version: data.data.version }
-      }
-      return { valid: false, error: 'Not an AI Company Builder server' }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
-      return { valid: false, error: `Could not connect: ${message}` }
-    }
   })
 }

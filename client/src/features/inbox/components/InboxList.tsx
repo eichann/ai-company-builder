@@ -12,6 +12,7 @@ import { useIsNarrowerThan } from '../../../shared/hooks/useIsNarrowerThan'
 import { shortDue, type RowButton } from '../../../../shared/notifications-app'
 import { countText, type InboxFilter, type InboxItem, type InboxTone } from '../model'
 import { foldKinds, INBOX_KINDS, type InboxKind, type InboxSections } from '../workModel'
+import { shortWhen } from '../../../shared/lib/shortWhen'
 
 /**
  * The chips switch what is shown; they carry no count for あなた待ち and 新着 (owner decision 2026-11-28, 11番-7): those two
@@ -109,7 +110,7 @@ export function InboxRow({ item, buttons = [], current, onOpen, onSeen, onButton
   // A stop about nothing to open is dealt with elsewhere: its only button is ［済んだ］.
   const opens = !(item.stop && item.action.kind === 'none')
   // In a narrow column (the destination frame's list) the buttons go under the words instead of squeezing them: the
-  // words (with their mark and icon) keep `basis-56` before the buttons may stand beside them; in the wide bottom panel nothing moves.
+  // words (with their mark and icon) keep `basis-56` before the buttons may stand beside them.
   return (
     <li data-inbox-row={item.key} data-inbox-current={current ? '' : undefined}
       className={`relative flex flex-wrap items-start gap-2.5 border-b border-[color:var(--color-border)] px-3 py-2.5 ${current ? 'bg-selected-bg' : ''}`}>
@@ -143,13 +144,6 @@ export function InboxRow({ item, buttons = [], current, onOpen, onSeen, onButton
       </span>
     </li>
   )
-}
-
-/** 「9:08」 today, else 「12/1」 (this PC's clock: it only says when). */
-function shortWhen(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toDateString() === new Date().toDateString() ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : `${d.getMonth() + 1}/${d.getDate()}`
 }
 
 interface LineProps {

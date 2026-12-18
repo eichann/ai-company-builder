@@ -6,6 +6,7 @@
 // refused, running turns stop, each agent refuses a stopped kind of tool and
 // logs it `stopped`, sync's commit message falls back to the fixed text).
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -569,7 +570,7 @@ test('API key: a stopped kind is refused inside the tool and logged stopped', as
 test('the chat server refuses a new turn while the AI is stopped, before any agent starts', async () => {
   const { startChatServer } = await import('../electron/chat-server')
   let started = 0
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'api-key', getApiKey: () => { started++; return 'k' }, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     prepareAgentStop: async () => ({ refused: '管理者が AI の利用を一時停止しています。再開されるまでお待ちください。', toolStopped: () => 'all' }),
@@ -592,7 +593,7 @@ test('the chat server refuses a new turn while the AI is stopped, before any age
 test('「ブラウザ操作」 request: an administrator\'s stop of the turn reaches the request (its preview, reads and registration end)', async () => {
   const { startChatServer } = await import('../electron/chat-server')
   let signal: AbortSignal | undefined
-  const server: Awaited<ReturnType<typeof startChatServer>> = await startChatServer({
+  const server: Awaited<ReturnType<typeof startChatServer>> = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     createBrowserRequest: turn => { signal = turn.signal; return undefined },
@@ -622,7 +623,7 @@ test('titles: no AI is asked while the AI is stopped (the renderer keeps its own
   const { startChatServer } = await import('../electron/chat-server')
   let asked = 0
   let allowed = false
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'api-key', getApiKey: () => { asked++; return undefined }, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     oneShotAiAllowed: () => allowed,
@@ -677,4 +678,32 @@ test('hand-off memos: no memo is written while the AI is stopped, and no error i
   await new Promise(resolve => setTimeout(resolve, 50))
   assert.equal(written, 0)
   assert.equal(store.read('company', 'chat').error, undefined)
+})
+
+// Security review 2026-12-13 item 14 (the same for the AI policy): A's policy asked before a sign-out answered after it
+// and was kept — B's turn got A's sandbox, stop and 「ブラウザ操作」 — and B's refresh joined A's request still on its way.
+test('a policy asked as A that answers after B signed in is kept for nobody, and B asks for its own', async () => {
+  let user = 'A'; let generation = 1; let cookies = ['s=A']
+  const sent: string[] = []
+  const waiting: Array<(version: string) => void> = []
+  const f = (async (_url: string, init: RequestInit) => {
+    sent.push((init.headers as Record<string, string>).Cookie)
+    const version = await new Promise<string>(r => { waiting.push(r) })
+    return new Response(JSON.stringify({ success: true, data: { version, sandbox, stop: { all: version === V1, tools: [] } } }), { status: 200 })
+  }) as unknown as typeof fetch
+  const store = createAgentPolicyStore({ baseUrl: () => 'https://acb.example.jp', cookies: () => cookies, userId: () => user, generation: () => generation, fetch: f, log: quiet })
+  const asA = store.refresh('co')
+  await tick()
+  store.clear()
+  user = 'B'; generation++; cookies = ['s=B']
+  const asB = store.refresh('co')
+  await tick()
+  assert.deepEqual(sent, ['s=A', 's=B'], 'B does not wait on A\'s request')
+  waiting[0](V1)
+  assert.equal(await asA, undefined)
+  assert.equal(store.get('co'), undefined, 'A\'s answer is not kept')
+  assert.equal(store.stop('co'), undefined, 'nor its stop')
+  waiting[1](V2)
+  assert.equal((await asB)?.version, V2)
+  assert.equal(store.get('co')?.version, V2)
 })

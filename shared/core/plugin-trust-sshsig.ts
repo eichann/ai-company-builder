@@ -15,7 +15,6 @@
  */
 
 export type SshKeyType = 'ssh-ed25519' | 'ecdsa-sha2-nistp256'
-export const SSH_KEY_TYPES: readonly SshKeyType[] = ['ssh-ed25519', 'ecdsa-sha2-nistp256']
 
 /**
  * What the pure code needs from a crypto library. `verify` gets the decoded key bytes (ed25519:

@@ -10,6 +10,8 @@ import type { CompanyView } from './types'
 import { LAST_COMPANY_KEY_PREFIX, parseRememberedCompany, rememberCompanyFolder } from './features/company/restore-company'
 import { reopenRememberedCompany } from './features/company/reopen'
 import { getServerUrl } from './features/auth/api'
+import { startupMark } from './shared/lib/startupTimeline'
+import { AppUpdateBanner } from './features/app-update/components/AppUpdateBanner'
 
 
 function safeReadLastCompany(userId: string): CompanyView | null {
@@ -30,7 +32,7 @@ function safeWriteLastCompany(userId: string, company: CompanyView | null): void
   }
 }
 
-function App() {
+function AppScreens() {
   // Use individual selectors to prevent unnecessary re-renders
   const currentCompany = useAppStore((s) => s.currentCompany)
   const setCurrentCompany = useAppStore((s) => s.setCurrentCompany)
@@ -42,10 +44,13 @@ function App() {
 
   // Check server URL on mount
   useEffect(() => {
+    startupMark('firstRender')
     getServerUrl().then((url) => {
+      startupMark('serverUrl')
       setServerUrl(url)
     })
   }, [])
+  if (isInitialized) startupMark('session')
 
   // Apply theme directly during render (DOM side effect but idempotent)
   if (theme === 'dark') {
@@ -101,6 +106,7 @@ function App() {
     void (async () => {
       // features/company/reopen.ts: the remembered folder's checks and the kind the server answers.
       const { outcome, company } = await reopenRememberedCompany(last)
+      startupMark('companyOpen')
       // Not cancelled by this effect re-running (restore is attempted once per
       // session, so a cancelled attempt would never be retried): only a
       // company picked meanwhile or another account wins.
@@ -151,6 +157,16 @@ function App() {
 
   // A fresh screen per company: nothing of the last company's screen stays mounted.
   return <AppShell key={currentCompany.id} />
+}
+
+/** The screens, with 「アプリを新しくしてください」 drawn over them when the server refused this build. */
+function App() {
+  return (
+    <>
+      <AppScreens />
+      <AppUpdateBanner />
+    </>
+  )
 }
 
 export default App

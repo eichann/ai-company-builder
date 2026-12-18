@@ -5,6 +5,10 @@
  * a reader of member-counted figures asks `fromEnoughMembers` rather than comparing against its own number
  * (`server/tests/unit/small-group-floor.test.ts`).
  *
+ * The one exception (owner decision 2026-12-03): the outside works' outcome counts (outside-works.md "The outcome
+ * counts") — counts of works an owner / admin already sees one by one with their responsible member, not of what a
+ * member did out of the admin's sight.
+ *
  * Pure: imports nothing (server/tests/unit/core-purity.test.ts).
  */
 

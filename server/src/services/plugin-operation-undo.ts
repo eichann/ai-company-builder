@@ -17,12 +17,13 @@ import {
 } from './plugin-operation-common'
 import { receiptFor, type OperationRecords } from './plugin-operation-records'
 import type { OperationSending } from './plugin-operation-sending'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 
 export function createOperationUndo(
   deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer'> & {
     checks: Pick<OperationChecks, 'opFor' | 'readable' | 'mayRun' | 'precheckFor' | 'valuesOf'>
-    records: Pick<OperationRecords, 'newRow' | 'answerFor'>
+    records: Pick<OperationRecords, 'newRow' | 'answerFor' | 'refusalNow'>
     sending: Pick<OperationSending, 'readOutside' | 'sendAndSettle'>
     serialised: Serialised
   },
@@ -80,7 +81,7 @@ export function createOperationUndo(
     const precheck = precheckFor(member, human, plugin, declared.who, recordId, place, fieldsAuto(op.operation, names, writeValues))
     const externalId = op.externalId as string
 
-    return serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
+    return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccountNoUndo, 'ACCOUNT_CHANGED')
       const written = JSON.parse(op.written) as Record<string, string>
@@ -106,7 +107,7 @@ export function createOperationUndo(
         { action: `${pluginId}.undo`, note: `${UNDO_LABEL}（${op.id}）`, decision: false })
       if (settled.state === 'applied') repo.updateOperation(op.id, { undoneBy: settled.id }, clock.now())
       return records.answerFor(member, settled)
-    })
+    }))
   }
 
   /**
@@ -124,7 +125,7 @@ export function createOperationUndo(
     if (createPolicy(plugin, op.operation, declared) === 'off') return operationOff()
     const precheck = precheckFor(member, human, plugin, declared.who, row.id, place, p => createPolicy(p, op.operation, declared) !== 'off')
     const externalId = op.externalId
-    return serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
+    return records.refusalNow(member, row.id, await serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, plugin.pluginId).operationOfOtherAccount, 'ACCOUNT_CHANGED')
       const repo = companyData.forCompany(member.companyId).plugins
@@ -138,6 +139,7 @@ export function createOperationUndo(
         return records.answerFor(member, repo.operation(undoRow.id)!)
       }
       const applied = writer.apply(member.companyId, {
+        audience: pluginAudience(companyData.forCompany(member.companyId), plugin.pluginId),
         recordId: row.id, type: row.type, folder: null, title: null, fields: {}, links: {}, entryWithoutChanges: true,
         action: `${plugin.pluginId}.undo`, source: plugin.pluginId, note: `${CREATE_UNDO_LABEL}（${op.id}）`,
         actor: { id: member.userId, kind: 'human', source: null, conversationId: human.conversationId ?? null, proposedBy: human.proposedBy ?? null },
@@ -146,7 +148,7 @@ export function createOperationUndo(
       repo.updateOperation(undoRow.id, { state: 'applied', recordVersion: applied.ok ? applied.version : null, reason: applied.ok ? null : 'ledger-not-written' }, clock.now())
       repo.updateOperation(op.id, { undoneBy: undoRow.id }, clock.now())
       return records.answerFor(member, repo.operation(undoRow.id)!)
-    })
+    }))
   }
 
   return { undo }

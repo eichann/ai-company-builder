@@ -27,6 +27,8 @@
  * storing through PushRejectionRepository (adapters/sqlite/push-rejections.ts).
  */
 
+import { pktLines } from './pkt-lines'
+
 export const MAX_PATHS_PER_REJECTION = 50
 export const MAX_PATH_LENGTH = 512
 const MAX_SECTIONS = 16
@@ -36,22 +38,6 @@ const MARKER_RE = /^\[([A-Z][A-Z0-9_]{1,63})\]/
 export interface HookRejection {
   marker: string
   paths: string[]
-}
-
-/** Payloads of a pkt-line stream (flush/delim packets skipped). */
-function pktLines(buf: Buffer): Buffer[] {
-  const out: Buffer[] = []
-  let pos = 0
-  while (pos + 4 <= buf.length) {
-    const hex = buf.subarray(pos, pos + 4).toString('latin1')
-    if (!/^[0-9a-fA-F]{4}$/.test(hex)) break
-    const len = parseInt(hex, 16)
-    if (len < 4) { pos += 4; continue }
-    if (pos + len > buf.length) break
-    out.push(buf.subarray(pos + 4, pos + len))
-    pos += len
-  }
-  return out
 }
 
 /** The hook/progress text of a receive-pack response (side-band channel 2). */

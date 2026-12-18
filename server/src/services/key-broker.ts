@@ -37,11 +37,13 @@ import {
   checkBrokerSecret,
   isPracticeSecret,
   PRACTICE_KEY_PREFIX,
-  companyKeyEligibility,
+  companyKeyPeople,
+  type BrokerPerson,
   defaultBrokerRule,
   isValidBrokerServiceName,
   isPersonRelayService,
   isValidRelayServiceId,
+  brokerAudienceAfterSave,
   parseBrokerAudience,
   parseBrokerRelayDefinition,
   readBrokerRelayDefinition,
@@ -78,8 +80,9 @@ import type {
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { BrokerKeyChanges, BrokerKeyRepository, BrokerKeyRow, StoredBrokerService } from '../ports/key-broker'
+import type { BrokerKeyChanges, BrokerKeyRepository, BrokerKeyRow, BrokerTokenRepository, StoredBrokerService } from '../ports/key-broker'
 import type { MembershipRepository } from '../ports/memberships'
+import type { Transactions } from '../ports/transactions'
 import { requireFullAccess, type Member } from './access'
 import type { BrokerVault } from './broker-vault'
 import { ok, refuse, type Outcome } from './outcome'
@@ -95,10 +98,13 @@ const HISTORY_LIMIT = 50
 
 export interface KeyBrokerDeps {
   brokerKeys: BrokerKeyRepository
+  /** The relay tokens: 「すべての鍵を止める」 revokes every live one of the company. */
+  brokerTokens: BrokerTokenRepository
   brokerVault: BrokerVault
   memberships: MembershipRepository
   companyData: CompanyDataSource
   accounts: AccountDirectory
+  transactions: Transactions
   clock: Clock
   ids: IdGenerator
   /** The caps' day now (YYYY-MM-DD); default the UTC day. */
@@ -155,7 +161,7 @@ function withCheck(view: BrokerView, service: string, check: BrokerKeyCheckResul
 }
 
 export function createKeyBrokerService(deps: KeyBrokerDeps) {
-  const { brokerKeys, brokerVault, memberships, companyData, accounts, clock, ids } = deps
+  const { brokerKeys, brokerTokens, brokerVault, memberships, companyData, accounts, clock, ids } = deps
   const checkKey: BrokerKeyChecker = deps.checkKey ?? (async () => null)
   /** A contract-3 connector's service or host (plugins.md "Contract 3"): bound once by composition; it gets no generic relay. */
   let relayClosed: (companyId: string, service: string, host: string) => boolean = () => false
@@ -178,6 +184,21 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
     if (!folder) return null
     const key = pathKey(folder)
     return companyData.forCompany(companyId).departments.list().find(d => pathKey(d.folder) === key)?.id ?? null
+  }
+
+  /**
+   * Who is asking, as step ① reads them (key-broker.md "Who may use a company key"): their 所属 — null when it cannot
+   * be read, which then grants nothing (never 全社) — and their groups, read now (a removal counts at the next call).
+   */
+  function peopleOf(companyId: string): (userId: string) => BrokerPerson {
+    const handle = companyData.forCompany(companyId)
+    let groups: Array<{ id: string; memberIds: string[] }> = []
+    try { groups = handle.groups.list() } catch { groups = [] }
+    return userId => {
+      let departmentIds: string[] | null
+      try { departmentIds = handle.tasks.departmentIdsOf(userId) } catch { departmentIds = null }
+      return { userId, departmentIds, groupIds: groups.filter(g => g.memberIds.includes(userId)).map(g => g.id) }
+    }
   }
 
   function serviceSettings(companyId: string): Map<string, StoredBrokerService> {
@@ -244,6 +265,7 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
       ...rows.flatMap(r => (r.ownerUserId ? [r.ownerUserId] : [])),
     ])])
     const person = (userId: string) => ({ name: people.get(userId)?.name ?? null, email: people.get(userId)?.email ?? null })
+    const personOf = peopleOf(companyId)
 
     const keys: BrokerKeySummary[] = rows.map(row => {
       const s = snapshot(row)
@@ -252,7 +274,7 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
         usableBy = members.some(m => m.user_id === row.ownerUserId) ? [{ userId: row.ownerUserId!, ...person(row.ownerUserId!), via: 'owner' }] : []
       } else {
         usableBy = members.flatMap(m => {
-          const via = companyKeyEligibility(s.audience, m.user_id)
+          const via = companyKeyPeople(s.audience, personOf(m.user_id))
           return via ? [{ userId: m.user_id, ...person(m.user_id), via }] : []
         })
       }
@@ -329,6 +351,9 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
   function checkAudience(companyId: string, audience: BrokerAudience): string | null {
     const departmentIds = new Set(companyData.forCompany(companyId).departments.list().map(d => d.id))
     if (audience.departmentIds.some(id => !departmentIds.has(id))) return 'audience.departmentIds: unknown department'
+    if ((audience.memberDepartmentIds ?? []).some(id => !departmentIds.has(id))) return 'audience.memberDepartmentIds: unknown department'
+    const groupIds = new Set(companyData.forCompany(companyId).groups.list().map(g => g.id))
+    if ((audience.groupIds ?? []).some(id => !groupIds.has(id))) return 'audience.groupIds: unknown group'
     const userIds = new Set(memberships.listByCompany(companyId).map(m => m.user_id))
     if ([...audience.addUserIds, ...audience.removeUserIds].some(id => !userIds.has(id))) return 'audience: unknown member'
     return null
@@ -421,7 +446,7 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
         secretUpdatedAt: at,
       }
       brokerKeys.insert(row, sealed, changeRow(member, at, keyId, { action: 'create', key: snapshot(row), ...(check ? { check } : {}) }))
-      return ok(withCheck(view(member.companyId), service, check))
+      return ok({ ...withCheck(view(member.companyId), service, check), createdKeyId: keyId })
     },
 
     /** PUT …/broker/keys/:keyId/secret: replace the value (company or own key). */
@@ -479,9 +504,13 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
       if (body.audience !== undefined) {
         const v = parseBrokerAudience(body.audience)
         if ('error' in v) return refuse('bad-request', v.error)
-        const audienceError = checkAudience(member.companyId, v.value)
+        // What an older admin page sends is read with the key's own lists and removals (shared/core `brokerAudienceAfterSave`).
+        const merged = brokerAudienceAfterSave(v.value, before.audience)
+        if ('error' in merged) return refuse('bad-request', merged.error)
+        const audience = merged.value
+        const audienceError = checkAudience(member.companyId, audience)
         if (audienceError) return refuse('bad-request', audienceError)
-        after.audience = v.value
+        after.audience = audience
       }
       if (body.caps !== undefined) {
         const v = parseCapsPatch(body.caps, before.caps)
@@ -523,20 +552,26 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
 
     /**
      * POST …/broker/stop-all — the emergency stop's 「鍵」 unit for everything:
-     * every active key (company and own) is disabled at once (the relay re-decides
-     * on every call, so a running AI gets 「管理者が…止めています」 at its next call). Each key's
-     * stop is in the history; resuming is per key.
+     * every active key (company and own) is disabled at once and every live relay
+     * token of the company is revoked (owner decision 2026-12-14, audit 中9: a token
+     * must not outlive the stop, whatever a key's state becomes; a running AI gets
+     * 「通行証の期限が切れた…」 at its next call, a new consultation gets a new token).
+     * Each key's stop is in the history; resuming is per key.
      */
     stopAll(member: Member): Outcome<BrokerView> {
       const allowed = requireFullAccess(member, KEY_BROKER_FORBIDDEN)
       if (!allowed.ok) return allowed
       const at = clock.now()
-      for (const row of brokerKeys.list(member.companyId).filter(r => r.status === 'active')) {
-        brokerKeys.update(member.companyId, row.id, { status: 'disabled' }, at, member.userId, changeRow(member, at, row.id, {
-          action: 'update', service: row.service, displayName: row.displayName, before: { status: 'active' }, after: { status: 'disabled' },
-        }))
-        forgetChoiceOf(member, row, at, 'stopped')
-      }
+      // All or nothing: a failure halfway leaves no key stopped without its tokens (or the reverse); the admin retries.
+      deps.transactions.run(() => {
+        for (const row of brokerKeys.list(member.companyId).filter(r => r.status === 'active')) {
+          brokerKeys.update(member.companyId, row.id, { status: 'disabled' }, at, member.userId, changeRow(member, at, row.id, {
+            action: 'update', service: row.service, displayName: row.displayName, before: { status: 'active' }, after: { status: 'disabled' },
+          }))
+          forgetChoiceOf(member, row, at, 'stopped')
+        }
+        brokerTokens.revokeAll(member.companyId, null, at)
+      })
       deps.onStopAll?.(member.companyId, member.userId)
       return ok(view(member.companyId))
     },
@@ -791,8 +826,20 @@ export function createKeyBrokerService(deps: KeyBrokerDeps) {
       return brokerKeys.services(companyId).map(s => s.service)
     },
 
-    /** The consultation's department (dial ①), for tokens. */
+    /** The department the app sent as the work's clue (step ②), for tokens. */
     departmentIdOfFolder,
+
+    /**
+     * Does belonging to this department make someone a person of a company key (`memberDepartmentIds`, any status: a
+     * stopped key resumed must not widen either)? Then only owners / admins add people to it (task-settings.ts).
+     */
+    departmentGivesKeys(companyId: string, departmentId: string): boolean {
+      return brokerKeys.list(companyId).some(r => r.scope === 'company'
+        && (upgradeBrokerAudience(parseJson<unknown>(r.audience, null)).memberDepartmentIds ?? []).includes(departmentId))
+    },
+
+    /** Who is asking, for step ① (their 所属 and groups, read now). */
+    personOf: (companyId: string, userId: string) => peopleOf(companyId)(userId),
 
     /** The one check of a key being saved (own keys use it too). */
     checkKey,

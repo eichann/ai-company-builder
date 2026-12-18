@@ -1,12 +1,14 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { plainPreviewText } from '../../../../shared/chat-history-summary'
+import type { TurnEndReply } from '../../../../shared/inline-fix'
+import { REPLY_NOT_ANSWERED_LINE, replyAnswerText, splitReply } from '../../../../shared/reply-answer'
 import { defaultTomariCallKey, formatCallKey, type TomariCallKey } from '../../../../shared/tomari-settings'
 import { useCommandHandler } from '../../../shared/commands/commands'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { readTomariCallKey, type TomariKeyReads } from '../api'
-import { callKeyOpens, TOMARI_TALK_NO_WORDS, TOMARI_TALK_REFUSAL_TEXT, tomariShortAnswer, type TomariTalkRefusal } from '../model'
+import { callKeyOpens, TOMARI_TALK_NO_WORDS, TOMARI_TALK_REFUSAL_TEXT, tomariShortAnswer } from '../model'
 import { TomariCallStrip } from '../components/TomariCallStrip'
 import { TomariTalkBox, type TalkAnswer, type TalkEditor, type TalkTurnLine } from '../components/TomariTalkBox'
 
@@ -14,8 +16,19 @@ const MAC = typeof navigator !== 'undefined' && navigator.platform.startsWith('M
 /** How long the chat has to take a send before the box says it is not ready (and gives the words back). */
 const TAKE_WITHIN_MS = 4_000
 
-/** The chat's answer to a send (its turn's end: `inline-fix.ts`' shape). */
-export type TomariTalkReply = { ok: true; reply: string } | { ok: false; reason: Exclude<TomariTalkRefusal, 'notReady'> }
+/** The chat's answer to a send (its turn's end, `inline-fix.ts` `turnEndOf`): the reply's parts, or why there are none. */
+export type TomariTalkReply = TurnEndReply
+
+/**
+ * The words under the box for a reply that ended normally: its answer only (`reply-answer.ts`, the conversation's rule —
+ * never a note the AI wrote between its tool calls), as the short answer; an answer without Japanese says so (D-O4b);
+ * none at all points to the conversation.
+ */
+function shortAnswerOf(parts: Extract<TurnEndReply, { ok: true }>['parts']): string {
+  const split = splitReply(parts, 'ended')
+  if (split.kind === 'noAnswer' && split.reason === 'notJapanese') return REPLY_NOT_ANSWERED_LINE
+  return tomariShortAnswer(replyAnswerText(parts, split), plainPreviewText) || TOMARI_TALK_NO_WORDS
+}
 
 /**
  * The member's words for とまり's pinned conversation, sent there as from its own composer: the chat asks main for the
@@ -109,7 +122,7 @@ export function useTomariTalk({ scope, shown, face, mic, onOpenConversation, key
       kind: 'pressedSend', text,
       wanted: () => !settled,
       answer: reply => reply.ok
-        ? finish({ state: 'answered', text: tomariShortAnswer(reply.reply, plainPreviewText) || TOMARI_TALK_NO_WORDS }, false)
+        ? finish({ state: 'answered', text: shortAnswerOf(reply.parts) }, false)
         : finish({ state: 'refused', text: TOMARI_TALK_REFUSAL_TEXT[reply.reason] }, reply.reason !== 'stopped'),
     }
     timer = setTimeout(() => {

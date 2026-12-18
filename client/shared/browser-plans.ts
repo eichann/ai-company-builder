@@ -218,4 +218,12 @@ export function readBrowserInboxPlans(open: unknown, waiting: unknown, userId: s
 }
 
 /** A 「ブラウザ操作」 plan. The app's card kind (app-card.ts). */
-export const BROWSER_PLAN_CARD = appCardKind({ partType: BROWSER_PLAN_PART_TYPE, idPrefix: 'browser-plan', field: 'browserPlans', read: readBrowserPlanCardRef })
+/**
+ * Mirrorable (とまり's 「頼んだこと」, stage 2c, owner 2026-12-04 夜): the card holds only the plan's id and reads the plan from
+ * the server whenever it is shown (one store per window, `planStore.ts`; the inbox already draws it outside its
+ * consultation); approve, claim, permit, cancel and confirm are compare-and-set on the server, approve on the content's
+ * hash (server/tests/unit/browser-plans.test.ts 「approve takes the content the person saw; another hash, a second approve
+ * or an approve after cancel are refused」, 「claim is once per plan…」, 「cancel: … after a permit it is refused」,
+ * 「permitted → succeeded, failed … or unknown…」, 「once: the second confirm loses…」, 「compare-and-set」).
+ */
+export const BROWSER_PLAN_CARD = appCardKind({ partType: BROWSER_PLAN_PART_TYPE, idPrefix: 'browser-plan', field: 'browserPlans', read: readBrowserPlanCardRef, mirrorable: true })

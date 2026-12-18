@@ -1,7 +1,7 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
 import { FULL_ACCESS_ROLES, findPrivateScope } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, INTERFACES, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, normalizeRecordTitle, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, normalizeRecordTitle, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../shared/core/records'
@@ -11,18 +11,21 @@ import type { RecordFileRepo } from '../../ports/record-files'
 import type { RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { sourceFieldsView } from '../source-fields'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
+import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
+import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { callVia, type ActorInput } from './types'
+import { actorGone, callVia, credentialGone, type ActorInput } from './types'
 import { checkValue, NOTE_MAX, OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
 
 /**
@@ -146,9 +149,17 @@ export interface PreparedWrite<T> {
 }
 
 interface PreparedAct extends PreparedWrite<ActAnswer> {
-  /** After the commit: duties 4 and 5, the follow-ups, the answer. */
-  finish(): Promise<ActAnswer>
+  /**
+   * After the commit: duties 4 and 5, the follow-ups, the answer — null when, after those awaits, the member no longer
+   * reads the record (the write stands; the caller gets the ordinary missing answer, `goneAfterWrite`).
+   */
+  finish(): Promise<ActAnswer | null>
 }
+
+/** Written, then no longer readable by whoever wrote it: the missing-record answer; the write is the run key's (`effect`). */
+const goneAfterWrite = (recordId: string): Refusal => ({
+  ...refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }), effect: { state: 'done', ref: { kind: 'record', id: recordId } },
+})
 
 /** At most this many changes written together (`actTogether`, `undoTogether`). */
 export const ACT_TOGETHER_MAX = 5
@@ -277,7 +288,8 @@ export function acting(ctx: EngineContext) {
       }
       if (written !== true && written !== false) return written
       if (!written) return conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT')
-      return ok(await p.finish())
+      const answer = await p.finish()
+      return answer ? ok(answer) : goneAfterWrite(recordId)
     },
 
     /**
@@ -306,7 +318,7 @@ export function acting(ctx: EngineContext) {
       if (lost) return withStep(lost.result === false ? conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT') : lost.result, lost.step)
       // Every one's follow-ups run even when an earlier one's throws (all are written by now); the first error is then
       // thrown on, as a single action's would be.
-      const answers: ActAnswer[] = []
+      const answers: Array<ActAnswer | null> = []
       let failure: { error: unknown } | null = null
       for (const p of prepared) {
         try {
@@ -316,7 +328,10 @@ export function acting(ctx: EngineContext) {
         }
       }
       if (failure) throw failure.error
-      return ok(answers)
+      // One of them no longer the member's to read after the follow-ups: the missing answer for that step (all are written).
+      const gone = answers.findIndex(a => a === null)
+      if (gone >= 0) return withStep(goneAfterWrite(steps[gone].recordId), gone)
+      return ok(answers as ActAnswer[])
     },
   }
 
@@ -353,7 +368,10 @@ export function acting(ctx: EngineContext) {
 
       const current = stateOf(records, row, def)
       // Duty 1: from the current state?
-      if (action.from && (current.state === null || !action.from.includes(current.state))) {
+      // …and what the core says of the record's history (interaction-closure.ts: the AI never ends a person's 「返事が要る」
+      // in its first 準備中) — answered as a wrong state. Not asked in `whoMay`: the one rule is about an AI-only action.
+      if ((action.from && (current.state === null || !action.from.includes(current.state)))
+        || actionRefusedByHistory(row.type, actionName, current.state, () => records.ledger(row.id))) {
         return conflict('いまの状態ではこの操作はできません', 'ACTION_NOT_ALLOWED_IN_STATE', { state: current.state })
       }
       // Duty 2: who?
@@ -446,7 +464,7 @@ export function acting(ctx: EngineContext) {
         return bad(REVIEWER_CANNOT_READ, 'REVIEWER_CANNOT_READ')
       }
       // A まとまり's 責任者 (責任者を替える): never someone who cannot open what they are responsible for.
-      if (def.implements.includes('bundle') && typeof args.owner === 'string' && !canRead(member.companyId, args.owner, row)) {
+      if (implementsInterface(def, 'bundle') && typeof args.owner === 'string' && !canRead(member.companyId, args.owner, row)) {
         return bad(OWNER_CANNOT_READ, 'OWNER_CANNOT_READ')
       }
 
@@ -463,11 +481,11 @@ export function acting(ctx: EngineContext) {
           if (targets.length > MAX_LINK_TARGETS || !targets.every(t => typeof t === 'string' && RECORD_ID_RE.test(t))) return bad(`${name}: record ids`, 'BAD_LINK')
           const ids = [...new Set(targets as string[])]
           const fit = new Set(records.byIds(ids)
-            .filter(r => (l.targetIsInterface ? types.get(r.type)?.definition.implements.includes(l.target) : r.type === l.target) && reader.record(r))
+            .filter(r => (l.targetIsInterface ? implementsInterface(types.get(r.type)?.definition, l.target) : r.type === l.target) && reader.record(r))
             .map(r => r.id))
           if (ids.some(t => !fit.has(t))) {
             // One answer for another type, an unreadable record, another company's and a missing id.
-            const label = l.targetIsInterface ? (INTERFACES[l.target]?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
+            const label = l.targetIsInterface ? (interfaceDef(l.target)?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
             return refuse('bad-request', `つながり「${l.label}」には、あなたが見られる「${label}」の記録だけをつなげます`, { code: 'BAD_LINK', link: name })
           }
           // A record never seen by more people than the parent it follows (`place_follows`; records.md "Following the
@@ -575,7 +593,7 @@ export function acting(ctx: EngineContext) {
 
       // The new values: the target state, the arguments copied into their fields, hand_to into next_actor.
       const nextFields: Record<string, LedgerValue> = { ...current.fields, ...args }
-      if (action.handTo && def.implements.includes('request')) nextFields.next_actor = nextFields[action.handTo] ?? null
+      if (action.handTo && implementsInterface(def, 'work')) nextFields.next_actor = nextFields[action.handTo] ?? null
       let nextState = action.to ?? current.state
       // Acceptance (records.md "Acceptance"): a new assignee — or the AI handing work over — may
       // leave it 引き受け待ち; the assignee acting (「引き受ける」) accepts. A correction of words (件名・目的を直す,
@@ -637,7 +655,7 @@ export function acting(ctx: EngineContext) {
       if (expected !== current.version) return conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT', { version: current.version })
       // A correction that changes nothing (the same 件名, the same 目的): no entry, no new version, not one of the turn's.
       if (isCorrection(action) && changes.length === 0) {
-        const unchanged = { record: summaryOf(records, row.id), entry: null }
+        const unchanged = { record: summaryOf(records, row.id, reader), entry: null }
         return ok({ unchanged, write: () => true, finish: async () => unchanged })
       }
       return ok({
@@ -646,6 +664,8 @@ export function acting(ctx: EngineContext) {
           // The run's fence again, after the awaits above (attached files): a stop or a re-claim meanwhile writes nothing.
           const fenced = runFenceRefusal(deps, member, actor)
           if (fenced) return fenced
+          // The AI's token too, a consultation's included (authorization review follow-up round 3, Codex round 1).
+          if (actorGone(actor)) return credentialGone()
           // The member's setting again, after those awaits: turned off meanwhile, nothing is written.
           if (askedNeedsSetting && deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, expected)) return false
@@ -666,7 +686,19 @@ export function acting(ctx: EngineContext) {
           if (action.historyLine) historyLine(member, row, action.label, actor, note, at)
           // A lane's reaction to the action (plan C5), after it was written.
           await ctx.afterAction(member, actor, { recordId: row.id, type: row.type, action: actionName, toState: nextState })
-          return { record: summaryOf(records, row.id), entry }
+          // The answer is read for the member as they are now, after those awaits (second authorization review, Codex
+          // round 1): their role and the reader again; the record no longer theirs to read → null (`goneAfterWrite`).
+          const role = deps.roleOf(member.companyId, member.userId)
+          const now = role === null ? null : open({ ...member, role })
+          const rowNow = now?.records.byIds([row.id])[0]
+          if (!now || !rowNow || rowNow.removedAt !== null || !now.reader.record(rowNow)) return null
+          // The answer's entry as this member may see it: a changed link's other targets they do not read now left
+          // out (records.md "Links in 経緯 and versions"; what was written is unchanged).
+          // A source's value in the entry by the source's readers now, as 経緯 shows it (source-fields.ts; Codex round 2).
+          const sources = sourceFieldsView(now.records, now.reader)
+          if (!nextLinks) return { record: summaryOf(now.records, row.id, now.reader), entry: sources.entry(row, entry) }
+          const shown = linksShown(member.userId, row, [entry], nextLinks, now.reader, now.records)
+          return { record: summaryOf(now.records, row.id, now.reader), entry: sources.entry(row, scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] }) }
         },
       })
   }

@@ -52,6 +52,8 @@ export interface RunSubjectResolution {
   pin: PluginStepProcedurePin | null
   /** A job's occurrence (B PR 5a): the job version the run is pinned to, kept in the run's procedure. */
   job?: { id: string; version: number; fingerprint: string }
+  /** An outside work's run: the business plugin and connector it runs on, kept in the run's procedure (`AiRunProcedure.uses`). */
+  uses?: { pluginId: string; fingerprint: string }
 }
 
 /** A run as the subject's in-transaction hooks see it (B PR 5a). */
@@ -70,6 +72,8 @@ export interface RunSubjectRun {
   subject: RunSubject
   step: string
   createdAt: string
+  /** Where a finished run went (`afterFailed` only: `retry_later`, `waiting_person`, `waiting_reconcile`…). */
+  state?: string
 }
 
 export type RunSubjectAnswer<Refused> = { ok: true; value: RunSubjectResolution } | Refused
@@ -98,6 +102,11 @@ export interface RunSubjects<Refused> {
    * nothing to take (records).
    */
   claimed?(member: RunSubjectMember, run: RunSubjectLiveRun, asked?: RunSubject): Refused | null
+  /**
+   * In the claim's transaction, **before any run of the subject is looked at or changed**: the subject's refusal, if
+   * any (an outside work another member took meanwhile: outside-works.md "The handover"). Synchronous, reads only.
+   */
+  claiming?(member: RunSubjectMember, subject: RunSubject): Refused | null
   /**
    * In the finish's transaction, after the run's next state was written: what the subject does with it
    * (a job's occurrence ends `done` / `nothing` with its one やること, or `needs_person`). `body` is the

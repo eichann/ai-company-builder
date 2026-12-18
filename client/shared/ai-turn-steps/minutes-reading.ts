@@ -20,12 +20,12 @@ export function autoMinutesFirstMessage(base: string, version: number | null): s
     '自動で進めるときの決まり：',
     '- 読み始めの印（meeting__start_reading）はアプリがつけました。もう一度つけないでください。',
     ...(version !== null
-      ? [`- 読み始めの印をつけたあとの会議の version は ${version} です。会議の操作（meeting__finish_reading など）の expectedVersion にはこれを使い、minutes_link_bundle でまとまりをつないだら、その答えの version を使ってください。`]
+      ? [`- 読み始めの印をつけたあとの会議の version は ${version} です。会議の操作（meeting__finish_reading など）の expectedVersion にはこれを使ってください。`]
       : ['- 会議の操作（meeting__finish_reading など）の expectedVersion には、minutes_read の答えの version を使ってください。']),
     '- 「ほかの人が先に変えました」と断られたら、その答えの version でもう一度だけ試してください。',
     '- 議事録が分かれて渡されたとき（答えの more が true）は、最後の part まで全部読んでから出力を作ってください。途中で読めなかったことにはしないでください。',
     '- 議事録が長すぎて途中や最後を渡せなかったと答えにあるときは、読めたところで出力を作り、要約とお願いに、読めなかったところを答えにある書き方（「議事録が長すぎて、途中（全体のおよそ ◯%〜◯% のところ）を読めませんでした」または「議事録が長すぎて、最後まで読めませんでした」）で書いてください。',
-    '- どのまとまり（案件など）の会議か決まらないときや私に聞きたいことがあるときは、作業を止めずに、最後に私へのお願いとしてまとめてください。',
+    '- 会議を案件などのまとまりにつなぐことは、AI はしません（つなぐのは私が画面で選んだときだけです）。私に聞きたいことがあるときは、作業を止めずに、最後に私へのお願いとしてまとめてください。',
     '- 最後に必ず meeting__finish_reading（読めなかったときは meeting__fail_reading）にしてください。',
   ].join('\n')
 }
@@ -42,7 +42,7 @@ export const minutesReading = {
   tools: {
     // Deliberately no records_get: the run reads only its meeting (versions come from the answers).
     recordTools: [
-      'minutes_read', 'minutes_link_bundle', 'meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading',
+      'minutes_read', 'meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading',
       'records_create', 'decisions_record', 'mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show',
     ],
     // No business plugin's operations: the まとまり's part (a deal's fields, its meeting log) is the business

@@ -11,16 +11,17 @@ export interface LeftPanelParts {
   dot?: boolean
   /** The feature's own marks under the name in the destination strip (受け箱: its two counts); drawn instead of a count or dot. */
   mark?: ReactNode
-  /** Shows the company's things, not the department's: it stays usable over a department not downloaded here. */
-  companyWide?: boolean
   /** false = no tab; a remembered id of a hidden panel opens the default one. */
   visible?: boolean
   /** Extra classes on the panel's container. */
   className?: string
   /** Its tab was clicked (the search panel focuses its box). */
   onOpen?: () => void
-  /** The content. An extension's panel is the app's isolated frame, never the extension's own code. */
-  render: () => ReactNode
+  /**
+   * The content (absent only for a `'chat'` place, which has none of its own: the consultation fills the screen). An
+   * extension's panel is the app's isolated frame, never the extension's own code.
+   */
+  render?: () => ReactNode
   /** Shown while the pointer rests on (or the keyboard is on) the tab: a plugin's peek, drawn by the core. */
   peek?: () => ReactNode
 }
@@ -43,13 +44,4 @@ export function shownPanels(panels: ReadonlyArray<LeftPanel>): LeftPanel[] {
 export function resolveLeftPanel(id: string | null | undefined, panels: ReadonlyArray<LeftPanel>): string | null {
   const shown = shownPanels(panels)
   return shown.find(panel => panel.id === id)?.id ?? shown[0]?.id ?? null
-}
-
-/**
- * About how wide the tab strip must be to show every tab side by side, icon and name on one line
- * (13 px a character, the icon, padding). Narrower than this, each tab stacks its name (11 px)
- * under its icon; the name is always shown, never broken across lines.
- */
-export function tabStripWidth(panels: ReadonlyArray<Pick<LeftPanel, 'title' | 'badgeCount' | 'dot'>>): number {
-  return panels.reduce((w, p) => w + 20 + 16 + (p.title ? 6 + [...p.title].length * 13 : 0) + (p.badgeCount ? 24 : p.dot ? 12 : 0), 0)
 }

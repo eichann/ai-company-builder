@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { companiesApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
-import { NOT_A_MEMBER_YET, offersCompanyCreation } from '@/lib/company-creation'
+import { NOT_A_MEMBER_YET, offersCompanyCreation, STARTING_SHAPES, STARTING_SHAPE_IDS, type StartingShape } from '@/lib/company-creation'
 import { FOLDER_KIND_CHOICES, FOLDER_KIND_HINT } from '@/lib/company-folder'
 import type { CompanyFolderKind } from '../../../../../shared/core/company-folder'
 import { describeError } from '@/lib/errors'
@@ -33,6 +33,8 @@ function NewCompanyForm() {
   const [name, setName] = useState('')
   // Today's kind unless the operator chooses otherwise (owner decision 2026-11-07).
   const [folderKind, setFolderKind] = useState<CompanyFolderKind>('git')
+  // 「最初の形」 (design 4-2): the design's sample starts on 業務に集中; 全部使う is what every company had until now.
+  const [shape, setShape] = useState<StartingShape>('focus')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -41,8 +43,8 @@ function NewCompanyForm() {
     setError(null)
     setBusy(true)
     try {
-      // The server derives a unique URL slug from the name.
-      const company = await companiesApi.create(name.trim(), undefined, folderKind)
+      // The server derives a unique URL slug from the name, and stores the shape with the company (or makes neither).
+      const company = await companiesApi.create(name.trim(), undefined, folderKind, shape)
       // The first company of a fresh server: its creator may not make another.
       await refresh()
       router.push(`/companies/${company.id}`)
@@ -104,6 +106,17 @@ function NewCompanyForm() {
                 ))}
               </div>
               <p id="folder-kind-hint" className="text-xs text-muted-foreground">{FOLDER_KIND_HINT}</p>
+            </fieldset>
+            <fieldset className="grid gap-2">
+              <legend className="mb-2 text-body font-medium">最初に出すメニュー</legend>
+              <div role="radiogroup" aria-label="最初に出すメニュー" aria-describedby="starting-shape-hint" className="grid gap-2">
+                {STARTING_SHAPE_IDS.map((k) => (
+                  <RadioCard key={k} checked={shape === k} onSelect={() => setShape(k)} label={STARTING_SHAPES[k].label} help={STARTING_SHAPES[k].help} />
+                ))}
+              </div>
+              <p id="starting-shape-hint" className="text-small text-muted-foreground">
+                あとから詳しい設定の「使う機能」で1つずつ変えられます。メンバーも、自分の設定で出す・出さないを選べます。
+              </p>
             </fieldset>
             {error && (
               <Callout variant="danger">

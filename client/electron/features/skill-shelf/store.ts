@@ -36,6 +36,7 @@ import {
   shelfRequestOf, shelfTargets, shelfVersionOf, type KeptAside, type ShelfDelivery, type ShelfPublishing, type ShelfRequestMark, type SkillShelfMark, type SkillShelfRequestInfo,
 } from '../../../shared/skill-shelf'
 import { isSkillArtifactPath } from '../../../shared/skill-leftovers'
+import { readVerifiedDir, readVerifiedFile } from '../../verified-files'
 import { backupStamp } from '../../../shared/editor-disk-state'
 import { sha256Hex, type ShelfClient, type ShelfFile } from './client'
 import type { BackupReason } from '../../../shared/backup-reasons'
@@ -112,23 +113,39 @@ function wellFormed(item: ManagedItem): boolean {
   return JSON.stringify(item.paths) === JSON.stringify(shelfTargets(item)) && Array.isArray(item.taken) && item.taken.every(rel => item.paths.includes(rel))
 }
 
-/** Every file of a folder, junk left out; null when something in it is a link or it cannot be read. */
-export async function readSkillFolder(folder: string): Promise<Array<{ path: string; bytes: Buffer }> | null> {
+async function walkSkillFolder(folder: string, read: {
+  dir: (p: string) => Promise<fs.Dirent[]>
+  file: (p: string) => Promise<Buffer>
+}): Promise<Array<{ path: string; bytes: Buffer }> | null> {
   const found: Array<{ path: string; bytes: Buffer }> = []
   async function walk(dir: string, rel: string): Promise<boolean> {
-    for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
+    for (const entry of await read.dir(dir)) {
       if (isNotSkillContent(entry.name, entry.isDirectory() || entry.isSymbolicLink())) continue
       const childRel = rel ? `${rel}/${entry.name}` : entry.name
-      if (entry.isDirectory()) { if (!await walk(path.join(dir, entry.name), childRel)) return false } else if (entry.isFile()) found.push({ path: childRel.normalize('NFC'), bytes: await fs.promises.readFile(path.join(dir, entry.name)) })
+      if (entry.isDirectory()) { if (!await walk(path.join(dir, entry.name), childRel)) return false } else if (entry.isFile()) found.push({ path: childRel.normalize('NFC'), bytes: await read.file(path.join(dir, entry.name)) })
       else return false
     }
     return true
   }
+  return await walk(folder, '') ? found : null
+}
+
+/** Every file of a folder, junk left out; null when something in it is a link or it cannot be read. */
+export async function readSkillFolder(folder: string): Promise<Array<{ path: string; bytes: Buffer }> | null> {
   try {
-    return await walk(folder, '') ? found : null
+    return await walkSkillFolder(folder, { dir: p => fs.promises.readdir(p, { withFileTypes: true }), file: p => fs.promises.readFile(p) })
   } catch {
     return null
   }
+}
+
+/**
+ * `readSkillFolder` for files that leave this computer for another person (「管理する人に頼む」): each folder and
+ * file opened bound to what was looked at (verified-files.ts) — one swapped for a link meanwhile, or a hard-linked
+ * file, throws (HARD_LINK_MESSAGE / MOVED_MESSAGE); null as `readSkillFolder` for a link found in it.
+ */
+export function readSkillFolderBound(folder: string): Promise<Array<{ path: string; bytes: Buffer }> | null> {
+  return walkSkillFolder(folder, { dir: readVerifiedDir, file: readVerifiedFile })
 }
 
 const hashed = (files: Array<{ path: string; bytes: Buffer }>) => shelfVersionOf(files.map(f => ({ path: f.path, sha256: sha256Hex(f.bytes) })), sha256Hex)
@@ -247,7 +264,7 @@ export class PartialMove extends Error {
  * (`moved`: those before it, which stay in the backup, named in its `_metadata.json`); the
  * folders made only for the failed one are taken away again, empty.
  */
-function moveToBackup(root: string, reason: BackupReason, rels: readonly string[], at: Date): string | 'backups' {
+export function moveToBackup(root: string, reason: BackupReason, rels: readonly string[], at: Date): string | 'backups' {
   const backups = path.join(root, '.backups')
   try {
     if (!fs.lstatSync(backups).isDirectory()) return 'backups'
@@ -744,7 +761,11 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
      * department (a text the file does not match is left out), the rule files, and Codex's root
      * mark when it is there. Undefined: nothing delivered here.
      */
-    turn(companyId: string, root: string, departmentFolder: string | undefined): { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined {
+    /**
+     * The texts for a turn: the company's, and those of `departmentFolders` (one folder, or the departments the member's
+     * 所属 decided — `instructionDepartments`, `features/chat/server-config.ts`), each once, in the order given.
+     */
+    turn(companyId: string, root: string, departmentFolders: string | readonly string[] | undefined): { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined {
       const manifest = currentOf(companyId, root)
       if (!manifest || manifest.items.length === 0) return undefined
       const textOf = (folder: string | null): string | undefined => {
@@ -754,11 +775,11 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
         return version === item.version ? item.text : undefined
       }
       const company = textOf(null)
-      const folder = departmentFolder?.normalize('NFC')
-      const departmentText = folder ? textOf(folder) : undefined
-      const ruleFiles = manifest.items.filter(i => i.kind === 'rule' && (!i.department || i.department.folder === folder)).flatMap(i => i.paths)
+      const folders = [...new Set((typeof departmentFolders === 'string' ? [departmentFolders] : departmentFolders ?? []).map(f => f.normalize('NFC')))]
+      const departments = folders.flatMap(folder => { const text = textOf(folder); return text ? [{ folder, text }] : [] })
+      const ruleFiles = manifest.items.filter(i => i.kind === 'rule' && (!i.department || folders.includes(i.department.folder))).flatMap(i => i.paths)
       return {
-        instructions: shelfInstructionsPrompt({ company, department: departmentText && folder ? { folder, text: departmentText } : undefined }),
+        instructions: shelfInstructionsPrompt({ company, departments }),
         ruleInstructions: shelfInstructionsPrompt({ ruleFiles }),
         ...(fs.existsSync(path.join(root, SHELF_ROOT_MARKER)) ? { rootMarker: SHELF_ROOT_MARKER } : {}),
       }

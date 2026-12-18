@@ -372,6 +372,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   const outsideWorks = deps.jobs ? createOutsideWorkRuns({
     session, hold, confirm, finishRun, clockStamp: stamp, deviceId: deps.deviceId, stopTurn: deps.jobs.stopTurn,
     holds: (companyId, key, handle) => held.get(heldKey(companyId, key)) === handle,
+    // The plugin's procedure of the pinned version, from the package this PC keeps (a company Skill is never one here).
+    readProcedure: (companyId, pin, file) => deps.readProcedure?.(companyId, pin, file, null) ?? Promise.resolve(null),
   }) : null
 
   return {

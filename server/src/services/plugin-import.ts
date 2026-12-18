@@ -25,12 +25,15 @@ import { RECORD_ID_RE } from '../../shared/core/records'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire, WireFilter } from '../ports/connector-wire'
+import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { EXTERNAL_ID_RE, type ConnectorCall, type ConnectorResult, type PluginConnector } from './plugin-connector'
+import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type ConnectorCall, type ConnectorResult, type Precheck, type PluginConnector } from './plugin-connector'
+import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin, PluginService } from './plugins'
-import { recordReader } from './record-access'
+import { readsRecordNow, recordReader } from './record-access'
 import type { ExternalRecordWriter } from './record-engine'
+import { actorGone } from './record-engine/types'
 import { RECORD_NOT_FOUND } from './records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
 import { outsideName, outsideWords } from './outside-words'
@@ -41,6 +44,7 @@ const MAX_CONTACTS = 20
 
 export interface PluginImportDeps {
   companyData: CompanyDataSource
+  transactions: Transactions
   clock: Clock
   ids: IdGenerator
   plugins: PluginService
@@ -56,7 +60,7 @@ import type { ImportObjectReport, ImportReport } from '../../shared/types/plugin
 export type { ImportObjectReport, ImportReport }
 
 export function createPluginImportService(deps: PluginImportDeps) {
-  const { companyData, clock, plugins, connector, writer, wire } = deps
+  const { companyData, transactions, clock, plugins, connector, writer, wire } = deps
   const objectOf = (body: unknown) => wire.objectOf(body)
   /** The outside property saying when an object last changed (the import's window and order). */
   const MODIFIED = wire.lastModified
@@ -67,18 +71,22 @@ export function createPluginImportService(deps: PluginImportDeps) {
    * switch), on the same connection, the records switch is on, and (for a
    * person's run) they still have the role it needs.
    */
-  function precheckFor(companyId: string, pluginId: string, connectionId: string, who: { userId: string; needsFullAccess: boolean } | null) {
-    return async (): Promise<string | null> => {
-      const now = await plugins.active(companyId, pluginId)
+  function precheckFor(companyId: string, plugin: ActivePlugin, who: { userId: string; needsFullAccess: boolean } | null): Precheck {
+    // The awaited part (the plugin still active on this connection), then the synchronous part the connector asks again
+    // right before the request leaves (plugin-connector.ts `Precheck`) — the installs as prepared included: the plugin
+    // turned off or its connection renewed while the host was looked up (authorization review follow-up round 3).
+    return withNow(async () => {
+      const now = await plugins.active(companyId, plugin.pluginId)
       if (!now.ok) return now.problem
-      if (now.plugin.connectionId !== connectionId) return 'connection-changed'
+      return now.plugin.connectionId !== plugin.connectionId ? 'connection-changed' : null
+    }, () => {
       if (!companyData.forCompany(companyId).records.settings().enabled) return 'records-off'
       if (who) {
         const role = deps.roleOf(companyId, who.userId)
         if (role === null || (who.needsFullAccess && !hasFullAccess(role))) return 'not-allowed'
       }
-      return null
-    }
+      return installsAsPrepared(companyData.forCompany(companyId).plugins, plugin)
+    })
   }
 
   /**
@@ -86,7 +94,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
    * bound on first sight; another account → refused (a new connection is an
    * owner/admin's decision). Returns the account id or why not.
    */
-  async function verifyAccount(companyId: string, plugin: ActivePlugin, precheck: () => Promise<string | null>): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }> {
+  async function verifyAccount(companyId: string, plugin: ActivePlugin, precheck: Precheck): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }> {
     if (!plugin.manifest.accountInfo) return { ok: true, accountId: plugin.accountId ?? '-' }
     const r = await connector.call(companyId, plugin, { endpoint: 'account_info' }, precheck)
     if (!r.ok) return { ok: false, reason: r.reason }
@@ -94,6 +102,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (!seen || !EXTERNAL_ID_RE.test(seen)) return { ok: false, reason: 'account-unreadable' }
     if (plugin.accountId === seen) return { ok: true, accountId: seen }
     if (plugin.accountId === null) {
+      // The first bind is a write after the answer's await: the caller's right asked again first (`stillWrites`).
+      const stop = stillWrites(precheck)
+      if (stop) return { ok: false, reason: stop }
       const repo = companyData.forCompany(companyId).plugins
       const at = clock.now()
       // The connection and its account are the connector's (shared by every business plugin using it).
@@ -139,35 +150,52 @@ export function createPluginImportService(deps: PluginImportDeps) {
       return null
     }
     const updatedAt = typeof item.properties[MODIFIED] === 'string' ? item.properties[MODIFIED] as string : null
-    const result = writer.apply(companyId, {
-      recordId: existing?.recordId ?? null,
-      type: plugin.manifest.objects[object].recordType as string,
-      folder: plugin.mapping.objects[object]?.visibleToFolder ?? null,
-      title: typeof title === 'string' ? title : null,
-      fields: fields as Record<string, LedgerValue>,
-      links,
-      action: `${plugin.pluginId}.import`,
-      source: plugin.pluginId,
-      receipt: receiptOf(plugin, accountId, object, item.id, updatedAt),
+    // One transaction: the audience is the one in force when the record is written (plugins.md "Who sees its records").
+    const result = transactions.run(() => {
+      const r = writer.apply(companyId, {
+        recordId: existing?.recordId ?? null,
+        type: plugin.manifest.objects[object].recordType as string,
+        folder: plugin.mapping.objects[object]?.visibleToFolder ?? null,
+        audience: pluginAudience(companyData.forCompany(companyId), plugin.pluginId),
+        title: typeof title === 'string' ? title : null,
+        fields: fields as Record<string, LedgerValue>,
+        links,
+        action: `${plugin.pluginId}.import`,
+        source: plugin.pluginId,
+        receipt: receiptOf(plugin, accountId, object, item.id, updatedAt),
+      })
+      if (!r.ok) return r
+      repo.saveLink({
+        pluginId: plugin.pluginId, connectionId: plugin.connectionId, accountId, object, externalId: item.id,
+        recordId: r.recordId, externalUpdatedAt: updatedAt, seenAt: clock.now(),
+      })
+      return r
     })
     if (!result.ok) return null
-    repo.saveLink({
-      pluginId: plugin.pluginId, connectionId: plugin.connectionId, accountId, object, externalId: item.id,
-      recordId: result.recordId, externalUpdatedAt: updatedAt, seenAt: clock.now(),
-    })
     return { recordId: result.recordId, created: result.created, changed: result.changed }
+  }
+
+  /**
+   * An import's write after awaiting the outside: the precheck's synchronous part asked again (the one place the import
+   * asks it before `applyOne`; inventory-tested). Non-null: nothing is written.
+   */
+  function stillWrites(precheck: Precheck): string | null {
+    return precheck.now?.() ?? null
   }
 
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
   async function linkedRecords(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string, associations: Record<string, string[]>,
-    precheck: () => Promise<string | null>, cache: Map<string, string | null>,
+    precheck: Precheck, cache: Map<string, string | null>,
   ): Promise<Record<string, string[]>> {
     const type = plugin.types[plugin.manifest.objects[object].recordType as string]
     const out: Record<string, string[]> = {}
     for (const [linkName, rule] of Object.entries(plugin.mapping.objects[object]?.links ?? {})) {
-      const target = type?.links[linkName]?.target
-      const targetObject = Object.entries(plugin.manifest.objects).find(([, o]) => o.recordType === target)?.[0]
+      const link = type?.links[linkName]
+      // A link to an interface names no type: it is never one object's record type. (Before 2026-12-13 it matched a type
+      // that happened to share the interface's written name, so renaming the interface would have changed the import.)
+      const target = link && !link.targetIsInterface ? link.target : undefined
+      const targetObject = target === undefined ? undefined : Object.entries(plugin.manifest.objects).find(([, o]) => o.recordType === target)?.[0]
       if (!targetObject || !plugin.mapping.objects[targetObject] || !plugin.manifest.objects[targetObject].endpoints.get) continue
       const ids: string[] = []
       for (const externalId of (associations[rule.fromAssociation] ?? []).slice(0, 20)) {
@@ -175,7 +203,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!cache.has(key)) {
           const r = await connector.call(companyId, plugin, { endpoint: 'get', object: targetObject, id: externalId, query: wire.getQuery({ properties: propertiesOf(plugin, targetObject) }) }, precheck)
           const item = r.ok ? objectOf(r.body) : null
-          cache.set(key, item ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null)
+          // Written only while the run may still write, asked after the answer's await (`stillWrites`).
+          cache.set(key, item && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null)
         }
         const recordId = cache.get(key)
         if (recordId) ids.push(recordId)
@@ -186,7 +215,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
   }
 
   async function importObject(
-    companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: () => Promise<string | null>,
+    companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck,
     deadline: number, cache: Map<string, string | null>,
   ): Promise<{ report: ImportObjectReport; stop: { status: ImportReport['status']; reason: string } | null }> {
     const rule = plugin.mapping.objects[object]
@@ -196,6 +225,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (rule.import.updatedWithinDays !== null) {
       filters.push({ property: MODIFIED, is: 'at-least', value: String(clock.nowMs() - rule.import.updatedWithinDays * 86_400_000) })
     }
+    // Links to an interface are never in `rule.links` (`interfaceLinks`, plugin-mapping.ts): none asks for a get per record.
     const hasLinks = Object.keys(rule.links).length > 0
     let after: string | null = null
     for (;;) {
@@ -224,6 +254,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
           if (!got.ok && got.kind === 'not-sent') return { report, stop: { status: 'stopped', reason: got.reason } }
           if (full) links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache)
         }
+        // The page was awaited (and each object's get): the run's right asked again before anything of it is written —
+        // the person demoted, the plugin turned off or its connection renewed meanwhile → the run stops, nothing applied.
+        const stop = stillWrites(precheck)
+        if (stop) return { report, stop: { status: 'stopped', reason: stop } }
         const done = applyOne(companyId, plugin, accountId, object, item, links, report)
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
         if (done.created) report.created++
@@ -256,11 +290,16 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const report: ImportReport = { status: 'complete', reason: null, objects: {}, startedAt, finishedAt: startedAt }
       try {
         const plugin = active.plugin
-        const precheck = precheckFor(companyId, pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: true })
+        const precheck = precheckFor(companyId, plugin, { userId: member.userId, needsFullAccess: true })
         const account = await verifyAccount(companyId, plugin, precheck)
+        // The account was awaited: the run's right asked again before the types are stored (`stillWrites`).
+        const stop = account.ok ? stillWrites(precheck) : null
         if (!account.ok) {
           report.status = account.reason === 'account-changed' ? 'failed' : 'stopped'
           report.reason = account.reason
+        } else if (stop) {
+          report.status = 'stopped'
+          report.reason = stop
         } else {
           storeBusinessTypes(companyData, companyId, plugin.types, startedAt)
           const cache = new Map<string, string | null>()
@@ -290,7 +329,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
      * when the AI reads it, P6). Only a record the member may read; nothing is
      * asked outside for any other (review §5.1: no read by outside id).
      */
-    async refreshRecord(member: Member, pluginId: string, recordId: string, precheck?: () => Promise<string | null>): Promise<Outcome<{ recordId: string; version: number; changed: boolean; accountId: string; external: { object: string; externalId: string; properties: ExternalProperties } }>> {
+    async refreshRecord(member: Member, pluginId: string, recordId: string, precheck?: () => Promise<string | null>, actor?: { held?: () => boolean }): Promise<Outcome<{ recordId: string; version: number; changed: boolean; accountId: string; external: { object: string; externalId: string; properties: ExternalProperties } }>> {
       const handle = companyData.forCompany(member.companyId)
       const row = RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId])[0] : undefined
       const readable = row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
@@ -303,13 +342,22 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (!link || link.pluginId !== pluginId || link.connectionId !== plugin.connectionId) {
         return refuse('conflict', 'この記録は、いまの接続から取り込んだものではありません', { code: 'NOT_LINKED' })
       }
-      const check = precheck ?? precheckFor(member.companyId, pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      // Access may be taken away while the outside system answers (second authorization review #3): the record is read
+      // again, by the one read rule, before each request leaves and before anything is answered.
+      // The AI's token too, when an AI asked (`actorGone`; Codex follow-up round 3).
+      const readsNow = () => !actorGone(actor) && readsRecordNow(handle, member, recordId, deps.roleOf)
+      const base = precheck ?? precheckFor(member.companyId, plugin, { userId: member.userId, needsFullAccess: false })
+      const check = withNow(base, () => (base as Precheck).now?.() ?? (readsNow() ? null : 'not-allowed'))
       const account = await verifyAccount(member.companyId, plugin, check)
+      if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       if (!account.ok) return refuse('conflict', words.accountNotConfirmed, { code: account.reason === 'account-changed' ? 'ACCOUNT_CHANGED' : 'NOT_CONFIRMED', reason: account.reason })
       if (account.accountId !== link.accountId) return refuse('conflict', words.recordOfOtherAccount, { code: 'ACCOUNT_CHANGED' })
       const r = await connector.call(member.companyId, plugin, { endpoint: 'get', object: link.object, id: link.externalId, query: wire.getQuery({ properties: propertiesOf(plugin, link.object) }) }, check)
+      // Gone while it was asked: the ordinary missing-record answer, nothing of the outside answer (the import keeps it up to date anyway).
+      if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const item = r.ok ? objectOf(r.body) : null
       if (!item) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: r.ok ? 'unreadable-answer' : r.reason })
+      if (stillWrites(check)) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const applied = applyOne(member.companyId, plugin, account.accountId, link.object, item, {}, null)
       if (!applied) return refuse('conflict', '記録に反映できませんでした', { code: 'NOT_APPLIED' })
       const version = handle.records.states([recordId])[0]?.version ?? 0
@@ -325,7 +373,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
      * by a member in the connection's read scope, and only when the package
      * declares a `contact` object with `get`. Nothing is stored.
      */
-    async recordContacts(member: Member, recordId: string): Promise<{ ok: true; contacts: Array<{ externalId: string; email: string | null; name: string | null }> } | { ok: false; reason: string }> {
+    async recordContacts(member: Member, recordId: string): Promise<{ ok: true; contacts: Array<{ externalId: string; email: string | null; name: string | null }>; still: () => boolean } | { ok: false; reason: string }> {
       const handle = companyData.forCompany(member.companyId)
       const row = RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId])[0] : undefined
       const readable = row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
@@ -338,7 +386,13 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (link.connectionId !== plugin.connectionId) return { ok: false, reason: 'not-linked' }
       if (!plugins.readAllowed(member.companyId, member.userId, plugin.connectorId)) return { ok: false, reason: 'read-not-allowed' }
       if (!plugin.manifest.objects[CONTACT_OBJECT]?.endpoints.get) return { ok: false, reason: 'contacts-not-declared' }
-      const check = precheckFor(member.companyId, link.pluginId, plugin.connectionId, { userId: member.userId, needsFullAccess: false })
+      const base = precheckFor(member.companyId, plugin, { userId: member.userId, needsFullAccess: false })
+      // Both rights are asked before every request and before answering (Codex round 2): the connector's read and the record.
+      // The plugin and its connector still on, as prepared, on this connection (`installsAsPrepared`): a source turned off
+      // while another one was read offers nothing (authorization review follow-up round 3).
+      const mayStill = () => installsAsPrepared(handle.plugins, plugin) === null
+        && plugins.readAllowed(member.companyId, member.userId, plugin.connectorId) && readsRecordNow(handle, member, recordId, deps.roleOf)
+      const check = withNow(base, () => base.now?.() ?? (mayStill() ? null : 'not-allowed'))
       const account = await verifyAccount(member.companyId, plugin, check)
       if (!account.ok) return { ok: false, reason: account.reason }
       if (account.accountId !== link.accountId) return { ok: false, reason: 'account-changed' }
@@ -352,7 +406,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!c) return { ok: false, reason: r.ok ? 'unreadable-answer' : r.reason }
         contacts.push({ externalId, ...wire.contactOf(c.properties) })
       }
-      return { ok: true, contacts }
+      // Read from the outside system for a reader of before: handed out only while the record is still theirs to read.
+      if (!mayStill()) return { ok: false, reason: 'not-found' }
+      // `still`: the same right, for a caller that awaits something else before answering (outbound mail's sources).
+      return { ok: true, contacts, still: mayStill }
     },
 
     /** The display names of the company's connectors that can provide a record's contacts (`plugins.contactProviders`). */

@@ -100,3 +100,70 @@ export async function ensurePromisorConfig(git: SimpleGit, log: SyncLogger = con
   log.warn(`Git: partial clone had lost its promisor config, restored ${restored.join(', ')}`)
   return true
 }
+
+// ── Which server a company folder belongs to (audit 2026-12-05 High #3, residual ①) ──
+// The login's token (GIT_TOKEN) is for this computer's server only. A folder cloned from another
+// server (the app was pointed elsewhere since) must neither sync nor hand that server the token.
+
+export const OTHER_SERVER_MESSAGE = 'このフォルダは別のサーバーの会社のものです。今のサーバーでは同期できません。'
+
+// This computer's own names are one server (a development server reached as localhost or 127.0.0.1).
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/** `url` (a remote's URL; a user name in it aside) is on the server at `server`: same scheme, host and port. */
+export function onServer(url: string, server: string): boolean {
+  let a: URL
+  let b: URL
+  try {
+    a = new URL(url)
+    b = new URL(server)
+  } catch {
+    return false // scp-like ssh addresses, local paths, '': not this server
+  }
+  if (!/^https?:$/.test(a.protocol) || a.protocol !== b.protocol || a.port !== b.port) return false
+  return a.hostname === b.hostname || (LOOPBACK.has(a.hostname) && LOOPBACK.has(b.hostname))
+}
+
+/**
+ * Whether the app's git may be given `url` explicitly (first setup's clone and ls-remote): an
+ * address on this computer's server, or a local path / file URL (no credentials go anywhere).
+ */
+export function explicitRemoteAllowed(url: string, server: string): boolean {
+  if (/^file:\/\//i.test(url)) return true
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return onServer(url, server)
+  if (/^(?:[^@/\s]+@)?[^:/\s]+:/.test(url) && !/^[A-Za-z]:[\\/]/.test(url)) return false // scp-like ssh (a Windows drive is a path)
+  return true
+}
+
+/** An ssh address (`git@host:path`, `ssh://git@host/path`) of the server's host: an old clone sync moves to https. */
+function sshOnServer(url: string, server: string): boolean {
+  let host: string | null = null
+  const scp = url.match(/^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)/)
+  if (url.startsWith('ssh://')) {
+    try { host = new URL(url).hostname } catch { host = null }
+  } else if (scp) host = scp[1]
+  if (!host) return false
+  try {
+    return host.toLowerCase() === new URL(server).hostname
+  } catch {
+    return false
+  }
+}
+
+export type OriginVerdict = 'on-server' | 'other-server' | 'no-origin'
+
+/**
+ * Where origin points, from the addresses git itself would use (`git remote get-url --all origin`
+ * and `--push`: every config file and include, `insteadOf` / `pushInsteadOf` applied; run without
+ * the token, services/app-git.ts): `on-server` when every one is on `server` (an old ssh address of
+ * the server's host too: sync moves it to https before anything else; a local path or file URL, which
+ * no credentials reach); `other-server` otherwise;
+ * `no-origin` when git reported no repository or no origin (first setup, a clone, `ls-remote` by
+ * an address that came from this server).
+ */
+export function originVerdict(urls: readonly string[] | 'no-origin', server: string): OriginVerdict {
+  if (urls === 'no-origin') return 'no-origin'
+  if (urls.length === 0) return 'other-server'
+  // A local path or file URL is no server at all (the sync harness, a server on this machine): no credentials go there.
+  return urls.every(url => explicitRemoteAllowed(url, server) || sshOnServer(url, server)) ? 'on-server' : 'other-server'
+}

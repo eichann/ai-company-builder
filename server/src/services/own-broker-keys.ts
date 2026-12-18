@@ -16,7 +16,7 @@ import {
   brokerSecretLast4,
   builtinBrokerService,
   checkBrokerSecret,
-  companyKeyEligibility,
+  companyKeyPeople,
   isValidBrokerServiceName,
   parseBrokerDisplayName,
   upgradeBrokerAudience,
@@ -86,6 +86,7 @@ export function createOwnBrokerKeyService(deps: OwnBrokerKeyDeps) {
   function view(member: Member): MyBrokerKeys {
     const rows = brokerKeys.list(member.companyId)
     const departmentNames = new Map(companyData.forCompany(member.companyId).departments.list().map(d => [d.id, d.name]))
+    const person = keyBroker.personOf(member.companyId, member.userId)
     const names = [...new Set([
       ...BUILTIN_BROKER_SERVICES.map(s => s.service),
       ...keyBroker.knownServices(member.companyId),
@@ -104,7 +105,7 @@ export function createOwnBrokerKeyService(deps: OwnBrokerKeyDeps) {
           .filter(r => r.scope === 'company' && r.service === service && r.status === 'active')
           .flatMap(r => {
             const audience = upgradeBrokerAudience(parseJson<unknown>(r.audience, null))
-            if (companyKeyEligibility(audience, member.userId) === null) return []
+            if (companyKeyPeople(audience, person) === null) return []
             return [{
               displayName: r.displayName,
               allDepartments: audience.allDepartments,

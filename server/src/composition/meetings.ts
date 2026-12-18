@@ -28,10 +28,15 @@ export interface MeetingsWiringDeps {
   /** 「使う機能」 会議と議事録 / プロジェクト (records.md "Features on and off"). */
   meetingsOn: (companyId: string) => boolean
   projectsOn: (companyId: string) => boolean
+  /** The member's own 会議 (「使う記録」, tasks.md). */
+  meetingsRunFor: NonNullable<MinutesServiceDeps['runsFor']>
+  typesNotSuggested: NonNullable<MinutesServiceDeps['typesNotSuggested']>
   resolveAddress: NonNullable<MinutesServiceDeps['resolveAddress']>
   afterAction: NonNullable<MinutesServiceDeps['afterAction']>
   readingAskedAgain: NonNullable<MinutesServiceDeps['readingAskedAgain']>
   readingClaimed: NonNullable<MinutesServiceDeps['readingClaimed']>
+  /** The company's own holidays (task settings), for the free-slot rule's busy answer. */
+  holidaysOf: (companyId: string) => readonly string[]
 }
 
 export function wireMeetings(deps: MeetingsWiringDeps) {
@@ -43,7 +48,9 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
   const minutes = createMinutesService({
     ...shared,
     enabled: deps.meetingsOn,
+    runsFor: deps.meetingsRunFor,
     projectsOn: deps.projectsOn,
+    typesNotSuggested: deps.typesNotSuggested,
     writer: serviceRecords,
     meetings: deps.roleProviders.meetings,
     tokenDigest: sha256TokenDigest,
@@ -73,6 +80,7 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
     clock: shared.clock,
     reader: deps.roleProviders.calendar,
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    holidaysOf: deps.holidaysOf,
   })
 
   return { minutes, calendar }

@@ -200,6 +200,13 @@ export interface RecordSummary {
    */
   membersOnly?: true
   /**
+   * Read only as 「送ったことだけ」 (a sent mail, its 「やりとり」 or a 返事のお願い made from it under 当事者だけ（チームには送ったことだけ）,
+   * outbound-mail.md "Who reads a sent mail"): `title` is `mailStubTitle(type)`, `summary` empty, `fields` only who sent it,
+   * when and by which channel (`MAIL_STUB_FIELDS`), `reducedNotice` the sentence to show. Absent for every other record.
+   */
+  reduced?: true
+  reducedNotice?: string
+  /**
    * 「あなたの番」 and 「AI の番」 only: the absent member this item waits for,
    * when it is in the caller's list as their delegate (代わりの人,
    * records.md "Absence and the delegate"). Absent otherwise.
@@ -221,9 +228,14 @@ export interface RecordSummary {
 }
 
 export interface RecordQueryResult {
-  /** Every match the caller may read (not only this page). */
+  /** Every match the caller may read (not only this page) — with `more`, only those found within the scan budget. */
   total: number
   records: RecordSummary[]
+  /**
+   * 「続きあり」 (additive, 2026-12-13): the server's scan budget ran out before every candidate was read (or, for
+   * 「あなたの番」 / 「AI の番」, more wait than the page holds); `total` is then not a full count. Absent = complete.
+   */
+  more?: true
 }
 
 /**
@@ -254,8 +266,10 @@ export interface RecordFindHub {
 
 /** `POST /records/find { text, today }`. */
 export interface RecordFindResult {
-  /** Every readable match (hits holds the newest 200). */
+  /** Every readable match (hits holds the newest 200) — with `more`, only those found within the scan budget. */
   total: number
+  /** 「続きあり」 (additive): the scan budget ran out first; `total` is not a full count. Absent = complete. */
+  more?: true
   hits: RecordFindHit[]
   /** Hits that are a 相手 or a 案件 whose name holds the words (at most 5). */
   hubs: RecordFindHub[]
@@ -370,6 +384,38 @@ export interface RecordDetail {
    * `links`, keyed by its id — who may confirm (`DecisionCheck`). Absent from older servers.
    */
   decisionChecks?: Record<string, DecisionCheck>
+  /**
+   * 「続きあり」 (additive, 2026-12-13): `links` holds the first `MAX_NEIGHBOURS` linked records the caller reads, or those
+   * found within the scan budget; more may be linked. Absent = every readable link is there.
+   */
+  linksMore?: true
+}
+
+/** At most this many record ids in one `POST /records/topics`. */
+export const MAX_RECORD_TOPIC_IDS = 200
+
+/**
+ * One record as 「AIへの相談」 shows a consultation's topic: the record, and the 案件 it belongs to — the
+ * first outgoing `bundle` link of `GET /records/item/:id` that holds a record (so readable), else null.
+ */
+export interface RecordTopic {
+  record: RecordSummary
+  bundle: RecordSummary | null
+}
+
+/**
+ * `POST /records/topics { ids }` (any member): each asked id → its `RecordTopic`, or null when
+ * `GET /records/item/:id` would answer not found (deleted, missing or not readable — one answer).
+ * An older server has no such route (its 404 carries no `RECORDS_DISABLED` code).
+ */
+export interface RecordTopicsResult {
+  topics: Record<string, RecordTopic | null>
+}
+
+/** A record's `RecordTopic` from its `GET /records/item/:id` answer. */
+export function recordTopicOf(detail: Pick<RecordDetail, 'record' | 'links'>): RecordTopic {
+  const link = detail.links.find(l => l.direction === 'out' && l.name === 'bundle' && l.record)
+  return { record: detail.record, bundle: link?.record ?? null }
 }
 
 /**

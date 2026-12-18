@@ -32,6 +32,13 @@ export interface ThreadMessageView {
   truncated: boolean
   /** The viewing member wrote it. */
   mine: boolean
+  /**
+   * The sender is outside the company, decided by the server from what the sender cannot choose: a chat message's
+   * workspace (another one than the company's), a mail sender's address (neither a member's nor of the company's
+   * domains). Never from the name. Absent: not known (an older server, a chat message whose workspace Slack did not
+   * say); the app and the AI then show no mark. Never true for the member's own message.
+   */
+  external?: boolean
 }
 
 /** Why the thread is not shown: the member's permission, a stop, or nothing to read. */

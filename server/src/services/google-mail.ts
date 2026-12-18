@@ -23,9 +23,10 @@
  */
 import { GMAIL_ARCHIVE_BODY, GMAIL_UNARCHIVE_BODY, GMAIL_UPLOAD_SEND_PATH, googleFeaturesOff, GOOGLE_SCOPE } from '../../shared/core/google'
 import { normalizeEmail } from '../../shared/core/mail'
+import { charsetParam, decodeEncodedWords, decodeMailBytes } from '../lib/mail-charset'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
-import type { MailAddress, MailArchiver, MailInboxWatcher, MailMessage, MailRead, MailReader, MailReadFailure, MailSender, MailSenderAccount, MailSummary } from '../ports/mail'
+import type { MailAddress, MailAddressFilter, MailArchiver, MailInboxWatcher, MailMessage, MailRead, MailReader, MailReadFailure, MailSender, MailSenderAccount, MailSummary } from '../ports/mail'
 import type { GoogleResult } from './google-client'
 import type { GoogleRequester } from './google-meetings'
 
@@ -65,22 +66,6 @@ export function mailReadReasonOf(r: Extract<GoogleResult, { ok: false }>): MailR
   if (r.kind === 'refused' && (r.status === 404 || r.status === 410)) return 'not-found'
   if (r.kind === 'refused' && (r.status === 401 || r.status === 403)) return 'not-connected'
   return 'unavailable'
-}
-
-/** RFC 2047 encoded words (`=?UTF-8?B?…?=`, `=?ISO-2022-JP?B?…?=`, Q encoding) → text. Unknown charsets stay as written. */
-export function decodeEncodedWords(value: string): string {
-  return value
-    .replace(/(=\?[^?]+\?[BbQq]\?[^?]*\?=)\s+(?==\?)/g, '$1')
-    .replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (whole, charset: string, enc: string, text: string) => {
-      try {
-        const bytes = enc.toUpperCase() === 'B'
-          ? Buffer.from(text, 'base64')
-          : Buffer.from(text.replace(/_/g, ' ').replace(/=([0-9A-Fa-f]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16))), 'latin1')
-        return new TextDecoder(charset.toLowerCase()).decode(bytes)
-      } catch {
-        return whole
-      }
-    })
 }
 
 /** An address list header (`"名前" <a@b.example>, c@d.example`) → addresses (lower case), unreadable entries left out. */
@@ -156,27 +141,17 @@ export function mailSummaryOf(raw: unknown): MailSummary | null {
   }
 }
 
-function decodeData(data: string, charset: string | null): string {
-  const bytes = Buffer.from(data, 'base64url')
-  try {
-    return new TextDecoder(charset ?? 'utf-8').decode(bytes)
-  } catch {
-    return new TextDecoder('utf-8').decode(bytes)
-  }
-}
-
-function charsetOf(part: Record<string, unknown>): string | null {
-  const ct = headersOf(part).get('content-type') ?? ''
-  return /charset="?([^";\s]+)"?/i.exec(ct)?.[1]?.toLowerCase() ?? null
-}
-
-/** The first part of a MIME type in the tree (depth first), skipping attachments. */
-function findPart(part: unknown, mimeType: string): Record<string, unknown> | null {
+/**
+ * The first part of a MIME type in the tree (depth first), skipping attachments, with the charset it
+ * declares — or, when it declares none, the nearest enclosing part's or the message's (`lib/mail-charset.ts`).
+ */
+function findPart(part: unknown, mimeType: string, inherited: string | null = null): { part: Record<string, unknown>; charset: string | null } | null {
   if (!isObj(part)) return null
+  const charset = charsetParam(headersOf(part).get('content-type')) ?? inherited
   const filename = str(part.filename)
-  if (str(part.mimeType)?.toLowerCase() === mimeType && !filename && isObj(part.body) && typeof part.body.data === 'string') return part
+  if (str(part.mimeType)?.toLowerCase() === mimeType && !filename && isObj(part.body) && typeof part.body.data === 'string') return { part, charset }
   for (const child of Array.isArray(part.parts) ? part.parts : []) {
-    const found = findPart(child, mimeType)
+    const found = findPart(child, mimeType, charset)
     if (found) return found
   }
   return null
@@ -199,10 +174,10 @@ export function mailTextOf(raw: unknown, max = MAIL_TEXT_MAX): { text: string; t
   const payload = isObj(raw) ? raw.payload : null
   const plain = findPart(payload, 'text/plain')
   const html = plain ? null : findPart(payload, 'text/html')
-  const part = plain ?? html
+  const found = plain ?? html
   let text = ''
-  if (part) {
-    const decoded = decodeData((part.body as { data: string }).data, charsetOf(part))
+  if (found) {
+    const decoded = decodeMailBytes(new Uint8Array(Buffer.from((found.part.body as { data: string }).data, 'base64url')), found.charset)
     text = html ? htmlToText(decoded) : decoded
   }
   text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').normalize('NFC').trim()
@@ -229,9 +204,12 @@ export function createGoogleMail(deps: GoogleMailDeps): MailReader & MailSender 
       const max = Math.min(Math.max(Math.trunc(query.max ?? PAGE_DEFAULT), 1), PAGE_MAX)
       if (query.pageToken !== undefined && !PAGE_TOKEN_RE.test(query.pageToken)) return { ok: false, reason: 'unavailable' }
       const after = Math.max(0, Math.floor(query.afterMs / 1000))
+      // An address filter is never empty (ports/mail.ts `MailAddressFilter`); one that slips past the type
+      // narrows to nothing — `{}` would ask Gmail for every message, the member's own mail included.
+      if (query.withAddresses !== undefined && query.withAddresses.length === 0) return { ok: true, value: { messages: [], nextPageToken: null } }
       const r = await request(companyId, userId, {
         api: 'gmail', method: 'GET', path: '/gmail/v1/users/me/messages',
-        query: { q: `after:${after}`, labelIds: query.label === 'sent' ? 'SENT' : 'INBOX', maxResults: String(max), ...(query.pageToken ? { pageToken: query.pageToken } : {}) },
+        query: { q: query.withAddresses ? `after:${after} {${query.withAddresses.flatMap(a => [`from:${a}`, `to:${a}`, `cc:${a}`]).join(' ')}}` : `after:${after}`, labelIds: query.label === 'sent' ? 'SENT' : 'INBOX', maxResults: String(max), ...(query.pageToken ? { pageToken: query.pageToken } : {}) },
         scope: GOOGLE_SCOPE.gmailReadonly, operation: 'gmail.messages.list',
       })
       if (!r.ok) return { ok: false, reason: mailReadReasonOf(r) }
@@ -468,11 +446,11 @@ export function googleMailInboxSource(reader: Pick<MailReader, 'listMessages'> &
     } : {}),
   }
   const party = (a: MailAddress) => ({ address: a.email, name: a.name || null })
-  async function listAll(companyId: string, userId: string, afterMs: number, label: 'inbox' | 'sent'): Promise<{ found: MailSummary[]; cut: boolean } | null> {
+  async function listAll(companyId: string, userId: string, afterMs: number, label: 'inbox' | 'sent', withAddresses?: MailAddressFilter): Promise<{ found: MailSummary[]; cut: boolean } | null> {
     const found: MailSummary[] = []
     let pageToken: string | undefined
     do {
-      const r = await reader.listMessages(companyId, userId, { afterMs, max: PAGE_MAX, label, ...(pageToken ? { pageToken } : {}) })
+      const r = await reader.listMessages(companyId, userId, { afterMs, max: PAGE_MAX, label, ...(withAddresses ? { withAddresses } : {}), ...(pageToken ? { pageToken } : {}) })
       if (!r.ok) return null
       found.push(...r.value.messages)
       pageToken = r.value.nextPageToken ?? undefined
@@ -482,11 +460,13 @@ export function googleMailInboxSource(reader: Pick<MailReader, 'listMessages'> &
   /** The oldest time among messages listed newest first (the last one that has a time). */
   const oldestOf = (list: MailSummary[]) => list.map(m => m.receivedAt).filter((t): t is string => t !== null).at(-1) ?? null
   return {
-    async listSince(companyId, userId, since) {
+    async listSince(companyId, userId, since, withAddresses) {
+      // Narrowed to no address: nothing to read (never the whole mailbox).
+      if (withAddresses !== undefined && withAddresses.length === 0) return []
       const afterMs = Date.parse(since)
-      const received = await listAll(companyId, userId, afterMs, 'inbox')
+      const received = await listAll(companyId, userId, afterMs, 'inbox', withAddresses)
       if (!received) return 'not-connected'
-      const sent = await listAll(companyId, userId, afterMs, 'sent')
+      const sent = await listAll(companyId, userId, afterMs, 'sent', withAddresses)
       if (!sent) return 'not-connected'
       // One message once (sent to oneself: it is in both; it is ours).
       const byId = new Map<string, { m: MailSummary; outgoing: boolean }>()

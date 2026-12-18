@@ -9,6 +9,12 @@ export interface Refusal {
   ok: false
   kind: RefusalKind
   body: { error: string } & Record<string, unknown>
+  /**
+   * What already happened outside although the caller is refused the answer (second authorization review #3: access
+   * lost while a write was sent). Never part of the body: an execution run's key keeps it (`ai-runs.ts` `keyed`), so a
+   * write is never sent twice, and the approval is settled. Absent = nothing happened.
+   */
+  effect?: { state: 'done' | 'unknown'; ref: { kind: string; id: string } }
 }
 
 export type Outcome<T> = { ok: true; value: T } | Refusal

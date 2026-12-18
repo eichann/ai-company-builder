@@ -2,10 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { LanguageModel, UIMessage } from 'ai'
 import { claudeCode } from 'ai-sdk-provider-claude-code'
-import { createClaudeSteer, createTurnSteering, tapQuery } from '../electron/agents/steering'
+import { createClaudeSteer, createTurnSteering, memberSteerStatus, tapQuery } from '../electron/agents/steering'
 import { createClaudeConnection } from '../electron/agents/claude'
 import { createCodexConnection, type CodexTransport } from '../electron/agents/codex'
-import type { RpcMessage } from '../electron/agents/codex-rpc'
+import { CodexRpcUnanswered, type RpcMessage } from '../electron/agents/codex-rpc'
 import { agentInputMessages } from '../electron/agents/session'
 import { createChatTurns } from '../electron/chat-turns'
 import { STEER_PART_TYPE, canSteerText, MAX_STEER_LENGTH, readSteerRecord } from '../shared/steer'
@@ -87,19 +87,22 @@ test('Claude: an instruction that came too late for the turn is withdrawn and re
   const stopped = createClaudeSteer(fakeQuery())
   const waiting = stopped.target.send('a', () => {})
   stopped.close()
-  assert.equal(await waiting, 'not-delivered')
+  // The CLI already took it when the query ended: whether it was read is not known (the member's: not delivered).
+  assert.equal(await waiting, 'not-delivered-unconfirmed')
+  assert.equal(memberSteerStatus('not-delivered-unconfirmed'), 'not-delivered')
   let accepted = false
   assert.equal(await stopped.target.send('b', () => { accepted = true }), 'not-delivered')
   assert.equal(accepted, false)
 })
 
-test('Claude: a CLI without lifecycle frames cannot tell, so the instruction counts as delivered', async () => {
+test('Claude: a CLI without lifecycle frames cannot tell: delivered, unconfirmed (the member\'s steering counts it delivered)', async () => {
   const query = fakeQuery()
   const steer = createClaudeSteer(query)
   steer.observe({ type: 'system', subtype: 'init', capabilities: ['interrupt_receipt_v1'] })
   const sent = steer.target.send('続けて', () => {})
   steer.observe({ type: 'result', subtype: 'success' })
-  assert.equal(await sent, 'delivered')
+  assert.equal(await sent, 'delivered-unconfirmed')
+  assert.equal(memberSteerStatus('delivered-unconfirmed'), 'delivered')
   assert.deepEqual(query.cancelled, [])
 })
 
@@ -193,6 +196,10 @@ test('Codex: turn/steer into the active turn; a refusal is not delivered; nothin
   rpc.steerError = new Error('no active turn')
   assert.equal(await steering.send('遅い', () => accepted++), 'not-delivered')
   assert.equal(accepted, 1)
+  // Sent but never answered (a timeout, a closed connection): Codex may have taken it.
+  rpc.steerError = new CodexRpcUnanswered('timeout')
+  assert.equal(await steering.send('返事なし', () => accepted++), 'not-delivered-unconfirmed')
+  assert.equal(memberSteerStatus('not-delivered-unconfirmed'), 'not-delivered')
   rpc.onMessage({ method: 'turn/completed', params: { threadId: 'thread-a', turn: { status: 'completed' } } })
   await response
   assert.equal(await steering.send('終わった後', () => {}), 'unavailable')

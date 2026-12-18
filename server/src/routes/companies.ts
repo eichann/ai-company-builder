@@ -6,16 +6,19 @@ import { requireFullAccess, requireOwner } from '../services/access'
 import { MAX_COMPANY_NAME_LENGTH } from '../services/companies'
 import type { CompanyRow } from '../ports/companies'
 import { DEFAULT_COMPANY_FOLDER_KIND, parseCompanyFolderKind, storedCompanyFolderKind } from '../../shared/core/company-folder'
+import { isStartingShape, STARTING_SHAPE_IDS } from '../../shared/core/record-use'
 import { refusal } from './respond'
-import { companyAdmin, companyMember, serviceBody, signedIn } from './guards'
+import { changedOwnStanding, companyAdmin, companyMember, serviceBody, signedIn } from './guards'
 
 export const companiesRoute = new Hono()
 const { companies } = services
 
 const ROLE = z.enum(['owner', 'admin', 'member'])
-const CreateCompanyBody = z.object({ name: z.string().refine(v => v.trim().length > 0), slug: z.unknown().optional(), folderKind: z.unknown().optional() })
+const CreateCompanyBody = z.object({ name: z.string().refine(v => v.trim().length > 0), slug: z.unknown().optional(), folderKind: z.unknown().optional(), startingShape: z.unknown().optional() })
 /** `folderKind` other than 'git' / 'none' (shared/core/company-folder.ts). */
 const INVALID_FOLDER_KIND = { error: 'folderKind must be git or none', code: 'INVALID_FOLDER_KIND' }
+/** `startingShape` other than the shapes of shared/core/record-use.ts. */
+const INVALID_STARTING_SHAPE = { error: `startingShape must be one of ${STARTING_SHAPE_IDS.join(', ')}`, code: 'INVALID_STARTING_SHAPE' }
 
 /** A company as the API answers it: its columns camelCased, the folder kind read as the core reads it. */
 const companyView = (row: CompanyRow) => ({ ...toCamelCase(row), folderKind: storedCompanyFolderKind(row.folder_kind) })
@@ -60,9 +63,12 @@ companiesRoute.post('/', signedIn, serviceBody, async (c) => {
   // without (`none`); not changeable later.
   const folderKind = parsed.data.folderKind === undefined ? DEFAULT_COMPANY_FOLDER_KIND : parseCompanyFolderKind(parsed.data.folderKind)
   if (folderKind === null) return c.json(INVALID_FOLDER_KIND, 400)
+  // 「最初の形」: what members see before they choose, stored with the company (absent: every kind on, as before).
+  const { startingShape } = parsed.data
+  if (startingShape !== undefined && !isStartingShape(startingShape)) return c.json(INVALID_STARTING_SHAPE, 400)
 
   // All or nothing: a failed step answers 503 COMPANY_CREATION_FAILED and keeps nothing
-  const created = await companies.tryCreate(user.id, name, slug, folderKind)
+  const created = await companies.tryCreate(user.id, name, slug, folderKind, startingShape)
   if (!created.ok) return refusal(c, created)
   const company = created.value
 
@@ -153,6 +159,7 @@ companiesRoute.put('/:companyId/members/:userId/role', companyMember, serviceBod
 
   const changed = companies.changeRole(actor.value, c.req.param('userId'), role)
   if (!changed.ok) return refusal(c, changed)
+  if (changed.value.userId === member.userId) changedOwnStanding(c)
 
   return c.json({ success: true, data: changed.value })
 })
@@ -163,6 +170,7 @@ companiesRoute.delete('/:companyId/members/:userId', companyAdmin('Only owners a
 
   const removed = companies.removeMember(actor, c.req.param('userId'))
   if (!removed.ok) return refusal(c, removed)
+  if (c.req.param('userId') === actor.userId) changedOwnStanding(c)
 
   return c.json({
     success: true,

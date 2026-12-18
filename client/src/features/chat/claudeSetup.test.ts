@@ -11,5 +11,7 @@ describe('what the chat shows', () => {
     assert.equal(claudeSetupStep({ ...base, authenticated: false, signIn: { state: 'signed-out' }, signInSupported: true }), 'sign-in')
     assert.equal(claudeSetupStep({ ...base, signIn: { state: 'unknown' }, signInSupported: false }), 'ready')
     assert.equal(claudeSetupStep(base), 'ready')
+    // Signed in for the CLI, refused by Anthropic: ログインし直す.
+    assert.equal(claudeSetupStep({ ...base, authenticated: false, signIn: { state: 'rejected' }, signInSupported: true }), 'sign-in-again')
   })
 })

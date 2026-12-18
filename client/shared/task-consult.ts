@@ -37,6 +37,15 @@ export function consultationAbout(summaries: readonly ChatSessionSummary[], reco
   return (main ?? linked ?? lineage)?.id ?? null
 }
 
+/**
+ * Live consultations with the archived ones added (archive memo P2), each id once — the live one wins (one brought back
+ * a moment ago may still be listed in both) — so `consultationAbout` chooses among all of them by its usual order.
+ */
+export function withArchived(live: readonly ChatSessionSummary[], archived: readonly ChatSessionSummary[]): ChatSessionSummary[] {
+  const ids = new Set(live.map(s => s.id))
+  return [...live, ...archived.filter(s => !ids.has(s.id))]
+}
+
 /** The new consultation's title: the task's own title (not generated). */
 export function taskConsultTitle(title: string): string {
   const t = title.trim() || 'やること'

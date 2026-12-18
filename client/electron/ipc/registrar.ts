@@ -46,10 +46,36 @@ export interface IpcMainLike<HandleEvent, MessageEvent> {
   on(channel: string, listener: (event: MessageEvent, ...args: any[]) => void): unknown
 }
 
+/**
+ * Optional timing of invoke handlers (the startup timeline, services/startup-timeline.ts): while `active()`,
+ * each answered call's time in main is told by channel name only (never its arguments or result).
+ */
+export interface IpcTiming {
+  active(): boolean
+  now(): number
+  call(channel: string, durationMs: number): void
+}
+
+function timed(channel: string, handler: (...args: unknown[]) => unknown, timing: IpcTiming) {
+  return (...args: unknown[]) => {
+    if (!timing.active()) return handler(...args)
+    const start = timing.now()
+    const done = () => timing.call(channel, timing.now() - start)
+    let result: unknown
+    try { result = handler(...args) } catch (error) { done(); throw error }
+    if (result instanceof Promise) return result.finally(done)
+    done()
+    return result
+  }
+}
+
 /** Type the given ipcMain against the contract. Registers nothing by itself. */
-export function typedIpc<HandleEvent, MessageEvent>(ipcMain: IpcMainLike<HandleEvent, MessageEvent>): IpcRegistrar<HandleEvent, MessageEvent> {
+export function typedIpc<HandleEvent, MessageEvent>(ipcMain: IpcMainLike<HandleEvent, MessageEvent>, timing?: IpcTiming): IpcRegistrar<HandleEvent, MessageEvent> {
   return {
-    handle: (channel, handler) => ipcMain.handle(channel, handler as (event: HandleEvent, ...args: unknown[]) => unknown),
+    handle: (channel, handler) => {
+      const plain = handler as (event: HandleEvent, ...args: unknown[]) => unknown
+      ipcMain.handle(channel, timing ? timed(channel, plain as (...args: unknown[]) => unknown, timing) as typeof plain : plain)
+    },
     on: ((channel: string, listener: (event: MessageEvent, ...args: unknown[]) => void) => { ipcMain.on(channel, listener) }) as IpcRegistrar<HandleEvent, MessageEvent>['on'],
   }
 }

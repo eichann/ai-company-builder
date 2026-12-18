@@ -43,6 +43,20 @@ const PUBLIC_ENDPOINTS: Record<string, string> = {
   'oauth.ts GET /:provider/callback': 'the provider (Google, Slack) sends the member\'s browser back without an ACB session; the state (single use, 10 min, found only inside its own company and for that provider) is the proof',
 }
 
+/**
+ * Endpoints whose guard is `ownCredential`: they check a credential of their own, not an ACB session or a record token,
+ * so the answer gate (routes/guards.ts `answerGate`) does not run on them. `<file>` covers every endpoint of the file.
+ */
+const OWN_CREDENTIAL_NOT_GATED: Record<string, string> = {
+  'git-http.ts': 'git over HTTP: the session token in Basic auth, read by the route; a push is judged by the push checker against the rules at its own time, and a fetch streams git\'s own answer',
+  'broker-relay.ts': 'the key broker\'s relay token (key-broker.md); the outside answer is relayed as a stream',
+  'browser-plans.ts POST /browser-executions/report': 'a browser execution\'s one secret, consumed by the report itself',
+  'browser-lines.ts POST /browser-line-executions/report': 'an opened line\'s execution secret, consumed by the report itself',
+}
+
+/** Guards that ask the caller's standing again after their handler (`answerGate`). */
+const GATED: ReadonlyArray<string> = ['company', 'signed-in', 'full-access-somewhere', 'record-token']
+
 interface Endpoint { file: string; exported: string; method: string; path: string; app: Hono; guard: ReturnType<typeof guardKind> }
 
 const endpoints: Endpoint[] = []
@@ -126,4 +140,22 @@ describe('Authentication guards', () => {
     for (const e of guide) expect(e.guard, `${e.method} ${e.path}`).toBe('full-access-somewhere')
   })
 
+  it('every endpoint with a session or a record token runs the answer gate; the others are listed (routes/guards.ts answerGate)', async () => {
+    const ungated = endpoints.filter(e => e.guard !== null && !GATED.includes(e.guard) && e.guard !== 'public')
+      .map(e => `${e.file} ${e.method} ${e.path}`)
+      .filter(key => !(key in OWN_CREDENTIAL_NOT_GATED) && !(key.split(' ')[0] in OWN_CREDENTIAL_NOT_GATED))
+    expect(ungated, 'a guard of its own credential: list it with why its answer needs no gate').toEqual([])
+    const listed = new Set(endpoints.flatMap(e => [`${e.file} ${e.method} ${e.path}`, e.file]))
+    expect(Object.keys(OWN_CREDENTIAL_NOT_GATED).filter(k => !listed.has(k))).toEqual([])
+    // Each gated guard of guards.ts asks the gate right after its handler.
+    const { readFileSync } = await import('fs')
+    const src = readFileSync(join(__dirname, '../../src/routes/guards.ts'), 'utf8')
+    for (const kind of GATED) {
+      const at = src.indexOf(`tagged('${kind}'`)
+      expect(at, kind).toBeGreaterThan(0)
+      const body = src.slice(at, src.indexOf('\n  }))', at))
+      expect(body, kind).toMatch(/await next\(\)\n(\s*\/\/[^\n]*\n)*\s*await answerGate\(c, /)
+    }
+    expect([...src.matchAll(/tagged\('([\w-]+)'/g)].map(m => m[1]).sort()).toEqual([...GATED].sort())
+  })
 })

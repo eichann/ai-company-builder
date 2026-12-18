@@ -4,6 +4,7 @@ import fs from 'fs'
 import { AUTH_DB_PATH, DATA_DIR } from './config'
 import { serverAuthSettings, SIGN_IN_RATE_LIMIT } from './auth-settings'
 import { noteRequestUser } from './request-log'
+import { CLIENT_ADDRESS_HEADER } from './address-limit'
 
 // Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
@@ -47,7 +48,8 @@ export const auth = betterAuth({
   })(),
   trustedOrigins: AUTH_SETTINGS.trustedOrigins,
   // Stated rather than left to Better Auth's defaults: on in production (per client address
-  // from X-Forwarded-For, which Caddy sets), in memory (one server process).
+  // from the socket's peer or, behind a trusted proxy, X-Forwarded-For: advanced.ipAddress below), in memory
+  // (one server process).
   rateLimit: {
     enabled: AUTH_SETTINGS.production,
     storage: 'memory',
@@ -58,6 +60,9 @@ export const auth = betterAuth({
     // Auth's defaults). The desktop app reads the token with or without the prefix
     // (client/electron/services/session.ts).
     useSecureCookies: AUTH_SETTINGS.production,
+    // The client's address for the per-address limit: only the server's own answer (app.ts sets it from the socket's
+    // peer and TRUSTED_PROXIES, lib/address-limit.ts), never a forwarded header as the client sent it (audit #10).
+    ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS_HEADER] },
     // The origin check is on everywhere, also under NODE_ENV=test (Better Auth skips it there by
     // default), so tests/security/auth-origins.test.ts runs the check production runs.
     disableOriginCheck: false,
@@ -90,9 +95,15 @@ export function getUsersByIds(userIds: string[]): Map<string, { email: string; n
 }
 
 // Helper to get user from session
-export async function getUserFromRequest(request: Request): Promise<AuthUser | null> {
+/**
+ * The signed-in account of a request. `fresh`: read from the session table, not from the five-minute cookie cache —
+ * for a check made again before answering what was read meanwhile (routes/guards.ts `sessionMemberNow`: a session
+ * revoked during the read counts at once; Codex round 2).
+ */
+export async function getUserFromRequest(request: Request, options: { fresh?: boolean } = {}): Promise<AuthUser | null> {
   const session = await auth.api.getSession({
     headers: request.headers,
+    ...(options.fresh ? { query: { disableCookieCache: true } } : {}),
   })
   if (!session?.user) return null
   noteRequestUser(request, session.user.id) // the request log prints the id (lib/request-log.ts)

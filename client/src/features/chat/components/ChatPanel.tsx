@@ -12,8 +12,9 @@ import { ChatAuthChecking, ChatSetupNeeded } from './ChatAuthGate'
 import { AgentLogNotice } from './AgentLogNotice'
 import { useChatServer } from '../hooks/useChatServer'
 import { useChatTabs } from '../hooks/useChatTabs'
+import { useChatAttentionReport } from '../hooks/useChatAttentionReport'
 import { useAgentAuth } from '../hooks/useAgentAuth'
-import { getChatSession, getChatSessionSummaries, onRelayOffer, readSameMatter, settleRelay } from '../api'
+import { getArchivedChatSessionsAbout, getChatSession, getChatSessionSummaries, onRelayOffer, readSameMatter, settleRelay } from '../api'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { readRelayOffer, type RelayMark, type RelaySource } from '../../../../shared/relay'
 import { OpenRelaySourceContext } from '../relay-source-context'
@@ -27,15 +28,17 @@ import { commandArea, useCommandHandler } from '../../../shared/commands/command
 import type { CompanyFeatures } from '../../../../../shared/core/features'
 import type { AiTurnCandidate } from '../../../../shared/ai-turn-steps/types'
 import type { AiTurnItemsView } from '../../../../shared/ai-turns'
-import { consultationAbout, taskConsultFirstMessage, taskConsultPurposeTitle, taskConsultTitle } from '../../../../shared/task-consult'
+import { consultationAbout, taskConsultFirstMessage, taskConsultPurposeTitle, taskConsultTitle, withArchived } from '../../../../shared/task-consult'
 import { agentCan } from '../../../../shared/agents/registry'
 import { inlineFixMessage, type InlineFixReply } from '../../../../shared/inline-fix'
 import { useSettledConsultationsClose } from '../hooks/useSettledConsultationsClose'
+import { reportHeldConsultations } from '../heldConsultations'
 import { useAiTurnRunner } from '../hooks/useAiTurnRunner'
 import { useBehindRequests } from '../hooks/useBehindRequests'
 import { automaticConsultationsFor, consultationHoldOf, forgetAutomaticConsultations, rememberAutomaticConsultation } from '../automaticConsultationsStore'
 import { closesWhenRecordEnds, workConsultationStep } from '../aiTurns'
 import { AiTurnNotice } from './AiTurnNotice'
+import { ClaudeSignInContext } from '../claudeSignInContext'
 
 // The chat panel: one company's conversations as tabs (all mounted, only the
 // active one visible), the conversation list, and the agent settings overlay.
@@ -69,7 +72,7 @@ interface ChatPanelProps {
   listOpenAtStart?: boolean
   /**
    * The list as the frame places it (the destination frame): beside the conversation or over it, and whether it is
-   * open (the frame's state: what is beside takes room from the middle). Absent = the classic rule: the panel's own
+   * open (the frame's state: what is beside takes room from the middle). Absent = the panel's own
    * open state (`listOpenAtStart`), beside the conversation, over it in a pane under 680 px. The conversation always stays.
    */
   consultationList?: ConsultationListView
@@ -78,6 +81,11 @@ interface ChatPanelProps {
    * deleted, not one of the tabs (never remembered or closed with them). Its row opens it in this pane.
    */
   pinned?: PinnedConversation | null
+  /**
+   * The panel fills the screen (とまり's place): the pinned conversation comes to the front as it starts to (any
+   * other may then be chosen), and a conversation keeps a readable width in the middle.
+   */
+  full?: boolean
 }
 
 export interface PinnedConversation {
@@ -93,7 +101,7 @@ export interface PinnedConversation {
    * Words the member pressed to send from outside the chat (とまり's box and strip): taken by the pinned conversation
    * whether shown or not, sent as from its composer (the person's own words, T4), answered when that turn ends.
    */
-  request?: Extract<ChatInputRequest, { kind: 'pressedSend' }> | null
+  request?: Extract<ChatInputRequest, { kind: 'pressedSend' | 'appSend' }> | null
   onRequestTaken?: () => void
   /** The consultations it started: their rows in the list carry its tag (とまり's 「とまりから」). */
   started?: PinnedStarted
@@ -119,7 +127,7 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned, full = false }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
@@ -142,8 +150,15 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
 
   const { tabs, activeTabId, setActiveTabId: showTab, createNewTab: createTab, openBackgroundTab, openSession: openSessionTab, detachSession, closeTab, tabCallbacks } = useChatTabs(currentCompany?.id ?? '', paneId, t('chat.newChat'))
   // The pinned conversation is shown in place of the active tab; any tab shown or opened takes its place again.
-  const [pinnedShown, setPinnedShown] = useState(false)
+  const [pinnedShown, setPinnedShown] = useState(full)
+  const [wasFull, setWasFull] = useState(full)
+  if (wasFull !== full) {
+    setWasFull(full)
+    if (full) setPinnedShown(true)
+  }
   const showPinned = pinnedShown && !!pinned
+  // The chat's Mac notification and badge: the main window's first chat pane reports (chat-attention.ts).
+  useChatAttentionReport(currentCompany?.id, showPinned ? null : tabs.find(tab => tab.id === activeTabId)?.sessionId ?? null, paneId === 'chat')
   // Shown and really in view (not a frame that keeps the chat mounted out of sight, nor under the chat's settings): the
   // pinned conversation is told, through a mark drawn only then; its going tells false — also to a pinned one now gone.
   const pinnedShownTo = useRef<PinnedConversation['onShown']>(undefined)
@@ -203,7 +218,13 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     const recordId = focusRef.current?.recordId
     if (recordId) setStartTopics(map => ({ ...map, [tabId]: recordId }))
   }, [createNewTab, focusRef])
-  useEffect(() => publishChatPane(paneId, tabs.flatMap(tab => tab.sessionId ? [tab.sessionId] : []), id => showHere.current(id)), [paneId, tabs, showHere])
+  // …and main, which never puts one a tab holds away (features/chat-history/auto-archive.ts).
+  useEffect(() => {
+    const held = tabs.flatMap(tab => tab.sessionId ? [tab.sessionId] : [])
+    const unpublish = publishChatPane(paneId, held, id => showHere.current(id))
+    const unreport = reportHeldConsultations(companyId, paneId, held)
+    return () => { unpublish(); unreport() }
+  }, [companyId, paneId, tabs, showHere])
 
   // chat.newConsultation / chat.insertText for this pane wait here until the active tab can take them.
   const [inputRequest, setWaitingRequest] = useState<ChatInputRequest | null>(null)
@@ -218,8 +239,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     setWaitingRequest(next)
   }, [inputRequestRef])
   // A person step's procedure is the app's instruction to the AI: sent, shown only as a chip (app-instruction.ts).
-  useCommandHandler('chat.newConsultation', ({ message, title, minutesId, pluginStep }) => setInputRequest({
-    kind: 'newConsultation', message, title, minutesId, pluginStep,
+  useCommandHandler('chat.newConsultation', ({ message, title, minutesId, pluginStep, skill }) => setInputRequest({
+    kind: 'newConsultation', message, title, minutesId, pluginStep, ...(skill ? { skill } : {}),
     ...(pluginStep && message ? { instruction: { kind: 'step', recordId: pluginStep.recordId, title: title ?? '' } } : {}),
   }), { target: paneId })
   useCommandHandler('chat.insertText', ({ text }) => setInputRequest({ kind: 'insertText', text }), { target: paneId })
@@ -251,12 +272,17 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   }
   // The consultation of a record's 件 (memo 62): the record's own first, else one about a record of its origin lineage.
   // The record's own one opens at once: the lineage is read (through the server) only when it has none.
+  // Consultations put away count as well (archive memo P2): live and archived together, then today's order. When the
+  // archive cannot be read now this throws: nothing new is started (it could be a second consultation about the 件).
   const matterOf = async (recordId: string) => {
     if (!companyId) return { existing: null, summaries: [] }
-    const summaries = await getChatSessionSummaries(companyId).catch(() => [])
+    const live = await getChatSessionSummaries(companyId).catch(() => [])
+    let summaries = withArchived(live, await getArchivedChatSessionsAbout(companyId, [recordId]))
     const own = consultationAbout(summaries, recordId)
     if (own) return { existing: own, summaries }
-    return { existing: consultationAbout(summaries, recordId, await readSameMatter(companyId, recordId)), summaries }
+    const sameMatter = await readSameMatter(companyId, recordId)
+    if (sameMatter.length) summaries = withArchived(summaries, await getArchivedChatSessionsAbout(companyId, sameMatter.slice(0, 50)))
+    return { existing: consultationAbout(summaries, recordId, sameMatter), summaries }
   }
   const consultationOfMatter = async (recordId: string) => (await matterOf(recordId)).existing
   const openAboutChain = useRef<Promise<void>>(Promise.resolve())
@@ -264,7 +290,11 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   // 「相談する」 on a record: the member's most recent consultation about it, else a new one with it as the main topic.
   useCommandHandler('chat.consultAbout', async ({ recordId, title, fresh, purpose, madeAt, detail }) => {
     // A purpose (［催促の下書きを作る］, 「この作業をする」) always starts its own consultation.
-    const existing = fresh || purpose ? null : await consultationOfMatter(recordId)
+    let existing: string | null = null
+    try { existing = fresh || purpose ? null : await consultationOfMatter(recordId) } catch (error) {
+      window.alert(error instanceof Error ? error.message : '過去の相談をいまは調べられません。')
+      return false
+    }
     if (existing) { openOrFocus(existing); return }
     setInputRequest({
       kind: 'newConsultation', title: purpose ? taskConsultPurposeTitle(title, purpose) : taskConsultTitle(title), topicRecordId: recordId,
@@ -280,7 +310,12 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   useCommandHandler('chat.openAbout', ({ recordId }) => {
     // One press at a time per pane: a second press while the first still looks would otherwise open a second new one.
     const run = openAboutChain.current.then(async () => {
-      const { existing, summaries } = await matterOf(recordId)
+      let matter: Awaited<ReturnType<typeof matterOf>>
+      try { matter = await matterOf(recordId) } catch (error) {
+        window.alert(error instanceof Error ? error.message : '過去の相談をいまは調べられません。')
+        return
+      }
+      const { existing, summaries } = matter
       if (existing) {
         if (!openOrFocus(existing)) return
       } else {
@@ -347,6 +382,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     queue: aiTurnQueue,
     authMode,
     agentReady: isReady,
+    loginRejected: auth.claudeStatus?.signIn?.state === 'rejected',
     openBackgroundTab,
     closeTab,
     deliver: behind.deliver,
@@ -363,6 +399,11 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   // The layout passes a new object on every render; only its value matters.
   const departmentName = activeDepartment?.name
   const departmentFolder = activeDepartment?.folder
+  // The sign-in for a conversation whose turn Anthropic refused for its login (ClaudeLoginRejectedCard): one recheck
+  // whose identity stays, so the card asks once on arrival.
+  const latestAuth = useLatestRef(auth)
+  const recheckAuth = useCallback(() => latestAuth.current.recheck(), [latestAuth])
+  const claudeSignIn = useMemo(() => ({ status: auth.claudeStatus, root: auth.root, recheck: recheckAuth }), [auth.claudeStatus, auth.root, recheckAuth])
   const stableDepartment = useMemo(
     () => departmentName === undefined && departmentFolder === undefined ? undefined : { name: departmentName ?? '', folder: departmentFolder ?? '' },
     [departmentName, departmentFolder],
@@ -401,6 +442,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   }
 
   return (
+    <ClaudeSignInContext.Provider value={claudeSignIn}>
     <OpenRelaySourceContext.Provider value={openRelaySource}>
     <OpenConsultationContext.Provider value={id => {
       if (!currentCompany) return
@@ -409,7 +451,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
         else window.alert("この相談は削除されたか、参照できません。")
       }).catch(() => window.alert("相談を開けませんでした。"))
     }}>
-    <div ref={panelRef} className="h-full relative flex min-w-0" {...commandArea('chat', paneId)}>
+    <div ref={panelRef} className={`h-full relative flex min-w-0 ${full ? 'bg-surface' : ''}`} {...commandArea('chat', paneId)}>
       {sidebarOpen && <>
         {compact && <button aria-label="AIへの相談の一覧を閉じる" className="absolute inset-0 bg-black/20 z-20" onClick={() => setSidebarOpen(false)} />}
         <div className={compact ? 'absolute inset-y-0 left-0 z-30 shadow-xl' : 'shrink-0'} data-consultation-list={compact ? 'over' : 'beside'}>
@@ -426,7 +468,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
       </>}
 
       {/* Chat instances (all mounted, only active visible) */}
-      <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+      <div className={`flex-1 min-h-0 min-w-0 flex flex-col ${full ? 'mx-auto max-w-4xl' : ''}`}>
       {aiTurnNotice}
       <div className="flex-1 min-h-0 min-w-0 relative">
         {tabs.map((tab) => (
@@ -504,5 +546,6 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     </div>
     </OpenConsultationContext.Provider>
     </OpenRelaySourceContext.Provider>
+    </ClaudeSignInContext.Provider>
   )
 }

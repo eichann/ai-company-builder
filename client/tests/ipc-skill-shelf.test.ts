@@ -39,7 +39,7 @@ async function open(id: string, delivered: Record<string, Record<string, string>
     return { json: { success: true, data: { id: `item-${name}`, kind: 'skill', name, version: versionOf(files), files: Object.entries(files).map(([p, text]) => ({ path: p, base64: Buffer.from(text).toString('base64') })) } } }
   })
   const parent = h.companyDir(`parent-${id}`)
-  await h.invoke('fs:registerAllowedRoot', parent)
+  await h.allowRoot(parent)
   const folder = path.join(parent, id)
   assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', folder, id), { success: true })
   // The fetch runs in the background; the Skills panel hears of it by this event.
@@ -303,7 +303,7 @@ test('a rule file kept back by a file of the member\'s is said in the Skills pan
 test('a git company\'s folder: nothing is asked of the shelf, publishing, 自分用に直す and 会社の版に戻す are refused, and skills:list marks nothing', async () => {
   const folder = h.companyDir('co-git')
   commitRepo(h.base, folder, { '.claude/skills/proposal/SKILL.md': 'x\n' })
-  await h.invoke('fs:registerAllowedRoot', folder)
+  await h.allowRoot(folder)
   const skillPath = path.join(folder, '.claude/skills/proposal')
   assert.deepEqual(await h.invoke('skillShelf:publish', folder, skillPath, null), { success: false, error: SHELF_NOT_HERE_MESSAGE })
   assert.deepEqual(await h.invoke('skillShelf:editLocally', folder, skillPath), { success: false, error: SHELF_NOT_HERE_MESSAGE })

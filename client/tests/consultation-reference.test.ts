@@ -57,3 +57,18 @@ test('source reference parser supports both adapter results and rejects unrelate
  for(const output of [JSON.stringify(body),{content:[{type:'text',text:JSON.stringify(body)}]}]) assert.deepEqual(referenceFromTool('mcp__acb_consultations__read_consultation',output),{id:'source',title:'桜計画'})
  assert.equal(referenceFromTool('Read',body),undefined)
 })
+
+test('a consultation put away is found by its title only, and read in full once chosen (archive decision 3)', async t => {
+ const {service,history,add}=fixture(t)
+ add('archived','company','秘密の本文だけにある言葉')
+ assert.deepEqual(await history.archive('company',['archived']),['archived'])
+ const turn=service.forTurn('company','current')
+ // Its words in the body (or a memo) do not find it: no archived body is read to search.
+ assert.deepEqual(JSON.parse(await turn.execute('search_consultations',{query:'秘密の本文'})).results,[])
+ const byTitle=JSON.parse(await turn.execute('search_consultations',{query:'archived'}))
+ assert.deepEqual(byTitle.results.map((r:{id:string})=>r.id),['archived'])
+ const read=JSON.parse(await turn.execute('read_consultation',{id:'archived',view:'messages'}))
+ assert.match(read.content,/秘密の本文/)
+ // Reading it never brings it back to the live list.
+ assert.deepEqual(history.list('company').map(s=>s.id).includes('archived'),false)
+})

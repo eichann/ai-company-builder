@@ -1,7 +1,7 @@
 // Preview of the editor tab strip after department switches: tabs stay open
 // and tabs from another department carry a muted department label. The
 // preload API is mocked (no Electron, no file system).
-// Open /tests/editor-tabs-ui.html?theme=light|dark&dept=content|sales|company
+// Open /tests/editor-tabs-ui.html?theme=light|dark
 // (&view=external: buttons that change / delete the open file on "disk", for
 // the external-change banner — type in the editor first;
 // &view=tabs: tabs close, the last one opened is a preview tab, a long
@@ -20,7 +20,6 @@ import '../src/index.css'
 import { TabbedEditorPanel } from '../src/features/editor/components/TabbedEditorPanel'
 import { EDITOR_SELECTION } from '../src/app/editorSelection'
 import { EDITOR_REVIEW_FRAME } from '../src/app/editorReviewFrame'
-import { tabDepartmentLabels } from '../src/features/editor/editorTabs'
 import { useAppStore } from '../src/stores/appStore'
 import { useCommandHandler, useKeybindings } from '../src/shared/commands/commands'
 import { ToolRunGroup } from '../src/features/chat/components/ToolRows'
@@ -34,10 +33,6 @@ import { ResizeHandle } from '../src/features/workspace/components/ResizeHandle'
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
 const ROOT = '/Users/demo/会社'
-const departments = [
-  { id: 'content', name: 'コンテンツG', folder: 'コンテンツG' },
-  { id: 'sales', name: '営業部', folder: '営業部' },
-]
 const files: Record<string, string> = {
   [`${ROOT}/コンテンツG/台本.md`]: '# 台本\n\n第12回の構成案です。',
   [`${ROOT}/営業部/提案書.md`]: '# 提案書\n\n来期のご提案。',
@@ -207,7 +202,6 @@ Object.assign(window, { __acbExternalEdit: externalEdit, __acbExternalDelete: ex
 export function Preview() {
   // As AppShell does: shortcuts reach the focused area only.
   useKeybindings()
-  const [dept, setDept] = useState(params.get('dept') ?? 'sales')
   const [openFiles, setOpenFiles] = useState(() => Object.keys(files).filter(f => f !== SLIDES_DOC))
   const [active, setActive] = useState(htmlView ? HTML_DOC : `${ROOT}/コンテンツG/台本.md`)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -229,15 +223,9 @@ export function Preview() {
     setActive(path)
   })
   useCommandHandler('chat.insertText', ({ text }) => { inserted.push(text) }, { target: 'chat' })
-  const labels = tabDepartmentLabels(openFiles, { rootPath: ROOT, departments, selectedDeptId: dept === 'company' ? null : dept })
   return (
     <main className="min-h-screen bg-white text-gray-900 dark:bg-zinc-950 dark:text-zinc-100">
       <div className="bg-amber-50 px-4 py-2 text-xs text-amber-900">表示確認用の人工データです。</div>
-      <nav className="flex gap-1 border-b border-gray-200 px-3 pt-2 text-sm dark:border-zinc-800">
-        {[['company', '全社'], ['content', 'コンテンツG'], ['sales', '営業部']].map(([id, name]) => (
-          <button key={id} onClick={() => setDept(id)} className={`rounded-t-small px-3 py-1.5 ${dept === id ? 'border border-b-0 border-gray-200 bg-white font-medium dark:border-zinc-800 dark:bg-zinc-900' : 'text-gray-500'}`}>{name}</button>
-        ))}
-      </nav>
       {params.get('view') === 'external' && (
         <div className="flex gap-2 px-3 py-2 text-xs">
           <button data-testid="external-edit" className="rounded-small border px-2 py-1" onClick={() => externalEdit(active)}>AIがこのファイルを書き換える</button>
@@ -267,7 +255,7 @@ export function Preview() {
           <ResizeHandle label="ファイルツリーとエディタの境目" onResizeStart={() => { leftAtStart.current = leftWidth }} onResize={offset => setLeftWidth(leftAtStart.current + offset)} />
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
             <div style={{ flex: 1, minHeight: 0 }}>
-              <TabbedEditorPanel selection={EDITOR_SELECTION} reviewFrame={EDITOR_REVIEW_FRAME} openFiles={openFiles} activeFilePath={active} previewFilePath={previewTab} tabLabels={labels} onSelectFile={setActive} onCloseFile={closeFile} onPinFile={pinFile} />
+              <TabbedEditorPanel selection={EDITOR_SELECTION} reviewFrame={EDITOR_REVIEW_FRAME} openFiles={openFiles} activeFilePath={active} previewFilePath={previewTab} onSelectFile={setActive} onCloseFile={closeFile} onPinFile={pinFile} />
             </div>
             <ResizeHandle direction="vertical" label="エディタと下のパネルの境目" onResizeStart={() => {}} onResize={() => {}} />
             <div style={{ height: 40, flexShrink: 0 }} />
@@ -277,7 +265,7 @@ export function Preview() {
         </div>
       ) : (
         <div className="h-[420px] w-[760px]" style={tabsView ? { height: 420 } : undefined}>
-          <TabbedEditorPanel selection={EDITOR_SELECTION} reviewFrame={EDITOR_REVIEW_FRAME} openFiles={openFiles} activeFilePath={active} previewFilePath={previewTab} tabLabels={labels} onSelectFile={setActive} onCloseFile={closeFile} onPinFile={pinFile} />
+          <TabbedEditorPanel selection={EDITOR_SELECTION} reviewFrame={EDITOR_REVIEW_FRAME} openFiles={openFiles} activeFilePath={active} previewFilePath={previewTab} onSelectFile={setActive} onCloseFile={closeFile} onPinFile={pinFile} />
         </div>
       )}
       {htmlView && (

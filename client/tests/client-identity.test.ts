@@ -63,7 +63,7 @@ function appGitWith(repo: string, appGitDir: string, env: NodeJS.ProcessEnv) {
   const saved = process.env
   process.env = env // createGit inherits process.env when it builds the git
   try {
-    return createAppGit({ token: () => '', appGitDir: () => appGitDir }).create(repo)
+    return createAppGit({ token: () => '', serverUrl: () => '', appGitDir: () => appGitDir }).create(repo)
   } finally {
     process.env = saved
   }

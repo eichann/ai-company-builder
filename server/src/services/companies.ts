@@ -23,6 +23,7 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { RepoStore } from '../ports/repo-store'
 import type { TrackReaderChange } from './holding-tickets'
 import { DEFAULT_COMPANY_FOLDER_KIND, hasCompanyFolder, type CompanyFolderKind } from '../../shared/core/company-folder'
+import { STARTING_SHAPES, type StartingShape } from '../../shared/core/record-use'
 import { clientBuildOf, parseClientVersion, supportsAgentEvents } from '../lib/client-version'
 import { isOwner, type Member } from './access'
 import type { CompanyCreationPolicy } from './company-creation-policy'
@@ -195,7 +196,7 @@ export function createCompanyService(deps: CompanyServiceDeps) {
    * transaction must stay synchronous; nobody can reach the repository
    * before the membership row exists.
    */
-  async function tryCreate(ownerId: string, name: string, requestedSlug: unknown, folderKind: CompanyFolderKind = DEFAULT_COMPANY_FOLDER_KIND): Promise<Outcome<CompanyRow>> {
+  async function tryCreate(ownerId: string, name: string, requestedSlug: unknown, folderKind: CompanyFolderKind = DEFAULT_COMPANY_FOLDER_KIND, startingShape?: StartingShape): Promise<Outcome<CompanyRow>> {
     const id = ids.newId()
     const slug = buildUniqueSlug(name, requestedSlug, id)
     const timestamp = clock.now()
@@ -222,6 +223,9 @@ export function createCompanyService(deps: CompanyServiceDeps) {
         // minutes and tasks need it). Existing companies keep theirs; the admin console's
         // 「仕事の進め方」 has the switch (records.md "Off per company").
         companyData.forCompany(id).records.setEnabled(true, ownerId, timestamp)
+        // 「最初の形」 (shared/core/record-use.ts): the 「使う記録」 最初の値 the creator picked, with the company or not at all.
+        // None picked (an older admin console) = nothing stored: every kind on, as before.
+        if (startingShape) companyData.forCompany(id).tasks.saveCompanyRecordSwitches(JSON.stringify(STARTING_SHAPES[startingShape].defaults), ownerId, timestamp)
       })
     } catch (e) {
       logError('companies', 'failed to create the company; nothing was kept', e, { company: id })
@@ -266,8 +270,8 @@ export function createCompanyService(deps: CompanyServiceDeps) {
     tryCreate,
 
     /** tryCreate for callers without an HTTP answer (tests, scripts): throws when nothing was created. */
-    async create(ownerId: string, name: string, requestedSlug: unknown, folderKind?: CompanyFolderKind): Promise<CompanyRow> {
-      const created = await tryCreate(ownerId, name, requestedSlug, folderKind)
+    async create(ownerId: string, name: string, requestedSlug: unknown, folderKind?: CompanyFolderKind, startingShape?: StartingShape): Promise<CompanyRow> {
+      const created = await tryCreate(ownerId, name, requestedSlug, folderKind, startingShape)
       if (!created.ok) throw new Error(`Company creation failed: ${created.body.error}`)
       return created.value
     },

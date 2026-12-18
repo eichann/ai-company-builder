@@ -39,6 +39,8 @@ export interface PluginDistributionDeps {
    * work is pinned yet.
    */
   pinnedVersions?: (companyId: string, pluginId: string) => Array<{ version: string; fingerprint: string }>
+  /** The membership now (no await): a package is handed out only to a member of the company at that moment. */
+  isMember: (companyId: string, userId: string) => boolean
 }
 
 export function createPluginDistribution(deps: PluginDistributionDeps) {
@@ -72,8 +74,23 @@ export function createPluginDistribution(deps: PluginDistributionDeps) {
     return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : comparePluginVersions(a.version, b.version)))
   }
 
+  /**
+   * `pluginsFor`'s answer for one version, read in one synchronous stretch: the install is on, this version is its
+   * current or a pinned one, with that fingerprint, and the operator's stop as last read (`shelf.stoppedNow`: the stop
+   * file is awaited by `pluginsFor`, so a stop read there or by any later read counts). For a caller that awaited
+   * `pluginsFor` and must not act on what it listed before (the bridge; Codex round 1, follow-up).
+   */
+  function listedNow(companyId: string, pluginId: string, version: string, fingerprint: string): boolean {
+    const install = companyData.forCompany(companyId).plugins.installs().find(i => i.pluginId === pluginId)
+    if (!install || !install.enabled) return false
+    const wanted = install.version === version ? install.fingerprint
+      : deps.pinnedVersions?.(companyId, pluginId).find(p => p.version === version)?.fingerprint
+    return wanted === fingerprint && shelf.find(companyId, pluginId, version)?.fingerprint === fingerprint && !shelf.stoppedNow(pluginId, version)
+  }
+
   return {
     pluginsFor,
+    listedNow,
 
     /** GET …/plugins/:pluginId/package/:version — any member; only a version the policy lists now. */
     async packageFor(member: Member, pluginId: string, version: string): Promise<Outcome<PluginPackageDownload>> {
@@ -82,6 +99,10 @@ export function createPluginDistribution(deps: PluginDistributionDeps) {
       const listed = (await pluginsFor(member.companyId)).find(p => p.id === pluginId && p.version === version)
       if (!listed) return notFound
       const read = await shelf.files(member.companyId, pluginId, version)
+      // The files were awaited: still listed now (turned off, unpinned or stopped meanwhile → none) and still a member
+      // (authorization review follow-up round 3) — else the same answer as a plugin that exists nowhere.
+      if (!listedNow(member.companyId, pluginId, version, listed.fingerprint)) return notFound
+      if (!deps.isMember(member.companyId, member.userId)) return notFound
       if (!read || read.fingerprintV2 !== listed.fingerprint) return refuse('conflict', PACKAGE_CHANGED.error, { code: PACKAGE_CHANGED.code })
       return ok({
         id: pluginId, version, fingerprint: listed.fingerprint,

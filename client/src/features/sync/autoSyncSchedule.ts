@@ -107,6 +107,8 @@ export interface SyncOutcomeView {
 
 const NEEDS_MEMBER_TYPES = new Set([
   'conflict', NEEDS_MEMBER_ERROR, 'protected_config', 'write_denied', 'personal_path', 'local_only_path', 'reserved_path',
+  // Over the server's size limit: an automatic send would upload the same pack again only to be refused again.
+  'push_too_large',
 ])
 
 /** The member pressed キャンセル in a manual sync's question: "not now", not a stop. */

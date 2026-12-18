@@ -12,6 +12,7 @@
  * owner's). A record that is unreadable, missing, another company's or has no
  * 連絡 answers the same 404.
  */
+import { dmChannelOf } from '../../shared/core/thread-tidy'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { OutboundChannel, OutboundMailState } from '../../shared/types/outbound-mail'
@@ -25,7 +26,7 @@ import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { NOT_IN_STEP } from './not-in-step'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import { RECORDS_DISABLED } from './records'
 
 export const THREAD_NOT_FOUND = { error: '元の連絡が見つかりません', code: 'THREAD_NOT_FOUND' }
@@ -53,6 +54,33 @@ export function threadPointerOf(fields: Record<string, LedgerValue>): ThreadPoin
     return null
   }
   return parse(fields.thread_ref, true) ?? parse(fields.source_ref, false)
+}
+
+/** At most this many messages of one Slack DM flow are read for its card (the newest). */
+export const DM_FLOW_READ_MAX = 5
+
+/**
+ * A Slack DM 連絡 that newer DM messages joined (inbox.md "One flow, one card"): each incoming message is its own
+ * pointer (a DM is not threaded), oldest first, the newest `DM_FLOW_READ_MAX`. Empty for anything else — a thread or
+ * a mail conversation is read through its one thread pointer.
+ */
+export function dmFlowPointers(handle: ReturnType<CompanyDataSource['forCompany']>, interactionId: string, fields: Record<string, LedgerValue>): Array<Extract<ThreadPointer, { kind: 'chat' }>> {
+  if (dmChannelOf(fields.message_id) === null) return []
+  const refs = handle.inbox.messagesOf(interactionId)
+    .filter(m => m.direction === 'in' && m.sourceRef !== null)
+    .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+    .map(m => threadPointerOf({ source_ref: m.sourceRef }))
+    .filter((p): p is Extract<ThreadPointer, { kind: 'chat' }> => p?.kind === 'chat')
+  return refs.slice(-DM_FLOW_READ_MAX)
+}
+
+/**
+ * Where a reply to the 連絡 goes: a DM flow that newer messages joined → under its newest message; else (one message, a
+ * thread, a mail) the 連絡's own thread pointer, as before.
+ */
+export function replyPointerOf(handle: ReturnType<CompanyDataSource['forCompany']>, interactionId: string, fields: Record<string, LedgerValue>): ThreadPointer | null {
+  const dm = dmFlowPointers(handle, interactionId, fields)
+  return dm.length > 1 ? dm[dm.length - 1] : threadPointerOf(fields)
 }
 
 /** The mail thread's id: the pointer's own, else the one of the message it points at (read with the member's permission). */
@@ -93,6 +121,8 @@ const TEXTS: Record<ThreadChannel, Record<ThreadUnavailableReason, string>> = {
 }
 
 export interface ThreadServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   /** メールを読む (the role, routed). */
   mailReader: Pick<MailReader, 'getThread' | 'getMessage'>
@@ -105,6 +135,11 @@ export interface ThreadServiceDeps {
    * the role judges the other side. Absent: none (the answer's `writing` is null).
    */
   writingKeyOf?: (member: Member, role: 'mail' | 'chat', thread: readonly ThreadParty[]) => Promise<WritingStyleKey | null>
+  /**
+   * Is this mail address someone of the company: a member's own address or one of the company's domains (the inbox's
+   * `internalDomains`, `inbox.md`)? Decides a mail message's `external`. Absent: not known (no mark).
+   */
+  insideAddress?: (companyId: string, address: string) => boolean
 }
 
 export function createThreadService(deps: ThreadServiceDeps) {
@@ -120,7 +155,7 @@ export function createThreadService(deps: ThreadServiceDeps) {
   function interactionFor(member: Member, recordId: unknown): { record: RecordRow; interaction: RecordRow } | null {
     if (typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return null
     const handle = companyData.forCompany(member.companyId)
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const readable = (id: string | null | undefined): RecordRow | null => {
       if (!id) return null
       const row = handle.records.byIds([id])[0]
@@ -160,7 +195,8 @@ export function createThreadService(deps: ThreadServiceDeps) {
       const found = interactionFor(member, recordId)
       if (!found) return notFound()
       const { fields } = fieldsOf(handle, found.interaction.id)
-      const pointer = threadPointerOf(fields)
+      const pointer = replyPointerOf(handle, found.interaction.id, fields)
+      const dmFlow = dmFlowPointers(handle, found.interaction.id, fields)
       const channel: ThreadChannel = pointer?.kind === 'chat' || fields.channel === 'chat' || fields.channel === 'slack' ? 'chat' : 'email'
       const base = { recordId: found.record.id, interactionId: found.interaction.id, channel, replies: repliesOf(member, found.interaction.id) }
       const unavailable = (reason: ThreadUnavailableReason) => ok({
@@ -175,10 +211,24 @@ export function createThreadService(deps: ThreadServiceDeps) {
       }
 
       if (pointer.kind === 'chat') {
-        const r = await deps.chatReader.thread(member.companyId, member.userId, { channelId: pointer.channelId, threadTs: pointer.threadTs })
-        if (!r.ok) return unavailable(r.reason as ChatReadFailure)
+        // A DM flow: each message that came in there, read the same way and put in time order (its replies with it).
+        const reads = dmFlow.length > 1 ? dmFlow : [pointer]
+        const answers = []
+        for (const p of reads) {
+          const one = await deps.chatReader.thread(member.companyId, member.userId, { channelId: p.channelId, threadTs: p.threadTs })
+          if (!one.ok) return unavailable(one.reason as ChatReadFailure)
+          answers.push(one.value)
+        }
+        const seen = new Set<string>()
+        const merged = answers.flatMap(a => a.messages).filter(m => !seen.has(m.ts) && !!seen.add(m.ts))
+        const r = { value: {
+          messages: reads.length > 1 ? merged.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '')) : merged,
+          more: answers.some(a => a.more),
+        } }
+        // Outside the company: the chat service's workspace of the author (a shared channel's guest), never the name; not known → no mark.
         const messages: ThreadMessageView[] = r.value.messages.map(m => ({
           id: m.ts, fromName: m.authorName, fromAddress: null, to: [], cc: [], at: m.at, subject: null, text: m.text, truncated: m.truncated, mine: m.mine,
+          ...(m.external !== undefined ? { external: m.external } : {}),
         }))
         const writing = await writingOf(member, 'chat', r.value.messages.map(m => ({ mine: m.mine, fromAddress: null, to: [], cc: [], ...(m.external !== undefined ? { external: m.external } : {}) })))
         return ok({ thread: { ...base, messages, more: r.value.more, unavailable: null, writing } })
@@ -189,11 +239,19 @@ export function createThreadService(deps: ThreadServiceDeps) {
       const r = await deps.mailReader.getThread(member.companyId, member.userId, id.threadId)
       if (!r.ok) return unavailable(r.reason)
       const me = deps.emailOf(member.companyId, member.userId)
-      const messages: ThreadMessageView[] = r.value.messages.map(m => ({
-        id: m.id, fromName: m.from?.name || null, fromAddress: m.from?.email ?? null,
-        to: m.to.map(a => a.email), cc: m.cc.map(a => a.email), at: m.receivedAt, subject: m.subject,
-        text: m.text, truncated: m.truncated, mine: me !== null && m.from?.email === me,
-      }))
+      // Outside the company: the sender's address is neither a member's nor of the company's domains, never the name (the
+      // member's own address is a member's). A message without a readable address is outside too (its sender chose the
+      // header; nothing shows it is ours).
+      const inside = deps.insideAddress
+      const messages: ThreadMessageView[] = r.value.messages.map(m => {
+        const mine = me !== null && m.from?.email === me
+        return {
+          id: m.id, fromName: m.from?.name || null, fromAddress: m.from?.email ?? null,
+          to: m.to.map(a => a.email), cc: m.cc.map(a => a.email), at: m.receivedAt, subject: m.subject,
+          text: m.text, truncated: m.truncated, mine,
+          ...(inside ? { external: !(m.from?.email && inside(member.companyId, m.from.email)) } : {}),
+        }
+      })
       const writing = await writingOf(member, 'mail', messages.map(m => ({ mine: m.mine, fromAddress: m.fromAddress, to: m.to, cc: m.cc })))
       return ok({ thread: { ...base, messages, more: r.value.more, unavailable: null, writing } })
     },

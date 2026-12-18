@@ -83,11 +83,6 @@ export function drivePutKindOf(name: string): DrivePutKind | null {
   return null
 }
 
-/** The MIME type of an allowed kind (`application/pdf`, `text/html`, `text/markdown`, `text/plain`, `application/json`); null for anything else. */
-export function drivePutMimeOf(kind: unknown): string | null {
-  return typeof kind === 'string' && Object.prototype.hasOwnProperty.call(DRIVE_PUT_TYPES, kind) ? DRIVE_PUT_TYPES[kind as DrivePutKind] : null
-}
-
 /**
  * The name the file gets in Drive: the last path segment only, NFC, no control characters or slashes, at
  * most DRIVE_NAME_MAX characters. A file keeps its kind's extension (it must be the kind's); a Google

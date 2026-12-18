@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { startupMark, startupMarkAfterPaint } from '../../../shared/lib/startupTimeline'
 import { useInView } from '../../../shared/hooks/useInView'
-import { AppWindow, ArrowSquareOut, CaretDown, ChatCircleDots, CheckCircle, CircleNotch, Eye, LinkSimple, MagnifyingGlass, Plus, PushPin, PencilSimple, ShieldWarning, Sparkle, Trash, WarningOctagon, X } from '@phosphor-icons/react'
+import { AppWindow, Archive, ArrowSquareOut, CaretDown, ChatCircleDots, CheckCircle, CircleNotch, Eye, LinkSimple, MagnifyingGlass, Plus, PushPin, PencilSimple, ShieldWarning, Sparkle, Trash, WarningOctagon, X } from '@phosphor-icons/react'
 import type { ChatSessionSummary } from '../../../../shared/chat-history'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
@@ -17,7 +18,10 @@ import { useCollapsedGroups } from '../hooks/useCollapsedGroups'
 import { canCollapse, shownCollapsedGroups } from '../conversationGroups'
 import type { ChatWindowStatus } from '../../../../shared/chat-windows'
 import { canMoveToWindow, MOVE_WHILE_WORKING, statusOfTab, windowSessionOf, windowTabs } from '../chatWindows'
-import { deleteChatSession, getChatSessionSummaries, onChatHistoryChanged, patchChatSession, searchChatSessions } from '../api'
+import { archiveChatSessions, deleteChatSession, patchChatSession, searchChatSessions } from '../api'
+import { chatSummaries } from '../chatSummariesStore'
+import { useArchivedAbout, useArchivedList, useArchivedSearch } from '../hooks/useArchivedConsultations'
+import { ArchivedConsultations } from './ArchivedConsultations'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 
 interface Props {
@@ -54,7 +58,7 @@ interface Props {
 }
 
 /** The consultations a pinned conversation started (by id) and the tag their rows carry. */
-export interface PinnedStarted { ids: ReadonlySet<string>; tag: ReactNode }
+export interface PinnedStarted { ids: ReadonlySet<string>; tag: ReactNode; report?: (sessionId: string) => ReactNode }
 
 const NO_WINDOWS: ReadonlyMap<string, ChatWindowStatus> = new Map()
 /** What sticks at the top of the list: opaque (the list's own background), so rows never show through. */
@@ -116,6 +120,14 @@ function GroupHeading({ group, first, count, folded, unread, onToggle, below }: 
   </h3>
 }
 
+/** The last sweep's notice the member closed, per company (a convenience: unreadable → shown again). */
+function readSeenSweep(companyId: string): string | null {
+  try { return window.localStorage.getItem(`chatArchiveNotice:${companyId}`) } catch { return null }
+}
+function writeSeenSweep(companyId: string, id: string): void {
+  try { window.localStorage.setItem(`chatArchiveNotice:${companyId}`, id) } catch { /* shown again next time */ }
+}
+
 export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenSession, onCloseTab, onNew, onHide, windows = NO_WINDOWS, onOpenInWindow, focus, onlyViewed, onOnlyViewedChange, top, started }: Props) {
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
   // What the box shows, and what the list is narrowed by: typing settles first, and an IME's
@@ -139,6 +151,12 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   const clearSearch = () => { setText(''); setQuery('') }
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // 「しまったもの（N件）」 at the bottom opens its own screen in the list's place (archive memo §6).
+  const [archivedOpen, setArchivedOpen] = useState(false)
+  const archived = useArchivedList(companyId, 0)
+  const [seenSweep, setSeenSweep] = useState<string | null>(() => readSeenSweep(companyId))
+  const sweepNotice = archived?.lastSweep && archived.lastSweep.id !== seenSweep ? archived.lastSweep : null
+  const dismissSweep = (id: string) => { setSeenSweep(id); writeSeenSweep(companyId, id) }
   const [editing, setEditing] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   const [deleting, setDeleting] = useState<ChatSessionSummary | null>(null)
@@ -159,28 +177,20 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
     pinnedObserver.current = observer
   }, [])
 
+  // One reader for the window (chatSummariesStore.ts): the list once on mount and once after each change notice,
+  // notices that arrive while a request runs sharing one more request.
   useEffect(() => {
     let alive = true
-    let running = false
-    let again = false
-    async function refresh() {
-      if (running) { again = true; return }
-      running = true
-      do {
-        again = false
-        try {
-          const result = await getChatSessionSummaries(companyId)
-          if (alive) { setSessions(result); setError(null) }
-        } catch (e) { if (alive) setError(String(e instanceof Error ? e.message : e)) }
-        finally { if (alive) setLoading(false) }
-      } while (alive && again)
-      running = false
-    }
-    refreshRef.current = () => { void refresh() }
-    void refresh()
-    const unsubscribe = onChatHistoryChanged(change => {
-      if (change.companyId === companyId) void refresh()
+    const unsubscribe = chatSummaries.subscribe(companyId, {
+      next: result => {
+        startupMark('chatList.data', result.length)
+        if (alive) { setSessions(result); setError(null); setLoading(false) }
+      },
+      error: e => { if (alive) { setError(String(e instanceof Error ? e.message : e)); setLoading(false) } },
     })
+    refreshRef.current = () => {
+      chatSummaries.readFresh(companyId).catch(() => undefined)
+    }
     return () => { alive = false; unsubscribe() }
   }, [companyId])
 
@@ -213,7 +223,14 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   // A record open in the middle: its consultations on top (all of them, not only the loaded page), the full list unchanged
   // below with the same rows marked. A search shows only its matches, so the section waits until the box is empty.
   const recordId = focus && !query.trim() ? focus.recordId : null
-  const about = useMemo(() => recordId ? rowsAboutRecord(allRows, recordId) : null, [allRows, recordId])
+  // Consultations put away about it are listed too (opening one brings it back).
+  const archivedAbout = useArchivedAbout(companyId, recordId)
+  const archivedAboutRows = useMemo(() => {
+    const live = new Set(sessions.map(s => s.id))
+    return buildConversationRows(archivedAbout.filter(s => !live.has(s.id)), [], '', undefined, topics)
+  }, [archivedAbout, sessions, topics])
+  const about = useMemo(() => recordId ? rowsAboutRecord([...allRows, ...archivedAboutRows], recordId) : null, [allRows, archivedAboutRows, recordId])
+  const archivedFound = useArchivedSearch(companyId, query)
   const aboutKeys = useMemo(() => new Set(about?.map(row => row.key)), [about])
 
   // Each open tab's live status (consultationStatusStore, or the other window's); history rows are done.
@@ -221,6 +238,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   const statuses = useMemo(() => ({ get: (tabId: string) => statusOfTab(tabId, localStatuses, windows) }), [localStatuses, windows])
   const { visibleRows, remaining } = useMemo(() => paginateConversationRows(rows, historyLimit), [rows, historyLimit])
   const groups = useMemo(() => groupConversationRows(visibleRows, id => statuses.get(id)), [visibleRows, statuses])
+  if (!loading) startupMarkAfterPaint('chatList.painted', visibleRows.length)
   // Counts include history not loaded yet (all of it is 終わったもの: closed conversations); a blank new
   // consultation is not counted (`consultationCount`), a search counts its matches.
   const searching = !!query.trim()
@@ -247,6 +265,13 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
   function closeConversation(tabId: string, emptySession?: ChatSessionSummary) {
     onCloseTab(tabId)
     if (emptySession) void deleteChatSession(companyId, emptySession.id).catch(() => {})
+  }
+  // 「しまう」: the consultation leaves the list (searching still finds it, opening brings it back).
+  async function putAway(session: ChatSessionSummary) {
+    try {
+      const done = await archiveChatSessions(companyId, [session.id])
+      if (!done.includes(session.id)) setError('この相談はいましまえません。作業中か、書きかけの文があります。')
+    } catch (e) { setError(e instanceof Error ? e.message : 'しまえませんでした。') }
   }
   async function remove() {
     if (!deleting || busy.current) return
@@ -308,7 +333,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         <input autoFocus aria-label="相談名" value={title} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setEditing(null) }} className="w-full rounded-small border border-focus-border p-1 text-sm bg-white dark:bg-zinc-800" />
         <div className="flex gap-3 mt-2 text-xs"><button type="submit" disabled={!title.trim()} className="text-link">保存</button><button type="button" onClick={() => setEditing(null)}>キャンセル</button></div>
       </form> : <button onClick={() => openRow(row)} aria-current={active ? 'page' : undefined} className="block w-full text-left p-2 focus-visible:outline-focus-ring rounded-control">
-        <div className="text-sm font-medium flex items-center gap-1.5" title={row.title}>{(live || session) && <StatusIcon status={live} />}<span className="truncate"><Marked text={row.title} query={query} /></span>{aboutKeys.has(row.key) && <StatusBadge variant="selected" compact icon={null} title="開いているものについての相談">この件</StatusBadge>}{session && started?.ids.has(session.id) && <span data-started-by-pinned className="shrink-0">{started.tag}</span>}{live?.state === 'unseen' && <NewDot className="ml-auto" />}</div>
+        <div className="text-sm font-medium flex items-center gap-1.5" title={row.title}>{(live || session) && <StatusIcon status={live} />}<span className="truncate"><Marked text={row.title} query={query} /></span>{aboutKeys.has(row.key) && <StatusBadge variant="selected" compact icon={null} title="開いているものについての相談">この件</StatusBadge>}{session && started?.ids.has(session.id) && <span data-started-by-pinned className="shrink-0">{started.tag}</span>}{session && started?.ids.has(session.id) && started.report?.(session.id)}{live?.state === 'unseen' && <NewDot className="ml-auto" />}</div>
         {row.linked && <p className="mt-0.5 flex min-w-0 items-center gap-1 text-caption font-normal text-gray-500 dark:text-zinc-400" data-linked-record={row.linked.id}>
           <LinkSimple size={10} className="shrink-0 text-gray-400" aria-hidden /><ThingIcon kind={row.linked.thing} typeLabel={row.linked.typeLabel} label={row.linked.kindName} size={11} />
           <span className="min-w-0 truncate"><Marked text={row.linked.title} query={query} /></span>
@@ -322,6 +347,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
           <button aria-label={session.pinned ? 'ピン留めを解除' : 'ピン留め'} title={session.pinned ? 'ピン留めを解除' : 'ピン留め'} onClick={() => void patch(session.id, { pinned: !session.pinned })} className="p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-700"><PushPin size={13} weight={session.pinned ? 'fill' : 'regular'} /></button>
           <button aria-label="名前を編集" title="名前を編集" onClick={() => { setEditing(session.id); setTitle(session.title) }} className="p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-700"><PencilSimple size={13} /></button>
           {onOpenInWindow && !elsewhere && <button aria-label="別ウィンドウで開く" title={movable ? '別ウィンドウで開く' : MOVE_WHILE_WORKING} disabled={!movable} onClick={() => onOpenInWindow(session.id)} className="p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed"><ArrowSquareOut size={13} /></button>}
+          {!tab && !session.pinned && <button aria-label="しまう" title="しまう（一覧から外します。検索で見つかり、開くと戻ります）" onClick={() => void putAway(session)} className="p-1.5 rounded-small hover:bg-surface-sunken"><Archive size={13} /></button>}
           <button aria-label="相談を削除" title="相談を削除" onClick={() => setDeleting(session)} className="p-1.5 rounded-small text-red-500 hover:bg-red-500/10"><Trash size={13} /></button>
           {linkMenu(session)}
         </>}
@@ -336,6 +362,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
       {yourTurn > 0 && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-caption font-normal text-amber-800 dark:text-amber-300">あなたの番 <b className="tabular-nums">{yourTurn}</b></span>}
       <button onClick={onHide} aria-label="AIへの相談の一覧を閉じる" className="ml-auto p-1.5 rounded-small hover:bg-gray-200 dark:hover:bg-zinc-800"><X size={16} /></button>
     </div>
+    {archivedOpen ? <ArchivedConsultations companyId={companyId} onOpenSession={onOpenSession} onBack={() => setArchivedOpen(false)} /> : <>
     <div className="px-3 space-y-3 pb-1">
       <button onClick={onNew} className={`w-full flex items-center justify-center gap-2 rounded-control py-2 text-sm ${PRIMARY_ACTION}`}><Plus size={16} />AIに相談する</button>
       <label className="flex items-center gap-2 rounded-control border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-2">
@@ -360,6 +387,11 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
       <p className="flex items-center gap-2 text-xs text-gray-500" aria-live="polite">
         {loading ? '読み込んでいます' : listCountText(rows, searching)}
       </p>
+      {/* The first sweep moves hundreds at once: said once, in one line (owner: 「とにかく軽く」, but nothing vanishes unseen). */}
+      {sweepNotice && <p role="status" data-sweep-notice className="flex items-start gap-1 rounded-control bg-surface-sunken px-2 py-1.5 text-caption text-text-muted">
+        <span className="min-w-0 flex-1">終わった相談 {sweepNotice.moved} 件をしまいました（検索で出ます）</span>
+        <button type="button" aria-label="このお知らせを閉じる" onClick={() => dismissSweep(sweepNotice.id)} className="shrink-0 rounded-small p-0.5 hover:bg-surface-raised"><X size={11} /></button>
+      </p>}
     </div>
     {error && <div role="alert" className="px-3 pb-2 text-xs text-red-600">{error}<button onClick={() => refreshRef.current()} className="block underline mt-1">再読み込み</button></div>}
     <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
@@ -379,7 +411,7 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         : <p role="note" aria-label="この件の相談" className="mt-1 mb-2 flex items-center gap-1 px-2 text-caption font-normal text-text-subtle">
           <LinkSimple size={11} aria-hidden className="shrink-0" />この件の相談はまだありません
         </p>)}
-      {!loading && !rows.length && <p className="p-3 text-xs text-gray-500">{query ? '一致する相談がありません。' : narrowed ? 'いま見ているものの相談はありません。' : 'まだ相談はありません。'}</p>}
+      {!loading && !rows.length && !(searching && archivedFound?.total) && <p className="p-3 text-xs text-gray-500">{query ? '一致する相談がありません。' : narrowed ? 'いま見ているものの相談はありません。' : 'まだ相談はありません。'}</p>}
       {groups.map((group, groupIndex) => <section key={group.key} aria-label={group.label}>
         <GroupHeading group={group} first={groupIndex === 0} count={groupCounts.get(group.key) ?? 0} below={top && stuck ? pinnedHeight : 0}
           folded={collapsed.has(group.key)} onToggle={toggleGroup}
@@ -388,11 +420,26 @@ export function ChatSidebar({ companyId, tabs, activeTabId, onSelectTab, onOpenS
         {group.rows.map(renderRow)}
         </div>
       </section>)}
+      {searching && archivedFound && archivedFound.total > 0 && <section aria-label="しまったもの" data-archived-results>
+        <h3 className="mt-3 mb-1 px-2 text-caption text-text-muted">しまったもの（{archivedFound.complete ? archivedFound.total : `${archivedFound.total}件以上`}）</h3>
+        {archivedFound.hits.map(session => <button key={session.id} type="button" onClick={() => onOpenSession(session.id)} data-archived-row={session.id}
+          className="mb-1 block w-full rounded-control border border-transparent p-2 text-left hover:bg-surface-sunken focus-visible:outline-focus-ring">
+          <span className="flex items-center gap-1.5 text-body font-medium"><span className="min-w-0 truncate" title={session.title}><Marked text={session.title} query={query} /></span><StatusBadge variant="neutral" compact icon={null} title="開くと一覧に戻ります">しまったもの</StatusBadge></span>
+          {session.preview && <span className="mt-1 block truncate text-small text-text-muted">{session.preview}</span>}
+          <span className="mt-1 block text-caption text-text-subtle">{new Date(session.updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+        </button>)}
+      </section>}
       {remaining > 0 && !collapsed.has('done') && <button type="button" onClick={() => setHistoryLimit(value => value + 20)}
         className="mt-2 w-full rounded-control border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-xs font-medium text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-700 focus-visible:outline-focus-ring">
         続きを読み込む<span className="ml-1 font-normal text-gray-500">（残り{remaining}件）</span>
       </button>}
+      {!searching && archived && (archived.total > 0 || archived.previous > 0) && <button type="button" data-archived-open onClick={() => setArchivedOpen(true)}
+        title="終わった相談です。検索で探せて、開くと一覧に戻ります"
+        className="mt-3 flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-left text-small text-text-muted hover:bg-surface-sunken focus-visible:outline-focus-ring">
+        <Archive size={13} aria-hidden className="shrink-0" />しまったもの（{archived.total}件）
+      </button>}
     </div>
+    </>}
     <ConfirmDialog isOpen={!!deleting} title="相談を削除しますか？" message={`「${deleting?.title ?? ''}」の履歴と下書きをこのPCのACBから削除します。開いている同じ相談も閉じます。`} confirmText="削除する" danger onConfirm={() => void remove()} onCancel={() => setDeleting(null)} />
   </aside>
 }

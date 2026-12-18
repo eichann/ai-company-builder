@@ -29,6 +29,7 @@ import { permissionsRoute } from '../../src/routes/permissions'
 import { services } from '../../src/composition'
 import { replaceDepartmentManagers } from '../../src/adapters/sqlite/permission-store'
 import type { AgentToolEvent } from '../../shared/types/agent-events'
+import { endlessBody } from '../helpers/endless-body'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', agentEventsRoute)
@@ -163,21 +164,26 @@ describe('GET /agent-events', () => {
     expect(cursor).toBeNull()
   })
 
-  it('managers: refused while only admins may read; their departments’ part, private folder masked, once allowed', async () => {
+  it('managers: refused while only admins may read; their departments’ part, once allowed — nothing inside a private folder they do not read', async () => {
     expect((await list('ae-manager')).status).toBe(403)
     expect((await call('ae-owner', 'PUT', `${BASE}/settings`, { viewers: 'admins-and-managers' })).status).toBe(200)
     const page = await list('ae-manager')
     expect(page.status).toBe(200)
-    expect(ids(page)).toEqual(['ev-sales', 'ev-private'])
-    expect(page.json.data.events[1].target).toEqual({ kind: 'hidden' })
+    // The read inside 営業部/顧客 is not theirs at all (owner decision 2026-12-13): not listed, not counted.
+    expect(ids(page)).toEqual(['ev-sales'])
     expect(JSON.stringify(page.json)).not.toContain('顧客')
+    expect(JSON.stringify(page.json)).not.toContain('ev-private')
+    // Paging past it never shows it either.
+    const first = await list('ae-manager', 'limit=1')
+    expect(ids(first)).toEqual(['ev-sales'])
+    if (first.json.data.nextCursor) expect(ids(await list('ae-manager', `limit=1&cursor=${encodeURIComponent(first.json.data.nextCursor)}`))).toEqual([])
     expect(ids(await list('ae-manager', `q=${encodeURIComponent('顧客')}`))).toEqual([])
     // Members never; the summary follows the same scope.
     expect((await list('ae-member')).status).toBe(403)
     expect((await call('ae-member', 'GET', `${BASE}/summary`)).status).toBe(403)
     const summary = await call('ae-manager', 'GET', `${BASE}/summary?tzOffsetMinutes=540`)
     expect(summary.status).toBe(200)
-    expect(summary.json.data.days.reduce((s: number, d: Json) => s + d.total, 0)).toBe(2)
+    expect(summary.json.data.days.reduce((s: number, d: Json) => s + d.total, 0)).toBe(1)
     expect((await call('ae-owner', 'PUT', `${BASE}/settings`, { viewers: 'admins' })).status).toBe(200)
     expect((await list('ae-manager')).status).toBe(403)
   })
@@ -286,3 +292,14 @@ describe('the AI sandbox in the log (「AI の囲い」)', () => {
     expect((await call('ae-owner', 'GET', `${BASE}/sandbox?from=nope`)).status).toBe(400)
   })
 })
+
+describe('the AI action log reads no more than its limit (audit #10)', () => {
+  it('a chunked body with no Content-Length is refused at 1 MB, never read whole', async () => {
+    currentUser.id = 'ae-member'
+    const { body, pulled } = endlessBody(32 * 1024 * 1024)
+    const res = await app.request(BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, duplex: 'half' } as RequestInit)
+    expect(res.status).toBe(413)
+    expect(pulled()).toBeLessThan(2 * 1024 * 1024)
+  })
+})
+

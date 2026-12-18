@@ -82,6 +82,11 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         WHERE company_id = ? AND finished_at IS NOT NULL AND finished_at < ? AND body_deleted_at IS NULL
         ORDER BY finished_at, message_id LIMIT ?`).all(companyId, before, limit) as MailRow[]).map(toMail)
     },
+    unfinishedWithBody(after, limit) {
+      return (conn.prepare(`SELECT ${MAIL_COLUMNS} FROM outbound_mails
+        WHERE company_id = ? AND finished_at IS NULL AND body_deleted_at IS NULL AND message_id > ?
+        ORDER BY message_id LIMIT ?`).all(companyId, after, limit) as MailRow[]).map(toMail)
+    },
     markBodyDeleted(messageId, at) {
       conn.prepare('UPDATE outbound_mails SET body_deleted_at = ? WHERE company_id = ? AND message_id = ? AND body_deleted_at IS NULL').run(at, companyId, messageId)
     },
@@ -116,13 +121,23 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
       } satisfies OutboundAttachmentRow : null
     },
     deletedAttachmentBytes(messageId) {
-      return (conn.prepare('SELECT sha256 FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ? AND bytes IS NULL ORDER BY sha256')
-        .all(companyId, messageId) as Array<{ sha256: string }>).map(r => r.sha256)
+      return (conn.prepare('SELECT sha256, bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ? AND bytes IS NULL ORDER BY sha256')
+        .all(companyId, messageId) as Array<{ sha256: string; bytes_deleted_at: string | null }>).map(r => ({ sha256: r.sha256, deletedAt: r.bytes_deleted_at }))
     },
     deleteAttachmentBytes(messageId, at, keep = []) {
       return conn.prepare(`UPDATE outbound_mail_attachments SET bytes = NULL, bytes_deleted_at = ?
         WHERE company_id = ? AND message_id = ? AND bytes IS NOT NULL AND sha256 NOT IN (SELECT value FROM json_each(?))`)
         .run(at, companyId, messageId, JSON.stringify(keep)).changes
+    },
+    idleDraftsWithFiles(before, after, limit) {
+      return (conn.prepare(`SELECT DISTINCT a.message_id FROM outbound_mail_attachments a
+        JOIN outbound_mails m ON m.company_id = a.company_id AND m.message_id = a.message_id
+        WHERE a.company_id = ? AND a.bytes IS NOT NULL AND m.finished_at IS NULL AND a.message_id > ?
+          AND NOT EXISTS (SELECT 1 FROM outbound_mail_versions v
+            WHERE v.company_id = a.company_id AND v.message_id = a.message_id AND v.created_at >= ?)
+          AND NOT EXISTS (SELECT 1 FROM outbound_sends s
+            WHERE s.company_id = a.company_id AND s.message_id = a.message_id AND s.outcome IN ('sending', 'unknown', 'sent'))
+        ORDER BY a.message_id LIMIT ?`).all(companyId, after, before, limit) as Array<{ message_id: string }>).map(r => r.message_id)
     },
 
     typedRecipients(messageId) {
@@ -169,13 +184,52 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
       return (conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND source_key = ? AND outcome IN ('sending', 'sent', 'unknown')
         ORDER BY started_at, rowid LIMIT 50`).all(companyId, sourceKey) as SendRow[]).map(toSend)
     },
-    sentDomains() {
-      const rows = conn.prepare(`SELECT v.to_json, v.cc_json FROM outbound_sends s
+    withStartedSend(messageIds) {
+      if (messageIds.length === 0) return []
+      return (conn.prepare(`SELECT DISTINCT message_id FROM outbound_sends WHERE company_id = ? AND outcome IN ('sending', 'sent', 'unknown')
+        AND message_id IN (SELECT value FROM json_each(?))`).all(companyId, JSON.stringify(messageIds)) as Array<{ message_id: string }>).map(r => r.message_id)
+    },
+    startedSendRecipients(messageIds) {
+      if (messageIds.length === 0) return []
+      const rows = conn.prepare(`SELECT DISTINCT v.message_id, v.to_json, v.cc_json FROM outbound_sends s
         JOIN outbound_mail_versions v ON v.company_id = s.company_id AND v.message_id = s.message_id AND v.version = s.version
-        WHERE s.company_id = ? AND s.outcome = 'sent'`).all(companyId) as Array<{ to_json: string; cc_json: string }>
-      const out = new Set<string>()
-      for (const r of rows) for (const x of [...recipientsOf(r.to_json), ...recipientsOf(r.cc_json)]) out.add(x.email.slice(x.email.lastIndexOf('@') + 1).toLowerCase())
-      return [...out]
+        WHERE s.company_id = ? AND s.outcome IN ('sending', 'sent', 'unknown') AND s.message_id IN (SELECT value FROM json_each(?))`)
+        .all(companyId, JSON.stringify(messageIds)) as Array<{ message_id: string; to_json: string; cc_json: string }>
+      const out = new Map<string, Set<string>>()
+      for (const r of rows) {
+        const set = out.get(r.message_id) ?? new Set<string>()
+        for (const x of [...recipientsOf(r.to_json), ...recipientsOf(r.cc_json)]) set.add(x.email)
+        out.set(r.message_id, set)
+      }
+      return [...out].map(([messageId, emails]) => ({ messageId, emails: [...emails] }))
+    },
+    setReceipt(messageId, receiptId) {
+      conn.prepare('UPDATE outbound_mails SET receipt_id = ? WHERE company_id = ? AND message_id = ?').run(receiptId, companyId, messageId)
+    },
+    receiptsOf(recordIds) {
+      if (recordIds.length === 0) return []
+      return (conn.prepare(`SELECT receipt_id, message_id FROM outbound_mails WHERE company_id = ? AND receipt_id IN (SELECT value FROM json_each(?))`)
+        .all(companyId, JSON.stringify(recordIds)) as Array<{ receipt_id: string; message_id: string }>).map(r => ({ receiptId: r.receipt_id, messageId: r.message_id }))
+    },
+    sendsBy(userId, since, limit) {
+      return (conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND by_user = ? AND started_at >= ? AND outcome IN ('sending', 'sent', 'unknown')
+        ORDER BY started_at, rowid LIMIT ?`).all(companyId, userId, since, limit) as SendRow[]).map(toSend)
+    },
+    sendsStartedSince(userId, since) {
+      return (conn.prepare('SELECT COUNT(*) AS n FROM outbound_sends WHERE company_id = ? AND by_user = ? AND started_at >= ?')
+        .get(companyId, userId, since) as { n: number }).n
+    },
+    sentDomains() {
+      const rows = conn.prepare(`SELECT s.message_id, v.to_json, v.cc_json FROM outbound_sends s
+        JOIN outbound_mail_versions v ON v.company_id = s.company_id AND v.message_id = s.message_id AND v.version = s.version
+        WHERE s.company_id = ? AND s.outcome = 'sent'`).all(companyId) as Array<{ message_id: string; to_json: string; cc_json: string }>
+      const out = new Map<string, Set<string>>()
+      for (const r of rows) {
+        const set = out.get(r.message_id) ?? new Set<string>()
+        for (const x of [...recipientsOf(r.to_json), ...recipientsOf(r.cc_json)]) set.add(x.email.slice(x.email.lastIndexOf('@') + 1).toLowerCase())
+        out.set(r.message_id, set)
+      }
+      return [...out].map(([messageId, domains]) => ({ messageId, domains: [...domains] }))
     },
   }
 }

@@ -8,8 +8,8 @@
  * - with the cutoff set, the same create stays accepted while an active member's app is older (or of an
  *   unknown build), and is refused (400 `PLACE_REQUIRED`, nothing written, no place named) once every
  *   active member's app is at or after it; an inactive member does not hold it back;
- * - `place: 'company'` is the whole company in every case; the AI of a released app on its 全社 tab (no
- *   screen said) follows the same gate.
+ * - `place: 'company'` is the whole company in every case, for a person; an AI (told by its record token, whatever
+ *   the app sends) never makes what the whole company sees.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 
@@ -130,22 +130,24 @@ describe('a person’s create with nothing given', () => {
   })
 })
 
-describe('the AI of a released app on its 全社 tab (no screen said)', () => {
-  it('a department asked for (`personal: false`): the whole company until the gate, then refused; 全社 said still works', async () => {
-    setExplicitPlaceClientCutoffForTests(null)
+describe('the AI (told by its token, whatever the app sends)', () => {
+  it('never the whole company, with the gate or not: refused, nothing written; the member alone, and a person’s own press, still work', async () => {
     const token = (await person('pg-alice', 'POST', '/me/record-tokens', { conversationId: 'conv-pg', agent: 'claude-code', scope: 'act' })).body.data.token
     const asked = { type: 'task', title: '全員で棚卸し', personal: false }
-    const open = await ai(token, 'POST', '/item', asked)
-    expect(open.status, JSON.stringify(open.body)).toBe(201)
-    expect(open.body.data.placed).toEqual({ personal: false, folder: null })
-    setExplicitPlaceClientCutoffForTests(CUTOFF)
-    using('pg-alice', NEW)
-    using('pg-owner', NEW)
-    using('pg-bob', NEW)
-    const shut = await ai(token, 'POST', '/item', asked)
-    expect(shut.status).toBe(400)
-    expect(shut.body).toMatchObject({ code: 'PLACE_REQUIRED' })
-    expect((await ai(token, 'POST', '/item', { ...asked, defaultPlace: 'company' })).status).toBe(201)
+    for (const cutoff of [null, CUTOFF]) {
+      setExplicitPlaceClientCutoffForTests(cutoff)
+      const before = countTasks()
+      for (const body of [asked, { ...asked, defaultPlace: 'company' }, { ...asked, place: 'company' }, { ...asked, place: 'company', actor: 'human', kind: 'human' }]) {
+        const r = await ai(token, 'POST', '/item', body)
+        expect(r.status, JSON.stringify(r.body)).toBe(400)
+        expect(r.body).toMatchObject({ code: 'PLACE_REQUIRED' })
+      }
+      expect(countTasks()).toBe(before)
+    }
+    const own = await ai(token, 'POST', '/item', { type: 'task', title: '自分の', defaultPlace: 'company' })
+    expect(own.body.data.placed).toEqual({ personal: true, folder: null })
+    const pressed = await person('pg-alice', 'POST', '/records/item', { type: 'task', title: '全員で棚卸し', place: 'company' })
+    expect(pressed.status, JSON.stringify(pressed.body)).toBe(201)
   })
 
   it('someone else named: 403 `AI_ASKS_BY_CARD` through the route (U4), whatever the gate says', async () => {

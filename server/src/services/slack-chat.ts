@@ -15,8 +15,9 @@
  * - `reply`: `chat.postMessage` with `thread_ts`, as the member — only while
  *   返事を送る (`reply`) is granted and not turned off. Never retried: a
  *   lost answer is `unknown`. A `@name` the member approved becomes Slack's
- *   mention `<@U…>` only when it is exactly the name of one person of that
- *   thread (`slackMentionsOf`; the reading side's `@name` turned back), else
+ *   mention `<@U…>` only when it is exactly a name of one person of that
+ *   thread (`slackMentionsOf`; display name, real name or handle — from
+ *   `users.info`, else from the thread itself for a Slack Connect guest), else
  *   it stays text. Everything else of the approved text is escaped
  *   (`slackEscape`): nothing in it can become Slack's markup (`<!channel>`,
  *   `<!subteam^…>`, `<@U…>`, `<url|label>`); the mentions are the only
@@ -28,6 +29,7 @@ import type { SlackDataSource } from '../ports/slack'
 import type { SlackClient, SlackFeature, SlackResult } from './slack-client'
 import { SLACK_FEATURE_SCOPES, slackFeaturesOf } from './slack-client'
 import type { SlackNames } from './slack-names'
+import { slackNamesOfUser } from './slack-names'
 
 /** At most this many of a thread's newest messages, each at most this long, names for this many senders. */
 export const SLACK_THREAD_MESSAGES_MAX = 30
@@ -56,7 +58,7 @@ export interface SlackChatDeps {
   slack: Pick<SlackClient, 'userCall'>
   companyData: CompanyDataSource
   slackData: SlackDataSource
-  names: Pick<SlackNames, 'nameOf'>
+  names: Pick<SlackNames, 'nameOf' | 'namesOf'>
 }
 
 /**
@@ -114,6 +116,23 @@ function peopleIn(messages: readonly Record<string, unknown>[]): string[] {
   return people
 }
 
+/**
+ * The names the thread itself gives its authors, for those `users.info` does not answer (a Slack
+ * Connect guest of another workspace, whose profile Slack may withhold): the `user_profile` Slack
+ * puts on an author's messages (display name, real name, handle) — Slack's own data, not the
+ * sender's text. A mention's label (`<@U…|name>`) is never one: whoever posted it wrote it.
+ */
+function profileNamesIn(messages: readonly Record<string, unknown>[]): Map<string, string[]> {
+  const profiles = new Map<string, string[]>()
+  for (const m of messages) {
+    if (typeof m.user !== 'string' || !USER_RE.test(m.user) || !isObj(m.user_profile)) continue
+    const list = profiles.get(m.user) ?? []
+    for (const n of slackNamesOfUser(m.user_profile)) if (!list.includes(n)) list.push(n)
+    if (list.length > 0) profiles.set(m.user, list)
+  }
+  return profiles
+}
+
 /** Left as written: code blocks and spans, Slack markup typed as is (`<…>`), links and addresses. */
 const UNTOUCHED_RE = /```[\s\S]*?```|`[^`\n]*`|<[^<>\n]*>|(?:https?|mailto):[^\s<>]*/g
 /** A character before `@` that makes it part of a word, an address or a link, not a mention. */
@@ -138,7 +157,8 @@ const BROADCASTS = new Set(['channel', 'here', 'everyone'])
  * A reply's text with each `@<name>` that is exactly the name of one person in `people` turned into
  * Slack's mention `<@U…>` — the reading side's `slackPlainText` turned back, never a guess:
  * - the longest name written there is taken; held by two people → left as text (a shorter name
- *   never stands in for it: `@Ken Sato` is not `@Ken`);
+ *   never stands in for it: `@Ken Sato` is not `@Ken`); nor when a shorter name of someone else
+ *   also ends there (`@佐藤さん`: 佐藤 with an honorific, or a person named 「佐藤さん」 → text);
  * - the name must end there: followed by the end, a space, a punctuation mark or a Japanese
  *   honorific (`@佐藤さん`), not by more of a word (`@佐藤次郎`, `@佐藤君子`, `@ando_koki` for `ando`);
  * - not when the next word looks like the rest of someone else's name (`@Ken Tanaka`, `@佐藤 花子さん`);
@@ -179,8 +199,12 @@ export function slackMentionsOf(text: string, people: readonly { id: string; nam
       out += slackEscape(part.slice(i, at))
       const prev = at > 0 ? part[at - 1] : before
       const name = prev !== '' && GLUED_BEFORE_RE.test(prev) ? undefined : names.find(n => part.startsWith(n, at + 1))
-      const ids = name ? idsOf.get(name)! : null
-      if (name && ids && ids.size === 1 && ends(part.slice(at + 1 + name.length))) {
+      // Everyone a name written here could be: each name that starts here and ends where it stops
+      // (`@佐藤さん` is 佐藤 with an honorific and also someone named 「佐藤さん」) — two people → text.
+      const ids = name && ends(part.slice(at + 1 + name.length))
+        ? new Set(names.filter(n => part.startsWith(n, at + 1) && ends(part.slice(at + 1 + n.length))).flatMap(n => [...idsOf.get(n)!]))
+        : null
+      if (name && ids && ids.size === 1) {
         out += `<@${[...ids][0]}>`
         i = at + 1 + name.length
       } else {
@@ -248,10 +272,12 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
   }
 
   /**
-   * Everyone of the thread with the name Slack shows for them, for the reply's `@name`s — or null
-   * when that cannot be told for sure: 読む not allowed or off, the thread not readable, longer than
-   * one read (`has_more`), more than `MENTION_PEOPLE_MAX` people, or anyone's name unknown (a
-   * person left out could have the same name).
+   * Everyone of the thread with every name Slack holds for them (`users.info`: display name, real
+   * name, handle; and the `user_profile` on their messages: `profileNamesIn`, e.g. a Slack Connect
+   * guest), one entry per name, for the reply's `@name`s — or null when that cannot be told for
+   * sure: 読む not allowed or off, the thread not readable, longer than one read (`has_more`), more
+   * than `MENTION_PEOPLE_MAX` people, or anyone without any name (a person left out could have the
+   * same name).
    */
   async function everyoneOf(companyId: string, userId: string, ref: ChatThreadRef): Promise<{ id: string; name: string }[] | null> {
     if (!featureState(companyId, userId, 'read').ok) return null
@@ -260,10 +286,15 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       write: false, operation: 'conversations.replies.mentions', scope: historyScope(ref.channelId),
     })
     if (!r.ok || r.json.has_more === true || !Array.isArray(r.json.messages)) return null
-    const people = peopleIn(r.json.messages.filter(isObj).filter(m => typeof m.text === 'string'))
+    const messages = r.json.messages.filter(isObj).filter(m => typeof m.text === 'string')
+    const people = peopleIn(messages)
     if (people.length > MENTION_PEOPLE_MAX) return null
-    const named = await Promise.all(people.map(async id => ({ id, name: await deps.names.nameOf(companyId, id, userId) })))
-    return named.every((p): p is { id: string; name: string } => p.name !== null) ? named : null
+    const profiles = profileNamesIn(messages)
+    const named = await Promise.all(people.map(async id => (
+      { id, names: [...new Set([...await deps.names.namesOf(companyId, id, userId), ...(profiles.get(id) ?? [])])] }
+    )))
+    if (named.some(p => p.names.length === 0)) return null
+    return named.flatMap(p => p.names.map(name => ({ id: p.id, name })))
   }
 
   /**
@@ -306,8 +337,11 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       // Names of the senders, then of the people mentioned (a few per thread; an unknown one stays
       // null: the app says 「Slack の人」 for a sender, the text 「@Slack の人」 for a mention).
       const people = peopleIn(kept)
+      const profiles = profileNamesIn(kept)
       const names = new Map<string, string | null>()
-      for (const u of people.slice(0, NAMES_MAX)) names.set(u, await deps.names.nameOf(companyId, u, userId))
+      // Slack's own data (users.info, else the author's user_profile); a mention's label stays only
+      // what `slackPlainText` falls back to for display.
+      for (const u of people.slice(0, NAMES_MAX)) names.set(u, await deps.names.nameOf(companyId, u, userId) ?? profiles.get(u)?.[0] ?? null)
       const messages: ChatMessage[] = kept.map(m => {
         const authorId = typeof m.user === 'string' && USER_RE.test(m.user) ? m.user : null
         const seconds = Number(m.ts)

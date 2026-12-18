@@ -49,7 +49,7 @@ export interface BrokerKeySummary {
   updatedBy: string
   /** When the value was last registered or replaced. */
   secretUpdatedAt: string
-  /** Who can use it now (active members; for a disabled key, who could). */
+  /** Who can use it now (step ①: active members; for a disabled key, who could) and why (`via`: by name, everyone, 所属, group). */
   usableBy: BrokerKeyUser[]
   /** The relay's use of this key today (the caps' day): calls forwarded and tokens counted. */
   usageToday: { requests: number; tokens: number }
@@ -189,6 +189,12 @@ export interface BrokerView {
    * went (absent when the server does not check keys).
    */
   check?: BrokerKeyCheck
+  /**
+   * Only in the answer of registering a company key (`POST …/broker/keys`): the new key's id, so a page that
+   * registered it (a connector's 「鍵を登録する」) chooses exactly that key — never guessed from the list. Absent
+   * from an older server.
+   */
+  createdKeyId?: string
 }
 
 /** POST …/broker/keys: a company key. */

@@ -4,7 +4,7 @@
  * (`topicRecordId`); main reads that record with the member's session (`recordViews:topics`), so a
  * record the member cannot read never arrives here. Pure: main, the renderer and tests use it.
  */
-import type { RecordDetail } from '../../shared/types/records'
+import { MAX_RECORD_TOPIC_IDS, recordTopicOf, type RecordDetail, type RecordTopic } from '../../shared/types/records'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { stateWord, thingKindOf, thingName, type ThingKind } from './thing-words'
 
@@ -42,8 +42,8 @@ export type ConsultationTopicsResult =
   | { success: true; topics: Record<string, ConsultationTopic | null> }
   | { success: false; offline: boolean; error: string }
 
-/** At most this many records are asked for in one call. */
-export const MAX_TOPIC_IDS = 200
+/** At most this many records are asked for in one call (one `POST /records/topics`). */
+export const MAX_TOPIC_IDS = MAX_RECORD_TOPIC_IDS
 
 type Defs = ReadonlyMap<string, Pick<TypeDefinition, 'label' | 'implements'> & Partial<Pick<TypeDefinition, 'stateLabels' | 'final'>>>
 
@@ -59,11 +59,15 @@ export function topicRecordTitle(topic: ConsultationTopic | null | undefined): s
 }
 
 /** The topic record's answer (`GET /records/item/:id`, which lists only readable linked records). */
-export function consultationTopicOf(detail: RecordDetail, defs: Defs): ConsultationTopic {
-  const self = lookOf(detail.record, defs)
+export function consultationTopicOf(detail: Pick<RecordDetail, 'record' | 'links'>, defs: Defs): ConsultationTopic {
+  return consultationTopicFrom(recordTopicOf(detail), defs)
+}
+
+/** The same from the batched read (`POST /records/topics`: the record and its 案件, as the single read shows them). */
+export function consultationTopicFrom(topic: RecordTopic, defs: Defs): ConsultationTopic {
+  const self = lookOf(topic.record, defs)
   if (self.thing === 'bundle') return { own: null, bundle: self }
-  const link = detail.links.find(l => l.direction === 'out' && l.name === 'bundle' && l.record)
-  return { own: self, bundle: link?.record ? lookOf(link.record, defs) : null }
+  return { own: self, bundle: topic.bundle ? lookOf(topic.bundle, defs) : null }
 }
 
 /**

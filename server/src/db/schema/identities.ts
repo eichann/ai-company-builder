@@ -65,3 +65,25 @@ export const identitySchema = `
     );
     CREATE INDEX IF NOT EXISTS idx_identity_history_record ON identity_history(company_id, record_id);
 `
+
+/**
+ * `identity_proposals.members_seen` (2026-12-12, identity.md "Approving"): the two groups as they
+ * were when proposed, so an approval after they changed goes back to review. Additive and nullable:
+ * an older build ignores it; a proposal without it (made before) is reviewed again at its approval.
+ * Only this ALTER adds it (a new database too), so new and upgraded databases have one shape.
+ */
+/**
+ * `identity_members.marked` (2026-12-14, design §9-5, identity.md "The mark"): whether the member was matched
+ * automatically — 0 when it joined while its type carried no mark 「自動でまとめる」, so it is matched once its type does.
+ * Additive and nullable: NULL (every member from before) reads as matched — every 相手 was then — and an older build
+ * ignores the column.
+ */
+export function migrateIdentityMemberMarked(conn: import('better-sqlite3').Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(identity_members)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('marked')) conn.exec('ALTER TABLE identity_members ADD COLUMN marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))')
+}
+
+export function migrateIdentityProposalMembersSeen(conn: import('better-sqlite3').Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(identity_proposals)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('members_seen')) conn.exec('ALTER TABLE identity_proposals ADD COLUMN members_seen TEXT')
+}

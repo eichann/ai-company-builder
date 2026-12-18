@@ -151,3 +151,18 @@ test('copying onto a folder name that is taken is refused in the modal; nothing 
   await expect(page.getByRole('alert')).toHaveText('フォルダ名「proposal」の Skill はすでにあります。別のフォルダ名にしてください（今ある Skill はそのままです）。')
   expect((await calls(page)).filter(c => c[0] === 'copyItem')).toEqual([])
 })
+
+// Codex review: a dialog opened before 所属 arrived kept no choice for good, and with one department its choice was hidden.
+test('the new Skill wizard and the copy opened before 所属 arrives take the home department once it does', async ({ page }) => {
+  await openPreview(page, 'keep-work', { view: 'skills', places: 'late' })
+  await page.getByRole('button', { name: '新しいスキル' }).click()
+  await page.getByPlaceholder('例: 提案書作成').fill('価格表')
+  await page.getByPlaceholder('例: 提案書作成').locator('xpath=following::input[1]').fill('pricing')
+  await expect(page.getByRole('button', { name: '次へ' })).toBeEnabled()
+  await expect(page.getByText('営業部に新しい Skill を追加')).toBeVisible()
+  await openPreview(page, 'keep-work', { view: 'skills', places: 'late' })
+  await page.getByRole('button', { name: 'スキルをコピー' }).click()
+  await page.getByRole('button', { name: /面接メモ/ }).click()
+  await page.getByPlaceholder('skill-folder-name').fill('my-memo')
+  await expect(page.getByRole('button', { name: 'コピーして作成' })).toBeEnabled()
+})

@@ -114,7 +114,9 @@ const approval = rec('approval-0000dd', 'approval', '金額を 1,500,000円 に�
 const bundleLinks: RecordCardLink[] = [...tasks, approval].map(r => ({ label: 'まとまり', record: view(r) }))
 const record = kind === 'slack' ? slack : kind === 'bundle' ? deal : meeting
 const opened: string[] = []
-const slackCard = () => ({ record: view(slack), version: slack.version, detail: recordDetailOf(slack, people, ME) ?? undefined, fields: [], history: [], links, viewers: { kind: 'only-you' as const, text: 'あなただけ', count: 1 } })
+// `&app=1`: the member's workspace is known, so 「Slack で開く」 opens the desktop app first (its 「…」: 「ブラウザで開く」).
+const appSpaces: Record<string, string> = params.get('app') === '1' ? { slack: 'T0DIV123' } : {}
+const slackCard = () => ({ record: view(slack), version: slack.version, detail: recordDetailOf(slack, people, ME, undefined, appSpaces) ?? undefined, fields: [], history: [], links, viewers: { kind: 'only-you' as const, text: 'あなただけ', count: 1 } })
 // `&private=edit|read`: a 非公開 案件 (records.md "Private 案件・プロジェクト") — its 参加者, editable or only named.
 const privateMode = params.get('private')
 let participantRules = [

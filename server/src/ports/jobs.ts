@@ -215,11 +215,7 @@ export interface JobRepository {
   stopped(): boolean
   setStopped(stopped: boolean, by: string, at: string): void
 
-  // Every occurrence method below acts as if a **frozen** occurrence did not exist (stage 4b-0.5, the rollback floor:
-  // pinned to a version of a shape this build does not know — a later build made it): none is read, listed, counted,
-  // moved or sent back, and the limits count only the others. Exceptions: `holdFrozen` (a pause / stop / restore holds
-  // every one, without a limit) and `isHiddenOccurrence`, a yes/no used only to refuse. (Event occurrences, which
-  // stage 4-0.1 left out the same way, are read here since 4a: every answer to a person checks their record.)
+  // Event occurrences are read here like any other (since 4a): every answer to a person checks their record.
   /** Insert an occurrence unless its (job, slot) is there already (`UNIQUE`): false = it was (nothing written). */
   insertOccurrence(row: JobOccurrenceRow): boolean
   occurrence(occurrenceId: string): JobOccurrenceRow | null
@@ -247,12 +243,6 @@ export interface JobRepository {
    * SQL before the limit), newest first, at most `limit`: what that person ran, whoever is responsible now.
    */
   occurrencesPinnedTo(userId: string, records: readonly string[], limit: number): JobOccurrenceRow[]
-  /**
-   * Stage 4b-0.5: a pause, the company's stop or a restore holds every frozen occurrence of the job (null: of every job)
-   * still `due` or `running` — `held` with `code`, **no limit** — and answers the runs of those that were running, for
-   * the caller to end. Nothing else: no notice, no watch stopped (a later build reads them again).
-   */
-  holdFrozen(jobId: string | null, code: string, at: string): string[]
   /**
    * Move an occurrence from one of `from` to `to` (compare-and-set): false = it was no longer in
    * `from` (someone else moved it first; nothing written).
@@ -372,8 +362,7 @@ export interface JobRepository {
   holdEventOccurrences(jobId: string | null, code: string, at: string): void
   /**
    * Stage 4-0.1: whether this id is an event occurrence — only so that a refusal can treat a PC run on one as a missing
-   * run (`ai-runs.ts` `ownRun`; 4a runs every event occurrence on the server, so none has a PC run). Stage 4b-0.5: a
-   * frozen occurrence too (a later build's PC run on it is a missing run here).
+   * run (`ai-runs.ts` `ownRun`; 4a runs every event occurrence on the server, so none has a PC run).
    */
   isHiddenOccurrence(occurrenceId: string): boolean
 

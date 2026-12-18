@@ -145,6 +145,18 @@ describe('which company key a service uses', () => {
     expect(answer.message).not.toContain('[ACB_NO_KEY:')
   })
 
+  it('two keys the member may use that the department sent does not settle: the admin is asked, never one by order', async () => {
+    db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('kc-d-1', CO, '営業部', '営業部', ts(), ts())
+    const forSales = { ...everyone, allDepartments: false, departmentIds: ['kc-d-1'] }
+    for (const id of [keyA, keyB]) expect(services.keyBroker.update(owner, id, { audience: forSales }).ok).toBe(true)
+    // No department sent, or another one: the clue narrows nothing — still the member's keys, and the admin decides.
+    for (const department of [undefined, '開発']) {
+      const token = services.brokerTokens.issue(member, { conversationId: 'c-1', services: ['gemini'], department }).value.token as string
+      expect(services.brokerTokens.validate(token, 'gemini')).toMatchObject({ ok: false, reason: 'key-not-chosen' })
+    }
+    for (const id of [keyA, keyB]) expect(services.keyBroker.update(owner, id, { audience: everyone }).ok).toBe(true)
+  })
+
   it('the chosen key is the one sent upstream', async () => {
     const token = tokenOf(member)
     await choose('kc-owner', CO, keyB)
@@ -171,7 +183,10 @@ describe('which company key a service uses', () => {
     await choose('kc-owner', CO, keyB)
     services.keyBroker.stopAll(owner)
     expect(chosenIn(CO)).toBeNull()
-    expect(await relay(token)).toMatchObject({ status: 403, code: 'ACB_STOPPED', key: null })
+    // (The stop revoked the live token; a new consultation is told the service is stopped.)
+    expect(await relay(token)).toMatchObject({ status: 401, code: 'ACB_TOKEN_INVALID', key: null })
+    expect(services.brokerTokens.issue(member, { conversationId: 'c-2', services: ['gemini'] }).value.unavailable)
+      .toEqual([{ service: 'gemini', reason: 'stopped' }])
     services.keyBroker.update(owner, keyA, { status: 'active' })
     services.keyBroker.update(owner, keyB, { status: 'active' })
 
@@ -179,7 +194,7 @@ describe('which company key a service uses', () => {
     await choose('kc-owner', CO, keyB)
     services.keyBroker.delete(owner, keyB)
     expect(chosenIn(CO)).toBeNull()
-    expect(await relay(token)).toMatchObject({ status: 200, key: SECRET_A })
+    expect(await relay(tokenOf(member))).toMatchObject({ status: 200, key: SECRET_A })
   })
 
   it('one company\'s choice does nothing to another company', async () => {

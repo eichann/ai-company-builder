@@ -152,6 +152,67 @@ test('a line main puts in while とまり is open shows at once: once, and never
   expectNoPageErrors(state)
 })
 
+// Orchestrator design 2026-12-04 (§4 I9, D-O4): 「New request id — sequential works.」, a note the AI wrote to itself
+// between tool calls, reached the member as とまり's answer. Its words around tool calls fold into 「作業メモ」 from the
+// start, and once the reply ended normally only what it said after its last call shows.
+test('an English line written between tool calls is never shown as とまり\'s answer: it folds into 作業メモ from the start, the answer shows alone', async ({ page }) => {
+  const state = await openTomari(page)
+  await pinnedRow(page).click()
+  const pane = tomariPane(page)
+  await pane.locator('.cm-content[role="textbox"]').click()
+  await page.keyboard.insertText('4つ並行で始めて')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect.poll(() => chat(page, c => c.open())).toBe(true)
+  const note = 'New request id — sequential works.'
+  await chat(page, c => { c.send({ type: 'text-start', id: 't1' }); c.text('t1', 'New request id — sequential works.') })
+  // A moment later, the line is still no answer: the reply may go on with a tool call.
+  await expect(pane.locator('[data-work-notes="closed"]')).toContainText('作業中です')
+  await page.waitForTimeout(400)
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: note })).toHaveCount(0)
+  await expect(pane.getByText(note)).toHaveCount(0)
+  await chat(page, c => {
+    c.send({ type: 'text-end', id: 't1' })
+    c.send({ type: 'tool-input-available', toolCallId: 'call-1', toolName: 'mcp__acb_tomari__tomari_hand_off', dynamic: true, providerExecuted: true, input: {} })
+    c.send({ type: 'tool-output-available', toolCallId: 'call-1', dynamic: true, providerExecuted: true, output: 'ok' })
+    c.send({ type: 'text-start', id: 't2' }); c.text('t2', '4件を受け付けました。順番に始めています。'); c.send({ type: 'text-end', id: 't2' })
+  })
+  // Still being written: the Japanese words are notes too until the reply ends (a call may follow them).
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: '4件を受け付けました' })).toHaveCount(0)
+  await chat(page, c => c.finish())
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: '4件を受け付けました。順番に始めています。' })).toBeVisible()
+  await expect(pane.getByText(note)).toHaveCount(0)
+  // The notes are there to read when opened, never as the answer.
+  await pane.locator('[data-work-notes]').click()
+  await expect(pane.locator('[data-work-note]')).toHaveText(note)
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: note })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+// Codex review of stage 0-B: a stopped reply stays stopped after a later turn ends normally — its words never become
+// an answer then.
+test('a reply the member stopped keeps its words as 作業メモ, also after the next turn ends', async ({ page }) => {
+  const state = await openTomari(page)
+  await pinnedRow(page).click()
+  const pane = tomariPane(page)
+  const send = async (words: string) => {
+    await pane.locator('.cm-content[role="textbox"]').click()
+    await page.keyboard.insertText(words)
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect.poll(() => chat(page, c => c.open())).toBe(true)
+  }
+  await send('見積もりを調べて')
+  await chat(page, c => { c.send({ type: 'text-start', id: 's1' }); c.text('s1', '見積もりを調べかけています') })
+  await pane.getByRole('button', { name: '停止', exact: true }).click()
+  await expect(pane.locator('[data-reply-stopped]')).toHaveCount(1)
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: '見積もりを調べかけています' })).toHaveCount(0)
+  await send('やっぱり大丈夫です')
+  await chat(page, c => { c.send({ type: 'text-start', id: 's2' }); c.text('s2', 'わかりました。'); c.send({ type: 'text-end', id: 's2' }); c.finish() })
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: 'わかりました。' })).toBeVisible()
+  await expect(pane.locator('[data-reply-stopped]')).toHaveCount(1)
+  await expect(pane.locator('[data-assistant-text]').filter({ hasText: '見積もりを調べかけています' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('「頼んだこと」\'s ［開く］ on a card brings とまり to the front at that message, and still moves it when とまり is in front already', async ({ page }) => {
   const state = await openTomari(page)
   const run = (messageId: string) => page.evaluate(id => (window as unknown as { __acbCommands: { run: (c: string, a: unknown) => Promise<unknown> } }).__acbCommands
@@ -164,5 +225,48 @@ test('「頼んだこと」\'s ［開く］ on a card brings とまり to the fr
   await expect(tomariPane(page).locator('[data-message-marked]')).toHaveCount(0, { timeout: 5_000 })
   await run('ta1')
   await expect(tomariPane(page).locator('[data-message-marked]')).toContainText('「見積もり」の相談に「金額は税込で」と伝えました。')
+  expectNoPageErrors(state)
+})
+
+test('［まとめを聞く］ under a group\'s line asks とまり as the app: the message carries the id main gave, no own-words mark', async ({ page }) => {
+  const state = await openTomari(page)
+  await pinnedRow(page).click()
+  await page.evaluate(() => (window as unknown as { __acbTomariAppLine: (id: string, content: string) => void }).__acbTomariAppLine('tl-msg-g-done', '頼んだ2件が終わりました。'))
+  const line = tomariPane(page).locator('[data-app-line]', { hasText: '頼んだ2件が終わりました' })
+  await line.getByRole('button', { name: '［まとめを聞く］' }).click()
+  const sent = async () => (await page.evaluate(() => (window as unknown as { __acbChat: { requests: Array<{ path: string; body: { messages?: Array<{ id: string; metadata?: { appSent?: boolean } }>; ownWordsMarks?: unknown } | null }> } }).__acbChat.requests))
+    .filter(r => r.path === '/api/chat').at(-1)?.body ?? null
+  await expect.poll(async () => (await sent())?.messages?.at(-1)?.id).toBe('ts-msg-g')
+  const body = await sent()
+  expect(body?.messages?.at(-1)?.metadata?.appSent).toBe(true)
+  expect(body?.ownWordsMarks ?? []).toEqual([])
+  await expect(line.getByRole('button', { name: '［まとめを聞く］' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('［まとめを聞く］ pressed while とまり works is not lost: nothing is sent, and the button comes back', async ({ page }) => {
+  const state = await openTomari(page)
+  await pinnedRow(page).click()
+  const pane = tomariPane(page)
+  await pane.locator('.cm-content[role="textbox"]').click()
+  await page.keyboard.insertText('今日の予定は？')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect.poll(() => chat(page, c => c.open())).toBe(true)
+  await page.evaluate(() => (window as unknown as { __acbTomariAppLine: (id: string, content: string) => void }).__acbTomariAppLine('tl-msg-g-done', '頼んだ2件が終わりました。'))
+  await chat(page, c => { c.send({ type: 'text-start', id: 't1' }); c.text('t1', '確かめています') })
+  const line = pane.locator('[data-app-line]', { hasText: '頼んだ2件が終わりました' })
+  // The line waits for the reply; once in, press while とまり still works.
+  await chat(page, c => { c.text('t1', '。'); c.send({ type: 'text-end', id: 't1' }); c.finish() })
+  await expect(line).toBeVisible()
+  await pane.locator('.cm-content[role="textbox"]').click()
+  await page.keyboard.insertText('もうひとつ')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect.poll(() => chat(page, c => c.open())).toBe(true)
+  await line.getByRole('button', { name: '［まとめを聞く］' }).click()
+  await expect(line.getByRole('alert')).toContainText('いまはまとめを頼めませんでした')
+  await expect(line.getByRole('button', { name: '［まとめを聞く］' })).toBeVisible()
+  const ids = await page.evaluate(() => (window as unknown as { __acbChat: { requests: Array<{ path: string; body: { messages?: Array<{ id: string }> } | null }> } }).__acbChat.requests
+    .filter(r => r.path === '/api/chat').map(r => r.body?.messages?.at(-1)?.id))
+  expect(ids).not.toContain('ts-msg-g')
   expectNoPageErrors(state)
 })

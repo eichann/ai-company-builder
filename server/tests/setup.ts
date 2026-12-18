@@ -19,6 +19,9 @@ process.env.REPOS_DIR = join(testDataDir, 'repos')
 // The key broker never checks a key against a real provider in tests; the check's own
 // tests pass a fake upstream (tests/integration/broker-key-check.test.ts).
 process.env.BROKER_KEY_CHECK = 'off'
+// Pushes in tests do not depend on how full the machine's disk is; the floor's own tests set it
+// (tests/integration/push-limits.test.ts, with the free space faked).
+process.env.PUSH_MIN_FREE_DISK = '1MB'
 
 // Create repos directory (some routes check this at import time)
 mkdirSync(join(testDataDir, 'repos'), { recursive: true })

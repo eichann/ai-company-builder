@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { parsePluginManifest } from '../../shared/core/plugins'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { createPluginConnector } from '../../src/services/plugin-connector'
+import { withNow, createPluginConnector } from '../../src/services/plugin-connector'
 import type { UpstreamClient, UpstreamRequest } from '../../src/ports/upstream'
 import type { ActivePlugin } from '../../src/services/plugins'
 
@@ -22,7 +22,7 @@ const manifest = (() => {
 })()
 const plugin: ActivePlugin = {
   pluginId: 'sample-sales', version: '0.1.0', connectorId: 'sample-hub', connectorVersion: '0.1.0', manifest, types: {}, mapping: { objects: {}, people: {}, policy: {} }, mappingVersion: 1,
-  keyId: 'k1', fingerprint: 'f', connectionId: 'c1', accountId: '1',
+  keyId: 'k1', fingerprint: 'f', businessFingerprint: 'f', connectionId: 'c1', accountId: '1',
 }
 
 type Scripted = { status: number; headers?: Array<[string, string]>; body?: string } | { fail: 'timeout' | 'connect' | 'dns' }
@@ -71,6 +71,42 @@ describe('the connector', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('the caller\'s check is the last await before the send: access taken away while the key is read stops it (Codex round 1)', async () => {
+    const sent: UpstreamRequest[] = []
+    let allowed = true
+    const connector = createPluginConnector({
+      upstream: { async send(req) { sent.push(req); return { ok: false, reason: 'refused' } } },
+      reveal: async () => { await Promise.resolve(); allowed = false; return KEY },
+      credential: () => ({ header: 'authorization', value: k => `Bearer ${k}` }),
+      sleep: async () => {}, nowMs: () => 1,
+    })
+    const r = await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1000000001', query: {} }, async () => (allowed ? null : 'not-allowed'))
+    expect(r).toEqual({ ok: false, kind: 'not-sent', reason: 'not-allowed' })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('a typed write: access taken away while the host is looked up stops it (the precheck\'s synchronous part asked after DNS)', async () => {
+    const reached: UpstreamRequest[] = []
+    let allowed = true
+    const connector = createPluginConnector({
+      upstream: {
+        async send(req) {
+          await Promise.resolve() // the host lookup
+          allowed = false
+          if (req.beforeRequest?.() ?? null) return { ok: false, reason: 'stopped' }
+          reached.push(req)
+          return { ok: true, response: { status: 200, headers: [], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
+        },
+      },
+      reveal: async () => KEY,
+      credential: () => ({ header: 'authorization', value: k => `Bearer ${k}` }),
+      sleep: async () => {}, nowMs: () => 1,
+    })
+    const r = await connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1000000001', body: { properties: {} } }, withNow(async () => null, () => (allowed ? null : 'not-allowed')))
+    expect(r.ok).toBe(false)
+    expect(reached).toHaveLength(0)
+  })
+
   it('reads: a 429 waits (Retry-After, capped) and retries; 5xx retried; at most 3 retries', async () => {
     const { connector, sent, waits } = world([{ status: 429, headers: [['retry-after', '2']] }, { status: 503 }, { status: 200, body: '{"results":[]}' }])
     expect(await connector.call('co', plugin, { endpoint: 'search', object: 'deal', body: {} }, go)).toMatchObject({ ok: true })
@@ -111,6 +147,33 @@ describe('the connector', () => {
     const precheck = async () => (++calls > 1 ? 'stopped' : null)
     expect(await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1' }, precheck)).toEqual({ ok: false, kind: 'not-sent', reason: 'stopped' })
     expect(sent).toHaveLength(1)
+  })
+
+  it('a declared read\'s last check goes right before the send and into the way out (after its host lookup); its stop is final', async () => {
+    const m = parsePluginManifest(readFileSync(join(__dirname, '../fixtures/plugins/sample-inbox/plugin.yaml'), 'utf8'))
+    if (!m.ok) throw new Error(m.errors.join())
+    const inbox: ActivePlugin = { ...plugin, connectorId: 'sample-inbox', manifest: m.value }
+    let moved = false
+    const sent: UpstreamRequest[] = []
+    // The way out asks the hook after its own await (the host lookup), as the HTTPS adapter does.
+    const upstream: UpstreamClient = {
+      async send(req) {
+        moved = true
+        if (req.beforeRequest?.()) return { ok: false, reason: 'stopped' }
+        sent.push(req)
+        return { ok: true, response: { status: 200, headers: [], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
+      },
+    }
+    const connector = createPluginConnector({ upstream, reveal: async () => KEY, credential: () => null, sleep: async () => {}, nowMs: () => 1 })
+    const call = { method: 'GET' as const, path: '/threads/{id}', id: 'T-1', actor: { member: 'acb_member_u1', email: null } }
+    expect(await connector.callDeclared('co', inbox, { ...call, lastCheck: () => (moved ? 'work-moved' : null) }, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'stopped' })
+    expect(sent).toHaveLength(0)
+    // Stopped before the way out (after the key): nothing reaches it.
+    moved = false
+    let asked = 0
+    expect(await connector.callDeclared('co', inbox, { ...call, lastCheck: () => { asked++; return 'work-moved' } }, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'work-moved' })
+    expect(moved).toBe(false)
+    expect(asked).toBe(1)
   })
 
   it('an error answer never carries the outside body or the key into the result', async () => {

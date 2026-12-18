@@ -13,7 +13,6 @@ interface Props {
   rootPath: string
   /** Records are found company-wide (what the member may read); none without a company. */
   companyId?: string
-  departmentFolder: string
   /** 「最近開いたもの」 while nothing is typed: the tabs open in the middle, newest first. */
   recent: PaletteRecent[]
   onSelectFile: (filePath: string) => void
@@ -35,7 +34,7 @@ interface Props {
  * 探す ⌘K (Windows Ctrl+K; ⌘P too): open anything by its name — やること, 案件, 会議の記録,
  * Skill, AIへの相談, ファイル… — with the same icons as everywhere. Rendered only while open, so it starts empty.
  */
-export function FindPalette({ onClose, rootPath, companyId, departmentFolder, recent, onSelectFile, onOpenRecord, skills, onOpenSkill, loadConsultations, onOpenConsultation, actions, onAction, actionIcon }: Props) {
+export function FindPalette({ onClose, rootPath, companyId, recent, onSelectFile, onOpenRecord, skills, onOpenSkill, loadConsultations, onOpenConsultation, actions, onAction, actionIcon }: Props) {
   const [query, setQuery] = useState('')
   const [files, setFiles] = useState<string[]>([])
   const [consultations, setConsultations] = useState<PaletteConsultation[]>([])
@@ -43,7 +42,6 @@ export function FindPalette({ onClose, rootPath, companyId, departmentFolder, re
   const [at, setAt] = useState(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const seq = useRef(0)
-  const prefix = departmentFolder ? departmentFolder + '/' : ''
 
   // The file names load when the window mounts (a callback ref: the renderer's effect count is capped).
   const loadRef = useCallback((el: HTMLInputElement | null) => {
@@ -51,8 +49,8 @@ export function FindPalette({ onClose, rootPath, companyId, departmentFolder, re
     loadConsultations?.().then(setConsultations, () => {})
     if (!rootPath) return
     el.focus()
-    listCompanyFiles(rootPath, departmentFolder).then(r => { if (r.success) setFiles(r.files) }).catch(() => {})
-  }, [rootPath, departmentFolder, loadConsultations])
+    listCompanyFiles(rootPath, '').then(r => { if (r.success) setFiles(r.files) }).catch(() => {})
+  }, [rootPath, loadConsultations])
   useEventListener<KeyboardEvent>(document, 'keydown', e => { if (e.key === 'Escape') { e.preventDefault(); onClose() } })
 
   const type = (next: string) => {
@@ -123,7 +121,7 @@ export function FindPalette({ onClose, rootPath, companyId, departmentFolder, re
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-small text-text">{name}</span>
                   {i.detail && <span className="block truncate text-caption font-normal text-text-muted">{i.detail}</span>}
-                  {i.path && <span className="block truncate text-caption font-normal text-text-muted">{i.path.startsWith(prefix) ? i.path.slice(prefix.length) : i.path}</span>}
+                  {i.path && <span className="block truncate text-caption font-normal text-text-muted">{i.path}</span>}
                 </span>
                 <span className="w-[96px] shrink-0 truncate pr-1 text-right text-caption font-normal text-text-subtle">{i.path ? THING_NAMES.file : i.kindName}</span>
               </li>

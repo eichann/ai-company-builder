@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import { CLAUDE_LOGIN_REJECTED_WORDS } from '../shared/claude-sign-in'
 import type { ConsultationTopic } from '../shared/consultation-topics'
 import { useState } from 'react'
 import type { AiTurnItemsView } from '../shared/ai-turns'
@@ -16,7 +17,8 @@ import { CHOICE_PART_TYPE, parseChoiceQuestions, type ChoicePromptRecord } from 
 import { STEER_PART_TYPE, type SteerStatus } from '../shared/steer'
 import type { AgentInteractionRequest, AgentInteractionResponse } from '../shared/agent-interaction'
 import type { CodexStatus } from '../shared/agent'
-import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
+import type { ChatSaveReceipt, ChatSession, ChatSessionSummary } from '../shared/chat-history'
+import { isEmptyConversation } from '../shared/chat-history-summary'
 import type { ChatWindowsChange, HiddenStartRequest } from '../shared/chat-windows'
 import type { RelayOffer } from '../shared/relay'
 import type { RelayCardStatus } from '../shared/relay-card'
@@ -76,7 +78,7 @@ const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
 // The app's theme as the chat reads it (a rich reply's frame follows it).
 useAppStore.setState({ theme: params.get('theme') === 'dark' ? 'dark' : 'light' })
-const agent = params.get('agent') === 'codex' ? 'codex' : 'claude-code'
+const agent = params.get('agent') === 'codex' ? 'codex' : params.get('agent') === 'api-key' ? 'api-key' : 'claude-code'
 const scenario = params.get('limits') || 'ok'
 // ?storage=keep: a reload keeps what the page remembered (a new Playwright page starts empty anyway).
 if (params.get('storage') !== 'keep') { try { localStorage.clear() } catch { /* preview only */ } }
@@ -131,10 +133,11 @@ const recordLinks = recordHistory && params.get('links') === '1'
 // spec can pin a saved draft and see what the tab makes of the history's answer.
 const keepSaves = params.get('saves') === '1'
 const savedHere = new Map<string, Record<string, unknown>>()
-const historyChanged = emitter<{ companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }>()
+const historyChanged = emitter<{ companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' | 'archive' | 'restore' }>()
 const RECORD_LINKS: Record<string, string[]> = { 'rec-price': ['deal-0000bb', 'task-0000dd', 'task-0000ff'], 'rec-meeting': ['task-0000aa'] }
 const RECORD_TITLES: Record<string, string> = { 'task-0000aa': '見積書を作り直す', 'task-0000cc': '備品の発注をまとめる' }
 let signedOut = params.get('auth') === 'none'
+let loginRejected = false
 const signInCalls = { statusRoots: [] as Array<string | undefined>, startRoots: [] as Array<string | undefined> }
 ;(window as unknown as { __acbSignIn: typeof signInCalls }).__acbSignIn = signInCalls
 
@@ -163,6 +166,13 @@ function longSession() {
         : `## 回答 ${i + 1}\n\n${lang} の例です。\n\n- 要点一\n- 要点二\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n| 項目 | 金額 |\n|---|---|\n| 保守 | 12,000円 |\n\n以上です。` })
   }
   return { id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messages, createdAt: new Date(now - 300 * 60_000).toISOString(), updatedAt: new Date(now).toISOString(), revision: 1 }
+}
+function summariesNow(): never {
+  return (automaticHistory ? [...AUTO_TITLES.map((_, i) => autoSummary(i)), ...Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 10) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 10) * 3_600_000).toISOString() }))] as never
+    : manyHistory ? Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, ...(MANY_TOPICS[i] ? { topicRecordId: MANY_TOPICS[i] } : {}), messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 1) * 3_600_000).toISOString() })) as never
+    : recordHistory ? [...RECORD_HISTORY.map(recordSummary), ...savedHere.values()] as never
+    : longHistory ? [{ id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messageCount: 240, preview: '以上です。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never
+    : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [] as never)
 }
 function editSession() {
   const at = (n: number) => new Date(now - n * 60_000).toISOString()
@@ -220,6 +230,32 @@ if (longHistory) {
 }
 
 const now = Date.now()
+// ?archive=1 (stage B of the archive memo): three consultations put away by the last sweep, one copy kept aside; opening
+// one brings it back (main's `open`), ［戻す］ too; what the panes say they hold is kept (`__acbChat.held`).
+const archiveOn = params.get('archive') === '1'
+const archivedAt = (days: number) => new Date(now - days * 86_400_000).toISOString()
+const archivedHere: ChatSessionSummary[] = archiveOn ? [
+  { id: 'arch-1', companyId: 'preview-company', title: '先月の見積の相談', messageCount: 2, sent: true, preview: '単価を10月版に直しました。', createdAt: archivedAt(30), updatedAt: archivedAt(30), archived: true },
+  { id: 'arch-2', companyId: 'preview-company', title: '来た連絡「請求書送付のお知らせ」の判断', messageCount: 2, sent: true, preview: '返事のお願いにしました。', createdAt: archivedAt(31), updatedAt: archivedAt(31), archived: true },
+  { id: 'arch-3', companyId: 'preview-company', title: '研修の日程', messageCount: 2, sent: true, preview: '第2週にしました。', createdAt: archivedAt(40), updatedAt: archivedAt(40), archived: true },
+] : []
+const archiveCalls = { held: [] as string[][], restored: [] as string[], previous: [] as string[] }
+function archivedSession(id: string) {
+  const s = archivedHere.find(a => a.id === id) ?? { id, title: '古い見積（前の版）', updatedAt: archivedAt(50), createdAt: archivedAt(50) }
+  return { id, companyId: 'preview-company', title: s.title, createdAt: s.createdAt, updatedAt: s.updatedAt, revision: 1, messages: [
+    { id: `${id}-u`, role: 'user', content: `${s.title}について`, timestamp: s.updatedAt },
+    { id: `${id}-a`, role: 'assistant', content: 'しまう前の答えです。', timestamp: s.updatedAt },
+  ] }
+}
+/** Main brings one put away back (opening it, or ［戻す］): out of the archive, one notice. */
+function bringBack(id: string): boolean {
+  const at = archivedHere.findIndex(a => a.id === id)
+  if (at < 0) return false
+  archivedHere.splice(at, 1)
+  archiveCalls.restored.push(id)
+  historyChanged.emit({ companyId: 'preview-company', kind: 'restore' })
+  return true
+}
 const minutes = (n: number) => now + n * 60_000
 const snapshots: Record<string, RateLimitSnapshot | null> = {
   ok: { provider: 'claude-code', status: 'allowed', updatedAt: now, windows: [
@@ -321,7 +357,15 @@ installElectronAPI({
     aiTurns.retried.push(recordId)
     return { ok: true }
   },
-  linkMinutesBundle: async (companyId, minutesId, bundleId) => { minutesLinks.push([companyId, minutesId, bundleId]); return { success: true } },
+  // The card's list was shown earlier: it must ask to link only while none is linked (a link without it is marked).
+  // `deal-taken01`: main found the meeting linked meanwhile (the press sends nothing; minutes.md "The card in a consultation").
+  linkMinutesBundle: async (companyId, minutesId, bundleId, opts) => {
+    if (bundleId === 'deal-taken01') return { success: false, error: 'この会議は、もう案件・プロジェクトにつながっているか、いまは選べません。会議のカードで今の状態を見てください。' }
+    minutesLinks.push([companyId, minutesId, opts?.onlyWhileUnlinked ? bundleId : `${bundleId} (unchecked)`]); return { success: true }
+  },
+  // The member's open 案件・プロジェクト for a card with no candidate: 10; `?bundles=none|fail`.
+  getBundleChoices: async () => params.get('bundles') === 'fail' ? { success: false, offline: true, error: 'x' }
+    : { success: true, bundles: params.get('bundles') === 'none' ? [] : Array.from({ length: 10 }, (_, i) => ({ id: `project-0000${String(i).padStart(2, '0')}`, title: `プロジェクト${i + 1}`, typeLabel: 'プロジェクト' })) },
   getRecordCard: async (_companyId, recordId) => {
     const r = settleRecords.get(recordId)
     return r ? { success: true, card: { version: r.version, record: { id: recordId, title: r.title, stateLabel: r.stateLabel } } } as never
@@ -379,6 +423,7 @@ installElectronAPI({
   },
   getClaudeCodeStatus: async (root) => {
     signInCalls.statusRoots.push(root)
+    if (loginRejected) return { available: true, authenticated: false, cliPath: '/usr/local/bin/claude', version: '2.1.330', error: null, checkedAt: now, signIn: { state: 'rejected', account: 'team', email: 'old@example.com', orgName: '前の会社' }, signInSupported: true }
     return signedOut
       ? { available: true, authenticated: false, cliPath: '/usr/local/bin/claude', version: 'installed', error: null, checkedAt: now, signIn: { state: 'signed-out' }, signInSupported: true }
       : { available: true, authenticated: true, cliPath: '/usr/local/bin/claude', version: '2.1.304', error: null, checkedAt: now, signIn: { state: 'signed-in', account: 'team' }, signInSupported: true }
@@ -386,19 +431,43 @@ installElectronAPI({
   startClaudeSignIn: async (root) => {
     signInCalls.startRoots.push(root)
     signedOut = false
+    loginRejected = false
     return { outcome: 'signed-in', message: 'Claude にログインできました。', signIn: { state: 'signed-in', account: 'team' } }
   },
   cancelClaudeSignIn: async () => false,
   openClaudeSignInPage: async () => false,
   getAuthMode: async () => agent,
-  hasApiKey: async () => false,
+  // Each ask counted (`__acbChat.apiKeyReads`): it opens the OS keychain in the app. ?agent=api-key: a key is saved.
+  hasApiKey: async () => { control.apiKeyReads += 1; return agent === 'api-key' },
   getCodexStatus: async () => ({ available: true, authenticated: true, models: [{ id: 'gpt-5.5-codex', label: 'GPT-5.5-Codex', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', isDefault: true }] }) as CodexStatus,
-  getChatSessionSummaries: async () => automaticHistory ? [...AUTO_TITLES.map((_, i) => autoSummary(i)), ...Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 10) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 10) * 3_600_000).toISOString() }))] as never
-    : manyHistory ? Array.from({ length: 30 }, (_, i) => ({ id: `closed-${i}`, companyId: 'preview-company', title: `終わった相談 ${i + 1}`, ...(MANY_TOPICS[i] ? { topicRecordId: MANY_TOPICS[i] } : {}), messageCount: 2, sent: true, preview: '以上です。', createdAt: new Date(now - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now - (i + 1) * 3_600_000).toISOString() })) as never
-    : recordHistory ? [...RECORD_HISTORY.map(recordSummary), ...savedHere.values()] as never
-    : longHistory ? [{ id: 'long-history', companyId: 'preview-company', title: '長い相談（240件）', messageCount: 240, preview: '以上です。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never
-    : editHistory ? [{ id: 'edit-history', companyId: 'preview-company', title: '見積書の相談', topicRecordId: topicOn ? 'task-0000aa' : 'task-0000ed', messageCount: 4, preview: '単価を10月版にしました。', createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }] as never : [],
+  // Each read counted (`__acbChat.summaryReads`): the list is read once on mount and once per change notice.
+  getChatSessionSummaries: async () => { control.summaryReads += 1; return summariesNow() },
   searchChatSessions: async () => [],
+  searchArchivedChatSessions: async (_company: string, query: string) => {
+    const hits = archivedHere.filter(a => a.title.includes(query))
+    return { hits, total: hits.length, complete: true }
+  },
+  getArchivedChatSessionsAbout: async () => [],
+  archiveChatSessions: async () => [],
+  getArchivedChatSessions: async (_company: string, options: { limit: number }) =>
+    ({ items: archivedHere.slice(0, options.limit), total: archivedHere.length, previous: archiveOn && !archiveCalls.previous.length ? 1 : 0, lastSweep: archiveOn ? { id: 'sweep-1', moved: 3 } : null }),
+  getPreviousChatVersions: async () => archiveOn && !archiveCalls.previous.length
+    ? [{ key: 'arch-9-1700000000000', summary: { id: 'arch-9', companyId: 'preview-company', title: '古い見積', messageCount: 2, sent: true, preview: '', createdAt: archivedAt(50), updatedAt: archivedAt(50), archived: true as const } }] : [],
+  restoreChatSession: async (_company: string, id: string) => bringBack(id) ? 'restored' as const : 'missing' as const,
+  restorePreviousChatVersion: async (_company: string, key: string) => {
+    archiveCalls.previous.push(key)
+    historyChanged.emit({ companyId: 'preview-company', kind: 'restore' })
+    return 'prev-copy'
+  },
+  // As main decides (`deleteIfBlank`): on the stored copy; a blank one is deleted, recorded like a deletion.
+  deleteChatSessionIfBlank: async (_company: string, id: string) => {
+    const stored = (summariesNow() as ChatSessionSummary[]).find(summary => summary.id === id)
+    if (!stored) return 'absent' as const
+    if (!isEmptyConversation(stored)) return 'kept' as const
+    aiTurns.deleted.push(id)
+    return 'deleted' as const
+  },
+  reportHeldChatSessions: (_company: string, _page: string, _pane: string, ids: string[]) => { archiveCalls.held.push(ids) },
   // 「同じ件」 (memo 62): task-0000ee was made from task-0000aa's 件 (its origin lineage); every other record is alone.
   // Each ask is counted (`window.__acbLineageAsks`): a record with its own consultation is never walked.
   getRecordLineage: async (_company: string, id: string) => {
@@ -412,7 +481,8 @@ installElectronAPI({
     const r = settleRecords.get(id)
     return [id, r ? { own: { id, title: r.title, thing: 'task' as const, typeLabel: null, kindName: 'やること', stateLabel: r.stateLabel }, bundle: null } : TOPICS[id] ?? null]
   })) }),
-  getChatSession: async (_company: string, id: string) => automaticHistory && /^auto-\d$/.test(id) ? autoSession(Number(id.slice(5))) as ChatSession
+  getChatSession: async (_company: string, id: string) => archiveOn && (/^arch-\d$/.test(id) || id === 'prev-copy') ? (bringBack(id), archivedSession(id) as ChatSession)
+    : automaticHistory && /^auto-\d$/.test(id) ? autoSession(Number(id.slice(5))) as ChatSession
     : automaticHistory && /^closed-\d+$/.test(id) ? manySession(Number(id.slice(7))) as ChatSession
     : longHistory && id === 'long-history' ? longSession() as ChatSession
     : editHistory && id === 'edit-history' ? editSession() as ChatSession
@@ -509,7 +579,10 @@ const manual = params.get('turn') === 'manual'
 let current: ReadableStreamDefaultController<Uint8Array> | null = null
 let currentSessionId: string | null = null
 let steerCount = 0
+let steerHeld: Promise<void> | null = null
 const control = {
+  /** ?archive=1: what the panes reported holding, what came back from the archive, the 「（前の版）」 brought back. */
+  archive: archiveCalls,
   requests: [] as Array<{ path: string; body: Record<string, unknown> | null }>,
   /** 「伝える」: main hands this window an offer; what the tab answered; the next /api/chat refused as busy (409). */
   relayOffer(offer: RelayOffer) { relayOffers.emit(offer) },
@@ -532,11 +605,15 @@ const control = {
   /** The next /api/chat refused by the server before its turn (another JSON refusal), or broken after it began. */
   refuseNext: false,
   breakNext: false,
+  /** The next turn fails as main's chat server answers a login Anthropic refuses (`CLAUDE_LOGIN_REJECTED_WORDS`). */
+  rejectLoginNext: false,
   /** The conversation the last /api/chat was for. */
   sessionId: () => currentSessionId,
   /** Metadata changes the chat asked main for (the topic taken off). */
   patches: [] as Array<Record<string, unknown>>,
   steerStatus: 'delivered' as SteerStatus,
+  /** The next /api/steer answers only when the returned function is called (the answer comes back late). */
+  holdSteer() { let go!: () => void; steerHeld = new Promise<void>(r => { go = r }); return () => { steerHeld = null; go() } },
   suggestion: null as string | null,
   open: () => current !== null,
   failNextFlush: false,
@@ -565,6 +642,12 @@ const control = {
   windows: windowCalls,
   /** What main tells the main window about the other windows (statuses, one that closed). */
   windowChanged(change: ChatWindowsChange) { windowChanges.emit(change) },
+  /** Asks whether an API key is saved (hasApiKey) so far. */
+  apiKeyReads: 0,
+  /** Reads of the conversation summaries so far (getChatSessionSummaries). */
+  summaryReads: 0,
+  /** Main's notice that a conversation was saved or changed (another tab, the AI). */
+  historyChanged(change: { companyId: string; sessionId?: string; kind?: 'save' | 'patch' | 'delete' }) { historyChanged.emit(change) },
   /** 「どのまとまりの会議ですか？」: what the card asked main to link (company, meeting, まとまり). */
   minutesLinks,
   /** 「部署に出す案」: what the card's press shared (company, task, folder, version). */
@@ -627,6 +710,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       control.refuseNext = false
       return new Response(JSON.stringify({ error: 'いまは AI が止められています。', code: 'AI_STOPPED' }), { status: 403, headers: { 'content-type': 'application/json' } })
     }
+    if (control.rejectLoginNext) {
+      control.rejectLoginNext = false
+      // Main remembers the rejection: its status now answers `rejected` with the account signed in.
+      loginRejected = true
+      const parts = [{ type: 'start' }, { type: 'error', errorText: CLAUDE_LOGIN_REJECTED_WORDS }]
+      return new Response(parts.map(p => `data: ${JSON.stringify(p)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
+    }
     if (control.breakNext) {
       control.breakNext = false
       return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"type":"start"}\n\n')); c.error(new Error('Claude Code process exited with code 1')) } }), { headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
@@ -639,6 +729,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (manual && path === '/api/steer') {
     const id = `s${++steerCount}`
+    if (steerHeld) await steerHeld
     if (control.steerStatus !== 'unavailable') control.send({ type: STEER_PART_TYPE, id: `steer-${id}`, data: { id, text: body?.text } })
     return json({ status: control.steerStatus, ...(control.steerStatus !== 'unavailable' ? { id } : {}) })
   }

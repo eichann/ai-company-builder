@@ -20,6 +20,11 @@ export interface IdentityMemberRow {
   joinedAt: string
   /** The member who approved or split; null for automatic matching. */
   joinedBy: string | null
+  /**
+   * It was matched automatically: false when it joined while its type carried no mark 「自動でまとめる」 (it is matched
+   * once its type does: identities.ts `catchUp`). Every member from before the column reads as true.
+   */
+  marked: boolean
 }
 
 export interface IdentityProposalRow {
@@ -34,6 +39,11 @@ export interface IdentityProposalRow {
   createdAt: string
   decidedBy: string | null
   decidedAt: string | null
+  /**
+   * The two groups as they were when proposed (`identityMembersSeen`): server only, never answered.
+   * Null for a proposal made before 2026-12-12 — reviewed again at its approval.
+   */
+  membersSeen: string | null
 }
 
 export interface IdentityHistoryRow {
@@ -48,8 +58,14 @@ export interface IdentityHistoryRow {
 }
 
 export interface IdentityRepository {
-  /** Every record that is a member of some identity (catching up new 相手). */
+  /** Every record that is a member of some identity. */
   memberRecordIds(): string[]
+  /** Live records of these types that are in no identity yet, oldest id first, at most `limit` (catching up new 相手). */
+  unjoined(types: string[], limit: number): string[]
+  /** Members of live records of these types that joined unmatched (`marked` false), not held, oldest id first, at most `limit`. */
+  unmatched(types: string[], limit: number): string[]
+  /** Approved proposals naming any of these records, as pairs (a reader's view of a group, `readableGroup`). */
+  approvedPairs(recordIds: string[]): Array<[string, string]>
   member(recordId: string): IdentityMemberRow | null
   /** Members of an identity, oldest first. */
   members(identityId: string): IdentityMemberRow[]
@@ -67,6 +83,8 @@ export interface IdentityRepository {
   pairProposals(a: string, b: string): IdentityProposalRow[]
   pendingProposals(): IdentityProposalRow[]
   insertProposal(row: IdentityProposalRow): void
+  /** Records the groups as they are now on a pending proposal (reviewed again); false when it is no longer pending. */
+  restageProposal(id: string, membersSeen: string): boolean
   /** Decides a pending proposal; false when it is no longer pending. */
   decideProposal(id: string, status: 'approved' | 'rejected', by: string, at: string): boolean
 

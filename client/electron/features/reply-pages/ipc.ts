@@ -1,7 +1,7 @@
 // A rich reply kept as a page (chat-ui-and-history.md "Rich replies: ［大きく見る］［ページとして残す］［コードとして見る］").
 //   replyPage:save — the chat hands over what the page holds and which consultation it is from; main alone decides
-//   where it goes: the member's 今日のフォルダ's `ページ/` (`replyPageFolderOf`: only a today folder of the app's shape,
-//   so never the company folder's top level and never anywhere a request names), named after the consultation's
+//   where it goes: the member's 今日のフォルダ's `ページ/` (`replyPageFolderOf`: only a path the app could build for it,
+//   inside a department's `.personal/` with no link on the way, so never a shared folder), named after the consultation's
 //   title, created with `wx` (「名前 (2).html」 when taken: nothing is replaced). Checked like any write of the app
 //   (files-and-editor.md): the allowed roots by name and real location (before and after the folder is made), a folder
 //   not downloaded here, a reserved name. What it holds is the AI's HTML as written: the HTML viewer opens it in its
@@ -10,7 +10,7 @@ import fs from 'fs'
 import path from 'path'
 import type { PathGuard } from '../ports'
 import type { IpcRegistrar } from '../../ipc/registrar'
-import { notDownloadedRefusal } from '../../file-guards'
+import { linkOnTheWay, notDownloadedRefusal } from '../../file-guards'
 import { REPLY_PAGE_FOLDER, replyPageFolderOf } from '../../../shared/reply-style'
 import {
   REPLY_PAGE_MAX_CHARS, REPLY_PAGE_MAX_TRIES, replyPageBaseName, replyPageFileName,
@@ -36,16 +36,6 @@ const consultationOf = (value: unknown): ReplyPageConsultation | null => {
     ? { companyId, sessionId } : null
 }
 
-/** Whether the department, any folder of the today folder or its ページ/ is a link (they are all made by the app). */
-async function linkBelow(root: string, todayFolder: string): Promise<boolean> {
-  let at = root
-  for (const segment of [...todayFolder.split('/'), REPLY_PAGE_FOLDER]) {
-    at = path.join(at, segment)
-    if ((await fs.promises.lstat(at)).isSymbolicLink()) return true
-  }
-  return false
-}
-
 export function registerReplyPagesIpc(ipc: IpcRegistrar, deps: ReplyPagesDeps): void {
   const { paths } = deps
   ipc.handle('replyPage:save', async (_, rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string): Promise<ReplyPageSaveResult> => {
@@ -59,13 +49,16 @@ export function registerReplyPagesIpc(ipc: IpcRegistrar, deps: ReplyPagesDeps): 
       if (!fs.existsSync(department) || !fs.statSync(department).isDirectory()) return { success: false, error: NO_PLACE }
       const refused = notDownloadedRefusal(folder) ?? await deps.writeRefusal(folder)
       if (refused) return { success: false, error: refused }
+      // No link on the way down from the company folder (Codex review): one to a shared folder inside the company folder
+      // passes the root check, and the page would be synced while the member is told it is theirs alone. Checked before
+      // anything is made (mkdir would follow it) and again once the folder is there.
+      const below = `${todayFolder}/${REPLY_PAGE_FOLDER}`
+      if (await linkOnTheWay(root, below)) return { success: false, error: NO_PLACE }
       // By real location before anything is made (a link on the way out is refused), and again once it is there.
       paths.validate(folder)
       await fs.promises.mkdir(folder, { recursive: true })
       const madeFolder = paths.validate(folder)
-      // No link on the way down from the company folder (Codex review): one to a shared folder inside the company folder
-      // passes the root check, and the page would be synced while the member is told it is theirs alone.
-      if (await linkBelow(root, todayFolder)) return { success: false, error: NO_PLACE }
+      if (await linkOnTheWay(root, below)) return { success: false, error: NO_PLACE }
       const who = consultationOf(consultation)
       const base = replyPageBaseName(who ? deps.consultationTitle(who.companyId, who.sessionId) : null)
       for (let n = 1; n <= REPLY_PAGE_MAX_TRIES; n++) {

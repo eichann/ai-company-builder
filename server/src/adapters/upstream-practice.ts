@@ -36,9 +36,13 @@ export function practiceUpstream(real: UpstreamClient, upstreams: readonly Pract
       // each service's own kind (HubSpot `pat-fake-…`, Google `ya29.fake-…`, Slack `xoxp-fake-…` / `xoxb-fake-…`).
       // (Registration refuses them too; this holds even for a key saved before the redirect was on.)
       const practiceValue = upstream.service === 'google' ? isPracticeGoogleSecret : upstream.service === 'slack' ? isPracticeSlackSecret : isPracticeSecret
-      if (CREDENTIAL_HEADERS.some(h => req.headers[h] !== undefined && !practiceValue(req.headers[h]))) {
+      // The usual headers and every header the caller says it put a key in (a plugin's or relay service's own name).
+      const named = [...CREDENTIAL_HEADERS, ...req.credentialHeaders.map(h => h.toLowerCase())]
+      const valueOf = (name: string) => Object.entries(req.headers).filter(([h]) => h.toLowerCase() === name).map(([, v]) => v)
+      if (named.some(h => valueOf(h).some(v => !practiceValue(v)))) {
         return { ok: false, reason: 'practice-real-secret' }
       }
+      if (req.beforeRequest?.() ?? null) return { ok: false, reason: 'stopped' }
       return new Promise(resolve => {
         let settled = false
         const done = (v: Awaited<ReturnType<UpstreamClient['send']>>) => { if (!settled) { settled = true; resolve(v) } }

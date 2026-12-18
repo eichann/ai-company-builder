@@ -191,6 +191,24 @@ describe('a folder people outside the company see (google-drive.md "Asking befor
     expect((await person('m-sato', 'GET', '/me/google/drive/trusted-folders')).body.data.folders).toEqual([])
   })
 
+  it('the AI\'s token revoked while who sees the folder is read: no confirmation (nor its content) is kept, 401', async () => {
+    google.setDrivePermissions(GOOGLE_SEED.sharedOutsideFolder, [owner(GOOGLE_SEED.member), { type: 'user', role: 'writer', emailAddress: OUTSIDE }])
+    const { services } = await import('../../src/composition')
+    const token = await tokenFor('m-sato', 'conv-audience-revoked')
+    const kept = () => (db.prepare('SELECT COUNT(*) AS n FROM google_drive_overwrite_confirmations WHERE company_id = ?').get(CO) as Json).n
+    const before = kept()
+    const real = services.googleClient.request.bind(services.googleClient)
+    const spy = vi.spyOn(services.googleClient, 'request').mockImplementation(async (companyId, userId, req) => {
+      if (req.operation === 'drive.permissions.list') db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND conversation_id = ?').run(new Date().toISOString(), CO, 'conv-audience-revoked')
+      return real(companyId, userId, req)
+    })
+    try {
+      const r = await ai(token, 'POST', '/put', pdfBody('取り消し後に聞く.pdf'))
+      expect(r.status).toBe(401)
+      expect(kept()).toBe(before)
+    } finally { spy.mockRestore() }
+  })
+
   it('someone else outside can see it while the member looks: the press writes nothing (DRIVE_SHARING_CHANGED)', async () => {
     google.setDrivePermissions(GOOGLE_SEED.sharedOutsideFolder, [owner(GOOGLE_SEED.member), { type: 'user', role: 'writer', emailAddress: OUTSIDE }])
     const token = await tokenFor('m-sato')

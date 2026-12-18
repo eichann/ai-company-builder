@@ -9,7 +9,7 @@ import type { MeetingArrivalView } from '../../../../shared/minutes-app'
 import type { MinutesReviewView } from '../../../../shared/task-card'
 import { MAIN_BUTTON, SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { GOOGLE_OPENED_TEXT, GOOGLE_RENEW_MINUTES_TEXT } from '../../../../shared/google'
-import { renewMinutesPermission, requestMeetingReading, setMeetingAutoSeries } from '../api'
+import { renewMinutesPermission, requestMeetingReading, setMeetingAutoSeries, skipMeetingReading, undoMeetingSkip } from '../api'
 import { useMeetingCardState } from '../hooks/useMeetingCardState'
 import { meetingBanner, readingWords, SERIES_CHOICES } from '../model'
 import { InviteDialog } from './InviteDialog'
@@ -50,6 +50,8 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  // ［読まない］ pressed here: the version it left, for 「元に戻す」 while nothing changed since.
+  const [skippedAt, setSkippedAt] = useState<number | null>(null)
   // 「この定例は次から自動で読む」 is offered once per meeting on this PC.
   const [offered, setOffered] = useState(() => readOffered(companyId))
   const shown = load.kind === 'ready' ? load.state : null
@@ -67,6 +69,24 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
     const r = await requestMeetingReading(companyId, meetingId, version)
     setBusy(false)
     if (!r.success) setError(r.error)
+    changed()
+  }
+  const skip = async (version: number) => {
+    setBusy(true)
+    setError(null)
+    setNote(null)
+    const r = await skipMeetingReading(companyId, meetingId, version)
+    setBusy(false)
+    if (r.success) setSkippedAt(r.version)
+    else setError(r.error)
+    changed()
+  }
+  const undoSkip = async (version: number) => {
+    setBusy(true)
+    setError(null)
+    const failure = await undoMeetingSkip(companyId, meetingId, version)
+    setBusy(false)
+    if (failure) setError(failure)
     changed()
   }
   const auto = async (on: boolean | null) => {
@@ -91,7 +111,10 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
   const threeChoices = !!m?.series && m.seriesChoice !== undefined
   // Not read yet: the empty summary is where the member asks for the reading (the only ［AI に読ませる］ then).
   const askInPlace = canRead && !hasSummary && !review && (m?.status === 'arrived' || m?.status === 'skipped' || m?.status === 'failed')
-  const readButton = m && canRead && <button type="button" disabled={busy} onClick={() => void read(m.version)} className={MAIN_BUTTON}>AI に読ませる</button>
+  const readButton = m && canRead && <button type="button" disabled={busy} onClick={() => void read(m.version)} className={m.status === 'skipped' ? SMALL_BUTTON : MAIN_BUTTON}>AI に読ませる</button>
+  // Set aside without reading: not read yet, or waiting for this member's own AI (as on the inbox's row).
+  const canSkip = m?.status === 'arrived' || m?.status === 'failed' || (readingBanner?.kind === 'reading' && readingBanner.canSkip)
+  const skipButton = m && canSkip && <button type="button" disabled={busy} onClick={() => void skip(m.version)} className={SMALL_BUTTON}>読まない</button>
   const again = <button type="button" disabled={reloading} onClick={reload} className={SMALL_BUTTON}>{reloading ? '読み込んでいます…' : 'もう一度'}</button>
   return (
     <section aria-label="この会議の議事録" className="space-y-5">
@@ -113,10 +136,13 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
             <CircleNotch size={12} className="animate-spin" />{readingBanner?.kind === 'reading' ? readingWords(readingBanner) : 'AI が読んでいます…'}
           </p>
         )}
-        {m?.status === 'skipped' && m.by && <p className="text-small text-text-muted">{m.byYou ? 'あなた' : `${m.by.displayName}さん`}が読まないにしました。あとから［AI に読ませる］で読めます。</p>}
+        {m?.status === 'skipped' && m.by && <p className="text-small text-text-muted">{m.byYou ? 'あなた' : `${m.by.displayName}さん`}が読まないにしました。あとから［AI に読ませる］で読めます。
+          {m.byYou && m.version === skippedAt && <button type="button" disabled={busy} onClick={() => void undoSkip(m.version)} className="ml-1 text-link hover:underline">元に戻す</button>}
+        </p>}
         {m && (
           <div className="flex flex-wrap items-center gap-1.5">
             {!askInPlace && readButton}
+            {!askInPlace && skipButton}
             <button type="button" onClick={() => onConsult({ id: m.recordId, title: m.title })} className={SMALL_BUTTON}><ChatCircleDots size={12} />この会議について相談する</button>
             <button type="button" onClick={() => setInviting(true)} className={SMALL_BUTTON}><UserPlus size={12} />招待する</button>
           </div>
@@ -138,8 +164,9 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
       {askInPlace ? (
         <section aria-label="要約" data-read-in-place className="rounded-control border border-dashed border-border px-4 py-3 text-body">
           <h2 className="mb-1 text-body font-semibold">要約</h2>
-          <p className="mb-2 text-text-muted">AI はまだ議事録を読んでいません。AI に読ませると、ここに要約が出て、決めたこととやることの案を作ります。</p>
-          {readButton}
+          <p className="mb-2 text-text-muted">{m?.status === 'skipped' ? 'AI は議事録を読んでいません。' : 'AI はまだ議事録を読んでいません。'}AI に読ませると、ここに要約が出て、決めたこととやることの案を作ります。
+            {canSkip && '［読まない］を押すと終わりになり、ほかの参加者にも聞きません。'}</p>
+          <div className="flex flex-wrap items-center gap-1.5">{readButton}{skipButton}</div>
         </section>
       ) : summary}
       {review ? renderReview(review) : load.kind !== 'loading' && outputs}

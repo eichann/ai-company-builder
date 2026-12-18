@@ -66,10 +66,11 @@ function remotePath(url: string): string | null {
 }
 
 /**
- * Whether a clone's origin is this company's server repository. Compared by
- * path (`/api/git-http/<companyId>`), not host: the company id is unique, and
- * a server that moved to another address (PUBLIC_URL) still serves the same
- * company — setup points origin at the current address anyway.
+ * Whether a clone's origin is this company's repository: compared by path
+ * (`/api/git-http/<companyId>`). The host is the server-address rule's
+ * (./remote.ts, asked through services/app-git.ts originVerdict): every caller
+ * refuses a clone on another server first, so a folder of the server the app
+ * was pointed at before is never re-pointed at this one (audit High #3).
  */
 export function sameCompanyRemote(actual: string, expected: string): boolean {
   const a = remotePath(actual.trim())

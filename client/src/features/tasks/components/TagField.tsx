@@ -6,8 +6,10 @@
 import { useId, useState } from 'react'
 import { Check, Hash, MagnifyingGlass, Plus, Sparkle, X } from '@phosphor-icons/react'
 import type { BundleChoice } from '../../../../shared/tasks'
+import { normalizeTag } from '../../../../../shared/core/record-types'
 import { useDismiss } from '../../../shared/hooks/useDismiss'
-import { getBundleChoices, suggestTaskTags } from '../api'
+import { suggestTaskTags } from '../api'
+import { useBundleSearch } from '../hooks/useBundleChoices'
 import { bundleNamed, newTagOffer, tagOptions, tagToAdd } from '../tagEditor'
 
 interface Props {
@@ -39,7 +41,6 @@ export function TagField({ companyId, title, tags, tagsInUse, canEdit, busy, onS
   const [typed, setTyped] = useState('')
   const [index, setIndex] = useState(0)
   const [error, setError] = useState<string | null>(null)
-  const [bundles, setBundles] = useState<BundleChoice[] | null>(null)
   const [suggested, setSuggested] = useState<string[] | null>(null)
   const [asking, setAsking] = useState(false)
   const [box, setBox] = useState<HTMLDivElement | null>(null)
@@ -51,7 +52,9 @@ export function TagField({ companyId, title, tags, tagsInUse, canEdit, busy, onS
   const created = newTagOffer(typed, options)
   const rows: Row[] = [...options.map(o => ({ kind: 'tag' as const, ...o })), ...(created ? [{ kind: 'new' as const, tag: created }] : [])]
   const active = Math.min(index, Math.max(rows.length - 1, 0))
-  const named = onLinkBundle && bundles ? bundleNamed(typed, bundles.filter(b => b.id !== linkedBundleId && (!bundleType || b.id.startsWith(`${bundleType}-`)))) : null
+  // The server finds the one so named (a 案件 is not in any list the app holds).
+  const { bundles } = useBundleSearch(companyId, [normalizeTag(typed) ?? ''], open && !!onLinkBundle)
+  const named = onLinkBundle ? bundleNamed(typed, bundles.filter(b => b.id !== linkedBundleId && (!bundleType || b.id.startsWith(`${bundleType}-`)))) : null
   const shownSuggestions = (suggested ?? []).filter(t => !tags.includes(t))
 
   const run = async (next: string[]) => {
@@ -84,7 +87,6 @@ export function TagField({ companyId, title, tags, tagsInUse, canEdit, busy, onS
   const start = () => {
     if (!canEdit || busy) return
     setOpen(true)
-    if (onLinkBundle && bundles === null) void getBundleChoices(companyId).then(r => setBundles(r.success ? r.bundles : []), () => setBundles([]))
     // Only suggestions: nothing is added until the member picks one (asked once per card).
     if (suggested === null && !asking && tagsInUse.some(t => !tags.includes(t))) void ask()
   }

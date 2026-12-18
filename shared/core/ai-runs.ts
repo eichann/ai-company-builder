@@ -51,6 +51,11 @@ export const OUTSIDE_WORK_RUN_STEP = 'outside-work'
  * call goes through, the renew is refused and the work waits for a person (`TIME_LIMIT`). The app stops its AI a minute before.
  */
 export const OUTSIDE_WORK_RUN_LIMIT_MS = 15 * 60_000
+/**
+ * How long an event-started outside work waits for its draft, from when it was made (owner decision 2026-12-03: the
+ * safe side is the outside's own inbox — past this a person writes it, and the work goes to a person).
+ */
+export const OUTSIDE_WORK_DRAFT_WAIT_MS = 30 * 60_000
 /** Works a kind of work's events start per company day by default (owners / admins change it, 1–`OUTSIDE_WORK_DAILY_CAP_MAX`). */
 export const OUTSIDE_WORK_DAILY_CAP_DEFAULT = 50
 export const OUTSIDE_WORK_DAILY_CAP_MAX = 1000
@@ -88,21 +93,6 @@ export function retryDelayMs(attempt: number): number {
   return Math.min(60 * 60_000, 5 * 60_000 * 2 ** (n - 1))
 }
 
-/**
- * The class of a failed HTTP answer (ACB's own API or what it reports of an
- * outside system): null when it did not fail. A lost answer (`status` 0) and a
- * 5xx of a write are `unknown-result` — the effect may have happened.
- */
-export function classifyFailure(answer: { status: number; code?: string | null; write?: boolean }): AiRunFailureClass | null {
-  const { status, code } = answer
-  if (status >= 200 && status < 300) return null
-  if (status === 0) return answer.write === false ? 'temporary' : 'unknown-result'
-  if (status === 429 || code === 'GOOGLE_UNAVAILABLE' || code === 'VERSION_CONFLICT' || code === 'RUN_CLAIMED') return 'temporary'
-  if (status === 401 || status === 403 || code === 'GOOGLE_CONSENT_NEEDED' || code === 'MISSING_SCOPES') return 'permission'
-  if (status >= 500) return answer.write === false || status === 503 ? 'temporary' : 'unknown-result'
-  return 'bad-input'
-}
-
 /** An idempotency key: chosen by the caller, unique within its run (e.g. `log-meeting-1`). */
 export const OPERATION_KEY_RE = /^[A-Za-z0-9._:-]{1,100}$/
 /** A failure's reason as a short code (never free text: a reason could carry a customer's name). */
@@ -130,6 +120,11 @@ export interface AiRunProcedure {
   pin?: PluginStepProcedurePin
   /** A PC job's run (B PR 5a): the job's version it runs, pinned by its approval (its procedure is in that version). */
   job?: { id: string; version: number; fingerprint: string }
+  /**
+   * An outside work's run (outside-works.md "Reads around a work"): the business plugin and its connector it runs on
+   * (`<business>+<connector>` fingerprints), compared before every send and after every answer of the work's reads.
+   */
+  uses?: { pluginId: string; fingerprint: string }
 }
 
 const HEX_ID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
@@ -158,12 +153,16 @@ export function parseAiRunProcedure(raw: string | null | undefined): AiRunProced
     const j = v.job as Record<string, unknown> | undefined
     const job = j && typeof j.id === 'string' && Number.isInteger(j.version) && typeof j.fingerprint === 'string'
       ? { id: j.id, version: j.version as number, fingerprint: j.fingerprint } : null
+    const u = v.uses as Record<string, unknown> | undefined
+    const uses = u && typeof u.pluginId === 'string' && u.pluginId.length <= 40 && typeof u.fingerprint === 'string' && u.fingerprint.length > 0 && u.fingerprint.length <= 300
+      ? { pluginId: u.pluginId, fingerprint: u.fingerprint } : null
     return {
       step: v.step,
       app: typeof v.app === 'string' ? v.app : null,
       plugins: v.plugins.filter((p): p is { id: string; version: string } => typeof p?.id === 'string' && typeof p?.version === 'string'),
       ...(pin ? { pin } : {}),
       ...(job ? { job } : {}),
+      ...(uses ? { uses } : {}),
     }
   } catch {
     return null

@@ -17,7 +17,7 @@ import { companyNow } from '../src/features/tasks/model'
 import type { TaskListItem } from '../shared/tasks'
 import { Callout, NewDot, StatusBadge, type CalloutTone, type StatusBadgeVariant } from '../src/shared/ui/primitives'
 import { ReadOnlyBadge } from '../src/shared/ui/ReadOnlyBadge'
-import { LeftPanelTabs } from '../src/features/workspace/components/LeftPanelTabs'
+import { DestinationStrip } from '../src/features/workspace/components/DestinationStrip'
 import { ResizeHandle } from '../src/features/workspace/components/ResizeHandle'
 
 if (new URLSearchParams(location.search).get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -41,7 +41,7 @@ const PANELS = [
 
 function LeftTabs() {
   const [tab, setTab] = useState('files')
-  return <LeftPanelTabs panels={PANELS} selectedId={tab} onSelect={setTab} />
+  return <DestinationStrip panels={PANELS} activeId={tab} onSelect={setTab} />
 }
 
 function Page() {

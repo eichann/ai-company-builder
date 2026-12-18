@@ -3,19 +3,26 @@
  * session only — a record token or a run token is no session (401). Rules: services/decide-list.ts; contract
  * shared/types/decide-list.ts.
  *
- *   GET /me/decide         → DecideListAnswer (the member's own, built now; writes nothing)
+ *   GET /me/decide         → DecideListAnswer (the member's own, built now; writes nothing);
+ *                            `?include=handed` adds the member's other tasks (頼まれごと); another type's work that
+ *                            first came to the member is listed to every app (decide-list.md)
  *   GET /me/decide/ai-done → AiDoneAnswer (「AI が済ませたもの」: the member's own messages the AI closed; writes nothing)
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
 import { companyMember } from './guards'
+import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const decideRoute = new Hono()
 const { decideList } = services
 
 decideRoute.get('/me/decide', companyMember, (c) => {
   c.header('Cache-Control', 'no-store')
-  return c.json({ success: true, data: decideList.list(c.var.member) }, 200)
+  return c.json({ success: true, data: decideList.list(c.var.member, {
+    handed: c.req.query('include') === 'handed',
+    // A Skill asked to be shared only for an app that shows its card (approvals.md "Skills asked to be shared").
+    skillShare: approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER)).skillShare,
+  }) }, 200)
 })
 
 decideRoute.get('/me/decide/ai-done', companyMember, (c) => {

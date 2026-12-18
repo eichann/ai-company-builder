@@ -77,7 +77,7 @@ function aiCallsOf(manifest: Pick<PluginManifest, 'calls'>, step: PluginStep | n
 /** Whether this member's AI passes a call's `who`. Until bound, no call is listed. */
 export type AiCallAccess = (member: Member, pluginId: string, who: string[]) => boolean
 
-export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData'> & { evaluation: Pick<PluginEvaluation, 'evaluate'> }) {
+export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' | 'usesPlugin'> & { evaluation: Pick<PluginEvaluation, 'evaluate'> }) {
   const { companyData, evaluation } = deps
   let callAccess: AiCallAccess = () => false
 
@@ -116,11 +116,13 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData'>
         const { manifest, mapping, types } = evaluated.active
         const step = bound ? stepOf(manifest, bound.step) : null
         if (bound && !step) continue
+        // Not theirs to use: nothing that writes is put before their AI unasked. Work handed to them (a run) keeps its own.
+        const used = run !== null || (deps.usesPlugin?.(member, install.pluginId) ?? true)
         const operations: PluginAiOperation[] = []
         for (const [name, op] of Object.entries(manifest.operations)) {
           if (!op.who.includes('ai')) continue
           if (step && !stepAllowsOperation(step, manifest, name)) continue
-          if (op.kind !== 'read' && (scope !== 'act' || coreStep)) continue
+          if (op.kind !== 'read' && (scope !== 'act' || coreStep || !used)) continue
           if (op.kind === 'create') {
             const policy = effectiveOperationPolicy(manifest, name, mapping)
             if (policy !== 'auto' && policy !== 'prior') continue

@@ -49,6 +49,16 @@ test('Codex (or the API key) never starts an AI turn: the member is told it need
   assert.deepEqual(nextAiTurn(input({ agentReady: false })), { wait: 'not-ready' })
 })
 
+// Owner report 2026-12-16: a login Anthropic no longer accepts failed every automatic turn in a row. It waits instead,
+// saying what the chat says, until the member signs in again.
+test('a login Anthropic refuses: nothing starts, and the member reads why and what to do', () => {
+  assert.deepEqual(nextAiTurn(input({ loginRejected: true })), { wait: 'login-rejected' })
+  assert.deepEqual(nextAiTurn(input({ loginRejected: true, agentReady: false })), { wait: 'login-rejected' })
+  assert.match(aiTurnNoticeText('login-rejected', { log: freshLog(NOW), settings: ON }) ?? '', /ログインし直してください/)
+  const items = aiTurnItems({ queue: [A], log: freshLog(NOW), wait: 'login-rejected', noticeText: '理由', running: null })
+  assert.deepEqual(items.map(i => [i.state, i.reason, i.canRetry]), [['not-allowed', '理由', true]])
+})
+
 test('no person present: without a stop policy the server confirmed, nothing starts — even one the member asked for — and it says so (owner decision 2026-11-09)', () => {
   assert.deepEqual(nextAiTurn(input({ stopConfirmed: false })), { wait: 'stop-unconfirmed' })
   const asked = minutes('minutes-eeeeeeee', '2026-10-29T10:00:00Z', { asked: true })
@@ -97,6 +107,13 @@ test('a record is tried at most twice a day (no endless retries of the same minu
   for (let i = 0; i < MAX_ATTEMPTS_PER_RECORD; i++) log = recordStarted(log, B.id)
   assert.deepEqual(nextAiTurn(input({ log })), { run: A })
   assert.deepEqual(nextAiTurn(input({ log, queue: [B] })), { wait: 'empty' })
+})
+
+test('a turn that ended well does not count toward the two: a thread that goes on is read every time', () => {
+  let log = freshLog(NOW)
+  for (let i = 0; i <= MAX_ATTEMPTS_PER_RECORD; i++) log = recordOutcome(recordStarted(log, B.id), B.id, 'done', ON, null)
+  assert.deepEqual(nextAiTurn(input({ log, queue: [B] })), { run: B })
+  assert.equal(log.runs, MAX_ATTEMPTS_PER_RECORD + 1, 'still counted toward the day')
 })
 
 test('N failures in a row stop until the member resumes; a success in between resets the count', () => {

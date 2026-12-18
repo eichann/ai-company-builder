@@ -113,6 +113,12 @@ test('a switch whose registration check throws is off, never a throw into the ca
   assert.equal(sw(), false)
 })
 
+test('ブラウザ操作の切り替えは、この PC の登録が有効なときだけ入る（アプリが自分で入れる道は無い）', () => {
+  assert.equal(BROWSER_AI_BUILD_SWITCH, false)
+  assert.equal(createRegisteredPcSwitch({ registered: () => false })(), false)
+  assert.equal(createRegisteredPcSwitch({ registered: () => true })(), true)
+})
+
 test('with this PC enabled it is on (the tool exists, the inbox asks the server), and the registration stopped mid-run stops the run before anything more is asked', async () => {
   const dir = makeTempDir('acb-switch-')
   try {

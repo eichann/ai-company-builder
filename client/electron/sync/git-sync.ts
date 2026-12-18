@@ -57,7 +57,7 @@ import {
 import { findLargeFiles, LARGE_FILE_THRESHOLD } from './large-files'
 import { moveOwnLinesToLocal, readLocalLargeFiles, writeLocalLargeFiles } from './local-ignores'
 import { ensureGitignoreUnionMerge, tidyMergedGitignores } from './gitignore-merge'
-import { ensurePromisorConfig, setRemoteUrl } from './remote'
+import { ensurePromisorConfig, OTHER_SERVER_MESSAGE, setRemoteUrl } from './remote'
 import { appliedExclusions, applySparseSelection, readSparseConfig, sparseConfigPath, staleExclusions, writeSparseConfig } from './sparse'
 import { exclusionsInside, isNotDownloaded } from '../../shared/sparse-paths'
 import { holdBackOutsideCheckout, outsideCheckoutMessage, type OutsideCheckoutResult } from './outside-checkout'
@@ -86,13 +86,16 @@ import type { SyncDeps, SyncDialog } from './types'
 import { BACKUP_METADATA_FILE, backupCopyName, renamedCopies } from './backup-names'
 import { readExcludeLines, writeExcludeLines, type ExcludeBlock } from './local-excludes'
 import { isTempSaveFile, TEMP_SAVE_EXCLUDE_PATTERN } from '../../shared/temp-save-file'
+import { LOCAL_ONLY_FOLDERS } from '../../../shared/core/local-folders'
 import { isOfficeLockFile, OFFICE_LOCK_EXCLUDE_PATTERNS } from '../../shared/office-lock-files'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import { isSkillLeftover, skillExcludeLines, SKILL_LEFTOVER_PATTERNS } from '../../shared/skill-leftovers'
 import { NEEDS_MEMBER_ERROR, type ReceiveResult } from '../../shared/auto-sync'
-import { PUSH_FAILED_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
+import { pushRefusalOf } from '../../../shared/core/push-limits'
+import { PUSH_FAILED_MESSAGE, PUSH_TOO_LARGE_MESSAGE, SERVER_DISK_LOW_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
 import type { BackupReason } from '../../shared/backup-reasons'
 import { receiveIntoRepo, type RepoReceiveOutcome } from './receive'
+import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
 import { stagedAutoCommitMessage } from './auto-message'
 import { clearStaleLocks, isDiskFull, lockFailureMessage, pruneRecoveryRefs, recoverInterruptedState, recoveryNote, REPOSITORY_BUSY_MESSAGE, type KeptBeforeRecovery } from './interrupted'
 
@@ -115,6 +118,9 @@ async function upstreamNotMerged(git: SimpleGit): Promise<boolean> {
 }
 
 /** This computer's ignore rule for what running a skill leaves in its folder (.git/info/exclude). */
+/** Failures the next automatic sync simply tries again (autoSyncSchedule.ts: not a stop). */
+const RETRIED_ERROR_TYPES = new Set(['network', 'auth', 'locked', 'push_failed', 'pull_failed', 'file_open', 'unknown'])
+
 const SKILL_LEFTOVER_EXCLUDES: ExcludeBlock = {
   begin: '# >>> ACB skill leftovers (managed by the app, local only) >>>',
   end: '# <<< ACB skill leftovers <<<',
@@ -253,7 +259,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       if (stray.length > 0) {
         log.warn('Git sync: Unstaging local-only paths that reached the index:', stray.length)
         for (let i = 0; i < stray.length; i += 200) {
-          await git.raw(['rm', '-r', '--cached', '-f', '--quiet', '--ignore-unmatch', '--sparse', '--', ...stray.slice(i, i + 200)])
+          await git.raw(['rm', '-r', '--cached', '-f', '--quiet', '--ignore-unmatch', '--sparse', '--', ...literalPathspecs(stray.slice(i, i + 200))])
         }
       }
     }
@@ -270,6 +276,21 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       await ensurePromisorConfig(git, log)
     } catch (promisorError) {
       log.warn('Git sync: Could not check the partial clone config:', promisorError)
+    }
+
+    // A link in place of .backups / .workspace is never followed (audit #8): sync's copies and the
+    // AI's scratch would be written through it into wherever it points (a shared folder: shared by
+    // the next sync), and the pruning below would delete what is there. Only the link goes, never
+    // what it points at; one the company had is unshared by this sync like any deletion. The push
+    // checker refuses new ones (shared/core/local-folders.ts).
+    if (!isScope) {
+      for (const name of LOCAL_ONLY_FOLDERS) {
+        const at = path.join(repoPath, name)
+        if (fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          fs.unlinkSync(at)
+          log.warn(`Git sync: Removed a link in place of ${name} (never followed)`)
+        }
+      }
     }
 
     // Clean up old backups (older than 30 days) — async to avoid blocking UI
@@ -338,13 +359,27 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
 
     // Retry pending push from previous failed sync
     const pendingPushFile = path.join(gitDir, 'PENDING_PUSH')
+    // The server refused the last push as too large (push-check.md "Limits on receiving"): until a push lands, the
+    // unpushed commits go as one (step 13), so a large file the member moved away is no longer sent.
+    const tooLargeFile = path.join(gitDir, 'ACB_PUSH_TOO_LARGE')
+    /** The server has this repository's work: no retry pending, no size refusal standing. */
+    const delivered = () => {
+      for (const marker of [pendingPushFile, tooLargeFile]) if (fs.existsSync(marker)) fs.unlinkSync(marker)
+    }
     if (fs.existsSync(pendingPushFile)) {
       log.log('Git sync: Found pending push, retrying...')
       try {
         await pushToServer()
-        fs.unlinkSync(pendingPushFile)
+        delivered()
         log.log('Git sync: Pending push succeeded')
       } catch (retryError) {
+        if (pushRefusalOf(retryError instanceof Error ? retryError.message : String(retryError)) === 'push_too_large') {
+          // Pushing the same commits again changes nothing: stop here, every change kept, one upload per press.
+          log.warn('Git sync: Pending push refused by the server\'s size limit')
+          fs.unlinkSync(pendingPushFile)
+          fs.writeFileSync(tooLargeFile, deps.now().toISOString())
+          return { success: false, error: PUSH_TOO_LARGE_MESSAGE, errorType: 'push_too_large' as const, pushFailed: true }
+        }
         log.warn('Git sync: Pending push retry failed, will try again later:', retryError)
         // Continue with normal sync flow — push will be attempted again at the end
       }
@@ -484,7 +519,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
 
           // A folder that is already shared (tracked files in HEAD) most
           // likely picked up a stray .git from a copied clone.
-          const isShared = (await git.raw(['ls-files', '--', repo])).trim().length > 0
+          const isShared = (await git.raw(['ls-files', '--', literalPathspec(repo)])).trim().length > 0
 
           if (isShared) {
             const choice = await deps.dialog.confirmSharedNestedRepo(repo)
@@ -514,7 +549,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         for (const repo of excludedRepos) {
           const gitlinks = await gitlinksUnder(git, repo)
           if (gitlinks.length === 0) continue
-          await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...gitlinks])
+          await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...literalPathspecs(gitlinks)])
           untrackedGitlinks.push(...gitlinks)
           log.log(`Git sync: Removed gitlink for nested repo "${repo}"`)
         }
@@ -570,7 +605,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       // like .backups/ (a tracked one stays tracked, as it always did).
       log.warn('Git sync: Could not write .git/info/exclude (large files):', excludeError)
       for (const rel of ignoredLargeFiles) {
-        const tracked = (await git.raw(['ls-files', '--', `:(literal)${rel}`]).catch(() => 'unknown')).trim() !== ''
+        const tracked = (await git.raw(['ls-files', '--', literalPathspec(rel)]).catch(() => 'unknown')).trim() !== ''
         if (!tracked) localOnly.push(rel)
       }
     }
@@ -598,7 +633,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       const segments = privatePath.split('/')
       for (let i = 1; i <= segments.length; i++) {
         const prefix = segments.slice(0, i).join('/')
-        const entry = (await git.raw(['ls-tree', '-z', 'origin/main', '--', prefix]).catch(() => '')).split('\0')[0]
+        const entry = (await git.raw(['ls-tree', '-z', 'origin/main', '--', literalPathspec(prefix)]).catch(() => '')).split('\0')[0]
         if (!entry) break
         const type = entry.slice(0, entry.indexOf('\t')).split(' ')[1]
         if (type !== 'tree') {
@@ -743,7 +778,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       if (choice === 'restore') {
         // Restore deleted files from HEAD
         log.log(`Git sync: Restoring ${deletedFiles.length} deleted files`)
-        await git.checkout(['HEAD', '--', ...deletedFiles])
+        await git.checkout(['HEAD', '--', ...literalPathspecs(deletedFiles)])
       }
     }
 
@@ -1013,7 +1048,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
                 // --ours during a rebase means upstream / server, the inverse
                 // of its meaning during a merge. Do not "fix" this to --theirs.
                 log.log(`Git sync: Taking the server version of ${take.length} file(s)...`)
-                await git.checkout(['--ours', '--', ...take])
+                await git.checkout(['--ours', '--', ...literalPathspecs(take)])
                 // -f: the member's side may have just excluded the folder
                 // (a shared folder with a stray .git, answered "exclude"), and
                 // a plain add refuses ignored paths — the same pick then fails
@@ -1024,13 +1059,13 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
                 // the cone was last set); without it git refuses to update the
                 // index and the pick fails on every sync (found by the partial-
                 // clone soak). No effect on a full checkout.
-                await git.add(['-f', '--sparse', '--', ...take])
+                await git.add(['-f', '--sparse', '--', ...literalPathspecs(take)])
               }
               if (drop.length > 0) {
                 // The server deleted these; following the deletion is the same
                 // "server wins" policy applied to a file that no longer exists.
                 log.log(`Git sync: Following the server deletion of ${drop.length} file(s)...`)
-                await git.raw(['rm', '--force', '--quiet', '--sparse', '--', ...drop])
+                await git.raw(['rm', '--force', '--quiet', '--sparse', '--', ...literalPathspecs(drop)])
                 for (const file of drop) {
                   if (!deletedConflictFiles.includes(file)) deletedConflictFiles.push(file)
                 }
@@ -1114,7 +1149,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         const retracked: string[] = []
         for (const repo of excludedNestedRepoPaths) retracked.push(...await gitlinksUnder(git, repo))
         if (retracked.length > 0) {
-          await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...retracked])
+          await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...literalPathspecs(retracked)])
           await git.commit(`Stop sharing nested Git repositories: ${retracked.join(', ')}`)
           log.log('Git sync: Untracked excluded nested repos again after merging:', retracked)
         }
@@ -1150,7 +1185,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               if (exclusionsInside(notDownloaded, dept.folder).length > 0) continue
               log.log(`Git sync: Restoring deleted department folder: ${dept.folder}`)
               try {
-                await git.checkout(['origin/main', '--', dept.folder])
+                await git.checkout(['origin/main', '--', literalPathspec(dept.folder)])
                 restoredFolders.push(dept.folder)
               } catch (restoreError) {
                 log.warn(`Git sync: Could not restore ${dept.folder}, creating empty:`, restoreError)
@@ -1234,6 +1269,20 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       : '')
 
     try {
+      if (fs.existsSync(tooLargeFile)) {
+        // The commits the server refused as too large still hold what the member has moved away since: send the
+        // unpushed work as one commit of how it is now (the same squash as the rejections below; origin/main an ancestor).
+        // It fails → the commits go back where they were and the sync stops, the marker kept: never a push of less.
+        const before = (await git.revparse(['HEAD'])).trim()
+        try {
+          const squash = await squashUnpushedCommits({ git })
+          if (squash.squashed) log.log('Git sync: Unpushed commits combined after a push too large')
+        } catch (squashError) {
+          log.warn('Git sync: Could not combine the unpushed commits after a push too large:', squashError)
+          await git.raw(['reset', '--soft', before]).catch(resetError => log.error('Git sync: Could not put the unpushed commits back:', resetError))
+          return { success: false, error: PUSH_FAILED_MESSAGE, errorType: 'push_failed' as const, pushFailed: true }
+        }
+      }
       log.log('Git sync: Pushing to origin...')
       try {
         await pushToServer()
@@ -1402,7 +1451,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           const squash = await squashUnpushedCommits({ git })
           if (squash.squashed) {
             if (squash.committed) await pushToServer()
-            if (fs.existsSync(pendingPushFile)) fs.unlinkSync(pendingPushFile)
+            delivered()
             const parts = [`同期完了。${refusedWhat}内容は最新の版には残っていなかったため、ファイルは戻さずにそのまま共有しました。`]
             if (hadConflicts) parts.push(sameFileChangedMessage(conflictFiles.length - deletedConflictFiles.length, deletedConflictFiles.length))
             parts.push(personalNote())
@@ -1532,7 +1581,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             }
           }
         }
-        if (fs.existsSync(pendingPushFile)) fs.unlinkSync(pendingPushFile)
+        delivered()
 
         const parts = ['同期完了。']
         if (hasProtected) parts.push(`${onlySkillFiles(revertedProtected) ? '変更できないスキルの' : '管理者だけが変更できる'}ファイル（${revertedProtected.length}件）はサーバーの状態に戻しました。`)
@@ -1639,6 +1688,32 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         // PENDING_PUSH, and the member is told which file.
         log.warn('Git sync: Push rejected — a name other computers cannot hold')
         return { success: false, errorType: 'path_name', error: winPathMessage(parseWinPathFiles(pushErrorMsg)) }
+      } else if (pushRefusalOf(pushErrorMsg)) {
+        // The server's limits on receiving (push-check.md "Limits on receiving", shared/core/push-limits.ts): nothing
+        // landed (the owners / admins get a notice). No second push to master (it would send the same data again).
+        // Too large: sending it again changes nothing, so no PENDING_PUSH and automatic sync waits for the member.
+        // Disk low: the next sync tries again (PENDING_PUSH), once the server has room.
+        const tooLarge = pushRefusalOf(pushErrorMsg) === 'push_too_large'
+        log.warn(`Git sync: Push refused by the server's limits (${tooLarge ? 'too large' : 'server disk low'})`)
+        if (tooLarge) {
+          if (fs.existsSync(pendingPushFile)) fs.unlinkSync(pendingPushFile)
+          fs.writeFileSync(tooLargeFile, deps.now().toISOString())
+        } else {
+          fs.writeFileSync(pendingPushFile, deps.now().toISOString())
+        }
+        return {
+          success: false,
+          error: tooLarge ? PUSH_TOO_LARGE_MESSAGE : SERVER_DISK_LOW_MESSAGE,
+          errorType: tooLarge ? 'push_too_large' as const : 'push_failed' as const,
+          pushFailed: true,
+          hadConflicts,
+          conflictFiles,
+          deletedConflictFiles,
+          backupPath: hadConflicts ? backupPath : undefined,
+          restoredFolders,
+          ignoredLargeFiles,
+          excludedNestedRepos: newlyExcludedNestedRepos
+        }
       } else {
         log.error('Git sync: Push to main failed:', pushErrorMsg)
         // Try master branch if main fails
@@ -1670,9 +1745,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     }
 
     // Push succeeded — clean up pending push marker if exists
-    if (fs.existsSync(pendingPushFile)) {
-      fs.unlinkSync(pendingPushFile)
-    }
+    delivered()
 
     // Success
     if (hadConflicts) {
@@ -1996,8 +2069,17 @@ export function createGitSync(deps: SyncDeps): GitSync {
     return { reports, movedAside }
   }
 
+  // A company folder cloned from another server (the app was pointed elsewhere since): nothing is
+  // fetched, pushed or received, and that server never gets this login's token (./remote.ts).
+  const ofOtherServer = (repoPath: string): boolean => deps.ofOtherServer?.(repoPath) ?? false
+  const otherServer = { success: false, errorType: 'other_server', error: OTHER_SERVER_MESSAGE } as GitSyncResult
+
   const syncWith = (runDeps: SyncDeps, repoPath: string, companyId: string, commitMessage: string): Promise<GitSyncResult> =>
     locked(repoPath, async () => {
+      if (ofOtherServer(repoPath)) {
+        deps.log.warn('Git sync: refused, the company folder belongs to another server')
+        return otherServer
+      }
       // Before the company repository: what changed in the member's access,
       // and the local excludes that keep private content out of it.
       const prep = await preparePrivateFolders(runDeps, repoPath, companyId, pathChecker)
@@ -2045,14 +2127,20 @@ export function createGitSync(deps: SyncDeps): GitSync {
       const failed = reports.filter(r => !r.success)
       if (failed.length === 0) return withNotes(company, notes, fields)
       const failures = failed.map(r => `非公開フォルダ『${r.path}』を同期できませんでした。\n${r.error ?? ''}`.trim())
-      if (!company.success) return withNotes(company, [...failures, ...notes], fields)
+      // A repository refused as too large stops automatic sync (it would upload the same data again) even when the
+      // result names another repository's failure that would just be retried (push-check.md "Limits on receiving").
+      const sizeStop = (r: GitSyncResult): GitSyncResult => {
+        const type = 'errorType' in r && typeof r.errorType === 'string' ? r.errorType : 'unknown'
+        return failed.some(f => f.errorType === 'push_too_large') && RETRIED_ERROR_TYPES.has(type) ? { ...r, errorType: 'push_too_large' } as GitSyncResult : r
+      }
+      if (!company.success) return withNotes(sizeStop(company), [...failures, ...notes], fields)
       const companyMessage = 'message' in company && typeof company.message === 'string' ? company.message : '同期が完了しました'
-      return withNotes({
+      return withNotes(sizeStop({
         ...company,
         success: false,
         errorType: failed[0].errorType ?? 'unknown',
         error: `${failures.join('\n\n')}\n\nその他のフォルダは同期しました（${companyMessage}）`,
-      } as GitSyncResult, notes, fields)
+      } as GitSyncResult), notes, fields)
     })
 
   // 「自動で送る」: the same sync with a template message and no questions answered for the member.
@@ -2072,6 +2160,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
   }) as GitSync
 
   sync.applyPrivateFolderChoices = (repoPath, companyId) => locked(repoPath, async () => {
+    if (ofOtherServer(repoPath)) return []
     const cache = readPrivateScopesCache(repoPath)
     if (!cache || cache.companyId !== companyId || cache.scopes.length === 0) return []
     // Called from inside the download-choice change: its own mark says nothing about these clones.
@@ -2087,6 +2176,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
       return receiveIntoRepo(deps.createGit(dir), dir, deps.log, deps.officeLockProbe)
     })
     const openFiles: string[] = []
+    if (ofOtherServer(repoPath)) return { success: false, received: 0, heldBack: 0 }
     const company = await receiveOne(repoPath)
     if (company.kind === 'offline') return { success: false, received: 0, heldBack: 0, offline: true }
     outcomes.push(company)

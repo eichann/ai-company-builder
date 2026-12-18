@@ -30,7 +30,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { SimpleGit } from 'simple-git'
+import { literalPathspec } from '../shared/git-pathspec'
 import { isSkillFile } from '../../shared/core/skill-files'
+import { isLocalOnlyPath, isPersonalFolderPath } from '../../shared/core/local-folders'
 import type { BackupReason } from '../shared/backup-reasons'
 
 export const PROTECTED_CONFIG_MARKER = '[PROTECTED_CONFIG]'
@@ -115,6 +117,29 @@ export function winPathMessage(paths: string[]): string {
 }
 
 export class ProtectedConfigRecoveryError extends Error {}
+
+/** A path in a commit, as `git ls-tree` lists it (type: blob, tree or commit). */
+export interface RawTreeEntry { mode: string; type: string; oid: string }
+
+/**
+ * The entry at exactly `file` in `rev`, or null when the commit has no such
+ * path. The one lookup every rejection recovery decides with. A lookup that
+ * fails (a lock, a missing object, an unreadable rev) is not "not there":
+ * read so, recovery replaced or deleted the member's file without backing it
+ * up. It stops the recovery instead; callers look up before changing anything.
+ */
+export async function treeEntryAt(git: SimpleGit, rev: string, file: string): Promise<RawTreeEntry | null> {
+  let out: string
+  try {
+    // One line "<mode> <type> <oid>\t<path>", or nothing (exit 0) when absent.
+    out = (await git.raw(['ls-tree', '-z', rev, '--', literalPathspec(file)])).split('\0')[0]
+  } catch {
+    throw new ProtectedConfigRecoveryError(`「${file}」の状態を確かめられなかったため、自動で直すのを止めました。このファイルには手を付けていません。もう一度同期してください。`)
+  }
+  if (!out) return null
+  const [mode, type, oid] = out.slice(0, out.indexOf('\t')).split(' ')
+  return { mode, type, oid }
+}
 
 // ---------------------------------------------------------------------------
 // WRITE_DENIED — a folder the member may not edit
@@ -201,16 +226,9 @@ type EntryType = 'blob' | 'tree' | null
 interface TreeEntry { type: EntryType; oid: string | null; mode: string | null }
 
 async function entryAt(git: SimpleGit, rev: string, file: string): Promise<TreeEntry> {
-  try {
-    // ls-tree on the exact path: one line "<mode> <type> <oid>\t<path>", or nothing.
-    const out = (await git.raw(['ls-tree', '-z', rev, '--', file])).split('\0')[0]
-    if (!out) return { type: null, oid: null, mode: null }
-    const [meta] = out.split('\t')
-    const [mode, type, oid] = meta.split(' ')
-    return { type: type === 'tree' ? 'tree' : 'blob', oid, mode }
-  } catch {
-    return { type: null, oid: null, mode: null }
-  }
+  const entry = await treeEntryAt(git, rev, file)
+  if (!entry) return { type: null, oid: null, mode: null }
+  return { type: entry.type === 'tree' ? 'tree' : 'blob', oid: entry.oid, mode: entry.mode }
 }
 
 /**
@@ -279,6 +297,28 @@ export async function restoreProtectedPaths(options: {
     }
     plan.push({ file, local, server })
   }
+  // A file moved into a folder the member may not edit goes back to the path
+  // it was moved from (exact moves only — same content — which the server
+  // still has). Looked up here too, so a failing lookup changes nothing.
+  const moveBacks: string[] = []
+  if (reason === 'write_denied') {
+    const movedOids = new Set(plan
+      .filter(({ local, server }) => local.type === 'blob' && server.type === null && local.oid)
+      .map(({ local }) => local.oid as string))
+    if (movedOids.size > 0) {
+      // What the index lacks against the server's version (the squash keeps the index).
+      const deleted = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', upstreamHash]))
+        .split('\0').filter(Boolean)
+      for (const file of deleted) {
+        if (paths.includes(file)) continue
+        const server = await entryAt(git, upstreamHash, file)
+        if (server.type === 'blob' && server.oid && movedOids.has(server.oid)) {
+          movedOids.delete(server.oid)
+          moveBacks.push(file)
+        }
+      }
+    }
+  }
 
   // 1. Back up the member's version (binary-safe, from the commit — the
   //    worktree equals HEAD right after sync's commit).
@@ -326,34 +366,20 @@ export async function restoreProtectedPaths(options: {
   for (const { file, local, server } of plan) {
     if (local.type === 'tree' || sameEntry(local, server)) continue
     if (local.type === 'blob') {
-      await git.raw(['rm', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', file])
+      await git.raw(['rm', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', literalPathspec(file)])
       fs.rmSync(fullPaths.get(file)!, { force: true }) // a symlink is removed, not followed
     }
     if (server.type !== null) {
-      await git.raw(['checkout', upstreamHash, '--', file])
+      await git.raw(['checkout', upstreamHash, '--', literalPathspec(file)])
     }
   }
 
   // 3b. A file moved into a folder the member may not edit: its new path was
-  //     just removed, so put it back at the path it was moved from (exact
-  //     moves only — same content — which the server still has).
-  if (reason === 'write_denied') {
-    const movedOids = new Set(plan
-      .filter(({ local, server }) => local.type === 'blob' && server.type === null && local.oid)
-      .map(({ local }) => local.oid as string))
-    if (movedOids.size > 0) {
-      const deleted = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', upstreamHash]))
-        .split('\0').filter(Boolean)
-      for (const file of deleted) {
-        if (paths.includes(file)) continue
-        const server = await entryAt(git, upstreamHash, file)
-        if (server.type === 'blob' && server.oid && movedOids.has(server.oid)) {
-          await git.raw(['checkout', upstreamHash, '--', file])
-          movedOids.delete(server.oid)
-          restored.push(file)
-        }
-      }
-    }
+  //     just removed, so put it back at the path it was moved from (decided
+  //     in moveBacks before anything changed).
+  for (const file of moveBacks) {
+    await git.raw(['checkout', upstreamHash, '--', literalPathspec(file)])
+    restored.push(file)
   }
 
   // 4. Commit the member's remaining changes (if any are left).
@@ -419,7 +445,7 @@ export async function untrackPersonalPaths(options: {
 }): Promise<PersonalUntrackResult> {
   return untrackPaths({
     ...options,
-    accept: p => /(^|\/)\.personal\//i.test(p),
+    accept: isPersonalFolderPath,
     refusal: p => `個人用フォルダのファイルではありません: ${p}`,
     note: '（個人用フォルダ .personal のファイルは共有対象から外しました）',
   })
@@ -457,9 +483,9 @@ async function untrackPaths(options: {
   await git.raw(['reset', '--soft', upstreamHash])
   const untracked: string[] = []
   for (const file of paths) {
-    const inIndex = (await git.raw(['ls-files', '-z', '--', file])).replace(/\0/g, '')
+    const inIndex = (await git.raw(['ls-files', '-z', '--', literalPathspec(file)])).replace(/\0/g, '')
     if (!inIndex) continue
-    await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', file])
+    await git.raw(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--sparse', '--', literalPathspec(file)])
     untracked.push(file)
   }
 
@@ -493,10 +519,12 @@ export function parseLocalOnlyPaths(errorMessage: string): string[] {
   return parseRejectionPaths(errorMessage, LOCAL_ONLY_PATH_MARKER)
 }
 
-/** A path inside a directory named .backups or .workspace (any depth, A–Z case folded). */
-export function isLocalOnlyPath(p: string): boolean {
-  return p.split('/').slice(0, -1).some(seg => /^\.(backups|workspace)$/i.test(seg))
-}
+/**
+ * At or inside a .backups / .workspace folder (any depth, a link in its place
+ * too, look-alike spellings folded): the push checker's rule, one copy in
+ * shared/core/local-folders.ts.
+ */
+export { isLocalOnlyPath }
 
 export async function untrackLocalOnlyPaths(options: {
   git: SimpleGit

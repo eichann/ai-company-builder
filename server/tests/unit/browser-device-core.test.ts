@@ -63,6 +63,14 @@ describe('the gate (browserDeviceDecision)', () => {
     expect(browserDeviceDecision({ key: 'absent', registration: null, plan: { boundTo: null } })).toEqual({ ok: false, code: 'BROWSER_DEVICE_NOT_REGISTERED' })
   })
 
+  it('PC の鍵を送らない段は、持ち主も含めてだれも通らない（D5 で持ち主の例外は終わった。判定は役割を受け取らない）', () => {
+    for (const registration of [null, enabled, { id: 'bd_1', state: 'pending' as const }]) {
+      for (const plan of [null, { boundTo: null }, { boundTo: 'bd_1' }]) {
+        expect(browserDeviceDecision({ key: 'absent', registration, plan })).toEqual({ ok: false, code: 'BROWSER_DEVICE_NOT_REGISTERED' })
+      }
+    }
+  })
+
   it('a plan goes on only on the registration that made it', () => {
     expect(browserDeviceDecision({ key: 'present', registration: enabled, plan: { boundTo: 'bd_1' } })).toEqual({ ok: true, deviceId: 'bd_1' })
     expect(browserDeviceDecision({ key: 'present', registration: enabled, plan: { boundTo: 'bd_2' } })).toEqual({ ok: false, code: 'BROWSER_DEVICE_ELSEWHERE' })

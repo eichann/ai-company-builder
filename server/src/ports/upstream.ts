@@ -18,6 +18,14 @@ export interface UpstreamRequest {
    * `user-agent` the adapter adds ACB's (`ACB_USER_AGENT`); a caller's own is sent as is.
    */
   headers: Record<string, string>
+  /**
+   * The headers (names, any case) the caller put a key in — the service's own credential header, whatever its name
+   * (a plugin's or a relay service's `header`); empty when the request carries none (a key in a form body is the
+   * caller's to check). Staging's practice redirect refuses a request when any of these, or a usual credential
+   * header, holds a value that is not a practice key (`practice-real-secret`): a real key never reaches the practice
+   * copy, whichever header it travels in.
+   */
+  credentialHeaders: readonly string[]
   /** The request body, streamed; null for none. */
   body: AsyncIterable<Uint8Array> | null
   /** Hosts the company allowed to resolve to private addresses (explicit exception). */
@@ -26,6 +34,11 @@ export interface UpstreamRequest {
   signal: AbortSignal
   /** Until the response headers arrive. */
   headersTimeoutMs: number
+  /**
+   * Asked synchronously right before the request is created — after the host was resolved, with no await in between
+   * (a caller's last check: outside-works.md "Reading around a work"). Non-null: nothing is sent, `stopped`.
+   */
+  beforeRequest?: () => string | null
 }
 
 export type UpstreamFailure =
@@ -38,6 +51,8 @@ export type UpstreamFailure =
   | 'aborted'
   /** Staging: the request carried a key that is not a practice key, to the practice copy (not sent). */
   | 'practice-real-secret'
+  /** The caller's `beforeRequest` said no: not sent. */
+  | 'stopped'
 
 export interface UpstreamResponse {
   status: number

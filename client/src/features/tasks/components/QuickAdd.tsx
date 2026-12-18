@@ -3,7 +3,8 @@ import { CalendarBlank, Hash, Plus, Sparkle, UserCircle } from '@phosphor-icons/
 import type { BundleChoice, TaskCreateInput } from '../../../../shared/tasks'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
-import { getBundleChoices } from '../api'
+import { foundByNameHint, shownBundles } from '../bundleChoices'
+import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
 import { addDays, dueText, type CompanyNow } from '../model'
 import { parseQuickAdd, similarTag, tagChoices } from '../quickAdd'
 import { useTagSuggestions } from '../hooks/useTagSuggestions'
@@ -20,6 +21,11 @@ interface Props {
   bundleWord?: string
   /** Only bundles of this type are offered (the department's kind); none = every kind (全社, where kinds mix). */
   bundleType?: string
+  /**
+   * Asking someone with no department decided for the member (they belong nowhere, or 所属 could not be read): the
+   * departments the line offers to choose from (「見せる部署」); the chosen one goes with the request as `folder`.
+   */
+  askChoices?: ReadonlyArray<{ folder: string; name: string }>
   /** null = added; else the reason in words. */
   onAdd: (input: TaskCreateInput) => Promise<string | null>
 }
@@ -35,7 +41,7 @@ const POP_ROW = 'block w-full rounded-small px-2 py-1 text-left hover:bg-gray-10
  * ［期限］［担当］［〇〇］, plus ［終わったら］ once someone else is chosen (it is then 「頼む」). What
  * the line already says (「明日15時」, 「#営業」) is in the chips. Enter adds.
  */
-export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWord = 'プロジェクト', bundleType, onAdd }: Props) {
+export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWord = 'プロジェクト', bundleType, askChoices, onAdd }: Props) {
   const [line, setLine] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -45,7 +51,7 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
   const [assignee, setAssignee] = useState<string | null>(null)
   const [whenDone, setWhenDone] = useState<'notify' | 'check'>('notify')
   const [bundle, setBundle] = useState<BundleChoice | null>(null)
-  const [bundles, setBundles] = useState<BundleChoice[] | null>(null)
+  const [askFolder, setAskFolder] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
   useEventListener<MouseEvent>(document, 'mousedown', e => { if (!rootRef.current?.contains(e.target as Node)) setOpen(null) }, { enabled: open !== null })
 
@@ -60,7 +66,7 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
   const asking = !!assignee && assignee !== me
   const askedName = members.find(m => m.id === assignee)?.name ?? ''
 
-  const reset = () => { type(''); setPickedDue(null); setAssignee(null); setWhenDone('notify'); setBundle(null); setOpen(null) }
+  const reset = () => { type(''); setPickedDue(null); setAssignee(null); setWhenDone('notify'); setBundle(null); setAskFolder(''); setOpen(null) }
   const add = async () => {
     if (!draft.title || busy) return
     setBusy(true)
@@ -69,6 +75,7 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
       const failure = await onAdd({
         title: draft.title, due, tags: draft.tags,
         ...(asking ? { assignee, whenDone } : {}),
+        ...(asking && askChoices && askFolder ? { folder: askFolder } : {}),
         ...(bundle ? { bundleId: bundle.id } : {}),
       })
       if (failure) setError(failure)
@@ -77,12 +84,7 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
       setBusy(false)
     }
   }
-  const toggle = (p: Picker) => {
-    setOpen(o => (o === p ? null : p))
-    if (p === 'bundle' && bundles === null) {
-      void getBundleChoices(companyId).then(r => setBundles(r.success ? r.bundles : []), () => setBundles([]))
-    }
-  }
+  const toggle = (p: Picker) => setOpen(o => (o === p ? null : p))
   const replaceTag = (from: string, to: string) =>
     setLine(l => l.replace(new RegExp(`[#＃]${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`), `#${to}`))
   const chip = (p: Picker, on: boolean, children: ReactNode) => (
@@ -149,12 +151,7 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
             {open === 'bundle' && (
               <div className={`${POP} max-h-[240px] w-[220px] overflow-y-auto`} data-quick-pop="bundle">
                 <button type="button" className={POP_ROW} onClick={() => { setBundle(null); setOpen(null) }}>{bundleWord}なし</button>
-                {bundles === null && <p className="px-2 py-1 text-gray-400">読み込んでいます</p>}
-                {bundles?.filter(b => !bundleType || b.id.startsWith(`${bundleType}-`)).map(b => (
-                  <button key={b.id} type="button" className={`${POP_ROW} flex items-center gap-1.5`} onClick={() => { setBundle(b); setOpen(null) }}>
-                    <ThingIcon kind="bundle" typeLabel={b.typeLabel} size={12} /><span className="truncate">{b.title}</span>
-                  </button>
-                ))}
+                <BundleSearch companyId={companyId} word={bundleWord} type={bundleType} onPick={b => { setBundle(b); setOpen(null) }} />
               </div>
             )}
           </span>
@@ -171,6 +168,13 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
                 </div>
               )}
             </span>
+          )}
+          {asking && askChoices && !bundle && (
+            <select aria-label="見せる部署" value={askFolder} onChange={e => setAskFolder(e.target.value)} onMouseDown={e => e.stopPropagation()}
+              className={`${CHIP} border-border-control bg-transparent text-text`}>
+              <option value="">見せる部署を選ぶ</option>
+              {askChoices.map(c => <option key={c.folder} value={c.folder}>{c.name}の人に見せる</option>)}
+            </select>
           )}
           {draft.tags.map(t => <span key={t} className={`${CHIP} border-gray-200 text-gray-600 dark:border-zinc-700 dark:text-zinc-300`}><Hash size={10} />{t}</span>)}
           {choices.length > 0 && (
@@ -196,5 +200,28 @@ export function QuickAdd({ companyId, now, tagsInUse, me, members = [], bundleWo
       )}
       {error && <p role="alert" className="text-caption font-normal text-red-600 dark:text-red-400">{error}</p>}
     </div>
+  )
+}
+
+/** ［〇〇］'s choices: the list, and by name the ones it does not hold. */
+function BundleSearch({ companyId, word, type, onPick }: { companyId: string; word: string; type?: string; onPick: (bundle: BundleChoice) => void }) {
+  const choices = useBundleChoices(companyId)
+  const [q, setQ] = useState('')
+  const search = useBundleSearch(companyId, [q])
+  const shown = choices?.success ? shownBundles(choices.bundles, q, search.bundles).filter(b => !type || b.id.startsWith(`${type}-`)) : []
+  const hint = foundByNameHint(choices, q)
+  const note = choices === null ? '読み込んでいます' : !choices.success ? choices.error
+    : hint ?? (shown.length > 0 ? null : search.searching ? '探しています' : search.failed ?? '見つかりません')
+  return (
+    <>
+      <input value={q} onChange={e => setQ(e.target.value)} aria-label={`${word}を探す`} placeholder="名前で探す"
+        className="my-1 w-full rounded-small border border-border-control bg-transparent px-2 py-1 outline-none focus:border-focus-border" />
+      {shown.map(b => (
+        <button key={b.id} type="button" className={`${POP_ROW} flex items-center gap-1.5`} onClick={() => onPick(b)}>
+          <ThingIcon kind="bundle" typeLabel={b.typeLabel} size={12} /><span className="truncate">{b.title}</span>
+        </button>
+      ))}
+      {note && <p className="px-2 py-1 text-text-muted">{note}</p>}
+    </>
   )
 }

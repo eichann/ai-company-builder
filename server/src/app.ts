@@ -7,7 +7,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import { auth, authDb } from './lib/auth'
-import { serverAuthSettings } from './lib/auth-settings'
+import { crossSiteRefused, serverAuthSettings } from './lib/auth-settings'
 import { meRoute } from './routes/me'
 import { privateHoldingRoute } from './routes/private-holding'
 import { companiesRoute } from './routes/companies'
@@ -26,10 +26,12 @@ import { jobProposalsAiRoute, jobProposalsRoute } from './routes/job-proposals'
 import { privateFoldersRoute } from './routes/private-folders'
 import { holdingReviewRoute } from './routes/holding-review'
 import { clientActivityMiddleware } from './routes/client-activity-middleware'
+import { appVersionGate } from './routes/app-version-gate'
 import { agentEventsRoute } from './routes/agent-events'
 import { agentSandboxRoute } from './routes/agent-sandbox'
 import { agentBrowserRoute } from './routes/agent-browser'
 import { secondOpinionRoute } from './routes/second-opinion'
+import { mailVisibilityRoute } from './routes/mail-visibility'
 import { taskSettingsRoute } from './routes/task-settings'
 import { adminHomeRoute } from './routes/admin-home'
 import { securityAlertsRoute } from './routes/security-alerts'
@@ -47,24 +49,26 @@ import { googleDriveAiRoute, googleDriveRoute, googlePickerPageRoute } from './r
 import { outboundMailRoute } from './routes/outbound-mail'
 import { pluginsRoute } from './routes/plugins'
 import { approvalsRoute } from './routes/approvals'
+import { skillAsksRoute } from './routes/skill-asks'
 import { agentStopsRoute } from './routes/agent-stops'
 import { keyBrokerRoute } from './routes/key-broker'
 import { brokerRelayRoute } from './routes/broker-relay'
 import { googleRoute } from './routes/google'
 import { minutesRoute } from './routes/minutes'
 import { notificationsRoute } from './routes/notifications'
-import { calendarRoute } from './routes/calendar'
+import { calendarRoute, recordsAiCalendarRoute } from './routes/calendar'
 import { oauthRoute } from './routes/oauth'
 import { manualAdminRoute, manualRoute } from './routes/manual'
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { coreConnectorsRoute } from './routes/core-connectors'
 import { slackEventsRoute, slackRoute } from './routes/slack-connection'
+import { SLACK_EVENTS_REQUESTS_PER_MINUTE, slackEventsFailureScope } from './routes/slack'
 import { recordsAiThreadsRoute, threadsRoute } from './routes/threads'
 import { writingSamplesRoute } from './routes/writing-samples'
 import { webhookRoute, webhookEndpointsRoute, webhookFailureScope } from './routes/webhooks'
-import { addressLimit } from './lib/address-limit'
-import { webhookAddressLimits } from './lib/config'
+import { addressLimit, trustedProxyList, withClientAddress } from './lib/address-limit'
+import { trustedProxies, webhookAddressLimits } from './lib/config'
 // lane A ▲
 // lane B ▼
 import { identitiesRoute } from './routes/identities'
@@ -104,8 +108,27 @@ app.use('*', cors({
   credentials: true,
 }))
 
+// A change sent with the sign-in cookie from a page sign-in does not trust is refused before any route
+// (server.md "Requests from another page", audit 2026-12-05 中2): SameSite=Lax still sends the cookie with a
+// form post from another subdomain of the same site.
+export const CROSS_SITE_REFUSED = {
+  error: 'このページの住所からの操作は受け付けていません。サーバーに登録した住所（PUBLIC_URL）で管理画面を開き直してください。',
+  code: 'CROSS_SITE_REFUSED',
+} as const
+app.use('/api/*', async (c, next) => {
+  const refused = crossSiteRefused(
+    { method: c.req.method, origin: c.req.header('origin'), cookie: c.req.header('cookie') },
+    serverAuthSettings().trustedOrigins,
+  )
+  if (refused) return c.json(CROSS_SITE_REFUSED, 403)
+  await next()
+})
+
 // Record the desktop-app build (X-ACB-Client-Version) per member and company.
 app.use('/api/*', clientActivityMiddleware)
+// The minimum app version (server.md "The minimum app version"): after the activity record, so a refused app's
+// version still shows on the admin's members page.
+app.use('/api/*', appVersionGate)
 
 // What no route handled. A handler that throws gets one fixed answer: an error's message can hold
 // a git command line, a path, a private folder's name or what the member sent, so neither the
@@ -144,8 +167,14 @@ app.get('/api/config', (c) => {
   })
 })
 
+// Sign-in's per-address limit counts the client the server sees (lib/address-limit.ts withClientAddress), never a
+// forwarded header as the client sent it (audit #10).
+const AUTH_TRUSTED_PROXIES = trustedProxyList(trustedProxies()).list
+
 // Better Auth routes (with signup restriction)
 app.on(['GET', 'POST'], '/api/auth/**', async (c) => {
+  const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
+  const req = withClientAddress(c.req.raw, env?.incoming?.socket?.remoteAddress, AUTH_TRUSTED_PROXIES)
   // Block signup after initial setup (first user created)
   if (c.req.method === 'POST' && c.req.path === '/api/auth/sign-up/email') {
     const result = authDb.prepare('SELECT COUNT(*) as count FROM user').get() as { count: number }
@@ -155,7 +184,7 @@ app.on(['GET', 'POST'], '/api/auth/**', async (c) => {
       // (single-use: the sign-up claims it — services/invitations.ts)
       const invitationToken = c.req.header('X-Invitation-Token')
       if (invitationToken) {
-        const res = await services.invitations.signUp(invitationToken, () => auth.handler(c.req.raw))
+        const res = await services.invitations.signUp(invitationToken, () => auth.handler(req))
         if (res) return res
       }
       return c.json({ error: 'Signup is disabled. Please use an invitation link.' }, 403)
@@ -165,13 +194,13 @@ app.on(['GET', 'POST'], '/api/auth/**', async (c) => {
   // 「気になる動き」 (security-alerts.md): wrong passwords per account. Only the address is read
   // (a copy of the body; the password is never looked at) and only after Better Auth answered.
   if (c.req.method === 'POST' && c.req.path === '/api/auth/sign-in/email') {
-    const email = await signInEmail(c.req.raw)
-    const res = await auth.handler(c.req.raw)
+    const email = await signInEmail(req)
+    const res = await auth.handler(req)
     if (email !== null && (res.ok || res.status === 401)) services.securityAlerts.signInAttempt(email, res.ok)
     return res
   }
 
-  return auth.handler(c.req.raw)
+  return auth.handler(req)
 })
 
 /** The e-mail address of a password sign-in request, from a copy of its body (null: none). */
@@ -208,6 +237,7 @@ app.route('/api/companies/:companyId', agentEventsRoute)
 app.route('/api/companies/:companyId', agentSandboxRoute)
 app.route('/api/companies/:companyId', agentBrowserRoute)
 app.route('/api/companies/:companyId', secondOpinionRoute)
+app.route('/api/companies/:companyId', mailVisibilityRoute)
 app.route('/api/companies/:companyId', taskSettingsRoute)
 app.route('/api/companies/:companyId', adminHomeRoute)
 app.route('/api/companies/:companyId', securityAlertsRoute)
@@ -237,7 +267,10 @@ app.route('/api/companies/:companyId', calendarRoute)
 app.route('/api/oauth', oauthRoute)
 // Approval requests: a person's session only (no AI or admin-API route; approvals.md).
 app.route('/api/companies/:companyId', approvalsRoute)
+app.route('/api/companies/:companyId', skillAsksRoute)
 app.route('/api/records-ai/google/drive', googleDriveAiRoute)
+// The member's AI asks when the member is taken (calendar.md "Free slots for the AI"): times only, never an event.
+app.route('/api/records-ai/calendar', recordsAiCalendarRoute)
 // The member's AI makes a candidate of a time job (jobs.md "Member proposals"; never from a run-bound token).
 app.route('/api/records-ai/job-proposals-ai', jobProposalsAiRoute)
 app.route('/api/records-ai', recordsAiRoute)
@@ -256,7 +289,12 @@ app.route('/manual-admin', manualAdminRoute)
 app.route('/api/companies/:companyId', coreConnectorsRoute)
 // The Slack connection (slack-connector.md): the company's app, a member's own permission.
 app.route('/api/companies/:companyId', slackRoute)
-// Slack's events (public: the company's own signing secret is the proof; the URL never changes).
+// Slack's events (public: the company's own signing secret is the proof; the URL never changes). Before the body is
+// read: the per-client-address limit of the webhook intake (its own buckets; a company's failures counted apart, so
+// one company's broken app behind Slack's shared addresses does not use up another's — audit #10).
+// Requests are not capped per address here: Slack sends every workspace's events from the same addresses (up to
+// 30,000 an hour each), so one shared request budget would hold one company's events behind another's.
+app.use('/api/slack/events/*', addressLimit({ ...webhookAddressLimits(), requestsPerMinute: SLACK_EVENTS_REQUESTS_PER_MINUTE, failureScope: slackEventsFailureScope }))
 app.route('/api/slack', slackEventsRoute)
 // The card's 元のスレッド (outbound-mail.md "Replies"): read now with the caller's own permission, never stored.
 app.route('/api/companies/:companyId', threadsRoute)

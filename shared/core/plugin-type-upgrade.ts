@@ -31,3 +31,23 @@ export function companyExtensionConflicts(company: TypeDefinition, incoming: Typ
   }
   return out
 }
+
+/**
+ * A plugin's types with the choices the company's extensions add (additive
+ * only): what the company's mapping may name and what the AI is offered.
+ * Everything else — kinds, `money`, actions, fields — stays the plugin's, so
+ * an extension never changes which rules apply to a write.
+ */
+export function withCompanyChoices(types: Record<string, TypeDefinition>, extensions: ReadonlyMap<string, TypeDefinition>): Record<string, TypeDefinition> {
+  return Object.fromEntries(Object.entries(types).map(([name, type]) => {
+    const theirs = extensions.get(name)
+    if (!theirs) return [name, type]
+    const fields = Object.fromEntries(Object.entries(type.fields).map(([field, def]) => {
+      const c = theirs.fields[field]
+      if (def.kind !== 'choice' || c?.kind !== 'choice') return [field, def]
+      const options = [...new Set([...(def.options ?? []), ...(c.options ?? [])])]
+      return [field, { ...def, options, ...(def.optionLabels || c.optionLabels ? { optionLabels: { ...def.optionLabels, ...c.optionLabels } } : {}) }]
+    }))
+    return [name, { ...type, fields }]
+  }))
+}

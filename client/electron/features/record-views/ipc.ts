@@ -7,7 +7,8 @@
 //                        "Whose turn it was") — nothing is shown or kept here
 //   recordViews:forFile  「つながっているもの」 of an open file
 //   recordViews:topics   the やること / 案件 the member's AI consultations are about (title and kind
-//                        only, for 「AIへの相談」); a plain read — never tells the server it was opened
+//                        only, for 「AIへの相談」); a plain read — never tells the server it was opened;
+//                        one POST /records/topics for them all (an older server: one read per record)
 //   recordViews:lineage  「同じ件」: the record's origin lineage (record-lineage.ts), each read a plain read — for
 //                        ［この件を相談する］ finding the consultation of the 件
 //   recordViews:find     探す: records found by words, with department, mine, 案件 and summaries
@@ -18,12 +19,12 @@ import { featuresFrom, typeIsViewOnly, type CompanyFeatures } from '../../../../
 import type { TypeDefinition } from '../../../../shared/core/record-types'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import { fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
-import type { RecordDetail, RecordFindHome, RecordFindResult, RecordQueryResult, RecordTypeView } from '../../../../shared/types/records'
+import { MAX_RECORD_TOPIC_IDS, type RecordDetail, type RecordFindHome, type RecordFindResult, type RecordQueryResult, type RecordTopic, type RecordTypeView } from '../../../../shared/types/records'
 import {
   cardFields, findHitView, historyEntries, historyLines, linkedPathOf, linkedPaths, makePrivateOfferOf, participantsOf, RECORD_VIEWS_OFFLINE_TEXT, removableOf, summaryView,
   type FindHomeResult, type FindResult, type RecordCardLink, type RecordCardResult, type RecordCardView, type RecordListResult,
 } from '../../../shared/record-views'
-import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, recordDetailOf } from '../../../shared/record-details'
+import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, incomingHandle, recordDetailOf } from '../../../shared/record-details'
 import { linkedDriveFileOf } from '../../../shared/drive-links'
 import { appLinkConnectorOf } from '../../../../shared/core/builtin-connectors'
 import { PRIVATE_SCOPE_ID_RE, type MyPrivateFolder, type PrivateFolderMember } from '../../../shared/private-folder-ui'
@@ -31,7 +32,9 @@ import type { AiRunView } from '../../../../shared/types/ai-runs'
 import type { ViewersAnswer, ViewersLabel } from '../../../../shared/types/viewers'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { originLineage, type RecordLineage } from '../../../shared/record-lineage'
-import { consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
+import { APP_UPDATE_REQUIRED_STATUS } from '../../../../shared/core/client-version'
+import { consultationTopicFrom, consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
+import { implementsInterface } from '../../../../shared/core/record-types'
 
 export interface RecordViewsDeps {
   baseUrl: () => string
@@ -39,7 +42,17 @@ export interface RecordViewsDeps {
   fetch?: typeof fetch
   log?: Pick<Console, 'warn'>
   timeoutMs?: number
+  /** The clock of the workspace ids kept for app links (tests move it). */
+  now?: () => number
 }
+
+/**
+ * How long a member's workspace id for a connector's app links is kept (owner FB 2026-12-02 follow-up: not one read
+ * of the declared place per 来た連絡 opened). Bounded staleness, chosen: for up to this long after an admin turns the
+ * connector off or registers another workspace, a card may still offer the app link — opening the app only, with
+ * 「ブラウザで開く」 beside it — never another company's (the key is the company and the session).
+ */
+export const APP_LINK_SPACE_TTL_MS = 10 * 60_000
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 const DAY = /^\d{4}-\d{2}-\d{2}$/
@@ -51,6 +64,11 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
   const doFetch = deps.fetch ?? fetch
   const log = deps.log ?? console
   let me: { cookies: string; id: string } | null = null
+  // The workspace ids read for app links: one server and session at a time (another sign-in clears them), per
+  // company and declared place; only a 200 answer is kept, and an older read never replaces a newer one.
+  let spaceScope = ''
+  let spaceReads = 0
+  const spaces = new Map<string, { at: number; read: number; value: string | null }>()
 
   async function call(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -88,9 +106,20 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
   async function appLinkSpaces(companyId: string, record: RecordDetail['record']): Promise<Record<string, string>> {
     const c = record.type === 'interaction' ? appLinkConnectorOf(record.fields.source_ref) : null
     if (!c) return {}
+    const scopeNow = () => `${deps.baseUrl()}\n${deps.cookies().join('; ')}`
+    const scope = scopeNow()
+    if (scope !== spaceScope) { spaces.clear(); spaceScope = scope }
+    const key = `${companyId}\n${c.appLink.space.path}\n${c.appLink.space.field}`
+    const at = (deps.now ?? Date.now)()
+    const kept = spaces.get(key)
+    if (kept && at - kept.at >= 0 && at - kept.at < APP_LINK_SPACE_TTL_MS) return kept.value === null ? {} : { [c.id]: kept.value }
+    const read = ++spaceReads
     const a = await call(companyId, 'GET', c.appLink.space.path)
     const v = a?.status === 200 ? (a.json?.data as Record<string, unknown> | undefined)?.[c.appLink.space.field] : undefined
-    return typeof v === 'string' ? { [c.id]: v } : {}
+    const value = typeof v === 'string' ? v : null
+    // Kept only while the same session asks, and only over an older read (a late answer never undoes a newer one).
+    if (a?.status === 200 && scopeNow() === spaceScope && spaceScope === scope && (spaces.get(key)?.read ?? 0) < read) spaces.set(key, { at, read, value })
+    return value === null ? {} : { [c.id]: value }
   }
 
   async function types(companyId: string): Promise<Map<string, TypeDefinition>> {
@@ -102,7 +131,38 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
     if (a && disabled(a)) return { success: true, available: false, total: 0, records: [] }
     if (a?.status !== 200) return failure(a)
     const result = a.json?.data as RecordQueryResult
-    return { success: true, available: true, total: result.total, records: result.records.map(r => summaryView(r, defs.get(r.type))) }
+    // 「続きあり」 from the server's scan budget is carried to the screen (PARTIAL_RESULTS_NOTE).
+    return { success: true, available: true, total: result.total, records: result.records.map(r => summaryView(r, defs.get(r.type))), ...(result.more === true ? { more: true as const } : {}) }
+  }
+
+  /**
+   * `POST /records/topics` (one request per MAX_RECORD_TOPIC_IDS ids): each id's record and 案件, null
+   * where the single read answers not found. Known by its answer, not by a version: `older` — a server
+   * without the route (any other 4xx but 401, so the single reads still decide) — falls back to one read per record.
+   * An id whose answer is missing or malformed is left out (asked again later).
+   */
+  async function topicsInOneRead(companyId: string, ids: string[]): Promise<
+    | { kind: 'answered'; topics: Record<string, RecordTopic | null> }
+    | { kind: 'unreachable'; answer: Answer }
+    | { kind: 'older' }
+  > {
+    const topics: Record<string, RecordTopic | null> = {}
+    for (let i = 0; i < ids.length; i += MAX_RECORD_TOPIC_IDS) {
+      const asked = ids.slice(i, i + MAX_RECORD_TOPIC_IDS)
+      const a = await call(companyId, 'POST', '/records/topics', { ids: asked })
+      // Signed out, or this app too old for the server (426): one read per record would only be refused 200 times.
+      if (a === null || a.status >= 500 || a.status === 401 || a.status === APP_UPDATE_REQUIRED_STATUS) return { kind: 'unreachable', answer: a }
+      // Records turned off: nothing to show for any of them (the single read's answer too).
+      if (disabled(a)) { for (const id of asked) topics[id] = null; continue }
+      const got = a.status === 200 ? (a.json?.data as { topics?: unknown } | undefined)?.topics : undefined
+      if (typeof got !== 'object' || got === null) return { kind: 'older' }
+      for (const id of asked) {
+        const t = (got as Record<string, unknown>)[id] as RecordTopic | null | undefined
+        if (t === null) topics[id] = null
+        else if (t && typeof t === 'object' && t.record?.id === id) topics[id] = { record: t.record, bundle: t.bundle && typeof t.bundle === 'object' ? t.bundle : null }
+      }
+    }
+    return { kind: 'answered', topics }
   }
 
   return {
@@ -119,7 +179,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       if (a && disabled(a)) return { success: true, available: false, total: 0, hits: [], hubs: [] }
       if (a?.status !== 200) return failure(a)
       const r = a.json?.data as RecordFindResult
-      return { success: true, available: true, total: r.total, hits: r.hits.map(h => findHitView(h, defs.get(h.record.type))), hubs: r.hubs }
+      return { success: true, available: true, total: r.total, hits: r.hits.map(h => findHitView(h, defs.get(h.record.type))), hubs: r.hubs, ...(r.more === true ? { more: true as const } : {}) }
     },
 
     async findHome(companyId: string, today: string, from: string, to: string): Promise<FindHomeResult> {
@@ -145,10 +205,16 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       if (!COMPANY.test(companyId) || !Array.isArray(recordIds)) return BAD_INPUT
       const ids = [...new Set(recordIds.filter(id => typeof id === 'string' && RECORD_ID_RE.test(id)))].slice(0, MAX_TOPIC_IDS)
       if (ids.length === 0) return { success: true, topics: {} }
-      const defs = await types(companyId)
+      const [batched, defs] = await Promise.all([topicsInOneRead(companyId, ids), types(companyId)])
+      if (batched.kind === 'answered') {
+        const topics: Record<string, ConsultationTopic | null> = {}
+        for (const [id, t] of Object.entries(batched.topics)) topics[id] = t ? consultationTopicFrom(t, defs) : null
+        return { success: true, topics }
+      }
+      if (batched.kind === 'unreachable') return failure(batched.answer)
+      // An older server (no batched read): each record read on its own, a few at a time.
       const topics: Record<string, ConsultationTopic | null> = {}
       let unreachable: Answer | undefined
-      // A few at a time: a member's history can name many records.
       for (let i = 0; i < ids.length; i += 6) {
         await Promise.all(ids.slice(i, i + 6).map(async id => {
           const a = await call(companyId, 'GET', `/records/item/${encodeURIComponent(id)}`)
@@ -206,7 +272,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
           ? { label, record: summaryView(l.record, defs.get(l.record.type)), ...(l.direction === 'out' && l.name === 'bundle' ? { bundle: true as const } : {}), ...(l.direction === 'out' && l.name === 'counterpart' ? { counterpart: true as const } : {}), recordVersion: l.record.version, ...(removable ? { removable } : {}) }
           : { label, ...linkedPathOf({ ...l, path: l.path as string }, cannotOpen) }
       })
-      const isBundle = def?.implements.includes('bundle') ?? false
+      const isBundle = implementsInterface(def, 'bundle')
       // ［Google Drive のファイルをつなぐ］ on a 案件・プロジェクト whose type has exactly one file link (the server takes
       // it without a link name), its feature on (owner decision 2026-11-13).
       const driveLink = isBundle && !typeIsViewOnly(detail.record.type, features) && Object.values(def?.links ?? {}).filter(l => l.target === 'file').length === 1
@@ -221,11 +287,13 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       const makePrivate = plan?.status === 200 ? makePrivateOfferOf(plan.json?.data, members) : null
       // A 案件・プロジェクト's own buttons (owner FB #30): from its type and the member's place in it.
       const bundleActions = isBundle ? bundleActionsOf(def, detail.record.state, detail.record.fields, me, members) : null
-      const view = isBundle
+      const detailView = isBundle
         ? { ...bundleDetailOf(detail.record, detail.links.flatMap(l => (l.record ? [l.record] : [])), me, members), ...(bundleActions ? { actions: bundleActions } : {}) }
         : recordDetailOf(detail.record, members, me, def, await appLinkSpaces(companyId, detail.record))
       const shownElsewhere = DETAIL_FIELDS[isBundle ? 'bundle' : detail.record.type]
       const runList = runs?.status === 200 ? (runs.json?.data as { runs?: AiRunView[] } | undefined)?.runs ?? [] : []
+      // A 届いた message of the member's own the AI does not work on now: ［対応済みにする］ (`incomingHandle`).
+      const view = detailView?.kind === 'incoming' && incomingHandle(detail.record, me, runList, (deps.now ?? Date.now)()) ? { ...detailView, handle: true as const } : detailView
       const rest = shownElsewhere ? { ...detail.record, fields: Object.fromEntries(Object.entries(detail.record.fields).filter(([k]) => !shownElsewhere.has(k))) } : detail.record
       return {
         success: true,

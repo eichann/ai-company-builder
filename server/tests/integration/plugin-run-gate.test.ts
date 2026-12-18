@@ -482,7 +482,7 @@ describe("the server scopes a built-in step's token to its routes (shared/core/a
     return { status: res.status, body: await res.json().catch(() => null) as Json }
   }
 
-  it('a new build: the step\'s routes and the turn start\'s only; an old build, a consultation and a plugin step as before', async () => {
+  it('any build: the step\'s routes and the turn start\'s only; a consultation and a plugin step as before', async () => {
     const triage = runOf('inbox-triage')
     expect((await ask(triage, 'GET', '/types', NEW_BUILD)).status).toBe(200)
     const query = await ask(triage, 'POST', '/query', NEW_BUILD, { type: 'task' })
@@ -492,9 +492,12 @@ describe("the server scopes a built-in step's token to its routes (shared/core/a
     // An action of another record type than the step's own.
     const act = await ask(triage, 'POST', `/item/${recordOf('1000000001')}/actions/finish_prep`, NEW_BUILD, { expectedVersion: 1 })
     expect(act.body.code).toBe('NOT_IN_STEP')
-    // A released app (older build, or none): not scoped.
-    expect((await ask(triage, 'POST', '/query', OLD_BUILD, { type: 'task' })).status).toBe(200)
-    expect((await ask(triage, 'POST', '/query', null, { type: 'task' })).status).toBe(200)
+    // X-ACB-Client-Version is the caller's own word: an older build, or none, is scoped all the same (audit #1).
+    for (const build of [OLD_BUILD, null, 'garbage']) {
+      const relaxed = await ask(triage, 'POST', '/query', build, { type: 'task' })
+      expect([relaxed.status, relaxed.body?.code]).toEqual([403, 'NOT_IN_STEP'])
+    }
+    expect((await ask(triage, 'GET', '/types', null)).status).toBe(200)
     // A consultation, and a business plugin's step (its C4 gate decides): not scoped by the table.
     expect((await ask(null, 'POST', '/query', NEW_BUILD, { type: 'task' })).status).toBe(200)
     expect((await ask(runOf('sample-sales__work'), 'POST', '/query', NEW_BUILD, { type: 'task' })).status).toBe(200)

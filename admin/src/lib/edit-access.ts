@@ -130,7 +130,7 @@ export function subjectName(
     const name = departments?.name(s.subjectId ?? '')
     return name !== undefined || !s.subjectLabel ? departmentEditorName(name) : s.subjectLabel
   }
-  if (s.subjectType === 'group') return s.subjectLabel || '見える人のまとまり'
+  if (s.subjectType === 'group') return s.subjectLabel || 'グループ'
   const m = members.find((x) => x.userId === s.subjectId)
   return m ? memberName(m) : s.subjectLabel || '（退会したメンバー）'
 }

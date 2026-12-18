@@ -78,6 +78,8 @@ const LATER_TABLES = [
   'browser_run_log',
   // step ⑤b: a write run's page writes (no value).
   'browser_run_writes',
+  // F20: the work a company marked as required (record-switch-work.ts).
+  'required_work',
   // agent-browser.md "Writes within frames": a run's frames and the writes permitted.
   'browser_frame_runs',
   'browser_frames',
@@ -113,9 +115,28 @@ const LATER_TABLES = [
   'outside_events',
   // outside-works.md: the server's cursor of a connector's events list; outside works and their writes.
   'outside_poll_cursors',
+  'outside_poll_runs',
   'outside_works',
   'outside_work_writes',
   'outside_work_routes',
+  // outside-works.md "Reading around a work": the ids a work's later reads may take.
+  'outside_work_context_ids',
+  // records.md "Audiences": the sets of people records point at.
+  'record_audiences',
+  'record_audience_subjects',
+  // plugins.md "Who sees its records": the audience a company chose for a business plugin.
+  'plugin_audiences',
+  // tasks.md "Each member's record switches".
+  'company_record_switches',
+  'member_record_switches',
+  // plugins.md "Who uses it".
+  'plugin_users',
+  // outbound-mail.md "Who reads a sent mail".
+  'mail_visibility_settings',
+  // outbound-mail.md "Who reads a sent mail": who a received message on a sent mail's 「やりとり」 reached.
+  'inbox_message_reached',
+  // inbox.md "A meeting time settled by her reply": the calendar event a reply's time became.
+  'inbox_schedules',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
@@ -123,12 +144,25 @@ const LATER_INDEXES = [
   'idx_record_ledger_delivery',
   // jobs.md "The set watch (schema 5)" (4b-4 PR2): the ledger's rows by the state they went into, in delivery order.
   'idx_record_ledger_into',
+  // records.md "Audiences": the records of an audience, the audience of the same company, and whoever is gone leaving it.
+  'idx_records_audience',
+  'records_audience_insert',
+  'records_audience_update',
+  'record_audience_subjects_group_gone',
+  'record_audience_subjects_department_gone',
+  'record_audience_subjects_member_gone',
+  // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
+  'idx_outbound_mails_receipt',
+  // outbound-mail.md "Daily send limit": a member's sends of a company day.
+  'idx_outbound_sends_user_day',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
  * the table's text grows by exactly that): taken out before comparing, and nothing else may differ.
  */
 const LATER_COLUMNS: Record<string, string[]> = {
+  // records.md "Audiences".
+  records: ['audience_id TEXT'],
   // google-drive.md "Overwriting": the file a put gave a new revision; "A Google document's own changes": its baseline.
   google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT'],
   // records.md "Delivery order": each row's delivery number and origin mark; "The AI at the member's request": who asked.
@@ -137,6 +171,14 @@ const LATER_COLUMNS: Record<string, string[]> = {
   record_ai_tokens: ['member_turn INTEGER', 'asked_closes INTEGER NOT NULL DEFAULT 0'],
   // jobs.md "The set watch (schema 5)": the scheduled job whose approval closed a plugin step's request.
   plugin_step_requests: ['done_by_job TEXT'],
+  // identity.md "Approving": the two groups as proposed.
+  identity_proposals: ['members_seen TEXT'],
+  // identity.md "The mark": whether a member joined carrying the mark (NULL: from before, reads as marked).
+  identity_members: ['marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
+  // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
+  outbound_mails: ['receipt_id TEXT'],
+  // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
+  inbox_messages: ['from_digest TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)

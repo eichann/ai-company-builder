@@ -30,6 +30,16 @@ const RECORDS: Record<string, unknown> = {
   'task-0000t1': detail('task-0000t1', [{ name: 'interaction', direction: 'out', origin: true, record: { id: 'interaction-0000c1' } }]),
   'interaction-0000c1': detail('interaction-0000c1', [{ name: 'interaction', direction: 'in', origin: true, record: { id: 'task-0000t1' } }]),
   'task-0000t8': detail('task-0000t8'),
+  // A 連絡 with one やること made from it (parent and child: one 件).
+  'interaction-0000p1': detail('interaction-0000p1', [{ name: 'task', direction: 'in', origin: true, record: { id: 'task-0000k1' } }]),
+  'task-0000k1': detail('task-0000k1', [{ name: 'interaction', direction: 'out', origin: true, record: { id: 'interaction-0000p1' } }]),
+  // A meeting with two やること (siblings: two 件).
+  'meeting-0000m1': detail('meeting-0000m1', [
+    { name: 'task', direction: 'in', origin: true, record: { id: 'task-0000s1' } },
+    { name: 'task', direction: 'in', origin: true, record: { id: 'task-0000s2' } },
+  ]),
+  'task-0000s1': detail('task-0000s1', [{ name: 'meeting', direction: 'out', origin: true, record: { id: 'meeting-0000m1' } }]),
+  'task-0000s2': detail('task-0000s2', [{ name: 'meeting', direction: 'out', origin: true, record: { id: 'meeting-0000m1' } }]),
 }
 
 /** The turn's record token: a record not there is the server's 404 (`RECORD_NOT_FOUND`); `offline` = the server cannot be reached. */
@@ -132,6 +142,57 @@ test('a hand-off about a 件 reuses its consultation (nothing started), else the
   assert.equal(w.offered.length, count)
 })
 
+/** One turn's tool whose gate opens on `open()`, so its calls are in flight together; request ids in call order. */
+function heldTurn(w: ReturnType<typeof handoffWorld>, prefix: string, offline = false) {
+  let open!: () => void
+  const gate = new Promise<boolean>(resolve => { open = () => resolve(true) })
+  let n = 0
+  const OWN = { ownWords: { kind: 'own-words' as const, texts: ['返事を作って'] } }
+  const t = createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: () => gate, summaries: c => HISTORY[c] ?? [], newId: () => `${prefix}-${++n}` }, 'co1', OWN, turnAccess(offline).access)
+  return { open, call: async (input: Record<string, unknown>) => JSON.parse(await t.execute('tomari_hand_off', input)) }
+}
+
+test('one consultation per 件 when calls come together: decided by the queue in the step it writes', async () => {
+  // The same 件 twice at the same time (two different jobs): one is handed on, the other names it.
+  const w = handoffWorld()
+  const t = heldTurn(w, 'same')
+  const both = [t.call({ title: '返事', message: '返事を作って', folder: null, recordId: 'task-0000t8' }), t.call({ title: '資料', message: '資料も作って', folder: null, recordId: 'task-0000t8' })]
+  t.open()
+  const [a, b] = await Promise.all(both)
+  assert.equal(a.handed, true)
+  assert.equal(b.outcome, 'alreadyHanded')
+  assert.equal(b.requestId, a.requestId)
+  assert.equal(w.offered.length, 1)
+  assert.equal(w.store.read('co1')?.state.requests.length, 1)
+
+  // Parent and child, the child first: the parent is the same 件 (its lineage reaches the child).
+  const pc = handoffWorld()
+  const p = heldTurn(pc, 'pc')
+  const pair = [p.call({ title: '子', message: 'やることを進めて', folder: null, recordId: 'task-0000k1' }), p.call({ title: '親', message: '連絡に返事して', folder: null, recordId: 'interaction-0000p1' })]
+  p.open()
+  const [child, parent] = await Promise.all(pair)
+  assert.equal(child.handed, true)
+  assert.equal(parent.outcome, 'alreadyHanded')
+  assert.equal(pc.offered.length, 1)
+
+  // Siblings (two やること of one meeting) are two 件: both handed on.
+  const sib = handoffWorld()
+  const s2 = heldTurn(sib, 'sib')
+  const sibs = [s2.call({ title: '一つ目', message: 'やること1', folder: null, recordId: 'task-0000s1' }), s2.call({ title: '二つ目', message: 'やること2', folder: null, recordId: 'task-0000s2' })]
+  s2.open()
+  assert.deepEqual((await Promise.all(sibs)).map(r => r.handed), [true, true])
+  assert.deepEqual(sib.offered.map(o => o.topicRecordId), ['task-0000s1', 'task-0000s2'])
+
+  // The lineage cannot be read (offline): nothing started, and the job gives its place back.
+  const off = handoffWorld()
+  const o = heldTurn(off, 'off', true)
+  const pending = o.call({ title: '返事', message: '返事を作って', folder: null, recordId: 'task-0000t8' })
+  o.open()
+  assert.match((await pending).error, /いまは調べられません/)
+  assert.equal(off.offered.length, 0)
+  assert.equal(off.store.read('co1')?.state.requests.length ?? 0, 0)
+})
+
 test('the hidden start hands the tab the topic it was started about, only a record id', () => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
@@ -142,4 +203,25 @@ test('the hidden start hands the tab the topic it was started about, only a reco
   assert.deepEqual(claim({}, starts.start(owner('task-0000t9')), 'conv-1'), { message: 'go', topicRecordId: 'task-0000t9' })
   assert.deepEqual(claim({}, starts.start(owner('../x')), 'conv-2'), { message: 'go' })
   assert.deepEqual(claim({}, starts.start(owner()), 'conv-3'), { message: 'go' })
+})
+
+test('consultations put away are read before the 件 is decided; when they cannot be read nothing is started (archive P2)', async () => {
+  const w = handoffWorld()
+  const OWN = { ownWords: { kind: 'own-words' as const, texts: ['返事を作って'] } }
+  // Only the archive knows the 件's consultation: it is listed once its index is read (the list is asked after that).
+  let ready = false
+  const archived = s('put-away', 'co1', 'task-0000t8', '2026-12-04T00:00:00.000Z')
+  const summaries = () => (ready ? [archived] : [])
+  const reused = JSON.parse(await createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, summaries, summariesReady: async () => { ready = true }, newId: () => 'a-1' }, 'co1', OWN, turnAccess().access)
+    .execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null, recordId: 'task-0000t8' }))
+  assert.equal(reused.handed, false)
+  assert.equal(reused.consultations[0].id, 'put-away')
+  assert.equal(w.offered.length, 0)
+  const refused = JSON.parse(await createTomariHandoffTool({ store: w.store, handoffs: w.handoffs, shown: async () => true, summaries, summariesReady: async () => { throw new Error('unreadable') }, newId: () => 'a-2' }, 'co1', OWN, turnAccess().access)
+    .execute('tomari_hand_off', { title: '資料', message: '資料を作って', folder: null, recordId: 'task-0000t1' }))
+  assert.match(refused.error, /いまは調べられません/)
+  assert.equal(w.offered.length, 0)
+  const about = JSON.parse(await createTomariConsultationsTool({ summaries: () => [archived], summariesReady: async () => { throw new Error('unreadable') } }, 'co1', turnAccess().access)
+    .execute('tomari_consultations_about', { recordId: 'task-0000t8' }))
+  assert.ok(about.error, 'cannot look now is said, never "nothing there"')
 })

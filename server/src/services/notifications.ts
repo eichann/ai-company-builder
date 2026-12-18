@@ -29,12 +29,13 @@
  * - The push channel carries only `{ kind: 'notifications', version }`, a
  *   fresh value: the app asks again; it never acts on the signal.
  */
+import type { HiddenFrom } from './record-switch-notices'
 import { isNotificationKind, JOB_OCCURRENCE_NOTIFICATION_KINDS, NOTIFICATION_DEFAULTS, NOTIFICATION_KINDS, NOTIFICATION_LIST_MAX, NUDGE_REFUSALS, RECORDLESS_NOTIFICATION_KINDS } from '../../shared/types/notifications'
 import type { NotificationItem, NotificationKind, NotificationList, NotificationSettings, NudgeResult } from '../../shared/types/notifications'
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
 import { jobOutcomeWords } from '../../shared/core/job-words'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
-import { aiTurnStates, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import { addDays, isBusinessDay, nextBusinessDay } from '../../shared/core/business-days'
 import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, messageOriginLinks, WAIT_OVER_ACTION, waitCameBack } from '../../shared/core/core-types'
 import { restingTask, turnTiming } from '../../shared/core/turn-timing'
@@ -49,11 +50,13 @@ import type { RecordAccessRow, RecordRow } from '../ports/records'
 import type { AbsenceCover } from '../../shared/core/absences'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { recordReader } from './record-access'
+import { recordReader, type ConcernedReading } from './record-access'
 import type { RecordChange } from './record-engine'
 import { currentTypes } from './record-index'
 import { waitingFor } from './records'
 import { companyRestoredText } from './outside-words'
+import { pushRefusedReasonOf, type PushLimitSettings } from './push-limits'
+import { sizeText } from '../../shared/core/push-limits'
 
 
 /**
@@ -64,6 +67,8 @@ import { companyRestoredText } from './outside-words'
 export const CHAIN_STOP_REMINDED = 'reminded'
 
 export interface NotificationServiceDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
   companyData: CompanyDataSource
   clock: Clock
   ids: IdGenerator
@@ -122,6 +127,8 @@ export interface NotificationServiceDeps {
    * to check (`companyRestoredText`, deployment.md "After a restore"). Absent or none → 「つなぎ先」.
    */
   connectorNamesOf?: (companyId: string) => string[]
+  /** The limits on receiving a push in force (lib/config.ts `pushLimits`): `push_refused` says them. Absent → no numbers. */
+  pushLimits?: () => PushLimitSettings
   /**
    * Stage 3 (E-26): Slack DMs for important notices plug in here
    * (services/slack-notices.ts, wired in composition.ts) — called with the
@@ -149,6 +156,12 @@ export interface NotificationServiceDeps {
    * feature is off (「見るだけ」)? Such a notice is never written. Absent → every notice is written.
    */
   noticeOff?: (companyId: string, kind: string, recordType: string | null) => boolean
+  /**
+   * The recipient's own 「使う記録」 (tasks.md "Each member's record switches"; services/record-switch-notices.ts): is this
+   * notice about a record of a kind they do not have shown? Asked once per set of notices; its answer for each recipient, so nobody else's notice changes.
+   * Absent → never.
+   */
+  hiddenFrom?: (companyId: string) => HiddenFrom
 }
 
 /** A record id's type (ids start with their type: `<type>-<token>`, shared/core/records.ts), or null. */
@@ -291,6 +304,10 @@ export function noticeKind(userId: string, change: RecordChange, final: Readonly
   // archived there because it was closed here. Each with ［元に戻す］.
   if (type === 'interaction' && entry.actorId === INBOX_ACTOR.id && entry.action === INBOX_ACTIONS.leftInbox) return 'mail_left_inbox'
   if (type === 'interaction' && entry.actorId === INBOX_ACTOR.id && entry.action === INBOX_ACTIONS.archivedThere) return 'mail_archived'
+  // A meeting time her reply settled, put on her own calendar (inbox.md "A meeting time settled by her reply"), with ［元に戻す］.
+  if (type === 'interaction' && entry.actorId === INBOX_ACTOR.id && entry.action === INBOX_ACTIONS.calendarAdded) return 'calendar_added'
+  // None put: something else of hers was over that time by then (a line only; nothing to undo).
+  if (type === 'interaction' && entry.actorId === INBOX_ACTOR.id && entry.action === INBOX_ACTIONS.calendarConflict) return 'calendar_not_added'
   if (type === 'approval' && stateChanged && entry.fromState !== null && str(fields.requested_by) === userId) return 'approval_result'
   // What the member asked was accepted (引き受ける, or accepted by itself on a change): the assignee's turn now.
   const acceptance = acceptanceOf(type)
@@ -317,7 +334,7 @@ export function noticeKind(userId: string, change: RecordChange, final: Readonly
  * hand-over after a create that already told them tells nothing more.
  */
 export function askedOf(userId: string, change: RecordChange, def: TypeDefinition | undefined, ledger: () => LedgerEntry[]): { asker: string; since: number } | null {
-  if (!def || !def.implements.includes('request')) return null
+  if (!def || !implementsInterface(def, 'work')) return null
   const { entry, fields } = change
   if (str(fields.assignee) !== userId || entry.toState === null) return null
   const quiet = noTurnStates(def)
@@ -357,7 +374,7 @@ export function minutesArrivedOf(change: RecordChange): boolean {
  * what someone else asked of them stays `asked`. Once per record (dedupe key).
  */
 export function fromMessageOf(userId: string, change: RecordChange, def: TypeDefinition | undefined, ledger: () => LedgerEntry[], originIds: (names: string[]) => string[]): boolean {
-  if (!def || !def.implements.includes('request')) return false
+  if (!def || !implementsInterface(def, 'work')) return false
   const { entry, fields } = change
   if (entry.actorKind !== 'ai' || entry.actorId !== userId || str(fields.assignee) !== userId || entry.toState === null) return false
   const quiet = noTurnStates(def)
@@ -423,6 +440,24 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     }
   }
 
+  /**
+   * `push_refused` (push-check.md "Limits on receiving") as the inbox shows it, also while records are off: why the server
+   * did not take a member's sync and what to do, the limits as they are now. Built when read from the key (reason) and
+   * the actor (who pushed too much). A low disk is a Mac notification while unread.
+   */
+  function pushRefusedItem(r: NotificationRow, pusher: string): NotificationItem {
+    const read = r.readAt !== null
+    const limits = deps.pushLimits?.()
+    const diskLow = pushRefusedReasonOf(r.dedupeKey) === 'disk_low'
+    const text = diskLow
+      ? `サーバーの空き容量が${limits ? `下限（${sizeText(limits.minFreeDiskBytes)}）` : '下限'}を下回ったため、メンバーの同期を受け取れていません。各自のPCには残っています。サーバーの管理者に、空き容量を増やすよう頼んでください`
+      : `${pusher}の同期が、一度に送れる量の上限${limits ? `（${sizeText(limits.maxPushBytes)}）` : ''}を超えたため、サーバーで受け取れませんでした。本人のPCには残っています。大きなファイルを共有しないよう伝えるか、サーバーの管理者に上限を相談してください`
+    return {
+      id: r.id, kind: 'push_refused', recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read,
+      ...(diskLow && !read ? { desktop: { title: 'サーバーの空き容量が足りません', body: 'メンバーの同期を受け取れていません' } } : {}),
+    }
+  }
+
   function kindsOf(handle: CompanyData, userId: string): Record<NotificationKind, boolean> {
     const kinds = { ...NOTIFICATION_DEFAULTS }
     const raw = handle.notifications.settings(userId)
@@ -442,7 +477,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     return (userId: string, rec: RecordAccessRow): boolean => {
       if (!readers.has(userId)) {
         const role = deps.roleOf(companyId, userId)
-        readers.set(userId, role === null ? null : recordReader({ companyId, userId, role }, scopes))
+        readers.set(userId, role === null ? null : recordReader({ companyId, userId, role }, scopes, deps.concerned))
       }
       return readers.get(userId)?.record(rec) ?? false
     }
@@ -470,8 +505,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const handle = companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return { cannotRead: 0, written: 0 }
     const mayRead = readersIn(companyId, handle)
-    const waiting = waitingFor(handle.records, [absenteeId], new Set(handle.plugins.oldConnectionRecordIds()))
-      .filter(w => mayRead(absenteeId, w.row))
+    const waiting = waitingFor(handle.records, [absenteeId], new Set(handle.plugins.oldConnectionRecordIds()), r => mayRead(absenteeId, r)).items
       .slice(0, MAX_COMPUTED_CANDIDATES)
     const versions = new Map(handle.records.states(waiting.map(w => w.row.id)).map(s => [s.recordId, s.version]))
     const blocked = cover.kind === 'stopped' ? waiting : waiting.filter(w => !mayRead(cover.delegateId, w.row))
@@ -502,7 +536,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const readerOf = (userId: string) => {
       if (!readers.has(userId)) {
         const role = deps.roleOf(companyId, userId)
-        readers.set(userId, role === null ? null : recordReader({ companyId, userId, role }, scopes))
+        readers.set(userId, role === null ? null : recordReader({ companyId, userId, role }, scopes, deps.concerned))
       }
       return readers.get(userId) ?? null
     }
@@ -540,17 +574,19 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   }
 
   function requestTypes(handle: CompanyData): Map<string, TypeDefinition> {
-    return new Map([...currentTypes(handle.records)].filter(([, t]) => t.definition.implements.includes('request')).map(([n, t]) => [n, t.definition]))
+    return new Map([...currentTypes(handle.records)].filter(([, t]) => implementsInterface(t.definition, 'work')).map(([n, t]) => [n, t.definition]))
   }
 
   /** Write computed rows (a dedupe key already there is skipped); signal the members who got a new one with its kind on. */
-  /** The rows whose feature is on (a notice of a feature turned off is never written). */
-  function featureRows(companyId: string, rows: NotificationRow[]): NotificationRow[] {
-    return deps.noticeOff ? rows.filter(r => !deps.noticeOff!(companyId, r.kind, typeOfRecordId(r.recordId))) : rows
+  /** The rows to write: never one of a feature turned off, nor one about a kind of record its recipient does not have shown. */
+  function writtenRows(companyId: string, rows: NotificationRow[]): NotificationRow[] {
+    const hidden = deps.hiddenFrom?.(companyId)
+    return rows.filter(r => !deps.noticeOff?.(companyId, r.kind, typeOfRecordId(r.recordId))
+      && !(r.recordId !== '' && hidden?.(r.userId, r.kind, r.recordId)))
   }
 
   function writeComputed(companyId: string, handle: CompanyData, all: NotificationRow[]): number {
-    const rows = featureRows(companyId, all)
+    const rows = writtenRows(companyId, all)
     if (rows.length === 0) return 0
     const written = new Set(handle.notifications.insert(rows))
     const fresh = rows.filter(r => written.has(r.id))
@@ -573,10 +609,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
    * not started with no due or one after this week is not counted) — with how
    * many are due today and past due (company day).
    */
-  function turnCounts(companyId: string, handle: CompanyData, userId: string, mayRead: (userId: string, rec: RecordAccessRow) => boolean, today: string) {
-    const waiting = waitingFor(handle.records, [userId, ...(deps.actsFor?.(companyId, userId) ?? [])], new Set(handle.plugins.oldConnectionRecordIds()))
+  function turnCounts(companyId: string, handle: CompanyData, userId: string, mayRead: (userId: string, rec: RecordAccessRow) => boolean, today: string, hidden = deps.hiddenFrom?.(companyId)) {
+    const waiting = waitingFor(handle.records, [userId, ...(deps.actsFor?.(companyId, userId) ?? [])], new Set(handle.plugins.oldConnectionRecordIds()),
+      r => mayRead(userId, r)).items
       // 「見るだけ」 records (their feature off) are out of 「あなたの番」, as in `records.myTurn`.
-      .filter(w => mayRead(userId, w.row) && !deps.noticeOff?.(companyId, '', w.row.type))
+      // Nor what the member does not have shown: the counts are a notice too.
+      .filter(w => mayRead(userId, w.row) && !deps.noticeOff?.(companyId, '', w.row.type) && !hidden?.(userId, 'morning_summary', w.row.id))
     const types = new Map(waiting.map(w => [w.row.id, w.row.type]))
     let total = 0
     let dueToday = 0
@@ -632,12 +670,13 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const time = now.slice(11, 16)
     if (!isBusinessDay(today, holidaysOf(companyId)) || time < MORNING_SUMMARY_FROM || time >= MORNING_SUMMARY_UNTIL) return []
     const key = `morning_summary:${today}`
+    const hidden = deps.hiddenFrom?.(companyId)
     const done = new Set(handle.notifications.usersWithKey(key))
     const mayRead = readersIn(companyId, handle)
     const rows: NotificationRow[] = []
     for (const userId of (deps.membersOf?.(companyId) ?? []).filter(u => !done.has(u)).slice(0, limit)) {
       if (deps.coverOf?.(companyId, userId)) continue // absent today: their delegate has it
-      if (turnCounts(companyId, handle, userId, mayRead, today).total === 0 && aiChangesToCheck(companyId, handle, userId, mayRead, today).total === 0) continue
+      if (turnCounts(companyId, handle, userId, mayRead, today, hidden).total === 0 && aiChangesToCheck(companyId, handle, userId, mayRead, today).total === 0) continue
       rows.push({
         id: deps.ids.newId(), userId, kind: 'morning_summary', recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
         dedupeKey: key, createdAt: clock.now(), readAt: null,
@@ -800,6 +839,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return `${entry()?.note || 'メールでアーカイブ済み'}のため、閉じました：${t}`
       case 'mail_archived':
         return `${entry()?.note || 'メールでもアーカイブしました'}：${t}`
+      case 'calendar_added':
+        return `${entry()?.note || 'カレンダーに予定を入れました'}：${t}`
+      case 'calendar_not_added':
+        return `${entry()?.note || '予定が重なっていたので、カレンダーには入れませんでした'}：${t}`
       case 'intake_unsure':
         return `${t}は誰が受け持つか決めきれませんでした。自分の担当にするか、やることにしないかを決めてください`
       case 'ai_turn_stuck':
@@ -843,7 +886,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const scopes = handle.scopes.listWithRules()
       const mayRead = (userId: string) => {
         const role = deps.roleOf(companyId, userId)
-        return rec !== undefined && role !== null && recordReader({ companyId, userId, role }, scopes).record(rec)
+        return rec !== undefined && role !== null && recordReader({ companyId, userId, role }, scopes, deps.concerned).record(rec)
       }
       const recipients = new Set(userIds)
       const stops: NotificationRow[] = []
@@ -899,7 +942,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const cover = deps.coverOf?.(companyId, userId) ?? null
         if (!cover || rec === undefined) continue
         if (cover.kind === 'delegate' && mayRead(cover.delegateId)) {
-          if (cover.delegateId !== change.entry.actorId && !recipients.has(cover.delegateId)) {
+          // Her own calendar's time is hers alone (inbox.md "A meeting time settled by her reply"): never passed on.
+          if (kind !== 'calendar_added' && kind !== 'calendar_not_added' && cover.delegateId !== change.entry.actorId && !recipients.has(cover.delegateId)) {
             rows.push({ id: deps.ids.newId(), userId: cover.delegateId, kind, ...base, forUserId: userId })
           }
         } else if (change.fields.next_actor === userId || (change.fields.next_actor == null && change.fields.assignee === userId)) {
@@ -908,7 +952,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         }
       }
       if (stops.length > 0) writeComputed(companyId, handle, stops)
-      rows = featureRows(companyId, rows)
+      rows = writtenRows(companyId, rows)
       if (rows.length === 0) return
       // An `asked` already told for this assignment, or a `from_message` for this record, is skipped (its dedupe key).
       const written = new Set(handle.notifications.insert(rows))
@@ -967,13 +1011,17 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const handle = companyData.forCompany(member.companyId)
       // Records off: only the company's own notices (a restore: deployment.md "After a restore"), never a record's.
       if (!handle.records.settings().enabled) {
+        // Kept 90 days, as below: a push refused every day while records are off must not pile up.
+        handle.notifications.prune(member.userId, new Date(clock.nowMs() - NOTIFICATION_KEEP_DAYS * 86_400_000).toISOString())
         const kinds = kindsOf(handle, member.userId)
         const rows = handle.notifications.list(member.userId, ROWS_READ)
-          .filter(r => isNotificationKind(r.kind) && kinds[r.kind] && r.kind === 'company_restored' && r.recordId === '' && hasFullAccess(member.role))
-        const items = rows.slice(0, NOTIFICATION_LIST_MAX).map(r => restoredItem(r, member.companyId))
+          .filter(r => isNotificationKind(r.kind) && kinds[r.kind] && (r.kind === 'company_restored' || r.kind === 'push_refused') && r.recordId === '' && hasFullAccess(member.role))
+        const shown = rows.slice(0, NOTIFICATION_LIST_MAX)
+        const names = deps.accounts.byIds([...new Set(shown.flatMap(r => (r.kind === 'push_refused' && r.actorId ? [r.actorId] : [])))])
+        const items = shown.map(r => (r.kind === 'push_refused' ? pushRefusedItem(r, personText(r.actorId, names)) : restoredItem(r, member.companyId)))
         return ok({ available: false, unread: rows.filter(r => r.readAt === null).length, items })
       }
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       computeDue(member, handle, reader)
       handle.notifications.prune(member.userId, new Date(clock.nowMs() - NOTIFICATION_KEEP_DAYS * 86_400_000).toISOString())
       const kinds = kindsOf(handle, member.userId)
@@ -1036,6 +1084,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'browser_shape_changed') return r.recordId === '' && shapeNotice(r) !== null
         // After a restore (deployment.md): only while the member is an owner / admin (they alone can resume).
         if (r.kind === 'company_restored') return r.recordId === '' && hasFullAccess(member.role)
+        // A refused push (push-check.md "Limits on receiving"): only while the member is an owner / admin.
+        if (r.kind === 'push_refused') return r.recordId === '' && hasFullAccess(member.role)
         if (jobOccurrenceKinds.has(r.kind)) return r.recordId === '' && occurrenceNotice(r) !== null
         if (recordless.has(r.kind)) return r.recordId === ''
         const rec = recs.get(r.recordId)
@@ -1083,6 +1133,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: `定期の仕事「${job.name}」を止めました：${why}`, createdAt: r.createdAt, read, ...settledMark(r, { jobState: job.state }) }
         }
         if (r.kind === 'company_restored') return restoredItem(r, member.companyId)
+        if (r.kind === 'push_refused') return pushRefusedItem(r, personText(r.actorId, names))
         if (r.kind === 'job_chain_stopped') {
           const job = chainStopped(r) as { name: string; why: string }
           // Brought back once because it stayed stopped: since when (the stop's day, from its key), in company time.
@@ -1200,7 +1251,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       if (!handle.records.settings().enabled) return notFound
       const scopes = handle.scopes.listWithRules()
       const rec = handle.records.byIds([recordId])[0]
-      if (!rec || rec.removedAt !== null || !recordReader(member, scopes).record(rec)) return notFound
+      if (!rec || rec.removedAt !== null || !recordReader(member, scopes, deps.concerned).record(rec)) return notFound
       if (deps.noticeOff?.(member.companyId, 'nudged', rec.type)) return refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
       const st = handle.records.states([rec.id])[0]
       const def = currentTypes(handle.records).get(rec.type)?.definition
@@ -1213,7 +1264,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return refuse('conflict', 'このやることは今この人を待っていないため、知らせられません', { code: NUDGE_REFUSALS.notWaiting })
       }
       const role = deps.roleOf(member.companyId, to)
-      if (role === null || !recordReader({ companyId: member.companyId, userId: to, role }, scopes).record(rec)) {
+      if (role === null || !recordReader({ companyId: member.companyId, userId: to, role }, scopes, deps.concerned).record(rec)) {
         return refuse('conflict', 'この人はこのやることを見られないため、知らせられません', { code: NUDGE_REFUSALS.cannotRead })
       }
       const now = clock.now()

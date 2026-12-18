@@ -62,6 +62,8 @@ export function httpsUpstream(options: HttpsUpstreamOptions = {}): UpstreamClien
       const internal = addresses.some(a => isPrivateAddress(a.address))
       if (internal && !req.allowPrivateHosts.includes(req.host)) return { ok: false, reason: 'private-address' }
       const target = addresses[0]
+      // The caller's last check, after the lookup's await: from here the request is made without another await.
+      if (req.beforeRequest?.() ?? null) return { ok: false, reason: 'stopped' }
 
       return new Promise(resolve => {
         let settled = false

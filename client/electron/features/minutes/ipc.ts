@@ -15,6 +15,7 @@
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { MinutesChecker } from './checker'
 import type { MeetingsApi } from './meetings'
+import type { LinkBundleOptions } from '../../../shared/minutes-app'
 
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200
 const invalid = { success: false, error: '入力が正しくありません。' } as const
@@ -27,8 +28,10 @@ export function registerMinutesIpc(ipc: IpcRegistrar, minutes: MinutesChecker, m
   ipc.handle('minutes:check', (_event, companyId) => str(companyId) ? minutes.checkNow(companyId) : invalid)
   ipc.handle('minutes:notices', (_event, companyId) => minutes.notices(str(companyId) ? companyId : ''))
   ipc.handle('minutes:skip', (_event, companyId, minutesId) => str(companyId) && str(minutesId) ? minutes.skip(companyId, minutesId) : invalid)
-  ipc.handle('minutes:linkBundle', (_event, companyId, minutesId, bundleId) =>
-    str(companyId) && str(minutesId) && str(bundleId) ? minutes.linkBundle(companyId, minutesId, bundleId) : invalid)
+  ipc.handle('minutes:linkBundle', (_event, companyId, minutesId, bundleId, opts) =>
+    str(companyId) && str(minutesId) && str(bundleId)
+      ? minutes.linkBundle(companyId, minutesId, bundleId, (opts as LinkBundleOptions | undefined)?.onlyWhileUnlinked === true ? { onlyWhileUnlinked: true } : undefined)
+      : invalid)
   ipc.handle('minutes:noBundle', (_event, companyId, minutesId) => str(companyId) && str(minutesId) ? minutes.noBundle(companyId, minutesId) : invalid)
   ipc.handle('minutes:bundleQuestion', (_event, companyId, minutesId) => str(companyId) && str(minutesId) ? minutes.bundleQuestion(companyId, minutesId) : invalid)
   ipc.handle('minutes:arrivals', (_event, companyId) => meetings.arrivals(str(companyId) ? companyId : ''))

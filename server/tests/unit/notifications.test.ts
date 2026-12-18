@@ -29,6 +29,7 @@ import type { Member } from '../../src/services/access'
 import type { PushEvent } from '../../../shared/types/agent-stop'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { INBOX_ACTIONS, INBOX_ACTOR } from '../../../shared/core/core-types'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const MEMBERS: Record<string, string[]> = {
@@ -124,6 +125,7 @@ function wire() {
   const roleOf = (co: string, userId: string) => ((MEMBERS[co] ?? []).includes(userId) ? (userId === 'u-owner' ? 'owner' : 'member') : null)
   const service = createNotificationService({
     ...shared,
+    concerned: concernedOver(shared.companyData),
     roleOf,
     accounts: { byIds: ids => new Map(ids.map(id => [id, { email: `${id}@example.com`, name: id.replace('u-', '').replace(/^./, c => c.toUpperCase()) }])) },
     push: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
@@ -134,7 +136,7 @@ function wire() {
     if (change) service.recordChange(companyId, userIds, change)
   }
   const isMember = (co: string, userId: string) => (MEMBERS[co] ?? []).includes(userId)
-  engine = createRecordEngine({ ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify, ...(autoAccepts ? { autoAccepts } : {}) })
+  engine = createRecordEngine({ ...shared, concerned: concernedOver(shared.companyData), files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify, ...(autoAccepts ? { autoAccepts } : {}) })
   writer = createServiceRecordWriter({ ...shared, isMember, roleOf, notify })
   return service
 }
@@ -184,7 +186,7 @@ describe('notices from the engine', () => {
 
   it('an approval’s result is the requester’s notice', async () => {
     const created = writer.create('a', {
-      type: 'approval', title: '金額の変更', folder: null, fields: { assignee: 'u-bob', operation: 'hubspot.update_deal', payload_hash: 'sha256:aa', payload_version: 1 },
+      type: 'approval', title: '金額の変更', folder: null, fields: { requested_by: 'u-alice', assignee: 'u-bob', operation: 'hubspot.update_deal', payload_hash: 'sha256:aa', payload_version: 1 },
       actor: { id: 'u-alice', kind: 'human', source: null },
     })
     if (!created.ok) throw new Error(created.reason)
@@ -465,7 +467,7 @@ describe('noticing one’s own turn without Slack (owner decision 2026-11-03)', 
     expect(ofKind('u-bob', 'asked')).toHaveLength(1)
     expect(bobPc.filter(e => e.kind === 'notifications')).toHaveLength(1)
     // Someone's AI asks (alice's AI creates it for bob).
-    const byAi = ok(engine.create(m('u-alice'), { kind: 'ai' as const, source: 'claude-code' }, { type: 'task', title: '下調べ', fields: { assignee: 'u-bob' } })).record
+    const byAi = ok(engine.create(m('u-alice'), { kind: 'ai' as const, source: 'claude-code' }, { type: 'task', title: '下調べ', folder: '経理', fields: { assignee: 'u-bob' } })).record
     expect(ofKind('u-bob', 'asked').filter(i => i.recordId === byAi.id).map(i => i.text)).toEqual(['Aliceさんから「下調べ」を頼まれました'])
     // Prepared by bob's own AI first: told when his AI hands it over (he did not ask it of himself), once.
     const p = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '準備', state: 'preparing', fields: { assignee: 'u-bob' } })).record
@@ -548,7 +550,7 @@ describe('a task from a message (owner FB #13)', () => {
     expect(ofKind('u-alice', 'from_message').map(i => i.recordId)).toEqual([p.id])
   })
 
-  it('a department’s message: only the assignee is told, and not once they cannot read it', async () => {
+  it('a department’s message: only the assignee is told; her AI’s task from it is hers alone', async () => {
     const msg = message({ folder: '経理' })
     // Made for bob by alice (he is `asked`; her AI cannot name him, U4); her AI later giving it to her is not a task made from a message for her.
     const forBob = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '請求を確かめる', folder: '経理', fields: { assignee: 'u-bob' }, links: { interaction: [msg] } })).record
@@ -556,12 +558,14 @@ describe('a task from a message (owner FB #13)', () => {
     expect(ofKind('u-bob', 'from_message')).toEqual([])
     ok(await engine.act(m('u-alice'), AI_ACTOR, forBob.id, 'assign', { expectedVersion: 1, note: '私がやります', args: { assignee: 'u-alice' } }))
     expect(ofKind('u-alice', 'from_message')).toEqual([])
-    const t = ok(engine.createByAi(m('u-alice'), AI_ACTOR, { type: 'task', title: '支払いを確かめる', personal: false, folder: '経理', fields: { assignee: 'u-alice' }, links: { interaction: [msg] } })).record
+    // Her AI cannot put what it makes from the message in the department (records.md "What the AI makes from a message"):
+    // it is hers alone, and only she is told.
+    expect(engine.createByAi(m('u-alice'), AI_ACTOR, { type: 'task', title: '支払いを確かめる', personal: false, folder: '経理', fields: { assignee: 'u-alice' }, links: { interaction: [msg] } }))
+      .toMatchObject({ ok: false, body: { code: 'FROM_MESSAGE_OWN_ONLY' } })
+    const t = ok(engine.createByAi(m('u-alice'), AI_ACTOR, { type: 'task', title: '支払いを確かめる', fields: { assignee: 'u-alice' }, links: { interaction: [msg] } })).record
+    expect(t.personal).toBe(true)
     expect(ofKind('u-alice', 'from_message').map(i => i.recordId)).toEqual([t.id])
     expect(ofKind('u-carol', 'from_message')).toEqual([])
-    closeAccounting('u-alice')
-    expect(list('u-alice').items).toEqual([])
-    expect(JSON.stringify(list('u-alice'))).not.toMatch(/支払い/)
   })
 })
 
@@ -734,7 +738,7 @@ describe('a colleague’s nudge', () => {
   it('stays inside ACB: never handed to the outside hook (Slack DMs)', async () => {
     const outside: unknown[] = []
     const service = createNotificationService({
-      companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+      companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
       ids: { newId: () => crypto.randomUUID(), newToken: () => 'x' },
       roleOf: (co, userId) => ((MEMBERS[co] ?? []).includes(userId) ? 'member' : null),
       accounts: { byIds: () => new Map() }, push: () => {}, outside: (_co, rows) => { outside.push(...rows) },
@@ -746,7 +750,7 @@ describe('a colleague’s nudge', () => {
 
   it('a record whose feature is off (見るだけ) is not nudged', async () => {
     const service = createNotificationService({
-      companyData: source, clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+      companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
       ids: { newId: () => crypto.randomUUID(), newToken: () => 'x' },
       roleOf: (co, userId) => ((MEMBERS[co] ?? []).includes(userId) ? 'member' : null),
       accounts: { byIds: () => new Map() }, push: () => {}, noticeOff: (_co, _kind, type) => type === 'task',

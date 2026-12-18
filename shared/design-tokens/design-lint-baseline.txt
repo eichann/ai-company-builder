@@ -3,7 +3,7 @@
 # --update` and commit the lower counts. Never raise a count to get a change through.
 admin/src/app/companies/[id]/advanced/ai-safety/browser/page.tsx arbitrary-value=1 shadow-scale=1 type-scale=12 z-index=1
 admin/src/app/companies/[id]/advanced/ai-safety/events/page.tsx arbitrary-value=1 color-opacity=1 type-scale=2
-admin/src/app/companies/[id]/advanced/ai-safety/keys/page.tsx arbitrary-value=3 radius-scale=4 type-scale=29
+admin/src/app/companies/[id]/advanced/ai-safety/keys/page.tsx arbitrary-value=3 radius-scale=4 type-scale=28
 admin/src/app/companies/[id]/advanced/ai-safety/page.tsx arbitrary-value=1 color-opacity=2 type-scale=2
 admin/src/app/companies/[id]/advanced/ai-safety/sandbox/page.tsx shadow-scale=1 type-scale=9 z-index=1
 admin/src/app/companies/[id]/advanced/ai-safety/second-opinion/page.tsx type-scale=2
@@ -17,22 +17,17 @@ admin/src/app/companies/[id]/departments/page.tsx arbitrary-value=3 color-opacit
 admin/src/app/companies/[id]/integrations/connected-services.tsx radius-scale=3 type-scale=8
 admin/src/app/companies/[id]/integrations/google.tsx radius-scale=1 type-scale=21
 admin/src/app/companies/[id]/integrations/minutes-folder.tsx type-scale=5
-admin/src/app/companies/[id]/integrations/page.tsx radius-scale=3 type-scale=33
 admin/src/app/companies/[id]/integrations/read-scope.tsx type-scale=9
-admin/src/app/companies/[id]/integrations/roles.tsx radius-scale=1 type-scale=9
 admin/src/app/companies/[id]/integrations/slack.tsx radius-scale=1 type-scale=14
-admin/src/app/companies/[id]/integrations/step-runs.tsx radius-scale=2 type-scale=8
-admin/src/app/companies/[id]/integrations/step-skills.tsx radius-scale=1 type-scale=4
 admin/src/app/companies/[id]/members/page.tsx arbitrary-value=2 color-opacity=2 opacity-scale=2 radius-scale=1 type-scale=16
 admin/src/app/companies/[id]/page.tsx arbitrary-value=6 color-opacity=6 shadow-scale=1 type-scale=29
 admin/src/app/companies/new/page.tsx type-scale=4
 admin/src/app/invite/[token]/page.tsx radius-scale=1 type-scale=11 white-black=1
 admin/src/app/login/page.tsx type-scale=3
 admin/src/components/advanced/crumb.tsx arbitrary-value=1 color-opacity=1 type-scale=1
-admin/src/components/advanced/features-page.tsx type-scale=5
 admin/src/components/advanced/intake-settings.tsx radius-scale=2 type-scale=8
 admin/src/components/advanced/meeting-duplicates.tsx radius-scale=1 type-scale=5
-admin/src/components/advanced/task-settings-page.tsx shadow-scale=1 type-scale=23 z-index=1
+admin/src/components/advanced/task-settings-page.tsx shadow-scale=1 type-scale=17 z-index=1
 admin/src/components/agent-events/log-view.tsx arbitrary-value=7 color-opacity=5 palette-color=2 radius-scale=2 shadow-scale=2 type-scale=29
 admin/src/components/agent-events/settings-view.tsx arbitrary-value=5 color-opacity=3 shadow-scale=1 type-scale=13 z-index=1
 admin/src/components/agent-sandbox/impact-card.tsx type-scale=8
@@ -47,7 +42,8 @@ admin/src/components/departments/department-form-dialog.tsx arbitrary-value=2 co
 admin/src/components/departments/department-members-dialog.tsx arbitrary-value=1 radius-scale=1 type-scale=8
 admin/src/components/departments/managers-dialog.tsx type-scale=1
 admin/src/components/departments/member-checklist.tsx arbitrary-value=1 type-scale=2
-admin/src/components/departments/place-readers-dialog.tsx color-opacity=1 type-scale=16
+admin/src/components/departments/membership-card.tsx type-scale=4
+admin/src/components/departments/place-readers-dialog.tsx color-opacity=1 type-scale=14
 admin/src/components/folders/folder-tabs.tsx arbitrary-value=1 color-opacity=1 type-scale=1
 admin/src/components/folders/permissions-view.tsx arbitrary-value=4 color-opacity=6 radius-scale=2 type-scale=8
 admin/src/components/folders/private-folders-view.tsx color-opacity=1 type-scale=7
@@ -90,11 +86,9 @@ admin/src/components/ui/skeleton.tsx radius-scale=1
 admin/src/components/ui/table.tsx color-opacity=1 type-scale=2
 admin/src/components/ui/textarea.tsx arbitrary-value=2 color-opacity=2 opacity-scale=1 radius-scale=1 shadow-scale=1 type-scale=1
 admin/src/components/ui/tooltip.tsx radius-scale=1 type-scale=1 z-index=1
-client/src/app/AppDialogs.tsx arbitrary-value=1
 client/src/app/ChatWindowApp.tsx palette-color=10 shadow-scale=1 type-scale=2 white-black=2 z-index=2
 client/src/app/FileSidePanel.tsx arbitrary-value=1 palette-color=13 white-black=1
 client/src/app/TitleBar.tsx palette-color=16 radius-scale=1 shadow-scale=1 type-scale=3 white-black=2 z-index=1
-client/src/app/frames/ClassicFrame.tsx palette-color=19 white-black=1
 client/src/features/absences/components/AbsenceSection.tsx palette-color=23 white-black=4
 client/src/features/chat/components/AgentInteractionCard.tsx arbitrary-value=1 palette-color=2 type-scale=6 white-black=2
 client/src/features/chat/components/AgentLogNotice.tsx palette-color=8 shadow-scale=1 white-black=2 z-index=1
@@ -110,7 +104,6 @@ client/src/features/chat/components/ChatMessageList.tsx arbitrary-value=7 color-
 client/src/features/chat/components/ChatPanel.tsx shadow-scale=1 white-black=1 z-index=3
 client/src/features/chat/components/ChatSidebar.tsx arbitrary-value=1 opacity-scale=1 palette-color=67 radius-scale=2 type-scale=11 white-black=3 z-index=1
 client/src/features/chat/components/ChoicePrompt.tsx arbitrary-value=4 opacity-scale=1 palette-color=47 radius-scale=4 shadow-scale=1 type-scale=8 white-black=4
-client/src/features/chat/components/ClaudeSignInCard.tsx type-scale=13
 client/src/features/chat/components/CodeMirrorChatInput.tsx arbitrary-value=2
 client/src/features/chat/components/ComposerAttachments.tsx arbitrary-value=2 opacity-scale=1 palette-color=2 radius-scale=1 type-scale=3 white-black=1
 client/src/features/chat/components/ConsultationReference.tsx type-scale=1
@@ -119,11 +112,10 @@ client/src/features/chat/components/HandoffControl.tsx arbitrary-value=4 palette
 client/src/features/chat/components/LegacyTextareaChatInput.tsx arbitrary-value=2
 client/src/features/chat/components/MailDraftCard.tsx opacity-scale=1 palette-color=102 type-scale=19
 client/src/features/chat/components/MarkdownMessage.tsx arbitrary-value=1 opacity-scale=1 palette-color=4
-client/src/features/chat/components/MessageParts.tsx arbitrary-value=1 palette-color=11 radius-scale=1 type-scale=2
-client/src/features/chat/components/MinutesBundleChoiceCard.tsx opacity-scale=3 palette-color=37 type-scale=11
+client/src/features/chat/components/MessageParts.tsx arbitrary-value=1 palette-color=4
+client/src/features/chat/components/MinutesBundleChoiceCard.tsx palette-color=5 type-scale=1
 client/src/features/chat/components/PluginOperationCard.tsx opacity-scale=5 palette-color=48 type-scale=12
 client/src/features/chat/components/PreparedMailCard.tsx palette-color=2
-client/src/features/chat/components/QueuedSendList.tsx palette-color=6 type-scale=1
 client/src/features/chat/components/RateLimitMeter.tsx arbitrary-value=2 palette-color=37 radius-scale=1 shadow-scale=1 type-scale=1 white-black=1
 client/src/features/chat/components/ReviewRequestCard.tsx palette-color=26 type-scale=9
 client/src/features/chat/components/SecondOpinionQuote.tsx palette-color=6
@@ -150,7 +142,7 @@ client/src/features/doc-review/components/ReviewSidePanel.tsx arbitrary-value=9 
 client/src/features/doc-review/components/severity.tsx arbitrary-value=1
 client/src/features/editor/components/BinaryPreviews.tsx palette-color=6 type-scale=3
 client/src/features/editor/components/EditorNotices.tsx palette-color=7 radius-scale=2 type-scale=2 white-black=1
-client/src/features/editor/components/EditorTabBar.tsx arbitrary-value=5 palette-color=24 type-scale=1 white-black=2
+client/src/features/editor/components/EditorTabBar.tsx arbitrary-value=2 palette-color=22 type-scale=1 white-black=2
 client/src/features/editor/components/MarkdownPreview.tsx opacity-scale=2 palette-color=25 shadow-scale=1 type-scale=1 white-black=1 z-index=1
 client/src/features/editor/components/MarkdownPreviewPane.tsx opacity-scale=1 palette-color=18 radius-scale=2 shadow-scale=3 type-scale=1 white-black=2
 client/src/features/editor/components/PlaceNavigation.tsx opacity-scale=1 palette-color=6
@@ -186,7 +178,7 @@ client/src/features/records/components/linkRows.tsx palette-color=2
 client/src/features/search/components/FindEmpty.tsx arbitrary-value=3 palette-color=17 white-black=1
 client/src/features/search/components/FindPalette.tsx arbitrary-value=4 type-scale=1
 client/src/features/search/components/FoundRows.tsx arbitrary-value=11 palette-color=46 radius-scale=1 white-black=3
-client/src/features/search/components/SearchPanel.tsx arbitrary-value=2 opacity-scale=1 palette-color=43 radius-scale=1 type-scale=3 white-black=1
+client/src/features/search/components/SearchPanel.tsx arbitrary-value=2 opacity-scale=1 palette-color=39 radius-scale=1 type-scale=3 white-black=1
 client/src/features/settings/components/AgentEnvSettings.tsx palette-color=16 white-black=4
 client/src/features/settings/components/AutoSyncSettings.tsx opacity-scale=2 palette-color=27 radius-scale=2 white-black=4
 client/src/features/settings/components/BrowserSection.tsx palette-color=9 white-black=1
@@ -206,23 +198,21 @@ client/src/features/settings/components/TodayFolderSetting.tsx arbitrary-value=1
 client/src/features/skills/components/CopySkillModal.tsx arbitrary-value=4 opacity-scale=1 palette-color=80 type-scale=20 white-black=5
 client/src/features/skills/components/NewSkillWizard.tsx arbitrary-value=2 opacity-scale=1 type-scale=23 white-black=2
 client/src/features/skills/components/SkillCard.tsx arbitrary-value=4 palette-color=19 radius-scale=2 type-scale=4 white-black=5
-client/src/features/skills/components/SkillDetailPanel.tsx arbitrary-value=1 opacity-scale=4 palette-color=202 type-scale=48 white-black=17
+client/src/features/skills/components/SkillDetailPanel.tsx arbitrary-value=1 opacity-scale=2 palette-color=178 type-scale=41 white-black=13
 client/src/features/skills/components/SkillGrid.tsx arbitrary-value=2 opacity-scale=2 palette-color=92 radius-scale=3 type-scale=16 white-black=2
 client/src/features/skills/components/SkillsPanel.tsx palette-color=6 type-scale=1
-client/src/features/skills/components/ToolViewer.tsx arbitrary-value=1 palette-color=23 radius-scale=1 type-scale=6 white-black=3
 client/src/features/sync/components/BackupHistorySlideOver.tsx opacity-scale=2 palette-color=54 type-scale=9 white-black=3
-client/src/features/sync/components/DepartmentDownloadPrompt.tsx arbitrary-value=1 inline-color=1 opacity-scale=1 palette-color=15 radius-scale=1 type-scale=3 white-black=1 z-index=1
 client/src/features/sync/components/SyncNotification.tsx opacity-scale=1 shadow-scale=1 type-scale=3 z-index=1
 client/src/features/sync/components/SyncPreviewDialog.tsx arbitrary-value=3 type-scale=9
 client/src/features/tasks/components/ArchiveSection.tsx arbitrary-value=2 palette-color=23 radius-scale=1
-client/src/features/tasks/components/BundleChooser.tsx arbitrary-value=1 opacity-scale=2 palette-color=24 radius-scale=1
-client/src/features/tasks/components/BundleField.tsx arbitrary-value=1 opacity-scale=2 palette-color=25 radius-scale=2
+client/src/features/tasks/components/BundleChooser.tsx arbitrary-value=1 opacity-scale=2 palette-color=23 radius-scale=1
+client/src/features/tasks/components/BundleField.tsx arbitrary-value=1 opacity-scale=2 palette-color=24 radius-scale=2
 client/src/features/tasks/components/CorePressPanel.tsx palette-color=12
 client/src/features/tasks/components/LinkToTaskDialog.tsx arbitrary-value=1 opacity-scale=1 palette-color=21 radius-scale=1 type-scale=1
 client/src/features/tasks/components/MeetingTaskAdd.tsx opacity-scale=1 palette-color=11 radius-scale=2 white-black=1
 client/src/features/tasks/components/MinutesReview.tsx opacity-scale=2 palette-color=35 radius-scale=2
 client/src/features/tasks/components/NewBundleDialog.tsx palette-color=18 radius-scale=1 white-black=1
-client/src/features/tasks/components/QuickAdd.tsx arbitrary-value=8 palette-color=37 shadow-scale=1 white-black=1 z-index=1
+client/src/features/tasks/components/QuickAdd.tsx arbitrary-value=8 palette-color=36 shadow-scale=1 white-black=1 z-index=1
 client/src/features/tasks/components/ShowToBundle.tsx opacity-scale=1 palette-color=12 radius-scale=1
 client/src/features/tasks/components/SimilarHint.tsx opacity-scale=1 palette-color=8 radius-scale=2
 client/src/features/tasks/components/TagField.tsx arbitrary-value=5 opacity-scale=4 palette-color=52 radius-scale=3 shadow-scale=1 white-black=2 z-index=1
@@ -236,9 +226,6 @@ client/src/features/tasks/components/WaitParts.tsx arbitrary-value=2 opacity-sca
 client/src/features/threads/components/RecordThreadPanel.tsx palette-color=22 type-scale=4
 client/src/features/voice/components/VoicePromptSettings.tsx palette-color=27 type-scale=2 white-black=5
 client/src/features/voice/components/VoiceShortcutSettings.tsx palette-color=13 type-scale=1
-client/src/features/workspace/components/DepartmentBar.tsx palette-color=15 type-scale=3 white-black=1
-client/src/features/workspace/components/DepartmentTabs.tsx opacity-scale=1 palette-color=19 shadow-scale=3 type-scale=2 white-black=7
-client/src/features/workspace/components/LeftPanelTabs.tsx arbitrary-value=4 palette-color=10 z-index=1
 client/src/features/workspace/components/ResizeHandle.tsx palette-color=1
 client/src/shared/ui/ContextMenu.tsx arbitrary-value=1 type-scale=2
 client/src/shared/ui/DiffViewer.tsx arbitrary-value=7 type-scale=3

@@ -74,7 +74,7 @@ export function createGroupService(deps: GroupDeps) {
     return ok(unique)
   }
 
-  const nameTaken = () => refuse('conflict', '同じ名前のまとまりがもうあります。別の名前にしてください。', { code: 'GROUP_NAME_TAKEN' })
+  const nameTaken = () => refuse('conflict', '同じ名前のグループがもうあります。別の名前にしてください。', { code: 'GROUP_NAME_TAKEN' })
   const badName = () => refuse('bad-request', `名前は1〜${MAX_GROUP_NAME}文字で入れてください。`, { code: 'BAD_GROUP_NAME' })
   const notFound = () => refuse('not-found', 'Group not found')
 
@@ -146,7 +146,7 @@ export function createGroupService(deps: GroupDeps) {
         if (!existing) return notFound()
         const usedIn = groups.rulePaths(groupId)
         if (usedIn.length > 0) {
-          return refuse('conflict', 'このまとまりは見られる人の設定で使われています。先にその場所の設定から外してください。', {
+          return refuse('conflict', 'このグループは見られる人の設定で使われています。先にその場所の設定から外してください。', {
             code: 'GROUP_IN_USE', places: usedIn,
           })
         }

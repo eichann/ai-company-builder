@@ -25,6 +25,8 @@ export const TOMARI_CONSULTATIONS_MAX = 5
 export interface TomariConsultationsDeps {
   /** This company's consultations on this PC (no message bodies); throws or [] when they cannot be read. */
   summaries: (companyId: string) => readonly ChatSessionSummary[]
+  /** Read once before the list is asked (the consultations put away: their index). Fails → the tool says it cannot look now. */
+  summariesReady?: (companyId: string) => Promise<void>
 }
 
 const json = (v: unknown) => JSON.stringify(v)
@@ -62,7 +64,7 @@ export function createTomariConsultationsTool(deps: TomariConsultationsDeps, com
     recordId: z.string().regex(RECORD_ID_RE).describe('件の記録の id（records_find / records_get で見つけたもの） / the record id of the matter'),
   }).strict()
   const spec: RecordToolDescriptor = {
-    name: TOMARI_CONSULTATIONS_TOOL, readOnly: true,
+    name: TOMARI_CONSULTATIONS_TOOL, readOnly: true, pureRead: true,
     display: { label: 'この件の相談を探しました', running: 'この件の相談を探しています', many: 'この件の相談を {n} 回探しました' },
     schema,
     description: 'ある件（記録）について、メンバーがこの PC でしている相談を探す。同じ件＝その記録の出どころでつながる記録（来た連絡→返事のお願い→やること、会議→そこからのやること）。最初のものが「この件を相談する」で開く相談。\n' +
@@ -82,7 +84,7 @@ export function createTomariConsultationsTool(deps: TomariConsultationsDeps, com
       // Not readable now: the same answer as nothing found.
       if (lineage.ids.length === 0) return json({ outsideNote: OUTSIDE_VALUE_NOTE, consultations: [] })
       let summaries: readonly ChatSessionSummary[] = []
-      try { summaries = deps.summaries(companyId) } catch { return json({ error: '相談の一覧を読めませんでした。' }) }
+      try { await deps.summariesReady?.(companyId); summaries = deps.summaries(companyId) } catch { return json({ error: '相談の一覧を読めませんでした。' }) }
       const found = consultationsOfMatter(summaries, recordId, lineage.ids)
       return json({
         outsideNote: OUTSIDE_VALUE_NOTE,

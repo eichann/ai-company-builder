@@ -26,8 +26,7 @@
  *   follow the state table (`browser-line-steps.ts`). Both lines that write (`step_template_add`, `landing_create`) stay
  *   `pending` until the owner's test write (PR 7), so the gate refuses them (`BROWSER_LINE_NOT_APPROVED`); a plan whose
  *   line holds no write (or another number of writes) is never approved, claimed or permitted. An inspection of a line
- *   that writes stays refused (`BROWSER_LINE_WRITES_NOT_YET`: it would pass the 「見るだけ」 gate). The rollback floor is
- *   PR 4's build (deployment.md "Rolling back production"): never roll back below it once this build ran.
+ *   that writes stays refused (`BROWSER_LINE_WRITES_NOT_YET`: it would pass the 「見るだけ」 gate).
  * - **The strict read's notice** (§16-1 with Codex round 2 R1 / R2): the app reports a thing it could not read whole as
  *   the map's site, version and thing, a fixed kind and a count — never a key name; only for a map an approved line uses,
  *   only from a member who may use the site and whose own level there is not 使わない, within limits; one notice per company ×

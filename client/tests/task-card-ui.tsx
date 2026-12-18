@@ -75,7 +75,9 @@ const noBundle = params.get('bundle') === 'none'
 // A task wider than the 案件 it is linked to (records.md "A task and its 案件・プロジェクト"): refused until narrowed.
 const wider = params.get('wider') === '1'
 // 「新しい〇〇にする」 with the member's own department (開発部) first.
-const withPlaces = params.get('places') === '1'
+// places=ask: 所属 not known (belongs nowhere, or not readable) — nothing chosen for the member.
+const withPlaces = params.get('places') === '1' || params.get('places') === 'ask'
+const placesAsk = params.get('places') === 'ask'
 // Who may make a 非公開 one: 開発部's manager, or a plain member.
 const rights = params.get('rights')
 // 返事待ち (task version 12): waiting, given back by the clock, or a plain task to make wait.
@@ -179,7 +181,7 @@ const shownCard = menuCard ?? waitCard ?? (reviewing ? reviewCard : taskCardOf({
 const card = reviewing || waitCard || menuCard ? shownCard : { ...shownCard, viewers: MANUAL && !OWN ? { kind: 'department' as const, text: '営業部のみんな', count: 6 } : { kind: 'only-you' as const, text: 'あなただけ', count: 1 } }
 // `?manual=1`: the thank-you mail the AI prepared, as the real draft card reads it.
 const manualDraft: OutboundMailView = {
-  id: 'outbound_message-01', state: 'draft', version: 2, hash: `sha256:${'a1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example',
+  id: 'outbound_message-01', state: 'draft', version: 2, hash: `sha256:${'a1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example', byMe: true,
   to: [{ ref: `r${'1'.repeat(24)}`, email: 'tamura@a-sha.example', name: '田村 様', source: 'calendar', firstTime: false }], cc: [],
   subject: '本日のお打ち合わせのお礼', body: '田村様\n\n本日はお時間をいただき、ありがとうございました。\nお話しした見積は、来週までにお送りいたします。\n\n検証A社 営業部 山田\n',
   bodyDeleted: false, linkCount: 0, meetingId: 'meeting-0000cc', bundleId: null, sentAt: null, providerMessageId: null,
@@ -236,7 +238,7 @@ installElectronAPI({
     return { success: true, recordId, entryVersion: input.expectedVersion + 1 }
   },
   unlinkRecordFromRecord: async (_c, recordId, input) => { show('acted', `unlink ${recordId} ${input.link}=${input.target}@${input.expectedVersion}`); return { success: true, recordId, entryVersion: input.expectedVersion + 1 } },
-  getBundleChoices: async () => (MANUAL
+  getBundleChoices: async (_companyId, text) => (!MANUAL && !text ? { success: true, bundles: [], byName: ['案件'] } : MANUAL
     ? { success: true, bundles: [{ id: 'project-0001ab', title: 'A社 研修導入', typeLabel: 'プロジェクト' }, { id: 'project-0002cd', title: 'B社 新人研修', typeLabel: 'プロジェクト' }] }
     : { success: true, bundles: [{ id: 'deal-0001ab', title: 'A社 問い合わせ対応の効率化', typeLabel: '案件' }, { id: 'deal-0002cd', title: 'B社 新人研修', typeLabel: '案件' }] }),
   getOutboundMail: async () => ({ success: true, draft: manualDraft }),
@@ -337,7 +339,7 @@ function Preview() {
         onConsult={(r, press) => show('acted', `consult ${r.id}${press === 'start' ? '' : ` ${press}`}`)}
         onNudge={r => show('acted', `nudge ${r.id}`)}
         bundleKind={MANUAL ? { type: 'project', name: 'プロジェクト', source: 'core' } : { type: 'deal', name: '案件', source: 'plugin' }} bundleFolder="営業部"
-        {...(withPlaces ? { bundlePlaces: { defaultFolder: '開発部', choices: [
+        {...(withPlaces ? { bundlePlaces: { ...(placesAsk ? {} : { defaultFolder: '開発部' }), choices: [
           { folder: '営業部', name: '営業部', kind: { type: 'deal', name: '案件', source: 'plugin' as const }, departmentId: 'd-sales' },
           { folder: '開発部', name: '開発部', kind: { type: 'project', name: 'プロジェクト', source: 'core' as const }, departmentId: 'd-dev' },
         ] } } : {})}

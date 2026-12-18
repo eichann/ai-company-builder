@@ -53,8 +53,6 @@ const ReorderBody = z.object({
 const ManagersBody = z.object({ userIds: z.array(z.string().min(1)), expectedUserIds: z.array(z.string().min(1)).optional() })
 const INVALID_BODY = 'Invalid request body'
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : 'Unknown error')
-
 // GET /api/companies/:companyId/departments - List departments
 departmentsRoute.get('/', companyMember, async (c) => {
   const member = c.var.member
@@ -126,7 +124,7 @@ departmentsRoute.post('/', companyMember, serviceBody, async (c) => {
   } catch (error) {
     logError('departments', 'failed to create a department', error)
     return c.json({
-      error: `Failed to create department: ${errorMessage(error)}`,
+      error: 'Failed to create department',
     }, 500)
   }
 })
@@ -158,7 +156,7 @@ departmentsRoute.put('/:id', companyMember, serviceBody, async (c) => {
   } catch (error) {
     logError('departments', 'failed to update a department', error)
     return c.json({
-      error: `Failed to update department: ${errorMessage(error)}`,
+      error: 'Failed to update department',
     }, 500)
   }
 })
@@ -191,7 +189,7 @@ departmentsRoute.delete('/:id', companyMember, async (c) => {
   } catch (error) {
     logError('departments', 'failed to delete a department', error)
     return c.json({
-      error: `Failed to delete department: ${errorMessage(error)}`,
+      error: 'Failed to delete department',
     }, 500)
   }
 })
@@ -255,7 +253,7 @@ departmentsRoute.post('/sync', companyMember, async (c) => {
   } catch (error) {
     logError('departments', 'failed to sync departments', error)
     return c.json({
-      error: `Failed to sync: ${errorMessage(error)}`,
+      error: 'Failed to sync',
     }, 500)
   }
 })

@@ -8,22 +8,20 @@
  * here logs or keeps it.
  *
  * `webhookEndpointsRoute`, mounted at /api/companies/:companyId (owners and admins; members 403, non-members 404):
- *   GET  /webhook-endpoints[?eventId=|?before=]            endpoints + events (newest, one outside id, or a page)
+ *   GET  /webhook-endpoints[?eventId=|?before=][&pluginId=] endpoints + events (newest, one outside id, or a page; one connector's)
  *   POST /webhook-endpoints                  { pluginId } a new endpoint (its secret answered this once)
  *   POST /webhook-endpoints/:endpointId/secret { secretVersion }  a normal rotation (the old secret signs 24 h more)
  *   POST /webhook-endpoints/:endpointId/revoke { secretVersion }  an emergency (the old secret stops at once)
  *   PUT  /webhook-endpoints/:endpointId/enabled { enabled }  the endpoint's switch
  */
 import { Hono } from 'hono'
-import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { services } from '../composition'
 import { OUTSIDE_EVENT_MAX_BYTES } from '../../shared/core/outside-events'
 import { ENDPOINT_ID_RE } from '../services/webhooks'
-import type { Outcome } from '../services/outcome'
 import { companyMember, serviceBody } from './guards'
 import { publicRoute } from './guard-tags'
-import { refusal } from './respond'
+import { answerNoStore } from './respond'
 
 const { webhooks } = services
 
@@ -61,22 +59,16 @@ webhookRoute.post('/:endpointId',
 
 export const webhookEndpointsRoute = new Hono()
 
-function answer<T>(c: Context, result: Outcome<T>) {
-  c.header('Cache-Control', 'no-store')
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
-
 webhookEndpointsRoute.get('/webhook-endpoints', companyMember, async (c) =>
-  answer(c, await webhooks.list(c.var.member, { eventId: c.req.query('eventId'), before: c.req.query('before') })))
+  answerNoStore(c, await webhooks.list(c.var.member, { eventId: c.req.query('eventId'), before: c.req.query('before'), pluginId: c.req.query('pluginId') })))
 
-webhookEndpointsRoute.post('/webhook-endpoints', companyMember, serviceBody, async (c) => answer(c, await webhooks.create(c.var.member, c.var.body)))
+webhookEndpointsRoute.post('/webhook-endpoints', companyMember, serviceBody, async (c) => answerNoStore(c, await webhooks.create(c.var.member, c.var.body)))
 
 webhookEndpointsRoute.post('/webhook-endpoints/:endpointId/secret', companyMember, serviceBody, async (c) =>
-  answer(c, await webhooks.rotateSecret(c.var.member, c.req.param('endpointId'), c.var.body)))
+  answerNoStore(c, await webhooks.rotateSecret(c.var.member, c.req.param('endpointId'), c.var.body)))
 
 webhookEndpointsRoute.post('/webhook-endpoints/:endpointId/revoke', companyMember, serviceBody, async (c) =>
-  answer(c, await webhooks.revokeSecret(c.var.member, c.req.param('endpointId'), c.var.body)))
+  answerNoStore(c, await webhooks.revokeSecret(c.var.member, c.req.param('endpointId'), c.var.body)))
 
 webhookEndpointsRoute.put('/webhook-endpoints/:endpointId/enabled', companyMember, serviceBody, async (c) =>
-  answer(c, await webhooks.setEnabled(c.var.member, c.req.param('endpointId'), c.var.body)))
+  answerNoStore(c, await webhooks.setEnabled(c.var.member, c.req.param('endpointId'), c.var.body)))

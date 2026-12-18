@@ -137,9 +137,17 @@ export const DEFAULT_ANSWERS: { [K in QuestionKind]: Answer<K> } = {
 }
 
 /** How an injected push failure relates to the server (Member.failNextPush). */
-export type PushFault = 'before-server' | 'after-server'
+export type PushFault = 'before-server' | 'after-server' | 'disk-low'
 /** What simple-git throws when the block-timeout watchdog kills git. */
 export const PUSH_FAULT_MESSAGE = 'block timeout reached'
+/**
+ * What git prints when git-http refuses a push by its limits on receiving (push-check.md "Limits on
+ * receiving"); the local file transport has neither limit, so the harness throws git's words itself.
+ */
+export const PUSH_LIMIT_MESSAGES = {
+  'too-large': 'remote: fatal: pack exceeds maximum allowed size (100.00 KiB)\nerror: remote unpack failed: index-pack failed\nTo http://127.0.0.1:3001/git/company.git\n ! [remote rejected] main -> main (unpacker error)',
+  'disk-low': 'error: RPC failed; HTTP 507 curl 22 The requested URL returned error: 507\nsend-pack: unexpected disconnect while reading sideband packet\nfatal: the remote end hung up unexpectedly',
+} as const
 
 export interface DialogRecord {
   kind: QuestionKind
@@ -793,6 +801,10 @@ export class Member {
   private inFlight = 0
   private pushHooks: Array<() => Promise<void> | void> = []
   private pushFaults: Array<PushFault | null> = []
+  /** Blob ids the server's size limit stands in for: a push carrying one is refused as too large (`refusePushesCarrying`). */
+  private tooLargeBlobs = new Set<string>()
+  /** How many pushes this member's sync started (main, master and retries alike). */
+  pushAttempts = 0
   private pullFaults = 0
   private signInRefusal: string | null = null
   private rawFaults: Array<{ matches: (args: string[]) => boolean; message: string }> = []
@@ -877,7 +889,7 @@ export class Member {
           ACB_NODE: process.execPath,
           ACB_PUSH_POLICY: world.policyFile(`user-${name}`, role, this.scopePathOf(repoPath)),
         },
-      }))
+      }), repoPath)
     const deps: SyncDeps = {
       createGit: this.createGit,
       dialog: createMessageBoxSyncDialog(host.messageBox),
@@ -888,6 +900,10 @@ export class Member {
       }),
       generateCommitMessage: async () => { this.beforeCommit?.(); return null },
       now: () => this.clock ?? new Date(),
+      // Each member is its own account (the checkout's private list is kept per account).
+      owner: () => `account-${name}`,
+      // The app's own folder (outside every checkout): where another account's private folders are held.
+      heldRoot: path.join(world.root, 'app-held'),
       platform: process.platform,
       largeFileThreshold: world.largeFileThreshold,
       otherGitRunning: options => this.otherGitRunning && !options?.ownActivity,
@@ -1080,6 +1096,16 @@ export class Member {
     return this
   }
 
+  /**
+   * The server's size limit, made exact: every push whose commits carry `content` (a blob not on the server yet) is
+   * refused with git's words for a pack over the limit, as git-http does (push-check.md "Limits on receiving"): the
+   * company repository's pushes and every private folder's alike.
+   */
+  refusePushesCarrying(content: Buffer | string): this {
+    this.tooLargeBlobs.add(blobId(content))
+    return this
+  }
+
   failNextPush(fault: PushFault, options: { times?: number; skip?: number } = {}): this {
     for (let i = 0; i < (options.skip ?? 0); i++) this.pushFaults.push(null)
     for (let i = 0; i < (options.times ?? 1); i++) this.pushFaults.push(fault)
@@ -1100,7 +1126,7 @@ export class Member {
     return this
   }
 
-  private wrapGit(git: SimpleGit): SimpleGit {
+  private wrapGit(git: SimpleGit, repoPath: string): SimpleGit {
     return new Proxy(git, {
       get: (target, prop, receiver) => {
         const value = Reflect.get(target, prop, receiver)
@@ -1127,10 +1153,20 @@ export class Member {
         }
         if (prop === 'push' && typeof value === 'function') {
           return async (...args: unknown[]) => {
+            this.pushAttempts++
+            if (this.tooLargeBlobs.size > 0 && !this.isOffline) {
+              // The repository this git works in: the company's, or a private folder's clone and its scope repository.
+              const scopePath = this.scopePathOf(repoPath)
+              const bare = scopePath === undefined ? this.world.bare : this.world.privateFolders.get(scopePath)?.bare ?? this.world.bare
+              const known = this.world.git(bare, ['for-each-ref', '--format=%(objectname)', 'refs/heads/']).trim().split('\n').filter(Boolean)
+              const sent = this.world.git(repoPath, ['rev-list', '--objects', '--ignore-missing', 'HEAD', ...known.map(h => `^${h}`)], NO_LAZY_FETCH)
+              if (sent.split('\n').some(line => this.tooLargeBlobs.has(line.split(' ')[0]))) throw new Error(PUSH_LIMIT_MESSAGES['too-large'])
+            }
             const hook = this.pushHooks.shift()
             if (hook) await hook()
             const fault = this.pushFaults.shift()
             if (fault === 'before-server') throw new Error(PUSH_FAULT_MESSAGE)
+            if (fault === 'disk-low') throw new Error(PUSH_LIMIT_MESSAGES[fault])
             const result = await (value as (...a: unknown[]) => Promise<unknown>).apply(target, args)
             if (fault === 'after-server') throw new Error(PUSH_FAULT_MESSAGE)
             return result
@@ -1333,6 +1369,14 @@ export class Member {
     if (this.inFlight === 0 && !this.mayLeaveOperation) this.assertNoOperationInProgress()
     this.recordCommitted(before)
     return { result, dialogs, logs, durationMs }
+  }
+
+  /**
+   * Press the sync button signed in as this member in another member's folder: the same computer and checkout, another
+   * ACB account (security review 2026-12-13 #13). Not recorded as either member's work.
+   */
+  async syncAt(dir: string): Promise<SyncResultView> {
+    return withTimeout(this.sync_(dir, 'company', 'Sync from AI Company Builder'), this.world.syncTimeoutMs, `${this.name}'s sync in another folder`)
   }
 
   /**

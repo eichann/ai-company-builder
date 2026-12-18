@@ -226,13 +226,13 @@ test('an answer not of the contract\'s shape is dropped and the last one stays; 
       item({ key: 'reply_overdue:task-qqq111:v3', recordId: 'task-other1' }), // record ≠ the key's
       item({ key: 'reply_overdue:task-www222:v3', recordId: 'task-www222', words: { line: '' } }),
       item({ key: 'reply_overdue:task-eee333:v3', recordId: 'task-eee333', head: 'yes' }),
-      item({ key: 'reply_overdue:task-rrr444:v3', recordId: 'task-rrr444', evidence: { draftId: '../x', assignee: 'u 1', due: 'soon', note: '指示', businessDays: 2 }, words: { line: 'あ'.repeat(400), evidence: 'b' } }),
+      item({ key: 'reply_overdue:task-rrr444:v3', recordId: 'task-rrr444', evidence: { draftId: '../x', assignee: 'u 1', due: 'soon', note: '指示', businessDays: 2, days: 15, waitingSince: '2026-11-20T10:00' }, words: { line: 'あ'.repeat(400), evidence: 'b' } }),
     ],
     coverage: ['record_cap', 'everything'],
     mutedKinds: ['reply_overdue', 'future_kind'],
   }))!
   assert.deepEqual(parsed.state.items.map(i => i.key), [KEY, 'reply_overdue:task-rrr444:v3'])
-  assert.deepEqual(parsed.state.items[1].evidence, { businessDays: 2 })
+  assert.deepEqual(parsed.state.items[1].evidence, { businessDays: 2, days: 15, waitingSince: '2026-11-20T10:00' })
   assert.equal(parsed.state.items[1].words.line.length, 300)
   assert.deepEqual(parsed.state.coverage, ['record_cap'])
   assert.deepEqual(parsed.state.mutedKinds, ['reply_overdue'])
@@ -312,6 +312,7 @@ test('marks: the closed input checked before any request, forwarded with the ses
   w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/snooze`, () => ({ json: { success: true, data: { key: KEY, state: 'snoozed', snoozeUntil: '2026-12-01T00:00:00.000Z' } } }))
   w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/dismiss`, () => ({ json: { success: true, data: { key: KEY, state: 'dismissed', snoozeUntil: null } } }))
   w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/acted`, () => ({ json: { success: true, data: { key: KEY, state: 'acted', snoozeUntil: null } } }))
+  w.routes.set(`POST /me/insights/${encodeURIComponent(KEY)}/checked`, () => ({ json: { success: true, data: { key: KEY, state: 'dismissed', snoozeUntil: null } } }))
   const reads = w.reads()
   assert.equal((await w.watch.mark('co', KEY, { mark: 'acted', action: 'openRecord' })).success, true)
   assert.equal(w.reads(), reads, 'acted changes nothing shown')
@@ -320,11 +321,13 @@ test('marks: the closed input checked before any request, forwarded with the ses
   assert.equal(r.success && r.state.items.length, 0, 'the card is gone at once')
   await w.watch.mark('co', KEY, { mark: 'dismiss' })
   await w.watch.mark('co', KEY, { mark: 'dismiss', reason: 'not_mine' })
+  await w.watch.mark('co', KEY, { mark: 'checked' })
   assert.deepEqual(marked().map(c => [c.path.split('/').pop(), c.body, c.cookie]), [
     ['acted', { action: 'openRecord' }, 's=1'],
     ['snooze', { until: 'next_week' }, 's=1'],
     ['dismiss', {}, 's=1'],
     ['dismiss', { reason: 'not_mine' }, 's=1'],
+    ['checked', {}, 's=1'],
   ])
 
   // The server says the switch is off: its words, and nothing more is read.

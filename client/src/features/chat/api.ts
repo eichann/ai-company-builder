@@ -2,7 +2,9 @@
 // (src/shared/ipc/electron-api.ts), one per capability. Every function takes
 // its port as the last parameter, defaulting to window.electronAPI.
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
+import type { ChatAttentionReport } from '../../../shared/chat-attention'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
+import type { BundleChoicesResult } from '../../../shared/tasks'
 import type { NudgeOutcome, NudgeProposalCardRef } from '../../../shared/nudge-proposals'
 import type { RelayCardAnswer, RelayCardRef, RelayCardStatus } from '../../../shared/relay-card'
 import { AI_ASKED_UNDO_STALE_CODES } from '../../../shared/ai-asked'
@@ -14,6 +16,13 @@ export type ChatHistoryReads = ElectronPort<'getChatSessionSummaries' | 'getChat
 export type ConsultationTopicReads = ElectronPort<'getConsultationTopics'>
 /** 「同じ件」 of a record (memo 62): read with the member's session in main, ids only. */
 export type SameMatterReads = ElectronPort<'getRecordLineage'>
+/** Reading the consultations put away (「しまったもの」): a search of their words, and those about records. */
+export type ArchivedChatReads = ElectronPort<'searchArchivedChatSessions' | 'getArchivedChatSessionsAbout' | 'getArchivedChatSessions' | 'getPreviousChatVersions'>
+/** Putting consultations away (「しまう」) and back (［戻す］, a 「（前の版）」 copy): they leave the list and come back. */
+export type ChatArchiveWrites = ElectronPort<'archiveChatSessions' | 'restoreChatSession' | 'restorePreviousChatVersion'>
+/** What a pane's tabs hold (main never puts those away) and the blank tab's deletion (main decides on the live copy). */
+export type ChatHoldingPort = ElectronPort<'reportHeldChatSessions'>
+export type BlankChatDeletes = ElectronPort<'deleteChatSessionIfBlank'>
 /** Writing the chat history on this computer: save, rename / pin, delete. */
 export type ChatHistoryWrites = ElectronPort<'saveChatSession' | 'flushChatSession' | 'patchChatSession' | 'deleteChatSession'>
 /** Reading a conversation's hand-off memo (this computer). */
@@ -110,6 +119,51 @@ export function patchChatSession(companyId: string, sessionId: string, changes: 
 
 export function deleteChatSession(companyId: string, sessionId: string, writes: ChatHistoryWrites = window.electronAPI) {
   return writes.deleteChatSession(companyId, sessionId)
+}
+
+/** Puts these consultations away; answers the ids put away (a pinned one, one with a draft or a running one stays). */
+export function archiveChatSessions(companyId: string, sessionIds: string[], writes: ChatArchiveWrites = window.electronAPI) {
+  return writes.archiveChatSessions(companyId, sessionIds)
+}
+
+/** The consultations put away whose words match (newest first, ≤ 50); null when a newer search replaced this one. */
+export function searchArchivedChatSessions(companyId: string, query: string, reads: ArchivedChatReads = window.electronAPI) {
+  return reads.searchArchivedChatSessions(companyId, query)
+}
+
+/** The consultations put away that are about these records (main topic or another link). Throws when they cannot be read now. */
+export function getArchivedChatSessionsAbout(companyId: string, recordIds: string[], reads: ArchivedChatReads = window.electronAPI) {
+  return reads.getArchivedChatSessionsAbout(companyId, recordIds)
+}
+
+/** 「しまったもの」: the newest put away (`linked`: only those linked to a record), how many, the last sweep's notice. */
+export function getArchivedChatSessions(companyId: string, options: { limit: number; linked?: boolean }, reads: ArchivedChatReads = window.electronAPI) {
+  return reads.getArchivedChatSessions(companyId, options)
+}
+
+/** Copies kept aside when two versions of one consultation differed (「（前の版）」). */
+export function getPreviousChatVersions(companyId: string, reads: ArchivedChatReads = window.electronAPI) {
+  return reads.getPreviousChatVersions(companyId)
+}
+
+/** ［戻す］: back to the list without opening it. */
+export function restoreChatSession(companyId: string, sessionId: string, writes: ChatArchiveWrites = window.electronAPI) {
+  return writes.restoreChatSession(companyId, sessionId)
+}
+
+/** A copy kept aside back to the list as a consultation of its own; its new id (null when it is gone). */
+export function restorePreviousChatVersion(companyId: string, key: string, writes: ChatArchiveWrites = window.electronAPI) {
+  return writes.restorePreviousChatVersion(companyId, key)
+}
+
+/** Tells main which consultations this pane's tabs hold now (all of them, each time they change). */
+export function reportHeldChatSessions(companyId: string, page: string, pane: string, sessionIds: string[], port: ChatHoldingPort = window.electronAPI) {
+  port.reportHeldChatSessions(companyId, page, pane, sessionIds)
+}
+
+/** Deletes it only when its stored copy is blank (main decides; one put away is never deleted). */
+export function deleteChatSessionIfBlank(companyId: string, sessionId: string, writes: BlankChatDeletes = window.electronAPI) {
+  return writes.deleteChatSessionIfBlank(companyId, sessionId)
 }
 
 export function getHandoff(companyId: string, sessionId: string, reads: HandoffReads = window.electronAPI) {
@@ -384,6 +438,13 @@ export function withdrawApproval(companyId: string, approvalId: string, outbound
   return outbound.withdrawApproval(companyId, approvalId)
 }
 
+/** 「承認して置く」 (approvals.md "Skills asked to be shared"): main fetches the fixed files, checks them against the hash shown, approves, then places them in the company folder. */
+export type SkillPlaceOutbound = ElectronPort<'placeAskedSkill'>
+
+export function placeAskedSkill(rootPath: string, approvalId: string, hash: string, reason: string, outbound: SkillPlaceOutbound = window.electronAPI) {
+  return outbound.placeAskedSkill(rootPath, approvalId, hash, reason)
+}
+
 export function sameAsApproval(companyId: string, approvalId: string, recordId: string, linkMeeting: boolean, outbound: ApprovalOutbound = window.electronAPI) {
   return outbound.sameAsApproval(companyId, approvalId, recordId, linkMeeting)
 }
@@ -405,7 +466,15 @@ export function recreatePluginOperation(companyId: string, pluginId: string, ope
 export type MinutesBundleWrites = ElectronPort<'linkMinutesBundle' | 'declineMinutesBundle'>
 
 export function linkMinutesBundle(companyId: string, minutesId: string, bundleId: string, writes: MinutesBundleWrites = window.electronAPI) {
-  return writes.linkMinutesBundle(companyId, minutesId, bundleId)
+  // The card's list was shown earlier: never replace a まとまり linked meanwhile (minutes.md "The card in a consultation").
+  return writes.linkMinutesBundle(companyId, minutesId, bundleId, { onlyWhileUnlinked: true })
+}
+
+/** The member's open 案件・プロジェクト for the card when the server found no candidate (main's `tasks:bundles`: only what they read). */
+export type MinutesBundleReads = ElectronPort<'getBundleChoices'>
+
+export function readOpenBundles(companyId: string, reads: MinutesBundleReads = window.electronAPI): Promise<BundleChoicesResult> {
+  return reads.getBundleChoices(companyId)
 }
 
 /** 「上書きする」 / 「やめる」 on the card for a Google document someone else edited: the person's press, with their session. */
@@ -432,6 +501,26 @@ export type MailReads = ElectronPort<'getOutboundMail'>
 
 export function getOutboundMail(companyId: string, messageId: string, reads: MailReads = window.electronAPI) {
   return reads.getOutboundMail(companyId, messageId)
+}
+
+/**
+ * A reply written on a 連絡's card where no draft exists (inbox.md "The message and the reply on the card"): the 連絡's
+ * thread and its people are read (nothing changes), and ［送る］ makes the member's own draft, which the mail card then
+ * sends (`MailOutbound`). Reaches outside the company only through that send.
+ */
+export type ReplyTargetReads = ElectronPort<'getRecordThread' | 'getReplyRecipients'>
+export type ReplyWrites = ElectronPort<'createReplyDraft'>
+
+export function readReplyThread(companyId: string, interactionId: string, reads: ReplyTargetReads = window.electronAPI) {
+  return reads.getRecordThread(companyId, interactionId)
+}
+
+export function readReplyRecipients(companyId: string, interactionId: string, reads: ReplyTargetReads = window.electronAPI) {
+  return reads.getReplyRecipients(companyId, interactionId)
+}
+
+export function createReplyDraft(companyId: string, interactionId: string, reply: Args<'createReplyDraft'>[2], writes: ReplyWrites = window.electronAPI) {
+  return writes.createReplyDraft(companyId, interactionId, reply)
 }
 
 /** The port the mail card uses (preview pages pass their own). */
@@ -678,4 +767,10 @@ export function claimHiddenStart(startId: string, conversationId: string, port: 
 
 export function reportHiddenStatus(startId: string, status: Args<'reportHiddenStatus'>[1], port: HiddenStartPort = window.electronAPI) {
   return port.reportHiddenStatus(startId, status)
+}
+
+/** The chat's Mac notification and the app's badge: which consultations want the member now (ids only; main decides). */
+export type ChatAttentionOutbound = ElectronPort<'reportChatAttention'>
+export function reportChatAttention(companyId: string, report: ChatAttentionReport, outbound: ChatAttentionOutbound = window.electronAPI) {
+  return outbound.reportChatAttention(companyId, report)
 }

@@ -9,15 +9,22 @@ import { Button, Card } from '../../../shared/ui/primitives'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import {
   WRITING_CHECK_LABEL, WRITING_CHOICES, WRITING_FIELD_LABEL, withWritingChoice, withWritingText, writingCheckHint,
-  writingEntriesView, writingFieldText, writingStatusLine, type WritingChoiceField, type WritingEntryView, type WritingTextField,
+  writingEntriesView, writingFieldText, writingHistoryOffers, writingStatusLine, type WritingChoiceField, type WritingEntryView, type WritingTextField,
 } from '../writingStyle'
 import type { useWritingStyle } from '../hooks/useWritingStyle'
 
 type WritingStyleState = ReturnType<typeof useWritingStyle>
 
-export function WritingStyleSection({ writing, status }: { writing: WritingStyleState; status: WritingStyleStatus }) {
+/**
+ * `onAllowHistory`: asks the connector for the permission to read the member's messages of the last 3 months (the
+ * screen that knows the tools hands it in; absent = not offered).
+ */
+export function WritingStyleSection({ writing, status, onAllowHistory, allowBusy = false }: {
+  writing: WritingStyleState; status: WritingStyleStatus; onAllowHistory?: (connectorId: string) => void; allowBusy?: boolean
+}) {
   const [confirmAll, setConfirmAll] = useState(false)
   const line = writingStatusLine(status)
+  const offers = onAllowHistory ? writingHistoryOffers(status) : []
   const entries = status.enabled ? writingEntriesView(status.styles) : []
   return (
     <section aria-label={WRITING_CHECK_LABEL} className="space-y-3">
@@ -30,6 +37,13 @@ export function WritingStyleSection({ writing, status }: { writing: WritingStyle
         </span>
       </label>
       {line && <p role="status" className="pl-6 text-small text-text-muted">{line}</p>}
+      {offers.map(o => (
+        <div key={o.connectorId} className="space-y-1 pl-6" data-history-offer={o.connectorId}>
+          <p className="text-small text-text">{o.line}</p>
+          <Button size="sm" disabled={writing.busy || allowBusy} onClick={() => onAllowHistory?.(o.connectorId)}>{o.button}</Button>
+          <p className="text-caption font-normal text-text-muted">{o.promise}</p>
+        </div>
+      ))}
       {writing.error && <p role="alert" className="pl-6 text-small text-danger-text">{writing.error}</p>}
       {entries.map(entry => <WritingEntry key={entry.key} entry={entry} writing={writing} />)}
       {status.enabled && (

@@ -306,12 +306,13 @@ describe('generic relay services (K9)', () => {
     expect(text).not.toContain('987654321')
 
     expect((await adminCall('gr-owner', 'POST', '/broker/stop-all')).status).toBe(200)
-    const stopped = await relay('GET', '/crm/deals', { headers: { authorization: `Token token=${token}` } })
-    expect([stopped.status, stopped.json.error.code]).toEqual([403, 'ACB_STOPPED'])
-    expect(stopped.json.error.message).toContain('顧客管理')
+    // The stop revokes the live token too (owner decision 2026-12-14, audit 中9).
+    const revoked = await relay('GET', '/crm/deals', { headers: { authorization: `Token token=${token}` } })
+    expect([revoked.status, revoked.json.error.code]).toEqual([401, 'ACB_TOKEN_INVALID'])
     const keyId = (await adminCall('gr-owner', 'GET', '/broker')).json.data.keys.find((k: Json) => k.service === 'crm').id
     await adminCall('gr-owner', 'PATCH', `/broker/keys/${keyId}`, { status: 'active', caps: { requestsPerMemberPerDay: 1 } })
-    const capped = await relay('GET', '/crm/deals', { headers: { authorization: `Token token=${token}` } })
+    const fresh = tokenFor(['crm'])
+    const capped = await relay('GET', '/crm/deals', { headers: { authorization: `Token token=${fresh}` } })
     expect([capped.status, capped.json.error.code]).toEqual([429, 'ACB_OVER_CAP'])
     await adminCall('gr-owner', 'PATCH', `/broker/keys/${keyId}`, { caps: { requestsPerMemberPerDay: null } })
   })

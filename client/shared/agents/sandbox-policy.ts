@@ -20,6 +20,7 @@
  */
 
 import { normalizeSandboxDomain, sandboxAllowsHost, type AgentSandboxSettings } from '../../../shared/core/agent-sandbox'
+import { lookalikeKey } from '../../../shared/core/paths'
 
 /**
  * Places no sandboxed AI command may read: SSH / cloud / package-registry
@@ -84,6 +85,22 @@ export interface SandboxHost {
   toolDirs?: readonly string[]
   /** The ACB server's host name: always reachable (sync, company files, the key broker later). */
   serverHost?: string
+  /** Where the agent CLIs keep their settings when moved (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`; absolute or `~/`). */
+  agentConfigDirs?: { codex?: string; claude?: string }
+}
+
+/**
+ * The agents' own logins (audit 2026-12-05 中13), in the folder each CLI keeps its settings in — `CODEX_HOME`,
+ * `CLAUDE_CONFIG_DIR` when set (`SandboxHost.agentConfigDirs`), else `~/.codex`, `~/.claude`. The CLI reads them
+ * itself, outside the sandbox; a command or the Read tool never needs them. (On a Mac Claude Code keeps its login in
+ * the Keychain, denied above.)
+ */
+export function agentLoginFiles(dirs: SandboxHost['agentConfigDirs']): string[] {
+  // The default folders always (a login left there from before the move is still a login), and the moved ones.
+  return unique([
+    ...['~/.codex', dirs?.codex].map(dir => dir ? `${trimSlash(dir)}/auth.json` : undefined),
+    ...['~/.claude', dirs?.claude].map(dir => dir ? `${trimSlash(dir)}/.credentials.json` : undefined),
+  ])
 }
 
 /** The policy with every path absolute and every list merged and de-duplicated. */
@@ -126,7 +143,7 @@ function unique(values: Iterable<string | undefined>): string[] {
 /** Merge the company setting with this computer's facts. */
 export function resolveSandbox(settings: Pick<AgentSandboxSettings, 'allowedDomains' | 'deniedReadPaths'>, host: SandboxHost): ResolvedSandbox {
   const expand = (value: string) => expandHomePath(value, host.home)
-  const fixed = unique([...SECRET_READ_PATHS.map(expand), ...(host.appDataDirs ?? []).map(expand)])
+  const fixed = unique([...SECRET_READ_PATHS, ...agentLoginFiles(host.agentConfigDirs), ...(host.appDataDirs ?? [])].map(expand))
   const denyRead = unique([...fixed, ...settings.deniedReadPaths.map(expand)])
   // The company folder and the tools must stay readable when the company
   // denies a folder around them: re-allow one only when such a denied place
@@ -267,16 +284,18 @@ export function commandHosts(command: string): string[] {
 /** What enforce would refuse about a call: a host outside the list, or a read of a denied place. */
 export type SandboxConcern = 'host' | 'read'
 
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'View', 'ListDirectory', 'readFile', 'listDirectory'])
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'View', 'ListDirectory', 'readFile', 'listDirectory', 'readSkillFile'])
 const COMMAND_TOOLS = new Set(['Bash', 'executeCommand'])
 
 /**
  * Would `enforce` refuse this call? Commands: a named host the list does not
  * allow, or a denied place spelled in the command (absolute, `~/`, `$HOME/`).
- * Read tools: a path inside a denied place. Best effort (a script can reach
- * anything) — this marks the log in observe mode; enforcing is the CLI's job.
+ * Read tools: a path inside a denied place — a relative one from the tool's
+ * working folder `cwd` (the API key's tools name paths that way). Best effort
+ * (a script can reach anything) — this marks the log in observe mode;
+ * enforcing is the CLI's job.
  */
-export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: unknown, home: string): SandboxConcern | undefined {
+export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: unknown, home: string, cwd?: string): SandboxConcern | undefined {
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
   if (COMMAND_TOOLS.has(tool)) {
     const command = Array.isArray(value.command) ? value.command.filter(w => typeof w === 'string').join(' ') : typeof value.command === 'string' ? value.command : ''
@@ -289,8 +308,120 @@ export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: u
   }
   if (READ_TOOLS.has(tool)) {
     const raw = [value.file_path, value.path, value.notebook_path].find((v): v is string => typeof v === 'string' && v.length > 0)
-    const path = raw ? expandHomePath(raw, home) : undefined
+    const named = raw ? expandHomePath(raw, home) ?? (cwd?.startsWith('/') ? `${cwd}/${raw}` : undefined) : undefined
+    const path = named ? lexicalPath(named) : undefined
     if (path && resolved.denyRead.some(place => isSameOrInside(path, place))) return 'read'
+  }
+  return undefined
+}
+
+/** Claude Code's file tools: they run outside its OS sandbox, held only by permission rules. */
+const FILE_TOOL_KEYS: Readonly<Record<string, readonly string[]>> = {
+  Read: ['file_path'], NotebookRead: ['notebook_path'], LS: ['path'], Grep: ['path'], Glob: ['path'],
+  Write: ['file_path'], Edit: ['file_path'], MultiEdit: ['file_path'], NotebookEdit: ['notebook_path'],
+}
+
+/** `.` and `..` resolved in an absolute POSIX path (enforce never runs on Windows). */
+function lexicalPath(absolute: string): string {
+  const out: string[] = []
+  for (const part of absolute.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') out.pop()
+    else out.push(part)
+  }
+  return `/${out.join('/')}`
+}
+
+/** A tool's path: `~/` expanded, a relative one from `base` — unresolved (as the OS would walk it); undefined when it names none. */
+function rawAbsolute(value: string, home: string, base: string): string | undefined {
+  if (!value) return undefined
+  return expandHomePath(value, home) ?? (base.startsWith('/') ? `${trimSlash(base)}/${value}` : undefined)
+}
+
+/** One place a file tool names: `lexical` (`..` resolved as written) and `raw` (for the disk: links before `..`). */
+export interface FileToolPlace { lexical: string; raw: string; search: boolean }
+
+/** The fixed folder a Glob pattern starts from (the segments before the first wildcard). */
+function globHead(pattern: string): string {
+  const parts = pattern.split('/')
+  const at = parts.findIndex(part => /[*?[\]{}]/.test(part))
+  return (at < 0 ? parts : parts.slice(0, at)).join('/') || (pattern.startsWith('/') ? '/' : '.')
+}
+
+const SEARCH_TOOLS = new Set(['Grep', 'Glob', 'LS'])
+
+/** Where a file tool's call reads or writes (absolute). A search tool's places are roots it walks below. */
+export function fileToolPlaces(tool: string, input: unknown, home: string, cwd: string): FileToolPlace[] {
+  const keys = FILE_TOOL_KEYS[tool]
+  if (!keys) return []
+  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+  const search = SEARCH_TOOLS.has(tool)
+  const places: FileToolPlace[] = []
+  const add = (raw: string | undefined) => { if (raw) places.push({ lexical: lexicalPath(raw), raw, search }) }
+  let base = cwd
+  for (const key of keys) {
+    const given = value[key]
+    if (typeof given !== 'string' || !given) continue
+    const raw = rawAbsolute(given, home, cwd)
+    add(raw)
+    if (raw) base = raw
+  }
+  if (tool === 'Glob' && typeof value.pattern === 'string' && value.pattern) add(rawAbsolute(globHead(value.pattern), home, base))
+  if (search && places.length === 0) add(cwd)
+  return places
+}
+
+/** A Glob pattern that may climb out of its fixed head: a `..` segment, or a brace or `~` naming another root. */
+function globMayClimb(pattern: string): boolean {
+  return pattern.split('/').some(part => part === '..') || /\{[^}]*[/~]/.test(pattern) || /(^|[,{])~/.test(pattern)
+}
+
+/** An absolute path's key on a folding disk, still absolute (`lookalikeKey` drops the leading `/`). */
+const placeKey = (place: string): string => `/${lookalikeKey(trimSlash(place.normalize('NFC')))}`
+
+/**
+ * Under enforce: does this Claude Code file tool's call reach a place the sandbox keeps unread
+ * (audit #6)? The CLI's `Read(...)` rules match the spelling only; this judges where the path really
+ * lands — as written (`..` resolved, `~/` expanded, a relative path from the tool's cwd) and where it
+ * resolves on disk (`realPath` of the unresolved path: links followed before `..`, as the OS does) — on
+ * keys a case-folding disk would treat as one (`lookalikeKey`), for Read / Grep / Glob / LS /
+ * NotebookRead and the write tools. A search root (Grep / Glob / LS, the cwd when none is given) that
+ * holds a denied place is refused too, and so is a Glob pattern that may climb out of its fixed head
+ * (`..`, a brace or `~` naming another root). A place inside an `allowRead` entry stays readable (as
+ * Claude's sandbox: allowRead beats denyRead), judged on the same candidate. Returns what was refused,
+ * or undefined.
+ */
+export function deniedFileToolPlace(
+  resolved: ResolvedSandbox, tool: string, input: unknown,
+  place: { home: string; cwd: string; realPath: (absolute: string) => string | undefined },
+): string | undefined {
+  const keyed = (list: readonly string[]) => list.flatMap(p => [p, place.realPath(p)]).filter((p): p is string => !!p).map(placeKey)
+  const denied = keyed(resolved.denyRead)
+  if (denied.length === 0) return undefined
+  // An allowRead entry re-opens only what lies in the denied place it was granted for (lexically): where
+  // it resolves counts only when that is in no other denied place, so a company folder that is a link
+  // into `~/.ssh` re-opens nothing there.
+  const grantedFor = resolved.denyRead.map(d => placeKey(d))
+  const allowed = resolved.allowRead.flatMap(a => {
+    const lexical = placeKey(a)
+    const within = grantedFor.filter(d => isSameOrInside(lexical, d))
+    const real = place.realPath(a)
+    const realKey = real === undefined ? undefined : placeKey(real)
+    const realOk = realKey !== undefined && denied.every(d => !isSameOrInside(realKey, d) || within.some(w => isSameOrInside(realKey, w)))
+    return realOk ? [lexical, realKey!] : [lexical]
+  })
+  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+  // A pattern that may climb out of its head cannot be judged by its head: refused under enforce.
+  if (tool === 'Glob' && typeof value.pattern === 'string' && globMayClimb(value.pattern)) return value.pattern
+  for (const written of fileToolPlaces(tool, input, place.home, place.cwd)) {
+    for (const candidate of [written.lexical, place.realPath(written.raw)]) {
+      if (!candidate) continue
+      const key = placeKey(candidate)
+      const hit = denied.find(d => isSameOrInside(key, d))
+      if (hit !== undefined && !allowed.some(a => isSameOrInside(key, a) && isSameOrInside(a, hit))) return candidate
+      // A search walks below its root: a root that holds a denied place reaches it (allowRead never holds one).
+      if (written.search && denied.some(d => isSameOrInside(d, key))) return candidate
+    }
   }
   return undefined
 }

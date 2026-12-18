@@ -9,6 +9,7 @@ import { ClockCounterClockwise, Key, Plus, ShieldSlash, ShieldWarning, SlidersHo
 
 import { KeyForm, createBody, type KeyFormValues } from '@/components/key-broker/key-form'
 import { RelayServicesCard } from '@/components/key-broker/relay-services'
+import { ReplaceForm } from '@/components/key-broker/replace-form'
 import { GoogleRelayCard } from '@/components/key-broker/google-relay'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { AdvancedCrumb } from '@/components/advanced/crumb'
@@ -22,7 +23,9 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
   companiesApi,
+  groupsApi,
   keyBrokerApi,
+  pluginsApi,
   type BrokerKeyRule,
   type BrokerKeySummary,
   type BrokerServiceCategory,
@@ -41,7 +44,6 @@ import {
   RULE_LABELS,
   STATUS_LABELS,
   brokerChangeLines,
-  checkBrokerSecret,
   describePeople,
   describeWork,
   describeCaps,
@@ -49,10 +51,12 @@ import {
   hostsOf,
   invalidHosts,
   keyChoiceLabel,
+  keyChoiceNeeded,
   keyChoiceNeededText,
   keyChoices,
   misdirectedKeyText,
   ownKeysOn,
+  KEY_USER_VIA,
   type Names,
 } from '@/lib/key-broker'
 import { useCompany } from '@/lib/company-context'
@@ -73,6 +77,10 @@ export default function ApiKeysPage() {
   const { companyId, role, isAdmin } = useCompany()
   const view = useQuery(isAdmin ? `broker:${companyId}` : null, () => keyBrokerApi.get(companyId))
   const members = useQuery(isAdmin ? `members:${companyId}` : null, () => companiesApi.getMembers(companyId))
+  // Which connector uses which company key (its install's `keyId`): the row says so and leads there.
+  const plugins = useQuery(isAdmin ? `plugins:${companyId}` : null, () => pluginsApi.list(companyId))
+  // Group names for a key whose people come by group (key-broker.md "Who may use a company key").
+  const groups = useQuery(isAdmin ? `groups:${companyId}` : null, () => groupsApi.list(companyId))
   const [dialog, setDialog] = useState<Dialogs>(null)
   const [busy, setBusy] = useState(false)
 
@@ -91,6 +99,7 @@ export default function ApiKeysPage() {
   const names: Names = {
     member: (id) => memberList.find((m) => m.userId === id)?.name || memberList.find((m) => m.userId === id)?.email || '（メンバー）',
     department: (id) => data?.departments.find((d) => d.id === id)?.name ?? '（削除された部署）',
+    group: (id) => groups.data?.groups.find((g) => g.id === id)?.name ?? '（グループ）',
   }
 
   /** Run a change; the answer is the whole new view. Resolves whether it was saved. */
@@ -130,6 +139,9 @@ export default function ApiKeysPage() {
   }
 
   const companyKeys = data?.keys.filter((k) => k.scope === 'company') ?? []
+  const usedBy = (keyId: string) => (plugins.data?.plugins ?? [])
+    .filter((p) => p.install?.keyId === keyId)
+    .map((p) => ({ id: p.id, label: (p.versions.find((v) => v.version === p.install?.version) ?? p.versions.at(-1))?.label ?? p.id }))
   const ownKeys = data?.keys.filter((k) => k.scope === 'user') ?? []
 
   return (
@@ -199,7 +211,7 @@ export default function ApiKeysPage() {
                   onChoose={(service, keyId) => run(keyId ? '使う鍵を選びました' : '使う鍵の選択を外しました', () => keyBrokerApi.setDefaultKey(companyId, service, keyId))} />
                 <ul className="divide-y">
                   {companyKeys.map((k) => (
-                    <KeyRow key={k.id} k={k} names={names} busy={busy} enabled={data.status.enabled} onDialog={setDialog}
+                    <KeyRow key={k.id} k={k} names={names} busy={busy} enabled={data.status.enabled} onDialog={setDialog} usedBy={usedBy(k.id)} companyId={companyId}
                       onToggle={() => run(k.status === 'active' ? 'キーを停止しました' : 'キーを再開しました', () =>
                         keyBrokerApi.update(companyId, k.id, { status: k.status === 'active' ? 'disabled' : 'active' }))} />
                   ))}
@@ -236,7 +248,7 @@ export default function ApiKeysPage() {
               ) : (
                 <ul className="divide-y">
                   {ownKeys.map((k) => (
-                    <KeyRow key={k.id} k={k} names={names} busy={busy} enabled={data.status.enabled} onDialog={setDialog}
+                    <KeyRow key={k.id} k={k} names={names} busy={busy} enabled={data.status.enabled} onDialog={setDialog} usedBy={usedBy(k.id)} companyId={companyId}
                       onToggle={() => run(k.status === 'active' ? 'キーを停止しました' : 'キーを再開しました', () =>
                         keyBrokerApi.update(companyId, k.id, { status: k.status === 'active' ? 'disabled' : 'active' }))} />
                   ))}
@@ -348,10 +360,10 @@ function KeyChoices({ view, busy, onChoose }: { view: BrokerView; busy: boolean;
                 ))}
               </select>
             </div>
-            {c.needed && (
+            {keyChoiceNeeded(c) && (
               <p role="alert" className="flex items-start gap-1.5 text-xs text-warning">
                 <Warning size={14} className="mt-0.5 shrink-0" aria-hidden />
-                {keyChoiceNeededText(c.label)}
+                {keyChoiceNeededText(c)}
               </p>
             )}
           </div>
@@ -368,7 +380,12 @@ function KeyRow({
   enabled,
   onDialog,
   onToggle,
+  usedBy,
+  companyId,
 }: {
+  /** The connectors whose install uses this key. */
+  usedBy: Array<{ id: string; label: string }>
+  companyId: string
   k: BrokerKeySummary
   names: Names
   busy: boolean
@@ -388,6 +405,12 @@ function KeyRow({
         <Badge variant={k.status === 'active' ? 'success' : 'warning'}>{STATUS_LABELS[k.status]}</Badge>
         {k.scope === 'user' && <span className="text-xs text-muted-foreground">{k.ownerName ?? 'メンバー'}の鍵</span>}
       </div>
+      {usedBy.map((p) => (
+        <p key={p.id} className="text-small">
+          つなぎ先「{p.label}」で使っています
+          <Link href={`/companies/${encodeURIComponent(companyId)}/integrations/${encodeURIComponent(p.id)}`} className="ml-2 underline underline-offset-4">開く</Link>
+        </p>
+      ))}
       {misdirected && (
         <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
           <Warning size={14} className="mt-0.5 shrink-0" aria-hidden />
@@ -449,6 +472,7 @@ function KeyRow({
             k.usableBy.map((u) => (
               <li key={u.userId} className="rounded-md border px-1.5 py-0.5">
                 {u.name || u.email || u.userId}
+                {KEY_USER_VIA[u.via] ? `（${KEY_USER_VIA[u.via]}）` : ''}
               </li>
             ))
           )}
@@ -458,38 +482,6 @@ function KeyRow({
   )
 }
 
-function ReplaceForm({ k, busy, onSubmit, onCancel }: { k: BrokerKeySummary; busy: boolean; onSubmit: (secret: string) => void; onCancel: () => void }) {
-  const [secret, setSecret] = useState('')
-  const check = secret ? checkBrokerSecret(secret) : null
-  const bad = check !== null && 'error' in check
-  return (
-    <form
-      className="grid gap-4"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (secret && !bad) onSubmit(secret.trim())
-      }}
-    >
-      <DialogHeader>
-        <DialogTitle>「{k.displayName}」のキーを差し替え</DialogTitle>
-        <DialogDescription>新しいキーを貼り付けます。今のキー（…{k.last4}）は上書きされます。宛先や使える人はそのままです。</DialogDescription>
-      </DialogHeader>
-      <div className="grid gap-2">
-        <Label htmlFor="replace-secret">新しいキー</Label>
-        <Input id="replace-secret" type="password" autoComplete="off" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)} />
-        {bad && <p className="text-sm text-destructive" role="alert">キーは8文字以上、空白なしで貼り付けてください</p>}
-      </div>
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-          キャンセル
-        </Button>
-        <Button type="submit" disabled={busy || !secret || bad}>
-          差し替える
-        </Button>
-      </DialogFooter>
-    </form>
-  )
-}
 
 type ServiceSave = (service: string, s: { category: BrokerServiceCategory; rule: BrokerKeyRule; ownKeyHosts: string[] }) => void
 

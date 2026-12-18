@@ -20,14 +20,18 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
 import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
 import type { AuthMode, CodexStatus } from './agent'
+import type { MyAffiliationAnswer } from '../../shared/types/task-settings'
+import type { StartupRendererReport } from './startup-timeline'
+import type { AppUpdateRequired } from './app-update'
 import type { ClaudeSignIn, ClaudeSignInResult } from './claude-sign-in'
 import type { VoiceCapabilities, VoiceDeviceList, VoiceEvent, VoiceInputAPI } from './voice-input'
 import type { VoicePromptSettings } from './voice-prompt'
-import type { ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
+import type { ArchivedList, ArchivedSearchResult, ChatHistoryChange, ChatMetadataPatch, ChatSaveReceipt, ChatSession, ChatSessionSummary } from './chat-history'
 import type { RelayOffer } from './relay'
 import type { RelayCardAnswer, RelayCardStatus } from './relay-card'
 import type { PermissionMode } from './permission-mode'
@@ -49,8 +53,9 @@ import type { JobRepeatAskSetting } from './job-repeat-asks'
 import type { QueuedJobTurn } from './ai-turn-steps/job'
 import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
+import type { RecordSwitch, RecordSwitchesResult, RecordSwitchValue } from './record-switches'
 import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
-import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult } from './minutes-app'
+import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { NoticesActionResult, NoticesState } from './notifications-app'
@@ -66,7 +71,7 @@ import type { DroppedThing, DropLinkResult } from './link-drop'
 import type { TagSuggestions } from './tag-suggest'
 import type { TaskCardResult } from './task-card'
 import type { AiTurnClaimResult, AiTurnSettleResult, AutoTurnSettings } from './ai-turns'
-import type { MailAttachmentOpenResult, MailAwaitReply, MailDraftEdit, OutboundMailResult } from './outbound-mail'
+import type { MailAttachmentOpenResult, MailAwaitReply, MailDraftEdit, MailReplyInput, OutboundMailResult } from './outbound-mail'
 import type { AppCommandAnswer, AppCommandRequest } from './app-commands'
 import type { CompanyFolderKind } from './company-folder'
 import type { DocViewBounds, DocViewEvent, DocViewOpenResult } from './doc-frame'
@@ -87,12 +92,15 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 // lane A ▲
 // lane B ▼
 import type { TomariSettingsChange, TomariSettingsView } from './tomari-settings'
-import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest } from './contact-card'
+import type { ContactArchivedResult, ContactFinishAnswer, ContactFinishRequest, ContactReadResult, ContactUndoAnswer, ContactUndoRequest, DraftRestoreAnswer } from './contact-card'
 import type { InsightMarkInput, InsightMarkResult, InsightsState } from './insights'
+import type { InsightTuning } from '../../shared/core/insights'
 import type { TomariOpenResult, TomariScreenView } from './tomari-screen'
-import type { TomariAnswerResult, TomariAskedView } from './tomari-asked'
+import type { TomariAnswerResult, TomariAskedView, TomariFinishPressResult, TomariSummaryAsk } from './tomari-asked'
+import type { TomariMadeOpenResult, TomariMadeShown } from './tomari-made'
+import type { TomariHandedCards } from './tomari-handed-cards'
 import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
-import type { AiDoneState, DecideState } from './decide-inbox'
+import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 // lane B ▲
 // lane C ▼
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
@@ -102,6 +110,7 @@ import type { BrowserWriteGetResult } from './browser-line-writes'
 import type { BrowserPcResult } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
+import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
 import type { StepDeliverablesView } from './step-deliverables'
 // lane C ▲
@@ -247,6 +256,8 @@ export interface EnvStatusResult {
 export type SyncErrorType =
   | 'network' | 'auth' | 'conflict' | 'locked' | 'push_failed' | 'protected_config' | 'write_denied'
   | 'personal_path' | 'local_only_path' | 'reserved_path' | 'needs_member' | 'file_open' | 'unknown'
+  // One push over the server's size limit (push-check.md "Limits on receiving"): sending it again changes nothing.
+  | 'push_too_large'
   // Older or newer apps may send others; readers treat an unknown one as a plain failure.
   | (string & Record<never, never>)
 
@@ -470,8 +481,6 @@ export interface SkillsResult {
   error?: string
 }
 
-export interface StartToolResult { success: boolean; port?: number; pid?: number; alreadyRunning?: boolean; error?: string }
-export interface StopToolResult { success: boolean; message?: string; error?: string }
 
 export interface ClaudeCodeStatus {
   available: boolean
@@ -529,6 +538,8 @@ export interface IpcInvokeChannels {
   // File system (every path is checked against the allowed roots)
   'dialog:selectDirectory': { args: []; result: string | null }
   'fs:registerAllowedRoot': { args: [path: string]; result: { success: boolean } }
+  /** A remembered company folder opened again: the signed-in account's company, and that company's folder only. */
+  'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string } }
   'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
   'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
   'fs:readFile': { args: [path: string]; result: string | null }
@@ -694,6 +705,9 @@ export interface IpcInvokeChannels {
   'workSwitches:get': { args: [companyId: string]; result: WorkSwitchesResult }
   /** Turn one on / off (a switch the company does not allow cannot be turned on: `WORK_SWITCH_COMPANY_OFF`). */
   'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
+  // 「使う記録」: the member's own record switches, with their session (an older server: `unsupported`).
+  'recordSwitches:get': { args: [companyId: string]; result: RecordSwitchesResult }
+  'recordSwitches:set': { args: [companyId: string, which: RecordSwitch, value: RecordSwitchValue]; result: RecordSwitchesResult }
   // 見られる人 for the lists: the phrase per record id / company path, with the member's session.
   'viewers:get': { args: [companyId: string, query: ViewersQuery]; result: ViewersResult }
   'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
@@ -712,7 +726,7 @@ export interface IpcInvokeChannels {
   /** One task's card: what the AI prepared, what the member can do, 経緯, its runs waiting for a person. */
   'tasks:card': { args: [companyId: string, recordId: string]; result: TaskCardResult }
   /** The unfinished まとまり the member reads (for 「どのまとまりの会議ですか？」). */
-  'tasks:bundles': { args: [companyId: string]; result: BundleChoicesResult }
+  'tasks:bundles': { args: [companyId: string, text?: string]; result: BundleChoicesResult }
   /** The AI's proposals (案) from a meeting, proposed and put away (records.md "Task version 11"). */
   'tasks:proposals': { args: [companyId: string, meetingId: string]; result: TaskProposalsResult }
   'tasks:bundleKinds': { args: [companyId: string]; result: BundleKindsAnswer }
@@ -761,7 +775,7 @@ export interface IpcInvokeChannels {
   /** 「今は読まない」. */
   'minutes:skip': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
   /** 「どの案件の議事録ですか？」: link the chosen deal (nothing is written to the outside system). */
-  'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string]; result: MinutesActionResult }
+  'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string, opts?: LinkBundleOptions]; result: MinutesActionResult }
   /** 「まとまりはない（社内の会議など）」: the question closed for good (the person's choice, no AI turn). */
   'minutes:noBundle': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
   /** The meeting card's question: may a まとまり be chosen, was 「まとまりはない」 chosen. */
@@ -830,6 +844,9 @@ export interface IpcInvokeChannels {
   'outboundMail:removeAttachment': { args: [companyId: string, messageId: string, sha256: string, expectedVersion: number]; result: OutboundMailResult }
   'outboundMail:resolve': { args: [companyId: string, messageId: string, sent: boolean]; result: OutboundMailResult }
   'outboundMail:discard': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
+  /** A 連絡's card (inbox.md "The message and the reply on the card"): the thread's people, and a reply the member wrote. */
+  'outboundMail:replyRecipients': { args: [companyId: string, interactionId: string]; result: OutboundMailResult }
+  'outboundMail:createReply': { args: [companyId: string, interactionId: string, reply: MailReplyInput]; result: OutboundMailResult }
   'git:preview': { args: [repoPath: string]; result: GitPreviewResult }
   'git:generateSummary': { args: [repoPath: string]; result: { success: boolean; summary: string | null } }
   'git:revertFile': { args: [repoPath: string, filePath: string, fileStatus: GitFileStatus]; result: SimpleResult }
@@ -845,6 +862,8 @@ export interface IpcInvokeChannels {
   'git:inspectCompanyFolder': { args: [folder: string, companyId: string]; result: InspectCompanyFolderResult }
   // A member's first time without choices (features/company-setup): 所属 and the default folder
   'companySetup:myDepartments': { args: [companyId: string]; result: { success: boolean; departmentIds?: string[] } }
+  /** 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"); `unreadable` is never 全社. */
+  'companySetup:myAffiliation': { args: [companyId: string]; result: MyAffiliationAnswer }
   'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: string } }
   /** A company without the shared folder: its working folder on this PC (created with the department folders; no git). */
   'companySetup:openWorkingFolder': { args: [folder: string, companyId: string]; result: { success: boolean; error?: string } }
@@ -875,9 +894,11 @@ export interface IpcInvokeChannels {
   'skillShelf:editLocally': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
   'skillShelf:restoreCompany': { args: [rootPath: string, skillPath: string]; result: SkillShelfRestoreResult }
   'skillShelf:requestPublish': { args: [rootPath: string, skillPath: string, leaveOutOutputs: boolean]; result: SkillShelfSendResult }
+  // 「管理する人に頼む」 (a company with the shared folder; approvals.md "Skills asked to be shared")
+  'skillAsk:state': { args: [rootPath: string, skillPath: string]; result: SkillAskState }
+  'skillAsk:ask': { args: [rootPath: string, skillPath: string]; result: SkillAskResult }
+  'skillAsk:place': { args: [rootPath: string, approvalId: string, hash: string, reason: string]; result: SkillPlaceResult }
   'skillShelf:openBackup': { args: [rootPath: string, skillPath: string]; result: SimpleResult }
-  'tools:start': { args: [toolPath: string, startCommand?: string, companyId?: string]; result: StartToolResult }
-  'tools:stop': { args: [toolPath: string]; result: StopToolResult }
   'shell:openExternal': { args: [url: string]; result: SimpleResult }
 
   // Settings
@@ -896,12 +917,15 @@ export interface IpcInvokeChannels {
   'config:getBrowserOperatorToolset': { args: []; result: BrowserOperatorToolset }
   'config:setBrowserOperatorToolset': { args: [toolset: BrowserOperatorToolset]; result: boolean }
   'config:getServerUrl': { args: []; result: string | null }
-  'config:setServerUrl': { args: [url: string]; result: boolean }
+  // Main checks the address and asks the member in its own dialog before it changes (settings/server-address-ipc.ts)
+  'config:setServerUrl': { args: [url: string]; result: SimpleResult }
   'config:validateServerUrl': { args: [url: string]; result: ServerUrlValidation }
   // The server address from an invitation's 「アプリを開く」 link (features/app-link): offered, shown, accepted by the member
   'appLink:serverOffer': { args: []; result: { server: string } | null }
   'appLink:acceptServer': { args: [shown: string]; result: SimpleResult }
   'appLink:dismissServer': { args: []; result: void }
+  // The server refused this build as older than its minimum (features/app-update): null until it did
+  'appUpdate:state': { args: []; result: AppUpdateRequired | null }
   // Extra environment variable names passed to AI processes (agents/agent-env.ts), this computer only
   'config:getAgentEnvPassthrough': { args: []; result: string[] }
   'config:setAgentEnvPassthrough': { args: [names: string[]]; result: { names: string[]; invalid: string[]; denied: string[] } }
@@ -920,6 +944,22 @@ export interface IpcInvokeChannels {
   'chatHistory:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
   'chatHistory:patchSession': { args: [companyId: string, sessionId: string, patch: ChatMetadataPatch]; result: ChatSession | null }
   'chatHistory:deleteSession': { args: [companyId: string, sessionId: string]; result: boolean }
+  /** Puts these consultations away (「しまう」): the ids put away (a pinned one, one with a draft or a running one stays). */
+  'chatHistory:archive': { args: [companyId: string, sessionIds: string[]]; result: string[] }
+  /** The archived consultations matching the words (newest first, ≤ 50); null when a newer search from the same page replaced it. */
+  'chatHistory:searchArchived': { args: [companyId: string, query: string]; result: ArchivedSearchResult | null }
+  /** The archived consultations linked to these records (main topic or another link), newest first. */
+  'chatHistory:archivedAbout': { args: [companyId: string, recordIds: string[]]; result: ChatSessionSummary[] }
+  /** 「しまったもの（N件）」: the newest put away (`linked`: only those linked to a record), how many, the last sweep's notice. */
+  'chatHistory:archivedList': { args: [companyId: string, options: { limit: number; linked?: boolean }]; result: ArchivedList }
+  /** ［戻す］: back to the live list without opening it. */
+  'chatHistory:restore': { args: [companyId: string, sessionId: string]; result: 'restored' | 'active' | 'missing' | 'deleted' }
+  /** Copies kept aside (「（前の版）」): a key to bring each back by and its summary. */
+  'chatHistory:previousVersions': { args: [companyId: string]; result: Array<{ key: string; summary: ChatSessionSummary }> }
+  /** A copy kept aside back to the list as a consultation of its own; its new id (null when gone). */
+  'chatHistory:restorePrevious': { args: [companyId: string, key: string]; result: string | null }
+  /** Deletes a conversation only when its live copy is blank (never one put away). */
+  'chatHistory:deleteIfBlank': { args: [companyId: string, sessionId: string]; result: 'deleted' | 'kept' | 'absent' }
   'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
   // 「本人の頼み」 (shared/own-words.ts): a mark for the words sent at the person's real press on this window, or null.
   'chat:markOwnWords': { args: [companyId: string, conversationId: string, text: string]; result: { mark: string | null } }
@@ -953,6 +993,8 @@ export interface IpcInvokeChannels {
   'appCommand:respond': { args: [requestId: string, answer: AppCommandAnswer]; result: void }
   /** A rich reply kept as a page in the member's 今日のフォルダ's ページ/ (features/reply-pages): main builds the path. */
   'replyPage:save': { args: [rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string]; result: ReplyPageSaveResult }
+  /** The main window's startup marks, once (shared/startup-timeline.ts): names, epoch ms and counts only. */
+  'startup:report': { args: [report: StartupRendererReport]; result: void }
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   // The Slack connection (「Slack で許可」, slack-connector.md): the app holds no token; the sign-in URL stays in main.
@@ -1009,11 +1051,17 @@ export interface IpcInvokeChannels {
   'inbox:undoContact': { args: [companyId: string, interactionId: string, input: ContactUndoRequest]; result: ContactUndoAnswer }
   // After that ［取り消す］: whether the mail stays archived in Gmail (ACB's archive note after the finish's entry `afterVersion`).
   'inbox:contactArchived': { args: [companyId: string, interactionId: string, afterVersion: number]; result: ContactArchivedResult }
+  // ［戻す］ of a reply draft the flow put away as out of date (inbox.md "One flow, one card").
+  'inbox:restoreDraft': { args: [companyId: string, interactionId: string, draftId: string, expectedVersion: number]; result: DraftRestoreAnswer }
   // 気づき (notifications.md "気づき in the app"): what main read for the company on screen, and a card's press.
   'insights:state': { args: [companyId: string]; result: InsightsState }
   /** The panel asks: read now when the answer is older than a minute, then answer it (another company: nothing). */
   'insights:refresh': { args: [companyId: string]; result: InsightsState }
   'insights:mark': { args: [companyId: string, key: string, input: InsightMarkInput]; result: InsightMarkResult }
+  /** The member's own tuning of 気づき for this company on this PC (the defaults when none); null = nobody signed in. */
+  'insights:tuning': { args: [companyId: string]; result: InsightTuning | null }
+  /** Keep a whole tuning (`readInsightTuning` decides; refused → null, nothing kept), then 気づき is read again with it. */
+  'insights:setTuning': { args: [companyId: string, tuning: InsightTuning]; result: InsightTuning | null }
   // とまり's one conversation (tomari-screen.ts, features/tomari/conversation-ipc.ts): the signed-in member's own, main
   // window only; kept in とまり's file, never in the chat history. null = refused (not this member's, the line is gone).
   /** Whether anything of とまり shows for the member in this company (a member of it with 「とまりを使う」 on). */
@@ -1021,6 +1069,8 @@ export interface IpcInvokeChannels {
   'tomari:open': { args: [companyId: string]; result: TomariOpenResult }
   /** とまり's conversation is the one shown in the main window's chat now (`companyId`), or none (null): T15's 「開いている間は鳴らさない」. */
   'tomari:onScreen': { args: [companyId: string | null]; result: void }
+  /** The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3, `chat-attention.ts`): ids only, main window only. */
+  'chatAttention:report': { args: [companyId: string, report: ChatAttentionReport]; result: void }
   'tomari:getSession': { args: [companyId: string, conversationId: string]; result: ChatSession | null }
   'tomari:saveSession': { args: [companyId: string, session: ChatSession]; result: ChatSaveReceipt }
   'tomari:view': { args: [companyId: string]; result: TomariScreenView | null }
@@ -1033,6 +1083,11 @@ export interface IpcInvokeChannels {
   'tomari:asked': { args: [companyId: string]; result: TomariAskedView | null }
   /** ① ［伝える］ on a 「あなたの番です」 row: the words, with the press's mark made in とまり's conversation for them. */
   'tomari:answer': { args: [companyId: string, requestId: string, words: string, markId: string]; result: TomariAnswerResult }
+  'tomari:askSummary': { args: [companyId: string, groupId: string, markId: string]; result: TomariSummaryAsk }
+  'tomari:handedCards': { args: [companyId: string]; result: Record<string, TomariHandedCards> }
+  'tomari:made': { args: [companyId: string, root: string]; result: Record<string, TomariMadeShown> }
+  'tomari:openMade': { args: [companyId: string, root: string, requestId: string, itemId: string, markId: string]; result: TomariMadeOpenResult }
+  'tomari:finish': { args: [companyId: string, groupId: string, action: 'start' | 'cancel', seen: string[], markId: string]; result: TomariFinishPressResult }
   /** A settle card in とまり's conversation was pressed or declined (its 「まだ押していないカード」 is no more). */
   'tomari:cardAnswered': { args: [companyId: string, cardId: string]; result: boolean }
   /** A 済みました 「頼んだこと」 the member put away (［確認した］, or opened it): it leaves the list (false: not 済みました now). */
@@ -1042,10 +1097,12 @@ export interface IpcInvokeChannels {
   /** 「AI に直してもらう」: exactly these words, with the press's mark made in とまり's conversation for them. */
   'tomari:reviewHandOff': { args: [companyId: string, document: string, words: string, markId: string]; result: TomariReviewResult }
   // The new 受け箱's 「決めること」 (notifications.md "The new 受け箱"): the company whose switch is on (null: off), and what main holds.
-  'inbox:decideWatch': { args: [companyId: string | null]; result: void }
+  'inbox:decideWatch': { args: [companyId: string | null, handed?: boolean]; result: void }
   'inbox:decide': { args: [companyId: string]; result: DecideState }
   /** 「AI が済ませたもの」 of the company whose switch is on, read now (`none` hides it). */
   'inbox:decideAiDone': { args: [companyId: string]; result: AiDoneState }
+  /** 「返事が要る」 on a row of 「AI が済ませたもの」: a 返事のお願い for that message, at the version listed (the server decides). */
+  'inbox:needsReply': { args: [companyId: string, recordId: string, expectedVersion: number]; result: NeedsReplyAnswer }
   // lane B ▲
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
@@ -1112,6 +1169,8 @@ export interface IpcInvokeChannels {
 export interface IpcSendChannels {
   // Native drag to external apps (browser, Finder, Slack, …)
   'fs:startDrag': { args: [filePath: string] }
+  // Which consultations a chat pane's tabs hold now (never put away meanwhile): page id (new on each load), pane id, ids.
+  'chatHistory:holding': { args: [companyId: string, page: string, pane: string, sessionIds: string[]] }
 }
 
 /** renderer → main, blocking: ipcRenderer.sendSync(channel, ...args) returns `result` (event.returnValue). */
@@ -1132,6 +1191,8 @@ export interface IpcEventChannels {
   'writeAccess:changed': [data: { companyId: string; access: WriteAccess }]
   /** The received minutes of this company may have changed: re-read them (`minutes:notices`). */
   'minutes:changed': [data: { companyId: string }]
+  /** The server refused this build as older than its minimum: show 「アプリを新しくしてください」 (once per run). */
+  'appUpdate:required': [info: AppUpdateRequired]
   /** 「あなたの番」 or the notices of this company may have changed: re-read them (`notifications:state`). */
   'notifications:changed': [data: { companyId: string }]
   /**
@@ -1223,6 +1284,7 @@ export interface ElectronAPI {
   // File system
   selectDirectory: Invoke<'dialog:selectDirectory'>
   registerAllowedRoot: Invoke<'fs:registerAllowedRoot'>
+  openCompanyFolder: Invoke<'fs:openCompanyFolder'>
   readDirectory: Invoke<'fs:readDirectory'>
   /** maxDepth defaults to 2. */
   readDirectoryTree: (path: string, maxDepth?: number) => Promise<InvokeResult<'fs:readDirectoryTree'>>
@@ -1258,13 +1320,12 @@ export interface ElectronAPI {
   deleteItem: Invoke<'fs:delete'>
   renameItem: Invoke<'fs:rename'>
   moveItem: Invoke<'fs:move'>
-  copyFromExternal: Invoke<'fs:copyFromExternal'>
   /**
-   * Where a file dropped from Finder lies on this computer ('' for a file that has
-   * none). Not a channel: preload asks Electron (`webUtils.getPathForFile`; the
-   * renderer's `File.path` was removed in Electron 32).
+   * Copies a file the member dropped from Finder into the company folder. Takes the dropped File, not a path:
+   * preload asks Electron where it lies, so a script in the page cannot name a file elsewhere on the computer
+   * (audit 2026-12-05 #2); anything else answers `success: false` without reaching main.
    */
-  getPathForFile: (file: File) => string
+  copyFromExternal: (file: File, destPath: string) => Promise<FileOpResult>
   copyItem: Invoke<'fs:copy'>
   getStats: Invoke<'fs:stat'>
 
@@ -1290,9 +1351,7 @@ export interface ElectronAPI {
   makeSkillPrivate: Invoke<'skills:makePrivate'>
   toggleSkillNurturing: Invoke<'skills:toggleNurturing'>
 
-  // Tools (Web apps)
-  startTool: Invoke<'tools:start'>
-  stopTool: Invoke<'tools:stop'>
+  // Opening a link in the member's browser
   openExternal: Invoke<'shell:openExternal'>
 
   // Config
@@ -1318,6 +1377,8 @@ export interface ElectronAPI {
   getAppLinkServerOffer: Invoke<'appLink:serverOffer'>
   acceptAppLinkServer: Invoke<'appLink:acceptServer'>
   dismissAppLinkServer: Invoke<'appLink:dismissServer'>
+  getAppUpdateRequired: Invoke<'appUpdate:state'>
+  onAppUpdateRequired: Subscribe<'appUpdate:required'>
   getAgentEnvPassthrough: Invoke<'config:getAgentEnvPassthrough'>
   setAgentEnvPassthrough: Invoke<'config:setAgentEnvPassthrough'>
 
@@ -1344,6 +1405,15 @@ export interface ElectronAPI {
   flushChatSession: (...args: SyncArgs<'chatHistory:flushSession'>) => ChatSaveReceipt
   patchChatSession: Invoke<'chatHistory:patchSession'>
   deleteChatSession: Invoke<'chatHistory:deleteSession'>
+  archiveChatSessions: Invoke<'chatHistory:archive'>
+  searchArchivedChatSessions: Invoke<'chatHistory:searchArchived'>
+  getArchivedChatSessionsAbout: Invoke<'chatHistory:archivedAbout'>
+  getArchivedChatSessions: Invoke<'chatHistory:archivedList'>
+  restoreChatSession: Invoke<'chatHistory:restore'>
+  getPreviousChatVersions: Invoke<'chatHistory:previousVersions'>
+  restorePreviousChatVersion: Invoke<'chatHistory:restorePrevious'>
+  deleteChatSessionIfBlank: Invoke<'chatHistory:deleteIfBlank'>
+  reportHeldChatSessions: (...args: SendArgs<'chatHistory:holding'>) => void
   /** Change broadcasts (multi-tab sync). */
   onChatHistoryChanged: Subscribe<'chatHistory:changed'>
 
@@ -1408,6 +1478,9 @@ export interface ElectronAPI {
   // AI に任せること → 「受信を読む」「AI が自動で進める」.
   getWorkSwitches: Invoke<'workSwitches:get'>
   setWorkSwitch: Invoke<'workSwitches:set'>
+  // 「使う記録」.
+  getRecordSwitches: Invoke<'recordSwitches:get'>
+  setRecordSwitch: Invoke<'recordSwitches:set'>
   // 見られる人 for the lists.
   getViewers: Invoke<'viewers:get'>
   canMembersOpen: Invoke<'viewers:canOpen'>
@@ -1494,6 +1567,8 @@ export interface ElectronAPI {
   discardOutboundMail: Invoke<'outboundMail:discard'>
   openOutboundMailAttachment: Invoke<'outboundMail:openAttachment'>
   removeOutboundMailAttachment: Invoke<'outboundMail:removeAttachment'>
+  getReplyRecipients: Invoke<'outboundMail:replyRecipients'>
+  createReplyDraft: Invoke<'outboundMail:createReply'>
   gitPreview: Invoke<'git:preview'>
   gitGenerateSummary: Invoke<'git:generateSummary'>
   gitRevertFile: Invoke<'git:revertFile'>
@@ -1506,6 +1581,7 @@ export interface ElectronAPI {
   gitSetupCompanyRemote: Invoke<'git:setupCompanyRemote'>
   gitInspectCompanyFolder: Invoke<'git:inspectCompanyFolder'>
   getMyDepartments: Invoke<'companySetup:myDepartments'>
+  getMyAffiliation: Invoke<'companySetup:myAffiliation'>
   getDefaultParentFolder: Invoke<'companySetup:defaultParentFolder'>
   openWorkingFolder: Invoke<'companySetup:openWorkingFolder'>
   onSetupProgress: Subscribe<'setup:progress'>
@@ -1556,6 +1632,7 @@ export interface ElectronAPI {
   onAppCommandRequest: Subscribe<'appCommand:request'>
   answerAppCommand: Invoke<'appCommand:respond'>
   saveReplyPage: Invoke<'replyPage:save'>
+  reportStartup: Invoke<'startup:report'>
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   // The Slack connection (設定 → Slack): the member's view only, never a token or the sign-in URL.
@@ -1578,6 +1655,9 @@ export interface ElectronAPI {
   editCompanySkillLocally: Invoke<'skillShelf:editLocally'>
   restoreCompanySkill: Invoke<'skillShelf:restoreCompany'>
   requestCompanySkill: Invoke<'skillShelf:requestPublish'>
+  skillAskState: Invoke<'skillAsk:state'>
+  askManagerForSkill: Invoke<'skillAsk:ask'>
+  placeAskedSkill: Invoke<'skillAsk:place'>
   openCompanySkillBackup: Invoke<'skillShelf:openBackup'>
   onSkillShelfChanged: Subscribe<'skillShelf:changed'>
   stopDrivePick: Invoke<'tasks:cancelDrivePick'>
@@ -1599,13 +1679,17 @@ export interface ElectronAPI {
   finishContact: Invoke<'inbox:finishContact'>
   undoContactFinish: Invoke<'inbox:undoContact'>
   getContactArchived: Invoke<'inbox:contactArchived'>
+  restoreContactDraft: Invoke<'inbox:restoreDraft'>
   getInsightsState: Invoke<'insights:state'>
   refreshInsights: Invoke<'insights:refresh'>
   markInsight: Invoke<'insights:mark'>
+  getInsightTuning: Invoke<'insights:tuning'>
+  setInsightTuning: Invoke<'insights:setTuning'>
   onInsightsChanged: Subscribe<'insights:changed'>
   isTomariShown: Invoke<'tomari:shown'>
   openTomari: Invoke<'tomari:open'>
   setTomariOnScreen: Invoke<'tomari:onScreen'>
+  reportChatAttention: Invoke<'chatAttention:report'>
   getTomariSession: Invoke<'tomari:getSession'>
   saveTomariSession: Invoke<'tomari:saveSession'>
   flushTomariSession: (...args: SyncArgs<'tomari:flushSession'>) => ChatSaveReceipt
@@ -1617,6 +1701,11 @@ export interface ElectronAPI {
   onTomariChanged: Subscribe<'tomari:changed'>
   getTomariAsked: Invoke<'tomari:asked'>
   answerTomariAsked: Invoke<'tomari:answer'>
+  askTomariSummary: Invoke<'tomari:askSummary'>
+  getTomariHandedCards: Invoke<'tomari:handedCards'>
+  getTomariMade: Invoke<'tomari:made'>
+  openTomariMade: Invoke<'tomari:openMade'>
+  pressTomariFinish: Invoke<'tomari:finish'>
   tomariCardAnswered: Invoke<'tomari:cardAnswered'>
   tomariClearAsked: Invoke<'tomari:clearAsked'>
   getTomariReviewTarget: Invoke<'tomari:reviewTarget'>
@@ -1624,6 +1713,7 @@ export interface ElectronAPI {
   watchDecide: Invoke<'inbox:decideWatch'>
   getDecideState: Invoke<'inbox:decide'>
   getDecideAiDone: Invoke<'inbox:decideAiDone'>
+  markNeedsReply: Invoke<'inbox:needsReply'>
   onDecideChanged: Subscribe<'inbox:decideChanged'>
   // lane B ▲
   // lane C ▼

@@ -88,7 +88,9 @@ describe('documents.readonly in the 議事録 feature', () => {
   it('a grant made before it keeps the feature, and only that grant is offered to allow again', () => {
     expect(googleFeaturesOf(OLD)).toEqual(['minutes'])
     expect(googleFeaturesToRenew(OLD)).toEqual(['minutes'])
-    expect(googleFeaturesToRenew([...OLD, GOOGLE_SCOPE.documentsReadonly])).toEqual([])
+    // calendar.events (予定を入れる, 2026-12-16) is the other optional one: both held, nothing to renew.
+    expect(googleFeaturesToRenew([...OLD, GOOGLE_SCOPE.documentsReadonly])).toEqual(['minutes'])
+    expect(googleFeaturesToRenew([...OLD, GOOGLE_SCOPE.documentsReadonly, GOOGLE_SCOPE.calendarEvents])).toEqual([])
     expect(googleFeaturesToRenew([GOOGLE_SCOPE.gmailSend])).toEqual([])
   })
 

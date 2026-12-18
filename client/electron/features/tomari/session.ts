@@ -9,8 +9,10 @@
 //   `onCompacted` that writes 「ここで覚え直しました」; the turn after a re-summary hands the open requests again, once; a turn
 //   that does not resume (first, after 「忘れて」 / ［続ける］, a retired session) starts a new session with the brief only.
 //   Everything a turn writes goes through the handle taken when it started (`forSignedIn`): a sign-in that changed
-//   meanwhile writes nothing.
-// - 「忘れて」, 「全部忘れる」 and ［続ける］ retire the agent's sessions: none of them is resumed again.
+//   meanwhile writes nothing. Every turn with hand-offs not over yet starts with 「渡した仕事の今」 (`tomariHandedNowText`:
+//   ids, the app's states, each handed consultation's title and what it asks, quoted as outside text).
+// - 「忘れて」, 「全部忘れる」 and ［続ける］ retire the agent's sessions: none of them is resumed again. So does a turn the
+//   provider's safety system refused (`safetyRefused`): the next turn starts afresh without the words said until then.
 import { createHash } from 'crypto'
 import type { UIMessage } from 'ai'
 import type { AgentConnection } from '../../agents/connection'
@@ -20,7 +22,14 @@ import type { AgentId } from '../../../shared/agents/registry'
 import type { TurnContextCompaction } from '../../../shared/agents/context-compaction'
 import type { ChatSaveReceipt, ChatSession } from '../../../shared/chat-history'
 import { TOMARI_LIMITS, type TomariMemoLine } from '../../../shared/tomari-file'
-import { TOMARI_CONVERSATION_TITLE, tomariBrief, tomariHandAgain, tomariTurnPlan, type TomariTurnPlan } from '../../../shared/tomari-session'
+import {
+  TOMARI_CONVERSATION_TITLE, TOMARI_HANDED_NOW_MAX, TOMARI_SAFETY_REFUSED, tomariBrief, tomariHandAgain, tomariHandedNowOf, tomariHandedNowText, tomariTurnPlan,
+  type TomariHandedNow, type TomariTurnPlan,
+} from '../../../shared/tomari-session'
+import { tomariHandedQuestion, tomariSummaryGroupOf } from '../../../shared/tomari-handoff'
+import { tomariHandedSession } from '../../../shared/tomari-asked'
+import { relayMarkOf, steeredRelayMark } from '../../../shared/relay'
+import { STEER_PART_TYPE } from '../../../shared/steer'
 import type { TomariOpenResult, TomariScreenView } from '../../../shared/tomari-screen'
 import type { TomariMemberStore, TomariStore } from './store'
 
@@ -30,8 +39,11 @@ export interface TomariSessionDeps {
   store: TomariStore
   /** The signed-in member (services/session.ts); null = nobody. */
   userId: () => string | null
-  /** Who sees とまり (`gate.ts`: a member of the company with 「とまりを使う」 on). Absent = nobody. */
-  shown?: (companyId: string) => Promise<boolean>
+  /**
+   * Who sees とまり (`gate.ts` `answer`: a member of the company with 「とまりを使う」 on; 'unknown' = the role could not be
+   * read now, still not shown). Absent = nobody.
+   */
+  shown?: (companyId: string) => Promise<boolean | 'unknown'>
   /** Why the member's agent cannot run とまり now (T5's `tomariAgentRefusal`), or null. */
   agentRefusal?: () => string | null
   /** The member's 「とまりが覚え直すまでの長さ」 for a turn with this agent (T14's `forTurn`). Absent = the agent's default. */
@@ -40,6 +52,8 @@ export interface TomariSessionDeps {
   changed?: (companyId: string) => void
   /** The conversation was saved through this handle (T12: its settle cards become 「頼んだこと」). */
   saved?: (handle: TomariMemberStore, messages: ChatSession['messages']) => void
+  /** A consultation of this PC's history (a handed one's title and what it asks: 「渡した仕事の今」). Absent: none read. */
+  consultation?: (companyId: string, sessionId: string) => Pick<ChatSession, 'title' | 'messages'> | null
   now?: () => number
 }
 
@@ -64,8 +78,30 @@ export function tomariConversationId(userId: string, companyId: string): string 
   return ID_PREFIX + createHash('sha256').update(`${userId}\u0000${companyId}`).digest('hex').slice(0, 32)
 }
 
+/** Words とまり relayed are in this history: a relayed message (`relayMarkOf`) or one pushed into a running turn (`data-steer`). */
+function relayedFromTomari(messages: unknown): boolean {
+  if (!Array.isArray(messages)) return false
+  return messages.some((m: { id?: unknown; role?: unknown; parts?: unknown } | null) => !!m && (relayMarkOf(m)?.from === 'tomari'
+    || (Array.isArray(m.parts) && m.parts.some((p: { type?: unknown; data?: unknown } | null) => !!p && p.type === STEER_PART_TYPE && steeredRelayMark((p.data ?? {}) as { id?: unknown })?.from === 'tomari'))))
+}
+
 export function createTomariSession(deps: TomariSessionDeps) {
   const now = deps.now ?? (() => Date.now())
+
+  /** 「渡した仕事の今」 (stage 1): the hand-offs not over yet, each consultation's title and question read now; null: none. */
+  function handedNow(companyId: string, requests: Parameters<typeof tomariHandedNowOf>[0], group: string | null, forgottenUpTo: number | null): string | null {
+    const open = tomariHandedNowOf(requests, group)
+    const items: TomariHandedNow[] = open.slice(0, TOMARI_HANDED_NOW_MAX).map(r => {
+      const sessionId = tomariHandedSession(r.handoff)
+      let session: Pick<ChatSession, 'title' | 'messages'> | null = null
+      // Handed at or before 「忘れて」 or a refused turn (`forgottenUpTo`): ids and states only, no words of its consultation
+      // (they may be what the provider refused; the AI reads them with its tools when it needs them).
+      const quiet = forgottenUpTo !== null && r.askedAt <= forgottenUpTo
+      try { session = sessionId && !quiet ? deps.consultation?.(companyId, sessionId) ?? null : null } catch { session = null }
+      return { requestId: r.id, groupId: r.messageId, state: r.state, title: session?.title ?? null, question: tomariHandedQuestion(session?.messages) }
+    })
+    return tomariHandedNowText(items, open.length)
+  }
   /** The ids made in this app run, with whose and which company's they are. */
   const issued = new Map<string, { userId: string; companyId: string }>()
   const turns = new Map<string, Turn>()
@@ -101,8 +137,37 @@ export function createTomariSession(deps: TomariSessionDeps) {
   }
 
   return {
+    /**
+     * The consultations whose words the app put into this conversation outside a tool (chat-server.ts `wordsFrom`, the
+     * private-read mark they carry): for とまり's own, every consultation it handed work to (「渡した仕事の今」 quotes their
+     * titles and questions); for any other, the とまり of each company that handed it work or relayed words to it. Throws
+     * when とまり's file cannot be read (the caller counts that as words from a consultation not known).
+     */
+    wordsFrom(companyId: string, conversationId: string, messages?: unknown): string[] {
+      const at = placeOf(conversationId)
+      if (at) {
+        const view = deps.store.forSignedIn(at.companyId)?.read()
+        if (!view) throw new Error('とまりの記録を読めません。')
+        return [...new Set(view.state.requests.map(r => r.handoff?.sessionId).filter((id): id is string => !!id))]
+      }
+      const userId = deps.userId()
+      if (!userId) return []
+      // The conversation's own history says a relay came here (its message's id, or a steering record's, keeps the mark
+      // whatever とまり's file still holds: its relays are capped, 「全部忘れる」 empties it).
+      const relayed = relayedFromTomari(messages) ? [tomariConversationId(userId, companyId)] : []
+      let writers: string[]
+      try { writers = deps.store.writersInto(conversationId).map(c => tomariConversationId(userId, c)) } catch (e) {
+        if (relayed.length === 0) throw e
+        writers = []
+      }
+      return [...new Set([...relayed, ...writers])]
+    },
+
     /** Whether the conversation is the signed-in member's とまり. */
     isTomari: (conversationId: string): boolean => placeOf(conversationId) !== null,
+
+    /** The company of the signed-in member's とまり with this id (null: not theirs, or not opened in this run). */
+    companyOf: (conversationId: string): string | null => placeOf(conversationId)?.companyId ?? null,
 
     /**
      * 「とまりを使う」 turned off: every id opened in this app run is closed, so a screen that still holds one can neither
@@ -115,7 +180,10 @@ export function createTomariSession(deps: TomariSessionDeps) {
       const userId = deps.userId()
       if (!userId || !deps.store.forSignedIn(companyId)) return { offered: false, reason: 'signed-out' }
       // The one gate: anyone else gets no id, so no turn of theirs is ever とまり's.
-      if (!deps.shown || !(await deps.shown(companyId).catch(() => false))) return { offered: false, reason: 'not-shown' }
+      const shown = deps.shown ? await deps.shown(companyId).catch(() => 'unknown' as const) : false
+      // Not known now (the role read failed or timed out): still no id, and the screen asks again (`tomariOpenMayAskAgain`).
+      if (shown === 'unknown') return { offered: false, reason: 'unknown' }
+      if (shown !== true) return { offered: false, reason: 'not-shown' }
       if (deps.agentRefusal?.()) return { offered: false, reason: 'agent' }
       // The sign-in may have changed while the gate was asked.
       if (deps.userId() !== userId) return { offered: false, reason: 'signed-out' }
@@ -129,13 +197,15 @@ export function createTomariSession(deps: TomariSessionDeps) {
       if (idFor(companyId) !== conversationId || !placeOf(conversationId)) return null
       const view = deps.store.forSignedIn(companyId)?.read()
       if (!view) return null
-      const { messages, draft, agentSession } = view.conversation
+      const { messages, draft, agentSession, plainReplies } = view.conversation
       const first = messages[0]?.timestamp ?? new Date(0).toISOString()
       return {
         id: conversationId, companyId, title: TOMARI_CONVERSATION_TITLE, titleAutoGenerated: false,
         messages, draftInput: draft, createdAt: first, updatedAt: messages.at(-1)?.timestamp ?? first, revision: view.revision,
         // The chat resumes from `agentSession` (the older `claudeSessionId` is not needed).
         ...(agentSession ? { agentSession } : {}),
+        // 「返事の形」: リッチ unless the member switched to ふつう here (a file from before kept no choice: リッチ).
+        ...(plainReplies ? {} : { replyStyle: 'rich' as const }),
       }
     },
 
@@ -148,7 +218,7 @@ export function createTomariSession(deps: TomariSessionDeps) {
       const revision = typeof session.revision === 'number' && Number.isFinite(session.revision) ? session.revision : 0
       if (revision < (forgottenAt.get(session.id) ?? 0)) return { status: 'deleted' }
       const handle = deps.store.forSignedIn(companyId)
-      const saved = handle?.saveConversation({ messages: session.messages, draft: session.draftInput ?? '', agentSession: session.agentSession ?? null })
+      const saved = handle?.saveConversation({ messages: session.messages, draft: session.draftInput ?? '', agentSession: session.agentSession ?? null, plainReplies: session.replyStyle !== 'rich' })
       if (!handle || !saved) throw new Error('とまりの会話を保存できませんでした。')
       try { deps.saved?.(handle, session.messages) } catch { /* the save stands; its 「頼んだこと」 come with the next one */ }
       return { status: 'saved', revision: handle.read()?.revision ?? 0 }
@@ -214,6 +284,20 @@ export function createTomariSession(deps: TomariSessionDeps) {
     },
 
     /**
+     * A turn the provider's safety system refused (`AgentConnection.isSafetyRefusal`). The refused words stay in the agent's
+     * session and in what was said, so resuming it — or a brief that hands them again — is refused every time. The next
+     * turn (a new message, or ［続ける］) starts a new session whatever the chat would resume, given the memo and the open
+     * requests, and nothing said until now is passed again (as 「忘れて」, `forgottenUpTo`); the screen keeps every word.
+     * Undefined: not a turn of this member's とまり (the chat's general words).
+     */
+    safetyRefused(conversationId: string): string | undefined {
+      const turn = turns.get(conversationId)
+      if (!turn || !placeOf(conversationId)) return undefined
+      const resumed = turn.plan.kind === 'fresh' ? null : turn.plan.resumeId
+      return turn.handle.startFresh({ forgetUpTo: now(), alsoRetire: resumed }) ? TOMARI_SAFETY_REFUSED : undefined
+    },
+
+    /**
      * A とまり turn's model request (the narrowing's `prepare`, T5): the compaction step and its 「ここで覚え直しました」, and
      * no resume of a retired session, nor of any session once a new one is due (the one it would have resumed is retired
      * then too: the chat may hold a session とまり's file never saw). Any other conversation's request comes back as it was.
@@ -254,16 +338,19 @@ export function createTomariSession(deps: TomariSessionDeps) {
       const latest = agentInputMessages(messages, 'latest-only')
       const last = latest[0]
       turn.latestId = last?.id ?? null
-      if (!last || turn.plan.kind === 'none') return latest
+      if (!last) return latest
       const view = turn.handle.read()
       if (!view) throw new Error('とまりの覚えていることを読めないため、いまは話せません。')
+      // ［まとめを聞く］'s turn (its message names the group): every hand-off of that group is told, to be summed up.
+      const handed = handedNow(turn.companyId, view.state.requests, tomariSummaryGroupOf(last.id), view.conversation.forgottenUpTo)
       const { plan } = turn
+      if (plan.kind === 'none') return handed ? [{ ...last, parts: [{ type: 'text', text: handed }, ...last.parts] }] : latest
       const text = plan.kind === 'fresh'
         ? tomariBrief({ memo: view.state.memo, requests: view.state.requests, messages: view.messages, forgottenUpTo: view.conversation.forgottenUpTo, latestId: last.id })
         : tomariHandAgain({ requests: plan.requests ? view.state.requests : null, memo: plan.memo ? view.state.memo : null })
       // The brief holds the requests and the memo too: after it, nothing is owed (exactly once, design §4-4).
       if (!turn.handle.turnHanded()) throw new Error('とまりの覚えていることを読めないため、いまは話せません。')
-      return [{ ...last, parts: [{ type: 'text', text }, ...last.parts] }]
+      return [{ ...last, parts: [{ type: 'text', text }, ...(handed ? [{ type: 'text' as const, text: handed }] : []), ...last.parts] }]
     },
   }
 }

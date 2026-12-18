@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
-// Preview page for the inbox (受け箱, features/inbox; あなた待ち and 新着 since 2026-11-26): the real slot hook, list and card dialog in the
-// real bottom panel frame, over a fake main process that keeps the read state like the server does (the
+// Preview page for the inbox (受け箱, features/inbox; あなた待ち and 新着 since 2026-11-26): the real slot hook, list and card dialog,
+// the list beside its card, over a fake main process that keeps the read state like the server does (the
 // read answer comes back through `notifications:changed`). The approval card is the real one (it reads
 // the request through `getApproval`). What was opened shows in `#opened`, the ids marked read in
 // `#read`, an approval or a send that reached main in `#acted` (a row must never get there by itself).
@@ -24,10 +24,10 @@ import '../src/i18n'
 import '../src/index.css'
 import { useNotices } from '../src/features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../src/features/inbox/hooks/useInboxSlot'
-import { BottomPanel } from '../src/features/workspace/components/BottomPanel'
 import { ApprovalCard } from '../src/features/chat/components/ApprovalCard'
 import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCard'
 import { ContactMessage } from '../src/features/threads/components/ContactMessage'
+import { ContactReply } from '../src/features/chat/components/ContactReply'
 import type { ThreadView } from '../shared/threads'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import { BrowserPlanCard } from '../src/features/browser-plans/components/BrowserPlanCard'
@@ -147,7 +147,7 @@ const planView = (id: string): BrowserPlanView => ({
 
 const PLAN_STATES = { subscribe: subscribePlanStates, version: planStatesVersion }
 
-// `?contact=own|draft|waiting|other|made|conflict|changed|archived`: 「連絡」1枚 (inbox.md "One contact") — a 来た連絡 and its 返事のお願い, each
+// `?contact=own|draft|stale|tidied|waiting|other|made|conflict|changed|archived`: 「連絡」1枚 (inbox.md "One contact") — a 来た連絡 and its 返事のお願い, each
 // with a notice; a fake server keeps the two records like the real one (one finish ends both, its undo brings both back,
 // `conflict` refuses the finish as 「先に変えた」). What a press sent shows in `#acted`. Synthetic data only.
 const CONTACT = params.get('contact')
@@ -159,6 +159,12 @@ function sceneContact(scene: string): ContactView {
   const interaction: ContactView['interaction'] = { id: IID, title: 'A社 見積のご相談', state: 'unsure', version: 7, assignee: 'u-me', maySettle: true }
   switch (scene) {
     case 'draft': return { interaction, replyRequests: [{ ...reply, drafts: [{ id: 'outbound_message-prev01a', version: 2 }] }], tasks: [] }
+    // One flow, one card (inbox.md): her own draft, out of date since a newer message came (「古いかも」)…
+    case 'stale': return { interaction, replyRequests: [{ ...reply, drafts: [{ id: 'outbound_message-prev01a', version: 2, stale: true }] }], tasks: [] }
+    // …and the AI's draft the flow put away (［戻す］ brings it back).
+    case 'tidied': return { interaction, replyRequests: [{ ...reply, state: 'preparing' }], tasks: [], tidiedDrafts: [{ id: 'outbound_message-tidy01a', version: 3 }] }
+    // The AI is still writing the reply's draft (none yet): the card's box is empty and says so.
+    case 'preparing': return { interaction, replyRequests: [{ ...reply, state: 'preparing' }], tasks: [] }
     case 'waiting': return { interaction: { ...interaction, state: 'handled', maySettle: false }, replyRequests: [{ ...reply, state: 'waiting_reply', waitUntil: '2026-12-05' }], tasks: [] }
     case 'other': return { interaction: { ...interaction, state: 'handled', assignee: 'u-tanaka', maySettle: false }, replyRequests: [{ ...reply, assignee: 'u-tanaka', may: { replied_elsewhere: false, close: false, drop: false } }], tasks: [] }
     case 'made': return {
@@ -173,18 +179,20 @@ let contactNow: ContactView | null = CONTACT ? sceneContact(CONTACT) : null
 // The message that came, read now through the member's own connection (small-fix memo 51; outbound-mail.md "Replies"):
 // `&reader=no` — the server answers the thread as missing (someone else's owner-only 連絡): nothing is drawn;
 // `&thread=off` — the member's mail reading is off: the server's sentence why. Synthetic data only.
+// `&channel=slack`: the 連絡 came in a Slack thread (its reply is the body only).
+const SLACK = params.get('channel') === 'slack'
 const contactThread: ThreadView = {
-  recordId: IID, interactionId: IID, channel: 'email', more: false, unavailable: null, replies: [],
+  recordId: IID, interactionId: IID, channel: SLACK ? 'chat' : 'email', more: false, unavailable: null, replies: [],
   messages: [
     { id: 'gm-1', fromName: '鈴木 一郎', fromAddress: 'suzuki@a-corp.example', to: ['me@div.example'], cc: [], at: '2026-12-01T01:30:00Z', subject: '見積のご相談',
-      text: '阿部様\n\nいつもお世話になっております。\n来月の研修について、20名分の見積をいただけますでしょうか。\n今週中にいただけると助かります。\n\n鈴木', truncated: false, mine: false },
+      text: '阿部様\n\nいつもお世話になっております。\n来月の研修について、20名分の見積をいただけますでしょうか。\n今週中にいただけると助かります。\n\n鈴木', truncated: false, mine: false, external: true },
   ],
 }
 const CONTACT_DRAFT_ID = 'outbound_message-prev01a'
 // `&risky=first|files`: the reply goes to an address never written to before, or carries a file (the confirm step).
 const RISKY = params.get('risky')
 const contactDraft: OutboundMailView = {
-  id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example',
+  id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example', byMe: true,
   to: [{ ref: `r${'9'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'thread', firstTime: false }], cc: [],
   subject: 'Re: 見積のご相談', body: '鈴木様\n\nお問い合わせありがとうございます。\n20名分の見積を、金曜日までにお送りします。\n\n阿部',
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-12-01T02:00:00Z',
@@ -193,6 +201,25 @@ const contactDraft: OutboundMailView = {
 if (RISKY === 'first') contactDraft.to = [{ ...contactDraft.to[0], firstTime: true }]
 /** The draft as the fake server holds it now. */
 let draftOnServer = contactDraft
+// The thread's people as the server offers them for a reply written on the card (source `thread`; the member left out).
+const SUZUKI = contactDraft.to[0]
+const BOSS = { ref: `r${'8'.repeat(24)}`, email: 'boss@a-corp.example', name: '山本 部長', source: 'thread' as const, firstTime: false }
+/**
+ * `POST /outbound { interactionId, … }` as the server answers a person's reply (outbound-mail.md "Replies"): a new draft of
+ * the member's own, its text canonical (NFC, `\n`), recipients only from the refs it offered, linked to the 連絡 — so the
+ * contact view lists it among the 返事のお願い's drafts. Slack: the body only.
+ */
+function createOnServer(reply: { body: string; toRefs?: string[]; subject?: string }): OutboundMailView {
+  const body = reply.body.normalize('NFC').replace(/\r\n?/g, '\n')
+  const offered = [SUZUKI, BOSS]
+  draftOnServer = {
+    ...contactDraft, id: MINE_ID, version: 1, hash: `sha256:${'f7'.repeat(32)}`, body, lastChangedBy: 'human', linkCount: (body.match(/https?:\/\//g) ?? []).length,
+    channel: SLACK ? 'slack' : 'email', to: SLACK ? [] : offered.filter(r => reply.toRefs?.includes(r.ref)), subject: SLACK ? '' : reply.subject ?? '', attachments: [],
+  }
+  if (contactNow) contactNow = { ...contactNow, replyRequests: contactNow.replyRequests.map(r => ({ ...r, drafts: [...r.drafts, { id: MINE_ID, version: 1 }] })) }
+  return draftOnServer
+}
+const MINE_ID = 'outbound_message-mine01a'
 // `&changed=1`: the AI rewrites the draft (version 3) as soon as the member presses something on the card.
 let rewritten = false
 function aiRewrites() {
@@ -249,6 +276,7 @@ function undoOnServer(input: ContactUndoRequest): ContactUndoAnswer {
 
 function Preview() {
   const [opened, setOpened] = useState('')
+  const [cardOpen, setCardOpen] = useState(false)
   const [read, setRead] = useState('')
   const [acted, setActed] = useState('')
   const [planReads, setPlanReads] = useState(0)
@@ -295,8 +323,8 @@ function Preview() {
       setTimeout(() => changed.emit({ companyId }), 0)
       return { success: true, approval: { ...view, id, state: 'approved', viewerMayApprove: false, outcome: { at: FIXED(1), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-2' } } } as never
     },
-    getOutboundMail: async (_companyId, id) => (CONTACT && id === CONTACT_DRAFT_ID
-      ? { success: true, draft: draftOnServer }
+    getOutboundMail: async (_companyId, id) => (CONTACT && (id === CONTACT_DRAFT_ID || id === draftOnServer.id)
+      ? { success: true, draft: id === draftOnServer.id ? draftOnServer : contactDraft }
       : { success: false, offline: false, code: null, error: '（見本）下書きは、このページでは読み込みません。' }),
     // The contact's reply box, answered as the server does: an edit on the version it holds is a new version (a new
     // hash), a stale one is refused WITHOUT the draft (VERSION_CONFLICT); a send of another hash is refused with the
@@ -312,11 +340,23 @@ function Preview() {
       return { success: true, draft: draftOnServer }
     },
     sendOutboundMail: async (_companyId, id, hash) => {
-      if (id !== CONTACT_DRAFT_ID) { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never }
+      if (id !== draftOnServer.id) { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never }
       aiRewrites()
       setActed(a => [a, `send ${hash}`].filter(Boolean).join('|'))
       if (hash !== draftOnServer.hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '内容が変わりました。もう一度確かめてください。', draft: draftOnServer }
+      // As the server's inbox hears our reply in the thread (inbox.md "The thread went on", memberReply ai_checks): the
+      // 返事のお願い goes to 確かめ中 and its drafts still unsent are discarded — whoever wrote the one that went.
+      if (contactNow) contactNow = { ...contactNow, replyRequests: contactNow.replyRequests.map(r => (r.state === 'open' || r.state === 'preparing' ? { ...r, state: 'checking', version: r.version + 1, drafts: [] } : r)) }
       return { success: true, outcome: 'sent', draft: { ...draftOnServer, state: 'sent', sentAt: '2026-12-01T02:10:00Z', providerMessageId: 'gm-2' } }
+    },
+    getReplyRecipients: async () => {
+      if (params.get('people') === 'off') return { success: false, offline: false, code: 'THREAD_UNREADABLE', error: 'いまはスレッドを読めません。' }
+      return { success: true, draft: undefined as never, recipients: { recipients: [SUZUKI, BOSS], unreadable: [] } }
+    },
+    createReplyDraft: async (_companyId, interactionId, reply) => {
+      setActed(a => [a, `create ${JSON.stringify({ interactionId, ...reply })}`].filter(Boolean).join('|'))
+      if (params.get('create') === 'offline') return { success: false, offline: true, code: null, error: 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。' }
+      return { success: true, draft: createOnServer(reply) }
     },
     getRecordThread: async (_companyId, recordId) => {
       if (params.get('reader') === 'no' || recordId !== IID) return { success: false, none: true }
@@ -331,11 +371,21 @@ function Preview() {
     undoContactFinish: async (_companyId, _id, input) => { setActed(`undo ${JSON.stringify(input)}`); return undoOnServer(input) },
     // `?contact=archived`: ACB archived the mail in Gmail right after the 「済んだ」 (its note follows the finish's entry 8).
     getContactArchived: async (_companyId, _id, afterVersion) => ({ success: true, stays: CONTACT === 'archived' && afterVersion === 8 }),
+    // `?contact=tidied`: ［戻す］ puts the draft back in 下書き at the version the card read.
+    restoreContactDraft: async (_companyId, _id, draftId, expectedVersion) => {
+      setActed(`restore ${draftId} ${expectedVersion}`)
+      if (!contactNow?.tidiedDrafts?.some(d => d.id === draftId && d.version === expectedVersion)) return { success: false, offline: false, gone: false, code: 'NOT_TIDIED', part: null, error: 'この下書きは、もう片付けたときのままではありません。画面を読み直してください' }
+      contactNow = { ...contactNow, tidiedDrafts: undefined }
+      return { success: true, result: { draftId, state: 'draft', version: expectedVersion + 1 } }
+    },
   })
   useKeybindings()
   const notices = useNotices('co-preview')
   const inbox = useInboxSlot({
-    companyId: 'co-preview', notices, open: true, onToggle: () => setOpened('toggled'),
+    companyId: 'co-preview', notices,
+    // The inbox as the destination frame draws it, the list beside the card (the frame puts the card in the middle's tab).
+    destinations: { chosen: () => 'inbox', listShown: true, select: id => setOpened(`select ${id}`),
+      cardTab: { open: cardOpen, shown: cardOpen, show: () => setCardOpen(true), close: () => setCardOpen(false) } },
     // The manual's fixed clock (2026-11-20) is before the inbox's first day: its notices count as 新着 here.
     newsSince: '2026-01-01T00:00:00.000Z',
     onOpenRecord: id => setOpened(`record ${id}`), onOpenTasks: () => setOpened('task list'), onOpenJobs: () => setOpened('jobs'),
@@ -347,7 +397,8 @@ function Preview() {
       : <PreparedMailCard key={id} companyId="co-preview" messageId={id} onDone={onDone} />,
     // As AppShell composes 「連絡」1枚: the message that came on top, the draft as the reply box.
     renderContactMessage: id => <ContactMessage key={id} companyId="co-preview" interactionId={id} />,
-    renderContactDraft: (id, onSent) => <PreparedMailCard key={id} companyId="co-preview" messageId={id} onDone={onSent} replyBox />,
+    renderContactReply: (id, box, onSent) => <ContactReply key={id} companyId="co-preview" interactionId={id} draftId={box.draftId} preparing={box.preparing} onDone={onSent}
+      onAskAi={() => setOpened(`ask ${id}`)} />,
     browserPlans: params.get('plans') === '1' ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId="co-preview" planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
     memberName: id => (id === 'u-tanaka' ? '田中' : null),
   })
@@ -361,7 +412,12 @@ function Preview() {
       <pre id="state-reads">{stateReads}</pre>
       <pre id="refreshes">{refreshes}</pre>
       {params.get('chatcard') === '1' && <section aria-label="相談のカード"><BrowserPlanCard companyId="co-preview" planId={DRAFT} /></section>}
-      <div className="mt-auto h-[480px]" style={params.get('narrow') === '1' ? { width: 360 } : undefined}>{inbox && <BottomPanel content={inbox} onClose={() => setOpened('closed')} />}</div>
+      <div className="mt-auto flex h-[480px] min-h-0" style={params.get('narrow') === '1' ? { width: 360 } : undefined}>
+        {inbox && <>
+          <div className={`flex min-h-0 min-w-0 flex-col ${inbox.content ? 'w-2/5 flex-shrink-0 border-r border-[color:var(--color-border)]' : 'flex-1'}`}>{inbox.list}</div>
+          {inbox.content}
+        </>}
+      </div>
       {inbox?.dialog}
     </main>
   )
@@ -382,6 +438,14 @@ Object.assign(window, {
     /** The browser plan's draft was approved on another PC: the next read of the plans no longer lists it. */
     planApprovedElsewhere() {
       browserInbox = { ...browserInbox, plans: [] }
+    },
+    /** The AI finished the reply's draft (`?contact=preparing`): the contact lists it and a newer notice makes the inbox read it again. */
+    aiDraftArrives() {
+      if (!contactNow) return
+      contactNow = { ...contactNow, replyRequests: contactNow.replyRequests.map(r => ({ ...r, state: 'open', version: r.version + 1, drafts: [{ id: CONTACT_DRAFT_ID, version: 2 }, ...r.drafts] })) }
+      const items = [{ ...note('n-ready', 'others', RID, 'reply_request', 'A社 見積のご相談への返事', '返事の下書きができました', at(0, 11)), version: 5 }, ...state.notices.items]
+      state = { ...state, notices: { ...state.notices, items, unread: items.filter(i => !i.read).length } }
+      changed.emit({ companyId: 'co-preview' })
     },
     /** Taken off the contact's 「この人たちだけ」: the server answers its reads as missing (the notices on screen stay). */
     takenOff() {

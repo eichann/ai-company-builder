@@ -4,11 +4,11 @@ import { Button, StatusBadge, type StatusBadgeVariant } from '../../../shared/ui
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
 import { InputDialog } from '../../../shared/ui/InputDialog'
 import { CALM, NEXT_STEP } from '../../../../shared/thing-words'
-import { contactMailStaysArchived, finishContact, undoContactFinish, type ContactReads, type ContactWrites } from '../api'
-import { contactLook, finishRequestOf, type ContactButton, type ContactTone } from '../contactModel'
-import { pressFinish, pressUndo, type ContactResend, type ContactSaid } from '../contactPress'
+import { actOnContact, contactMailStaysArchived, finishContact, restoreContactDraft, undoContactAct, undoContactFinish, type ContactActs, type ContactReads, type ContactWrites, type DraftRestores } from '../api'
+import { contactLook, finishRequestOf, TIDIED_DRAFT_LINE, type ContactButton, type ContactOwnAction, type ContactTone } from '../contactModel'
+import { pressAct, pressActUndo, pressFinish, pressUndo, type ContactResend, type ContactSaid } from '../contactPress'
 import type { ContactUndoRequest } from '../../../../shared/contact-card'
-import type { ContactStore, EraPort } from '../contactStore'
+import { SCREEN_ERA, type ContactStore, type EraPort } from '../contactStore'
 import { useContacts } from '../hooks/useContacts'
 import type { WorkUndoAnswer } from '../../../shared/lib/workThrough'
 
@@ -21,8 +21,12 @@ interface Props {
   /** Read again each time it changes (the card opened). */
   readKey: string
   writes?: ContactWrites
+  /** A 確認待ち 来た連絡's own ［済んだ］ / ［やることにしない］ and its ［取り消す］ (the record page's channels). */
+  acts?: ContactActs
   /** Whether the mail stays archived in Gmail after ［取り消す］ (the contact's ledger). */
   reads?: ContactReads
+  /** ［戻す］ of a reply draft the flow put away as out of date. */
+  restores?: DraftRestores
   /** A member's name (the task list's), null when not known. */
   nameOf?: (memberId: string) => string | null
   onOpenTask: (taskId: string) => void
@@ -36,10 +40,11 @@ interface Props {
    */
   renderMessage?: (interactionId: string) => ReactNode
   /**
-   * The reply draft as an editable reply box whose ［送る］ sends it (the mail card, features/chat), under the message.
-   * `onSent`: sent with a known result, or thrown away. Absent: ［下書きを確かめて送る］ opens the draft's own card instead.
+   * The reply box under the message (features/chat): the draft as an editable box whose ［送る］ sends it, or, with no
+   * draft, an empty box the member writes the reply in. `onSent`: sent with a known result, or thrown away. Absent:
+   * ［下書きを確かめて送る］ opens the draft's own card instead.
    */
-  renderDraft?: (draftId: string, onSent: () => void) => ReactNode
+  renderReply?: (interactionId: string, box: { draftId: string | null; preparing: boolean; title: string }, onSent: () => void) => ReactNode
   era?: EraPort
   /**
    * A finish here was written (both parts, or the one there was): where the card is worked through a list, the next one —
@@ -58,7 +63,7 @@ const TONE: Record<ContactTone, StatusBadgeVariant> = { info: 'info', ai: 'ai', 
  * neither: the server's). Only the buttons the server says the member may press are shown.
  * Knows no frame: it is drawn wherever it is placed (the inbox's card window today, the 連絡 destination later).
  */
-export function ContactCard({ companyId, contactId, store, readKey, writes, reads, nameOf, onOpenTask, onCheckDraft, onOpenRecord, renderMessage, renderDraft, era, onFinished }: Props) {
+export function ContactCard({ companyId, contactId, store, readKey, writes, acts, reads, restores, nameOf, onOpenTask, onCheckDraft, onOpenRecord, renderMessage, renderReply, era, onFinished }: Props) {
   const entry = useContacts(store, companyId, [`${contactId}@${readKey}`]).get(contactId)
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<ContactSaid | null>(null)
@@ -70,7 +75,7 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
   if (entry.kind === 'gone') return <p className="text-small text-text-muted">この連絡は見つからないか、見られなくなりました。</p>
   if (entry.kind === 'failed') return <p role="alert" className="text-small text-danger-text">{entry.error}</p>
   const view = entry.view
-  const look = contactLook(view, nameOf, !!renderDraft)
+  const look = contactLook(view, nameOf, !!renderReply)
   const reread = () => store.refresh(companyId, contactId)
 
   const run = async (work: () => Promise<void>) => {
@@ -108,6 +113,11 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
     return send({ request, end: b.end, hadDrafts })
   }
   const undo = () => run(async () => {
+    if (said?.undoEntry !== undefined) {
+      const entry = said.undoEntry
+      await pressActUndo(() => undoContactAct(companyId, interactionId, entry, acts), entry, { era, say: setSaid, reread })
+      return
+    }
     if (!said?.undo) return
     // At the versions the finish answered (`undoRequestOf`): a change made in between refuses it on the server.
     await pressUndo(req => undoContactFinish(companyId, view.interaction.id, req, writes), said.undo, {
@@ -120,8 +130,37 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
     reread()
     if (onFinished) onFinished(null)
   }
+  // A 確認待ち 来た連絡 with no 返事のお願い of the member's: its own ［済んだ］ / ［やることにしない］, as on the record page.
+  const actUndoFrom = (entry: number) => async (): Promise<WorkUndoAnswer> => {
+    let after: ContactSaid | null = null
+    await pressActUndo(() => undoContactAct(companyId, interactionId, entry, acts), entry, { era, say: s => { after = s }, reread })
+    const said = after as ContactSaid | null
+    if (said === null) return null
+    // Not reached: the same undo again.
+    if (said.refused) return said.undoEntry !== undefined ? { again: said.text } : said.text
+    return { done: said.text }
+  }
+  const act = (action: ContactOwnAction) => run(async () => {
+    setSaid(null)
+    let answered: ContactSaid | null = null
+    await pressAct(() => actOnContact(companyId, interactionId, action, view.interaction.version, acts), action, view.interaction.version,
+      { era, say: s => { answered = s; setSaid(s) }, reread })
+    const done = answered as ContactSaid | null
+    if (onFinished && done && !done.refused) onFinished(done.undoEntry !== undefined ? actUndoFrom(done.undoEntry) : null)
+  })
+  // ［戻す］: the put-away draft back in 下書き (the server's checks); then the contact is read again and shows it.
+  const restore = (draftId: string, version: number) => run(async () => {
+    setSaid(null)
+    const e = era ?? SCREEN_ERA
+    const started = e.now()
+    const r = await restoreContactDraft(companyId, interactionId, draftId, version, restores)
+    if (!e.holds(started)) return
+    setSaid(r.success ? { refused: false, undo: null, text: '下書きを戻しました' } : { refused: true, undo: null, text: r.error })
+    reread()
+  })
   const press = (b: ContactButton) => {
-    if (b.kind === 'checkDraft') onCheckDraft(b.draftId)
+    if (b.kind === 'act') void act(b.action)
+    else if (b.kind === 'checkDraft') onCheckDraft(b.draftId)
     else if (b.asksReason) setAsking(b)
     else void finish(b)
   }
@@ -140,16 +179,24 @@ export function ContactCard({ companyId, contactId, store, readKey, writes, read
           <h4 className="text-small font-strong text-text-muted">返事</h4>
           {look.reply && look.reply.lines.length > 0 && <p className="text-small text-text">{look.reply.lines.join('・')}</p>}
           {look.others.map(line => <p key={line} className="text-small text-text-muted">{line}</p>)}
-          {look.draft && renderDraft?.(look.draft, draftDone)}
+          {look.replyBox && renderReply?.(view.interaction.id, { ...look.replyBox, title: view.interaction.title }, draftDone)}
+          {look.staleLine && <p data-contact-stale className="text-small text-warning-text">{look.staleLine}</p>}
         </section>
       )}
+
+      {look.tidied.map(d => (
+        <div key={d.id} data-contact-tidied={d.id} className="flex flex-wrap items-center gap-2 text-small text-text-muted">
+          <span>{TIDIED_DRAFT_LINE}</span>
+          <Button size="sm" variant="ghost" disabled={busy} title="片付けた下書きを、下書きに戻します（送られはしません）" onClick={() => { void restore(d.id, d.version) }}>戻す</Button>
+        </div>
+      ))}
 
       {(look.main || look.aside || look.menu.length > 0 || said) && (
         <div className="flex flex-wrap items-center gap-2">
           {look.main && <Button variant="primary" disabled={busy} title={look.main.hint} onClick={() => press(look.main!)}>{look.main.label}</Button>}
           {look.aside && <Button variant="secondary" disabled={busy} title={look.aside.hint} onClick={() => press(look.aside!)}>{look.aside.label}</Button>}
           {look.menu.length > 0 && <MoreMenu items={look.menu.map(b => ({ label: b.label, hint: b.hint, onClick: () => { if (!busy) press(b) } }))} />}
-          {said?.undo && (
+          {(said?.undo || said?.undoEntry !== undefined) && (
             <Button variant="secondary" disabled={busy} onClick={() => { void undo() }}><ArrowCounterClockwise size={12} aria-hidden />{NEXT_STEP.undoFinish}</Button>
           )}
           {said?.resend && <Button variant="secondary" disabled={busy} onClick={() => { void send(said.resend!) }}>もう一度送る</Button>}

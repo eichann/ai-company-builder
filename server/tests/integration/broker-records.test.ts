@@ -135,25 +135,43 @@ describe('relay records, stop and caps', () => {
     const token = tokenFor()
     expect((await call(token, 'gemini-2.5-pro')).status).toBe(403)
     expect(lastEvent()).toMatchObject({ decision: 'guard-denied', guard_reason: 'destination-not-allowed', outcome: 'error' })
-    // A consultation outside 営業部: no key for this work.
+    // Someone the key no longer names: no key, recorded with who asked and the department the app sent.
     const elsewhere = services.brokerTokens.issue(owner, { conversationId: 'c-out', services: ['gemini'], department: '営業部' }).value.token
     db.prepare('UPDATE broker_tokens SET department = ? WHERE company_id = ? AND user_id = ?').run('開発', CO, 'rc-owner')
+    const audience = { allDepartments: false, departmentIds: ['rc-d-sales'], everyone: true, addUserIds: [], removeUserIds: ['rc-owner'] }
+    services.keyBroker.update(owner, keyId, { audience })
     expect((await call(elsewhere)).json.error.code).toBe('ACB_NO_KEY')
     expect(lastEvent()).toMatchObject({ user_id: 'rc-owner', decision: 'guard-denied', guard_reason: 'key-not-available', department: '開発' })
+    services.keyBroker.update(owner, keyId, { audience: { ...audience, removeUserIds: [] } })
   })
 
-  it('the emergency stop (every key) acts on the next call; resuming a key brings it back', async () => {
+  it('the emergency stop (every key) acts on the next call and revokes live tokens; resuming a key brings it back', async () => {
     const token = tokenFor()
+    const ownerToken = services.brokerTokens.issue(owner, { conversationId: 'c-o-stop', services: ['gemini'], department: '営業部' }).value.token
+    // One key stopped: the live token hears why, recorded as stopped.
+    services.keyBroker.update(owner, keyId, { status: 'disabled' })
+    const one = await call(token)
+    expect([one.status, one.json.error.code]).toEqual([403, 'ACB_STOPPED'])
+    expect(one.json.error.message).toContain('管理者が Google Gemini の鍵を止めています')
+    expect(lastEvent()).toMatchObject({ decision: 'stopped', user_id: 'rc-member' })
+    services.keyBroker.update(owner, keyId, { status: 'active' })
     expect(services.keyBroker.stopAll(member)).toMatchObject({ ok: false, kind: 'forbidden' })
     const stopped = services.keyBroker.stopAll(owner)
     expect(stopped.value.keys.every((k: Json) => k.status === 'disabled')).toBe(true)
-    const r = await call(token)
-    expect([r.status, r.json.error.code]).toEqual([403, 'ACB_STOPPED'])
-    expect(r.json.error.message).toContain('管理者が Google Gemini の鍵を止めています')
-    expect(lastEvent()).toMatchObject({ decision: 'stopped', user_id: 'rc-member' })
+    // Every live token of the company is revoked (owner decision 2026-12-14, audit 中9): the AI hears that its pass
+    // ended, and it stays so after the key is resumed — a token never outlives the stop.
+    const events = () => db.prepare('SELECT COUNT(*) AS n FROM agent_events WHERE company_id = ?').get(CO).n
+    const recorded = events()
+    for (const t of [token, ownerToken]) {
+      const r = await call(t)
+      expect([r.status, r.json.error.code]).toEqual([401, 'ACB_TOKEN_INVALID'])
+    }
+    // A revoked token names no live grant: nothing recorded (as for any refused token).
+    expect(events()).toBe(recorded)
     services.keyBroker.update(owner, keyId, { status: 'active' })
     answerChunks = ['{}']
-    expect((await call(token)).status).toBe(200)
+    expect((await call(token)).json.error.code).toBe('ACB_TOKEN_INVALID')
+    expect((await call(tokenFor())).status).toBe(200)
   })
 
   it('daily caps: the member\'s calls stop at the cap, with the plain-Japanese answer and a record', async () => {
@@ -171,6 +189,20 @@ describe('relay records, stop and caps', () => {
     // A total token cap already used up stops everyone.
     services.keyBroker.update(owner, keyId, { caps: { requestsPerMemberPerDay: null, tokensPerDay: 40 } })
     expect((await call(ownerToken)).json.error.code).toBe('ACB_OVER_CAP')
+  })
+
+  it('stop-all is all or nothing: a failure while revoking the tokens leaves every key as it was', async () => {
+    tokenFor()
+    db.exec("CREATE TEMP TRIGGER rc_fail_revoke BEFORE UPDATE OF revoked_at ON broker_tokens BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    try {
+      expect(() => services.keyBroker.stopAll(owner)).toThrow()
+    } finally {
+      db.exec('DROP TRIGGER rc_fail_revoke')
+    }
+    expect(services.keyBroker.get(owner).value.keys.every((k: Json) => k.status === 'active')).toBe(true)
+    // Retried, it stops everything.
+    expect(services.keyBroker.stopAll(owner).value.keys.every((k: Json) => k.status === 'disabled')).toBe(true)
+    services.keyBroker.update(owner, keyId, { status: 'active' })
   })
 
   it('an app cannot send a relay record of its own', async () => {

@@ -3,6 +3,8 @@
 //   - The frame shown is replaced, never rewritten (no script runs in it and the chat cannot reach into it): a new one
 //     is loaded out of sight and shown in the old one's place once drawn, at most every RICH_UPDATE_MS, so a reply
 //     being written grows without a blank moment, and a theme switch follows at once.
+//   - Every new frame would start its animations again, so frames are drawn still (frameDocument `still`) while the
+//     reply is written and after it has moved once: the first frame of the written reply plays them, once.
 //   - Its height is its content's, measured on a hidden inert copy (richReplyFrame.ts `measureReply`); over
 //     RICH_MAX_HEIGHT it stops there and says where the rest is. Taller content makes the list follow the bottom only
 //     when it was following (ChatFollowContext).
@@ -54,8 +56,10 @@ function watchNear(element: Element, onChange: (near: boolean) => void): () => v
   }
 }
 
-export function ChatRichReply({ content, fallback, onOpenLarge, openLargeDisabled = false }: {
+export function ChatRichReply({ content, fallback, onOpenLarge, openLargeDisabled = false, writing = false }: {
   content: string
+  /** Still being written: drawn still (no animation or transition), as each new frame would start them again. */
+  writing?: boolean
   /** The reply as the chat draws it otherwise, shown until the frame has drawn once (no blank moment). */
   fallback: ReactNode
   /** ［大きく見る］ (PR4): with it, the over-height line offers the button. */
@@ -71,8 +75,9 @@ export function ChatRichReply({ content, fallback, onOpenLarge, openLargeDisable
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState<ReplyHeight | null>(null)
   const [ready, setReady] = useState(false)
-  const latest = useLatestRef({ content, isDark, follow, near })
-  const draw = useRef({ shownDoc: '', running: false, again: false, lastStart: 0, timer: null as number | null, shown: null as HTMLIFrameElement | null })
+  const latest = useLatestRef({ content, isDark, follow, near, writing })
+  // `moved`: a frame of the written reply has been shown moving; every later one (theme, width, back near) is still.
+  const draw = useRef({ shownDoc: '', running: false, again: false, moved: false, lastStart: 0, timer: null as number | null, shown: null as HTMLIFrameElement | null })
 
   const fill = useRef(async () => {})
   const schedule = useRef(() => {})
@@ -107,11 +112,12 @@ export function ChatRichReply({ content, fallback, onOpenLarge, openLargeDisable
     state.running = true
     state.lastStart = performance.now()
     try {
-      const { content: text, isDark: dark } = latest.current
+      const { content: text, isDark: dark, writing: beingWritten } = latest.current
       const pieces = richPiecesOf(text)
       const settled = !pieces.some(piece => piece.open)
       const frameContent = frameContentOf(pieces, dark)
-      const doc = frameDocument(frameContent, dark)
+      const still = beingWritten || state.moved
+      const doc = frameDocument(frameContent, dark, still)
       const at = host.clientWidth
       const key = heightKey(at, dark, text)
       const measured = knownHeights.get(key) ?? await measureReply(frameContent, at, dark, settled)
@@ -134,6 +140,7 @@ export function ChatRichReply({ content, fallback, onOpenLarge, openLargeDisable
         state.shown?.remove()
         state.shown = next
         state.shownDoc = doc
+        if (!still) state.moved = true
       } else if (state.shown) {
         state.shown.style.height = `${visible}px`
       }
@@ -144,7 +151,7 @@ export function ChatRichReply({ content, fallback, onOpenLarge, openLargeDisable
       if (state.again) { state.again = false; schedule.current() }
     }
   }
-  // New words, another theme or width, or back near the screen: draw again. Far away: take the frame down.
+  // New words, another theme or width, back near the screen, or the writing over (the still frame moves once): draw again. Far away: take the frame down.
   useLayoutEffect(() => {
     const state = draw.current
     if (!near || !width) {
@@ -155,7 +162,7 @@ export function ChatRichReply({ content, fallback, onOpenLarge, openLargeDisable
       return
     }
     schedule.current()
-  }, [near, width, content, isDark])
+  }, [near, width, content, isDark, writing])
   useLayoutEffect(() => () => {
     const state = draw.current
     if (state.timer !== null) window.clearTimeout(state.timer)

@@ -50,68 +50,6 @@ export function supportsWriteDeniedRecovery(version: string | null | undefined):
 }
 
 /**
- * When the desktop app learned to live with the skill files rule (#596): its
- * recovery restores a `chmod +x`, and what running a skill leaves stays out of
- * sync. An older app is refused for those at every sync, holding its other work
- * back, so the server does not apply the rule to it.
- */
-export const SKILL_FILE_RECOVERY_COMMIT_DATE = '20261104203000'
-
-/**
- * Does the skill files rule apply to a push from this build? Yes unless the
- * build says it is older: the opposite default to supportsWriteDeniedRecovery on
- * purpose. No header (a plain `git push`) or an unreadable one means the rule
- * applies, so only a build that announces itself as old is let through, and
- * the rule's hole stays open for those builds until they are updated.
- */
-export function skillFileRuleApplies(version: string | null | undefined): boolean {
-  const parsed = parseClientVersion(version)
-  if (!parsed || !parsed.commitDate) return true
-  return parsed.commitDate >= SKILL_FILE_RECOVERY_COMMIT_DATE
-}
-
-/**
- * When the desktop app learned to live with the default-deny of `.claude/`
- * and `.agents/` (owner/admin only except skill and instruction files): what
- * running a tool leaves anywhere in those folders (`__pycache__`, `.DS_Store`,
- * …) and in Codex's `.agents/skills/` stays out of sync. An older app would
- * share it, be refused, and be refused again at every run of the tool, so the
- * server does not apply that part of the rule to it (its recovery from
- * [PROTECTED_CONFIG] is the same either way). A build committed before the
- * change (UTC, YYYYMMDDHHmmss).
- */
-export const AGENT_CONFIG_RECOVERY_COMMIT_DATE = '20261105044800'
-
-/** Does the default-deny of `.claude/` / `.agents/` apply to a push from this build? Same defaults as skillFileRuleApplies. */
-export function agentConfigRuleApplies(version: string | null | undefined): boolean {
-  const parsed = parseClientVersion(version)
-  if (!parsed || !parsed.commitDate) return true
-  return parsed.commitDate >= AGENT_CONFIG_RECOVERY_COMMIT_DATE
-}
-
-/**
- * When the server began scoping a built-in 「AI の番」 step's record token to its
- * routes (`shared/core/ai-turn-routes.ts`, ai-turns.md). An app built before it
- * may run steps whose tools the table does not know (older step definitions), so
- * its runs are not scoped; a build at or after it is (its steps are checked
- * against the table by client/tests/ai-turn-routes.test.ts). UTC, YYYYMMDDHHmmss.
- * Remove the gate (always apply) once no member runs a build older than this.
- */
-export const AI_TURN_ROUTE_SCOPE_COMMIT_DATE = '20261105104917'
-
-/**
- * Does the route scope apply to a run-bound call from this build? Only when the
- * build says it is at or after AI_TURN_ROUTE_SCOPE_COMMIT_DATE: no header or an
- * unreadable one is an app from before the header, never scoped (released apps
- * keep working; a person with their own token can do what their AI could anyway).
- */
-export function aiTurnRouteScopeApplies(version: string | null | undefined): boolean {
-  const parsed = parseClientVersion(version)
-  if (!parsed || !parsed.commitDate) return false
-  return parsed.commitDate >= AI_TURN_ROUTE_SCOPE_COMMIT_DATE
-}
-
-/**
  * Committer date (UTC, YYYYMMDDHHmmss) of the first main commit whose desktop
  * app handles private folders: several repositories per company (the
  * company repository plus one scope repository per readable private

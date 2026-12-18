@@ -23,6 +23,7 @@ import { Hono } from 'hono'
 import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { ROUTE_EVENTS_PER_TICK } from '../../src/services/outside-works'
+import { CLOCK_POLL_PAGES } from '../../src/services/outside-polls'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 vi.mock('../../src/lib/auth', () => ({
@@ -202,6 +203,30 @@ describe('a work pinned to its subject', () => {
   })
 })
 
+describe("the write's inputs", () => {
+  it("are the plugin's declaration without the two the server fills; closed values and bounds are refused before anything is sent", async () => {
+    const id = await start('T-shape')
+    const shape = await works().writeShape(holder, id)
+    expect(shape.ok, JSON.stringify(shape)).toBe(true)
+    expect(shape.value.inputs).toEqual([
+      { name: 'body', label: '本文', kind: 'text', required: true },
+      { name: 'reply_kind', label: null, kind: 'text', required: false, choices: ['question', 'complaint'] },
+      { name: 'confidence', label: null, kind: 'number', required: false, min: 0, max: 1 },
+      { name: 'is_spam', label: null, kind: 'boolean', required: false },
+    ])
+    expect((await works().writeShape(other, id)).body.code).toBe('WORK_NOT_FOUND')
+    await works().read(holder, AI, id)
+    for (const bad of [{ reply_kind: 'praise' }, { confidence: 1.5 }, { confidence: -0.1 }, { is_spam: 'no' }]) {
+      const r = await works().write(holder, AI, id, { input: { body: 'x', ...bad } })
+      expect(r.ok, JSON.stringify(bad)).toBe(false)
+    }
+    expect(fake.posts).toEqual([])
+    const wrote = await works().write(holder, AI, id, { input: { body: '本文', reply_kind: 'question', confidence: 0.8, is_spam: false } })
+    expect(wrote.value?.outcome, JSON.stringify(wrote)).toBe('drafted')
+    expect(fake.posts.at(-1)?.body).toMatchObject({ reply_kind: 'question', confidence: 0.8, is_spam: false })
+  })
+})
+
 describe('writing safely', () => {
   it('a 429 lets only the very same inputs go again with the same key; other inputs are refused', async () => {
     const id = await start()
@@ -372,6 +397,9 @@ describe('reading the events list', () => {
     fake.expired = true
     expect((await services.outsidePolls.run(owner, BUSINESS, 'events')).value.ended).toBe('cursor-expired')
     expect(cursor()).toBe('c_5')
+    // The failed run is kept (the route would say so: "the server clock reads the events list"); not for the tests after.
+    expect((db.prepare('SELECT ended FROM outside_poll_runs WHERE company_id = ?').get(CO) as Json).ended).toBe('cursor-expired')
+    db.prepare('DELETE FROM outside_poll_runs').run()
     // Owners and admins only.
     expect((await services.outsidePolls.run(holder, BUSINESS, 'events')).kind).toBe('forbidden')
     expect((await services.outsidePolls.run(owner, BUSINESS, 'nothing')).body.code).toBe('POLL_NOT_FOUND')
@@ -436,6 +464,30 @@ describe('from an event to a work', () => {
     thread('T-r1')
     await works().read(holder, AI, made[0].id)
     expect((await works().write(holder, AI, made[0].id, { input: { body: 'A' } })).value.outcome).toBe('drafted')
+  })
+
+  it('the route view says why the AI does not start: the company\'s 自動で進める off, or the member\'s own', async () => {
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    const problem = async () => (await works().routes(owner)).value.routes.find((r: Json) => r.work === 'reply')?.problem
+    expect(await problem()).toBeNull()
+    expect((await services.workSwitches.set(holder, { switch: 'autoRun', on: false })).ok).toBe(true)
+    try {
+      expect(await problem()).toBe('auto-run-member-off')
+      // The routing never looks: the work still goes to its member.
+      event('ev-own-off', { thread_ref: 'T-own-off' })
+      vi.setSystemTime(Date.now() + 10_000)
+      expect(await works().routeEvents(CO)).toBe(1)
+      const real = services.taskSettings.settingsOf
+      const spy = vi.spyOn(services.taskSettings, 'settingsOf').mockImplementation(id => ({ ...real(id), autoRun: { ...real(id).autoRun, enabled: false } }))
+      try {
+        expect(await problem()).toBe('auto-run-company-off')
+      } finally {
+        spy.mockRestore()
+      }
+    } finally {
+      await services.workSwitches.set(holder, { switch: 'autoRun', on: true })
+    }
+    expect(await problem()).toBeNull()
   })
 
   it('turned off, or the responsible member no longer allowed: events wait and the route says why', async () => {
@@ -549,8 +601,11 @@ describe('from an event to a work', () => {
 
 describe("the responsible member's PC runs an event's work", () => {
   let k = 0
-  async function eventWork(subject: string): Promise<string> {
-    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+  async function eventWork(subject: string): Promise<string> { return eventWorkOf('reply', subject) }
+  /** One kind on at a time (an event starts one work): the other is turned off first. */
+  async function eventWorkOf(kind: 'reply' | 'follow_up', subject: string): Promise<string> {
+    await works().setRoute(owner, BUSINESS, kind === 'reply' ? 'follow_up' : 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+    await works().setRoute(owner, BUSINESS, kind, { responsibleUserId: 'ow-holder', enabled: true })
     const id = `ev-pc-${++k}`
     const at = new Date(Date.now() + 1000).toISOString()
     const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
@@ -563,8 +618,9 @@ describe("the responsible member's PC runs an event's work", () => {
     return (db.prepare('SELECT id FROM outside_works WHERE company_id = ? AND event_id = ?').get(CO, id) as Json).id as string
   }
   const claim = (member: Json, workId: string, device = 'device-pc-1') =>
-    services.aiRuns.claimOutsideWork(member, { workId, deviceId: device, conversationId: `conv-${workId}` }, null)
-  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId })
+    works().claim(member, { workId, deviceId: device, conversationId: `conv-${workId}` }, null)
+  // A run's token carries the run's generation it was issued for (here: the run's current one).
+  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId, runGeneration: (db.prepare('SELECT generation FROM ai_runs WHERE id = ?').get(runId) as Json)?.generation ?? null })
   const turnIds = async (member: Json) => (await works().turns(member)).value.turns.map((t: Json) => t.id)
   const workRow = (id: string) => db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
 
@@ -579,16 +635,18 @@ describe("the responsible member's PC runs an event's work", () => {
     expect((await claim(holder, byHand)).body.code).toBe('WORK_NOT_FOUND')
     const claimed = await claim(holder, id)
     expect(claimed.ok, JSON.stringify(claimed)).toBe(true)
+    // The claim answers the write's inputs the app builds the AI's tool from (never the two the server fills).
+    expect(claimed.value.write.inputs.map((i: Json) => i.name)).toEqual(['body', 'reply_kind', 'confidence', 'is_spam'])
     const runId = claimed.value.run.id
     // Held: not listed again, and another PC cannot take it.
     expect(await turnIds(holder)).not.toContain(id)
     expect((await claim(holder, id, 'device-pc-2')).body.code).toBe('RUN_CLAIMED')
     // The run's token reaches the turn start's reads and this work's read / write only.
-    expect(services.aiRuns.routeRefusal(holder, runId, 'GET /types', {}, null)).toBeNull()
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id }, null)).toBeNull()
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: byHand }, null)?.body.code).toBe('NOT_IN_STEP')
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /item', {}, null)?.body.code).toBe('NOT_IN_STEP')
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /plugins/:pluginId/calls/:call', { pluginId: BUSINESS, call: 'read_thread' }, null)?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'GET /types', {})).toBeNull()
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id })).toBeNull()
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: byHand })?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /item', {})?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /plugins/:pluginId/calls/:call', { pluginId: BUSINESS, call: 'read_thread' })?.body.code).toBe('NOT_IN_STEP')
     // Its run reads and drafts; the same run on another work is refused by the calls' gate.
     expect((await works().read(holder, runActor(runId), byHand)).body.code).toBe('NOT_IN_STEP')
     expect((await works().read(holder, runActor(runId), id)).ok).toBe(true)
@@ -619,6 +677,134 @@ describe("the responsible member's PC runs an event's work", () => {
     const c3 = await claim(holder, id2)
     services.aiRuns.finish(holder, c3.value.run.id, { generation: c3.value.run.generation, outcome: 'failed', failure: { class: 'bad-input', code: 'X' } })
     expect(workRow(id2)).toEqual({ state: 'needs_person', stop_code: 'AI_RUN_STOPPED' })
+  })
+
+  it("its run is pinned to the plugin's procedure at the first claim; a claim again keeps it, and refuses once it is not the installed version", async () => {
+    const id = await eventWork('T-pc-proc')
+    const first = await claim(holder, id)
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    const fp = (db.prepare("SELECT fingerprint FROM plugin_installs WHERE company_id = ? AND plugin_id = ?").get(CO, BUSINESS) as Json).fingerprint
+    expect(first.value.run.procedure.pin).toEqual({ source: 'plugin', pluginId: BUSINESS, version: '1.0.0', fingerprint: fp })
+    expect(first.value.procedureFile).toBe('steps/reply.md')
+    // The PC closed: the same run is claimed again on another PC, with the same pin.
+    vi.setSystemTime(Date.now() + 6 * 60_000)
+    const again = await claim(holder, id, 'device-pc-2')
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect(again.value.run.id).toBe(first.value.run.id)
+    expect(again.value.run.procedure.pin).toEqual(first.value.run.procedure.pin)
+    // Pinned to a version that is no longer the installed one: never run on another version — a person looks instead.
+    const stored = JSON.parse((db.prepare('SELECT procedure FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, first.value.run.id) as Json).procedure)
+    db.prepare('UPDATE ai_runs SET procedure = ? WHERE company_id = ? AND id = ?')
+      .run(JSON.stringify({ ...stored, pin: { ...stored.pin, version: '0.9.0' } }), CO, first.value.run.id)
+    vi.setSystemTime(Date.now() + 6 * 60_000)
+    expect((await claim(holder, id, 'device-pc-3')).body.code).toBe('PROCEDURE_UNAVAILABLE')
+    // A kind with no procedure: no pin, no file.
+    const plain = await eventWorkOf('follow_up', 'T-pc-plain')
+    const c = await claim(holder, plain)
+    expect(c.ok, JSON.stringify(c)).toBe(true)
+    expect(c.value.run.procedure.pin).toBeUndefined()
+    expect(c.value.procedureFile).toBeUndefined()
+    // A run first claimed with a procedure, its kind declaring none now (an upgrade took it away): refused, never run
+    // with the fixed lines only. A run first claimed on another version without one: refused the same.
+    const setStored = (runId: string, change: (p: Json) => Json) => {
+      const p = JSON.parse((db.prepare('SELECT procedure FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, runId) as Json).procedure)
+      db.prepare('UPDATE ai_runs SET procedure = ? WHERE company_id = ? AND id = ?').run(JSON.stringify(change(p)), CO, runId)
+    }
+    setStored(c.value.run.id, p => ({ ...p, pin: { ...first.value.run.procedure.pin, version: '0.9.0' } }))
+    vi.setSystemTime(Date.now() + 6 * 60_000)
+    expect((await claim(holder, plain, 'device-pc-2')).body.code).toBe('PROCEDURE_UNAVAILABLE')
+    setStored(c.value.run.id, p => ({ ...p, pin: undefined, plugins: p.plugins.map((x: Json) => (x.id === BUSINESS ? { ...x, version: '0.9.0' } : x)) }))
+    expect((await claim(holder, plain, 'device-pc-2')).body.code).toBe('PROCEDURE_UNAVAILABLE')
+    setStored(c.value.run.id, p => ({ ...p, plugins: p.plugins.map((x: Json) => (x.id === BUSINESS ? { ...x, version: '1.0.0' } : x)) }))
+    expect((await claim(holder, plain, 'device-pc-2')).ok).toBe(true)
+  })
+
+  it("a draft that does not come within 30 minutes of the work's making: the work goes to a person — swept, claimed, written or held", async () => {
+    const MIN = 60_000
+    const state = (id: string) => workRow(id)
+    // Swept: untouched at 29 minutes, a person's at 31 (with its words); a drafted work and a person's own work never.
+    const a = await eventWork('T-wait-a')
+    const drafted = await eventWork('T-wait-drafted')
+    db.prepare("UPDATE outside_works SET state = 'drafted' WHERE company_id = ? AND id = ?").run(CO, drafted)
+    const byHand = await start('T-wait-hand')
+    const made = Date.now()
+    vi.setSystemTime(made + 29 * MIN)
+    await works().routeEvents(CO)
+    expect(state(a)).toMatchObject({ state: 'open' })
+    vi.setSystemTime(made + 31 * MIN)
+    await works().routeEvents(CO)
+    expect(state(a)).toEqual({ state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+    expect(works().list(holder, 'mine').value.works.find((w: Json) => w.id === a).status).toMatch(/30分のうちに下書きができなかった/)
+    expect(state(drafted)).toMatchObject({ state: 'drafted' })
+    expect(state(byHand)).toMatchObject({ state: 'open' })
+    // A person's own work has no wait: they read and write it whenever.
+    expect((await works().read(holder, AI, byHand)).ok).toBe(true)
+    expect((await works().write(holder, AI, byHand, { input: { body: 'あとで' } })).value?.outcome).toBe('drafted')
+
+    // Claimed after it (the sweep has not run yet): refused, and the work is a person's.
+    const b = await eventWork('T-wait-b')
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    expect((await claim(holder, b)).body.code).toBe('WORK_DRAFT_WAIT_OVER')
+    expect(state(b)).toMatchObject({ state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+
+    // Held by a run claimed late (20 minutes in): at 31 minutes a new draft is not sent, nothing reaches the service.
+    const c = await eventWork('T-wait-c')
+    vi.setSystemTime(Date.now() + 20 * MIN)
+    const held = await claim(holder, c)
+    expect(held.ok, JSON.stringify(held)).toBe(true)
+    expect((await works().read(holder, runActor(held.value.run.id), c)).ok).toBe(true)
+    // The app renews its hold every few minutes, as it does.
+    for (const step of [4, 4, 3]) {
+      vi.setSystemTime(Date.now() + step * MIN)
+      if (step !== 3) expect(services.aiRuns.renew(holder, held.value.run.id, { generation: held.value.run.generation }).ok).toBe(true)
+    }
+    const posts = fake.posts.length
+    expect((await works().write(holder, runActor(held.value.run.id), c, { input: { body: 'おそい' } })).body.code).toBe('WORK_DRAFT_WAIT_OVER')
+    expect(fake.posts).toHaveLength(posts)
+    expect(state(c)).toMatchObject({ state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+    // Its run's renew is refused now: the app stops its AI.
+    expect(services.aiRuns.renew(holder, held.value.run.id, { generation: held.value.run.generation }).body.code).toBe('WORK_NOT_OPEN')
+  })
+
+  it('a draft left being sent by a stopped server, past the wait: looked up by its key, never sent again; a run ending meanwhile leaves it', async () => {
+    const MIN = 60_000
+    const pendingWrite = (id: string, subject: string) => db.prepare(`INSERT INTO outside_work_writes (id, company_id, work_id, attempt, version, body_hash, state, created_at)
+      VALUES (?, ?, ?, 0, 'v1', 'h', 'pending', ?)`).run(keyOf(id, 'v1', 0), CO, id, new Date().toISOString()) && subject
+    const applied = await eventWork('T-pend-a')
+    const unknown = await eventWork('T-pend-u')
+    pendingWrite(applied, 'T-pend-a')
+    pendingWrite(unknown, 'T-pend-u')
+    fake.drafts.set(keyOf(applied, 'v1', 0), { hash: 'x', ref: 'D-9' })
+    // A run of a work with a write being sent ends: the work is left for that write to settle.
+    const held = await claim(holder, unknown)
+    expect(held.ok, JSON.stringify(held)).toBe(true)
+    expect(services.aiRuns.finish(holder, held.value.run.id, { generation: held.value.run.generation, outcome: 'done' }).ok).toBe(true)
+    expect(workRow(unknown)).toMatchObject({ state: 'open' })
+    // Before the wait: nothing looked up.
+    await works().routeEvents(CO)
+    expect([workRow(applied).state, workRow(unknown).state]).toEqual(['open', 'open'])
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    // A claim past the wait is refused, but the work whose draft is being sent stays for that write to settle.
+    expect((await claim(holder, applied, 'device-pc-9')).body.code).toBe('WORK_DRAFT_WAIT_OVER')
+    expect(workRow(applied)).toMatchObject({ state: 'open' })
+    const posts = fake.posts.length
+    await works().routeEvents(CO)
+    expect(workRow(applied)).toMatchObject({ state: 'drafted' })
+    expect(workRow(unknown)).toEqual({ state: 'needs_person', stop_code: 'unknown-result' })
+    expect(fake.posts).toHaveLength(posts)
+    // Sent on an account the connector is no longer connected to: never asked on the new one, a person looks.
+    const like = db.prepare('SELECT * FROM outside_works WHERE company_id = ? AND id = ?').get(CO, applied) as Json
+    const moved = 'ow-old-account'
+    const row = { ...like, id: moved, subject: 'T-pend-m', connection_id: 'an-old-connection', state: 'open', stop_code: null, event_id: null, created_at: new Date().toISOString() }
+    db.prepare(`INSERT INTO outside_works (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    // Made by an event (the wait applies): its event id is set apart from the other works'.
+    db.prepare("UPDATE outside_works SET event_id = 'ev-old-account' WHERE company_id = ? AND id = ?").run(CO, moved)
+    pendingWrite(moved, 'T-pend-m')
+    fake.drafts.set(keyOf(moved, 'v1', 0), { hash: 'x', ref: 'D-10' })
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    await works().routeEvents(CO)
+    expect(workRow(moved)).toEqual({ state: 'needs_person', stop_code: 'unknown-result' })
+    expect((db.prepare('SELECT state, code FROM outside_work_writes WHERE company_id = ? AND work_id = ?').get(CO, moved) as Json)).toEqual({ state: 'unknown', code: 'connection-changed' })
   })
 
   it('a work closed by a person while its run holds it: the renew is refused (the app stops its AI) and nothing more goes through', async () => {
@@ -699,7 +885,7 @@ describe("an outside work's limits: the day's cap and the run's time", () => {
       expect(services.aiRuns.renew(holder, runId, { generation: 1 }).ok).toBe(true)
     }
     vi.setSystemTime(Date.now() + 4 * 60_000)
-    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id }, null)?.body.code).toBe('NOT_IN_STEP')
+    expect(services.aiRuns.routeRefusal(holder, runId, 'POST /outside-works/:workId/read', { workId: id })?.body.code).toBe('NOT_IN_STEP')
     expect(services.aiRuns.renew(holder, runId, { generation: 1 }).body.code).toBe('WORK_TIME_LIMIT')
     const row = db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
     expect(row).toEqual({ state: 'needs_person', stop_code: 'TIME_LIMIT' })
@@ -722,5 +908,428 @@ describe("an outside work's limits: the day's cap and the run's time", () => {
     vi.setSystemTime(Date.now() + 16 * 60_000)
     expect((await services.aiRuns.claimOutsideWork(holder, { workId: id3, deviceId: 'device-time-2', conversationId: 'conv-time-4' }, null)).body.code).toBe('WORK_TIME_LIMIT')
     expect(db.prepare('SELECT state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id3)).toEqual({ state: 'needs_person', stop_code: 'TIME_LIMIT' })
+  })
+})
+
+describe('the server clock reads the events list', () => {
+  const env = (id: string) => ({ id, version: 1, type: 'mail_arrived', occurred_at: new Date(Date.now() + 60_000).toISOString(), data: { thread_ref: `T-clock-${id}` } })
+  const kept = () => (db.prepare("SELECT COUNT(*) AS n FROM outside_events WHERE company_id = ? AND external_id LIKE 'clk-%'").get(CO) as Json).n
+  const problem = async () => (await works().routes(owner)).value.routes.find((r: Json) => r.work === 'reply')?.problem
+
+  it('reads a due poll a few pages a tick, never again before its every; a failure shows on the route until a run ends well; nothing without a kind on', async () => {
+    for (const t of ['outside_events', 'outside_poll_cursors', 'outside_poll_runs']) db.prepare(`DELETE FROM ${t}`).run()
+    await works().setRoute(owner, BUSINESS, 'follow_up', { responsibleUserId: 'ow-holder', enabled: false })
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+    expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    fake.events = Array.from({ length: 8 }, (_, i) => env(`clk-${i}`))
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    // A few pages a tick (the fake answers 2 a page): the rest next time.
+    expect(kept()).toBe(2 * CLOCK_POLL_PAGES)
+    // Not due again before the poll's `every` (15 minutes), whatever the run's end.
+    expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    vi.setSystemTime(Date.now() + 14 * 60_000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    vi.setSystemTime(Date.now() + 61_000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(kept()).toBe(8)
+    expect(await problem()).toBeNull()
+    // The service refuses (an expired cursor): told on the route, tried again at the next `every`, nothing reset.
+    fake.expired = true
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(await problem()).toBe('poll-failed')
+    fake.expired = false
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(await problem()).toBeNull()
+    // An admin's run counts as the last run too.
+    expect((await services.outsidePolls.run(owner, BUSINESS, 'events')).ok).toBe(true)
+    vi.setSystemTime(Date.now() + 60_000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(0)
+    // Thrown half-way (here: the plugin check before a page): recorded as a failed run, shown, the error goes on.
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    const realActive = services.plugins.active
+    const spy = vi.spyOn(services.plugins, 'active')
+      .mockImplementationOnce((...a: Parameters<typeof realActive>) => realActive.apply(services.plugins, a))
+      .mockImplementationOnce(async () => { throw new Error('store went away') })
+    await expect(services.outsidePolls.runDue(CO)).rejects.toThrow('store went away')
+    spy.mockRestore()
+    expect(await problem()).toBe('poll-failed')
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    expect(await services.outsidePolls.runDue(CO)).toBe(1)
+    expect(await problem()).toBeNull()
+    // Two at once (a slow tick and the next): one reads, the other does nothing.
+    vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+    const both = await Promise.all([services.outsidePolls.runDue(CO), services.outsidePolls.runDue(CO)])
+    expect(both.sort()).toEqual([0, 1])
+  })
+
+  it("途中から: an event that happened before the kind was turned on never starts a work, however late it comes in", async () => {
+    db.prepare('DELETE FROM outside_events').run()
+    await works().setRoute(owner, BUSINESS, 'follow_up', { responsibleUserId: 'ow-holder', enabled: false })
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    const add = (id: string, occurred: number, received: number) => db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint,
+      connection_id, endpoint_id, external_id, envelope_version, type, occurred_at, received_at, fields) VALUES (?, ?, 'sample-inbox', '1.0.0', 'f', ?, NULL, ?, 1, 'mail_arrived', ?, ?, ?)`)
+      .run(id, CO, conn, id, new Date(occurred).toISOString(), new Date(received).toISOString(), JSON.stringify({ thread_ref: `T-${id}` }))
+    const on = Date.now()
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    // Received before it was turned on: never looked at (as before).
+    add('mid-early', on - 3_600_000, on - 60_000)
+    // Received after (a poll's later page), but it happened outside before: set aside.
+    add('mid-old', on - 3_600_000, on + 5_000)
+    // Happened after it was turned on: a work.
+    add('mid-new', on + 1_000, on + 5_000)
+    vi.setSystemTime(on + 10_000)
+    await works().routeEvents(CO)
+    const state = (id: string) => (db.prepare('SELECT state FROM outside_events WHERE company_id = ? AND id = ?').get(CO, id) as Json).state
+    expect([state('mid-early'), state('mid-old'), state('mid-new')]).toEqual(['received', 'before-start', 'routed'])
+    expect((db.prepare("SELECT COUNT(*) AS n FROM outside_works WHERE company_id = ? AND subject IN ('T-mid-old', 'T-mid-early')").get(CO) as Json).n).toBe(0)
+    // Turned off and on again: what happened while it was off is set aside the same way.
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+    const off = Date.now()
+    vi.setSystemTime(off + 60_000)
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    add('mid-while-off', off + 30_000, off + 70_000)
+    vi.setSystemTime(off + 80_000)
+    await works().routeEvents(CO)
+    expect(state('mid-while-off')).toBe('before-start')
+    // Turned off and on while the routing waited for the plugin: that tick leaves the kind alone (its time to start
+    // from is no longer the one it read), so nothing that happened before the new time becomes a work.
+    const t = Date.now()
+    add('mid-race', t + 1_000, t + 2_000)
+    vi.setSystemTime(t + 3_000)
+    const realActive = services.plugins.active
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementationOnce(async (...a: Parameters<typeof realActive>) => {
+      await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: false })
+      vi.setSystemTime(t + 10_000)
+      await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+      return realActive.apply(services.plugins, a)
+    })
+    await works().routeEvents(CO)
+    spy.mockRestore()
+    expect(state('mid-race')).toBe('received')
+    // The next tick: received before the new time, so never looked at (as `mid-early`); no work either way.
+    await works().routeEvents(CO)
+    expect(state('mid-race')).toBe('received')
+    expect((db.prepare("SELECT COUNT(*) AS n FROM outside_works WHERE company_id = ? AND subject = 'T-mid-race'").get(CO) as Json).n).toBe(0)
+  })
+})
+
+describe('the outcome counts', () => {
+  it('counts the event-started works made each company day as they stand now, per kind; never a person; owners / admins only', async () => {
+    db.prepare('DELETE FROM outside_work_writes').run()
+    db.prepare('DELETE FROM outside_works').run()
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    let k = 0
+    const work = (state: string, stopCode: string | null, createdAt: number, opts: { event?: boolean; claimed?: boolean; kind?: string } = {}) => {
+      const id = `ow-count-${++k}`
+      db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, stop_code, seen_version, attempt,
+        created_at, created_by, updated_at, event_id, closed_by, closed_at) VALUES (?, ?, ?, ?, ?, 'ow-holder', ?, ?, ?, NULL, 0, ?, ?, ?, ?, NULL, NULL)`)
+        .run(id, CO, BUSINESS, opts.kind ?? 'reply', `T-count-${k}`, conn, state, stopCode, new Date(createdAt).toISOString(), opts.event === false ? 'person' : 'event',
+          new Date(createdAt).toISOString(), opts.event === false ? null : `ev-count-${k}`)
+      if (opts.claimed) {
+        db.prepare(`INSERT INTO ai_runs (id, company_id, record_id, subject_kind, step, user_id, state, generation, attempts, created_at, updated_at, closed_at)
+          VALUES (?, ?, ?, 'outside-work', 'outside-work', 'ow-holder', 'done', 1, 0, ?, ?, ?)`).run(`run-count-${k}`, CO, id, new Date(createdAt).toISOString(), new Date(createdAt).toISOString(), new Date(createdAt).toISOString())
+      }
+      return id
+    }
+    // Company days in Japan time: 2026-12-10 and 2026-12-11.
+    vi.setSystemTime(Date.UTC(2026, 11, 11, 3, 0, 0))
+    const dayBefore = Date.UTC(2026, 11, 10, 1, 0, 0)
+    const today = Date.UTC(2026, 11, 11, 1, 0, 0)
+    work('drafted', null, dayBefore, { claimed: true })
+    work('needs_person', 'DRAFT_WAIT_OVER', dayBefore)
+    work('needs_person', 'DRAFT_WAIT_OVER', dayBefore, { claimed: true })
+    work('closed', 'THREAD_REPLIED', today)
+    work('closed', null, today)
+    work('open', null, today)
+    work('needs_person', 'INVALID_INPUT', today, { claimed: true, kind: 'follow_up' })
+    // A person's own work is not one that came from outside: not counted.
+    work('drafted', null, today, { event: false })
+    // Before the window: not counted.
+    work('drafted', null, Date.UTC(2026, 10, 20, 1, 0, 0))
+
+    const r = await services.outsideWorkCounts.counts(owner, '2')
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.days).toEqual(['2026-12-10', '2026-12-11'])
+    const reply = r.value.kinds.find((x: Json) => x.work === 'reply')
+    expect(reply.label).toBe('返事の下書き')
+    expect(reply.total).toEqual({
+      done: { drafted: 1 }, to_person: { not_taken: 1, no_draft_in_time: 1, no_reason: 1 }, stopped: { handled_outside: 1 }, waiting: { open: 1 },
+    })
+    expect(reply.byDay['2026-12-10']).toEqual({ done: { drafted: 1 }, to_person: { not_taken: 1, no_draft_in_time: 1 } })
+    expect(r.value.kinds.find((x: Json) => x.work === 'follow_up').total).toEqual({ to_person: { refused: 1 } })
+    // 「片付け」 keeps the state it closed from: a stop stays a stop even once the declaration is no longer known.
+    const stoppedThen = work('stopped', 'THREAD_CLOSED', today, { claimed: true })
+    expect((await works().close(owner, stoppedThen)).ok).toBe(true)
+    expect((db.prepare('SELECT closed_from FROM outside_works WHERE company_id = ? AND id = ?').get(CO, stoppedThen) as Json).closed_from).toBe('stopped')
+    const after = await services.outsideWorkCounts.counts(owner, '2')
+    expect(after.value.kinds.find((x: Json) => x.work === 'reply').total.stopped).toEqual({ handled_outside: 2 })
+    // Nothing about a person or a subject in the answer.
+    expect(JSON.stringify(r.value)).not.toMatch(/ow-holder|T-count/)
+    // Owners / admins only; days a whole number 1–31.
+    expect((await services.outsideWorkCounts.counts(holder, '2')).kind).toBe('forbidden')
+    for (const bad of ['0', '32', '1.5', 'x', '-1']) expect((await services.outsideWorkCounts.counts(owner, bad)).kind).toBe('bad-request')
+    expect((await services.outsideWorkCounts.counts(owner, undefined)).value.days).toHaveLength(14)
+  })
+})
+
+describe('the handover: an ordered list, the next one may take an untaken work after a wait', () => {
+  const B = { companyId: CO, userId: 'ow-b', role: 'member' }
+  const C = { companyId: CO, userId: 'ow-c', role: 'member' }
+  const MIN = 60_000
+  let k = 0
+  beforeAll(async () => {
+    for (const u of ['ow-b', 'ow-c']) db.prepare('INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, 'member', ts(), ts())
+    expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: ['ow-holder', 'ow-b', 'ow-c'] })).ok).toBe(true)
+  })
+  const route = (over: Json = {}) => works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: ['ow-b', 'ow-c'], handoverMinutes: 5, enabled: true, ...over })
+  async function listed(subject: string): Promise<string> {
+    await works().setRoute(owner, BUSINESS, 'follow_up', { responsibleUserId: 'ow-holder', enabled: false })
+    expect((await route()).ok).toBe(true)
+    const id = `ev-ho-${++k}`
+    const at = new Date(Date.now() + 1000).toISOString()
+    const conn = (db.prepare("SELECT connection_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-inbox'").get(CO) as Json).connection_id
+    db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+      envelope_version, type, occurred_at, received_at, fields) VALUES (?, ?, 'sample-inbox', '1.0.0', 'f', ?, NULL, ?, 1, 'mail_arrived', ?, ?, ?)`)
+      .run(id, CO, conn, id, at, at, JSON.stringify({ thread_ref: subject }))
+    vi.setSystemTime(Date.now() + 10_000)
+    await works().routeEvents(CO)
+    thread(subject)
+    // The work the event went to (a new one, or the open one it joined).
+    return (db.prepare('SELECT routed_work_id FROM outside_events WHERE company_id = ? AND id = ?').get(CO, id) as Json).routed_work_id as string
+  }
+  const claim = (member: Json, workId: string, device = `dev-${member.userId}`) => works().claim(member, { workId, deviceId: device, conversationId: `conv-${member.userId}-${workId}` }, null)
+  const turnIds = async (member: Json) => (await works().turns(member)).value.turns.map((t: Json) => t.id)
+  const row = (id: string) => db.prepare('SELECT responsible_user_id AS who, taken_rank AS rank, taken_at AS at, state, stop_code FROM outside_works WHERE company_id = ? AND id = ?').get(CO, id) as Json
+  // A run's token carries the run's generation it was issued for (here: the run's current one).
+  const runActor = (runId: string) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-run', runId, runGeneration: (db.prepare('SELECT generation FROM ai_runs WHERE id = ?').get(runId) as Json)?.generation ?? null })
+
+  it('the route keeps up to two backups and a wait of 1–10 minutes; every one of them must be allowed the read', async () => {
+    expect((await route({ backupUserIds: ['ow-holder'] })).body.code).toBe('BACKUPS_INVALID')
+    expect((await route({ backupUserIds: ['ow-b', 'ow-b'] })).body.code).toBe('BACKUPS_INVALID')
+    expect((await route({ backupUserIds: ['ow-b', 'ow-c', 'ow-other'] })).body.code).toBe('BACKUPS_INVALID')
+    for (const m of [0, 11, 2.5]) expect((await route({ handoverMinutes: m })).body.code).toBe('HANDOVER_MINUTES_INVALID')
+    expect((await route({ backupUserIds: ['ow-b', 'ow-other'] })).body.code).toBe('BACKUP_NOT_ALLOWED')
+    const saved = await route()
+    expect(saved.value.routes.find((r: Json) => r.work === 'reply')).toMatchObject({ backupUserIds: ['ow-b', 'ow-c'], handoverMinutes: 5, problem: null })
+    // Left out (an older admin page): kept as they are.
+    const older = await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', enabled: true })
+    expect(older.value.routes.find((r: Json) => r.work === 'reply')).toMatchObject({ backupUserIds: ['ow-b', 'ow-c'], handoverMinutes: 5 })
+    // Another owner / admin's change while this save waited for the plugin: refused, never overwritten without a word.
+    const realActive = services.plugins.active
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementationOnce(async (...a: Parameters<typeof realActive>) => {
+      vi.setSystemTime(Date.now() + 1000)
+      expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: ['ow-c'], enabled: true })).ok).toBe(true)
+      return realActive.apply(services.plugins, a)
+    })
+    expect((await route()).body.code).toBe('ROUTE_CHANGED')
+    spy.mockRestore()
+    expect((await works().routes(owner)).value.routes.find((r: Json) => r.work === 'reply').backupUserIds).toEqual(['ow-c'])
+    expect((await route()).ok).toBe(true)
+        // An older page naming a backup as the responsible member: refused, never trimmed without a word.
+    expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-b', enabled: true })).body.code).toBe('BACKUPS_INVALID')
+  })
+
+  it('time alone widens the list: the first at once, the second after the wait, the third after two; the first to claim takes it, once', async () => {
+    const id = await listed('T-ho-a')
+    expect(await turnIds(holder)).toContain(id)
+    expect(await turnIds(B)).not.toContain(id)
+    expect((await claim(B, id)).body.code).toBe('WORK_NOT_FOUND')
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    expect(await turnIds(B)).toContain(id)
+    expect(await turnIds(C)).not.toContain(id)
+    // The backup's list names no other candidate.
+    expect(JSON.stringify((await works().turns(B)).value.turns.find((x: Json) => x.id === id))).not.toContain('ow-holder')
+    const taken = await claim(B, id)
+    expect(taken.ok, JSON.stringify(taken)).toBe(true)
+    expect(row(id)).toMatchObject({ who: 'ow-b', rank: 2, state: 'open' })
+    // Taken: it is B's now. The first and the third learn nothing of B's run and change nothing.
+    for (const m of [holder, C]) {
+      const r = await claim(m, id)
+      expect(r.body).toEqual({ error: expect.any(String), code: 'WORK_NOT_FOUND' })
+    }
+    expect(await turnIds(holder)).not.toContain(id)
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    expect(await turnIds(C)).not.toContain(id)
+    // The view says who took it (the rank) and when.
+    expect(works().list(owner, 'all').value.works.find((w: Json) => w.id === id)).toMatchObject({ handover: true, takenRank: 2 })
+  })
+
+  it('two candidates at once: the one who loses learns nothing of the winner\'s run and changes nothing', async () => {
+    const id = await listed('T-ho-race')
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    const realActive = services.plugins.active
+    let won: Json = null
+    // While B's claim waits for the plugin (after its own checks), the first candidate claims and takes the work.
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementationOnce(async (...a: Parameters<typeof realActive>) => {
+      won = await claim(holder, id)
+      return realActive.apply(services.plugins, a)
+    })
+    const lost = await claim(B, id)
+    spy.mockRestore()
+    expect(won.ok, JSON.stringify(won)).toBe(true)
+    expect(lost.body).toEqual({ error: expect.any(String), code: 'WORK_NOT_FOUND' })
+    expect(row(id)).toMatchObject({ who: 'ow-holder', rank: 1 })
+    const runs = db.prepare("SELECT user_id, state, generation FROM ai_runs WHERE company_id = ? AND subject_kind = 'outside-work' AND record_id = ?").all(CO, id) as Json[]
+    expect(runs).toEqual([{ user_id: 'ow-holder', state: 'running', generation: 1 }])
+  })
+
+  it('before it is taken no one reads or writes it by hand; after, only the one who took it, through their own run', async () => {
+    const id = await listed('T-ho-rw')
+    // The first candidate is its responsible member until someone takes it, but has not taken it.
+    expect((await works().read(holder, HUMAN, id)).body.code).toBe('NOT_IN_STEP')
+    expect((await works().read(holder, AI, id)).body.code).toBe('NOT_IN_STEP')
+    const taken = await claim(holder, id)
+    expect(taken.ok).toBe(true)
+    expect((await works().read(holder, HUMAN, id)).body.code).toBe('NOT_IN_STEP')
+    expect((await works().read(holder, runActor(taken.value.run.id), id)).ok).toBe(true)
+    expect((await works().write(holder, runActor(taken.value.run.id), id, { input: { body: '下書き' } })).value.outcome).toBe('drafted')
+    expect(row(id)).toMatchObject({ who: 'ow-holder', rank: 1, state: 'drafted' })
+  })
+
+  it('a member absent today (「代わりの人」) is skipped at once; one no longer allowed the read is skipped too', async () => {
+    const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)
+    db.prepare(`INSERT INTO member_absences (company_id, id, user_id, from_day, until_day, delegate_id, set_by, set_at) VALUES (?, 'abs-ho', 'ow-holder', ?, ?, 'ow-other', 'ow-owner', ?)`)
+      .run(CO, today, today, new Date().toISOString())
+    const id = await listed('T-ho-away')
+    // The first is away: the second may take it from the start; the absent one may not.
+    expect(await turnIds(B)).toContain(id)
+    expect((await claim(holder, id)).body.code).toBe('WORK_NOT_FOUND')
+    db.prepare("DELETE FROM member_absences WHERE company_id = ? AND id = 'abs-ho'").run(CO)
+    // The second no longer allowed the read: the third moves up to the second's place (after one wait).
+    const id2 = await listed('T-ho-role')
+    expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: ['ow-holder', 'ow-c'] })).ok).toBe(true)
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    expect(await turnIds(C)).toContain(id2)
+    expect((await claim(B, id2)).body.code).toBe('WORK_NOT_FOUND')
+    expect((await services.pluginRoles.assign(owner, BUSINESS, 'support', { userIds: ['ow-holder', 'ow-b', 'ow-c'] })).ok).toBe(true)
+  })
+
+  it('a later event about the same inquiry joins the work whoever took it; past the 30-minute wait no one takes it and it stays with the first', async () => {
+    const id = await listed('T-ho-join')
+    vi.setSystemTime(Date.now() + 5 * MIN)
+    expect((await claim(B, id)).ok).toBe(true)
+    const again = await listed('T-ho-join')
+    expect(again).toBe(id)
+    const late = await listed('T-ho-late')
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    expect((await claim(C, late)).body.code).toBe('WORK_DRAFT_WAIT_OVER')
+    await works().routeEvents(CO)
+    expect(row(late)).toMatchObject({ who: 'ow-holder', rank: null, state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+    // The first away today: an untaken work past the wait goes to the first who counts now, at their rank.
+    const away = await listed('T-ho-late-away')
+    const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)
+    db.prepare(`INSERT INTO member_absences (company_id, id, user_id, from_day, until_day, delegate_id, set_by, set_at) VALUES (?, 'abs-ho2', 'ow-holder', ?, ?, 'ow-other', 'ow-owner', ?)`)
+      .run(CO, today, today, new Date().toISOString())
+    vi.setSystemTime(Date.now() + 31 * MIN)
+    await works().routeEvents(CO)
+    db.prepare("DELETE FROM member_absences WHERE company_id = ? AND id = 'abs-ho2'").run(CO)
+    expect(row(away)).toMatchObject({ who: 'ow-b', rank: 2, state: 'needs_person', stop_code: 'DRAFT_WAIT_OVER' })
+  })
+
+  it('the table refuses any other change of who is responsible: a taken work, a work with one member, a wrong rank', async () => {
+    const id = await listed('T-ho-trig')
+    const update = (sql: string, ...args: unknown[]) => () => db.prepare(sql).run(...args)
+    expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 1 WHERE company_id = ? AND id = ?', 'ow-b', ts(), CO, id)).toThrow()
+    expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 2 WHERE company_id = ? AND id = ?', 'ow-other', ts(), CO, id)).toThrow()
+    expect(update('UPDATE outside_works SET candidates = ? WHERE company_id = ? AND id = ?', '["ow-other"]', CO, id)).toThrow()
+    expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 2 WHERE company_id = ? AND id = ?', 'ow-b', ts(), CO, id)).not.toThrow()
+    expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 3 WHERE company_id = ? AND id = ?', 'ow-c', ts(), CO, id)).toThrow()
+    expect(update('UPDATE outside_works SET taken_at = NULL, taken_rank = NULL WHERE company_id = ? AND id = ?', CO, id)).toThrow()
+    // A work is made untaken, under its first candidate.
+    const insert = (who: string, taken: string | null, rankToo = true) => () => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state,
+      attempt, created_at, created_by, updated_at, event_id, candidates, handover_minutes, taken_at, taken_rank) VALUES (?, ?, ?, 'reply', 'T-ins', ?, 'c', 'open', 0, ?, 'event', ?, NULL, ?, 5, ?, ?)`)
+      .run(`ow-ins-${who}-${taken ?? 'n'}-${rankToo}`, CO, BUSINESS, who, ts(), ts(), '["ow-holder","ow-b"]', taken, taken && rankToo ? 1 : null)
+    expect(insert('ow-b', null)).toThrow()
+    expect(insert('ow-holder', ts())).toThrow()
+    expect(insert('ow-holder', ts(), false)).toThrow()
+    expect(insert('ow-holder', null)).not.toThrow()
+    // A work with one member (no candidates) never changes its responsible member.
+    await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'ow-holder', backupUserIds: [], enabled: true })
+    const single = await listed('T-ho-single').catch(() => null)
+    void single
+    const one = db.prepare("SELECT id FROM outside_works WHERE company_id = ? AND candidates IS NULL AND state = 'open' LIMIT 1").get(CO) as Json | undefined
+    if (one) expect(update('UPDATE outside_works SET responsible_user_id = ?, taken_at = ?, taken_rank = 1 WHERE company_id = ? AND id = ?', 'ow-b', ts(), CO, one.id)).toThrow()
+  })
+})
+
+
+describe('the admin pages read one plugin\'s share (管理画面の整理 段0)', () => {
+  const at = (i: number) => new Date(Date.UTC(2026, 10, 1) + i * 1000).toISOString()
+  const otherWork = (i: number) => db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, attempt, created_at, created_by, updated_at)
+    VALUES (?, ?, 'another-desk', 'reply', ?, 'ow-holder', 'conn-x', 'open', 0, ?, 'ow-holder', ?)`).run(`zz-other-${String(i).padStart(3, '0')}`, CO, `S-${i}`, at(i >> 1), at(i >> 1))
+  const otherEvent = (i: number) => db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+    envelope_version, type, occurred_at, received_at, fields, state) VALUES (?, ?, 'another-inbox', '1.0.0', 'f', 'conn-x', NULL, ?, 1, 'mail_arrived', ?, ?, '{}', 'received')`)
+    .run(`ev-other-${i}`, CO, `x-${i}`, at(i), at(i))
+
+  it("a business's works are narrowed before the page is cut, so 100 newer works of another business never hide them; the next page follows on", async () => {
+    // Made in the clock's past (November), so the 150 rows of another business below are all newer than this one.
+    vi.setSystemTime(Date.UTC(2026, 9, 1))
+    const mine = await start('T-admin-page')
+    vi.setSystemTime(Date.UTC(2026, 11, 1, 0, 0, 0) + minute * 61_000)
+    // Two works at each time: the page's cut falls between two of the same time, so the id decides (none lost, none twice).
+    for (let i = 0; i < 150; i++) otherWork(i)
+    const everyone = works().list(owner, 'all')
+    expect(everyone.ok).toBe(true)
+    expect(everyone.value.works.map((w: Json) => w.id)).not.toContain(mine)
+    const first = works().list(owner, 'all', { pluginId: 'another-desk' })
+    expect(first.value.works).toHaveLength(100)
+    expect(first.value.works.every((w: Json) => w.pluginId === 'another-desk')).toBe(true)
+    const second = works().list(owner, 'all', { pluginId: 'another-desk', before: first.value.nextBefore })
+    expect(second.value.works).toHaveLength(50)
+    expect(second.value.nextBefore).toBeNull()
+    expect(new Set([...first.value.works, ...second.value.works].map((w: Json) => w.id)).size).toBe(150)
+    const desk = works().list(owner, 'all', { pluginId: BUSINESS })
+    expect(desk.value.works.map((w: Json) => w.id)).toContain(mine)
+    expect(desk.value.works.every((w: Json) => w.pluginId === BUSINESS)).toBe(true)
+    // Narrowing never widens: a member's `mine` with a plugin is still their own only, `all` still owners / admins.
+    expect(works().list(other, 'mine', { pluginId: BUSINESS }).value.works).toEqual([])
+    expect(works().list(other, 'all', { pluginId: BUSINESS })).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(works().list(owner, 'all', { pluginId: 'Bad Id' })).toMatchObject({ ok: false, kind: 'bad-request' })
+    expect(works().list(owner, 'all', { before: 'yesterday' })).toMatchObject({ ok: false, kind: 'bad-request' })
+    db.prepare("DELETE FROM outside_works WHERE plugin_id = 'another-desk'").run()
+  })
+
+  it("a connector's events are narrowed before the page of 50 is cut; its endpoint only; owners / admins only", async () => {
+    // An older event of the installed connector (received in October), then 60 newer ones of another connector.
+    db.prepare(`INSERT INTO outside_events (id, company_id, plugin_id, plugin_version, plugin_fingerprint, connection_id, endpoint_id, external_id,
+      envelope_version, type, occurred_at, received_at, fields, state) VALUES ('ev-mine', ?, 'sample-inbox', '1.0.0', 'f', 'conn-y', NULL, 'evt-admin-page', 1,
+      'mail_arrived', '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z', '{}', 'received')`).run(CO)
+    for (let i = 0; i < 60; i++) otherEvent(i)
+    const endpoint = await services.webhooks.create(owner, { pluginId: 'sample-inbox' })
+    expect(endpoint.ok, JSON.stringify(endpoint)).toBe(true)
+    const everyone = await services.webhooks.list(owner)
+    expect(everyone.value.events.map((e: Json) => e.externalId)).not.toContain('evt-admin-page')
+    const inbox = await services.webhooks.list(owner, { pluginId: 'sample-inbox' })
+    expect(inbox.value.events.map((e: Json) => e.externalId)).toContain('evt-admin-page')
+    expect(inbox.value.events.every((e: Json) => e.pluginId === 'sample-inbox')).toBe(true)
+    expect(inbox.value.endpoints.map((e: Json) => e.pluginId)).toEqual(['sample-inbox'])
+    const another = await services.webhooks.list(owner, { pluginId: 'another-inbox' })
+    expect(another.value.events).toHaveLength(50)
+    expect(another.value.endpoints).toEqual([])
+    const page2 = await services.webhooks.list(owner, { pluginId: 'another-inbox', before: another.value.nextBefore })
+    expect(page2.value.events).toHaveLength(10)
+    expect(page2.value.events.every((e: Json) => e.pluginId === 'another-inbox')).toBe(true)
+    expect(await services.webhooks.list(holder, { pluginId: 'sample-inbox' })).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(await services.webhooks.list(owner, { pluginId: '../x' })).toMatchObject({ ok: false, kind: 'bad-request' })
+    db.prepare("DELETE FROM outside_events WHERE plugin_id = 'another-inbox' OR id = 'ev-mine'").run()
+    db.prepare('DELETE FROM webhook_endpoints WHERE id = ?').run(endpoint.value.endpoint.id)
+  })
+
+  it("the versions say how a connector's events come and what a business's works start on, from the declaration", async () => {
+    const listed = (await services.plugins.list(owner)).value.plugins as Json[]
+    const inbox = listed.find(p => p.id === 'sample-inbox').versions[0]
+    expect(inbox.intake).toEqual({ webhook: true, polls: [{ name: 'events', every: '15m' }] })
+    expect(inbox.works).toEqual([])
+    const desk = listed.find(p => p.id === BUSINESS).versions[0]
+    expect(desk.intake).toBeUndefined()
+    expect(desk.requiresReadScope).toBe(false)
+    expect(desk.works).toEqual([
+      { name: 'reply', label: '返事の下書き', startOn: ['mail_arrived'] },
+      { name: 'follow_up', label: '追いかけの下書き', startOn: ['mail_arrived'] },
+    ])
   })
 })

@@ -6,13 +6,13 @@ import type { BundleChoice } from '../../../shared/tasks'
 const fold = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\u3000・、。,.\-－ー（）()「」『』［］[\]]/g, '')
 
 /** Runs of 2+ characters of `name` (its "words" without a dictionary): どれか1つでも含めば似ている. */
-function pieces(name: string): string[] {
+export function namePieces(name: string): string[] {
   const words = name.normalize('NFKC').split(/[\s\u3000・、。,（）()「」『』［］[\]\-－]+/).map(fold).filter(w => w.length >= 2)
   return [...new Set(words)]
 }
 
 export function similarBundles(name: string, choices: readonly BundleChoice[], max = 3): BundleChoice[] {
-  const ws = pieces(name)
+  const ws = namePieces(name)
   if (ws.length === 0) return []
   return choices.filter(c => { const t = fold(c.title); return ws.some(w => t.includes(w)) }).slice(0, max)
 }

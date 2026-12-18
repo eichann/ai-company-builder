@@ -12,6 +12,7 @@
  * - the chat server tells which consultation made a file (never for an unattended step).
  */
 import { test, after } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
@@ -222,7 +223,7 @@ test('the chat server tells which consultation an AI turn created a file in — 
   } as unknown as AgentConnection
   const told: string[] = []
   const { startChatServer } = await import('../electron/chat-server')
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     createConnection: () => connection,

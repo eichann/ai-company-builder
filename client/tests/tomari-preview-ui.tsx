@@ -3,7 +3,7 @@
 // What the slot asked is recorded in window.__acbTomari for tests/ui/tomari-conversation.spec.ts. Synthetic data only.
 import type { ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { TomariScreenView } from '../shared/tomari-screen'
-import type { TomariReads, TomariWrites } from '../src/features/tomari/api'
+import type { TomariAskedReads, TomariAskedWrites, TomariReads, TomariWrites } from '../src/features/tomari/api'
 import type { TomariCallKey } from '../shared/tomari-settings'
 import type { TomariKeyReads, TomariScreenPort } from '../src/features/tomari/api'
 import { useSyncExternalStore } from 'react'
@@ -15,7 +15,7 @@ const at = (minutes: number) => new Date(Date.UTC(2026, 10, 30, 9, minutes)).toI
 
 let revoked = false
 ;(window as unknown as { __acbTomariRevoke: () => void }).__acbTomariRevoke = () => { revoked = true }
-const calls = { saves: 0, fixes: [] as Array<{ lineId: string; text: string }>, forgot: [] as string[], forgotAll: 0, continued: 0, onScreen: [] as Array<string | null> }
+const calls = { opens: 0, saves: 0, fixes: [] as Array<{ lineId: string; text: string }>, forgot: [] as string[], forgotAll: 0, continued: 0, onScreen: [] as Array<string | null> }
 ;(window as unknown as { __acbTomari: typeof calls }).__acbTomari = calls
 
 let session: ChatSession = {
@@ -69,9 +69,23 @@ const epochListeners = new Set<() => void>()
 }
 const subscribeEpoch = (l: () => void) => { epochListeners.add(l); return () => { epochListeners.delete(l) } }
 
+// ?shown=later: main's gate cannot read the member's role yet (the read timed out at startup, 0.7.10) until
+// __acbTomariRoleRead() — then it answers as usual.
+// ?shown=slow-first: the first ask's role read hangs until __acbTomariFirstAnswers(), then answers 'unknown' (late).
+let roleRead = false
+;(window as unknown as { __acbTomariRoleRead: () => void }).__acbTomariRoleRead = () => { roleRead = true }
+let firstAnswers: () => void = () => {}
+const firstAnswered = new Promise<void>(resolve => { firstAnswers = resolve })
+;(window as unknown as { __acbTomariFirstAnswers: () => void }).__acbTomariFirstAnswers = () => firstAnswers()
 const reads: TomariReads = {
   // ?shown=no: T10's gate says とまり is not shown to this member (nothing of it, T11's calls included).
-  openTomari: async () => (new URLSearchParams(location.search).get('shown') === 'no' || !tomariOn ? { offered: false, reason: 'not-shown' } : { offered: true, conversationId: ID }),
+  openTomari: async () => {
+    calls.opens++
+    const shown = new URLSearchParams(location.search).get('shown')
+    if (shown === 'later' && !roleRead) return { offered: false, reason: 'unknown' }
+    if (shown === 'slow-first' && calls.opens === 1) { await firstAnswered; return { offered: false, reason: 'unknown' } }
+    return shown === 'no' || !tomariOn ? { offered: false, reason: 'not-shown' } : { offered: true, conversationId: ID }
+  },
   getTomariSession: async () => session,
   getTomariView: async () => view,
   onTomariChanged: listener => { changedListeners.add(listener); return () => { changedListeners.delete(listener) } },
@@ -113,7 +127,22 @@ const keys: TomariKeyReads = {
 }
 // T15: what the chat said of とまり being in front of the member (main holds its Mac notification meanwhile).
 const screen: TomariScreenPort = { setTomariOnScreen: async companyId => { calls.onScreen.push(companyId) } }
-const PORTS = { reads, writes, keys, screen }
+// 「頼んだこと」 (T12) for the conversation's lines: group `msg-g`'s ［まとめを聞く］ offered, as main does, until its
+// message is in the conversation.
+const asked: { reads: TomariAskedReads; writes: TomariAskedWrites } = {
+  reads: {
+    getTomariAsked: async () => ({ conversationId: ID, items: [], lastClosedAt: null, summaries: (session.messages.some(m => m.id === 'ts-msg-g') ? {} : { 'msg-g': 2 }) as Record<string, number> }),
+    onTomariChanged: reads.onTomariChanged, getConsultationTopics: reads.getConsultationTopics, getHandedConsultations: async () => [], getTomariHandedCards: async () => ({}), onChatHistoryChanged: () => () => {}, getTomariMade: async () => ({}),
+  },
+  writes: {
+    markOwnWords: async () => ({ mark: 'mark-summary' }),
+    askTomariSummary: async (_c, groupId) => { return { ok: true, messageId: `ts-${groupId}`, text: '頼んだ2件（まとまり msg-g）の結果を読んで、1つの報告にまとめてください。' } },
+    answerTomariAsked: async () => ({ ok: false, reason: 'failed' }), tomariCardAnswered: async () => true, tomariClearAsked: async () => true, observeTomariHandoff: async () => true,
+    openTomariMade: async () => ({ ok: false, reason: 'gone' }),
+    pressTomariFinish: async () => ({ ok: false, reason: 'not-offered' }),
+  },
+}
+const PORTS = { reads, writes, keys, screen, asked }
 
 /** The pinned とまり the preview's ChatPanel gets (null until it was opened), and T11's ways to call it. */
 export function useTomariPreview(onOpenConversation?: (conversationId: string) => void) {

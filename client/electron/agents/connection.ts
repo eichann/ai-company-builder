@@ -60,11 +60,33 @@ import type { TurnSteering } from './steering'
  */
 export type AskUser = (questions: ChoiceQuestion[], toolCallId: string | undefined, signal: AbortSignal) => Promise<ChoiceResult>
 
+/** The turn a sign-in verdict comes from: where it ran (whose login is read there) and when it began (epoch ms). */
+export interface TurnOfSignIn { workingDirectory: string | undefined; startedAt: number }
+
 /** The Vercel model interface remains the streaming boundary; no second agent loop. */
 export interface AgentConnection {
   readonly id: string
   readonly ownsConversation: boolean
   isMissingSession?(error: unknown, sessionId: string): boolean
+  /**
+   * The turn failed because the model provider's safety system refused it (Claude: "API Error: … safeguards flagged this
+   * message … anthropic.com/legal/aup"). A refused message stays in the agent's own session, so resuming it is refused
+   * again: the chat shows plain words, and a conversation that can start afresh does (`afterSafetyRefusal`).
+   */
+  isSafetyRefusal?(error: unknown): boolean
+  /**
+   * After a refused turn: the conversation's own step (a narrowed one's, features/chat/narrowed-turn.ts) and the words the
+   * member reads instead of the provider's. Undefined: the chat's general words, nothing else changes.
+   */
+  afterSafetyRefusal?(appSessionId: string): string | undefined
+  /**
+   * The turn failed because the provider no longer accepts the agent's sign-in (Claude: a revoked or expired login, an
+   * account removed from the company's organisation): the words the member reads where the error shows, and the host is
+   * told (the app's status then asks to sign in again). Undefined: not such a failure.
+   */
+  signInRejected?(error: unknown, turn: TurnOfSignIn): string | undefined
+  /** A turn ended well: the sign-in is accepted (a rejection the host remembered from before it began is forgotten). */
+  signInAccepted?(turn: TurnOfSignIn): void
   authenticationError(): string | undefined
   /**
    * What the agent reads of the visible conversation this turn, when the conversation decides it (a narrowed one's:

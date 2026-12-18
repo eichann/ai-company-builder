@@ -25,6 +25,7 @@ export const SLACK_FEATURE_LABEL: Record<SlackFeature, string> = {
   read: '自分あての DM とメンションを受け取る',
   reply: '返事を送る',
   notices: '大事な知らせ（あなたの番）を DM で受け取る',
+  own_history: '自分が送ったメッセージを探す（書き方のため）',
 }
 
 export const SLACK_UNAVAILABLE_TEXT: Record<SlackUnavailableReason, string> = {
@@ -40,6 +41,11 @@ export const SLACK_GRANT_STATUS_TEXT: Partial<Record<SlackGrantStatus, string>> 
 }
 
 export const SLACK_OPENED_TEXT = 'ブラウザで Slack の画面を開きました。許可したらこの画面に戻ってください。'
+/**
+ * 「Slack で許可を足す」 (自分が送ったメッセージを探す): the browser is open. Slack may refuse it while the company's Slack app
+ * is not set up for it; then nothing changes and the newest messages are read as before.
+ */
+export const SLACK_HISTORY_OPENED_TEXT = 'ブラウザで Slack の画面を開きました。許可したらこの画面に戻ってください。Slack で許可できなかったときは、今までどおり直近のメッセージから書き方を読みます。'
 export const SLACK_PRACTICE_TEXT = '練習用の Slack につながっています'
 
 /**

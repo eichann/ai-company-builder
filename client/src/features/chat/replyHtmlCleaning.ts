@@ -266,7 +266,8 @@ function cleanDeclarations(style: CSSStyleDeclaration): string {
   for (let i = 0; i < style.length; i++) {
     const name = style[i]
     const value = style.getPropertyValue(name).trim()
-    if (keptDeclaration(name, value)) kept.push(`${name}: ${value}${style.getPropertyPriority(name) ? ' !important' : ''}`)
+    // Motion is never `!important`: the frame's still drawing (richReplyFrame STILL_CSS) must win over it.
+    if (keptDeclaration(name, value)) kept.push(`${name}: ${value}${style.getPropertyPriority(name) && !MOTION.test(name) ? ' !important' : ''}`)
   }
   return kept.join('; ')
 }

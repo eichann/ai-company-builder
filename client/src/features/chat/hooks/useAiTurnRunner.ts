@@ -57,6 +57,8 @@ export interface AiTurnRunnerOptions {
   authMode: string
   /** The chosen AI is installed and signed in (the chat's setup check). */
   agentReady: boolean
+  /** Anthropic no longer accepts the Claude login (main's status): nothing starts until the member signs in again. */
+  loginRejected?: boolean
   /** A new consultation tab behind the shown one; returns its tab id. */
   openBackgroundTab: () => string
   closeTab: (tabId: string) => void
@@ -247,7 +249,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
       let log = loadLog(now)
       // Claude's usage pause ends early when Claude says it has room again (a newer snapshot), or when
       // the chosen AI or its sign-in changed here (perhaps another account; a limit hit again pauses again).
-      const agentKey = `${o.authMode}:${o.agentReady}`
+      const agentKey = `${o.authMode}:${o.agentReady}:${!!o.loginRejected}`
       const agentChanged = lastAgent.current !== null && lastAgent.current !== agentKey
       lastAgent.current = agentKey
       const lifted = usagePauseLifted(log, rateLimitsOf('claude-code'), agentChanged)
@@ -261,7 +263,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
       const stopConfirmed = mayStartAiTurns(settings.current?.value ?? null, queue)
         ? await getAiTurnStopConfirmed(o.companyId).catch(() => false) : false
       const decision = nextAiTurn({
-        settings: settings.current?.value ?? null, agent: o.authMode, agentReady: o.agentReady, stopConfirmed,
+        settings: settings.current?.value ?? null, agent: o.authMode, agentReady: o.agentReady, loginRejected: o.loginRejected, stopConfirmed,
         busy: current !== null, log, queue, pass: pass.current, now,
       })
       const wait = 'wait' in decision ? decision.wait : null

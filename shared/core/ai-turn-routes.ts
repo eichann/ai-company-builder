@@ -30,10 +30,13 @@ export const AI_ROUTES = [
   // PDFs on a draft (outbound-mail.md "Attachments"): a consultation's tools only — no built-in step grants them.
   'POST /outbound/:messageId/attachments', 'DELETE /outbound/:messageId/attachments/:sha256',
   'GET /threads/:recordId',
-  // An outside work's read and its one draft (outside-works.md): a consultation's tools only — no built-in step grants them.
-  'POST /outside-works/:workId/read', 'POST /outside-works/:workId/write',
+  // An outside work's read and its one draft, and its reads around it — those only from the work's own run
+  // (outside-works.md; its subject's `routeRefusal`). No built-in step grants them.
+  'POST /outside-works/:workId/read', 'POST /outside-works/:workId/context/:name', 'POST /outside-works/:workId/write',
   'GET /identities/records/:recordId', 'POST /identities/proposals',
   'GET /inbox/items/:recordId', 'POST /inbox/items/:recordId/judgement', 'POST /inbox/items/:recordId/reply-check',
+  // When the member is taken (calendar.md "Free slots for the AI"): the times only.
+  'GET /calendar/busy',
   'GET /google/drive/status', 'POST /google/drive/read', 'POST /google/drive/put', 'GET /google/drive/puts/:putId',
   // A member's AI proposing a time job (jobs.md "Member proposals"): a consultation's only — a run-bound token is refused there.
   'GET /job-proposals-ai/places', 'POST /job-proposals-ai/candidates',
@@ -69,19 +72,22 @@ const actions = (...names: string[]): RouteGrant => ({ route: 'POST /item/:recor
  */
 export const AI_TURN_STEP_ROUTES: Readonly<Record<string, readonly RouteGrant[]>> = {
   'minutes-reading': [
-    'GET /minutes/:recordId/text', 'POST /minutes/:recordId/bundle',
+    // No 'POST /minutes/:recordId/bundle': the AI never links a meeting to a まとまり (minutes.md "The card in a consultation").
+    'GET /minutes/:recordId/text',
     actions('meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading'),
     'POST /item', 'POST /decisions', 'GET /item/:recordId',
     'POST /outbound-recipients', 'POST /outbound', 'PUT /outbound/:messageId', 'GET /outbound/:messageId',
   ],
   'inbox-triage': [
     'GET /inbox/items/:recordId', 'GET /threads/:recordId', 'POST /inbox/items/:recordId/judgement',
+    // A reply about a meeting time looks at the member's own calendar first (calendar_free_slots).
+    'GET /calendar/busy',
     'POST /item', 'GET /item/:recordId',
     'POST /outbound-recipients', 'POST /outbound', 'GET /outbound/:messageId',
     actions('reply_request__finish_prep', 'reply_request__hand_over'),
   ],
   'follow-up': [
-    'GET /inbox/items/:recordId', 'GET /threads/:recordId',
+    'GET /inbox/items/:recordId', 'GET /threads/:recordId', 'GET /calendar/busy',
     'POST /outbound-recipients', 'POST /outbound', 'GET /outbound/:messageId',
     actions('reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close', 'reply_request__await_reply', 'reply_request__set_wait_until'),
   ],

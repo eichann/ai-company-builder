@@ -9,6 +9,9 @@ import { isConnectorAppLink } from '../../shared/core/builtin-connectors'
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
+/** What `shell:openExternal` answers for a link `isExternalUrlAllowed` refuses (says what it does open, in plain words). */
+export const EXTERNAL_LINK_REFUSED = 'このリンクは開けません（開けるのは Web ページ・メール・つなぎ先のアプリのリンクだけです）。'
+
 export function isExternalUrlAllowed(url: unknown): boolean {
   if (typeof url !== 'string') return false
   try {

@@ -18,11 +18,13 @@ import type { AppGit } from '../../services/app-git'
 import type { Session } from '../../services/session'
 import { decideCompanyFolder, inspectLocalFolder, sameCompanyRemote, watchPackBytes, type CompanyFolderDecision } from '../../sync/company-folder'
 import { checkoutSelectedDepartments } from '../../sync/first-setup'
-import { configureOrigin } from '../../sync/remote'
+import { configureOrigin, explicitRemoteAllowed, OTHER_SERVER_MESSAGE } from '../../sync/remote'
 import { isDownloadFailure } from '../../sync/sparse'
 import type { PathGuard } from '../ports'
 import type { WorkingFolders } from '../../services/working-folders'
 import { isValidFolderName } from '../../../../shared/core/names'
+import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
+import type { MyAffiliationReader } from '../../services/my-affiliation'
 
 export interface CompanySetupDeps {
   paths: PathGuard
@@ -39,6 +41,21 @@ export interface CompanySetupDeps {
   onWorkingFolder?: (companyId: string, folder: string) => void
   /** Is this folder another company's working folder? Two companies' deliveries never share one. */
   workingFolderTaken?: (companyId: string, folder: string) => boolean
+  /** main's one 所属 reader (services/my-affiliation.ts): it checks the id, and forgets at a sign-out. */
+  myAffiliation: MyAffiliationReader['read']
+  /**
+   * Before a folder becomes the signed-in account's company folder (set up, opened as a working folder): what an older
+   * app or another account left there is handed over or put away first (main.ts `beforeOpening`; security review
+   * 2026-12-13). False: the sign-in changed meanwhile — nothing more is done.
+   */
+  beforeOpening?: (companyId: string, folder: string) => Promise<boolean>
+  /** A working folder this account opened (remembered per account: features/fs/company-roots.ts). */
+  onWorkingFolderChosen?: (companyId: string, folder: string) => void
+  /**
+   * The sign-in's generation (services/session.ts): a request asked under one sign-in exposes or remembers nothing
+   * after another (Codex review 2026-12-13 round 2 #2).
+   */
+  generation?: () => number
 }
 
 /** Where company folders go when the member is not asked (`~/AI Company Builder/<会社名>`). */
@@ -51,7 +68,29 @@ export const WORKING_FOLDER_TAKEN_MESSAGE = 'このフォルダは、全社フ�
 export const SYNCED_FOLDER_MESSAGE = 'このフォルダはほかの会社と同期しているフォルダのため使えません。別のフォルダを選ぶか、「新しく作成」を使ってください。'
 const NOT_WITHOUT_FOLDER_MESSAGE = 'この会社のフォルダを準備できませんでした。もう一度お試しください。'
 
-export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, session, serverUrl, userDataDir, home, workingFolders, onWorkingFolder, workingFolderTaken }: CompanySetupDeps): void {
+export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, session, serverUrl, userDataDir, home, workingFolders, onWorkingFolder, workingFolderTaken, myAffiliation, beforeOpening, onWorkingFolderChosen, generation }: CompanySetupDeps): void {
+  const generationNow = () => generation?.() ?? 0
+  // The default parent (`~/AI Company Builder`) once the selector asked for it. Never a root itself: only a company
+  // folder directly in it may be named, and only these handlers take one (Codex review 2026-12-13 round 2 #1) —
+  // other accounts' company folders beside it stay out of reach.
+  let defaultParent: string | null = null
+  /**
+   * A place the selector names: inside a folder the member picked in the dialog (an allowed root), or a company
+   * folder directly in the default parent — never the parent, never a link or a file there.
+   */
+  const placeOf = (folder: unknown): string => {
+    try {
+      return paths.validate(folder as string)
+    } catch (error) {
+      if (!defaultParent || typeof folder !== 'string' || !folder) throw error
+      const resolved = path.resolve(folder)
+      if (path.dirname(resolved) !== defaultParent) throw error
+      let entry: fs.Stats | null = null
+      try { entry = fs.lstatSync(resolved) } catch { entry = null }
+      if (entry && !entry.isDirectory()) throw error
+      return resolved
+    }
+  }
   const authHeaders = (): Record<string, string> => session.cookies().length > 0 ? { 'Cookie': session.cookies().join('; ') } : {}
 
   // A company without the shared company folder (client/shared/company-folder.ts): its
@@ -62,9 +101,11 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
   // (another company's synced folder stays untouched). Registered as a working folder:
   // no git runs there afterwards (services/working-folders.ts).
   ipc.handle('companySetup:openWorkingFolder', async (_, folder: string, companyId: string) => {
+    // Pinned to the sign-in it was asked in: a folder chosen under one account never opens, nor is remembered, for another.
+    const at = generationNow()
     let safe: string
     try {
-      safe = paths.validate(folder)
+      safe = placeOf(folder)
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) }
     }
@@ -94,20 +135,24 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       console.warn('Working folder: could not prepare the folder:', error instanceof Error ? error.message : 'unknown')
       return { success: false, error: 'フォルダを作れませんでした。別の場所を選んでください。' }
     }
+    if (generationNow() !== at) return { success: false, error: NOT_WITHOUT_FOLDER_MESSAGE }
+    if (beforeOpening && !(await beforeOpening(companyId, safe))) return { success: false, error: NOT_WITHOUT_FOLDER_MESSAGE }
+    if (generationNow() !== at) return { success: false, error: NOT_WITHOUT_FOLDER_MESSAGE }
     workingFolders.add(safe)
     paths.add(safe)
+    onWorkingFolderChosen?.(companyId, safe)
     onWorkingFolder?.(companyId, safe)
     return { success: true }
   })
 
-  // The folder company folders are made in when nobody picks one: created if missing and
-  // registered like a folder picked in the dialog. The company folder inside it still goes
-  // through git:inspectCompanyFolder (a folder of the member's own is refused, never used).
+  // The folder company folders are made in when nobody picks one: created if missing. Not a root: only the
+  // company folder directly in it is named to the setup handlers (`placeOf`), and it becomes reachable once
+  // it is set up as this account's (Codex review 2026-12-13 round 2 #1).
   ipc.handle('companySetup:defaultParentFolder', async () => {
     const parent = path.join(home(), DEFAULT_PARENT_FOLDER_NAME)
     try {
       await fs.promises.mkdir(parent, { recursive: true })
-      paths.add(parent)
+      defaultParent = path.resolve(parent)
       return { success: true, folder: parent }
     } catch (error) {
       console.warn('Git setup: Could not prepare the default folder:', error instanceof Error ? error.message : 'unknown')
@@ -141,6 +186,14 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     }
   })
 
+  // 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"): the server's
+  // `GET …/me/affiliation`, read strictly. Anything else — offline, an error, an older server without it, a malformed
+  // answer — is `unreadable`, never 全社 and never "belongs nowhere".
+  ipc.handle('companySetup:myAffiliation', (_, companyId: string): Promise<MyAffiliationAnswer> => myAffiliation(companyId))
+
+  // The server-address rule (sync-guards.md "The token goes only to this computer's server"), asked of the app's git.
+  const ofOtherServer = (folder: string): boolean => appGit.originVerdict(folder) === 'other-server'
+
   // The company's repository URL on the server (null when the server cannot say).
   async function companyRemoteUrl(companyId: string): Promise<string | null> {
     const repoInfoResponse = await fetch(`${serverUrl()}/api/git/repos/${encodeURIComponent(companyId)}`, {
@@ -148,13 +201,21 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     })
     if (!repoInfoResponse.ok) return null
     const repoInfo = await repoInfoResponse.json()
-    return typeof repoInfo.data?.httpsUrl === 'string' && repoInfo.data.httpsUrl ? repoInfo.data.httpsUrl : null
+    const url = typeof repoInfo.data?.httpsUrl === 'string' && repoInfo.data.httpsUrl ? repoInfo.data.httpsUrl : null
+    // The login's token goes only to this computer's server (sync-guards.md): an address elsewhere is not used.
+    if (url && !explicitRemoteAllowed(url, serverUrl())) {
+      console.warn('Git setup: the repository address is not on this computer\'s server; not used')
+      return null
+    }
+    return url
   }
 
   // Which setup a chosen company folder gets (./sync/company-folder.ts). Reads
   // only: nothing in the folder is created or changed. Throws when the server
   // cannot be reached (the remote's state is part of the decision).
   async function companyFolderDecision(folder: string, remoteUrl: string): Promise<{ decision: CompanyFolderDecision; remoteHasCommits: boolean }> {
+    // A clone of another server (the same company id there included) is never re-pointed at this one.
+    if (ofOtherServer(folder)) return { decision: { action: 'refuse', reason: 'otherRemote', message: OTHER_SERVER_MESSAGE }, remoteHasCommits: false }
     const local = await inspectLocalFolder(folder, args => appGit.create(folder).raw(args))
     // ls-remote by URL needs no repository; run it from the app's own folder.
     const heads = await appGit.create(userDataDir()).raw(['ls-remote', '--heads', remoteUrl])
@@ -170,7 +231,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
   ipc.handle('git:inspectCompanyFolder', async (_, folder: string, companyId: string) => {
     let safe: string
     try {
-      safe = paths.validate(folder)
+      safe = placeOf(folder)
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) }
     }
@@ -181,17 +242,41 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     } catch (error) {
       console.warn('Git setup: Could not inspect the folder online:', error)
     }
-    try {
-      const local = await inspectLocalFolder(safe, args => appGit.create(safe).raw(args))
-      const expected = `${serverUrl()}/api/git-http/${companyId.replace(/[^a-zA-Z0-9_-]/g, '')}.git` // as server/src/routes/git.ts builds it
-      if (local.hasGitDir && local.originUrl && local.hasLocalCommits && sameCompanyRemote(local.originUrl, expected)) {
-        return { success: true, offline: true, decision: { action: 'existingClone' } satisfies CompanyFolderDecision }
-      }
-    } catch (error) {
-      console.warn('Git setup: Could not inspect the folder:', error)
-    }
+    if (await isCloneOf(safe, companyId)) return { success: true, offline: true, decision: { action: 'existingClone' } satisfies CompanyFolderDecision }
     return { success: false, error: SETUP_OFFLINE_MESSAGE }
   })
+
+  /** Offline: whether the folder is a clone of this company (its origin's path, /api/git-http/<companyId>), with commits. */
+  async function isCloneOf(folder: string, companyId: unknown): Promise<boolean> {
+    if (typeof companyId !== 'string' || !companyId) return false
+    if (ofOtherServer(folder)) return false
+    try {
+      const local = await inspectLocalFolder(folder, args => appGit.create(folder).raw(args))
+      const expected = `${serverUrl()}/api/git-http/${companyId.replace(/[^a-zA-Z0-9_-]/g, '')}.git` // as server/src/routes/git.ts builds it
+      return !!(local.hasGitDir && local.originUrl && local.hasLocalCommits && sameCompanyRemote(local.originUrl, expected))
+    } catch (error) {
+      console.warn('Git setup: Could not inspect the folder:', error)
+      return false
+    }
+  }
+
+  /**
+   * A folder becomes reachable as this sign-in's company folder: what was left in it is settled first (`beforeOpening`,
+   * also offline — Codex review 2026-12-13 round 2 #7 — so the history from before the update is moved before the
+   * screen shows the company's), and only while the sign-in it was asked in lasts.
+   */
+  async function exposeAsCompany(companyId: string, folder: string, at: number): Promise<boolean> {
+    if (generationNow() !== at) return false
+    if (beforeOpening && !(await beforeOpening(companyId, folder))) return false
+    if (generationNow() !== at) return false
+    paths.add(folder)
+    return true
+  }
+
+  /** Offline at setup: an existing clone of this company still opens (work goes on without the server), settled first. */
+  async function openOfflineClone(folder: string, companyId: string, at: number): Promise<void> {
+    if (await isCloneOf(folder, companyId)) await exposeAsCompany(companyId, folder, at)
+  }
 
   // Setup Git remote for a company
   //
@@ -200,15 +285,19 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
   // takes minutes, and the setup screen shows it moving.
   ipc.handle('git:setupCompanyRemote', async (event, repoPath: string, companyId: string, selectedPaths?: string[]) => {
     let stopProgress: (() => void) | null = null
+    const at = generationNow()
     try {
-      repoPath = paths.validate(repoPath)
+      repoPath = placeOf(repoPath)
       if (workingFolders.has(repoPath)) return { success: false, refused: true, error: WORKING_FOLDER_TAKEN_MESSAGE }
+      // The company folder itself (the screen no longer makes one directly in the default parent: it is not a root).
+      await fs.promises.mkdir(repoPath, { recursive: true })
       // Fetch HTTPS URL from server API
       let remoteUrl: string | null
       try {
         remoteUrl = await companyRemoteUrl(companyId)
       } catch (fetchError) {
         console.warn('Git setup: Could not reach the server:', fetchError)
+        await openOfflineClone(repoPath, companyId, at)
         return { success: false, error: SETUP_OFFLINE_MESSAGE }
       }
       if (!remoteUrl) {
@@ -224,10 +313,16 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
         ({ decision, remoteHasCommits } = await companyFolderDecision(repoPath, remoteUrl))
       } catch (inspectError) {
         console.warn('Git setup: ls-remote failed:', inspectError)
+        await openOfflineClone(repoPath, companyId, at)
         return { success: false, error: SETUP_OFFLINE_MESSAGE }
       }
       if (decision.action === 'refuse') {
         return { success: false, refused: true, error: decision.message }
+      }
+      // Before the identity below is rewritten to this account's: what the folder's last account left is settled.
+      // Reachable from here on (the screen reads its departments next), and only for the sign-in it was asked in.
+      if (typeof companyId !== 'string' || !(await exposeAsCompany(companyId, repoPath, at))) {
+        return { success: false, error: SETUP_OFFLINE_MESSAGE }
       }
 
       const git: SimpleGit = appGit.create(repoPath)
@@ -407,3 +502,4 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     }
   })
 }
+

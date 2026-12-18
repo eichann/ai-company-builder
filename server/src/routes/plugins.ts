@@ -11,6 +11,12 @@
  *   PUT  /plugins/:pluginId/enabled            { enabled } on / off
  *   PUT  /plugins/:pluginId/read-scope         { departmentIds, userIds } who may read it through the relay
  *   PUT  /plugins/:pluginId/mapping            { text } a new mapping version
+ *   GET  /plugins/:pluginId/audience           who sees its records (a business plugin; owner / admin)
+ *   PUT  /plugins/:pluginId/audience           { subjects, revision } choose them
+ *   POST /plugins/:pluginId/audience/preview   { subjects } who would newly see how many; changes nothing
+ *   GET  /plugins/:pluginId/users              who uses it: whose screens its things are on (owner / admin)
+ *   PUT  /plugins/:pluginId/users              { subjects | null, revision } choose them (null: as who sees its records)
+ *   GET  /me/plugin-use                        any member: the business plugins not on their screens
  *   POST /plugins/:pluginId/mapping/restore    { version } an earlier mapping as the next version
  *   POST /plugins/:pluginId/mapping/check      { text? } 「<the outside system> に聞いて確かめる」: the mapping against the outside property list
  *   POST /plugins/:pluginId/import             bring the outside objects into the company map (one run per company)
@@ -45,19 +51,13 @@ import type { Context } from 'hono'
 import { services } from '../composition'
 import type { Outcome } from '../services/outcome'
 import { selfReportedProvenance } from '../services/record-engine'
-import { refusal } from './respond'
+import { answerNoStore, refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const pluginsRoute = new Hono()
-const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust } = services
+const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers } = services
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
 const HUMAN = { kind: 'human' } as const
-
-function answer<T>(c: Context, result: Outcome<T>) {
-  if (!result.ok) return refusal(c, result)
-  c.header('Cache-Control', 'no-store')
-  return c.json({ success: true, data: result.value })
-}
 
 /** An operation's answer: 202 when it became an approval request (`{ outcome: 'approval-requested', approval }`). */
 function accepted(c: Context, result: Outcome<unknown>) {
@@ -69,12 +69,12 @@ function accepted(c: Context, result: Outcome<unknown>) {
 
 pluginsRoute.get('/plugins', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await plugins.list(member))
+  return answerNoStore(c, await plugins.list(member))
 })
 
 pluginsRoute.get('/plugins/:pluginId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await plugins.get(member, c.req.param('pluginId')))
+  return answerNoStore(c, await plugins.get(member, c.req.param('pluginId')))
 })
 
 pluginsRoute.put('/plugins/:pluginId', companyMember, serviceBody, async (c) => {
@@ -82,68 +82,83 @@ pluginsRoute.put('/plugins/:pluginId', companyMember, serviceBody, async (c) => 
   const result = await plugins.install(member, c.req.param('pluginId'), c.var.body)
   // Another version changes what the members' apps keep (their agent policy, plan C2).
   if (result.ok) agentPolicy.announce(member.companyId)
-  return answer(c, result)
+  return answerNoStore(c, result)
 })
 
 pluginsRoute.put('/plugins/:pluginId/enabled', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   const result = await plugins.setEnabled(member, c.req.param('pluginId'), c.var.body)
   if (result.ok) agentPolicy.announce(member.companyId)
-  return answer(c, result)
+  return answerNoStore(c, result)
 })
 
 pluginsRoute.get('/plugins/:pluginId/roles', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, pluginRoles.roles(member, c.req.param('pluginId')))
+  return answerNoStore(c, pluginRoles.roles(member, c.req.param('pluginId')))
 })
 
 pluginsRoute.put('/plugins/:pluginId/roles/:role', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, pluginRoles.assign(member, c.req.param('pluginId'), c.req.param('role'), c.var.body))
+  return answerNoStore(c, pluginRoles.assign(member, c.req.param('pluginId'), c.req.param('role'), c.var.body))
 })
 
 pluginsRoute.put('/plugins/:pluginId/roles/:role/bundles/:recordId', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, pluginRoles.setBundleOverride(member, c.req.param('pluginId'), c.req.param('role'), c.req.param('recordId'), c.var.body))
+  return answerNoStore(c, pluginRoles.setBundleOverride(member, c.req.param('pluginId'), c.req.param('role'), c.req.param('recordId'), c.var.body))
 })
 
 // Any member: their company's signed plugin trust documents (P2; another company's never — the company is the member's).
-pluginsRoute.get('/plugin-trust', companyMember, async (c) => answer(c, await pluginTrust.documentsFor(c.var.member)))
+pluginsRoute.get('/plugin-trust', companyMember, async (c) => answerNoStore(c, await pluginTrust.documentsFor(c.var.member)))
 
 // Any member: a package their app keeps (plan C2; only a version their agent policy lists now).
 pluginsRoute.get('/plugins/:pluginId/package/:version', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await pluginDistribution.packageFor(member, c.req.param('pluginId'), c.req.param('version')))
+  return answerNoStore(c, await pluginDistribution.packageFor(member, c.req.param('pluginId'), c.req.param('version')))
 })
 
 pluginsRoute.put('/plugins/:pluginId/read-scope', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await plugins.setReadScope(member, c.req.param('pluginId'), c.var.body))
+  return answerNoStore(c, await plugins.setReadScope(member, c.req.param('pluginId'), c.var.body))
 })
+
+pluginsRoute.get('/plugins/:pluginId/audience', companyMember, (c) => answerNoStore(c, pluginAudiences.get(c.var.member, c.req.param('pluginId'))))
+
+pluginsRoute.put('/plugins/:pluginId/audience', companyMember, serviceBody, (c) =>
+  answerNoStore(c, pluginAudiences.save(c.var.member, c.req.param('pluginId'), c.var.body)))
+
+pluginsRoute.post('/plugins/:pluginId/audience/preview', companyMember, serviceBody, (c) =>
+  answerNoStore(c, pluginAudiences.preview(c.var.member, c.req.param('pluginId'), c.var.body)))
+
+pluginsRoute.get('/plugins/:pluginId/users', companyMember, (c) => answerNoStore(c, pluginUsers.get(c.var.member, c.req.param('pluginId'))))
+
+pluginsRoute.put('/plugins/:pluginId/users', companyMember, serviceBody, (c) =>
+  answerNoStore(c, pluginUsers.save(c.var.member, c.req.param('pluginId'), c.var.body)))
+
+pluginsRoute.get('/me/plugin-use', companyMember, (c) => answerNoStore(c, pluginUse.mine(c.var.member)))
 
 pluginsRoute.put('/plugins/:pluginId/mapping', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await plugins.saveMapping(member, c.req.param('pluginId'), c.var.body))
+  return answerNoStore(c, await plugins.saveMapping(member, c.req.param('pluginId'), c.var.body))
 })
 
 pluginsRoute.post('/plugins/:pluginId/mapping/restore', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await plugins.restoreMapping(member, c.req.param('pluginId'), c.var.body))
+  return answerNoStore(c, await plugins.restoreMapping(member, c.req.param('pluginId'), c.var.body))
 })
 
 pluginsRoute.post('/plugins/:pluginId/mapping/check', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await pluginMappingCheck.check(member, c.req.param('pluginId'), c.var.body))
+  return answerNoStore(c, await pluginMappingCheck.check(member, c.req.param('pluginId'), c.var.body))
 })
 
 pluginsRoute.post('/plugins/:pluginId/import', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await pluginImport.run(member, c.req.param('pluginId')))
+  return answerNoStore(c, await pluginImport.run(member, c.req.param('pluginId')))
 })
 
 pluginsRoute.post('/plugins/:pluginId/connection/renew', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, pluginImport.renewConnection(member, c.req.param('pluginId')))
+  return answerNoStore(c, pluginImport.renewConnection(member, c.req.param('pluginId')))
 })
 
 pluginsRoute.post('/plugins/:pluginId/records/:recordId/operations/:operation', companyMember, serviceBody, async (c) => {
@@ -156,10 +171,10 @@ pluginsRoute.post('/plugins/:pluginId/records/:recordId/operations/:operation', 
 // A contract-3 connector's read, by a person (plugins.md "Contract 3"): `who` decides; every read is logged.
 pluginsRoute.post('/plugins/:pluginId/calls/:call', companyMember, serviceBody, async (c) => {
   const body = c.var.body
-  return answer(c, await services.pluginCalls.read(c.var.member, { ...HUMAN, ...selfReportedProvenance(body) }, c.req.param('pluginId'), c.req.param('call'), body))
+  return answerNoStore(c, await services.pluginCalls.read(c.var.member, { ...HUMAN, ...selfReportedProvenance(body) }, c.req.param('pluginId'), c.req.param('call'), body))
 })
 
-pluginsRoute.get('/plugins/:pluginId/access-log', companyMember, (c) => answer(c, services.pluginCalls.accessLog(c.var.member, c.req.param('pluginId'), { before: c.req.query('before'), limit: c.req.query('limit') })))
+pluginsRoute.get('/plugins/:pluginId/access-log', companyMember, (c) => answerNoStore(c, services.pluginCalls.accessLog(c.var.member, c.req.param('pluginId'), { before: c.req.query('before'), limit: c.req.query('limit') })))
 
 pluginsRoute.post('/plugins/:pluginId/create/:operation', companyMember, serviceBody, async (c) => {
   const member = c.var.member
@@ -170,20 +185,20 @@ pluginsRoute.post('/plugins/:pluginId/create/:operation', companyMember, service
 
 pluginsRoute.post('/plugins/:pluginId/operations/:operationId/recreate', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await pluginOperations.recreate(member, c.req.param('pluginId'), c.req.param('operationId'), c.var.body))
+  return answerNoStore(c, await pluginOperations.recreate(member, c.req.param('pluginId'), c.req.param('operationId'), c.var.body))
 })
 
 pluginsRoute.get('/plugins/:pluginId/operations/:operationId', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await pluginOperations.get(member, c.req.param('pluginId'), c.req.param('operationId')))
+  return answerNoStore(c, await pluginOperations.get(member, c.req.param('pluginId'), c.req.param('operationId')))
 })
 
 pluginsRoute.post('/plugins/:pluginId/operations/:operationId/undo', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await pluginOperations.undo(member, c.req.param('pluginId'), c.req.param('operationId'), selfReportedProvenance(c.var.body)))
+  return answerNoStore(c, await pluginOperations.undo(member, c.req.param('pluginId'), c.req.param('operationId'), selfReportedProvenance(c.var.body)))
 })
 
 pluginsRoute.post('/plugins/:pluginId/operations/:operationId/reconcile', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await pluginOperations.reconcile(member, c.req.param('pluginId'), c.req.param('operationId')))
+  return answerNoStore(c, await pluginOperations.reconcile(member, c.req.param('pluginId'), c.req.param('operationId')))
 })

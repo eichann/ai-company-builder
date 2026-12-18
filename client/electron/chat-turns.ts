@@ -1,14 +1,17 @@
 import crypto from 'node:crypto'
-import { createTurnSteering, type TurnSteering } from './agents/steering'
+import { createTurnSteering, memberSteerStatus, type TurnSteering } from './agents/steering'
 import type { ChunkInjector } from './ui-stream-limits'
 import { STEER_PART_TYPE, canSteerText, type SteerRecord, type SteerResponse } from '../shared/steer'
 import { SUGGESTION_WAIT_MS, normalizeSuggestion } from '../shared/prompt-suggestion'
 import { TURN_STOPPED_PART_TYPE, type TurnStopReason } from '../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../shared/agent-stop'
+import { relayMessageId, relaySteerPartId, type RelayMark, type RelaySteerStatus } from '../shared/relay'
 
 interface Turn {
   steering: ReturnType<typeof createTurnSteering>
   inject: Pick<ChunkInjector, 'push'>
+  /** Words another consultation passed in are about to reach this turn: its private-read mark comes along (chat-server.ts). */
+  wordsArrived?: () => void
 }
 interface SuggestionSlot { value: Promise<string | null>; settle: (value: string | null) => void }
 
@@ -26,6 +29,8 @@ interface RunningTurn {
 export interface ChatTurnsOptions {
   /** Cancel the conversation's pending tool approvals and choice cards (agent-interactions). */
   cancelInteractions?: (appSessionId: string) => void
+  /** A response of the conversation ended and none of it runs now (asked after it left the running ones; must not throw). */
+  responseEnded?: (appSessionId: string) => void
 }
 
 /**
@@ -68,6 +73,13 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
         turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 定期の仕事の時間が来たか、仕事が止められたため、AI を止めました。' })
         turn.inject?.push({ type: 'text-end', id })
       }
+      // A hand-off とまり had given up on (its AI began too late): said in the reply, and the member may go on here.
+      if (reason === 'handoff-given-up') {
+        const id = `turn-stopped-${crypto.randomUUID()}`
+        turn.inject?.push({ type: 'text-start', id })
+        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 始まるのが遅れたため、とまりがこの相談の作業を止めました。続けるときは、ここに書いて送ってください。' })
+        turn.inject?.push({ type: 'text-end', id })
+      }
       turn.inject?.push({ type: TURN_STOPPED_PART_TYPE, data: { reason }, transient: true })
     } catch { /* stream already over */ }
     if (turn.info.appSessionId) {
@@ -98,9 +110,9 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
      * A turn starts in `appSessionId`. Returns what the agent connection
      * receives, and `end()` for when the response is over.
      */
-    open(appSessionId: string, inject: Pick<ChunkInjector, 'push'>, options: { suggestions: boolean }) {
+    open(appSessionId: string, inject: Pick<ChunkInjector, 'push'>, options: { suggestions: boolean; wordsArrived?: () => void }) {
       turns.get(appSessionId)?.steering.close()
-      const turn: Turn = { steering: createTurnSteering(), inject }
+      const turn: Turn = { steering: createTurnSteering(), inject, ...(options.wordsArrived ? { wordsArrived: options.wordsArrived } : {}) }
       turns.set(appSessionId, turn)
       suggestions.get(appSessionId)?.settle(null)
       const suggestion = options.suggestions ? slot() : undefined
@@ -145,8 +157,12 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       return {
         signal: controller.signal,
         end() {
-          running.delete(turn)
+          if (!running.delete(turn)) return
           requestSignal.removeEventListener('abort', follow)
+          const id = info.appSessionId
+          if (id && hooks.responseEnded && !isRunning(id)) {
+            try { hooks.responseEnded(id) } catch (error) { console.warn('[chat-server] a turn\'s end listener failed:', error instanceof Error ? error.message : 'unknown') }
+          }
         },
       }
     },
@@ -185,9 +201,31 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       const turn = turns.get(appSessionId)
       if (!turn || !canSteerText(text)) return { status: 'unavailable' }
       const record: SteerRecord = { id: crypto.randomUUID(), text: text.trim() }
-      const status = await turn.steering.send(record.text, () => {
+      const outcome = await turn.steering.send(record.text, () => {
         turn.inject.push({ type: STEER_PART_TYPE, id: `steer-${record.id}`, data: record })
       })
+      return { status: memberSteerStatus(outcome), id: record.id }
+    },
+
+    /**
+     * Words the relay mouth may push into this consultation's running turn (owner decision 2026-12-17 A,
+     * `shared/relay.ts` `relayMaySteer`). Only a turn of that company's consultation that runs now and is not stopped;
+     * the record's id is the relay's message id (`relayMessageId`), so the reply shows it as 「とまりから」 and "never
+     * twice" finds it. The main process calls it, never a request: no window can make words look relayed.
+     */
+    async steerRelay(appSessionId: string, companyId: string, text: string, mark: RelayMark): Promise<{ status: RelaySteerStatus; id?: string }> {
+      const turn = turns.get(appSessionId)
+      const live = [...running].some(r => r.info.appSessionId === appSessionId && r.info.companyId === companyId && !r.controller.signal.aborted)
+      if (!turn || !live || !canSteerText(text)) return { status: 'unavailable' }
+      const record: SteerRecord = { id: relayMessageId(mark), text }
+      // Before the words reach the agent: a later call of this very turn is decided with the mark (a throw: the turn
+      // takes no words it could not mark).
+      try { turn.wordsArrived?.() } catch { return { status: 'unavailable' } }
+      const outcome = await turn.steering.send(record.text, () => {
+        turn.inject.push({ type: STEER_PART_TYPE, id: relaySteerPartId(mark), data: record })
+      })
+      // The agent could not tell whether it read them: never counted either way (never sent twice, never lost silently).
+      const status: RelaySteerStatus = outcome === 'delivered-unconfirmed' || outcome === 'not-delivered-unconfirmed' ? 'unsure' : outcome
       return { status, id: record.id }
     },
 
@@ -208,3 +246,5 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
     },
   }
 }
+
+export type ChatTurns = ReturnType<typeof createChatTurns>

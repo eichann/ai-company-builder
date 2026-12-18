@@ -199,7 +199,7 @@ test('a returned proposal\'s notice shows its words and opens 「定期の仕事
 })
 
 test('知らせの設定: the owner / admin-only kinds are offered to owners / admins only, never when the role is not known; a switch keeps that', () => {
-  const kinds = ['asked', 'job_paused', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed'] as const
+  const kinds = ['asked', 'job_paused', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused'] as const
   assert.deepEqual(noticeKindsForRole(kinds, false), ['asked', 'job_proposal_returned'])
   assert.deepEqual(noticeKindsForRole(kinds, null), ['asked', 'job_proposal_returned'])
   assert.deepEqual(noticeKindsForRole(kinds, true), [...kinds])

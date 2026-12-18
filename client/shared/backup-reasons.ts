@@ -24,6 +24,8 @@ export const BACKUP_REASONS = [
   'private_folder_excluded',
   'skill_edit',
   'skill_outputs',
+  'skill_ask_replaced',
+  'skill_ask_superseded',
   /** backup:list's answer for a backup without metadata (an older app's, or one cut off). */
   'unknown',
 ] as const
@@ -49,6 +51,8 @@ const LABELS: Record<BackupReason, string> = {
   private_folder_excluded: 'ダウンロードしないにした非公開フォルダの、同期しないファイル',
   skill_edit: '「会社の版に戻す」の前の Skill',
   skill_outputs: 'Skill から外した成果物',
+  skill_ask_replaced: '頼まれた Skill を承認して置く前に、同じ場所にあった Skill',
+  skill_ask_superseded: '置いたあとで、あとから頼まれた別の中身が承認されたため取り下げた Skill',
   unknown: 'その他のバックアップ',
 }
 

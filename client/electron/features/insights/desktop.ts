@@ -41,7 +41,10 @@ export interface InsightsNotifiedStore {
   save(record: InsightsNotified): void
 }
 
-/** At most this many 気づき Mac notifications on a PC per company day (design D3: 「1日2回まで」). */
+/**
+ * At most this many 気づき Mac notifications on a PC per company day (design D3: 「1日2回まで」) — the default; the member's
+ * own tuning of the company on screen (`InsightTuning.desktopPerDay`, `tuning.ts`) replaces it.
+ */
 export const INSIGHTS_DESKTOP_PER_DAY = INSIGHT_LIMITS.desktopPerDay
 /** Keys remembered as notified (older ones were put at the head long ago: they are not fresh again). */
 const NOTIFIED_KEEP = 500
@@ -63,7 +66,7 @@ export function notifiedOf(raw: unknown): InsightsNotified {
  * The notification one review gives on this PC, and the record after it — or null: nothing to show (the server did
  * not allow one, outside working hours, the day's 2 used, nothing new to this PC, the watch off).
  */
-export function insightsDesktopDecision(companyId: string, reviewed: InsightsReviewed, before: InsightsNotified):
+export function insightsDesktopDecision(companyId: string, reviewed: InsightsReviewed, before: InsightsNotified, perDay: number = INSIGHTS_DESKTOP_PER_DAY):
   { notice: { title: string; body: string }; record: InsightsNotified } | null {
   const { state } = reviewed
   if (!reviewed.desktop || !state.available || state.unreached || !inWorkingHours(state.checkedAt)) return null
@@ -72,7 +75,7 @@ export function insightsDesktopDecision(companyId: string, reviewed: InsightsRev
   // day never goes back and starts the count again.
   if (before.day !== '' && day < before.day) return null
   const usedToday = before.day === day ? before.count : 0
-  if (usedToday >= INSIGHTS_DESKTOP_PER_DAY) return null
+  if (usedToday >= perDay) return null
   const shown = new Set(before.keys)
   const muted = new Set<string>(state.mutedKinds)
   const onPanel = new Set(state.items.filter(i => i.head).map(i => i.key))
@@ -91,6 +94,8 @@ export function createInsightsDesktop(deps: {
   /** The shell's notification; its click opens 受け箱 of `companyId` (main.ts). */
   notify: (title: string, body: string, companyId: string) => void
   store: InsightsNotifiedStore
+  /** The member's own day limit for this company (`tuning.ts`); left out = `INSIGHTS_DESKTOP_PER_DAY`. */
+  perDay?: (companyId: string) => number | undefined
   log?: Pick<Console, 'warn'>
 }) {
   const log = deps.log ?? console
@@ -104,7 +109,7 @@ export function createInsightsDesktop(deps: {
   return {
     /** A review's answer for the company on screen (watch.ts, only when kept: not stale, not off). */
     reviewed(companyId: string, reviewed: InsightsReviewed): void {
-      const decision = insightsDesktopDecision(companyId, reviewed, current())
+      const decision = insightsDesktopDecision(companyId, reviewed, current(), deps.perDay?.(companyId) ?? INSIGHTS_DESKTOP_PER_DAY)
       if (!decision) return
       try {
         deps.store.save(decision.record)

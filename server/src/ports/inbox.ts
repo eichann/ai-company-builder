@@ -7,6 +7,9 @@
  * server clock's poll (A1 Gmail); one that is told by events (A3 Slack)
  * calls the inbox's `receive` itself.
  */
+import type { ScheduleState } from '../../shared/core/reply-schedule'
+import type { MailAddressFilter } from './mail'
+
 /** The inbox's channels (shared/types/inbox.ts `InboxChannel`; ports import no API contract). */
 export type InboxChannel = 'email' | 'chat'
 
@@ -25,6 +28,11 @@ export interface InboxMessageRow {
    * own permission (inbox.md "Mail archived in the mailbox").
    */
   reporterId?: string | null
+  /**
+   * Who wrote a mail that came in: a digest of its normalized From (never the address); null for our own messages, chat,
+   * and rows made before 2026-12-17.
+   */
+  fromDigest?: string | null
 }
 
 export interface InboxConnectionRow {
@@ -62,6 +70,12 @@ export interface InboxRepository {
   recentSourceRefs(reporterId: string, channel: InboxChannel, limit: number): string[]
   /** false when the message was already there (another reporter got there first). */
   insertMessage(row: InboxMessageRow): boolean
+  /** A received message on this interaction reached these members (its reporter, the members in its To / CC). */
+  addReached(interactionId: string, userIds: string[]): void
+  /** Which of these interactions a received message reached this member on (`addReached`, or a received message they reported). */
+  reachedOf(interactionIds: string[], userId: string): string[]
+  /** Which of these interactions hold a received message (direction `in`): their words are now on it (approval-access.ts). */
+  receivedOn(interactionIds: string[]): string[]
 
   connection(userId: string, channel: InboxChannel): InboxConnectionRow | null
   connections(userId: string): InboxConnectionRow[]
@@ -76,6 +90,40 @@ export interface InboxRepository {
   archived(interactionId: string, entryVersion: number): string[] | null
   addGap(row: InboxGapRow): void
   gaps(userId: string): InboxGapRow[]
+
+  /** A meeting time her reply settled (inbox.md "A meeting time settled by her reply"): the 来た連絡's one row, or null. */
+  schedule(interactionId: string): InboxScheduleRow | null
+  /** The row, once per 来た連絡: false when one is there already (never a second event). */
+  startSchedule(row: Pick<InboxScheduleRow, 'interactionId' | 'userId' | 'state' | 'eventId' | 'createdAt'>): boolean
+  /** Compare-and-set: moves the row only while it is in one of `from` (another writer got there first → false). */
+  moveSchedule(interactionId: string, from: readonly ScheduleState[], change: Partial<Pick<InboxScheduleRow, 'state' | 'startMs' | 'endMs' | 'entryVersion' | 'attempts' | 'nextTryMs' | 'createdAt'>>, at: string): boolean
+  /**
+   * One worker at a time per row, across processes: takes the row while it is still in `state` with the `nextTryMs` that
+   * was read and that time has come (`<= nowMs`: another worker's lease is never taken over before it ends), pushing
+   * `nextTryMs` to `untilMs` (the lease). false: another worker holds it, or it moved.
+   */
+  leaseSchedule(interactionId: string, state: ScheduleState, seenNextTryMs: number, nowMs: number, untilMs: number, at: string): boolean
+  /** Another reply of hers came while her AI is asked (`reading`): what it read before is stale (`asked` + 1). */
+  askScheduleAgain(interactionId: string, at: string): boolean
+  /** Rows in these states whose next try is due (oldest first, at most `limit`). */
+  schedulesDue(states: readonly ScheduleState[], nowMs: number, limit: number): InboxScheduleRow[]
+}
+
+export interface InboxScheduleRow {
+  interactionId: string
+  userId: string
+  state: ScheduleState
+  eventId: string
+  startMs: number | null
+  endMs: number | null
+  /** The `calendar_added` entry's version (its undo deletes the event). */
+  entryVersion: number | null
+  attempts: number
+  nextTryMs: number
+  /** Which asking her AI's reading must answer (`ScheduleReading.ask`): one more for each reply of hers while `reading`. */
+  asked: number
+  createdAt: string
+  updatedAt: string
 }
 
 /** A core connector's way to list a member's new messages (the `mail` role's `read`). */
@@ -88,8 +136,9 @@ export interface InboxSource {
    * kept: when they reconnect, the window starts where it stopped).
    * `{ messages, readFrom }` when the source stopped at its limit: only what
    * came at or after `readFrom` was listed (the span before is an unchecked gap).
+   * `withAddresses`: only messages with one of these addresses in From, To or Cc are asked for (the member's own mail stays unread); never empty, and a source given an empty one lists nothing.
    */
-  listSince(companyId: string, userId: string, since: string): Promise<unknown[] | { messages: unknown[]; readFrom: string } | 'not-connected'>
+  listSince(companyId: string, userId: string, since: string, withAddresses?: MailAddressFilter): Promise<unknown[] | { messages: unknown[]; readFrom: string } | 'not-connected'>
   /**
    * Whether a read of the member works now (for Gmail: granted, their 受信を読む
    * and the company's switches on): the poll connects such a member before

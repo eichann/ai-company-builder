@@ -10,7 +10,10 @@
  * - a member whose own 受信を読む is off gets no signal (work-switches.ts);
  * - an @channel / @here / @everyone alone is not taken in; a signal carries the sender's name only;
  * - a thread reads as plain text: mentions by name, links by label, nothing of Slack's markup;
- * - no secret and no message text is ever in a table, an answer or a log line.
+ * - no secret and no message text is ever in a table, an answer or a log line;
+ * - a member's token calls only what each method may rely on (never a scope the caller names), and the search
+ *   permission (`own_history`) is used for one search only: the member's own messages of the last 92 days, paced for
+ *   the workspace and the member, Slack's own wait honoured; released apps never see the new feature in the list.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
@@ -31,6 +34,8 @@ import { createSlackEvents, type SlackSignal } from '../../src/services/slack-ev
 import { createSlackNames, SLACK_NAME_TTL_MS, type SlackNames } from '../../src/services/slack-names'
 import { createSlackChat, SLACK_MENTION_LOOKUP_MS, slackEscape, slackMentionsOf, slackPlainText } from '../../src/services/slack-chat'
 import { createSlackRoute } from '../../src/routes/slack'
+import { endlessBody } from '../helpers/endless-body'
+import { SLACK_EVENT_MAX_BYTES } from '../../src/services/slack-events'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { createFakeSlack, signEvent, type FakeSlack } from '../fakes/slack/fake-slack'
 import { fakeUpstream } from '../helpers/fake-upstream'
@@ -82,8 +87,10 @@ beforeEach(async () => {
     companyData, brokerVault, accounts, clock: systemClock, ids: randomIds, tokenDigest: sha256TokenDigest, isMember,
     redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: m => warnings.push(m) },
   })
+  clientShiftMs = 0
+  const clientClock = { nowMs: () => Date.now() + clientShiftMs, now: () => new Date(Date.now() + clientShiftMs).toISOString() }
   client = createSlackClient({
-    companyData, slackData, brokerVault, upstream: fakeUpstream(fake.app), hmac: nodeHmacSigner, clock: systemClock, isMember,
+    companyData, slackData, brokerVault, upstream: fakeUpstream(fake.app), hmac: nodeHmacSigner, clock: clientClock, isMember,
     operatorStopped, record: () => {}, authorizeOrigin: 'https://slack.com',
   })
   connector = createSlackConnector({
@@ -120,6 +127,9 @@ async function allow(companyId: string, userId: string, as: string, features: st
   const code = fake.issueCode({ clientId: url.searchParams.get('client_id')!, userId: as, scopes: url.searchParams.get('user_scope')!.split(','), redirectUri: url.searchParams.get('redirect_uri')! })
   return (await oauth.callback('slack', { state: url.searchParams.get('state')!, code }))!
 }
+
+/** The Slack client's clock runs this far ahead of the real one (the search's daily pace). */
+let clientShiftMs = 0
 
 const grantOf = (companyId: string, userId: string) => sqliteCompanyData(conn).forCompany(companyId).connectors.grant('slack', userId)
 const read = (companyId: string, userId: string) => client.userCall(companyId, userId, {
@@ -212,6 +222,121 @@ describe('a member\'s 「Slack で許可」', () => {
     expect(one).not.toBe(two)
     expect(await connector.my(member('c1', 'u2'))).toMatchObject({ ok: true, value: { teamId: one } })
     expect(await connector.my(member('c2', 'u2'))).toMatchObject({ ok: true, value: { teamId: two } })
+    // Turned off: no workspace, so the app opens the web page (the connector is not usable then).
+    await connector.setEnabled(member('c1', 'a1'), { enabled: false })
+    expect(await connector.my(member('c1', 'u2'))).toMatchObject({ ok: true, value: { available: false, teamId: null } })
+    expect(await connector.my(member('c2', 'u2'))).toMatchObject({ ok: true, value: { teamId: two } })
+  })
+})
+
+describe('the search permission (自分が送ったメッセージを探す, `search:read`): one fixed search only', () => {
+  const day = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)
+  const own = (params: Partial<Record<string, string>> = {}, scope = 'search:read', method = 'search.messages', userId = 'u1') => client.userCall('c1', userId, {
+    method, write: false, operation: 'search.messages.own', scope,
+    params: Object.fromEntries(Object.entries({ query: `from:<@U0ONE> after:${day(30)}`, sort: 'timestamp', sort_dir: 'desc', count: '100', page: '1', ...params }).filter(([, v]) => v !== undefined)) as Record<string, string>,
+  })
+
+  it('asked only when the member adds it; released apps never see it in the feature list; a re-consent keeps it', async () => {
+    const plain = await connector.connect(member('c1', 'u1'), { features: ['read'] })
+    expect(new URL(plain.ok ? plain.value.authorizeUrl : '').searchParams.get('user_scope')!.split(',')).not.toContain('search:read')
+    expect((await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])).granted).toBe(true)
+    const my = await connector.my(member('c1', 'u1'))
+    expect(my).toMatchObject({ ok: true, value: { features: ['read', 'notices'], featuresOff: [], ownHistory: { granted: true, on: true } } })
+    // An older app's re-consent (read and reply) asks for what was granted too.
+    const again = await connector.connect(member('c1', 'u1'), { features: ['reply'] })
+    expect(new URL(again.ok ? again.value.authorizeUrl : '').searchParams.get('user_scope')!.split(',')).toContain('search:read')
+    // Turned off for the account: still never listed.
+    expect((await connector.setFeature(member('c1', 'u1'), { feature: 'own_history', on: false }))).toMatchObject({ ok: true, value: { featuresOff: [], ownHistory: { granted: true, on: false } } })
+    expect(await connector.my(member('c1', 'u2'))).toMatchObject({ ok: true, value: { ownHistory: { granted: false, on: false } } })
+  })
+
+  it('the member\'s own messages after a day within 92 days go; anything else is refused with nothing sent', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])
+    expect(await own()).toMatchObject({ ok: true })
+    expect(fake.searches).toHaveLength(1)
+    for (const bad of [
+      { query: `from:<@U0TWO> after:${day(30)}` },              // someone else's
+      { query: `from:<@U0ONE> after:${day(93)}` },              // older than 92 days
+      { query: `from:<@U0ONE> after:${day(-2)}` },              // a day to come
+      { query: `from:<@U0ONE> after:${day(30)} in:#general` },  // more than the one search
+      { query: `契約 from:<@U0ONE> after:${day(30)}` },
+      { query: 'from:<@U0ONE> after:2026-02-30' },
+      { query: undefined },
+      { highlight: 'true' },                                     // a parameter not allowed
+      { sort: 'score' }, { sort_dir: 'asc' }, { count: '1000' }, { page: '21' }, { page: '0' },
+    ]) {
+      expect(await own(bad), JSON.stringify(bad)).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-search' })
+    }
+    expect(fake.searches).toHaveLength(1)
+  })
+
+  it('the method decides the scope: a search labelled with another granted scope, another search method or an unknown method never goes', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read', 'reply', 'own_history'])
+    for (const scope of ['users:read', 'channels:history', 'chat:write', 'im:history']) {
+      expect(await own({}, scope), scope).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-method' })
+    }
+    for (const method of ['search.all', 'search.files', 'conversations.list', 'users.list']) {
+      expect(await own({}, 'search:read', method), method).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-method' })
+      expect(await own({}, 'channels:history', method), method).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-method' })
+    }
+    // users.info may not rely on a history scope either.
+    expect(await client.userCall('c1', 'u1', { method: 'users.info', params: { user: 'U0TWO' }, write: false, operation: 'users.info', scope: 'channels:history' }))
+      .toMatchObject({ ok: false, reason: 'bad-method' })
+    expect(fake.searches).toHaveLength(0)
+  })
+
+  it('without the permission, or with it turned off, nothing is searched', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read'])
+    expect(await own()).toMatchObject({ ok: false, kind: 'not-sent', reason: 'scope-not-granted' })
+    await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])
+    expect((await connector.setFeature(member('c1', 'u1'), { feature: 'own_history', on: false })).ok).toBe(true)
+    expect(await own()).toMatchObject({ ok: false, kind: 'not-sent', reason: 'feature-off' })
+    expect(fake.searches).toHaveLength(0)
+  })
+
+  it('paced for the whole workspace and per member; Slack\'s own wait holds for everyone, never shortened', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])
+    await allow('c1', 'u2', 'U0TWO', ['read', 'own_history'])
+    const two = () => own({ query: `from:<@U0TWO> after:${day(30)}` }, 'search:read', 'search.messages', 'u2')
+    for (let i = 0; i < 6; i++) { expect((await own()).ok).toBe(true); expect((await two()).ok).toBe(true) }
+    // The 13th in the minute, whoever asks: refused before Slack is asked.
+    const over = await two()
+    expect(over).toMatchObject({ ok: false, kind: 'rate-limited' })
+    expect((over as { retryAfterSeconds?: number }).retryAfterSeconds).toBeGreaterThan(0)
+    expect(fake.searches).toHaveLength(12)
+    // Slack's 429: its Retry-After for every member of the workspace.
+    clientShiftMs += 61_000
+    fake.faults.searchRateLimited = 1
+    fake.faults.retryAfter = 45
+    expect(await own()).toMatchObject({ ok: false, kind: 'rate-limited', retryAfterSeconds: 45 })
+    const blocked = await two()
+    expect(blocked).toMatchObject({ ok: false, kind: 'rate-limited' })
+    expect((blocked as { retryAfterSeconds: number }).retryAfterSeconds).toBeGreaterThan(40)
+    expect(fake.searches).toHaveLength(13)
+    // A member's day: 40 searches at most.
+    clientShiftMs += 46_000
+    let sent = 7
+    for (let minute = 0; sent < 40; minute++) {
+      clientShiftMs += 61_000
+      for (let i = 0; i < 12 && sent < 40; i++, sent++) expect((await own()).ok).toBe(true)
+    }
+    clientShiftMs += 61_000
+    expect(await own()).toMatchObject({ ok: false, kind: 'rate-limited' })
+    expect((await two()).ok).toBe(true)
+  })
+
+  it('two answers at once: the longer wait holds, a shorter one never ends it early', async () => {
+    await allow('c1', 'u1', 'U0ONE', ['read', 'own_history'])
+    await allow('c1', 'u2', 'U0TWO', ['read', 'own_history'])
+    fake.faults.searchRateLimited = 2
+    fake.faults.retryAfters = [120, 30]
+    const [a, b] = await Promise.all([own(), own({ query: `from:<@U0TWO> after:${day(30)}` }, 'search:read', 'search.messages', 'u2')])
+    expect([a, b].map(r => (r as { retryAfterSeconds?: number }).retryAfterSeconds).sort()).toEqual([120, 30])
+    clientShiftMs += 31_000
+    const later = await own()
+    expect(later).toMatchObject({ ok: false, kind: 'rate-limited' })
+    expect((later as { retryAfterSeconds: number }).retryAfterSeconds).toBeGreaterThan(80)
+    expect(fake.searches).toHaveLength(2)
   })
 })
 
@@ -403,6 +528,15 @@ describe('the event receiver: what becomes a signal', () => {
     expect(signals.map(s => [s.kind, s.userId, s.channelId, s.threadTs])).toEqual([['own', 'u1', 'D0ONE', null], ['own', 'u1', 'C0GENERAL', '17935.1']])
   })
 
+  // Owner decision 2026-12-16: in a thread of several people, her message to someone else is not her reply.
+  it('the member\'s own message says whom it mentions (ids and fixed words, never the text): herself left out', async () => {
+    await postEvent('c1', message('T0DIV', { user: 'U0ONE', text: 'MENTION-MARK <@U0TWO> <@U0ONE|me> <!subteam^S0SALES|@sales> <!here>', thread_ts: '17935.0' }))
+    await postEvent('c1', message('T0DIV', { user: 'U0ONE', text: '了解です', thread_ts: '17935.0' }))
+    const own = signals.filter(s => s.kind === 'own')
+    expect(own.map(s => s.mentions)).toEqual([['U0TWO', '!subteam:S0SALES', '!here'], []])
+    expect(JSON.stringify(signals)).not.toContain('MENTION-MARK')
+  })
+
   it('a Slack Connect channel is an outside message', async () => {
     await postEvent('c1', message('T0DIV', { text: '<@U0ONE> quote?', is_ext_shared_channel: true, user: 'U0EXT', user_team: 'T0EXT' }))
     expect(signals).toMatchObject([{ kind: 'mention', external: true, senderSlackUserId: 'U0EXT' }])
@@ -468,6 +602,10 @@ describe('a reply\'s @name as Slack\'s mention (the reading side turned back, ne
   it('unknown, ambiguous or partial names stay text; a shorter name never stands in for an ambiguous longer one', () => {
     for (const t of ['@安藤 お願いします', '@ando_kokix', '@ando_koki_2', '@佐藤次郎さん', '@佐藤君子さん', '@佐藤氏家', '@佐藤さんX', '@Kenji', '@Ken Sato 了解', '@Ken Satoh']) expect(m(t)).toBe(t)
     expect(m('@Ken, @Ken Sato')).toBe('<@U0KEN>, @Ken Sato')
+    // A longer name and someone else's shorter one both end there: either could be meant.
+    expect(slackMentionsOf('@佐藤さん @佐藤', [{ id: 'U0IN', name: '佐藤' }, { id: 'U0EX', name: '佐藤さん' }])).toBe('@佐藤さん <@U0IN>')
+    // Both names of one person: that person.
+    expect(slackMentionsOf('@佐藤さん', [{ id: 'U0IN', name: '佐藤' }, { id: 'U0IN', name: '佐藤さん' }])).toBe('<@U0IN>')
     // The next word is the rest of someone else's name: not a thread member's mention.
     for (const t of ['@Ken Tanaka', '@佐藤 花子さん', '@佐藤 花子様にも']) expect(m(t)).toBe(t)
     expect(m('@佐藤 さん、@Ken please')).toBe('<@U0SATO> さん、<@U0KEN> please')
@@ -535,7 +673,7 @@ describe('a reply into a thread: @name of someone of the thread', () => {
 
   it('names that do not come in time: sent as written once the wait is over (the send is never held long)', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
-    const stuck = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => new Promise<string | null>(() => {}) } })
+    const stuck = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => new Promise<string | null>(() => {}), namesOf: () => new Promise<string[]>(() => {}) } })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const sent = stuck.reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')
@@ -560,9 +698,63 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     expect(fake.posted[0].text.startsWith(`<@${longId}> <@${longId}> `)).toBe(true)
   })
 
+  it('a Slack Connect thread: guests by the names on their own messages, a colleague by users.info (display, real name or handle); anyone else stays text', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    // Guests of another workspace: this workspace's users.info does not answer them (user_not_found).
+    fake.seed.users.push(
+      { id: 'U0GSTA', email: 'a@guest.example', teamId: 'T0GUEST', realName: '田中 太郎', handle: 'tanaka_taro' },
+      { id: 'U0GSTB', email: 'b@guest.example', teamId: 'T0GUEST', name: 'Hana', handle: 'suzuki_hana' },
+    )
+    fake.seed.users.find(u => u.id === 'U0TWO')!.handle = 'nino_jiro'
+    fake.seed.threads![0].messages.push(
+      { ts: '1793500001.000100', user: 'U0GSTA', text: 'よろしくお願いします' },
+      { ts: '1793500002.000100', user: 'U0GSTB', text: '<@U0TWO> 了解です' },
+    )
+    expect((await chat().reply('c1', 'u1', ref, '@tanaka_taro @suzuki_hana @Hana @田中 太郎 さん @nino_jiro @二宮 二郎 @nobody_here <!here>')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['<@U0GSTA> <@U0GSTB> <@U0GSTB> <@U0GSTA> さん <@U0TWO> <@U0TWO> @nobody_here &lt;!here&gt;'])
+    // The reading side shows the guests by the same names (元のスレッド).
+    const read = await chat().thread('c1', 'u1', ref)
+    expect(read.ok && read.value.messages.map(m => m.authorName)).toEqual(['二宮 二郎', '田中 太郎', 'Hana', '一ノ瀬 一'])
+  })
+
+  it('a guest\'s name held by two people stays text; a mention\'s label (the sender\'s own words) never names anyone', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    fake.seed.users.push(
+      { id: 'U0GSTB', email: 'b@guest.example', teamId: 'T0GUEST', name: 'Hana', handle: 'suzuki_hana' },
+      { id: 'U0GSTC', email: 'c@guest.example', teamId: 'T0GUEST', name: 'Hana', handle: 'sato_hana' },
+    )
+    fake.seed.threads![0].messages.push(
+      { ts: '1793500001.000100', user: 'U0GSTB', text: 'はい' },
+      { ts: '1793500002.000100', user: 'U0GSTC', text: 'はい' },
+      // A label written by the sender never adds a name to someone Slack names.
+      { ts: '1793500003.000100', user: 'U0GSTC', text: '<@U0TWO|someone_else>' },
+    )
+    expect((await chat().reply('c1', 'u1', ref, '@Hana @sato_hana @someone_else')).ok).toBe(true)
+    // A stranger mentioned only by a label has no name Slack gives: who is who cannot be told, all text.
+    fake.seed.threads![0].messages.push({ ts: '1793500004.000100', user: 'U0GSTC', text: '<@U0GSTD|@guest_d>' })
+    expect((await chat().reply('c1', 'u1', ref, '@sato_hana @guest_d')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@Hana <@U0GSTC> @someone_else', '@sato_hana @guest_d'])
+  })
+
+  it('a guest named 「佐藤さん」 beside a colleague 佐藤: @佐藤さん could be either, stays text', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    fake.seed.users.push(
+      { id: 'U0SATO', email: 'sato@div.example', teamId: 'T0DIV', name: '佐藤' },
+      { id: 'U0GSTS', email: 's@guest.example', teamId: 'T0GUEST', name: '佐藤さん' },
+      { id: 'U0GSTE', email: 'e@guest.example', teamId: 'T0GUEST', name: '佐藤 (営業)' },
+    )
+    fake.seed.threads![0].messages.push(
+      { ts: '1793500001.000100', user: 'U0SATO', text: '確認中です' },
+      { ts: '1793500002.000100', user: 'U0GSTS', text: 'お願いします' },
+      { ts: '1793500003.000100', user: 'U0GSTE', text: 'お願いします' },
+    )
+    expect((await chat().reply('c1', 'u1', ref, '@佐藤さん 確認します。@佐藤 (営業) も')).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['@佐藤さん 確認します。@佐藤 (営業) も'])
+  })
+
   it('a name lookup that fails: sent as written, escaped', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
-    const failing = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => Promise.reject(new Error('lookup failed')) } })
+    const failing = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => Promise.reject(new Error('lookup failed')), namesOf: () => Promise.reject(new Error('lookup failed')) } })
     expect((await failing.reply('c1', 'u1', ref, '@二宮 二郎 <!here>')).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 &lt;!here&gt;'])
   })
@@ -664,3 +856,13 @@ describe('secrets', () => {
     }
   })
 })
+
+describe('the event receiver reads no more than its limit (audit #10)', () => {
+  it('a chunked body with no Content-Length is refused at the limit, never read whole', async () => {
+    const { body, pulled } = endlessBody(32 * 1024 * 1024)
+    const res = await route.request('/events/c1', { method: 'POST', body, duplex: 'half' } as RequestInit)
+    expect(res.status).toBe(413)
+    expect(pulled()).toBeLessThan(SLACK_EVENT_MAX_BYTES + 1024 * 1024)
+  })
+})
+

@@ -4,6 +4,7 @@
 // with their argument and result types, and `api` must implement the whole
 // `ElectronAPI`. Methods name their arguments (no `...args`), so what each one
 // forwards stays visible (tests/ipc-harness records it).
+import type { ChatAttentionReport } from '../shared/chat-attention'
 import type {
   ElectronAPI, EventChannel, EventPayload, InvokeArgs, InvokeChannel, InvokeResult,
   SendArgs, SendChannel, SyncArgs, SyncChannel, SyncResult,
@@ -12,13 +13,14 @@ import type { VoiceInputAPI } from '../shared/voice-input'
 import type { CalendarTodayOptions } from '../shared/calendar'
 import type { ChatMetadataPatch, ChatSaveReceipt, ChatSession } from '../shared/chat-history'
 import type { HandoffCompletion } from '../shared/handoff'
+import type { StartupRendererReport } from '../shared/startup-timeline'
 import type { EditorEditsReason } from '../shared/editor-disk-state'
 import type { AgentInteractionResponse } from '../shared/agent-interaction'
 import type { PermissionMode } from '../shared/permission-mode'
 import type { BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import type { CreatePrivateFolderRequest, SetPrivateFolderMembersRequest } from '../shared/private-folder-ui'
 import type { GoogleFeature, GoogleRelayService } from '../shared/google'
-import type { MailAwaitReply, MailDraftEdit } from '../shared/outbound-mail'
+import type { MailAwaitReply, MailDraftEdit, MailReplyInput } from '../shared/outbound-mail'
 import type { AbsenceAddInput } from '../shared/absences'
 import type { SetWatchChoice } from '../shared/job-proposals'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
@@ -27,8 +29,9 @@ import type { AfterMeetingChange } from '../shared/after-meeting'
 import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewReview } from '../shared/doc-review-frame'
 import type { WorkSwitch } from '../shared/work-switches'
+import type { RecordSwitch, RecordSwitchValue } from '../shared/record-switches'
 import type { ViewersQuery } from '../shared/viewers'
-import type { InviteSet } from '../shared/minutes-app'
+import type { InviteSet, LinkBundleOptions } from '../shared/minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { ArchiveCursor, BundleCreateInput, RecordLinkInput, TaskActInput, TaskCreateInput, TaskDriveLinkOptions, TaskListOptions, TypedFileTarget } from '../shared/tasks'
 import type { DroppedThing } from '../shared/link-drop'
@@ -46,6 +49,7 @@ import type { WritingAudience, WritingStyle } from '../../shared/core/writing-st
 import type { TomariSettingsChange } from '../shared/tomari-settings'
 import type { ContactFinishRequest, ContactUndoRequest } from '../shared/contact-card'
 import type { InsightMarkInput } from '../shared/insights'
+import type { InsightTuning } from '../../shared/core/insights'
 // lane B ▲
 // lane C ▼
 import type { BrowserConfirmResult } from '../shared/browser-plans'
@@ -132,6 +136,7 @@ const api: ElectronAPI = {
   // File system operations
   selectDirectory: () => invoke('dialog:selectDirectory'),
   registerAllowedRoot: (path: string) => invoke('fs:registerAllowedRoot', path),
+  openCompanyFolder: (companyId: string, folder: string) => invoke('fs:openCompanyFolder', companyId, folder),
   readDirectory: (path: string) => invoke('fs:readDirectory', path),
   readDirectoryTree: (path: string, maxDepth?: number) => invoke('fs:readDirectoryTree', path, maxDepth ?? 2),
   readFile: (path: string) => invoke('fs:readFile', path),
@@ -164,8 +169,16 @@ const api: ElectronAPI = {
   deleteItem: (path: string) => invoke('fs:delete', path),
   renameItem: (oldPath: string, newPath: string) => invoke('fs:rename', oldPath, newPath),
   moveItem: (sourcePath: string, destPath: string) => invoke('fs:move', sourcePath, destPath),
-  copyFromExternal: (sourcePath: string, destPath: string) => invoke('fs:copyFromExternal', sourcePath, destPath),
-  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  // The one way main reads a file outside the company folder (a Finder drop, copied in). Where that file lies comes
+  // only from Electron, for a File the OS handed the page — never a path the page names (audit 2026-12-05 #2: a script
+  // in the page copied ~/.ssh in, then read the copy). A path string, a File made in the page or anything else
+  // sends nothing (Electron throws for what is not a File, answers '' for one with no place on disk).
+  copyFromExternal: (file: File, destPath: string) => {
+    let sourcePath = ''
+    try { sourcePath = webUtils.getPathForFile(file) } catch { sourcePath = '' }
+    if (!sourcePath) return Promise.resolve({ success: false, error: 'Finder から入れたファイルではないため、取り込めません。' })
+    return invoke('fs:copyFromExternal', sourcePath, destPath)
+  },
   copyItem: (sourcePath: string, destPath: string) => invoke('fs:copy', sourcePath, destPath),
   getStats: (path: string) => invoke('fs:stat', path),
 
@@ -247,6 +260,8 @@ const api: ElectronAPI = {
   setJobRepeatAsk: (companyId: string, on: boolean) => invoke('jobRepeatAsks:set', companyId, on),
   getWorkSwitches: (companyId: string) => invoke('workSwitches:get', companyId),
   setWorkSwitch: (companyId: string, which: WorkSwitch, on: boolean) => invoke('workSwitches:set', companyId, which, on),
+  getRecordSwitches: (companyId: string) => invoke('recordSwitches:get', companyId),
+  setRecordSwitch: (companyId: string, which: RecordSwitch, value: RecordSwitchValue) => invoke('recordSwitches:set', companyId, which, value),
   getViewers: (companyId: string, query: ViewersQuery) => invoke('viewers:get', companyId, query),
   canMembersOpen: (companyId: string, companyPath: string, userIds: string[]) => invoke('viewers:canOpen', companyId, companyPath, userIds),
   recreatePluginOperation: (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string) =>
@@ -257,7 +272,7 @@ const api: ElectronAPI = {
   createTask: (companyId: string, input: TaskCreateInput) => invoke('tasks:create', companyId, input),
   actOnTask: (companyId: string, recordId: string, input: TaskActInput) => invoke('tasks:act', companyId, recordId, input),
   getTaskCard: (companyId: string, recordId: string) => invoke('tasks:card', companyId, recordId),
-  getBundleChoices: (companyId: string) => invoke('tasks:bundles', companyId),
+  getBundleChoices: (companyId: string, text?: string) => invoke('tasks:bundles', companyId, text),
   getTaskProposals: (companyId: string, meetingId: string) => invoke('tasks:proposals', companyId, meetingId),
   getBundleKinds: (companyId: string) => invoke('tasks:bundleKinds', companyId),
   linkFileToTask: (companyId: string, recordId: string, companyPath: string, expectedVersion: number) => invoke('tasks:linkFile', companyId, recordId, companyPath, expectedVersion),
@@ -282,7 +297,7 @@ const api: ElectronAPI = {
   checkMinutes: (companyId: string) => invoke('minutes:check', companyId),
   getMinutesNotices: (companyId: string) => invoke('minutes:notices', companyId),
   skipMinutes: (companyId: string, minutesId: string) => invoke('minutes:skip', companyId, minutesId),
-  linkMinutesBundle: (companyId: string, minutesId: string, bundleId: string) => invoke('minutes:linkBundle', companyId, minutesId, bundleId),
+  linkMinutesBundle: (companyId: string, minutesId: string, bundleId: string, opts?: LinkBundleOptions) => invoke('minutes:linkBundle', companyId, minutesId, bundleId, opts),
   declineMinutesBundle: (companyId: string, minutesId: string) => invoke('minutes:noBundle', companyId, minutesId),
   getMeetingBundleQuestion: (companyId: string, minutesId: string) => invoke('minutes:bundleQuestion', companyId, minutesId),
   getMeetingArrivals: (companyId: string) => invoke('minutes:arrivals', companyId),
@@ -330,6 +345,8 @@ const api: ElectronAPI = {
   discardOutboundMail: (companyId: string, messageId: string) => invoke('outboundMail:discard', companyId, messageId),
   openOutboundMailAttachment: (companyId: string, messageId: string, sha256: string) => invoke('outboundMail:openAttachment', companyId, messageId, sha256),
   removeOutboundMailAttachment: (companyId: string, messageId: string, sha256: string, expectedVersion: number) => invoke('outboundMail:removeAttachment', companyId, messageId, sha256, expectedVersion),
+  getReplyRecipients: (companyId: string, interactionId: string) => invoke('outboundMail:replyRecipients', companyId, interactionId),
+  createReplyDraft: (companyId: string, interactionId: string, reply: MailReplyInput) => invoke('outboundMail:createReply', companyId, interactionId, reply),
   gitPreview: (repoPath: string) =>
     invoke('git:preview', repoPath),
   gitGenerateSummary: (repoPath: string) =>
@@ -353,6 +370,7 @@ const api: ElectronAPI = {
   gitInspectCompanyFolder: (folder: string, companyId: string) =>
     invoke('git:inspectCompanyFolder', folder, companyId),
   getMyDepartments: (companyId: string) => invoke('companySetup:myDepartments', companyId),
+  getMyAffiliation: (companyId: string) => invoke('companySetup:myAffiliation', companyId),
   getDefaultParentFolder: () => invoke('companySetup:defaultParentFolder'),
   openWorkingFolder: (folder: string, companyId: string) => invoke('companySetup:openWorkingFolder', folder, companyId),
   onSetupProgress: callback => subscribe('setup:progress', callback),
@@ -395,11 +413,7 @@ const api: ElectronAPI = {
   toggleSkillNurturing: (skillMdPath: string, makeNurturing: boolean) =>
     invoke('skills:toggleNurturing', skillMdPath, makeNurturing),
 
-  // Tools (Web apps in skills)
-  startTool: (toolPath: string, startCommand?: string, companyId?: string) =>
-    invoke('tools:start', toolPath, startCommand, companyId),
-  stopTool: (toolPath: string) =>
-    invoke('tools:stop', toolPath),
+  // Opening a link in the member's browser
   openExternal: (url: string) =>
     invoke('shell:openExternal', url),
 
@@ -427,6 +441,8 @@ const api: ElectronAPI = {
   getAppLinkServerOffer: () => invoke('appLink:serverOffer'),
   acceptAppLinkServer: (shown: string) => invoke('appLink:acceptServer', shown),
   dismissAppLinkServer: () => invoke('appLink:dismissServer'),
+  getAppUpdateRequired: () => invoke('appUpdate:state'),
+  onAppUpdateRequired: callback => subscribe('appUpdate:required', callback),
   getAgentEnvPassthrough: () => invoke('config:getAgentEnvPassthrough'),
   setAgentEnvPassthrough: (names: string[]) => invoke('config:setAgentEnvPassthrough', names),
 
@@ -464,6 +480,24 @@ const api: ElectronAPI = {
     invoke('chatHistory:patchSession', companyId, sessionId, patch),
   deleteChatSession: (companyId: string, sessionId: string) =>
     invoke('chatHistory:deleteSession', companyId, sessionId),
+  archiveChatSessions: (companyId: string, sessionIds: string[]) =>
+    invoke('chatHistory:archive', companyId, sessionIds),
+  searchArchivedChatSessions: (companyId: string, query: string) =>
+    invoke('chatHistory:searchArchived', companyId, query),
+  getArchivedChatSessionsAbout: (companyId: string, recordIds: string[]) =>
+    invoke('chatHistory:archivedAbout', companyId, recordIds),
+  getArchivedChatSessions: (companyId: string, options: { limit: number; linked?: boolean }) =>
+    invoke('chatHistory:archivedList', companyId, options),
+  restoreChatSession: (companyId: string, sessionId: string) =>
+    invoke('chatHistory:restore', companyId, sessionId),
+  getPreviousChatVersions: (companyId: string) =>
+    invoke('chatHistory:previousVersions', companyId),
+  restorePreviousChatVersion: (companyId: string, key: string) =>
+    invoke('chatHistory:restorePrevious', companyId, key),
+  deleteChatSessionIfBlank: (companyId: string, sessionId: string) =>
+    invoke('chatHistory:deleteIfBlank', companyId, sessionId),
+  reportHeldChatSessions: (companyId: string, page: string, pane: string, sessionIds: string[]) =>
+    send('chatHistory:holding', companyId, page, pane, sessionIds),
   // Subscribe to chat history change broadcasts (multi-tab sync). Returns unsubscribe.
   onChatHistoryChanged: callback => subscribe('chatHistory:changed', callback),
 
@@ -499,6 +533,7 @@ const api: ElectronAPI = {
   onAppCommandRequest: callback => subscribe('appCommand:request', callback),
   answerAppCommand: (requestId: string, answer: AppCommandAnswer) => invoke('appCommand:respond', requestId, answer),
   saveReplyPage: (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string) => invoke('replyPage:save', rootPath, todayFolder, consultation, html),
+  reportStartup: (report: StartupRendererReport) => invoke('startup:report', report),
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   getSlackStatus: (companyId: string) => invoke('slack:status', companyId),
@@ -520,6 +555,9 @@ const api: ElectronAPI = {
   editCompanySkillLocally: (rootPath: string, skillPath: string) => invoke('skillShelf:editLocally', rootPath, skillPath),
   restoreCompanySkill: (rootPath: string, skillPath: string) => invoke('skillShelf:restoreCompany', rootPath, skillPath),
   requestCompanySkill: (rootPath: string, skillPath: string, leaveOutOutputs: boolean) => invoke('skillShelf:requestPublish', rootPath, skillPath, leaveOutOutputs),
+  skillAskState: (rootPath: string, skillPath: string) => invoke('skillAsk:state', rootPath, skillPath),
+  askManagerForSkill: (rootPath: string, skillPath: string) => invoke('skillAsk:ask', rootPath, skillPath),
+  placeAskedSkill: (rootPath: string, approvalId: string, hash: string, reason: string) => invoke('skillAsk:place', rootPath, approvalId, hash, reason),
   openCompanySkillBackup: (rootPath: string, skillPath: string) => invoke('skillShelf:openBackup', rootPath, skillPath),
   onSkillShelfChanged: callback => subscribe('skillShelf:changed', callback),
   stopDrivePick: (companyId: string) => invoke('tasks:cancelDrivePick', companyId),
@@ -541,13 +579,17 @@ const api: ElectronAPI = {
   finishContact: (companyId: string, interactionId: string, input: ContactFinishRequest) => invoke('inbox:finishContact', companyId, interactionId, input),
   undoContactFinish: (companyId: string, interactionId: string, input: ContactUndoRequest) => invoke('inbox:undoContact', companyId, interactionId, input),
   getContactArchived: (companyId: string, interactionId: string, afterVersion: number) => invoke('inbox:contactArchived', companyId, interactionId, afterVersion),
+  restoreContactDraft: (companyId: string, interactionId: string, draftId: string, expectedVersion: number) => invoke('inbox:restoreDraft', companyId, interactionId, draftId, expectedVersion),
   getInsightsState: (companyId: string) => invoke('insights:state', companyId),
   refreshInsights: (companyId: string) => invoke('insights:refresh', companyId),
   markInsight: (companyId: string, key: string, input: InsightMarkInput) => invoke('insights:mark', companyId, key, input),
+  getInsightTuning: (companyId: string) => invoke('insights:tuning', companyId),
+  setInsightTuning: (companyId: string, tuning: InsightTuning) => invoke('insights:setTuning', companyId, tuning),
   onInsightsChanged: callback => subscribe('insights:changed', callback),
   isTomariShown: (companyId: string) => invoke('tomari:shown', companyId),
   openTomari: (companyId: string) => invoke('tomari:open', companyId),
   setTomariOnScreen: (companyId: string | null) => invoke('tomari:onScreen', companyId),
+  reportChatAttention: (companyId: string, report: ChatAttentionReport) => invoke('chatAttention:report', companyId, report),
   getTomariSession: (companyId: string, conversationId: string) => invoke('tomari:getSession', companyId, conversationId),
   saveTomariSession: (companyId: string, session: ChatSession) => invoke('tomari:saveSession', companyId, session),
   flushTomariSession: (companyId: string, session: ChatSession) => {
@@ -563,13 +605,19 @@ const api: ElectronAPI = {
   onTomariChanged: callback => subscribe('tomari:changed', callback),
   getTomariAsked: (companyId: string) => invoke('tomari:asked', companyId),
   answerTomariAsked: (companyId: string, requestId: string, words: string, markId: string) => invoke('tomari:answer', companyId, requestId, words, markId),
+  askTomariSummary: (companyId: string, groupId: string, markId: string) => invoke('tomari:askSummary', companyId, groupId, markId),
+  getTomariHandedCards: (companyId: string) => invoke('tomari:handedCards', companyId),
+  getTomariMade: (companyId: string, root: string) => invoke('tomari:made', companyId, root),
+  openTomariMade: (companyId: string, root: string, requestId: string, itemId: string, markId: string) => invoke('tomari:openMade', companyId, root, requestId, itemId, markId),
+  pressTomariFinish: (companyId: string, groupId: string, action: 'start' | 'cancel', seen: string[], markId: string) => invoke('tomari:finish', companyId, groupId, action, seen, markId),
   tomariCardAnswered: (companyId: string, cardId: string) => invoke('tomari:cardAnswered', companyId, cardId),
   tomariClearAsked: (companyId: string, requestId: string) => invoke('tomari:clearAsked', companyId, requestId),
   getTomariReviewTarget: (companyId: string, document: string) => invoke('tomari:reviewTarget', companyId, document),
   handTomariReview: (companyId: string, document: string, words: string, markId: string) => invoke('tomari:reviewHandOff', companyId, document, words, markId),
-  watchDecide: (companyId: string | null) => invoke('inbox:decideWatch', companyId),
+  watchDecide: (companyId: string | null, handed?: boolean) => invoke('inbox:decideWatch', companyId, handed),
   getDecideState: (companyId: string) => invoke('inbox:decide', companyId),
   getDecideAiDone: (companyId: string) => invoke('inbox:decideAiDone', companyId),
+  markNeedsReply: (companyId: string, recordId: string, expectedVersion: number) => invoke('inbox:needsReply', companyId, recordId, expectedVersion),
   onDecideChanged: callback => subscribe('inbox:decideChanged', callback),
   // lane B ▲
   // lane C ▼

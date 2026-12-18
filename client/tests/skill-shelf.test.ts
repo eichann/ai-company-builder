@@ -8,6 +8,7 @@ import path from 'node:path'
 import { createShelfClient, sha256Hex, verifyShelfContent } from '../electron/features/skill-shelf/client'
 import { SHELF_POLL_MS, createSkillShelfStore, readSkillFolder } from '../electron/features/skill-shelf/store'
 import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
+import type { MyAffiliationAnswer } from '../../shared/types/task-settings'
 import { withShelfInstructions } from '../electron/chat-server'
 import { createSkillUseReporter } from '../electron/services/skill-use-reporter'
 import { createWorkingFolders } from '../electron/services/working-folders'
@@ -775,9 +776,48 @@ test('the chat wiring: the guard and the turn read the shelf for a working folde
   assert.equal(decideToolWrite(none, 'Write', { file_path: '/Users/me/作業/.claude/skills/x/SKILL.md', content: 'x' }).deny, true)
   const git = await config.getWriteGuard!('c1', '/Users/me/会社')
   assert.equal(git.getShelfPaths, undefined)
-  assert.equal(config.shelfTurn?.('c1', '/Users/me/会社', undefined), undefined)
+  assert.equal(await config.shelfTurn?.('c1', '/Users/me/会社', undefined), undefined)
   assert.deepEqual(seen, [])
-  assert.equal(config.shelfTurn?.('c1', '/Users/me/作業', undefined)?.instructions, 'i')
+  assert.equal((await config.shelfTurn?.('c1', '/Users/me/作業', undefined))?.instructions, 'i')
+})
+
+test('the department instruction texts follow 所属 (owner decision 2026-12-12): the clue\'s when they belong there, else all of theirs; not read → none, never 全社', async () => {
+  const w = world()
+  w.server.items = [
+    { id: 't1', kind: 'instructions', name: 'instructions', files: { 'CLAUDE.md': '全社の指示です\n' } },
+    { id: 't2', kind: 'instructions', name: 'instructions', department: { id: 'd1', folder: '営業部' }, files: { 'CLAUDE.md': '営業の指示です\n' } },
+    { id: 't3', kind: 'instructions', name: 'instructions', department: { id: 'd2', folder: '総務' }, files: { 'CLAUDE.md': '総務の指示です\n' } },
+    { id: 'r2', kind: 'rule', name: 'deal', department: { id: 'd1', folder: '営業部' }, files: { 'deal.md': '案件\n' } },
+  ]
+  await w.open()
+  const workingFolders = createWorkingFolders()
+  workingFolders.add(w.root)
+  let answer: MyAffiliationAnswer = { state: 'known', departmentIds: ['d2', 'd1'], departments: [{ id: 'd2', name: '総務', folder: '総務' }, { id: 'd1', name: '営業部', folder: '営業部' }], home: null, bundleKind: null }
+  const config = createChatServerConfig({
+    workingFolders, skillShelf: w.store, myAffiliation: async () => answer,
+    writeAccess: { refresh: async () => undefined, get: () => undefined },
+    privateFolders: { refreshReadable: async () => {}, refreshAuthority: async () => {}, authority: () => undefined, readable: () => [], guardView: () => undefined },
+    companyFiles: {}, claudeCli: {}, config: { load: () => ({}) }, shellEnv: { env: () => ({}) },
+  } as unknown as ChatServerConfigDeps)
+  const turn = async (clue: string | undefined) => (await config.shelfTurn!('co', w.root, clue))
+  // The clue is a department they belong to: that one alone (its rules too).
+  const sales = await turn('営業部')
+  assert.match(sales?.instructions ?? '', /全社の指示です[\s\S]*営業の指示です/)
+  assert.doesNotMatch(sales?.instructions ?? '', /総務の指示です/)
+  assert.match(sales?.ruleInstructions ?? '', /営業部\/\.claude\/rules\/deal\.md/)
+  // No clue, or one they do not belong to: every department of theirs, in the company's order.
+  for (const clue of [undefined, '開発']) {
+    assert.match((await turn(clue))?.instructions ?? '', /総務の指示です[\s\S]*営業の指示です/, String(clue))
+  }
+  // One department: that one, whatever the screen shows.
+  answer = { ...answer, departmentIds: ['d1'], departments: [{ id: 'd1', name: '営業部', folder: '営業部' }] }
+  assert.doesNotMatch((await turn('総務'))?.instructions ?? '', /総務の指示です/)
+  assert.match((await turn('総務'))?.instructions ?? '', /営業の指示です/)
+  // 所属 not readable: the company's text only — no department's, never treated as the whole company.
+  answer = { state: 'unreadable' }
+  const unknown = await turn('営業部')
+  assert.match(unknown?.instructions ?? '', /全社の指示です/)
+  assert.doesNotMatch(unknown?.instructions ?? '', /営業の指示です|総務の指示です/)
 })
 
 test('a use is reported with the shelf\'s version, `dirty` when the files differ; the member\'s own Skill is not reported; a git folder still asks git', async () => {

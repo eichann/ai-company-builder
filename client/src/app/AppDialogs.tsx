@@ -1,12 +1,12 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { NewSkillWizard } from '../features/skills/components/NewSkillWizard'
 import { CopySkillModal } from '../features/skills/components/CopySkillModal'
-import { ToolViewer } from '../features/skills/components/ToolViewer'
 import { FindPalette } from '../features/search/components/FindPalette'
 import { RECORDS_TABLE_PALETTE_ACTION } from '../features/records-table/entry'
 import { MANUAL_PALETTE_ACTION } from '../features/editor/manual'
 import { runCommand } from '../shared/commands/commands'
 import type { PaletteAction, PaletteConsultation, PaletteRecent, PaletteSkill } from '../features/search/model'
+import type { SkillPlace } from '../features/skills/model'
 import type { useTabTidying } from '../features/editor/hooks/useTabTidying'
 import { TabTidyingList } from '../features/editor/components/TabTidyingControls'
 import { TidyTabsSetting } from '../features/settings/components/TidyTabsSetting'
@@ -18,6 +18,7 @@ import { SyncNotification } from '../features/sync/components/SyncNotification'
 import type { useSkillsTab } from '../features/skills/hooks/useSkillsTab'
 import type { useSync } from '../features/sync/hooks/useSync'
 import type { DepartmentConfig } from '../types'
+import type { CompanyFeatures } from '../../../shared/core/features'
 
 // 探す ⌘K finds 「片づけたタブ」 by these words too.
 const PALETTE_ACTIONS: PaletteAction[] = [{ id: 'tidiedTabs', title: '片づけたタブ', words: ['タブ', '片づけ', '片付け', 'かたづけ', 'tab'] }, RECORDS_TABLE_PALETTE_ACTION, MANUAL_PALETTE_ACTION]
@@ -29,9 +30,8 @@ interface Props {
   companyId: string | undefined
   rootPath: string
   departments: DepartmentConfig[]
-  selectedDeptId: string
-  selectedDept: DepartmentConfig | undefined
-  departmentFolder: string
+  /** Where a new or copied Skill may go (the dialogs ask when none is chosen; `skillPlacesOf`). */
+  skillPlaces: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
   unsyncedFolders: Set<string> | undefined
   skillsTab: ReturnType<typeof useSkillsTab>
   sync: ReturnType<typeof useSync>
@@ -61,24 +61,25 @@ interface Props {
   onCloseSettings: () => void
   /** AI に任せること's 「今日のフォルダ」 row. */
   todayFolderSetting?: ReactNode
+  /** The company's 「使う機能」 (設定 → 使う記録 offers only what the company uses). */
+  features: CompanyFeatures
   /** 「タブを片づける」 (features/editor): 「片づけたタブ」, its ⌘K entry and the daily tidy's setting. */
   tidying: ReturnType<typeof useTabTidying>
   showBackupHistory: boolean
   setShowBackupHistory: Dispatch<SetStateAction<boolean>>
 }
 
-/** What opens over the main screen: skill dialogs, Cmd+P, settings, backups, a skill's tool, the sync preview and notice. */
+/** What opens over the main screen: skill dialogs, Cmd+P, settings, backups, the sync preview and notice. */
 export function AppDialogs(props: Props) {
-  const { companyId, rootPath, departments, selectedDeptId, selectedDept, departmentFolder, unsyncedFolders, skillsTab, sync } = props
+  const { companyId, rootPath, departments, skillPlaces, unsyncedFolders, skillsTab, sync } = props
   const { showFileSearch, onCloseFileSearch, onFileSearchSelect, showSettings, settingsFocus, onCloseSettings, showBackupHistory, setShowBackupHistory } = props
   return (
     <>
         <TabTidyingList tidying={props.tidying} />
         {/* New Skill Wizard Modal */}
-        {skillsTab.wizardOpen && selectedDept && (
+        {skillsTab.wizardOpen && (
           <NewSkillWizard
-            departmentName={selectedDept.name}
-            color={selectedDept.color}
+            places={skillPlaces}
             onClose={() => skillsTab.setWizardOpen(false)}
             onComplete={skillsTab.create}
           />
@@ -88,9 +89,8 @@ export function AppDialogs(props: Props) {
         {skillsTab.copyOpen && rootPath && (
           <CopySkillModal
             rootPath={rootPath}
-            currentDepartmentId={selectedDeptId}
             departments={departments}
-            color={selectedDept?.color || '#6366f1'}
+            places={skillPlaces}
             onClose={() => skillsTab.setCopyOpen(false)}
             onCopy={skillsTab.copy}
             unsyncedFolders={unsyncedFolders}
@@ -103,7 +103,6 @@ export function AppDialogs(props: Props) {
             onClose={onCloseFileSearch}
             rootPath={rootPath}
             companyId={companyId}
-            departmentFolder={departmentFolder}
             recent={props.recentTabs}
             onSelectFile={onFileSearchSelect}
             onOpenRecord={props.onOpenRecord}
@@ -133,6 +132,7 @@ export function AppDialogs(props: Props) {
             key={settingsFocus?.at ?? 'settings'}
             onClose={onCloseSettings}
             {...(settingsFocus ? { initialTab: settingsFocus.tab ?? 'ownkeys', focusService: settingsFocus.service } : {})}
+            features={props.features}
             mineRows={<>{props.todayFolderSetting}<TidyTabsSetting on={props.tidying.dailyOn} onChange={props.tidying.setDailyTidy} /></>}
           />
         )}
@@ -143,20 +143,6 @@ export function AppDialogs(props: Props) {
           onClose={() => setShowBackupHistory(false)}
           rootPath={rootPath}
         />
-
-        {/* Tool Viewer */}
-        {skillsTab.activeTool && (
-          <div className="fixed inset-0 z-dialog bg-scrim flex items-center justify-center p-8">
-            <div className="w-full h-full max-w-6xl max-h-[90vh] rounded-card overflow-hidden shadow-dialog">
-              <ToolViewer
-                tool={skillsTab.activeTool.tool}
-                port={skillsTab.activeTool.port}
-                color={selectedDept?.color || '#6366f1'}
-                onClose={() => skillsTab.setActiveTool(null)}
-              />
-            </div>
-          </div>
-        )}
 
         {/* Sync Preview Dialog */}
         {sync.previewData && (

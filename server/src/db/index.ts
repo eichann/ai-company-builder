@@ -14,13 +14,13 @@ import { connectorSchema, migrateConnectorProviders, migrateGooglePicker } from 
 import { contentStoreSchema } from './schema/content-store'
 import { fixedPayloadSchema, migrateFixedPayloads } from './schema/fixed-payloads'
 import { migrateNotificationsForUser, notificationSchema } from './schema/notifications'
-import { migrateOutboundAttachments, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
+import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
 import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
-import { migrateAiAskedColumns, migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
+import { migrateAiAskedColumns, migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
-import { insightSchema } from './schema/insights'
+import { insightSchema, migrateInsightCheckedEvent } from './schema/insights'
 import { tomariSchema } from './schema/tomari'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
@@ -33,8 +33,8 @@ import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
 // lane B ▼
-import { identitySchema } from './schema/identities'
-import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSourceRef } from './schema/inbox'
+import { identitySchema, migrateIdentityMemberMarked, migrateIdentityProposalMembersSeen } from './schema/identities'
+import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSender, migrateInboxMessageSourceRef } from './schema/inbox'
 import { migrateRecordLedgerVia } from './schema/plugin-bridge'
 // lane B ▲
 // lane C ▼
@@ -54,10 +54,10 @@ import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-wo
 export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
 export { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies } from './schema/permissions'
 export { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables } from './schema/plugins'
-export { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
+export { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
 export { migrateConnectorProviders } from './schema/connectors'
 export { migrateFixedPayloads } from './schema/fixed-payloads'
-export { migrateOutboundAttachments, migrateOutboundSendSources } from './schema/outbound-mail'
+export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundSendSources } from './schema/outbound-mail'
 export { migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
 export { migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
 export { migrateMemberAbsenceHistory, migrateMemberWorkSwitches } from './schema/tasks'
@@ -67,6 +67,7 @@ export { migrateShelfHistoryRequester } from './schema/skill-shelf'
 export { migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 export { migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 export { migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+export { migrateInsightCheckedEvent } from './schema/insights'
 
 // Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
@@ -179,6 +180,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migratePluginTables(conn)
   // After migratePluginTables (which may rebuild plugin_operations).
   migrateAiRunColumns(conn)
+  migrateInsightCheckedEvent(conn)
   migrateAiRunSubjects(conn)
   // Which Skill a consultation used, copied onto the AI's ledger entries and Drive puts (records.md "Which Skill").
   migrateSkillUseColumns(conn)
@@ -201,6 +203,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // PDFs attached to outbound mail, per version (outbound-mail.md "Attachments").
   migrateOutboundAttachments(conn)
   migrateOutboundSendSources(conn)
+  // Who reads a sent mail: the company's setting and each mail's 「やりとり」 (outbound-mail.md "Who reads a sent mail").
+  migrateMailVisibility(conn)
   migrateRecordContents(conn)
   migrateNotificationsForUser(conn)
   // Scheduled jobs: where an occurrence's check stopped (jobs.md "The app's runner").
@@ -253,8 +257,12 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateDrivePutConfirmations(conn)
   // lane A ▲
   // lane B ▼
+  // The groups as proposed, so an approval after they changed is reviewed again (identity.md "Approving").
+  migrateIdentityProposalMembersSeen(conn)
+  migrateIdentityMemberMarked(conn)
   migrateInboxMessageSourceRef(conn)
   migrateInboxArchiveColumns(conn)
+  migrateInboxMessageSender(conn)
   // The plugin screen a ledger entry came through (plugin-frame.md, B6).
   migrateRecordLedgerVia(conn)
   // lane B ▲
@@ -262,6 +270,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // Groups and departments on members-only lists (records.md "Members-only records"); after the
   // groups and departments tables, whose deletion takes them off the lists.
   migrateRecordViewerSets(conn)
+  // Audiences (records.md "Audiences"); after the groups, departments and memberships tables, whose deletions narrow them.
+  migrateRecordAudiences(conn)
   // A step's request closed by a scheduled job's approval (jobs.md "The set watch (schema 5)").
   migratePluginStepRequestCloser(conn)
   // An event's work and a stopped work's closing (outside-works.md "From an event to a work").
@@ -388,12 +398,4 @@ export function migrateOutsideTimes(conn: Database.Database): void {
     const moved = migrateCompanyOutsideTimes(conn, id, at)
     if (moved > 0 && conn === sqlite) console.log(`[records] outside time: ${moved} meeting(s) carried over in company ${id}`)
   }
-}
-
-export function generateId(): string {
-  return crypto.randomUUID()
-}
-
-export function now(): string {
-  return new Date().toISOString()
 }

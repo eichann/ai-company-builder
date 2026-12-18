@@ -16,7 +16,6 @@
  *
  * Pure: imports nothing outside shared/core.
  */
-import { normalizeEmail } from './mail'
 
 export const GOOGLE_FEATURES = ['minutes', 'mail', 'drive', 'inbox', 'sheets', 'inbox_archive', 'documents'] as const
 /**
@@ -35,6 +34,13 @@ export const GOOGLE_SCOPE = {
   /** `email` is Google's short name for this one; Google reports the long form. */
   email: 'https://www.googleapis.com/auth/userinfo.email',
   calendarEventsReadonly: 'https://www.googleapis.com/auth/calendar.events.readonly',
+  /**
+   * 予定を入れる (with 予定と議事録を読む, optional; owner decision 2026-12-16): a meeting time her own reply settled is put
+   * on the member's own calendar. Google lets it change any event of her calendars; ACB sends exactly two kinds of
+   * call with it — one event created on `primary` with ACB's own id and no guest, or one such event of ACB's
+   * deleted — never anyone else's event, never an invitation (`calendarCallAllowed`).
+   */
+  calendarEvents: 'https://www.googleapis.com/auth/calendar.events',
   meetReadonly: 'https://www.googleapis.com/auth/meetings.space.readonly',
   driveMeetReadonly: 'https://www.googleapis.com/auth/drive.meet.readonly',
   /**
@@ -104,7 +110,7 @@ const IDENTITY_SCOPES = [GOOGLE_SCOPE.openid, GOOGLE_SCOPE.email]
 
 /** What each feature asks Google for (besides the identity scopes). */
 export const GOOGLE_FEATURE_SCOPES: Record<GoogleFeature, readonly string[]> = {
-  minutes: [GOOGLE_SCOPE.calendarEventsReadonly, GOOGLE_SCOPE.meetReadonly, GOOGLE_SCOPE.driveMeetReadonly, GOOGLE_SCOPE.documentsReadonly],
+  minutes: [GOOGLE_SCOPE.calendarEventsReadonly, GOOGLE_SCOPE.meetReadonly, GOOGLE_SCOPE.driveMeetReadonly, GOOGLE_SCOPE.documentsReadonly, GOOGLE_SCOPE.calendarEvents],
   mail: [GOOGLE_SCOPE.gmailSend],
   drive: [GOOGLE_SCOPE.driveFile],
   inbox: [GOOGLE_SCOPE.gmailReadonly],
@@ -118,7 +124,8 @@ export const GOOGLE_FEATURE_SCOPES: Record<GoogleFeature, readonly string[]> = {
  * member allows again (`googleFeaturesToRenew`). Grants made before the scope existed keep working.
  */
 export const GOOGLE_FEATURE_OPTIONAL_SCOPES: Partial<Record<GoogleFeature, readonly string[]>> = {
-  minutes: [GOOGLE_SCOPE.documentsReadonly],
+  // `calendar.events` since 2026-12-16 (予定を入れる): a grant from before reads as it did; members allow it again once.
+  minutes: [GOOGLE_SCOPE.documentsReadonly, GOOGLE_SCOPE.calendarEvents],
   // A grant from before 2026-11-05 still reads sheets; the relay refuses its writes until the member
   // allows again (it cannot tell who owns the sheet).
   sheets: [GOOGLE_SCOPE.driveMetadataReadonly],
@@ -383,6 +390,38 @@ export function docsCallAllowed(req: { api: string; method: string; path: string
   return req.api !== 'docs' || req.method === 'GET'
 }
 
+/** ACB's own event ids on the member's calendar (shared/core/reply-schedule.ts `scheduleEventId`). */
+const CALENDAR_OWN_EVENT = 'acbrs[0-9a-f]{8,1000}'
+const CALENDAR_INSERT_PATH = '/calendar/v3/calendars/primary/events'
+const CALENDAR_DELETE_RE = new RegExp(`^/calendar/v3/calendars/primary/events/${CALENDAR_OWN_EVENT}$`)
+/** The only fields an event ACB creates may carry: never `attendees`, a conference or anything that reaches another person. */
+const CALENDAR_INSERT_KEYS = new Set(['id', 'summary', 'description', 'start', 'end', 'visibility'])
+
+/**
+ * Whether ACB makes this call with the calendar write permission (`calendar.events`; enforced by the one Google client
+ * before anything leaves): only `POST /calendar/v3/calendars/primary/events?sendUpdates=none` whose body has ACB's own
+ * id and nothing but a title, a description, a start and an end (no guest, so nobody is ever invited), and
+ * `DELETE /calendar/v3/calendars/primary/events/<ACB's own id>?sendUpdates=none`. And no calendar write goes out under
+ * another scope (the access token carries every granted scope): a calendar call other than a GET must declare
+ * `calendar.events`. Other calls are not this function's business (true).
+ */
+export function calendarCallAllowed(req: { api: string; method: string; path: string; scope: string; body?: unknown; query?: Record<string, string | string[]> }): boolean {
+  if (req.scope === GOOGLE_SCOPE.calendarEvents) {
+    if (req.api !== 'calendar') return false
+    const q = req.query ?? {}
+    if (Object.keys(q).length !== 1 || q.sendUpdates !== 'none') return false
+    if (req.method === 'DELETE') return CALENDAR_DELETE_RE.test(req.path) && req.body === undefined
+    if (req.method !== 'POST' || req.path !== CALENDAR_INSERT_PATH) return false
+    const b = req.body
+    if (typeof b !== 'object' || b === null || Array.isArray(b)) return false
+    const body = b as Record<string, unknown>
+    // Only private: the details stay hers (people who see her calendar see it busy, not the subject).
+    if (body.visibility !== 'private') return false
+    return Object.keys(body).every(k => CALENDAR_INSERT_KEYS.has(k)) && typeof body.id === 'string' && new RegExp(`^${CALENDAR_OWN_EVENT}$`).test(body.id)
+  }
+  return req.api !== 'calendar' || req.method === 'GET'
+}
+
 // ---------------------------------------------------------------------------
 // Where Google's APIs live (the server's one Google client maps an API to its host).
 
@@ -455,10 +494,4 @@ export function normalizeGoogleDomain(v: unknown): { value: string } | { error: 
     return { error: '社内のドメインの形が正しくありません（例: example.co.jp。https:// や @ は付けません）。' }
   }
   return { value: s }
-}
-
-/** Emails compared as ACB stores them (`normalizeEmail`: trimmed, lower case); an unreadable one matches nothing. */
-export function sameEmail(a: string, b: string): boolean {
-  const x = normalizeEmail(a)
-  return x !== null && x === normalizeEmail(b)
 }

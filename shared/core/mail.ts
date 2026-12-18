@@ -21,6 +21,7 @@
 import { addBusinessDays, addDays, isCalendarDate } from './business-days'
 import { canonicalJson } from './fixed-content'
 import type { SourceKind } from './source-slots'
+import type { DraftSchedule } from './reply-schedule'
 import { japanDateTime } from './task-settings'
 
 export const RECIPIENT_SOURCES = ['calendar', 'hubspot', 'member', 'typed', 'thread'] as const
@@ -71,6 +72,12 @@ export function normalizeEmail(raw: unknown): string | null {
   return e
 }
 
+/** Emails compared as ACB stores them (`normalizeEmail`: trimmed, lower case); an unreadable one matches nothing. */
+export function sameEmail(a: string, b: string): boolean {
+  const x = normalizeEmail(a)
+  return x !== null && x === normalizeEmail(b)
+}
+
 export function emailDomain(email: string): string {
   return email.slice(email.lastIndexOf('@') + 1).toLowerCase()
 }
@@ -118,7 +125,6 @@ export const ATTACHMENT_LIMITS = {
   totalBytes: 10 * 1024 * 1024,
   name: 120,
 } as const
-export const ATTACHMENT_CONTENT_TYPE = 'application/pdf'
 /** The first bytes of every PDF file. */
 export const PDF_MAGIC = '%PDF-'
 export const SHA256_HEX_RE = /^[0-9a-f]{64}$/
@@ -164,6 +170,11 @@ export interface MailContent {
   reply?: MailReplyHeaders
   /** PDFs attached (absent or empty: none — the canonical text of a mail without files is unchanged). */
   attachments?: readonly MailAttachment[]
+  /**
+   * The meeting time a reply settles, as its AI chose it (inbox.md "A meeting time the AI chose for a reply"): part of
+   * the fixed content, so the hash she confirms covers it. Absent: none (and the canonical text is as before).
+   */
+  schedule?: DraftSchedule | null
 }
 
 // eslint-disable-next-line no-control-regex
@@ -205,8 +216,12 @@ export function mailContentCanonical(c: MailContent): string {
     attachments: (c.attachments ?? []).map(a => ({ name: a.name, size: a.size, sha256: a.sha256 })),
     // Only a reply carries it (a draft made before replies keeps its hash).
     ...(c.reply ? { reply: { threadId: c.reply.threadId, inReplyTo: c.reply.inReplyTo, references: [...c.reply.references] } } : {}),
+    ...scheduleOf(c.schedule),
   })
 }
+
+/** A settled time in the fixed content: exactly its three values, only when there is one. */
+const scheduleOf = (s: DraftSchedule | null | undefined) => (s ? { schedule: { date: s.date, start: s.start, end: s.end } } : {})
 
 /** A reply's subject: the thread's own, with one 「Re: 」. */
 export function replySubject(subject: string): string {
@@ -225,6 +240,8 @@ export interface ChatReplyContent {
   channelId: string
   threadTs: string
   body: string
+  /** As for a mail (`MailContent.schedule`). */
+  schedule?: DraftSchedule | null
 }
 
 export function chatReplyProblems(c: { body: string }): string[] {
@@ -236,7 +253,7 @@ export function chatReplyProblems(c: { body: string }): string[] {
 }
 
 export function chatReplyCanonical(c: ChatReplyContent): string {
-  return canonicalJson({ v: 1, kind: 'chat_reply', from: c.from, thread: { channel: c.channelId, ts: c.threadTs }, body: canonicalMailText(c.body) })
+  return canonicalJson({ v: 1, kind: 'chat_reply', from: c.from, thread: { channel: c.channelId, ts: c.threadTs }, body: canonicalMailText(c.body), ...scheduleOf(c.schedule) })
 }
 
 /** Links in a body (shown on the card: 「本文にリンクが N つあります」). */
@@ -317,6 +334,15 @@ export function triedToSendText(kind: SourceKind, who: string | null, at: string
   const by = who === null ? 'あなた' : who === '' ? 'ほかの人' : `${who}さん`
   const when = shortJapanTime(at)
   return `${ALREADY_SENT_WHAT[kind]}は${by}が${when ? ` ${when} に` : ''}送ろうとしました（届いたか分かりません）`
+}
+
+/**
+ * The sentence when the earlier send is its parties' alone (当事者だけ, `mail-visibility.ts`; outbound-mail.md "Who reads a
+ * sent mail"): enough not to send twice — that a mail on this source already exists — and nothing else: not who, not
+ * when, not what, not whether it surely went (a send whose result is unknown reads the same: the safe reading).
+ */
+export function alreadySentHiddenText(kind: SourceKind): string {
+  return `${ALREADY_SENT_WHAT[kind]}は、すでにほかのメンバーが送っています（だれが・いつ・何を送ったかは表示できません）`
 }
 
 /** What a released app (which knows no 「それでも送る」) shows, as is, after the sentence. */

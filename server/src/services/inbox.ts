@@ -24,6 +24,7 @@
  * read gets exactly the missing record's answer. Lists answer only the
  * caller's own.
  */
+import type { OwnAiMakes } from './own-ai-makes'
 import { INBOX_ACTIONS, INBOX_ACTOR, WAIT_OVER_ACTION } from '../../shared/core/core-types'
 import { FEATURE_OFF } from '../../shared/core/features'
 import type { ConnectorRole, RoleResolution } from '../../shared/core/connector-roles'
@@ -31,26 +32,38 @@ import {
   companyDomains, defaultIntakeSettings, parseIntakeSettings, pollWindow, routeIncoming, BACKFILL_DAYS,
   type IntakeSettings, type RoutedParty,
 } from '../../shared/core/intake-settings'
-import { normalizeEmail } from '../../shared/core/mail'
+import { emailDomain, normalizeEmail } from '../../shared/core/mail'
+import { hashCanonical } from '../lib/content-hash'
 import { BUILTIN_NOTIFICATION_SENDERS, notificationServiceOf, type ConnectedNotifier } from '../../shared/core/notification-senders'
+import { aiClosedAsNoReply } from '../../shared/core/interaction-closure'
 import { findPrivateScope } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { isDateValue } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { addressedToSender, answersThread, inOwnThread, isReplyOfOurs, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
 import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
+import { draftScheduleSlot, mayReadTime, parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type DraftSchedule, type ScheduleReading } from '../../shared/core/reply-schedule'
+import {
+  dmChannelOf, draftFate, draftOfContact, flowKeyOfMessage, flowKeyOfRecord, foldTarget, markedStale, targetOf, tidiedAway, touchedByHand, THREAD_TIDY_WORDS, type FlowEvent, type FoldCandidate,
+} from '../../shared/core/thread-tidy'
 import {
   INBOX_AI_TITLE_MAX, INBOX_CHANNELS, INBOX_NO_SUBJECT, type IncomingMessage, type IncomingParty, type InboxChannel, type InboxItemView, type InboxJudgementResult,
-  type InboxReplyCheckResult,
+  type InboxDraftRestoreResult, type InboxNeedsReplyResult, type InboxReplyCheckResult,
   type InboxSettingsView, type InboxStatus, type IntakeOutcome, type SetAsideItem, type SetAsideList,
 } from '../../shared/types/inbox'
 import type { RecordSummary } from '../../shared/types/records'
+import type { ThreadUnavailableReason } from '../../shared/types/threads'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
+import type { MailAddressFilter } from '../ports/mail'
+import type { Transactions } from '../ports/transactions'
 import type { RecordRow } from '../ports/records'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { onList, recordReader } from './record-access'
+import { inAudience, onList, recordReader, type ConcernedReading } from './record-access'
+import { memberReads, seenWorkFrom } from './message-work'
 import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWriteResult } from './record-engine'
 import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
@@ -64,6 +77,16 @@ export const NOT_UNCLAIMED = { error: 'この連絡はもう誰かが引き受�
 export const NOT_FROM_THIS_REPLY = { error: 'この連絡から作った、あなたが担当でまだ終わっていないタスクだけを扱えます', code: 'NOT_FROM_THIS_REPLY' }
 export const NEEDS_CHECK = { error: '「確かめてから」のタスクは、確かめる人の OK で完了します。open にしてください', code: 'NEEDS_CHECK' }
 const VERSION_CONFLICT = { error: 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', code: 'VERSION_CONFLICT' }
+/** 「返事が要る」 on a message that is not one the AI closed as 「返事は要らない」 by itself, or not the member's own. */
+/** ［戻す］ on a draft that is no longer the one the flow put away (restored, changed or sent since). */
+export const NOT_TIDIED = { error: 'この下書きは、もう片付けたときのままではありません。画面を読み直してください', code: 'NOT_TIDIED' }
+/** ［戻す］ on a draft whose text is no longer kept. */
+export const DRAFT_GONE = { error: 'この下書きの本文はもう残っていないため、戻せません', code: 'DRAFT_GONE' }
+export const NOT_AI_NO_REPLY = { error: 'この連絡は、AI が「返事は要らない」とした、あなたの連絡ではありません', code: 'NOT_AI_NO_REPLY' }
+/** 「返事が要る」 on a message something was already made from (a 返事のお願い, a task). */
+export const ALREADY_MADE = { error: 'この連絡からは、もう返事のお願いかタスクができています', code: 'ALREADY_MADE' }
+/** The 返事のお願い's first entry when the member made it with 「返事が要る」. */
+export const NEEDS_REPLY_NOTE = '返事が要るとしました'
 
 /** Limits of what the inbox keeps from a message (no body is ever kept). */
 export const INBOX_LIMITS = {
@@ -85,6 +108,17 @@ export const INBOX_LIMITS = {
 const SUBJECT_NONE = INBOX_NO_SUBJECT
 /** The ledger's note when the member's own reply was seen in the thread. */
 const REPLIED_THERE: Record<InboxChannel, string> = { email: 'メールで返信済み', chat: 'チャット（Slack）で返信済み' }
+/** Added to that note when her own reply, seen there, ended her 返事のお願い (`shared/core/reply-seen.ts`). */
+const SEEN_AND_CLOSED = '（返信を見たので終わりにしました）'
+/** How many records sharing a thread pointer are looked at: as many found → the search was cut, nothing is sure. */
+const THREAD_MATCH_MAX = 5
+/** How a message of hers was matched to the 来た連絡 it continues (`shared/core/reply-seen.ts` `matched`). */
+interface ThreadMatch {
+  /** How many records its references or its pointer named: one, or nothing is sure. */
+  matched: number
+  /** By its thread pointer alone: it changes nothing unless it is her answer, and a chat message is not kept on it. */
+  pointerOnly: boolean
+}
 /** A task the member's reply may have finished (owner FB #19): open, theirs to work on — not 準備中 (the AI's), not waiting for acceptance or a check. */
 const REPLY_CHECK_TASK_STATES = ['todo', 'in_progress', 'waiting']
 /** The note on a task the member's reply did not finish (owner FB #19). */
@@ -118,6 +152,14 @@ const DEFAULT_MAILBOX_LABEL = 'メール'
 const DM_REPLY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
 
 export interface InboxDeps {
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
+  concerned?: ConcernedReading
+  /**
+   * The member's own message is (or may be) one ACB sent for her — a send of hers by its provider id, or in flight in
+   * that place (`acb-sends.ts` `sentByAcb`, read from pointers): the connector's copy can come before ACB's own report,
+   * and such a reply keeps the AI's check (`shared/core/reply-seen.ts`). Absent → only the flag on ACB's own report.
+   */
+  sentByAcb?: (companyId: string, userId: string, msg: IncomingMessage) => boolean
   companyData: CompanyDataSource
   /**
    * 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). Off: nothing comes in
@@ -126,8 +168,19 @@ export interface InboxDeps {
    * readable. Absent → on.
    */
   enabled?: (companyId: string) => boolean
+  /**
+   * The member's own 来た連絡 runs (「使う記録」, tasks.md "Each member's record switches"; 受信を読む is asked beside it, by the
+   * connector). Not: nothing that came to them is taken in — from their mailbox only what was sent to a department's shared
+   * address is read, so the department loses nothing. `null` = the switch could not be read: nothing is read this time, and the
+   * window stays where it was. Absent → it runs.
+   */
+  takesFor?: (companyId: string, userId: string) => boolean | null
+  /** The member's own 「使う記録」: what their AI, working by itself, may not pick out (services/own-ai-makes.ts). Absent → anything. */
+  ownAiMakes?: OwnAiMakes
   clock: Clock
   ids: IdGenerator
+  /** 「返事が要る」 checks and creates in one transaction (inbox.md "返事が要る"). */
+  transactions: Transactions
   writer: Pick<ServiceRecordWriter, 'create' | 'transition' | 'retitle'>
   /** 名寄せ (identity.md): the 相手 an address is, as that member may see it. */
   resolveAddress: (member: Member, address: string) => Outcome<{ person: string[]; company: string[] }>
@@ -151,7 +204,50 @@ export interface InboxDeps {
    * Absent: on (the company default).
    */
   autoRunFor?: (companyId: string, userId: string) => boolean
+  /**
+   * Whether a type's 「使う機能」 is off for the company (records.md "Features on and off"): work made from a message counts
+   * for 「返事が要る」 only while its type is on, as 「AI が済ませたもの」 counts it (message-work.ts). Absent: never off.
+   */
+  typeOff?: (companyId: string, type: string) => boolean
+  /**
+   * Why the message's original thread cannot be read now with the member's own permission (services/threads.ts: the AI's
+   * `inbox_read` gets the same answer), null when it reads or the record is not theirs to read. Asked only after the AI's
+   * turn on a message failed (`afterFailedTriage`). Absent: never asked.
+   */
+  threadUnreadable?: (member: Member, recordId: string) => Promise<ThreadUnavailableReason | null>
+  /** Whether the AI's run of `step` on this record stopped with a failure (services/ai-runs.ts `stoppedOn`). Absent: no sweep. */
+  stoppedRun?: (companyId: string, recordId: string, step: string) => boolean
+  /**
+   * Whether ACB may put an event on this member's own calendar (inbox.md "A meeting time settled by her reply"): her
+   * calendar's write permission granted and on. Asked when her reply ended or moved a 返事のお願い of hers: only then does
+   * her AI read the reply for a meeting time. Absent: never (nothing read, nothing put).
+   */
+  calendarWritable?: (companyId: string, userId: string) => boolean
+  /** Her AI read exactly one settled slot (the row is `pending`): put it on her calendar now (services/reply-schedules.ts). */
+  onScheduleRead?: (companyId: string, interactionId: string) => void
 }
+
+/**
+ * The original is gone (inbox.md "When the original is gone"): deleted, or no longer visible to the member, or the message
+ * never had a pointer to it. No retry of the AI's turn can read it, so it goes to its person. Every other reason
+ * (not connected, turned off, stopped, a passing error) can change, and the AI's turn is retried as before.
+ */
+export const SOURCE_GONE_REASONS: readonly ThreadUnavailableReason[] = ['not-found', 'no-thread']
+/** The AI's turn on a message (client/shared/ai-turn-steps/inbox-triage.ts). */
+const TRIAGE_STEP = 'inbox-triage'
+/** How often the sweep asks again about a message whose original still reads, and how many it asks about per company and pass. */
+const STUCK_ASK_AGAIN_MS = 24 * 60 * 60 * 1000
+const STUCK_PER_PASS = 20
+const STUCK_PAGE = 500
+/** The channels the thread reading knows (services/threads.ts): only there does 「no pointer」 mean none will ever come. */
+const READ_CHANNELS = new Set(['email', 'chat', 'slack'])
+/** The note when the original is gone and the message leaves the list (「AI が済ませたもの」, 経緯). */
+export const SOURCE_GONE_CLOSED_NOTE = '元の連絡が見つからないため、やることから外しました（消されたか、見られなくなっています）'
+/** The same for a message a person put back: 確認待ち (the person reads it in 経緯 and on the 確認待ち row). */
+export const SOURCE_GONE_NOTE = '元の連絡が見つからないため、AI では判断できませんでした（消されたか、見られなくなっています）'
+
+/** To the AI: the member turned 返事のお願い off, so its judgement made none (there is nothing to draft for). */
+export const REPLY_NOT_PICKED_NOTE = 'メンバーが「使う記録」で返事のお願いをオフにしているため、返事のお願いは作りませんでした。下書きも作らず、ここで終わってください。'
 
 /** A message we sent first and wait an answer to (outbound-mail.md "Waiting for their answer"). */
 export interface OwnMessageAwaiting {
@@ -217,6 +313,7 @@ function readMessage(m: unknown): IncomingMessage | null {
     to: list(m.to),
     cc: list(m.cc),
     outgoing: m.outgoing === true,
+    sentFromAcb: m.sentFromAcb === true,
     bulk: m.bulk === true,
     automated: m.automated === true,
     spam: m.spam === true,
@@ -231,6 +328,25 @@ export function createInboxService(deps: InboxDeps) {
   const disabled = () => refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
   const featureOn = (companyId: string) => deps.enabled?.(companyId) ?? true
   const featureOff = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
+  const takesFor = (companyId: string, userId: string): boolean | null => (deps.takesFor ? deps.takesFor(companyId, userId) : true)
+  /** What of a member's mailbox is read: all of it, only what these shared addresses got or sent, or nothing (`unknown`: not now). */
+  function mailOf(companyId: string, userId: string): 'all' | 'none' | 'unknown' | { sharedOnly: MailAddressFilter } {
+    const takes = takesFor(companyId, userId)
+    if (takes === null) return 'unknown'
+    if (takes) return 'all'
+    const [first, ...rest] = settingsOf(companyId).sharedAddresses.map(s => s.address)
+    return first !== undefined ? { sharedOnly: [first, ...rest] } : 'none'
+  }
+  /** When the sweep last asked about a stuck message (this process only: `settleStuck`). */
+  const stuckAskedAt = new Map<string, number>()
+  /** The last message each company's sweep looked at (absent: from the start). */
+  const stuckAfter = new Map<string, string>()
+
+  /** A person put this message into 届いた (「やることにする」, an undo …; not 「自分の担当にする」): it is never set aside over them. */
+  function putBackByPerson(handle: CompanyData, recordId: string): boolean {
+    const into = [...handle.records.ledger(recordId)].reverse().find(e => e.toState === 'received' && e.fromState !== 'received')
+    return !!into && into.actorKind === 'human' && into.action !== INBOX_ACTIONS.claimed
+  }
 
   /** The settings in force (a stored document that no longer validates reads as the defaults). */
   function settingsOf(companyId: string): IntakeSettings {
@@ -258,7 +374,7 @@ export function createInboxService(deps: InboxDeps) {
     const handle = handleOf(member.companyId)
     const row = handle.records.byIds([recordId])[0]
     if (!row || row.removedAt !== null || row.type !== type) return null
-    if (!recordReader(member, handle.scopes.listWithRules()).record(row)) return null
+    if (!recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(row)) return null
     return { handle, row }
   }
 
@@ -295,6 +411,21 @@ export function createInboxService(deps: InboxDeps) {
       .filter(r => r.state !== 'closed' && r.state !== 'dropped')
   }
 
+  /**
+   * What every 返事のお願い made for this message starts with, whoever makes it (the AI's judgement, the member's 「返事が要る」):
+   * the message's place (never wider), when it came, the company's 目安 for it, and its links — the message, its まとまり,
+   * the 相手 (名寄せ again: a 相手 made since the message came is found now, identity.md resolveAddress).
+   */
+  function replyRequestBase(member: Member, handle: CompanyData, row: RecordRow, fields: Record<string, LedgerValue>) {
+    const settings = deps.taskSettings(member.companyId)
+    const occurred = str(fields.occurred_at) ?? clock.now()
+    const guideline = replyTarget(occurred, settings.reply, settings.companyHolidays.map(h => h.date)).date
+    const links = handle.records.linksFrom([row.id])
+    const linked = (name: string) => links.filter(l => l.name === name && l.targetId).map(l => l.targetId as string).slice(0, 1)
+    const counterpart = linked('counterpart').length > 0 ? linked('counterpart') : counterpartOf(member, str(fields.from_address))
+    return { place: placeOfRow(row), occurred, guideline, links: { interaction: [row.id], counterpart, bundle: linked('bundle') } }
+  }
+
   /** The assignee of the task a 返事のお願い came from (its `task` link: a mail we sent first from a task), if any. */
   function taskAssigneeOf(handle: CompanyData, replyRequestId: string): string[] {
     const task = handle.records.linksFrom([replyRequestId]).find(l => l.name === 'task' && l.targetId)?.targetId
@@ -309,7 +440,7 @@ export function createInboxService(deps: InboxDeps) {
    * (`REPLY_CHECK_TASK_STATES`). Never another's task.
    */
   function replyCheckTasks(member: Member, handle: CompanyData, interactionId: string) {
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const ids = handle.records.candidates({ types: ['task'], link: { name: 'interaction', id: interactionId } }, 50).map(r => r.id)
     return handle.records.byIds(ids)
       .filter(r => r.type === 'task' && r.removedAt === null && reader.record(r))
@@ -325,18 +456,60 @@ export function createInboxService(deps: InboxDeps) {
    * each gets the note 「返事は済み」 and the member decides. Only the interaction's own assignee's
    * reply, only from 対応済み.
    */
-  function afterOwnReply(companyId: string, handle: CompanyData, interactionId: string, replierId: string, channel: InboxChannel): void {
+  /**
+   * The meeting time the reply being received was sent with (`receiveOwnReply`): set only for that one synchronous
+   * `receive` of that one message, so nothing else can settle it.
+   */
+  let sentWithSlot: DraftSchedule | null = null
+
+  /**
+   * Her reply carried the meeting time her AI chose (inbox.md "A meeting time the AI chose for a reply"): used instead of
+   * reading the sent reply — the same rule as a time read (`settledSlot`), on a row `reading` for her. Not usable → her AI
+   * reads the reply as before.
+   */
+  function settleFromDraft(companyId: string, handle: CompanyData, interactionId: string, schedule: DraftSchedule): void {
+    const at = clock.now()
+    const settled = draftScheduleSlot(schedule, { timeZone: DEFAULT_COMPANY_TIME_ZONE, nowMs: Date.parse(at) })
+    if (!settled.ok) return
+    if (handle.inbox.moveSchedule(interactionId, ['reading'], { state: 'pending', startMs: settled.slot.startMs, endMs: settled.slot.endMs, nextTryMs: 0 }, at)) {
+      deps.onScheduleRead?.(companyId, interactionId)
+    }
+  }
+
+  function afterOwnReply(companyId: string, handle: CompanyData, interactionId: string, replierId: string, channel: InboxChannel, answeredHers = false): void {
     const cur = fieldsOf(handle, interactionId)
+    // Another reply of hers while her AI is asked for the time: what it read before this one is stale (a corrected time).
+    const asking = handle.inbox.schedule(interactionId)
+    if (asking?.state === 'reading' && asking.userId === replierId) handle.inbox.askScheduleAgain(interactionId, clock.now())
     if (cur.state !== 'handled' || cur.fields.assignee !== replierId) return
     const member = memberOf(companyId, replierId)
     if (!member) return
     const tasks = replyCheckTasks(member, handle, interactionId)
-    if (tasks.length === 0) return
-    if (deps.autoRunFor?.(companyId, replierId) ?? true) {
-      logFailure('reply check', deps.writer.transition(companyId, {
+    const autoRun = deps.autoRunFor?.(companyId, replierId) ?? true
+    // Her reply answered a 返事のお願い of hers: her AI also reads whether it settled a meeting time — only when ACB may
+    // put it on her calendar, her AI runs by itself (below), and the one rule lets this 来た連絡 be read (`mayReadTime`: none
+    // read before; a row still `reading` — she checked it herself, 自分で確かめる — is asked again with this reply; one whose
+    // last reply only offered times, `proposed`, is read for their pick).
+    const earlier = handle.inbox.schedule(interactionId)
+    const readTime = answeredHers && (deps.calendarWritable?.(companyId, replierId) ?? false) && mayReadTime(earlier, replierId)
+    if (tasks.length === 0 && !readTime) return
+    if (autoRun) {
+      const moved = deps.writer.transition(companyId, {
         recordId: interactionId, action: INBOX_ACTIONS.replySeen, expectedVersion: cur.version, to: 'replied',
         actor: INBOX_ACTOR, note: REPLIED_THERE[channel], quiet: true,
-      }))
+      })
+      logFailure('reply check', moved)
+      if (moved.ok && readTime) {
+        const now = clock.now()
+        // Asked again after proposals: back to `reading` (compare-and-set: a second copy of this reply finds it moved), one
+        // more `ask` so nothing read before counts, and started now (`createdAt`: the time ACB sent with it may still settle
+        // it when her Sent mail of this reply came in first, `receiveOwnReply`).
+        if (earlier?.state === 'proposed') {
+          if (handle.inbox.moveSchedule(interactionId, ['proposed'], { state: 'reading', createdAt: now }, now)) handle.inbox.askScheduleAgain(interactionId, now)
+        } else handle.inbox.startSchedule({ interactionId, userId: replierId, state: 'reading', eventId: scheduleEventId(companyId, interactionId), createdAt: now })
+        // This very reply carried the time her AI chose: that time, once the reply counted as her answer (above).
+        if (sentWithSlot) settleFromDraft(companyId, handle, interactionId, sentWithSlot)
+      }
       return
     }
     for (const t of tasks) {
@@ -360,7 +533,7 @@ export function createInboxService(deps: InboxDeps) {
   /** What the AI sees of an interaction: pointers, its state, what was made for it — only what the member reads. */
   function itemView(member: Member, handle: CompanyData, row: RecordRow): InboxItemView {
     const { state, version, fields } = fieldsOf(handle, row.id)
-    const reader = recordReader(member, handle.scopes.listWithRules())
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
     const live = (ids: string[]) => handle.records.byIds(ids).filter(r => r.removedAt === null && reader.record(r))
     const tasks = live(handle.records.candidates({ types: ['task'], link: { name: 'interaction', id: row.id } }, 20).map(r => r.id))
     const requests = replyRequestsOf(handle, row.id)
@@ -374,7 +547,14 @@ export function createInboxService(deps: InboxDeps) {
       replyRequests: requests.filter(r => readableRequests.has(r.id)).map(r => ({ id: r.id, state: r.state })),
       tasks: tasks.map(t => ({ id: t.id, title: t.title })),
       counterpart: counterpart ? { id: counterpart.id, title: counterpart.title } : null,
-      ...(state === 'replied' ? { replyCheck: { tasks: replyCheckTasks(member, handle, row.id) } } : {}),
+      ...(state === 'replied' ? { replyCheck: {
+        tasks: replyCheckTasks(member, handle, row.id),
+        // Her AI is asked whether her reply settled one meeting time (the time zone the answer is read in).
+        ...(() => {
+          const asking = handle.inbox.schedule(row.id)
+          return asking?.state === 'reading' && fields.assignee === member.userId ? { schedule: { timeZone: DEFAULT_COMPANY_TIME_ZONE, ask: asking.asked } } : {}
+        })(),
+      } } : {}),
     }
   }
 
@@ -410,8 +590,11 @@ export function createInboxService(deps: InboxDeps) {
     if (alsoThread && interactionId) {
       for (const r of handle.records.candidates({ types: ['outbound_message'], link: { name: 'interaction', id: interactionId } }, 50)) ids.add(r.id)
     }
-    for (const row of handle.records.byIds([...ids])) {
-      if (row.type !== 'outbound_message' || row.removedAt !== null) continue
+    // Only this 連絡's drafts (`draftOfContact`): a prepared link to another 連絡's draft never reaches it.
+    const own = interactionId ? [...ids].filter(id => draftOfThisContact(handle, id, interactionId)) : []
+    const started = new Set(handle.outbound.withStartedSend(own))
+    for (const row of handle.records.byIds(own)) {
+      if (row.type !== 'outbound_message' || row.removedAt !== null || started.has(row.id)) continue
       const cur = fieldsOf(handle, row.id)
       if (cur.state !== 'draft') continue
       logFailure('draft discarded', deps.writer.transition(companyId, {
@@ -449,53 +632,248 @@ export function createInboxService(deps: InboxDeps) {
     }
   }
 
+  /** Every reply draft of a 連絡: the card's own (its `interaction` link) and each 返事のお願い's prepared ones. */
+  function draftIdsOf(handle: CompanyData, interactionId: string): string[] {
+    const ids = new Set(handle.records.candidates({ types: ['outbound_message'], link: { name: 'interaction', id: interactionId } }, 50).map(r => r.id))
+    for (const rr of handle.records.candidates({ types: ['reply_request'], link: { name: 'interaction', id: interactionId } }, 50)) {
+      for (const l of handle.records.linksFrom([rr.id])) if (l.name === 'prepared' && l.targetId) ids.add(l.targetId)
+    }
+    return [...ids].filter(id => draftOfThisContact(handle, id, interactionId))
+  }
+
+  /** Is the draft one of this 連絡's (`draftOfContact`): asked of the draft itself, never through a capped list. */
+  function draftOfThisContact(handle: CompanyData, draftId: string, interactionId: string): boolean {
+    const own = handle.records.linksFrom([draftId]).filter(l => l.name === 'interaction' && l.targetId).map(l => l.targetId as string)
+    if (own.length > 0) return draftOfContact(own, interactionId, false)
+    const preparers = handle.records.linksTo([draftId]).filter(l => l.name === 'prepared').map(l => l.sourceId)
+    const preparedHere = preparers.length > 0 && handle.records.linksFrom(preparers)
+      .some(l => l.name === 'interaction' && l.targetId === interactionId)
+    return draftOfContact(own, interactionId, preparedHere)
+  }
+
+
+  /**
+   * The flow moved on (`shared/core/thread-tidy.ts`): each reply draft of this 連絡 still in 下書き is judged once — put
+   * away as out of date (`draft_tidied`, its author's ［戻す］ brings it back), or, a draft a person touched, kept with
+   * the note 「古いかも」. Nothing with a send started is touched. Quiet: the card shows it when read.
+   */
+  function tidyDrafts(companyId: string, handle: CompanyData, interactionId: string, event: FlowEvent, messageId: string): void {
+    // The message that moved the flow is never what an earlier draft answered.
+    const incoming = incomingOf(handle, interactionId).filter(m => m.messageId !== messageId)
+    const ids = draftIdsOf(handle, interactionId)
+    // Any send started (sending / sent / unknown), whatever the clock said when: never touched.
+    const started = new Set(handle.outbound.withStartedSend(ids))
+    for (const row of handle.records.byIds(ids)) {
+      if (row.type !== 'outbound_message' || row.removedAt !== null) continue
+      const cur = fieldsOf(handle, row.id)
+      const ledger = handle.records.ledger(row.id)
+      const madeAt = ledger[0]?.at ?? ''
+      const fate = draftFate({
+        state: cur.state, hasSend: started.has(row.id), touchedByHand: touchedByHand(ledger),
+        targetAt: targetOf(incoming, madeAt), madeAt, authorId: handle.outbound.mail(row.id)?.authorId ?? null,
+      }, event)
+      if (fate === 'retire') {
+        logFailure('draft tidied', deps.writer.transition(companyId, {
+          recordId: row.id, action: INBOX_ACTIONS.draftTidied, expectedVersion: cur.version, to: 'discarded',
+          actor: INBOX_ACTOR, note: THREAD_TIDY_WORDS.retired, quiet: true,
+        }))
+      } else if (fate === 'stale' && !markedStale(ledger, INBOX_ACTIONS.draftMaybeStale)) {
+        logFailure('draft marked stale', deps.writer.transition(companyId, {
+          recordId: row.id, action: INBOX_ACTIONS.draftMaybeStale, expectedVersion: cur.version, to: null,
+          actor: INBOX_ACTOR, note: THREAD_TIDY_WORDS.stale, quiet: true,
+        }))
+      }
+    }
+  }
+
+  /**
+   * The card a new message of the other side joins in its flow (`foldTarget`), or null: the owner's own 来た連絡 of the
+   * same Slack thread, Slack DM or mail conversation, read first by her own connector, still in front of her.
+   */
+  function foldInto(handle: CompanyData, msg: IncomingMessage, owner: string, reporterId: string): RecordRow | null {
+    const key = flowKeyOfMessage(msg)
+    if (key === null || owner !== reporterId) return null
+    let ids: string[]
+    const dm = msg.channel === 'chat' ? dmChannelOf(msg.messageId) : null
+    if (dm) {
+      // A DM: the card of the newest message that came in there (a DM is one conversation). Any time: two Slack messages
+      // in the same millisecond, or one listed late, are judged by `foldTarget` against the card's newest.
+      const last = handle.inbox.latestIncoming('chat', `${dm}:`, '', '~')
+      ids = last ? [last.interactionId] : []
+    } else {
+      ids = handle.records.candidates({
+        types: ['interaction'], fields: [{ name: 'thread_ref', values: [msg.threadRef ?? null] }, { name: 'assignee', values: [owner] }],
+        notOwnerOnlyOfOthers: owner,
+      }, THREAD_MATCH_MAX).map(r => r.id)
+    }
+    const rows = handle.records.byIds(ids).filter(r => r.type === 'interaction' && r.removedAt === null)
+    const candidates: FoldCandidate[] = rows.map(row => {
+      const cur = fieldsOf(handle, row.id)
+      const messages = handle.inbox.messagesOf(row.id)
+      const first = messages.find(x => x.sourceRef !== null && x.sourceRef === cur.fields.source_ref)
+      const work = openWork(handle, row.id)
+      return {
+        id: row.id, flowKey: flowKeyOfRecord(cur.fields as { channel: unknown; message_id: unknown; thread_ref: unknown }),
+        personalOwner: row.personalOwner, assignee: cur.fields.assignee, firstReporterId: first?.reporterId ?? null,
+        state: cur.state, openWork: work.tasks + work.replies > 0,
+        lastIncomingAt: messages.filter(x => x.direction === 'in').map(x => x.occurredAt).sort().at(-1) ?? null,
+      }
+    })
+    const id = foldTarget(key, owner, reporterId, msg.occurredAt, candidates)
+    return id ? rows.find(r => r.id === id) ?? null : null
+  }
+
   function logFailure(what: string, r: ServiceWriteResult) {
     if (!r.ok) console.warn(`[inbox] ${what} not written: ${r.reason}`)
   }
 
-  /** The thread went on: a message answering one the interaction already has. */
-  function continueThread(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, outgoing: boolean, reporterId: string): void {
-    const at = clock.now()
-    handle.inbox.insertMessage({
-      channel: msg.channel, messageId: msg.messageId, interactionId: interaction.id, direction: outgoing ? 'out' : 'in', occurredAt: msg.occurredAt, seenAt: at,
-      sourceRef: msg.sourceRef, reporterId,
+  /**
+   * What is known around her own message in this 来た連絡 (`shared/core/reply-seen.ts`): the sources report; this
+   * gathers. ACB's own send — flagged, or a send of hers in flight there (`InboxDeps.sentByAcb`) —, the mail's
+   * recipients against the sender, and her own mailbox's conversation pointer against the record's.
+   */
+  function ownMessageSeen(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, reporterId: string, how: ThreadMatch): OwnMessageSeen {
+    const cur = fieldsOf(handle, interaction.id)
+    let reachesSender: boolean | null = null
+    let threadAgrees: boolean | null = null
+    if (msg.channel === 'email') {
+      const sender = newestWriterOf(handle, interaction.id, msg.occurredAt)
+      reachesSender = !!sender && [...msg.to, ...(msg.cc ?? [])].some(p => writerKey(p.address) === sender)
+      // A conversation id is its mailbox's: compared only when her own connector read the record's first message.
+      const first = handle.inbox.messagesOf(interaction.id).find(m => m.sourceRef !== null && m.sourceRef === cur.fields.source_ref)
+      const recordThread = str(cur.fields.thread_ref)
+      if (first?.reporterId === reporterId && recordThread && msg.threadRef) threadAgrees = recordThread === msg.threadRef
+    }
+    const sentFromAcb = msg.sentFromAcb === true || (deps.sentByAcb?.(companyId, reporterId, msg) ?? false)
+    // Who she wrote to (shared/core/reply-seen.ts `addressedToSender`): the thread's sender as the record keeps it
+    // (whoever wrote its first message), her To / CC or the people her chat message mentions, the newest message held.
+    const mail = msg.channel === 'email'
+    const recordSender = str(cur.fields.from_address)
+    const newest = handle.inbox.messagesOf(interaction.id).filter(m => m.occurredAt <= msg.occurredAt)
+      .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)).at(-1)
+    const addressed = addressedToSender({
+      // ACB's send, reported or (chat) its connector copy first — a card reply whose Slack event comes before ACB's own
+      // report must still count: another member's mention in it would take its id, and the report would be a duplicate.
+      // A mail is judged by its recipients whatever sent it (the rule ignores this for mail).
+      channel: msg.channel, direct: msg.channel === 'chat' && dmChannelOf(msg.messageId) !== null, sentFromAcb,
+      sender: recordSender === null ? null : mail ? normalizeEmail(recordSender) : recordSender,
+      addressees: [...msg.to, ...(msg.cc ?? [])].map(p => mail ? normalizeEmail(p.address) : p.address).filter((a): a is string => !!a),
+      newestIsTheirs: newest?.direction === 'in',
     })
+    return {
+      replierId: reporterId, occurredAt: msg.occurredAt, sentFromAcb,
+      automated: msg.automated === true, matched: how.matched, reachesSender, threadAgrees, addressed,
+    }
+  }
+
+  /**
+   * An address as the inbox keeps a writer: a digest of the normalized address, never the address (the inbox's tables
+   * hold pointers and times only; the address lives on the owner's record). Not an address → null.
+   */
+  const writerKey = (address: unknown): string | null => {
+    const a = normalizeEmail(address)
+    return a ? hashCanonical(`inbox-writer\n${a}`) : null
+  }
+  /** Who wrote a mail that came in, kept with it (`writerKey`); nothing for our own messages or chat. */
+  const writerOf = (msg: IncomingMessage, outgoing: boolean): string | null =>
+    !outgoing && msg.channel === 'email' ? writerKey(msg.from.address) : null
+
+  /**
+   * Who wrote the newest mail that came in to this 来た連絡 (`writerKey`) — what her reply must be written to, to answer it:
+   * the writer kept with that message; with one message only, the record's sender as well (rows from before the writer was
+   * kept). Not known → null (her mail is then no answer: `reachesSender` false). `sentAt`: her mail's time — one written
+   * before (or with) their newest of several is no answer to it, whoever wrote it (as before the writer was kept: a
+   * late-reported Sent mail never ends what their newer mail asks).
+   */
+  function newestWriterOf(handle: CompanyData, interactionId: string, sentAt?: string): string | null {
+    const incoming = incomingOf(handle, interactionId)
+    const newest = incoming.at(-1)
+    if (incoming.length > 1 && sentAt !== undefined && !(Date.parse(sentAt) > Date.parse(newest!.occurredAt))) return null
+    if (newest?.fromDigest) return newest.fromDigest
+    if (incoming.length !== 1) return null
+    return writerKey(str(fieldsOf(handle, interactionId).fields.from_address))
+  }
+
+  /** The messages of a 来た連絡 that came in (their times are what her own message must come after). */
+  const incomingOf = (handle: CompanyData, interactionId: string) => handle.inbox.messagesOf(interactionId).filter(m => m.direction === 'in')
+
+  /** When she last put this 返事のお願い back in her turn herself (`REPLY_BACK_TO_HER`), or null. */
+  const backToHerAt = (handle: CompanyData, replyRequestId: string) =>
+    handle.records.ledger(replyRequestId).filter(e => REPLY_BACK_TO_HER.includes(e.action)).at(-1)?.at ?? null
+
+  /** The thread went on: a message answering one the interaction already has. false: matched by pointer alone, nothing done. */
+  function continueThread(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, outgoing: boolean, reporterId: string, reached: string[], how: ThreadMatch = { matched: 1, pointerOnly: false }): boolean {
+    const at = clock.now()
+    // Her own message: what is known about it, before it is kept (it must come after everything that came in).
+    const own = outgoing ? ownMessageSeen(companyId, handle, interaction, msg, reporterId, how) : null
+    // Not written to whoever wrote what came in (a message to someone else in a thread of several people), automatic, or
+    // in another conversation of her mailbox (`isReplyOfOurs`): no reply of the company at all — nothing moves, no draft is put away, nothing of it is kept (a later judgement still sees the
+    // thread waiting on her). The one rule (`addressedToSender`) for every path below: the 返事のお願い, 「返事は済み」 on
+    // the tasks, thread-tidy's drafts, a message not judged yet. Matched by pointer alone: as unknown (false).
+    if (own !== null && !isReplyOfOurs(own)) return !how.pointerOnly
+    const answered = own !== null && answersThread(own, incomingOf(handle, interaction.id))
     const replies = replyRequestsOf(handle, interaction.id)
+    // Who replied is named only when they can read the record (someone's own record never names another reader).
+    const replier = outgoing ? memberOf(companyId, reporterId) : null
+    const mayName = (id: string) => {
+      const row = handle.records.byIds([id])[0]
+      return !!replier && !!row && recordReader(replier, handle.scopes.listWithRules(), deps.concerned).record(row)
+    }
+    const ends = (r: ReturnType<typeof replyRequestsOf>[number]) => answered && own !== null
+      && ownReplyEnds(own, { state: r.state, assignee: r.fields.assignee, readable: mayName(r.id), backToHerAt: backToHerAt(handle, r.id) })
+    // Matched by its pointer alone: only her answer ending a 返事のお願い of hers does anything; else nothing is written or kept.
+    if (how.pointerOnly && !replies.some(ends)) return false
+    // A chat message matched by its pointer alone is not kept on the record: its id may still be another member's
+    // mention in the same message (Slack lists the sender's own signal first), which must come in as theirs.
+    if (!(how.pointerOnly && msg.channel === 'chat')) handle.inbox.insertMessage({
+      channel: msg.channel, messageId: msg.messageId, interactionId: interaction.id, direction: outgoing ? 'out' : 'in', occurredAt: msg.occurredAt, seenAt: at,
+      sourceRef: msg.sourceRef, reporterId, fromDigest: writerOf(msg, outgoing),
+    })
+    // Who their message reached reads it, also on a sent mail's 「やりとり」 the company's setting keeps from others
+    // (outbound-mail.md "Who reads a sent mail": received mail is never narrowed by it).
+    if (!outgoing) handle.inbox.addReached(interaction.id, reached)
     if (outgoing) {
       // Someone of the company replied in the thread (spec §7-3: 返事と終わりは別 — the AI checks, or the setting ends it).
       const close = settingsOf(companyId).memberReply === 'close'
-      // Who replied is named only when they can read the record (someone's own record never names another reader).
-      const replier = memberOf(companyId, reporterId)
-      const mayName = (id: string) => {
-        const row = handle.records.byIds([id])[0]
-        return !!replier && !!row && recordReader(replier, handle.scopes.listWithRules()).record(row)
-      }
+      // Her own answer moved a 返事のお願い of hers (ended it, or her AI checks it): a meeting time it settled may go on her calendar.
+      let answeredHers = false
       for (const r of replies) {
-        const to = close ? 'closed' : (r.state === 'preparing' || r.state === 'open' ? 'checking' : null)
+        // Hers, owed by her, answered (shared/core/reply-seen.ts): ended as her 「もう返した」 would (owner request
+        // 2026-12-16), whatever the company's 「社内の誰かが返信したとき」 — that rule is for a colleague's reply and for what is
+        // not known; never for a message matched by its pointer alone, nor one plainly no answer (`plainlyNoAnswer`).
+        const end = ends(r)
+        const owed = r.state === 'preparing' || r.state === 'open'
+        const closes = close && !(own !== null && plainlyNoAnswer(own, backToHerAt(handle, r.id)))
+        const to = end ? 'closed' : how.pointerOnly ? null : closes ? 'closed' : owed ? 'checking' : null
         if (to === null) continue
         const moved = deps.writer.transition(companyId, {
           recordId: r.id, action: INBOX_ACTIONS.memberReplied, expectedVersion: r.version, to,
           fields: { trigger_kind: 'our_reply', trigger_ref: msg.sourceRef, ...(replier && mayName(r.id) ? { replied_by: replier.userId } : {}) },
-          actor: INBOX_ACTOR, note: REPLIED_THERE[msg.channel], quiet: to === 'checking',
+          actor: INBOX_ACTOR, note: end ? `${REPLIED_THERE[msg.channel]}${SEEN_AND_CLOSED}` : REPLIED_THERE[msg.channel], quiet: to === 'checking',
         })
         logFailure('member reply', moved)
-        // The reply went out there: a draft made for it is never offered to send.
-        if (moved.ok) discardDrafts(companyId, handle, r.id, REPLIED_THERE[msg.channel], true)
+        if (moved.ok && answered && r.fields.assignee === reporterId) answeredHers = true
       }
+      // Her reply went out there: her drafts made before it are out of date (put away, or 「古いかも」 when she touched
+      // one: thread-tidy.ts) — never offered to send as they were. (What is no reply — `isReplyOfOurs` — never got here.)
+      tidyDrafts(companyId, handle, interaction.id, { kind: 'our_reply', at: msg.occurredAt, by: reporterId }, msg.messageId)
       // Not judged yet (or 確認待ち): the member answered it themselves — nothing is left to do.
       const cur = fieldsOf(handle, interaction.id)
-      if (replies.length === 0 && (cur.state === 'received' || cur.state === 'unsure')) {
+      // Not one written before their newest message (a Sent mail reported late): that message is still to be judged.
+      const newestIn = incomingOf(handle, interaction.id).at(-1)
+      const before = newestIn !== undefined && Date.parse(msg.occurredAt) < Date.parse(newestIn.occurredAt)
+      if (replies.length === 0 && !before && (cur.state === 'received' || cur.state === 'unsure')) {
         logFailure('replied before judged', deps.writer.transition(companyId, {
           recordId: interaction.id, action: INBOX_ACTIONS.memberReplied, expectedVersion: cur.version, to: 'handled',
           fields: { needs_reply: false }, actor: INBOX_ACTOR, note: REPLIED_THERE[msg.channel], quiet: true,
         }))
       }
       // Tasks made from the message: did the reply finish them? (Their AI checks; owner FB #19.)
-      afterOwnReply(companyId, handle, interaction.id, reporterId, msg.channel)
-      return
+      afterOwnReply(companyId, handle, interaction.id, reporterId, msg.channel, answeredHers)
+      return true
     }
     // An automatic reply is no reply (spec §7-3).
-    if (msg.automated || msg.bulk) return
+    if (msg.automated || msg.bulk) return true
     // 返事待ち, or a nudge being drafted or handed over after 返事の見込み passed (B5): the reply came.
     const waiting = replies.filter(r => r.state === 'waiting_reply' || ((r.state === 'preparing' || r.state === 'open') && followingUp(handle, r.id)))
     for (const r of waiting) {
@@ -508,9 +886,11 @@ export function createInboxService(deps: InboxDeps) {
       })
       logFailure('reply arrived', moved)
       // A nudge drafted for it is no longer wanted: never offered to send.
-      if (moved.ok && r.state !== 'waiting_reply') discardDrafts(companyId, handle, r.id, '相手から返事が来ました')
+      // The nudge's drafts: out of date now — put away or marked by the one rule below (never one a person touched, never one being sent).
     }
-    if (replies.length > 0) return
+    // A newer message of theirs: a reply drafted for an earlier one is out of date (thread-tidy.ts).
+    tidyDrafts(companyId, handle, interaction.id, { kind: 'their_message', at: msg.occurredAt }, msg.messageId)
+    if (replies.length > 0) return true
     // Nothing open about it: a handled interaction is the AI's to judge again — and no longer the
     // member's 「済んだ」 (`settled_by`, interaction 6: what 今日終わったこと lists).
     const cur = fieldsOf(handle, interaction.id)
@@ -520,10 +900,35 @@ export function createInboxService(deps: InboxDeps) {
         ...(cur.fields.settled_by ? { fields: { settled_by: null } } : {}),
       }))
     }
+    return true
+  }
+
+  /**
+   * The member's own 来た連絡 in the thread her own message names by pointer (`inOwnThread`). Only her own records whose
+   * first message her own connector read: never another member's, a department's, or one read from someone else's
+   * mailbox. More than one is not sure (`answersThread` wants one).
+   */
+  function ownThreadOf(handle: CompanyData, msg: IncomingMessage, reporterId: string): RecordRow[] {
+    const own = { replierId: reporterId, channel: msg.channel, threadRef: msg.threadRef ?? null }
+    const found = handle.records.candidates({
+      types: ['interaction'], fields: [{ name: 'thread_ref', values: [own.threadRef] }, { name: 'assignee', values: [reporterId] }],
+      notOwnerOnlyOfOthers: reporterId,
+    }, THREAD_MATCH_MAX)
+    // Cut at the limit: another one of hers may lie past it, so which one it answers is not known.
+    if (found.length >= THREAD_MATCH_MAX) return []
+    return handle.records.byIds(found.map(r => r.id)).filter(row => {
+      if (row.type !== 'interaction' || row.removedAt !== null) return false
+      const cur = fieldsOf(handle, row.id)
+      const first = handle.inbox.messagesOf(row.id).find(m => m.sourceRef !== null && m.sourceRef === cur.fields.source_ref)
+      return inOwnThread(own, {
+        personalOwner: row.personalOwner, assignee: cur.fields.assignee, channel: cur.fields.channel, threadRef: cur.fields.thread_ref,
+        firstReporterId: first?.reporterId ?? null,
+      })
+    })
   }
 
   /** One message (inbox.md "Receiving"): never throws; the outcome is a word, nothing of the message. */
-  function receive(companyId: string, reporterId: string, raw: unknown): IntakeOutcome {
+  function receive(companyId: string, reporterId: string, raw: unknown, departmentOnly = false): IntakeOutcome {
     const msg = readMessage(raw)
     if (!msg) { console.warn('[inbox] a message without the required pointers was skipped'); return 'skipped' }
     const handle = handleOf(companyId)
@@ -531,7 +936,12 @@ export function createInboxService(deps: InboxDeps) {
     // The inbox turned off: nothing comes in (Slack's signals, our own replies) until it is on again.
     if (!featureOn(companyId)) return 'skipped'
     if (deps.roleOf(companyId, reporterId) === null) return 'skipped'
-    if (handle.inbox.message(msg.channel, msg.messageId)) return 'duplicate'
+    const known = handle.inbox.message(msg.channel, msg.messageId)
+    if (known) {
+      // The same message in another member's mailbox (Bcc, a list): it reached them too.
+      if (known.direction === 'in' && msg.outgoing !== true) handle.inbox.addReached(known.interactionId, [reporterId])
+      return 'duplicate'
+    }
     const settings = settingsOf(companyId)
     const members = deps.memberAddresses(companyId)
     const byEmail = new Map<string, string>()
@@ -550,36 +960,52 @@ export function createInboxService(deps: InboxDeps) {
     const recipients = new Set([...to, ...cc].map(p => p.memberId).filter((m): m is string => !!m))
     const reporterAndRecipients = new Set([reporterId, ...recipients])
     const reporter = memberOf(companyId, reporterId)
-    const reporterReads = (row: RecordRow) => !!reporter && recordReader(reporter, handle.scopes.listWithRules()).record(row)
+    const inRowsAudience = (row: RecordRow, userId: string) => { const m = memberOf(companyId, userId); return m !== null && inAudience(row.audience, m) }
+    const reporterReads = (row: RecordRow) => !!reporter && recordReader(reporter, handle.scopes.listWithRules(), deps.concerned).record(row)
+    const eligible: RecordRow[] = []
     for (const id of handle.inbox.interactionsOf(msg.channel, msg.references ?? [])) {
       const row = handle.records.byIds([id])[0]
       if (!row || row.removedAt !== null || row.type !== 'interaction') continue
+      if (departmentOnly && row.personalOwner !== null) continue
       // Someone's own interaction takes the other side's message only when it reached its owner
       // (a reply that went to another member alone is not the owner's to hear of).
       if (!outgoing && row.personalOwner !== null && !reporterAndRecipients.has(row.personalOwner)) continue
       // A members-only one only when it reached someone on its list (never as if it were the company's).
       if (row.members !== null && ![...reporterAndRecipients].some(u => onList(row, u))) continue
+      // One with an audience (records.md "Audiences") likewise: only when it reached someone in it.
+      if (row.audience !== null && ![...reporterAndRecipients].some(u => inRowsAudience(row, u))) continue
       // The reporter's own message (their Sent mail, their own chat message) touches only a record
       // they read: another member's sent mail never moves someone else's records. Nothing is kept,
       // so the copy that reached the owner (their inbox) is still taken when it comes.
       // One exception: a member's own sent reply that went to the record's owner (To / CC of their
       // Sent mail — they did send it to her) counts in her own thread (owner FB #19).
       if (outgoing && !reporterReads(row) && !(row.personalOwner !== null && recipients.has(row.personalOwner))) continue
-      continueThread(companyId, handle, row, msg, outgoing, reporterId)
+      eligible.push(row)
+    }
+    // Its references may name more than one 来た連絡 it may join (a thread that split): then none is sure to be the one it
+    // answers. Only those counted: one it may not join is as unknown (its existence never changes the outcome).
+    if (eligible.length > 0) {
+      continueThread(companyId, handle, eligible[0], msg, outgoing, reporterId, [...reporterAndRecipients], { matched: eligible.length, pointerOnly: false })
       return 'continued'
     }
     // A member's plain (unthreaded) message in a chat DM answers the latest message they got there
     // within DM_REPLY_WINDOW_MS (Slack DMs are seldom threaded).
     if (outgoing && msg.channel === 'chat' && (msg.references ?? []).length === 0) {
-      const dm = /^(D[A-Z0-9]{1,40}):/.exec(msg.messageId)
+      const dm = dmChannelOf(msg.messageId)
       const since = new Date(Date.parse(msg.occurredAt) - DM_REPLY_WINDOW_MS).toISOString()
-      const last = dm ? handle.inbox.latestIncoming('chat', `${dm[1]}:`, since, msg.occurredAt) : null
+      const last = dm ? handle.inbox.latestIncoming('chat', `${dm}:`, since, msg.occurredAt) : null
       const row = last ? handle.records.byIds([last.interactionId])[0] : undefined
       if (row && row.removedAt === null && row.type === 'interaction' && (row.personalOwner === null || row.personalOwner === reporterId)
-        && (row.members === null || onList(row, reporterId))) {
-        continueThread(companyId, handle, row, msg, outgoing, reporterId)
+        && (row.members === null || onList(row, reporterId)) && inRowsAudience(row, reporterId)) {
+        continueThread(companyId, handle, row, msg, outgoing, reporterId, [...reporterAndRecipients])
         return 'continued'
       }
+    }
+    // Her own message with no reference ACB knows, in the thread of a 来た連絡 of her own (a Slack thread whose root
+    // never came in, a new mail in the same Gmail conversation): matched by its thread pointer, only after what came in.
+    if (outgoing && !departmentOnly && msg.threadRef) {
+      const rows = ownThreadOf(handle, msg, reporterId)
+      if (rows.length === 1 && continueThread(companyId, handle, rows[0], msg, outgoing, reporterId, [...reporterAndRecipients], { matched: 1, pointerOnly: true })) return 'continued'
     }
     // What the company sends is not intake (a sent mail's receipt is the mail service's).
     if (outgoing) return 'skipped'
@@ -590,10 +1016,26 @@ export function createInboxService(deps: InboxDeps) {
       internalDomains: msg.channel === 'email' ? companyDomains(settings, members.map(m => m.email)) : [],
     })
     if (decision.kind === 'skip') return 'skipped'
+    // The one it came to takes nothing in (「使う記録」) — also when another member's mailbox brought it.
+    if (decision.kind === 'member' && (departmentOnly || !takesFor(companyId, decision.owner))) return 'skipped'
 
     const title = oneLine(msg.subject ?? '', INBOX_LIMITS.title) || SUBJECT_NONE
     const owner = decision.kind === 'member' ? memberOf(companyId, decision.owner) : null
     if (decision.kind === 'member' && !owner) return 'skipped'
+    // One flow, one card (thread-tidy.ts): her own card of the same thread / DM / conversation, still in front of her,
+    // takes the newer message (its history keeps the earlier ones) instead of a second card.
+    if (owner && decision.kind === 'member' && decision.state === 'received' && !departmentOnly) {
+      const into = foldInto(handle, msg, owner.userId, reporterId)
+      if (into) {
+        const cur = fieldsOf(handle, into.id)
+        logFailure('flow joined', deps.writer.transition(companyId, {
+          recordId: into.id, action: INBOX_ACTIONS.flowJoined, expectedVersion: cur.version, to: null,
+          actor: INBOX_ACTOR, note: THREAD_TIDY_WORDS.joined, quiet: true,
+        }))
+        continueThread(companyId, handle, into, msg, false, reporterId, [...reporterAndRecipients])
+        return 'continued'
+      }
+    }
     const fields: Record<string, LedgerValue> = {
       occurred_at: msg.occurredAt,
       channel: msg.channel === 'email' ? 'email' : 'chat',
@@ -624,7 +1066,7 @@ export function createInboxService(deps: InboxDeps) {
     if (!made.ok) { logFailure('interaction', made); return 'skipped' }
     handle.inbox.insertMessage({
       channel: msg.channel, messageId: msg.messageId, interactionId: made.record.id, direction: 'in', occurredAt: msg.occurredAt, seenAt: clock.now(),
-      sourceRef: msg.sourceRef, reporterId,
+      sourceRef: msg.sourceRef, reporterId, fromDigest: writerOf(msg, false),
     })
     return 'created'
   }
@@ -1002,10 +1444,13 @@ export function createInboxService(deps: InboxDeps) {
    * the last one got to, at most 7 days back — a longer break is kept as an
    * unchecked gap, shown to the member, never silently skipped.
    */
-  async function poll(companyId: string, userId: string): Promise<{ read: number; outcome: 'done' | 'not-connected' | 'no-source' }> {
+  async function poll(companyId: string, userId: string): Promise<{ read: number; outcome: 'done' | 'not-connected' | 'no-source' | 'turned-off' }> {
     const handle = handleOf(companyId)
     const conn = handle.inbox.connection(userId, 'email')
     if (!conn) return { read: 0, outcome: 'not-connected' }
+    const reads = mailOf(companyId, userId)
+    if (reads === 'none') return { read: 0, outcome: 'turned-off' }
+    if (reads === 'unknown') return { read: 0, outcome: 'not-connected' }
     const source = await sourceFor(companyId)
     if (!source) return { read: 0, outcome: 'no-source' }
     const startedMs = clock.nowMs()
@@ -1016,11 +1461,11 @@ export function createInboxService(deps: InboxDeps) {
     const since = new Date(Math.max(fromMs - INBOX_POLL_OVERLAP_MS, Math.min(fromMs, Date.parse(conn.connectedAt)))).toISOString()
     let listed: Awaited<ReturnType<InboxSource['listSince']>>
     try {
-      listed = await source.listSince(companyId, userId, since)
+      listed = await source.listSince(companyId, userId, since, reads === 'all' ? undefined : reads.sharedOnly)
     } catch {
       return { read: 0, outcome: 'not-connected' }
     }
-    if (listed === 'not-connected') return { read: 0, outcome: 'not-connected' }
+    if (listed === 'not-connected' || mailOf(companyId, userId) === 'unknown') return { read: 0, outcome: 'not-connected' }
     const messages = Array.isArray(listed) ? listed : listed.messages
     if (window.gap) handle.inbox.addGap({ userId, channel: 'email', from: window.gap.from, to: window.gap.to, notedAt: clock.now() })
     // The source stopped at its limit: what came before its oldest is an unchecked gap, never skipped silently.
@@ -1036,12 +1481,12 @@ export function createInboxService(deps: InboxDeps) {
       const parsed = notifiers.length > 0 ? readMessage(m) : null
       const service = parsed?.channel === 'email' ? notificationServiceOf({ from: parsed.from.address, sender: parsed.senderAddress }, notifiers) : null
       if (service) { left.set(service, (left.get(service) ?? 0) + 1); continue }
-      receive(companyId, userId, m)
+      receive(companyId, userId, m, reads !== 'all')
     }
     if (left.size > 0) console.info(`[inbox] notification mails of connected services left out: ${[...left].map(([k, n]) => `${k}=${n}`).join(' ')}`)
     handle.inbox.setCheckedUntil(userId, 'email', new Date(startedMs).toISOString())
     // What left the mailbox inbox since the last look (owner decision 2026-11-05): closed or noted here.
-    await syncLeft(companyId, userId, source).catch(() => 0)
+    if (reads === 'all') await syncLeft(companyId, userId, source).catch(() => 0)
     return { read: messages.length, outcome: 'done' }
   }
 
@@ -1064,6 +1509,18 @@ export function createInboxService(deps: InboxDeps) {
       return companyDomains(settingsOf(companyId), deps.memberAddresses(companyId).map(m => m.email))
     },
 
+    /**
+     * Someone of the company by mail: a member's own address (free mail too), or an address of the company's domains.
+     * The thread's 「（社外）」 mark (outbound-mail.md "Replies"); an address only, never a name.
+     */
+    insideAddress(companyId: string, address: string): boolean {
+      const e = normalizeEmail(address)
+      if (!e) return false
+      const members = deps.memberAddresses(companyId)
+      if (members.some(m => normalizeEmail(m.email) === e)) return true
+      return companyDomains(settingsOf(companyId), members.map(m => m.email)).includes(emailDomain(e))
+    },
+
     /** A core connector that serves the `mail` role's `read` registers how to list a member's messages. */
     registerSource(connectorId: string, source: InboxSource): void {
       if (sources.has(connectorId)) throw new Error(`Inbox source registered twice: ${connectorId}`)
@@ -1072,7 +1529,61 @@ export function createInboxService(deps: InboxDeps) {
 
     receive,
 
+    /**
+     * A reply ACB sent for her (`ReplySent`), with the meeting time its AI chose when the sent version carried one: received
+     * as any reply of hers; the time is used only if this message counts as her answer and her AI would be asked for the
+     * time (`afterOwnReply`).
+     */
+    receiveOwnReply(companyId: string, reporterId: string, raw: IncomingMessage, schedule: DraftSchedule | null): IntakeOutcome {
+      sentWithSlot = schedule
+      let outcome: IntakeOutcome
+      try { outcome = receive(companyId, reporterId, raw) } finally { sentWithSlot = null }
+      // Her Sent mail / Slack's signal of this very message came in first (the time then not known): when that is what
+      // started her AI's reading of the time (her row, started once it was seen), the time she sent settles it instead.
+      if (outcome === 'duplicate' && schedule) {
+        const handle = handleOf(companyId)
+        const known = handle.inbox.message(raw.channel, raw.messageId)
+        const row = known?.direction === 'out' ? handle.inbox.schedule(known.interactionId) : null
+        // …and only while it is her newest message there: a reply she sent after it (a correction) is what counts.
+        const newestOut = known ? handle.inbox.messagesOf(known.interactionId).filter(x => x.direction === 'out').at(-1) : undefined
+        if (known && row?.state === 'reading' && row.userId === reporterId && row.createdAt >= known.seenAt && newestOut?.messageId === known.messageId) {
+          settleFromDraft(companyId, handle, known.interactionId, schedule)
+        }
+      }
+      return outcome
+    },
+
     awaitOwnMessage,
+
+    /**
+     * Whether her reply to this 来た連絡, sent now to `recipients` (a mail's To / CC; none for Slack), would have its meeting
+     * time put on her calendar (audit H04: the draft's card says so only then) — `afterOwnReply`'s `readTime` and
+     * `continueThread`'s `answeredHers` as they stand before it goes: the inbox on, ACB may write her calendar, her 自動で進める
+     * on, the 来た連絡 hers and 対応済み, no time read for it before (a row still `reading` is asked again), a 返事のお願い she
+     * still owes on it (準備中 / 対応中: her reply moves it whatever it says — one she already answered moves only when the
+     * reply is read so, unknown before it goes; with the company's 「社内の誰かが返信したとき」 = 終わりにする, any open one of hers), and for a mail: one message came in and its writer is among `recipients`
+     * (`ownMessageSeen`'s `reachesSender`). A forecast that fails closed: what happens is decided when the reply is seen.
+     */
+    replyTimeWouldBePut(companyId: string, userId: string, interactionId: string, recipients: readonly string[]): boolean {
+      if (!featureOn(companyId)) return false
+      if (!(deps.calendarWritable?.(companyId, userId) ?? false)) return false
+      if (!(deps.autoRunFor?.(companyId, userId) ?? true)) return false
+      const handle = handleOf(companyId)
+      const cur = fieldsOf(handle, interactionId)
+      if (cur.state !== 'handled' || cur.fields.assignee !== userId) return false
+      if (!mayReadTime(handle.inbox.schedule(interactionId), userId)) return false
+      if (cur.fields.channel === 'email') {
+        // As when it is seen: written to the 来た連絡's sender (`addressedToSender`) and to the writer of their newest mail
+        // (`reachesSender`).
+        const to = new Set(recipients.map(a => writerKey(a)))
+        const sender = newestWriterOf(handle, interactionId)
+        const first = writerKey(str(cur.fields.from_address))
+        if (!sender || !first || !to.has(sender) || !to.has(first)) return false
+      }
+      // 「社内の誰かが返信したとき」 = 終わりにする: her reply (sent now, after any 「やり直す」) ends any open one of hers too.
+      const anyOpen = settingsOf(companyId).memberReply === 'close'
+      return replyRequestsOf(handle, interactionId).some(r => r.fields.assignee === userId && (anyOpen || r.state === 'preparing' || r.state === 'open'))
+    },
 
     /**
      * The engine wrote an action (composition.ts `afterAct`): the person's 「もう返した」 (a reply ACB
@@ -1115,6 +1626,7 @@ export function createInboxService(deps: InboxDeps) {
       if (source?.ready) {
         for (const { userId } of deps.memberAddresses(companyId)) {
           if (handleOf(companyId).inbox.connection(userId, 'email')) continue
+          if (['none', 'unknown'].includes(mailOf(companyId, userId) as string)) continue
           if (await source.ready(companyId, userId).catch(() => false)) connect(companyId, userId, 'email')
         }
       }
@@ -1145,7 +1657,7 @@ export function createInboxService(deps: InboxDeps) {
     setAside(member: Member): Outcome<SetAsideList> {
       const handle = handleOf(member.companyId)
       if (!handle.records.settings().enabled) return disabled()
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const rows = handle.records.candidates({ types: ['interaction'], states: ['excluded'], fields: [{ name: 'assignee', values: [member.userId] }] }, 500)
         .filter(r => reader.record(r))
       const full = handle.records.byIds(rows.map(r => r.id))
@@ -1155,7 +1667,8 @@ export function createInboxService(deps: InboxDeps) {
         const by: SetAsideItem['by'] = last?.actorKind === 'ai' ? 'ai' : last?.actorKind === 'human' ? 'human' : 'intake'
         return {
           recordId: row.id, title: row.title, channel: str(fields.channel), from: str(fields.from_address), occurredAt: str(fields.occurred_at),
-          reason: by === 'intake' ? str(fields.intake_reason) : (last?.note || null), by,
+          // Intake left it out as it came in; anything later says why in its note.
+          reason: last?.fromState === null ? str(fields.intake_reason) : (last?.note || null), by,
         }
       }).sort((a, b) => ((b.occurredAt ?? '') < (a.occurredAt ?? '') ? -1 : (b.occurredAt ?? '') > (a.occurredAt ?? '') ? 1 : 0))
       return ok({ items: items.slice(0, INBOX_LIMITS.setAsideList) })
@@ -1165,9 +1678,9 @@ export function createInboxService(deps: InboxDeps) {
     department(member: Member): Outcome<{ records: RecordSummary[] }> {
       const handle = handleOf(member.companyId)
       if (!handle.records.settings().enabled) return disabled()
-      const reader = recordReader(member, handle.scopes.listWithRules())
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       const rows = handle.records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).filter(r => reader.record(r))
-      const sums = recordSummaries(handle.records, handle.records.byIds(rows.map(r => r.id)))
+      const sums = recordSummaries(handle.records, handle.records.byIds(rows.map(r => r.id)), undefined, undefined, reader)
       return ok({ records: rows.map(r => sums.get(r.id)).filter((s): s is RecordSummary => !!s).slice(0, 200) })
     },
 
@@ -1243,34 +1756,31 @@ export function createInboxService(deps: InboxDeps) {
       }
       if (outcome === 'set_aside') {
         // A person's 「やることにする」 / 「自分の担当にする」 wins over the AI (the latest move into 届いた).
-        const into = [...handle.records.ledger(recordId)].reverse().find(e => e.toState === 'received' && e.fromState !== 'received')
-        if (into && into.actorKind === 'human' && into.action !== INBOX_ACTIONS.claimed) return refuse('conflict', PERSON_DECIDED.error, { code: PERSON_DECIDED.code })
+        if (putBackByPerson(handle, recordId)) return refuse('conflict', PERSON_DECIDED.error, { code: PERSON_DECIDED.code })
       }
 
       // The member already answered in the thread (the newest message is ours): no 返事のお願い.
       const seen = handle.inbox.messagesOf(recordId)
       const alreadyReplied = outcome === 'reply' && seen.length > 0 && seen[seen.length - 1].direction === 'out'
       let replyRequestId: string | null = null
+      let notPicked = false
       if (outcome === 'reply' && !alreadyReplied) {
         const existing = replyRequestsOf(handle, recordId)[0]
         if (existing) {
           replyRequestId = existing.id
+        } else if (deps.ownAiMakes?.(member, actor, { type: 'reply_request', interactionId: recordId })) {
+          // The member does not have the AI pick out replies of their own: the message is closed as judged, with no 返事のお願い.
+          notPicked = true
         } else {
-          const settings = deps.taskSettings(member.companyId)
-          const occurred = str(cur.fields.occurred_at) ?? clock.now()
-          const guideline = replyTarget(occurred, settings.reply, settings.companyHolidays.map(h => h.date)).date
-          const links = handle.records.linksFrom([recordId])
-          const linked = (name: string) => links.filter(l => l.name === name && l.targetId).map(l => l.targetId as string).slice(0, 1)
-          // 名寄せ again: a 相手 made since the message came is found now (identity.md resolveAddress).
-          const counterpart = linked('counterpart').length > 0 ? linked('counterpart') : counterpartOf(member, str(cur.fields.from_address))
+          const base = replyRequestBase(member, handle, found.row, cur.fields)
           const made = deps.writer.create(member.companyId, {
             type: 'reply_request', title: title || found.row.title,
-            ...placeOfRow(found.row),
+            ...base.place,
             fields: {
-              assignee: member.userId, occurred_at: occurred, end_condition: endCondition || null,
-              due: typeof body.deadline === 'string' ? body.deadline : guideline, guideline_due: guideline, due_note: deadlineNote || null,
+              assignee: member.userId, occurred_at: base.occurred, end_condition: endCondition || null,
+              due: typeof body.deadline === 'string' ? body.deadline : base.guideline, guideline_due: base.guideline, due_note: deadlineNote || null,
             },
-            links: { interaction: [recordId], counterpart, bundle: linked('bundle') },
+            links: base.links,
             actor, note: reason,
             // 「準備中」 is the AI's turn (the reply's draft): the person hears of it when it is handed over.
             quiet: true,
@@ -1283,8 +1793,9 @@ export function createInboxService(deps: InboxDeps) {
       const to = handled ? 'handled' : outcome === 'set_aside' ? 'excluded' : 'unsure'
       const moved = deps.writer.transition(member.companyId, {
         recordId, action: INBOX_ACTIONS.judged, expectedVersion: cur.version, to, actor,
-        note: alreadyReplied ? `${reason}（${REPLIED_THERE[cur.fields.channel === 'chat' ? 'chat' : 'email']}）` : reason,
-        fields: handled ? { needs_reply: outcome === 'reply' && !alreadyReplied } : {},
+        note: alreadyReplied ? `${reason}（${REPLIED_THERE[cur.fields.channel === 'chat' ? 'chat' : 'email']}）`
+          : notPicked ? `${reason}（返事のお願いをオフにしているため、作りませんでした）` : reason,
+        fields: handled ? { needs_reply: outcome === 'reply' && !alreadyReplied && !notPicked } : {},
         quiet: to !== 'unsure',
       })
       if (!moved.ok) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code })
@@ -1293,7 +1804,153 @@ export function createInboxService(deps: InboxDeps) {
       if (aiTitle !== '' && found.row.title === SUBJECT_NONE && found.row.personalOwner === member.userId) {
         deps.writer.retitle(member.companyId, recordId, SUBJECT_NONE, aiTitle)
       }
-      return ok({ interactionId: recordId, state: to, replyRequestId, taskId, ...(alreadyReplied ? { alreadyReplied: true } : {}) })
+      return ok({ interactionId: recordId, state: to, replyRequestId, taskId, ...(alreadyReplied ? { alreadyReplied: true } : {}), ...(notPicked ? { note: REPLY_NOT_PICKED_NOTE } : {}) })
+    },
+
+    /**
+     * After the member's AI could not finish its turn on a message in 届いた (the run finished as failed: services/ai-runs.ts
+     * `afterFailed`, wired in composition.ts) and for one already stuck (`settleStuck`): when the original thread is gone
+     * (`SOURCE_GONE_REASONS`), nobody can do anything with it, so the inbox moves it to やることにしなかった with
+     * `SOURCE_GONE_CLOSED_NOTE`, telling nobody: it is listed in 「AI が済ませたもの」 with 「決めることに戻す」 (owner decision
+     * 2026-12-10). One a person put back into 届いた (やることにする, an undo …) is never taken out again: it goes to them
+     * as 確認待ち with `SOURCE_GONE_NOTE` and the `intake_unsure` notice. Anything
+     * else (the thread reads, a reason that can pass, the message moved on meanwhile, not the member's turn) changes
+     * nothing — so does a run of another step, and one left waiting to be reconciled (an outside result nobody knows: a
+     * person looks at the run first). Returns whether it moved the message.
+     */
+    async afterFailedTriage(member: Member, run: { recordId: string; step: string; state?: string }): Promise<boolean> {
+      if (!deps.threadUnreadable || run.step !== TRIAGE_STEP || run.state === 'waiting_reconcile') return false
+      const recordId = run.recordId
+      const handle = handleOf(member.companyId)
+      if (!handle.records.settings().enabled || !featureOn(member.companyId)) return false
+      if (!readable(member, recordId, 'interaction')) return false
+      const before = fieldsOf(handle, recordId)
+      if (before.state !== 'received' || before.fields.assignee !== member.userId) return false
+      const reason = await deps.threadUnreadable(member, recordId)
+      if (reason === null || !SOURCE_GONE_REASONS.includes(reason)) return false
+      // A message of a source the thread reading does not know has no pointer it reads, but is not gone.
+      if (reason === 'no-thread' && !READ_CHANNELS.has(String(before.fields.channel ?? ''))) return false
+      // At the version read before the thread was asked: anything that moved it meanwhile (the AI, the person) wins.
+      const putBack = putBackByPerson(handle, recordId)
+      const moved = deps.writer.transition(member.companyId, {
+        recordId, action: INBOX_ACTIONS.judged, expectedVersion: before.version, actor: INBOX_ACTOR,
+        ...(putBack ? { to: 'unsure', note: SOURCE_GONE_NOTE } : { to: 'excluded', note: SOURCE_GONE_CLOSED_NOTE, quiet: true }),
+      })
+      if (!moved.ok && moved.reason !== 'stale') console.warn(`[inbox] source gone: not moved: ${moved.reason}`)
+      return moved.ok
+    },
+
+    /**
+     * Messages already stuck in 届いた (the server clock, beside the mail poll): the app does not start a failed turn again
+     * by itself, so one whose AI run stopped is asked about here — the same check and move as `afterFailedTriage`, whose
+     * reads are the member's own. Asked once per server start and then once a day, `STUCK_PER_PASS` per company and pass.
+     */
+    async settleStuck(companyId: string, between: () => Promise<void> = async () => {}): Promise<number> {
+      if (!deps.threadUnreadable || !deps.stoppedRun || !featureOn(companyId)) return 0
+      const handle = handleOf(companyId)
+      if (!handle.records.settings().enabled) return 0
+      let moved = 0
+      let asked = 0
+      // One page a pass, going on from where the last one stopped: many messages nobody can settle never hide the others.
+      const page = handle.records.candidatePage({ types: ['interaction'], states: ['received'] }, stuckAfter.get(companyId) ?? null, STUCK_PAGE)
+      if (page.length < STUCK_PAGE) stuckAfter.delete(companyId)
+      else stuckAfter.set(companyId, page[page.length - 1].id)
+      for (const [i, { id }] of page.entries()) {
+        if (asked >= STUCK_PER_PASS) { stuckAfter.set(companyId, page[i - 1].id); break }
+        const key = `${companyId}:${id}`
+        if (clock.nowMs() - (stuckAskedAt.get(key) ?? -Infinity) < STUCK_ASK_AGAIN_MS) continue
+        if (!deps.stoppedRun(companyId, id, TRIAGE_STEP)) continue
+        const assignee = fieldsOf(handle, id).fields.assignee
+        const member = typeof assignee === 'string' ? memberOf(companyId, assignee) : null
+        if (!member) continue
+        stuckAskedAt.set(key, clock.nowMs())
+        asked += 1
+        if (await this.afterFailedTriage(member, { recordId: id, step: TRIAGE_STEP }).catch(() => false)) moved += 1
+        await between()
+      }
+      return moved
+    },
+
+    /**
+     * 「返事が要る」 (owner decision 2026-12-03, inbox.md "返事が要る"): on a message of 「AI が済ませたもの」 the AI closed as
+     * 「返事は要らない」, the member decides a reply is needed — a 返事のお願い for it, made by the member (actor human, note
+     * 「返事が要るとしました」, told to nobody), placed like the message, 目安 as its due; in 準備中 when their 自動で進める is
+     * on (the AI drafts it, never judging the need again: interaction-closure.ts `actionRefusedByHistory`), else 対応中
+     * (their turn at once). The message itself is not moved. Unreadable → the missing record's 404; readable but not
+     * the assignee's, or not closed so by the AI (`aiClosedAsNoReply`, the list's own rule) → 409 NOT_AI_NO_REPLY; another
+     * version → 409 VERSION_CONFLICT; anything already made from it → 409 ALREADY_MADE (with the 返事のお願い's id only when
+     * the member reads it). Checked and made in one transaction: two presses never make two, and a reply of ours that
+     * reached the thread since the list (the message's version does not move) is seen.
+     */
+    needsReply(member: Member, recordId: string, body: unknown): Outcome<InboxNeedsReplyResult> {
+      const handle = handleOf(member.companyId)
+      if (!handle.records.settings().enabled) return disabled()
+      if (!featureOn(member.companyId)) return featureOff()
+      const state = (deps.autoRunFor?.(member.companyId, member.userId) ?? true) ? 'preparing' : 'open'
+      return deps.transactions.run((): Outcome<InboxNeedsReplyResult> => {
+        const found = readable(member, recordId, 'interaction')
+        if (!found) return notFound()
+        const expected = isObject(body) ? body.expectedVersion : undefined
+        if (typeof expected !== 'number' || !Number.isInteger(expected)) return refuse('bad-request', 'expectedVersion が要ります', { code: 'BAD_REQUEST' })
+        const cur = fieldsOf(handle, recordId)
+        if (cur.fields.assignee !== member.userId) return refuse('conflict', NOT_AI_NO_REPLY.error, { code: NOT_AI_NO_REPLY.code })
+        if (cur.version !== expected) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
+        // Work made from it as the member sees it — the list's own judgement (message-work.ts), any state, never capped:
+        // her 返事のお願い is always hers to read, so one press never makes a second; work only others read changes nothing.
+        const made = seenWorkFrom(handle, [found.row], memberReads(member, handle, deps.typeOff ?? (() => false), deps.concerned)).get(recordId) ?? []
+        if (made.length > 0) {
+          const own = made.find(r => r.type === 'reply_request')
+          return refuse('conflict', ALREADY_MADE.error, { code: ALREADY_MADE.code, ...(own ? { replyRequestId: own.id } : {}) })
+        }
+        const closed = aiClosedAsNoReply({
+          state: cur.state, entries: handle.records.ledger(recordId), assignee: member.userId, madeWork: false,
+          repliedInThread: () => handle.inbox.messagesOf(recordId).some(m => m.direction === 'out'),
+        })
+        if (!closed) return refuse('conflict', NOT_AI_NO_REPLY.error, { code: NOT_AI_NO_REPLY.code })
+        const base = replyRequestBase(member, handle, found.row, cur.fields)
+        const created = deps.writer.create(member.companyId, {
+          type: 'reply_request', title: found.row.title,
+          ...base.place,
+          fields: { assignee: member.userId, occurred_at: base.occurred, due: base.guideline, guideline_due: base.guideline },
+          links: base.links,
+          actor: { id: member.userId, kind: 'human', source: null }, note: NEEDS_REPLY_NOTE, state, createOnlyState: true,
+          // The member pressed it: nobody else to tell (準備中 is the AI's turn; 対応中 is theirs, on their screen now).
+          quiet: true,
+        })
+        if (!created.ok) return refuse('conflict', '返事のお願いを作れませんでした', { code: 'NOT_CREATED', reason: created.reason })
+        return ok({ interactionId: recordId, replyRequestId: created.record.id, state, version: created.entry.version })
+      })
+    },
+
+    /**
+     * ［戻す］ on a reply draft the flow put away as out of date (`draft_tidied`, thread-tidy.ts): back to 下書き, as its
+     * author. Only the author's own draft of this 連絡 (anyone else, another 連絡's, a missing one: the same 404), only
+     * while that put-away is its newest entry at the version the card read, only with its body kept. Nothing is sent.
+     */
+    restoreDraft(member: Member, interactionId: string, draftId: string, body: unknown): Outcome<InboxDraftRestoreResult> {
+      const handle = handleOf(member.companyId)
+      if (!handle.records.settings().enabled) return disabled()
+      if (!featureOn(member.companyId)) return featureOff()
+      if (!readable(member, interactionId, 'interaction')) return notFound()
+      const draft = readable(member, draftId, 'outbound_message')
+      if (!draft || handle.outbound.mail(draftId)?.authorId !== member.userId || !draftOfThisContact(handle, draftId, interactionId)) return notFound()
+      const expected = isObject(body) ? body.expectedVersion : undefined
+      if (typeof expected !== 'number' || !Number.isInteger(expected)) return refuse('bad-request', 'expectedVersion が要ります', { code: 'BAD_REQUEST' })
+      return deps.transactions.run((): Outcome<InboxDraftRestoreResult> => {
+        const cur = fieldsOf(handle, draftId)
+        if (cur.version !== expected) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
+        if (cur.state !== 'discarded' || !tidiedAway(handle.records.ledger(draftId), INBOX_ACTIONS.draftTidied, INBOX_ACTOR.id)) {
+          return refuse('conflict', NOT_TIDIED.error, { code: NOT_TIDIED.code, version: cur.version })
+        }
+        const mail = handle.outbound.mail(draftId)
+        if (!mail || mail.finishedAt !== null || mail.bodyDeletedAt !== null) return refuse('conflict', DRAFT_GONE.error, { code: DRAFT_GONE.code })
+        const r = deps.writer.transition(member.companyId, {
+          recordId: draftId, action: INBOX_ACTIONS.draftTidyRestored, expectedVersion: cur.version, to: 'draft',
+          actor: { id: member.userId, kind: 'human', source: null }, note: THREAD_TIDY_WORDS.restored, quiet: true,
+        })
+        if (!r.ok) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
+        return ok({ draftId, state: 'draft', version: r.entry.version })
+      })
     },
 
     /**
@@ -1325,6 +1982,14 @@ export function createInboxService(deps: InboxDeps) {
       const cur = fieldsOf(handle, recordId)
       if (cur.state !== 'replied' || cur.fields.assignee !== member.userId) return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
       if (body.expectedVersion !== cur.version) return refuse('conflict', VERSION_CONFLICT.error, { code: VERSION_CONFLICT.code, version: cur.version })
+      // A meeting time her reply settled: read only when asked (the row is `reading`); strict, before anything is written.
+      const reading = handle.inbox.schedule(recordId)
+      let slotRead: ScheduleReading | null = null
+      if (reading?.state === 'reading' && reading.userId === member.userId && body.schedule !== undefined) {
+        const parsed = parseScheduleReading(body.schedule)
+        if ('error' in parsed) return bad(parsed.error)
+        slotRead = parsed
+      }
       // The guard: the member's own open tasks from this very message — nothing else, checked before any write.
       const eligible = new Map(replyCheckTasks(member, handle, recordId).map(t => [t.id, t]))
       for (const d of decisions) {
@@ -1353,9 +2018,50 @@ export function createInboxService(deps: InboxDeps) {
         recordId, action: INBOX_ACTIONS.replyChecked, expectedVersion: cur.version, to: 'handled', actor, quiet: true,
       })
       logFailure('reply checked', moved)
+      // The meeting time: exactly one unambiguous slot → put on her calendar (pending, then the writer); anything else → nothing.
+      let schedule: InboxReplyCheckResult['schedule']
+      let pickedMeanwhile = false
+      if (moved.ok && reading?.state === 'reading' && reading.userId === member.userId) {
+        const at = clock.now()
+        // A time read before another reply of hers (`ask` behind the row's): not put — she may have corrected it.
+        const stale = slotRead?.outcome === 'one' && slotRead.ask !== reading.asked
+        const settled = stale ? { ok: false as const, why: 'unclear' as const }
+          : slotRead ? settledSlot(slotRead, { timeZone: DEFAULT_COMPANY_TIME_ZONE, nowMs: Date.parse(at) }) : { ok: false as const, why: 'none' as const }
+        if (settled.ok) {
+          if (handle.inbox.moveSchedule(recordId, ['reading'], { state: 'pending', startMs: settled.slot.startMs, endMs: settled.slot.endMs, nextTryMs: 0 }, at)) {
+            schedule = 'pending'
+            deps.onScheduleRead?.(member.companyId, recordId)
+          }
+        } else if (slotRead?.outcome === 'proposed' && slotRead.ask === reading.asked) {
+          // Her reply only offered times: nothing settled, nothing said; the reply that takes their pick may be read.
+          if (handle.inbox.moveSchedule(recordId, ['reading'], { state: 'proposed' }, at)) {
+            schedule = 'proposed'
+            // Their pick came in while this check ran (the 来た連絡 was 「返事のあとを確かめる」, so it did not go back to the
+            // AI then): with nothing open about it, it is the AI's to judge now — never left unseen.
+            const newest = handle.inbox.messagesOf(recordId).at(-1)
+            const now = fieldsOf(handle, recordId)
+            if (newest?.direction === 'in' && replyRequestsOf(handle, recordId).length === 0 && now.state === 'handled') {
+              const back = deps.writer.transition(member.companyId, {
+                recordId, action: INBOX_ACTIONS.continued, expectedVersion: now.version, to: 'received', actor: INBOX_ACTOR, note: '', quiet: true,
+              })
+              logFailure('continued', back)
+              if (back.ok) pickedMeanwhile = true
+            }
+          }
+        } else if (handle.inbox.moveSchedule(recordId, ['reading'], { state: 'skipped' }, at)) {
+          schedule = 'skipped'
+          // Read but not usable (two candidates, no end, a past or impossible date): her history says so. Nothing settled: silent.
+          if (settled.why !== 'none') {
+            const now = fieldsOf(handle, recordId)
+            logFailure('schedule unread', deps.writer.transition(member.companyId, {
+              recordId, action: INBOX_ACTIONS.calendarNoted, expectedVersion: now.version, to: null, actor: INBOX_ACTOR, note: SCHEDULE_WORDS.unread, quiet: true,
+            }))
+          }
+        }
+      }
       // Not archived there: the AI completed those tasks (owner: the AI's judgement alone never archives).
       // The member's own close (自分で確かめる, a task they complete) does.
-      return ok({ interactionId: recordId, state: moved.ok ? 'handled' : 'replied', tasks: results })
+      return ok({ interactionId: recordId, state: pickedMeanwhile ? 'received' : moved.ok ? 'handled' : 'replied', tasks: results, ...(schedule ? { schedule } : {}) })
     },
 
     /** The settings view (GET /inbox-settings): every member reads them; owners and admins change them. */

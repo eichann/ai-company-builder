@@ -71,6 +71,12 @@ const manualData: TaskListData = {
   ],
 }
 let data: TaskListData = MANUAL ? manualData : defaultData
+// `?stopped=1`: two 来た連絡 the AI stopped on — the member's own, and a shared one.
+const STOPPED = params.get('stopped') === '1'
+if (STOPPED) data = { ...data, items: [...data.items,
+  it({ id: 'interaction-st01', type: 'interaction', typeLabel: '来た連絡', title: '講座の骨子の共有', turn: 'ai', state: 'received', personal: true }),
+  it({ id: 'interaction-st02', type: 'interaction', typeLabel: '来た連絡', title: '共有の窓口への連絡', turn: 'ai', state: 'received' }),
+] }
 // `?overdue=1`: two of the member's tasks past their due — their own (moved or dropped here) and one 田中さん asked (moved only);
 // `?overdue=own`: the own one alone.
 if (params.get('overdue')) data = { ...data, items: [...data.items,
@@ -88,6 +94,7 @@ const manualAiTurns = {
     { recordId: 'task-mai001', state: 'running' as const, reason: '', canRetry: false, canHand: false },
     { recordId: 'task-mai002', state: 'failed' as const, reason: 'AI が最後まで終えられませんでした。理由は「AIへの相談」に残っています。', canRetry: true, canHand: true },
   ],
+  ...(STOPPED ? { items: ['interaction-st01', 'interaction-st02'].map(recordId => ({ recordId, state: 'failed' as const, reason: 'AI が最後まで終えられませんでした。', canRetry: true, canHand: true })) } : {}),
   retry: (id: string) => { acted.push(`retry ${id}`); document.getElementById('acted')!.textContent = acted.join(',') },
   handOver: (id: string) => { acted.push(`hand ${id}`); document.getElementById('acted')!.textContent = acted.join(',') },
 }
@@ -135,7 +142,8 @@ installElectronAPI({
   },
   // Tag suggestions as main would answer them: a reading variant caught (えいぎょう → 営業).
   suggestTaskTags: async (_companyId, title, inUse) => ({ source: 'ai', tags: title.includes('えいぎょう') && inUse.includes('営業') ? ['営業'] : [] }),
-  getBundleChoices: async () => (MANUAL ? { success: true, bundles: [{ id: PROJECT.id, title: PROJECT.title, typeLabel: 'プロジェクト' }] } : { success: true, bundles: [{ id: 'deal-c00001', title: 'C社 研修導入', typeLabel: '案件' }, { id: 'deal-c00002', title: 'C社 追加', typeLabel: '案件' }] }),
+  // `?byname=1`: 案件 are only found by name (the server's answer for a text; 「遅い」 answers last).
+  getBundleChoices: async (_companyId, text) => (text === '遅い' && await new Promise(r => setTimeout(r, 1200)), params.get('byname') ? { success: true, ...(text ? { bundles: '株式会社サンプル 研修'.includes(text) ? [{ id: 'deal-c00009', title: '株式会社サンプル 研修', typeLabel: '案件' }] : [] } : { bundles: [], byName: ['案件'] }) } : MANUAL ? { success: true, bundles: [{ id: PROJECT.id, title: PROJECT.title, typeLabel: 'プロジェクト' }] } : { success: true, bundles: [{ id: 'deal-c00001', title: 'C社 研修導入', typeLabel: '案件' }, { id: 'deal-c00002', title: 'C社 追加', typeLabel: '案件' }] }),
   linkMinutesBundle: async (_companyId, meetingId, bundleId) => {
     acted.push(`${meetingId}:bundle ${bundleId}`)
     document.getElementById('acted')!.textContent = acted.join(',')
@@ -187,7 +195,7 @@ function Preview() {
     <main className="flex h-screen flex-col bg-white text-gray-900">
       <pre id="acted" className="text-[10px]" />
       <div className="flex min-h-0 flex-1">
-        <TaskListPanel companyId="co-preview" rootPath="/Users/me/company" askFolder="営業部" list={list} aiTurns={MANUAL ? manualAiTurns : null} activeRecordId={opened} onOpen={setOpened}
+        <TaskListPanel companyId="co-preview" rootPath="/Users/me/company" askPlace={params.get('ask') === 'company' ? { kind: 'company' } : params.get('ask') === 'none' ? { kind: 'ask', choices: [{ folder: '営業部', name: '営業部' }, { folder: '開発部', name: '開発部' }] } : { kind: 'department', folder: '営業部', name: '営業部' }} list={list} aiTurns={MANUAL || STOPPED ? manualAiTurns : null} activeRecordId={opened} onOpen={setOpened}
           onConsult={t => { acted.push(`consult ${t.id}`); document.getElementById('acted')!.textContent = acted.join(',') }}
           onShowTable={() => { acted.push('show table'); document.getElementById('acted')!.textContent = acted.join(',') }} newInbox={newInbox} />
         {opened && <div data-testid="card">カード：{opened}</div>}

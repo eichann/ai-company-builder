@@ -82,6 +82,21 @@ describe('API キー', () => {
     expect(calls.some((c) => c.url.includes('/broker'))).toBe(false)
   })
 
+  it('a key a connector uses says so and leads to that connector (by the install\'s key id); a key no connector uses says nothing', async () => {
+    const hub: BrokerKeySummary = { ...stored, id: 'k_hub', service: 'hubspot', displayName: '営業の HubSpot', destinations: { hosts: ['api.hubapi.com'], pathPrefixes: [], models: [] } }
+    const install = { version: '0.3.0', enabled: true, keyId: 'k_hub', mappingVersion: 0, connectionId: 'c1', accountId: null, managedSince: null, updatedAt: '2026-10-31T00:00:00.000Z', updatedBy: 'u_owner', problem: null }
+    const connector = { id: 'hubspot', label: '顧客管理', version: '0.3.0', kind: 'official', role: 'connector', description: null, service: 'hubspot', host: 'api.hubapi.com', scopes: [], operationScopes: {}, types: [], operations: [], fingerprint: 'f', stopped: false, connector: null }
+    stubApi(ownerCapabilities, {
+      [`GET ${base}/broker`]: { body: ok({ ...view, keys: [stored, hub] }) },
+      [`GET ${base}/plugins`]: { body: ok({ plugins: [{ id: 'hubspot', versions: [connector], install }] }) },
+    })
+    renderInCompany(<ApiKeysPage />)
+    const row = await screen.findByRole('listitem', { name: '営業の HubSpot' })
+    expect(await within(row).findByText(/つなぎ先「顧客管理」で使っています/)).toBeInTheDocument()
+    expect(within(row).getByRole('link', { name: '開く' })).toHaveAttribute('href', '/companies/co_123/integrations/hubspot')
+    expect(within(screen.getByRole('listitem', { name: '営業用 Gemini' })).queryByText(/で使っています/)).toBeNull()
+  })
+
   it('a key is sent once, in a password field, and the page shows only its last 4 afterwards', async () => {
     const calls = stubApi(ownerCapabilities, {
       [`POST ${base}/broker/keys`]: () => ({ body: ok({ ...view, keys: [stored] }) }),
@@ -132,6 +147,70 @@ describe('API キー', () => {
     expect(body).not.toHaveProperty('secret')
     // 全員 keeps only removals; 全社 drops the departments.
     expect(body.audience).toEqual({ allDepartments: true, departmentIds: [], everyone: true, addUserIds: [], removeUserIds: ['u_member'] })
+  })
+
+  it('saving a key whose people come by group sends back its lists and whoever was taken off (never brings them back)', async () => {
+    const byGroup = { ...stored, audience: { allDepartments: true, departmentIds: [], everyone: false, groupIds: ['g1'], memberDepartmentIds: ['d_sales'], addUserIds: [], removeUserIds: ['u_member'] } }
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/broker`]: { body: ok({ ...view, keys: [byGroup] }) },
+      [`PATCH ${base}/broker/keys/k1`]: () => ({ body: ok({ ...view, keys: [byGroup] }) }),
+    })
+    renderInCompany(<ApiKeysPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '設定を変更' }))
+    const dialog = await screen.findByRole('dialog')
+    const name = within(dialog).getByLabelText('名前')
+    await userEvent.clear(name)
+    await userEvent.type(name, '名前だけ変えた')
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    const body = calls.find((c) => c.method === 'PATCH')!.body as { audience: Record<string, unknown> }
+    expect(body.audience).toMatchObject({ everyone: false, groupIds: ['g1'], memberDepartmentIds: ['d_sales'], removeUserIds: ['u_member'] })
+  })
+
+  it('a key whose people come by group: someone taken off shows as taken off, and putting them back off after a change keeps them off', async () => {
+    // Before: under 指定した人 the choices were only 使えない (= follow the lists) and 使える, so a person taken off showed as
+    // 使えない and, once changed, could only go back to follow — which the group lets use the key.
+    const byGroup = { ...stored, audience: { allDepartments: true, departmentIds: [], everyone: false, groupIds: ['g1'], addUserIds: [], removeUserIds: ['u_member'] } }
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/broker`]: { body: ok({ ...view, keys: [byGroup] }) },
+      [`PATCH ${base}/broker/keys/k1`]: () => ({ body: ok({ ...view, keys: [byGroup] }) }),
+    })
+    renderInCompany(<ApiKeysPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '設定を変更' }))
+    const dialog = await screen.findByRole('dialog')
+    const tanaka = within(dialog).getByRole('combobox', { name: '田中 太郎の扱い' }) as HTMLSelectElement
+    expect(tanaka.value).toBe('remove')
+    expect(within(tanaka).getAllByRole('option').map((o) => o.textContent)).toEqual(['所属・グループのとおり', '使える', '使えない（除外）'])
+    await userEvent.selectOptions(tanaka, 'add')
+    await userEvent.selectOptions(tanaka, 'remove')
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    const body = calls.find((c) => c.method === 'PATCH')!.body as { audience: Record<string, unknown> }
+    expect(body.audience).toMatchObject({ addUserIds: [], removeUserIds: ['u_member'], groupIds: ['g1'] })
+  })
+
+  // #1192: a company key's people may come by 所属 or by group; the list of who can use it now says which.
+  it('says the people a key reaches by 所属 and by group, and why each one can use it now', async () => {
+    const byGroup: BrokerKeySummary = {
+      ...stored,
+      audience: { allDepartments: true, departmentIds: [], everyone: false, groupIds: ['g1'], memberDepartmentIds: ['d_sales'], addUserIds: ['u_owner'], removeUserIds: [] },
+      usableBy: [
+        { userId: 'u_owner', name: '佐藤 花子', email: null, via: 'person' },
+        { userId: 'u_member', name: '田中 太郎', email: null, via: 'department' },
+        { userId: 'u_admin', name: '鈴木 一郎', email: null, via: 'group' },
+      ],
+    }
+    stubApi(ownerCapabilities, {
+      [`GET ${base}/broker`]: { body: ok({ ...view, keys: [byGroup] }) },
+      [`GET ${base}/groups`]: { body: ok({ groups: [{ id: 'g1', name: '経理チーム', memberIds: ['u_admin'], usedIn: [], createdAt: '2026-12-01T00:00:00.000Z' }] }) },
+    })
+    renderInCompany(<ApiKeysPage />)
+    const people = await screen.findByText(/所属：営業部/)
+    expect(people).toHaveTextContent('佐藤 花子、所属：営業部、グループ：経理チーム')
+    await userEvent.click(screen.getByRole('button', { name: '今使える人（3人）' }))
+    expect(screen.getByText('田中 太郎（所属で）')).toBeInTheDocument()
+    expect(screen.getByText('鈴木 一郎（グループで）')).toBeInTheDocument()
+    expect(screen.getByText('佐藤 花子')).toBeInTheDocument()
   })
 
   it('a built-in service\'s key goes to that service\'s host, also when its name is typed under その他 (staging: a HubSpot key saved with Gemini\'s host)', async () => {
@@ -351,6 +430,34 @@ describe('API キー', () => {
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ keyId: 'k2' })
     await waitFor(() => expect(screen.queryByText(/どの鍵を使うか選んでください/)).not.toBeInTheDocument())
     expect(document.body.innerHTML).not.toContain(FAKE)
+  })
+
+  it('two company keys nobody may use both of: the choice is offered, but nothing says the AI cannot use them', async () => {
+    // Before: any service with two keys and nothing chosen was said to stop until chosen, though each member's call
+    // finds their one key (shared/core decideCompanyKey).
+    const other: BrokerKeySummary = { ...stored, id: 'k2', displayName: '開発用 Gemini', last4: 'ZZ99', audience: { ...stored.audience, addUserIds: ['u_member'] }, usableBy: [{ userId: 'u_member', name: '田中 太郎', email: null, via: 'person' }] }
+    stubApi(ownerCapabilities, { [`GET ${base}/broker`]: { body: ok({ ...view, keys: [stored, other] }) } })
+    renderInCompany(<ApiKeysPage />)
+    expect(await screen.findByRole('combobox', { name: 'Google Gemini は、この鍵を使う' })).toBeInTheDocument()
+    expect(screen.queryByText(/どの鍵を使うか選んでください/)).not.toBeInTheDocument()
+  })
+
+  it('the warning says a member\'s own key is used only where the core would fall back to it (会社優先, no 全社 key to narrow to)', async () => {
+    const both = (audience: BrokerKeySummary['audience']): BrokerKeySummary[] => [
+      { ...stored, audience },
+      { ...stored, id: 'k2', displayName: '予備の Gemini', last4: 'ZZ99', audience },
+    ]
+    const firstRule = services.map((s) => (s.service === 'gemini' ? { ...s, rule: 'company-first' as const } : s))
+    // Two 全社 keys: the call narrows to them and stops (not-chosen) — an own key is not used.
+    stubApi(ownerCapabilities, { [`GET ${base}/broker`]: { body: ok({ ...view, services: firstRule, keys: both({ ...stored.audience, allDepartments: true, departmentIds: [] }) }) } })
+    const { unmount } = renderInCompany(<ApiKeysPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('どの鍵を使うか選んでください')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('自分の鍵')
+    unmount()
+    // Two keys for one department each: nothing narrows them (unsettled), so 会社優先 falls back to an own key.
+    stubApi(ownerCapabilities, { [`GET ${base}/broker`]: { body: ok({ ...view, services: firstRule, keys: both(stored.audience) }) } })
+    renderInCompany(<ApiKeysPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('自分の鍵があれば、自分の鍵を使います')
   })
 
   it('a service with one company key shows no choice', async () => {

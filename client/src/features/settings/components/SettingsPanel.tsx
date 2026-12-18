@@ -18,6 +18,7 @@ import { createSettingsUnsaved, type SettingsUnsavedAsk } from '../unsaved'
 import type { UnsavedChanges } from '../../../shared/lib/unsavedChanges'
 import { SettingsNav } from './SettingsNav'
 import { SettingsSection } from './SettingsSection'
+import type { CompanyFeatures } from '../../../../../shared/core/features'
 import { UnsavedChangesDialog } from './UnsavedChangesDialog'
 
 interface SettingsPanelProps {
@@ -28,11 +29,13 @@ interface SettingsPanelProps {
   focusService?: string
   /** 「AI に任せること」's rows the screen composes (「今日のフォルダ」: it knows the departments on this PC; 「前の日のタブを自動で片づける」). */
   mineRows?: ReactNode
+  /** The company's 「使う機能」 (「使う記録」 offers only what the company uses). */
+  features: CompanyFeatures
   /** Asks from outside what the settings have typed and not saved (every section), and saves it. */
   unsavedRef?: Ref<SettingsUnsavedAsk>
 }
 
-export function SettingsPanel({ onClose, initialTab, focusService, mineRows, unsavedRef }: SettingsPanelProps) {
+export function SettingsPanel({ onClose, initialTab, focusService, mineRows, unsavedRef, features }: SettingsPanelProps) {
   const { currentCompany } = useAppStore()
   const { departments } = useDepartments(currentCompany?.id)
   const browser = useBrowserSites(currentCompany?.id)
@@ -121,6 +124,7 @@ export function SettingsPanel({ onClose, initialTab, focusService, mineRows, uns
             go={choose}
             focusService={focusService}
             mineRows={mineRows}
+            features={features}
           />
         </div>
       </div>

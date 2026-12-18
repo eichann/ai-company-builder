@@ -104,9 +104,14 @@ export function renderReport(f: Findings): Buffer | null {
   }
 
   if (f.reserved) {
-    // Same path lines as PERSONAL_PATH; each followed by a reason line (not
-    // starting with "- ") naming the folder in the pusher's own spelling.
-    // Says nothing else: not that the folder is private, nor who can see it.
+    // Same path lines as PERSONAL_PATH; each followed by one reason line (not
+    // starting with "- "), the same for every path and every cause: it names
+    // no folder — not even the prefix in the pusher's own spelling, which told
+    // exactly which level is taken (Codex review 2026-12-13). That a path is
+    // refused at all cannot be hidden (two folders cannot share a path): an
+    // accepted disclosure, private-folders.md "Names never leak". Released apps
+    // parse the path lines; the reason line is shown as is.
+    const RESERVED_REASON = '      （この場所は使えません。別の名前のフォルダに保存してください。）'
     o.line()
     o.line(SEP)
     o.line('[RESERVED_PATH] 使えない名前のフォルダが含まれています')
@@ -117,11 +122,10 @@ export function renderReport(f: Findings): Buffer | null {
     for (const l of nonEmptyLines(f.reserved)) {
       const t = l.indexOf('\t')
       const p = t >= 0 ? l.slice(0, t) : l
-      const folder = t >= 0 ? l.slice(t + 1) : ''
       if (seen.has(p)) continue
       seen.add(p)
       o.raw(`  - ${p}`)
-      if (folder) o.raw(`      ${utf8Bytes('（『')}${folder}${utf8Bytes('』というフォルダ名は使えません。別の名前にしてください。）')}`)
+      o.line(RESERVED_REASON)
     }
     o.line()
     o.line('プッシュをブロックしました。フォルダの名前を変えてから再度同期してください')

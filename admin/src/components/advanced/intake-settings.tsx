@@ -102,7 +102,7 @@ function IntakeForm({ view, departments, onSaved }: { view: InboxSettingsView; d
 
       <Question label="社内の誰かが返信したとき">
         <RadioCard checked={draft.memberReply === 'ai_checks'} onSelect={() => change((d) => { d.memberReply = 'ai_checks' })}
-          label="AI が返信を読んで決める" help="答えたなら終わり、質問を返したなら相手の返事待ちにします。" />
+          label="AI が返信を読んで決める" help="答えたなら終わり、質問を返したなら相手の返事待ちにします。担当の人が Gmail や Slack からじかに返したときは、いつも終わりにします。" />
         <RadioCard checked={draft.memberReply === 'close'} onSelect={() => change((d) => { d.memberReply = 'close' })}
           label="すぐ終わりにする" help="返信したら終わりにします（あとでやり直せます）。" />
       </Question>

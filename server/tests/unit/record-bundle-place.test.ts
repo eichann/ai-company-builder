@@ -25,7 +25,7 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, type ActorInput, type RecordEngine } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
-import { defaultBundleFolder } from '../../shared/core/bundle-place'
+import { aiMayPlace, defaultBundleFolder } from '../../shared/core/bundle-place'
 
 const TS = '2026-11-06T00:00:00.000Z'
 const CO = 'a'
@@ -113,6 +113,18 @@ describe('the department a new 案件・プロジェクト belongs to', () => {
     expect(defaultBundleFolder({ departments, mine: ['d'], onScreen: null })).toBe('開発部')
     expect(defaultBundleFolder({ departments, mine: [], onScreen: '営業部' })).toBe('営業部')
     expect(defaultBundleFolder({ departments, mine: null, onScreen: null })).toBeNull()
+  })
+
+  it('the AI may make nothing the whole company sees, but for what a person already shows to it (a file record is read where its file is)', () => {
+    const wide = { folder: null, personalOwner: null, members: null }
+    expect(aiMayPlace(wide, null)).toBe(false)
+    expect(aiMayPlace({ ...wide, folder: '' }, null)).toBe(false)
+    expect(aiMayPlace(wide, wide)).toBe(true)
+    for (const narrow of [{ folder: '営業部' }, { personalOwner: 'u-bob' }, { members: ['u-bob'] }]) {
+      expect(aiMayPlace({ ...wide, ...narrow }, null)).toBe(true)
+      expect(aiMayPlace(wide, { ...wide, ...narrow })).toBe(false)
+    }
+    expect(aiMayPlace(wide, { ...wide, path: '営業部/案件.md' })).toBe(false)
   })
 
   it('the AI’s create: the creator’s own department, not the one on screen', () => {

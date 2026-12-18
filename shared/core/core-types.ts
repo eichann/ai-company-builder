@@ -351,7 +351,7 @@ actions:
 `,
   approval: `---
 label: 承認のお願い
-version: 5
+version: 6
 implements: [request, prepared]
 storage: server
 fields:
@@ -367,6 +367,7 @@ fields:
   payload_version:     { label: 中身の版, kind: number, source: server }
   reason:              { label: 理由, kind: long_text, source: server }
   result_operation_id: { label: 操作の控え, kind: text, source: server }
+  skill_destination:   { label: Skill を置く場所, kind: text, source: server }
 links:
   bundle:              { label: まとまり, interface: bundle, cardinality: one, inverse: approvals }
   meeting:             { label: 会議, target: meeting, cardinality: one, inverse: approvals }
@@ -769,6 +770,7 @@ export function acceptanceOf(type: string) {
  */
 const INBOX_ACTIONS_LEFT = 'left_inbox'
 const INBOX_ACTIONS_ARCHIVED = 'archived_there'
+const INBOX_ACTIONS_CALENDAR_ADDED = 'calendar_added'
 
 export const INBOX_ACTIONS = Object.freeze({
   /** A reply_request: their reply came (waiting_reply → checking). */
@@ -805,6 +807,23 @@ export const INBOX_ACTIONS = Object.freeze({
   archivedThere: INBOX_ACTIONS_ARCHIVED,
   /** An interaction: putting it back did not work (a note only). */
   unarchiveFailed: 'unarchive_failed',
+  /** An interaction: a newer message of the same flow joined it instead of making a second card (a note only; thread-tidy.ts). */
+  flowJoined: 'flow_joined',
+  /** A mail draft: out of date in its flow, put away (draft → discarded); its author restores it (`draftTidyRestored`). */
+  draftTidied: 'draft_tidied',
+  /** A mail draft a person touched, out of date in its flow: kept, marked 「古いかも」 (a note only). */
+  draftMaybeStale: 'draft_maybe_stale',
+  /** A mail draft put away as out of date, brought back to 下書き by its author's ［戻す］. */
+  draftTidyRestored: 'draft_tidy_restored',
+  /**
+   * An interaction: the meeting time her own reply settled was put on her calendar (a note; undo = the event deleted;
+   * inbox.md "A meeting time settled by her reply").
+   */
+  calendarAdded: INBOX_ACTIONS_CALENDAR_ADDED,
+  /** An interaction: no event was put (not read, the counterpart's own already there, not allowed) or ours removed for theirs (a note only). */
+  calendarNoted: 'calendar_noted',
+  /** An interaction: no event was put because her calendar had another one over the slot (a note; she is told). */
+  calendarConflict: 'calendar_conflict',
 })
 
 /**
@@ -815,7 +834,22 @@ export const INBOX_ACTIONS = Object.freeze({
  * actor is a server service (an `acb:` id, kind `external`). Core rules only.
  */
 export const UNDO_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
-  interaction: [INBOX_ACTIONS_LEFT, INBOX_ACTIONS_ARCHIVED],
+  interaction: [INBOX_ACTIONS_LEFT, INBOX_ACTIONS_ARCHIVED, INBOX_ACTIONS_CALENDAR_ADDED],
+}
+
+/**
+ * Of those, the entries whose undo acts on the assignee's own account outside (the event put on her own calendar:
+ * its undo deletes it with her permission): only the assignee may undo them — not an owner or admin, who may undo
+ * other entries (inbox.md "A meeting time settled by her reply").
+ */
+export const UNDO_ONLY_BY_ASSIGNEE: Readonly<Record<string, readonly string[]>> = {
+  interaction: [INBOX_ACTIONS_CALENDAR_ADDED],
+}
+
+/** Whether only the record's assignee may undo this entry (`UNDO_ONLY_BY_ASSIGNEE`). */
+export function undoOnlyByAssignee(type: string, action: string): boolean {
+  const actions = Object.prototype.hasOwnProperty.call(UNDO_ONLY_BY_ASSIGNEE, type) ? UNDO_ONLY_BY_ASSIGNEE[type] : undefined
+  return !!actions && actions.includes(action)
 }
 
 /** The inbox as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
@@ -832,6 +866,13 @@ export const MESSAGE_TYPE = 'interaction'
 export function messageOriginLinks(def: { links: Record<string, { target: string; origin?: true; targetIsInterface?: true }> }): string[] {
   return Object.entries(def.links).filter(([, l]) => l.origin === true && !l.targetIsInterface && l.target === MESSAGE_TYPE).map(([name]) => name)
 }
+
+/**
+ * The kinds of record that carry a received message's words: the message (`interaction`, whose title and reason the AI
+ * writes from it) and a 返事のお願い made from one (its title is the message's). What the member's AI makes linking one
+ * is the member's own (records.md "What the AI makes from a message"; `record-engine/create.ts`).
+ */
+export const MESSAGE_SOURCE_TYPES: readonly string[] = [MESSAGE_TYPE, 'reply_request']
 
 /** The interaction state that asks its assignee to decide (確認待ち): the `intake_unsure` notice. */
 export const INTAKE_UNSURE_STATE = 'unsure'
@@ -965,6 +1006,27 @@ export const BUNDLE_PART_ENDED_ACTION = 'end_bundle_part'
 
 /** The server's own migration as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
 export const MIGRATION_ACTOR = Object.freeze({ id: 'acb:migration', kind: 'external' as const, source: 'ACB' })
+
+/**
+ * The states the service writer may **create** a record of `type` in, besides its initial one and the states the
+ * initial one may move to (`SERVICE_TRANSITIONS`): read by the writer's create only, and only when the create says so
+ * (`createOnlyState: true`, which only 「返事が要る」 passes — inbox.md), so no other create starts there and no service
+ * may move a record there later through it. `reply_request` `open`: 「返事が要る」 with the member's 自動で進める off — the
+ * member's turn at once, nothing would draft it.
+ */
+export const SERVICE_CREATE_STATES: Readonly<Record<string, readonly string[]>> = {
+  reply_request: ['open'],
+}
+
+/**
+ * May the service writer create a record of `type` straight in `state`: its initial one, one the initial one may move
+ * to (`SERVICE_TRANSITIONS`), or — only when the create asked for it (`createOnly`) — one `SERVICE_CREATE_STATES` lists.
+ */
+export function serviceCreateStateAllowed(type: string, initial: string | null, state: string, createOnly = false): boolean {
+  if (state === initial) return true
+  const listed = createOnly && Object.prototype.hasOwnProperty.call(SERVICE_CREATE_STATES, type) ? SERVICE_CREATE_STATES[type] : []
+  return listed.includes(state) || serviceTransitionAllowed(type, initial, state)
+}
 
 /** May the service writer move a record of `type` from `from` to `to`? */
 export function serviceTransitionAllowed(type: string, from: string | null, to: string): boolean {

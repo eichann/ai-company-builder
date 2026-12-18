@@ -15,9 +15,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRecordsApi } from '../electron/records/api'
-import { createRecordTools } from '../electron/records/tools'
+import { createRecordTools, MAIL_ACTION_TOOLS } from '../electron/records/tools'
 import { createOutboundMailApi } from '../electron/features/outbound-mail/ipc'
-import { MAIL_DRAFT_PART_TYPE, readMailDraft, readMailDraftCard, type MailDraftCard } from '../shared/outbound-mail'
+import { aiMailSummary, MAIL_DRAFT_PART_TYPE, MAIL_WORDS, readMailDraft, readMailDraftCard, type MailDraftCard } from '../shared/outbound-mail'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { TypeDefinition } from '../../shared/core/record-types'
@@ -166,6 +166,12 @@ test('「それでも送る」: only a one-line reason leaves main; the earlier 
   answer = { status: 409, body: { error: '…', code: 'ALREADY_SENT_FOR_SOURCE', alreadySent: { ...earlier, messageId: '../../x', kind: 'deal' } } }
   const odd = await api.send('co', draft().id, HASH)
   assert.equal(!odd.success && odd.alreadySent, undefined)
+  // 当事者だけ (outbound-mail.md "Who reads a sent mail"): the sentence reaches the card with nothing to open — never an
+  // id, a sender or a time the server did not send, even when a malformed answer carries them.
+  const hidden = { messageId: null, by: null, byName: null, at: null, kind: 'meeting', message: 'この会議のお礼メールは、すでにほかのメンバーが送っています（だれが・いつ・何を送ったかは表示できません）', hidden: true }
+  answer = { status: 409, body: { error: '…', code: 'ALREADY_SENT_FOR_SOURCE', alreadySent: { ...hidden, messageId: earlier.messageId, by: 'm-sato', at: earlier.at } } }
+  const anonymous = await api.send('co', draft().id, HASH)
+  assert.deepEqual(!anonymous.success && anonymous.alreadySent, { ...hidden })
 })
 
 test('a stored card keeps 「返事を待つ」 as offered; one stored before (or a reply) offers nothing', () => {
@@ -175,7 +181,98 @@ test('a stored card keeps 「返事を待つ」 as offered; one stored before (o
   assert.equal(readMailDraft({ ...draft(), awaitReply: { expected: true, defaultUntil: 'soon' } })?.awaitReply, undefined)
 })
 
+// The time a reply settles is shown on the card she confirms (inbox.md "A meeting time the AI chose for a reply"); a
+// malformed one (or none) shows nothing rather than a wrong time.
+test('a card shows the time its reply settles; a malformed one shows none', () => {
+  const slot = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  assert.deepEqual(readMailDraft({ ...draft(), schedule: slot })?.schedule, slot)
+  for (const bad of [{ ...slot, date: '12/23' }, { ...slot, start: '10' }, { ...slot, end: undefined }, 'tomorrow']) {
+    assert.equal(readMailDraft({ ...draft(), schedule: bad })?.schedule, undefined, JSON.stringify(bad))
+  }
+})
+
+test('the card promises the calendar only when the server says sending puts it there (audit H04)', () => {
+  const slot = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  const put = readMailDraft({ ...draft(), schedule: slot, scheduleOnCalendar: true })!
+  assert.equal(put.scheduleOnCalendar, true)
+  assert.match(MAIL_WORDS.schedule(slot, put.scheduleOnCalendar), /カレンダーに入れます/)
+  const no = readMailDraft({ ...draft(), schedule: slot, scheduleOnCalendar: false })!
+  const not = MAIL_WORDS.schedule(slot, no.scheduleOnCalendar)
+  assert.doesNotMatch(not, /カレンダーに入れます/)
+  assert.match(not, /12\/23 10:00–10:30/)
+  assert.match(not, /カレンダーには入りません/)
+  // Not said (an older server, a stored card) or not a boolean: the time only — neither promised nor denied.
+  for (const v of [undefined, 'yes', 1]) {
+    const d = readMailDraft({ ...draft(), schedule: slot, ...(v === undefined ? {} : { scheduleOnCalendar: v }) })!
+    assert.equal(d.scheduleOnCalendar, undefined, String(v))
+    assert.equal(MAIL_WORDS.schedule(slot, d.scheduleOnCalendar), 'この返事は 12/23 10:00–10:30 でお受けします。')
+  }
+})
+
+// A reply the member writes on a 連絡's card with no draft (inbox.md "The message and the reply on the card"). Protects: it
+// is made with the session (never a record token), and only the reply's body, the thread's refs and a subject leave — an
+// address, another context (meeting) or 「返事を待つ」 put into the input never reaches the server, nor does anything with a
+// malformed 連絡 id, another record kind or an empty body.
+test('a reply written on the card is made with the session and only its body, the thread\'s refs and a subject leave', async () => {
+  const seen: Seen[] = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string>, body: init.body as string | undefined })
+    return new Response(JSON.stringify({ success: true, data: { draft: draft() } }), { status: 201 })
+  }) as unknown as typeof globalThis.fetch
+  const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
+  const IID = 'interaction-0123456789ab'
+  const extra = { body: '鈴木様\n\n承知しました。', toRefs: [REF], subject: 'Re: 見積', to: ['evil@x.example'], meetingId: 'meeting-0123456789ab', expectsReply: true } as never
+  assert.equal((await api.createReply('co', IID, extra)).success, true)
+  assert.deepEqual([seen[0].method, seen[0].url], ['POST', 'https://acb.example.jp/api/companies/co/outbound'])
+  assert.equal(seen[0].headers.Cookie, SESSION)
+  assert.deepEqual(JSON.parse(seen[0].body!), { interactionId: IID, body: '鈴木様\n\n承知しました。', toRefs: [REF], subject: 'Re: 見積' })
+  // Slack: the body alone.
+  await api.createReply('co', IID, { body: '確認します。' })
+  assert.deepEqual(JSON.parse(seen[1].body!), { interactionId: IID, body: '確認します。' })
+  const refused: Array<[string, unknown]> = [
+    ['../../x', { body: 'x' }], ['task-0123456789ab', { body: 'x' }], [IID, { body: '' }],
+    [IID, { body: 'x', toRefs: ['evil@x.example'] }], [IID, { body: 'x', subject: 3 }],
+  ]
+  for (const [id, reply] of refused) assert.equal((await api.createReply('co', id, reply as never)).success, false)
+  // The thread's people: the same session, the 連絡's id only.
+  await api.replyRecipients('co', IID)
+  assert.deepEqual([seen[2].url, JSON.parse(seen[2].body!)], ['https://acb.example.jp/api/companies/co/outbound-recipients', { interactionId: IID }])
+  assert.equal((await api.replyRecipients('co', 'meeting-0123456789ab')).success, false)
+  assert.equal(seen.length, 3)
+})
+
 test('an unreadable stored card is dropped, not drawn', () => {
   assert.equal(readMailDraftCard({ id: 'c', companyId: 'co', at: 't', draft: { ...draft(), hash: 'nope' } }), undefined)
   assert.equal(readMailDraftCard({ id: 'c', companyId: 'co', at: 't', draft: { ...draft(), to: [{ ref: REF, email: 'a@b.example', source: 'ai' }] } }), undefined)
+})
+
+// inbox.md "A meeting time the AI chose for a reply": the time calendar_free_slots chose reaches the server with the
+// reply draft (create and update) exactly as { date, start, end }; anything more (its label, weekday) is refused before
+// a request, so the server reads only the three values.
+test('the meeting time the AI chose goes with its reply draft as { date, start, end } only', async () => {
+  const { tools, seen } = await turn('act')
+  const IID = 'interaction-0123456789abcdef'
+  const schedule = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  await tools.execute('mail_draft_create', { interactionId: IID, toRefs: [REF], subject: 'Re: 日程', body: 'b', schedule })
+  assert.deepEqual(JSON.parse(seen.find(s => s.url.endsWith('/api/records-ai/outbound'))!.body!).schedule, schedule)
+  await tools.execute('mail_draft_update', { id: draft().id, expectedVersion: 1, body: 'c', schedule })
+  assert.deepEqual(JSON.parse(seen.find(s => s.url.endsWith(`/api/records-ai/outbound/${draft().id}`) && s.method === 'PUT')!.body!).schedule, schedule)
+  const before = seen.length
+  for (const bad of [{ ...schedule, weekday: '水' }, { ...schedule, label: '12/23（水）10:00〜10:30' }, { date: '12/23', start: '10:00', end: '10:30' }]) {
+    const r = JSON.parse(await tools.execute('mail_draft_create', { interactionId: IID, toRefs: [REF], subject: 'Re: 日程', body: 'b', schedule: bad }))
+    assert.equal(r.error, '入力が正しくありません。', JSON.stringify(bad))
+  }
+  assert.equal(seen.length, before)
+})
+
+test('a reply that settles a time: the AI is shown the time it carries and told to give it again with every change (audit H05)', () => {
+  const schedule = { date: '2026-12-23', start: '10:00', end: '10:30' }
+  const said = aiMailSummary(draft({ interactionId: 'interaction-0123456789abcdef', schedule }))
+  assert.deepEqual(said.schedule, schedule)
+  assert.match(String(said.instruction), /schedule/)
+  // Without one, nothing about a time is said.
+  assert.equal(aiMailSummary(draft()).schedule, undefined)
+  // The update tool does not say "pass only what changes" without the exception for the time.
+  const update = MAIL_ACTION_TOOLS.find(t => t.name === 'mail_draft_update')!
+  assert.match(update.description, /schedule/)
 })

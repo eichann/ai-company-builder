@@ -116,6 +116,16 @@ export function sessionMessageFor(msg: UIMessage, timestamp: Date, images?: stri
   return value
 }
 
+/**
+ * What an autosave compares to skip a save that would change nothing: the words and parts of the conversation, the
+ * draft, the AI's session and the reply style (title and topic are metadata, changed by patch). Computed the same way
+ * for a session the tab is about to save and for one it just restored, so a restored conversation is not written back
+ * unchanged (every open tab did that at each start: a save, a change notice and a list re-read per tab).
+ */
+export function saveFingerprint(session: Pick<ChatSession, 'id' | 'messages' | 'draftInput' | 'claudeSessionId' | 'agentSession' | 'replyStyle'>): string {
+  return JSON.stringify([session.id, session.messages, session.draftInput ?? '', session.claudeSessionId || undefined, session.agentSession, session.replyStyle === 'rich' ? 'rich' : undefined])
+}
+
 /** Same objects in the same order (Object.is): nothing a save is built from changed. */
 export function sameSaveInputs(a: unknown[] | null, b: unknown[]): boolean {
   return !!a && a.length === b.length && a.every((value, i) => Object.is(value, b[i]))

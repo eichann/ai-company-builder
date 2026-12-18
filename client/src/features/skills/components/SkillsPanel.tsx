@@ -1,7 +1,7 @@
 import { SkillGrid } from './SkillGrid'
 import { SkillDetailPanel, type CompanyShelfActions } from './SkillDetailPanel'
 import { shelfRuleClashNote } from '../../../../shared/skill-shelf'
-import type { Skill, SkillTool } from '../model'
+import type { Skill } from '../model'
 
 interface Props {
   skills: Skill[]
@@ -16,12 +16,13 @@ interface Props {
   /** Absent on 全社 (copying goes into a department). */
   onCopySkill?: () => void
   onEditFile: (filePath: string) => void
-  onOpenTool: (tool: SkillTool, port: number) => void
   /** Absent for a company without the shared folder: skills stay on this PC (no 共有 section). */
   onPublish?: (skill: Skill) => Promise<string | null>
   onToggleNurturing: (skill: Skill) => Promise<string | null>
   /** A company without the shared folder: 「会社に公開」, 「自分用に直す」 and 「会社の版に戻す」. */
   companyShelf?: CompanyShelfActions
+  /** The company folder of a company with the shared folder (「管理する人に頼む」). */
+  rootPath?: string
   /** Delivered rule files not placed: the member has a file of that name. */
   ruleClashes?: string[]
 }
@@ -54,10 +55,10 @@ export function SkillsPanel(props: Props) {
             onClose={props.onCloseSkill}
             onExecute={() => props.onExecuteSkill(selectedSkillId)}
             onEditFile={props.onEditFile}
-            onOpenTool={props.onOpenTool}
             onPublish={props.onPublish}
             onToggleNurturing={props.onToggleNurturing}
             companyShelf={props.companyShelf}
+            rootPath={props.rootPath}
           />
         </div>
       )}

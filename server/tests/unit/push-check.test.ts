@@ -49,10 +49,12 @@ describe('path rules (bytewise, A–Z case-insensitive)', () => {
     ])
   })
 
-  it('local-only folders: .backups/ and .workspace/ content at any depth and case', () => {
+  it('local-only folders: .backups/ and .workspace/ content at any depth and case, and an entry in their place (audit #8)', () => {
     expect(localOnlyPaths(['.backups/2026/x.md', 'a/.Workspace/tmp.txt', '.backupsx/a', 'b/.backups', 'c/backups/a'])).toEqual([
-      '.backups/2026/x.md', 'a/.Workspace/tmp.txt',
+      '.backups/2026/x.md', 'a/.Workspace/tmp.txt', 'b/.backups',
     ])
+    // what a Mac folds onto them, as git hands it over (UTF-8 bytes read as latin1)
+    expect(localOnlyPaths(['.backupſ/x', 'd/.worKspace'].map(utf8Bytes))).toEqual(['.backupſ/x', 'd/.worKspace'].map(utf8Bytes).sort())
   })
 
   it('a manager may change instruction files inside their department only (NFC, A–Z folded; scope repositories prefixed)', () => {
@@ -79,9 +81,10 @@ describe('path rules (bytewise, A–Z case-insensitive)', () => {
   })
 
   it('.personal content except the .gitignore directly inside', () => {
-    expect(personalPaths(['.personal/a', 'x/.PERSONAL/b', 'x/.personal/.gitignore', 'x/.personal/sub/.gitignore', '.personalx/a'])).toEqual([
-      '.personal/a', 'x/.PERSONAL/b', 'x/.personal/sub/.gitignore',
+    expect(personalPaths(['.personal/a', 'x/.PERSONAL/b', 'x/.personal/.gitignore', 'x/.personal/sub/.gitignore', '.personalx/a', 'y/.personal'])).toEqual([
+      '.personal/a', 'x/.PERSONAL/b', 'x/.personal/sub/.gitignore', 'y/.personal',
     ])
+    expect(personalPaths([utf8Bytes('x/.perſonal/b'), utf8Bytes('x/.perſonal/.gitignore')])).toEqual([utf8Bytes('x/.perſonal/b')])
   })
 
   it('does not fold non-ASCII letters (É/é, Ａ/ａ) — as grep -i / tr under LC_ALL=C', () => {

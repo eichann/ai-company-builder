@@ -90,11 +90,17 @@ const TYPES: Record<string, string> = {
   BrowserSkillRevoked: '{ revoked: true }',
   AgentStops: 'AgentStopView',
   SecondOpinion: 'SecondOpinionView',
+  MailVisibility: 'MailVisibilityView',
   SecurityAlerts: 'SecurityAlertsView',
   SecurityAlertSettings: 'SecurityAlertSettings',
   InsightCounts: 'InsightCountsAnswer',
   RecordSettings: 'RecordSettings',
   Features: 'FeaturesView',
+  RecordSwitchDefaults: 'RecordSwitchDefaults',
+  RecordUse: 'RecordUseView',
+  RequiredWork: 'RequiredWorkView',
+  DepartmentMemberships: 'DepartmentMembershipsView',
+  DepartmentBelonging: 'DepartmentBelonging',
   SandboxImpact: 'SandboxImpact',
   Broker: 'BrokerView',
   Google: 'GoogleAdminView',
@@ -144,7 +150,8 @@ const TYPES: Record<string, string> = {
   JobRetry: 'JobRetryResult',
   WebhookEndpoints: 'WebhookEndpointsAnswer',
   OutsideRoutes: '{ routes: OutsideWorkRouteView[] }',
-  OutsideWorks: '{ works: OutsideWorkView[] }',
+  OutsideWorks: 'OutsideWorksPage',
+  OutsideCounts: 'OutsideWorkCountsView',
 }
 
 /** Known, reported differences: `<call>: <field path>` of a ShapeReport error. */
@@ -287,6 +294,7 @@ beforeAll(async () => {
   const { agentSandboxRoute } = await import('../../src/routes/agent-sandbox')
   const { agentBrowserRoute } = await import('../../src/routes/agent-browser')
   const { secondOpinionRoute } = await import('../../src/routes/second-opinion')
+  const { mailVisibilityRoute } = await import('../../src/routes/mail-visibility')
   const { taskSettingsRoute } = await import('../../src/routes/task-settings')
   const { inboxRoute } = await import('../../src/routes/inbox')
   const { agentStopsRoute } = await import('../../src/routes/agent-stops')
@@ -315,6 +323,7 @@ beforeAll(async () => {
   app.route('/api/companies/:companyId', (await import('../../src/routes/browser-skills')).browserSkillsRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/browser-lines')).browserLinesRoute)
   app.route('/api/companies/:companyId', secondOpinionRoute)
+  app.route('/api/companies/:companyId', mailVisibilityRoute)
   app.route('/api/companies/:companyId', taskSettingsRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/admin-home')).adminHomeRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/security-alerts')).securityAlertsRoute)
@@ -565,6 +574,8 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
   it('「もう一方の AI に聞く」', async () => {
     await expectShape('SecondOpinion', USERS.owner, 'GET', `${base}/second-opinion`)
     await expectShape('SecondOpinion', USERS.admin, 'PUT', `${base}/second-opinion`, { allowed: true })
+    await expectShape('MailVisibility', USERS.owner, 'GET', `${base}/mail-visibility`)
+    await expectShape('MailVisibility', USERS.admin, 'PUT', `${base}/mail-visibility`, { level: 'parties' })
   })
 
   it('「気になる動き」', async () => {
@@ -582,6 +593,17 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('Features', USERS.member, 'GET', `${base}/features`)
     await expectShape('Features', USERS.admin, 'PUT', `${base}/features`, { feature: 'projects', on: false })
     await expectShape('Features', USERS.owner, 'PUT', `${base}/features`, { feature: 'projects', on: true })
+    // 「使う機能」's 最初の値 (「使う記録」) and 所属 at once (design 4-3).
+    await expectShape('RecordSwitchDefaults', USERS.owner, 'GET', `${base}/record-switch-defaults`)
+    await expectShape('RecordSwitchDefaults', USERS.admin, 'PUT', `${base}/record-switch-defaults`, { switch: 'projects', value: 'on' })
+    await expectShape('RecordUse', USERS.owner, 'PUT', `${base}/record-use`, { switch: 'projects', use: 'on' })
+    // 会社が必須にする仕事 (F20): the list, and unmarking something (always allowed, changes nothing here).
+    await expectShape('RequiredWork', USERS.owner, 'GET', `${base}/required-work`)
+    await expectShape('RequiredWork', USERS.admin, 'PUT', `${base}/required-work`, { kind: 'job', id: 'job.none', required: false })
+    await expectShape('DepartmentMemberships', USERS.owner, 'GET', `${base}/department-memberships`)
+    await expectShape('DepartmentBelonging', USERS.owner, 'PUT', `${base}/department-memberships/${USERS.member}`, { add: [], remove: [] })
+    await expectShape('AdminHome', USERS.owner, 'PUT', `${base}/home/without-department`, { userId: USERS.member })
+    await expectShape('DepartmentMemberships', USERS.owner, 'PUT', `${base}/without-department-ok`, { userId: USERS.member })
   })
 
   it('emergency stop (「AI の緊急停止」)', async () => {
@@ -741,6 +763,9 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('WebhookEndpoints', USERS.owner, 'GET', `${base}/webhook-endpoints`)
     await expectShape('OutsideRoutes', USERS.owner, 'GET', `${base}/outside-work-routes`)
     await expectShape('OutsideWorks', USERS.owner, 'GET', `${base}/outside-works?scope=all`)
+    await expectShape('OutsideWorks', USERS.owner, 'GET', `${base}/outside-works?scope=all&pluginId=sample-sales`)
+    await expectShape('WebhookEndpoints', USERS.owner, 'GET', `${base}/webhook-endpoints?pluginId=sample-hub`)
+    await expectShape('OutsideCounts', USERS.owner, 'GET', `${base}/outside-work-counts?days=14`)
   })
 
   it('no field the admin reads is missing or of another type', () => {
@@ -865,6 +890,8 @@ describe('the admin console\'s requests do what the admin means on the server', 
       caps: { requestsPerMemberPerDay: 50 }, allowPrivateContent: false,
     })
     const id = created.keys.find(k => k.displayName === '翻訳用')!.id
+    // The new key's id comes through the admin's schema (a connector's page chooses it by this, never by a guess).
+    expect(created.createdKeyId).toBe(id)
     const stored = row('SELECT service, last4, destinations, audience, caps FROM broker_keys WHERE id = ?', id)
     expect(stored.last4).toBe('2222')
     expect(JSON.parse(stored.destinations)).toEqual({ hosts: ['api.openai.com'], pathPrefixes: ['/v1/chat/'], models: ['gpt-5-mini'] })
@@ -947,6 +974,20 @@ describe('the admin console\'s requests do what the admin means on the server', 
     await expect(A.pluginsApi.setEnabled(CO, 'sample-hub', true)).rejects.toMatchObject({ status: 409, code: 'PLUGIN_NOT_READY' })
     expect((await A.pluginsApi.setReadScope(CO, 'sample-hub', { departmentIds: [], userIds: [USERS.owner] })).readScope).toEqual({ departmentIds: [], userIds: [USERS.owner] })
     expect(row('SELECT enabled FROM plugin_installs WHERE company_id = ? AND plugin_id = ?', CO, 'sample-hub').enabled).toBe(0)
+  })
+
+  it('外から届く知らせ: one business\'s works and one connector\'s events are asked as the admin means', async () => {
+    const at = new Date().toISOString()
+    for (const [id, plugin] of [['contract-w1', 'sample-sales'], ['contract-w2', 'another-business']]) {
+      db.prepare(`INSERT INTO outside_works (id, company_id, plugin_id, work, subject, responsible_user_id, connection_id, state, attempt, created_at, created_by, updated_at)
+        VALUES (?, ?, ?, 'reply', 'S-1', ?, 'conn', 'open', 0, ?, ?, ?)`).run(id, CO, plugin, USERS.owner, at, USERS.owner, at)
+    }
+    expect((await A.outsideApi.works(CO, { pluginId: 'sample-sales' })).works.map(w => w.id)).toEqual(['contract-w1'])
+    expect((await A.outsideApi.works(CO)).works.map(w => w.id).sort()).toEqual(['contract-w1', 'contract-w2'])
+    await expect(A.outsideApi.works(CO, { before: 'not-a-point' })).rejects.toMatchObject({ status: 400 })
+    expect((await A.outsideApi.endpoints(CO, undefined, 'sample-hub')).endpoints.every(e => e.pluginId === 'sample-hub')).toBe(true)
+    await expect(A.outsideApi.endpoints(CO, undefined, 'Not An Id')).rejects.toMatchObject({ status: 400 })
+    db.prepare("DELETE FROM outside_works WHERE id IN ('contract-w1', 'contract-w2')").run()
   })
 
   it('定期の仕事: the definition, the version approved, the pause and the stop reach the server as chosen', async () => {

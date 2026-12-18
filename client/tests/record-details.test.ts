@@ -9,7 +9,7 @@ import type { AiRunView } from '../../shared/types/ai-runs'
 import { aiOnRecord } from '../electron/features/record-views/ipc'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { parseTypeFile } from '../../shared/core/record-types'
-import { BUNDLE_TILE_FIELDS, bundleActionsOf, bundleDetailOf, bundleMenuActions, bundleTileAction, DETAIL_FIELDS, recordDetailOf } from '../shared/record-details'
+import { BUNDLE_TILE_FIELDS, bundleActionsOf, bundleDetailOf, bundleMenuActions, bundleTileAction, DETAIL_FIELDS, incomingHandle, incomingNeedsReply, recordDetailOf } from '../shared/record-details'
 
 const people = { 'u-sato': '佐藤', 'u-abe': '阿部' }
 
@@ -203,4 +203,34 @@ test('a プロジェクト\'s tiles: なんのため・責任者・期限 correc
   assert.deepEqual(bundleMenuActions(withNote).map(a => a.title), ['やめる', '期限を変える'])
   assert.equal(bundleDetailOf({ fields }, [], 'u-sato', people).due, '2026-12-01T17:00')
   assert.ok(DETAIL_FIELDS.bundle.has('due'))
+})
+
+// 「返事が要る」 (inbox.md): the member's press makes a 返事のお願い and leaves the AI's judgement on the message as it was, so the
+// card says 返事が要る while an open 返事のお願い links it — not for a finished one, nor for other work.
+test('a 来た連絡 says 返事が要る when the AI judged so or an open 返事のお願い links it', () => {
+  assert.equal(incomingNeedsReply(true, []), true)
+  assert.equal(incomingNeedsReply(false, []), false)
+  assert.equal(incomingNeedsReply(false, [{ type: 'reply_request' }]), true)
+  assert.equal(incomingNeedsReply(false, [{ type: 'reply_request', finished: true }, { type: 'task' }]), false)
+})
+
+// Owner report 2026-12-04: a 来た連絡 whose original was gone sat in 「AI の番」 for ever and its card had nothing to press.
+test('a 届いた message of the member\'s own offers ［対応済みにする］ unless the AI works on it now; nor to anyone else', () => {
+  const msg = { id: 'interaction-abcdef', type: 'interaction', state: 'received', personal: true as const, fields: { assignee: 'u-me' } }
+  const now = Date.parse('2026-12-10T10:00:00Z')
+  const run = (state: string, claimExpiresAt: string | null = null, recordId = msg.id) => ({ recordId, state, claimExpiresAt }) as unknown as AiRunView
+  const may = (m: Parameters<typeof incomingHandle>[0], me: string | null, runs: AiRunView[]) => incomingHandle(m, me, runs, now)
+  // Stopped, ended well before this message came, or no run at all (the runner stopped on this PC alone).
+  for (const state of ['retry_later', 'waiting_person', 'waiting_setup', 'done']) assert.equal(may(msg, 'u-me', [run(state)]), true, state)
+  assert.equal(may(msg, 'u-me', []), true)
+  // The AI works on it now; one whose claim ran out was cut off, another record's is not this one's.
+  assert.equal(may(msg, 'u-me', [run('running', '2026-12-10T10:05:00Z')]), false)
+  assert.equal(may(msg, 'u-me', [run('running', '2026-12-04T05:20:00Z')]), true)
+  assert.equal(may(msg, 'u-me', [run('running', '2026-12-10T10:05:00Z', 'interaction-other1')]), true)
+  // Someone else's, not owner-only for the reader, or no longer 届いた.
+  assert.equal(may(msg, 'u-bob', [run('waiting_person')]), false)
+  assert.equal(may(msg, null, [run('waiting_person')]), false)
+  assert.equal(may({ ...msg, personal: undefined }, 'u-me', [run('waiting_person')]), false)
+  assert.equal(may({ ...msg, state: 'unsure' }, 'u-me', [run('waiting_person')]), false)
+  assert.equal(may({ ...msg, type: 'task' }, 'u-me', [run('waiting_person')]), false)
 })

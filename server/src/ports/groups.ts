@@ -44,8 +44,12 @@ export interface PermissionHistoryEntry {
     | 'department-delete'
     /** A private folder made, with its first viewers and editors. */
     | 'private-folder-create'
+    /** Who sees a business plugin's records chosen (plugins.md "Who sees its records"): `pluginId`, subjects before / after. */
+    | 'plugin-audience'
     /** A members-only record's list changed by a person (records.md "Members-only records"): who / which groups and departments. */
     | 'record-members'
+    /** Who reads a sent mail (outbound-mail.md "Who reads a sent mail"): `from`, `to` (`MailVisibility`). */
+    | 'mail-visibility'
     /**
      * Someone stopped reading a private folder: their holding ticket opened or renewed (`ticketId`,
      * `scopeId`, `path`, `userId`, `cause`, `expiresAt`; private-folders.md "Access removed").

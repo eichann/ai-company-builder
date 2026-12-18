@@ -1,3 +1,4 @@
+import { implementsInterface } from '../../shared/core/record-types'
 /**
  * The words members see for the things in the app (「新しい画面のデモ（言葉の決まり）」, owner
  * 2026-11-02): one plain name per kind of thing — never 「型」, a category (「やりとり」,
@@ -63,8 +64,8 @@ export function thingKindOf(r: ThingRecord): ThingKind {
     case 'approval': return 'approval'
     case 'reply_request': return 'reply_request'
   }
-  if (r.implements?.includes('bundle')) return 'bundle'
-  if (r.implements?.includes('counterpart')) return 'counterpart'
+  if (implementsInterface(r, 'bundle')) return 'bundle'
+  if (implementsInterface(r, 'actor')) return 'counterpart'
   return 'other'
 }
 
@@ -164,6 +165,10 @@ export const NEXT_STEP = {
   unsettle: '元に戻す',
   /** A 来た連絡 not taken in (やることにしなかった一覧). */
   dropMessage: '取り込まない',
+  /** A 来た連絡 the AI could not judge, ended by its person (interaction `handle`). */
+  handleMessage: '対応済みにする',
+  /** The same on 「連絡」1枚, beside ［済んだ］ (owner decision 2026-12-04). */
+  setAside: 'やることにしない',
   /** A 返事のお願い ended by its person, the AI's turn included (its state then reads 「終わった」). */
   endReply: '終わりにする',
   /** A 返事のお願い answered where ACB cannot see (the phone, another channel). */
@@ -191,16 +196,6 @@ export const NEXT_STEP = {
  * one row of the inbox. The two records keep their own names where they are shown apart (the task list, 探す).
  */
 export const CONTACT_NAME = '連絡'
-
-/** Whose turn it is, for a row's small line: 「あなたの番」「田中さんの番」「相手の番」「AI の番」. */
-export function turnWords(turn: { kind: 'me' } | { kind: 'ai' } | { kind: 'outside' } | { kind: 'person'; name: string }): string {
-  switch (turn.kind) {
-    case 'me': return 'あなたの番'
-    case 'ai': return 'AI の番'
-    case 'outside': return '相手の番'
-    case 'person': return `${turn.name}さんの番`
-  }
-}
 
 /** 「あなたの番」 groups by kind with one line on what to do (4.). */
 export const TURN_ASKS: Readonly<Partial<Record<ThingKind, string>>> = {

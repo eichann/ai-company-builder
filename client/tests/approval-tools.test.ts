@@ -31,8 +31,10 @@ const VIEW = {
 
 async function turn(scope: 'read' | 'act') {
   const seen: string[] = []
+  const kinds: string[] = []
   const fetch = (async (url: string, init: RequestInit) => {
     seen.push(`${init.method ?? 'GET'} ${url}`)
+    if (url.includes('/approvals')) kinds.push(new Headers(init.headers).get('X-ACB-Approval-Kinds') ?? 'none')
     const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
     if (url.endsWith('/me/record-tokens')) return json(201, { token: TOKEN, tokenId: 'tok-1', scope, expiresAt: 'x' })
     if (url.endsWith('/api/records-ai/types')) return json(200, { types: [{ definition: APPROVAL_TYPE }] })
@@ -49,7 +51,7 @@ async function turn(scope: 'read' | 'act') {
     companyId: 'co', conversationId: 'conv-1', newId: () => 'card-1',
     onAppCard: p => { if (p.type === APPROVAL_PART_TYPE) approvals.push(p.data as ApprovalCardRef); else if (p.type === PLUGIN_OPERATION_PART_TYPE) operations.push(p.data) },
   })
-  return { tools: tools!, approvals, operations, seen }
+  return { tools: tools!, approvals, operations, seen, kinds }
 }
 
 test('an update needing approval: the app\'s approval card in the reply, and the AI is told nothing was written', async () => {
@@ -72,8 +74,10 @@ test('the AI lists and shows requests but has no tool to approve, send back or w
     for (const s of tools.specs.filter(x => x.name.startsWith('approval'))) assert.equal(s.readOnly, true, s.name)
     assert.ok(!names.some(n => /approve$|send_back|withdraw/.test(n)), names.join(','))
   }
-  const { tools, approvals, seen } = await turn('read')
+  const { tools, approvals, seen, kinds } = await turn('read')
   const shown = JSON.parse(await tools.execute('approvals_show', { id: VIEW.id }))
+  // The card it puts in the reply is this app's: it shows a Skill asked to be shared, and says so.
+  assert.deepEqual(kinds, ['skill-share'])
   assert.equal(shown.shown, true)
   assert.equal(approvals[0].origin, 'shown')
   // Only reads went to the server for it.

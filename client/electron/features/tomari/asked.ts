@@ -12,7 +12,11 @@
 import type { TomariMessage } from '../../../shared/tomari-file'
 import { TOMARI_ID_RE } from '../../../shared/tomari-file'
 import { awaitingCardName, storedCardsAwaitingAnswer } from '../../../shared/app-card-kinds'
-import { tomariAskedItems, type TomariAskedView } from '../../../shared/tomari-asked'
+import { tomariAskedItems, tomariFinishPressText, type TomariAskedView, type TomariFinishPressResult, type TomariFinishView, type TomariSummaryAsk } from '../../../shared/tomari-asked'
+import { tomariFinishReady, tomariSummariesOffered, tomariSummaryMessageId, tomariSummaryText } from '../../../shared/tomari-handoff'
+import { tomariFinishOpen, type TomariState } from '../../../shared/tomari-file'
+import type { TomariFinishPress } from './handoff'
+import type { OwnWords } from '../../../shared/own-words'
 import { tomariMemberAskedToRemember, tomariMemoDueForDay, type TomariMemoReason } from '../../../shared/tomari-memo'
 import type { TomariMemberStore, TomariStore } from './store'
 
@@ -24,6 +28,13 @@ export interface TomariAskedDeps {
   conversationIdOf: (companyId: string) => string | null
   /** A consultation's title on this PC (null: not there any more). */
   consultationTitle: (companyId: string, sessionId: string) => string | null
+  /**
+   * The groups' 「全部終わった」 lines due now (handoff.ts `groupsDue`): asked at each read, so a line the app could not put
+   * in before it stopped goes in when とまり is read again (once: its id is fixed).
+   */
+  groupsDue?: (handle: TomariMemberStore) => void
+  /** A press on a group's finishing (handoff.ts `pressFinish`, stage 2a). Absent: refused. */
+  pressFinish?: (handle: TomariMemberStore, groupId: string, action: 'start' | 'cancel', seen: readonly string[]) => TomariFinishPress
   /** 「とまりのメモ」 at its fixed times (memo.ts): the first look of a new day, the member's 「覚えておいて」. */
   makeMemo?: (handle: TomariMemberStore, reason: TomariMemoReason) => void
   now?: () => number
@@ -50,6 +61,21 @@ function cardsAwaitingAnswerOf(messages: readonly TomariMessage[], companyId: st
   return out
 }
 
+/** Groups whose finishing was asked for and not cancelled (no ［まとめを聞く］ for them). */
+const finishingGroups = (state: TomariState) => new Set(state.groups.filter(g => g.finish.status !== 'cancelled').map(g => g.id))
+
+/** The finishings not decided yet, for the screen (the member's own words; members by id). */
+function finishViews(state: TomariState): Record<string, TomariFinishView> {
+  const out: Record<string, TomariFinishView> = {}
+  for (const g of state.groups) {
+    const f = g.finish
+    if (!tomariFinishOpen(f.status) || f.status === 'handed' || f.status === 'cancelled') continue
+    const members = f.members.length > 0 ? f.members : state.requests.filter(r => r.messageId === g.id && r.handoff && !r.id.startsWith('fin-')).map(r => r.id)
+    out[g.id] = { status: f.status, words: f.words, count: members.length, finished: tomariFinishReady(members, state.requests).finished }
+  }
+  return out
+}
+
 export function createTomariAsked(deps: TomariAskedDeps) {
   const now = deps.now ?? (() => Date.now())
   /** Account × company whose 「頼んだこと」 were read in this run (their 「閉じた時刻」 is noted when the app closes). */
@@ -69,6 +95,7 @@ export function createTomariAsked(deps: TomariAskedDeps) {
       if (!(await deps.shown(companyId).catch(() => false))) return null
       const conversationId = deps.conversationIdOf(companyId)
       const handle = deps.store.forSignedIn(companyId)
+      if (handle && conversationId) { try { deps.groupsDue?.(handle) } catch { /* the line comes at the next look */ } }
       const view = handle?.read()
       if (!handle || !view || !conversationId) return null
       const key = `${handle.userId}\u0000${companyId}`
@@ -90,7 +117,44 @@ export function createTomariAsked(deps: TomariAskedDeps) {
         conversationId,
         items: tomariAskedItems(view.state, sessionId => deps.consultationTitle(companyId, sessionId), cardName),
         lastClosedAt: view.state.lastClosedAt,
+        summaries: tomariSummariesOffered(view.state.requests, new Set(view.messages.map(m => m.id)), finishingGroups(view.state)),
+        finishes: finishViews(view.state),
       }
+    },
+
+    /**
+     * A press on a group's finishing line (stage 2a): ［仕上げる］／［ある分で仕上げる］ with the finished members the screen
+     * showed, or ［やめる］ — only with the member's real press (`redeem`, the press's mark for exactly these words in
+     * とまり's conversation; used up whatever happens). What it does is the queue's (`pressFinish`).
+     */
+    async pressFinish(companyId: string, groupId: string, action: 'start' | 'cancel', seen: readonly string[], redeem: (conversationId: string, text: string) => OwnWords | null): Promise<TomariFinishPressResult> {
+      if (!(await deps.shown(companyId).catch(() => false))) return { ok: false, reason: 'not-shown' }
+      const conversationId = deps.conversationIdOf(companyId)
+      const handle = deps.store.forSignedIn(companyId)
+      if (!handle || !conversationId || !deps.pressFinish) return { ok: false, reason: 'not-shown' }
+      if (!redeem(conversationId, tomariFinishPressText(groupId, action))) return { ok: false, reason: 'not-pressed' }
+      return deps.pressFinish(handle, groupId, action, seen)
+    },
+
+    /**
+     * ［まとめを聞く］ (stage 1b, D-O6): offered for the group now (its 「全部終わった」 line in, one finished, its message not
+     * in the conversation yet), and the member's real press (`redeem`: the press's mark for exactly the app's words, in とまり's
+     * conversation; used up whatever happens). The answer is the message the screen sends as とまり's next turn: the app's
+     * words (`appSent`, never the member's own), with the id that makes that turn read only.
+     */
+    async askSummary(companyId: string, groupId: string, redeem: (conversationId: string, text: string) => OwnWords | null): Promise<TomariSummaryAsk> {
+      if (!(await deps.shown(companyId).catch(() => false))) return { ok: false, reason: 'not-shown' }
+      const conversationId = deps.conversationIdOf(companyId)
+      const handle = deps.store.forSignedIn(companyId)
+      const view = handle?.read()
+      if (!handle || !view || !conversationId) return { ok: false, reason: 'not-shown' }
+      const count = tomariSummariesOffered(view.state.requests, new Set(view.messages.map(m => m.id)))[groupId]
+      const messageId = tomariSummaryMessageId(groupId)
+      if (!count || !messageId) return { ok: false, reason: 'not-offered' }
+      const text = tomariSummaryText(count, groupId)
+      if (!redeem(conversationId, text)) return { ok: false, reason: 'not-pressed' }
+      // Once: its message, sent with this id, ends the offer (the chat refuses a second message of that id).
+      return { ok: true, messageId, text }
     },
 
     /**
@@ -135,11 +199,11 @@ export function createTomariAsked(deps: TomariAskedDeps) {
       })
     },
 
-    /** The member put a 「済みました」 away (［確認した］, or opened it). False: とまり not shown, or not 済みました now. */
+    /** The member put a row away (［確認した］, opening a 済みました, ［片づける］). False: とまり not shown, or its state may not be. */
     async clear(companyId: string, requestId: string): Promise<boolean> {
       if (typeof requestId !== 'string' || !(await deps.shown(companyId).catch(() => false))) return false
       const handle = deps.store.forSignedIn(companyId)
-      return handle?.clearDone(requestId) ?? false
+      return handle?.putAway(requestId) ?? false
     },
 
     /** The app is closing: 「閉じた時刻」 for each company shown in this run (the member signed in now). */

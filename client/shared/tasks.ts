@@ -157,7 +157,8 @@ export type BundleKindsAnswer =
   | { success: false; offline: boolean; error: string }
 
 export type BundleChoicesResult =
-  | { success: true; bundles: BundleChoice[] }
+  /** `byName`: the kinds not listed whole (a business plugin's: 案件) — found by name (`tasks:bundles` with a text). */
+  | { success: true; bundles: BundleChoice[]; byName?: string[] }
   | { success: false; offline: boolean; error: string }
 
 /**

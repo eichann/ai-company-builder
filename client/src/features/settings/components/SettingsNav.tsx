@@ -3,11 +3,12 @@
 import { useState, type ReactNode } from 'react'
 import {
   ArrowsClockwise, CalendarCheck, CaretDown, CaretRight, CloudArrowDown, FileX, GoogleLogo, Globe, Key,
-  LockKey, Microphone, PlugsConnected, Robot, ShieldCheck, SlackLogo, UserSwitch, Wrench,
+  LockKey, Microphone, PlugsConnected, Robot, ShieldCheck, SlackLogo, SquaresFour, UserSwitch, Wrench,
 } from '@phosphor-icons/react'
 import { groupOf, type SettingsGroup, type SettingsSectionId } from '../sections'
 
 const ICONS: Record<SettingsSectionId, ReactNode> = {
+  records: <SquaresFour size={16} />,
   mine: <Robot size={16} />,
   jobs: <CalendarCheck size={16} />,
   input: <Microphone size={16} />,

@@ -1,9 +1,12 @@
 import { appCardKind } from './app-card'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
-import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
+import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
+import { mailToAiText } from '../../shared/core/outbound-words'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
+import type { ThreadView } from '../../shared/types/threads'
+import { incomingMessageOf } from './threads'
 
 /**
  * The chat's mail card (milestone 4 G8, `.claude/rules/outbound-mail.md`): when
@@ -32,22 +35,47 @@ export interface MailDraftCard {
 export const MAIL_WORDS = {
   slackDraft: 'Slack の返事の下書き',
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
-  slackSent: 'Slack に返事を送りました。',
+  /** A colleague's Slack reply the member may read: never 「あなたとして」. */
+  slackWhereOthers: '元の Slack のスレッドへの、ほかの人の返事です。',
   sendButton: '確かめて送る',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
   sendNow: '送る',
   replyBoxLabel: '返事（ここで直せます。送るのは、この文です）',
+  /** The reply box with no draft (inbox.md "The message and the reply on the card"): the member writes the reply. */
+  replyWriteLabel: '返事（ここに書いて［送る］を押すと、この文で送ります）',
+  replyWritePlaceholder: '返事を書いてください',
+  replyPreparing: 'AI が返事の下書きを作っています。待たずに、ここに書いて送ることもできます。',
+  replyTo: '宛先',
+  replyPickTo: '宛先を 1 人以上選んでください。',
+  replyNoRecipients: 'このスレッドの相手を読めないため、ここからはメールで返せません。',
+  replyLoading: '返事の宛先を読み込んでいます…',
+  // The contact view does not say who made a draft: it may be the AI's, or the member's own whose create answer was lost.
+  draftExists: 'この連絡の返事の下書きがあります。箱には、あなたが書いた文を残しています。このまま［送る］と、あなたの文で送ります。',
+  useDraft: '下書きを使う（いま書いた文は消えます）',
+  askAi: 'AI に相談する',
+  askAiHint: 'この連絡について AI に相談します（下書きを頼むこともできます）。何も送りません',
   replyBoxName: '返事の本文',
   editRecipients: '宛先・件名を直す',
   replyBoxNoUndoMail: '送ったメールは取り消せません。',
   replyBoxNoUndo: '送った返事は取り消せません。',
   replyBoxChangedKept: '下書きがほかの所（AI など）で変わりました。箱には、あなたが直した文を残しています。このまま［送る］と、箱の文で送ります。',
   confirmTitle: '送る前に、もう一度確かめてください',
-  confirmNote: '中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。',
   confirmSend: 'この内容で送る',
   firstTime: 'この宛先に送るのは初めてです',
   links: (n: number) => `本文にリンクが ${n} つあります`,
-  unknown: '届いたか分かりません。Gmail の送信済みを確かめてください。',
+  /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
+  /**
+   * `onCalendar`: what the server said sending does (`scheduleOnCalendar`, audit H04). Not said (an older server, a card
+   * stored before) → only the time, neither promised nor denied.
+   */
+  schedule: (s: { date: string; start: string; end: string }, onCalendar: boolean | undefined) => {
+    const when = `${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8, 10))} ${s.start}–${s.end}`
+    if (onCalendar === undefined) return `この返事は ${when} でお受けします。`
+    return onCalendar
+      ? `このまま送ると、${when} をあなたのカレンダーに入れます（ほかの予定と重なっていれば入れません。入れたときは、この連絡の経緯と知らせに出ます。直して送ったときは、送った文から日時を読み取ります）。`
+      : `この返事は ${when} でお受けします。カレンダーには入りません（「自動で進める」とカレンダーへの許可があり、あなたの返事のお願いへの返事のときだけ入れます）。必要なら、ご自分で入れてください。`
+  },
+
   wasSent: '送られていた',
   wasNotSent: '送られていなかった',
   discard: '捨てる',
@@ -55,7 +83,6 @@ export const MAIL_WORDS = {
   save: '保存する',
   consent: 'メールを送る許可',
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
-  bodyDeleted: '本文は送ってから30日たったため、サーバーから消しました（Gmail の送信済みには残っています）。',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
   awaitReplyDay: '知らせる日',
@@ -65,11 +92,14 @@ export const MAIL_WORDS = {
   attachments: '付いているファイル',
   openAttachment: '開いて確かめる',
   removeAttachment: '外す',
-  attachmentGone: '送ってから30日たったため、サーバーから消しました',
+  /** An older server gives no reason (its only rule was 30 days after sent / discarded): neutral words. */
+  attachmentGone: '保存の期間を過ぎたため、サーバーから消しました',
   attachmentsConfirm: '付いているファイルも、このまま送ります。中身は「開いて確かめる」で見られます。',
   attachmentOpened: 'ファイルを開きました。',
   alreadySentOpen: '開く',
   alreadySentAsk: '送る前に、先に送られたメールを確かめてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
+  /** The earlier mail is its parties' alone (当事者だけ): nothing to open, so nothing to check first. */
+  alreadySentAskHidden: '二重に送らないよう、本当に送るかを考えてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
   resendReason: 'それでも送る理由',
   resendReasonPlaceholder: '例：先方から別の担当者にも送ってほしいと言われたため',
   resendButton: 'それでも送る',
@@ -81,9 +111,22 @@ export const MAIL_WORDS = {
  * whatever that step warns of — 「返事を待つ」 offered, more links than the version the box started from, files attached,
  * an address the company has not written to before. `before`: the draft as shown when ［送る］ was pressed.
  */
-export function replyNeedsConfirm(before: OutboundMailView, shown: OutboundMailView): boolean {
+export function replyNeedsConfirm(before: Pick<OutboundMailView, 'linkCount'>, shown: OutboundMailView): boolean {
   return !!shown.awaitReply || shown.linkCount > before.linkCount || (shown.attachments?.length ?? 0) > 0
     || [...shown.to, ...shown.cc].some(r => r.firstTime)
+}
+
+/**
+ * Where a reply written on a 連絡's card goes, before any draft exists (inbox.md "The message and the reply on the card"):
+ * mail — the thread's people as the server offers them (source `thread`), the sender of the other side's newest message
+ * ticked (a reply, not a reply to all: the member ticks more), and the reply's subject; Slack — nothing to choose.
+ */
+export function replyDefaults(thread: ThreadView, offered: MailRecipientsView | null): { subject: string; choices: MailRecipientView[]; to: string[] } {
+  const incoming = incomingMessageOf(thread.messages)
+  const choices = (offered?.recipients ?? []).filter(r => r.source === 'thread')
+  const sender = incoming && !incoming.mine && incoming.fromAddress ? incoming.fromAddress.toLowerCase() : null
+  const to = sender ? choices.filter(r => r.email.toLowerCase() === sender).map(r => r.ref).slice(0, 1) : []
+  return { subject: replySubject(incoming?.subject ?? ''), choices, to }
 }
 
 /** `1234567` → 「1.2 MB」 (the card's size of a file). */
@@ -134,10 +177,23 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     to: to as MailRecipientView[], cc: cc as MailRecipientView[], subject: d.subject, body, bodyDeleted: body === null,
     linkCount: typeof d.linkCount === 'number' ? d.linkCount : 0,
     meetingId: nul(d.meetingId, 80), bundleId: nul(d.bundleId, 80), sentAt: nul(d.sentAt, 40), providerMessageId: nul(d.providerMessageId, 100),
+    // Absent or malformed: not the member's own (never told to the AI as theirs).
+    ...(typeof d.byMe === 'boolean' ? { byMe: d.byMe } : {}),
     lastChangedBy: d.lastChangedBy === 'ai' ? 'ai' : 'human', updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt.slice(0, 40) : '',
     ...readAwaitReply(d.awaitReply),
     attachments: readAttachments(d.attachments),
+    ...readSchedule(d.schedule),
+    ...(typeof d.scheduleOnCalendar === 'boolean' ? { scheduleOnCalendar: d.scheduleOnCalendar } : {}),
   }
+}
+
+/** The time a reply settles, as the server said it (absent or malformed: none shown). */
+function readSchedule(v: unknown): Pick<OutboundMailView, 'schedule'> {
+  if (!v || typeof v !== 'object') return {}
+  const s = v as Record<string, unknown>
+  const time = (x: unknown): x is string => typeof x === 'string' && /^\d{2}:\d{2}$/.test(x)
+  if (typeof s.date !== 'string' || !DAY_RE.test(s.date) || !time(s.start) || !time(s.end)) return {}
+  return { schedule: { date: s.date, start: s.start, end: s.end } }
 }
 
 /** The files of a version as the server listed them (none: an older server, a stored card from before, or a malformed list). */
@@ -149,7 +205,9 @@ function readAttachments(v: unknown): MailAttachmentView[] {
     const a = x as Record<string, unknown>
     if (typeof a.name !== 'string' || sanitizeAttachmentName(a.name) !== a.name || typeof a.size !== 'number' || !Number.isInteger(a.size) || a.size <= 0
       || typeof a.sha256 !== 'string' || !SHA256_HEX_RE.test(a.sha256)) return []
-    out.push({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: a.bytesDeleted === true })
+    const gone = a.bytesDeleted === true
+    const why = gone && typeof a.bytesDeletedText === 'string' && a.bytesDeletedText.length > 0 && a.bytesDeletedText.length <= 200 ? a.bytesDeletedText : null
+    out.push({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: gone, ...(why ? { bytesDeletedText: why } : {}) })
   }
   return out
 }
@@ -184,22 +242,21 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
     cc: draft.cc.map(r => ({ ref: r.ref, email: r.email, name: r.name, source: r.source })),
     subject: draft.subject, body: draft.body,
     // Names and sizes only (never a path): the member opens each file on the card.
-    attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size })),
-    instruction: shown ? SHOWN_INSTRUCTION[draft.state] : 'The draft is shown to the member as a card. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. To change it, call mail_draft_update with this version as expectedVersion.',
+    // A file retention removed says so (the member attaches it again to send it).
+    attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size, ...(a.bytesDeleted ? { removed: a.bytesDeletedText ?? MAIL_WORDS.attachmentGone } : {}) })),
+    // The meeting time this reply settles (audit H05): shown so the AI can give it again with a change.
+    ...(draft.schedule ? { schedule: draft.schedule } : {}),
+    instruction: mailToAiText(draft, shown ? 'shown' : 'made') + (draft.state === 'draft' && draft.schedule ? SCHEDULE_AGAIN : ''),
   }
 }
 
-const SHOWN_INSTRUCTION: Record<OutboundMailState, string> = {
-  draft: 'Shown again to the member as a new card here; nothing was changed. It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. Change it only if the member asks (mail_draft_update with this version as expectedVersion).',
-  sent: 'Shown again to the member as a new card here; nothing was changed. The member sent this mail from the card earlier.',
-  unknown: 'Shown again to the member as a new card here; nothing was changed. Whether it arrived is unknown: the member checks Gmail\'s sent folder and answers on the card. Do not send or redraft it unless asked.',
-  discarded: 'Shown again to the member as a new card here; nothing was changed. The member discarded this mail; it cannot be sent.',
-}
+/** A version without `schedule` settles nothing: the one field an update gives again although it did not change. */
+const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give schedule again — the time the reply accepts now (the same one unless the member changed it); leave it out only when the reply no longer accepts a time (a version without it settles none).'
 
 export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。'
 
 /** 「開いて確かめる」: the file was saved on this PC and handed to the viewer, or why not. */
-export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string }
+export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string; code?: string }
 
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */
 export type OutboundMailResult =
@@ -214,6 +271,16 @@ export interface MailDraftEdit {
   subject?: string
   body?: string
 }
+
+/**
+ * A reply the member writes on a 連絡's card where no draft was made (inbox.md "The message and the reply on the card"):
+ * made as their own draft by the server's `POST /outbound { interactionId }`, then sent like any draft. Mail: `toRefs`
+ * from the thread's people and the reply's `subject`; Slack: the body only.
+ */
+export interface MailReplyInput { body: string; toRefs?: string[]; subject?: string }
+
+/** A 来た連絡's id as main lets it leave (the record id rule of shared/core/records.ts, for `interaction` only). */
+export const INTERACTION_ID_RE = /^interaction-[0-9a-z]{6,32}$/
 
 /** 「返事を待つ」 ticked at 確かめて送る: the day to notice silence (`YYYY-MM-DD`; the server checks the range). */
 export interface MailAwaitReply { until: string }
@@ -249,8 +316,12 @@ export function isResendReason(v: unknown): v is string {
 export function readAlreadySent(v: unknown): MailAlreadySent | null {
   if (!v || typeof v !== 'object') return null
   const o = v as Record<string, unknown>
-  if (typeof o.messageId !== 'string' || !RECORD_ID.test(o.messageId) || typeof o.by !== 'string' || typeof o.at !== 'string' || typeof o.message !== 'string') return null
-  if (!(SOURCE_KINDS as readonly unknown[]).includes(o.kind)) return null
+  if (!(SOURCE_KINDS as readonly unknown[]).includes(o.kind) || typeof o.message !== 'string') return null
+  // Its parties' alone (当事者だけ, outbound-mail.md "Who reads a sent mail"): the sentence only, nothing to open.
+  if (o.hidden === true) {
+    return { messageId: null, by: null, byName: null, at: null, kind: o.kind as MailAlreadySent['kind'], message: o.message.slice(0, 300), hidden: true }
+  }
+  if (typeof o.messageId !== 'string' || !RECORD_ID.test(o.messageId) || typeof o.by !== 'string' || typeof o.at !== 'string') return null
   return {
     messageId: o.messageId, by: o.by, byName: typeof o.byName === 'string' ? o.byName : null, at: o.at,
     kind: o.kind as MailAlreadySent['kind'], message: o.message.slice(0, 300),
@@ -263,5 +334,13 @@ export function isContentHash(v: unknown): v is string {
   return typeof v === 'string' && CONTENT_HASH_RE.test(v)
 }
 
-/** A mail draft with 「確かめて送る」. The app's card kind (app-card.ts). */
-export const MAIL_DRAFT_CARD = appCardKind({ partType: MAIL_DRAFT_PART_TYPE, idPrefix: 'mail-draft', field: 'mailDrafts', read: readMailDraftCard })
+/**
+ * A mail draft with 「確かめて送る」. The app's card kind (app-card.ts). Mirrorable (とまり's 「頼んだこと」, stage 2c, owner
+ * 2026-12-04 夜): the server's record is the one state — drawn outside its consultation the card reads the draft now
+ * (`appCardMirroredElement`), a refusal reads it again; a send is claimed once in one transaction with the hash shown
+ * (outbound-mail.md "Sending"; server/tests/integration/outbound-mail.test.ts 「two people pressing 「確かめて送る」 at the
+ * same moment…」, 「…a double press sends exactly one mail」, 「the hash shown must be the current version's…」, 「a lost
+ * answer: `unknown`…」, 「discarded during either await…」, 「once the send row is written, …a discard while it is
+ * sending」); the card keeps no 「押した」 mark of its own.
+ */
+export const MAIL_DRAFT_CARD = appCardKind({ partType: MAIL_DRAFT_PART_TYPE, idPrefix: 'mail-draft', field: 'mailDrafts', read: readMailDraftCard, mirrorable: true })

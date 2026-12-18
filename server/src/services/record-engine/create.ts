@@ -1,7 +1,7 @@
 /** Creating a record that lives on the server (records.md "The state engine"). */
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
-import { normalizeRecordTitle, noTurnStates } from '../../../shared/core/record-types'
+import { implementsInterface, normalizeRecordTitle, noTurnStates } from '../../../shared/core/record-types'
 import type { LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { fileLinkPath, newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import { isSameOrAncestorPath, normalizeRepoPath, pathKey } from '../../../shared/core/paths'
@@ -11,21 +11,23 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
-import { acceptanceOf, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
+import { acceptanceOf, MESSAGE_SOURCE_TYPES, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
 import { DEFAULT_TASK_SETTINGS, replyTarget } from '../../../shared/core/task-settings'
 import { applyAcceptance } from './acceptance'
 import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
-import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
+import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
 import { checkValue, provenance } from './values'
 import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
 import { slotQuote } from '../../../shared/core/source-slot-candidates'
 import { decideSlot, similarInSlot, slotScope } from '../source-slot-candidates'
 import { meetingFolder, meetingMembers, membersList, withNamedPeople } from './members'
+import { inheritedAudience } from './audience'
+import { inAudience } from '../record-access'
 import { placeOfRow } from './service-writer'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
-import { defaultBundleFolder } from '../../../shared/core/bundle-place'
+import { aiMayPlace, defaultBundleFolder, type MadePlace } from '../../../shared/core/bundle-place'
 import { followLinkMisses, followLinkName, followLinkRefusal, followWords, linkedParent, PLACE_NOT_FOR_TYPE, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { notInStep } from '../not-in-step'
 
@@ -34,18 +36,19 @@ export function creating(ctx: EngineContext) {
   /**
    * What the member's AI makes, placed as the member would expect (records.md "Where the AI puts
    * a request", owner decision 2026-11-03): a request about the member alone → owner-only with
-   * the member as assignee; another person named, or a department asked for → the department of
-   * the consultation (`defaultFolder`, sent by the app; `defaultPlace: 'company'` = the 全社 tab), assignee
-   * as said or the member. A meeting's outputs keep their own place (minutes.md). Nothing that fits →
-   * nothing added: `create` then decides (owner-only, or refused: records.md "全社 is a choice").
+   * the member as assignee; a department asked for → the department of the consultation (`defaultFolder`,
+   * sent by the app), else the member's own (所属), the member assigned. A meeting's outputs keep their own
+   * place (minutes.md). Nothing that fits → nothing added: `create` then decides (owner-only, or refused).
+   * A released app's `defaultPlace: 'company'` (its 全社 tab) is not used: a tab is not a person saying this
+   * record is for everyone (records.md "The AI never makes it company-wide").
    */
   function aiPlacement(member: Member, body: unknown): unknown {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return body
-    const { defaultFolder, defaultPlace, ...rest } = body as Record<string, unknown>
+    const { defaultFolder, ...rest } = body as Record<string, unknown>
+    delete rest.defaultPlace
+    const onScreen = typeof defaultFolder === 'string' && defaultFolder.trim() !== '' ? defaultFolder : null
     // A list of members says where it goes (records.md "Members-only records"): no defaults added.
     if (rest.members !== undefined && rest.members !== null) return rest
-    // The app's 全社 tab: used only where the screen's department would have been (a department on screen comes first).
-    const onCompanyTab = defaultPlace === 'company'
     const placeSaid = (rest.folder !== undefined && rest.folder !== null) || (rest.place !== undefined && rest.place !== null)
     const opened = open(member)
     const def = opened && typeof rest.type === 'string' ? currentTypes(opened.records).get(rest.type)?.definition : undefined
@@ -56,27 +59,19 @@ export function creating(ctx: EngineContext) {
     const forParent = followLink !== null && typeof links === 'object' && links !== null && (links as Record<string, unknown>)[followLink] != null
     // A new まとまり (案件・プロジェクト) belongs to the member's own department (所属) unless the AI names
     // one (records.md "A task and its 案件・プロジェクト"): the one on screen when it is theirs, else their first.
-    if (opened && def && def.implements.includes('bundle') && !placeSaid && !forParent && rest.personal !== true) {
-      const handle = companyData.forCompany(member.companyId)
-      const folder = defaultBundleFolder({
-        departments: handle.departments.list().map(d => ({ id: d.id, folder: d.folder })),
-        mine: handle.tasks.departmentIdsOf(member.userId),
-        onScreen: typeof defaultFolder === 'string' && defaultFolder.trim() !== '' ? defaultFolder : null,
-      })
-      // No department of the member's and the 全社 tab on screen: 全社, as the screen says.
-      return folder !== null ? { ...rest, folder } : onCompanyTab ? { ...rest, place: 'company' } : rest
+    if (opened && def && implementsInterface(def, 'bundle') && !placeSaid && !forParent && rest.personal !== true) {
+      const folder = departmentFor(member, onScreen)
+      return folder !== null ? { ...rest, folder } : rest
     }
     // A business plugin's type that follows a parent, made without one (step 2b, the owner's open question; the
-    // safe side): never owner-only (not for its type), so the screen's place — the department on screen, or the
-    // 全社 tab —, else nothing added and `create` refuses (`AI_PLACE_REQUIRED`) whatever the gate says. A request
-    // type gets the same from the request defaults below (with its assignee filled).
-    const isRequest = def?.implements.includes('request') === true && def.fields.assignee?.source === 'server'
+    // safe side): never owner-only (not for its type), so the department on screen, else nothing added and
+    // `create` refuses. A request type gets the same from the request defaults below (with its assignee filled).
+    const isRequest = !!def && implementsInterface(def, 'work') && def.fields.assignee?.source === 'server'
     if (opened && def && followLink !== null && !forParent && !placeSaid && rest.personal === undefined && !isRequest
       && opened.records.typeVersions().some(t => t.name === def.name && t.source === 'plugin')) {
-      if (typeof defaultFolder === 'string' && defaultFolder.trim() !== '') return { ...rest, folder: defaultFolder }
-      return onCompanyTab ? { ...rest, place: 'company' } : rest
+      return onScreen !== null ? { ...rest, folder: onScreen } : rest
     }
-    if (!opened || !def || !def.implements.includes('request') || def.fields.assignee?.source !== 'server') return rest
+    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.assignee?.source !== 'server') return rest
     if (typeof links === 'object' && links !== null && (links as Record<string, unknown>).meeting !== undefined) return rest
     if (rest.fields !== undefined && (typeof rest.fields !== 'object' || rest.fields === null || Array.isArray(rest.fields))) return rest
     const fields = { ...(rest.fields as Record<string, unknown> | undefined) }
@@ -88,8 +83,20 @@ export function creating(ctx: EngineContext) {
     if (rest.personal === true) return { ...rest, fields }
     if (rest.personal === undefined && !placeSaid && !someoneElse && personalAllowed) return { ...rest, personal: true, fields }
     if (placeSaid || forParent) return { ...rest, fields }
-    if (typeof defaultFolder === 'string' && defaultFolder.trim() !== '') return { ...rest, fields, folder: defaultFolder }
-    return { ...rest, fields, ...(onCompanyTab ? { place: 'company' } : {}) }
+    // 「部署のやることにして」 (the one way here that names nobody else): the department on screen, else the member's
+    // own (所属; owner decision 2026-12-11). A business plugin's type says which: on screen, or refused in `create`.
+    const folder = onScreen ?? (personalAllowed && rest.personal === false && !someoneElse ? departmentFor(member, null) : null)
+    return { ...rest, fields, ...(folder !== null ? { folder } : {}) }
+  }
+
+  /** The department what is made for the member belongs to: their own (所属), the one on screen when it is theirs or they have none; null = none. */
+  function departmentFor(member: Member, onScreen: string | null): string | null {
+    const handle = companyData.forCompany(member.companyId)
+    return defaultBundleFolder({
+      departments: handle.departments.list().map(d => ({ id: d.id, folder: d.folder })),
+      mine: handle.tasks.departmentIdsOf(member.userId),
+      onScreen,
+    })
   }
 
   /**
@@ -105,6 +112,43 @@ export function creating(ctx: EngineContext) {
     if (types === undefined) return null
     const type = typeof body === 'object' && body !== null ? (body as { type?: unknown }).type : undefined
     return typeof type === 'string' && types.includes(type) ? null : notInStep()
+  }
+
+  /** What a create's body would make, as `ownAiMakes` asks it. */
+  function madeOf(body: unknown): { type: unknown; assignee?: unknown; meetingId?: unknown; interactionId?: unknown } {
+    const b = (typeof body === 'object' && body !== null ? body : {}) as { type?: unknown; fields?: { assignee?: unknown } | null; links?: { meeting?: unknown; interaction?: unknown } | null }
+    const first = (link: unknown) => (Array.isArray(link) ? link[0] : link)
+    return { type: b.type, assignee: b.fields?.assignee, meetingId: first(b.links?.meeting), interactionId: first(b.links?.interaction) }
+  }
+
+  /**
+   * Whether a body links a record the member reads that carries a received message's words (`MESSAGE_SOURCE_TYPES`):
+   * what the AI makes from it is the member's own (`create` decides; records.md "Where the AI puts a request").
+   */
+  function linksMessage(member: Member, body: Record<string, unknown>): boolean {
+    const opened = open(member)
+    const links = body.links
+    if (!opened || typeof links !== 'object' || links === null || Array.isArray(links)) return false
+    const ids = Object.values(links as Record<string, unknown>).flatMap(v => (Array.isArray(v) ? v : [v]))
+      .filter((v): v is string => typeof v === 'string' && RECORD_ID_RE.test(v))
+    return ids.length > 0 && opened.records.byIds(ids).some(r => MESSAGE_SOURCE_TYPES.includes(r.type) && opened.reader.record(r))
+  }
+
+  /**
+   * The AI's defaults (`aiPlacement`), except for what it makes from a message: no screen hint and no department of the
+   * member's — nothing said is the member's own (a business plugin's type, which cannot be, is left for `create` to
+   * refuse); only a place the AI said itself reaches `create`, which refuses it (Codex review of F02).
+   */
+  function aiDefaults(member: Member, body: unknown): unknown {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return aiPlacement(member, body)
+    const b = body as Record<string, unknown>
+    if (!linksMessage(member, b)) return aiPlacement(member, body)
+    const { defaultFolder: _f, defaultPlace: _p, ...rest } = b
+    void _f; void _p
+    const said = [rest.folder, rest.place, rest.members, rest.personal].some(v => v !== undefined && v !== null)
+    const opened = open(member)
+    const plugin = !!opened && opened.records.typeVersions().some(t => t.name === rest.type && t.source === 'plugin')
+    return aiPlacement(member, said || plugin ? rest : { ...rest, personal: true })
   }
 
   /**
@@ -154,7 +198,7 @@ export function creating(ctx: EngineContext) {
     const b = body as Record<string, unknown>
     const opened = open(member)
     const def = opened && typeof b.type === 'string' ? currentTypes(opened.records).get(b.type)?.definition : undefined
-    if (!opened || !def || !def.implements.includes('request') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date') return body
+    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date') return body
     if (b.fields !== undefined && (typeof b.fields !== 'object' || b.fields === null || Array.isArray(b.fields))) return body
     const fields = (b.fields ?? {}) as Record<string, unknown>
     if (fields.due !== undefined && fields.due !== null) return body
@@ -186,7 +230,7 @@ export function creating(ctx: EngineContext) {
      */
     async checkPlace(member: Member, body: unknown, byAi = false): Promise<Outcome<null>> {
       if (!deps.folderExists) return ok(null)
-      const placed = byAi ? aiPlacement(member, body) : body
+      const placed = byAi ? aiDefaults(member, body) : body
       if (typeof placed !== 'object' || placed === null || Array.isArray(placed)) return ok(null)
       const raw = (placed as Record<string, unknown>).folder
       const f = typeof raw === 'string' ? normalizeRepoPath(raw) : null
@@ -194,6 +238,17 @@ export function creating(ctx: EngineContext) {
       // A private folder the member reads is not in the company repository: the engine alone decides
       // there (`placeFolder` allows only a まとまり's own one). An unreadable one still gets the answer below.
       const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
+      // Without the shared folder a place is a department or a place made inside one (a scope row). For anyone but an
+      // owner/admin (who read every place) a path below a department names a place only when it is at or below such a
+      // place: a read-restricted place they cannot read then answers exactly like a path that names none (both
+      // `FOLDER_NOT_PLACEABLE`), where "any path below a department" took the missing one and refused the hidden one.
+      if (deps.hasCompanyFolder && !deps.hasCompanyFolder(member.companyId) && !FULL_ACCESS_ROLES.has(member.role)) {
+        const key = pathKey(f)
+        const departments = companyData.forCompany(member.companyId).departments.listUnordered().map(d => pathKey(d.folder))
+        const named = departments.includes(key)
+          || scopes.some(s => s.path !== '' && !departments.includes(pathKey(s.path)) && isSameOrAncestorPath(s.path, f))
+        if (!named) return bad(FOLDER_NOT_PLACEABLE.error, FOLDER_NOT_PLACEABLE.code)
+      }
       const priv = findPrivateScope(scopes, f)
       if (priv && canReadPrivateScope(priv, member.userId, member.role)) return ok(null)
       let exists: boolean | null
@@ -211,7 +266,9 @@ export function creating(ctx: EngineContext) {
       if (outsideStep) return outsideStep
       const others = othersNamedRefusal(member, body)
       if (others) return others
-      return api.create(member, actor, messageDue(member, aiPlacement(member, body)))
+      const off = deps.ownAiMakes?.(member, actor, madeOf(body)) ?? null
+      if (off) return off
+      return api.create(member, actor, messageDue(member, aiDefaults(member, body)))
     },
 
     /**
@@ -282,7 +339,7 @@ export function creating(ctx: EngineContext) {
         // private folder — exactly that folder, by someone who may manage it (owner/admin, the
         // department's manager: who may create a private folder there). Anything else stays refused.
         const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
-        const ownPrivate = (f: string) => actor.kind === 'human' && def.implements.includes('bundle')
+        const ownPrivate = (f: string) => actor.kind === 'human' && implementsInterface(def, 'bundle')
           && scopes.some(s => s.repoId !== null && pathKey(s.path) === pathKey(f))
           && (FULL_ACCESS_ROLES.has(member.role) || deps.managedFolders(member.companyId, member.userId).some(d => isSameOrAncestorPath(d, f) && pathKey(d) !== pathKey(f)))
         const f = placeFolder(member, def.name, b.folder, reader, ownPrivate)
@@ -320,10 +377,10 @@ export function creating(ctx: EngineContext) {
       // A まとまり always has a 責任者 (owner FB #34, 2026-11-13: one the AI made without `owner` had
       // nobody who could end it or name one): none given → the member who creates it — the person, or
       // the person whose AI made it. A named owner keeps the checks above (a member of this company).
-      if (def.implements.includes('bundle') && def.fields.owner?.kind === 'person' && def.fields.owner.source === 'server') {
+      if (implementsInterface(def, 'bundle') && def.fields.owner?.kind === 'person' && def.fields.owner.source === 'server') {
         fields.owner ??= member.userId
       }
-      if (def.implements.includes('request')) {
+      if (implementsInterface(def, 'work')) {
         fields.requested_by ??= member.userId
         fields.next_actor ??= fields.assignee ?? null
       }
@@ -371,6 +428,15 @@ export function creating(ctx: EngineContext) {
           return refuse('bad-request', r.error, { code: r.code, link: r.link })
         }
       }
+      // Made by the AI from a message that came in (records.md "What the AI makes from a message", owner decisions #712
+      // 2026-11-20 and 2026-12-13): the member's own (本人だけ), whatever the AI said or its parent's place would give —
+      // received mail is the recipient's alone, and only the member widens it afterwards (「部署に出す」). One check, on
+      // what it links: a record of the message's kinds (`MESSAGE_SOURCE_TYPES`), however the link is named or typed.
+      if (actor.kind === 'ai' && links.some(l => l.targetId !== null) && records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : [])))
+        .some(r => MESSAGE_SOURCE_TYPES.includes(r.type))) {
+        if (isPluginType || members !== null || folder !== null || companySaid) return bad(AI_FROM_MESSAGE_OWN_ONLY.error, AI_FROM_MESSAGE_OWN_ONLY.code)
+        personalOwner = member.userId
+      }
       // Made from a members-only meeting: members-only too — the meeting's list and the people named
       // here (records.md "Members-only records"); never placed wider by the system.
       const meetingList = personalOwner === null ? meetingMembers(records, links) : null
@@ -391,20 +457,32 @@ export function creating(ctx: EngineContext) {
       // 案件・プロジェクト"): with no place of its own it takes the parent's (`placeOfRow`'s three kinds); a place
       // given is kept only when it is within. Owner-only stays owner-only. A type that may be neither owner-only
       // nor members-only (a business plugin's) is refused under such a parent (`PLACE_NOT_FOR_TYPE`).
+      // An audience (records.md "Audiences") its parent or meeting has is taken, whatever place is given: it only narrows.
+      const sourced = inheritedAudience(records, def, links, { folder, personalOwner, members, memberSets, audience: null })
+      if (sourced === 'refused') return bad(followWords(def.name, WIDER_THAN_BUNDLE).error, WIDER_THAN_BUNDLE.code)
+      // And the one its type is in (some types' records are only some members' to see): never two. Nothing here awaits,
+      // so it is the one in force at the write below.
+      const ofType = deps.typeAudience?.(member.companyId, def.name) ?? null
+      if (!inAudience(ofType, member)) return outsideTypeAudience(def.label)
+      if (ofType && sourced && ofType.id !== sourced.id) return bad(followWords(def.name, WIDER_THAN_BUNDLE).error, WIDER_THAN_BUNDLE.code)
+      const ruled = sourced ?? ofType
       // A place came from what it links (a parent, a meeting): not "nothing given" (below).
       let inheritedPlace = false
+      // What it is made for, by place: the parent it follows, else its meeting (`aiMayPlace` below).
+      let source: MadePlace | null = null
       if (followLinkName(def) !== null && personalOwner === null) {
         const bundle = linkedParent(records, def, links, r => reader.record(r))
+        source = bundle
         if (bundle && folder === null && members === null && !companySaid) {
           const from = placeOfRow(bundle)
-          if (!('folder' in from) && isPluginType) return bad(PLACE_NOT_FOR_TYPE.error, PLACE_NOT_FOR_TYPE.code)
+          if (('personalOwner' in from || 'members' in from) && isPluginType) return bad(PLACE_NOT_FOR_TYPE.error, PLACE_NOT_FOR_TYPE.code)
           if ('personalOwner' in from) personalOwner = from.personalOwner
           else if ('members' in from) { members = [...from.members]; memberSets = [...(from.memberSets ?? [])] }
           else folder = from.folder
           inheritedPlace = true
         } else if (bundle) {
           const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
-          const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets }
+          const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience: ruled }
           if (!placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), task, bundle)) {
             const r = followWords(def.name, WIDER_THAN_BUNDLE)
             return bad(r.error, r.code)
@@ -420,29 +498,37 @@ export function creating(ctx: EngineContext) {
         const fromMeeting = meetingFolder(records, links)
         if (fromMeeting && 'folder' in fromMeeting) folder = fromMeeting.folder
         else if (fromMeeting && 'personalOwner' in fromMeeting && fromMeeting.personalOwner === member.userId && !isPluginType) personalOwner = member.userId
-        else if (actor.kind === 'ai' && isPluginType && followLinkName(def) !== null) {
-          // The AI made a business plugin's record that follows a parent without one and said nowhere (nor did the
-          // screen: `aiPlacement`): refused, never quietly the whole company (step 2b, the owner's open question).
-          return bad(AI_PLACE_REQUIRED.error, AI_PLACE_REQUIRED.code)
-        } else if (actor.kind === 'ai' && !isPluginType && b.personal !== false
-          && withNamedPeople([member.userId], def, fields).length === 1) {
+        else if (actor.kind === 'ai') {
           // The AI said nowhere and nobody else is named: the member's own (本人だけ); the answer's `placed` says so.
-          personalOwner = member.userId
-        } else {
-          // Released apps send nothing for 全社 (a person's create, the AI's tool, which cannot say `place`): still the
-          // whole company, until every active member's app says 全社 explicitly (`placeRequired`); then refused.
-          const r = actor.kind === 'ai' ? AI_PLACE_REQUIRED : PLACE_REQUIRED
-          if (deps.placeRequired?.(member.companyId)) return bad(r.error, r.code)
+          if (!isPluginType && b.personal !== false && withNamedPeople([member.userId], def, fields).length === 1) personalOwner = member.userId
+        } else if (deps.placeRequired?.(member.companyId)) {
+          // Released apps send nothing for 全社 (a person's create): still the whole company, until every active
+          // member's app says 全社 explicitly (`placeRequired`); then refused.
+          return bad(PLACE_REQUIRED.error, PLACE_REQUIRED.code)
         }
       }
-      const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets }
+      // The one check that the AI makes nothing the whole company sees (records.md "The AI never makes it company-wide"):
+      // on the place it ends up in, so no default, hint or marker above can get round it.
+      if (actor.kind === 'ai') {
+        const fromMeeting = meetingFolder(records, links)
+        const from = source ?? (fromMeeting && 'folder' in fromMeeting ? { folder: fromMeeting.folder, personalOwner: null, members: null } : null)
+        // A business plugin's 「見られる人」 set to the whole company (`ofType`, read above for this write; plugins.md "Who sees its records").
+        const forEveryone = ofType !== null && ofType.subjects.length > 0 && ofType.subjects.every(s => s.type === 'everyone')
+        if (!aiMayPlace({ folder, personalOwner, members }, from, forEveryone)) {
+          const r = isPluginType ? AI_PLUGIN_PLACE_REQUIRED : AI_PLACE_REQUIRED
+          return bad(r.error, r.code)
+        }
+      }
+      // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
+      const audience = personalOwner === null ? ruled : null
+      const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
       if (typeof fields.assignee === 'string' && !canRead(member.companyId, fields.assignee, place)) {
         return bad(ASSIGNEE_CANNOT_READ, 'ASSIGNEE_CANNOT_READ')
       }
       if (typeof fields.reviewer === 'string' && !canRead(member.companyId, fields.reviewer, place)) {
         return bad(REVIEWER_CANNOT_READ, 'REVIEWER_CANNOT_READ')
       }
-      if (def.implements.includes('bundle') && typeof fields.owner === 'string' && !canRead(member.companyId, fields.owner, place)) {
+      if (implementsInterface(def, 'bundle') && typeof fields.owner === 'string' && !canRead(member.companyId, fields.owner, place)) {
         return bad(OWNER_CANNOT_READ, 'OWNER_CANNOT_READ')
       }
       // What an AI makes from a meeting is a candidate in the meeting's slot (出どころの枠, minutes.md
@@ -459,7 +545,7 @@ export function creating(ctx: EngineContext) {
         const slot = decideSlot(records, r => reader.record(r), deps.tokenDigest, {
           slot: { sourceId: meetingId, linkName: 'meeting', kind: def.name }, title: b.title as string, quote, serialKey: itemKey, scope: slotScope(actor),
         })
-        if (slot.kind === 'existing') return ok({ record: summaryOf(records, slot.row.id), entry: null, reused: true as const, note: slot.note })
+        if (slot.kind === 'existing') return ok({ record: summaryOf(records, slot.row.id, reader), entry: null, reused: true as const, note: slot.note })
         if (slot.id !== null) {
           id = slot.id
           for (const l of links) l.sourceId = slot.id
@@ -502,7 +588,7 @@ export function creating(ctx: EngineContext) {
         const refusal = runFenceRefusal(deps, member, actor)
         if (refusal) return refusal
         records.upsert({
-          id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members,
+          id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,
           title: b.title as string, summary: typeof b.summary === 'string' ? b.summary : '', createdAt: at, updatedAt: at, removedAt: null,
         })
         if (members !== null) records.addMembers(id, members, member.userId, at)
@@ -517,7 +603,7 @@ export function creating(ctx: EngineContext) {
       if (initial === null || !noTurnStates(def).has(initial)) tell(member, [fields.next_actor, fields.assignee], { type: def.name, entry, fields })
       else changed(member.companyId, id)
       return ok({
-        record: summaryOf(records, id), entry, placed: { personal: personalOwner !== null, folder, ...(members !== null ? { membersOnly: true as const } : {}) },
+        record: summaryOf(records, id, reader), entry, placed: { personal: personalOwner !== null, folder, ...(members !== null ? { membersOnly: true as const } : {}) },
         ...(similar ? { similar, ...(slotNote ? { note: slotNote } : {}) } : {}),
       })
     },

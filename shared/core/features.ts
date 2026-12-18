@@ -92,7 +92,7 @@ export function typeIsViewOnly(type: string, features: CompanyFeatures): boolean
  */
 export const FEATURE_TOOLS: Readonly<Record<FeatureId, readonly string[]>> = Object.freeze({
   taskList: Object.freeze([]),
-  meetings: Object.freeze(['minutes_read', 'minutes_link_bundle']),
+  meetings: Object.freeze(['minutes_read', 'minutes_propose_bundle']),
   inbox: Object.freeze(['inbox_read', 'inbox_judge', 'inbox_reply_check']),
   decisions: Object.freeze(['decisions_record']),
   projects: Object.freeze([]),
@@ -112,7 +112,7 @@ export function toolAllowed(name: string, features: CompanyFeatures): boolean {
 export const FEATURE_NOTICE_KINDS: Readonly<Record<FeatureId, readonly string[]>> = Object.freeze({
   taskList: Object.freeze([]),
   meetings: Object.freeze(['minutes_arrived']),
-  inbox: Object.freeze(['reply_arrived', 'intake_unsure', 'from_message', 'replied_done', 'mail_left_inbox', 'mail_archived']),
+  inbox: Object.freeze(['reply_arrived', 'intake_unsure', 'from_message', 'replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added', 'calendar_not_added']),
   decisions: Object.freeze([]),
   projects: Object.freeze([]),
   afterMeeting: Object.freeze([]),

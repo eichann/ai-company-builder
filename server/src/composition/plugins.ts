@@ -56,6 +56,8 @@ export interface PluginsLaneDeps {
   managedFolders: (companyId: string, userId: string) => string[]
   /** The company has its shared folder (services/company-folder.ts): only then has it company Skills. */
   hasCompanyFolder: (companyId: string) => boolean
+  /** 「使う記録」 (F20): a step run by itself does not run for the member now (services/record-switch-work.ts). */
+  switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
 }
 
 export function wirePluginsLane(deps: PluginsLaneDeps) {
@@ -65,6 +67,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
     skillsTakenOver: companyId => skillsTakenBySetWatches(deps.companyData.forCompany(companyId)),
+    switchStops: deps.switchStops,
   })
   // A meeting read moves its まとまり to the business plugin's step for it (plan C5, plugin-steps.md).
   deps.recordEngine.useAfterAction((member, actor, done) => pluginSteps.afterAct(member, actor, done))
@@ -79,7 +82,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   deps.pluginOperations.usePinnedSteps(runStepOf)
   // C2 「配る道」: the packages the members' apps keep, listed in their agent policy (pinned versions of open work too).
   const pluginDistribution = createPluginDistribution({
-    companyData: deps.companyData, shelf: deps.pluginShelf, pinnedVersions: (companyId, pluginId) => pluginSteps.pinnedVersions(companyId, pluginId),
+    companyData: deps.companyData, shelf: deps.pluginShelf, pinnedVersions: (companyId, pluginId) => pluginSteps.pinnedVersions(companyId, pluginId), isMember: deps.isMember,
   })
   deps.agentPolicy.usePlugins(pluginDistribution)
   // Plugin trust P2: each company's signed list and freshness document from <PLUGINS_DIR>/trust/,

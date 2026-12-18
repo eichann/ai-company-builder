@@ -10,6 +10,7 @@ import {
   type SimilarRule,
 } from './plugin-declaration'
 import { parsePluginManifest } from './plugin-manifest'
+import { workContextProblems } from './plugin-work-context'
 import { isMoneyField, parseTypeFile, type TypeDefinition } from './record-types'
 
 /**
@@ -135,6 +136,12 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     named.add(step.procedure.default)
     if (step.tools.includes('plugin_operations') && !manifest.uses) errors.push(`手順「${name}」: plugin_operations は、つなぎ先を使う業務のプラグイン（connector のあるもの）だけの道具です`)
   }
+  // A kind of work's procedure (outside-works.md "The procedure") is a step file of the package too.
+  for (const [name, work] of Object.entries(manifest.uses?.works ?? {})) {
+    if (work.procedure === undefined) continue
+    if (!stepFiles.includes(work.procedure)) errors.push(`仕事「${name}」の手順書 ${work.procedure} が包みにありません`)
+    named.add(work.procedure)
+  }
   for (const f of stepFiles) if (!named.has(f)) errors.push(`${f} はどの手順（steps）からも使われていません`)
   for (const [i, p] of (manifest.upgrade?.at ?? []).entries()) point(`upgrade の at の ${i + 1} 番目`, p)
   const ui = manifest.ui
@@ -256,7 +263,14 @@ export function combineUse(business: PluginPackage, connector: PluginManifest): 
       return !field || field.kind !== 'id' || field.required !== true
     })
     if (badStart.length > 0) { errors.push(`${where}の start_on の知らせ（${badStart.join(', ')}）は、「${w.subject}」を必須の番号の項目（kind: id, required: true）として持つ知らせです`); continue }
-    works[name] = { ...w, stale: { regenerate: [...w.stale.regenerate], stop: [...w.stale.stop] }, startOn: [...w.startOn] }
+    // The reads around it (memo 「外から届いた仕事に相手を固定した読む道具」 §4): each fits the calls it names, or the package is not used.
+    const around = workContextProblems(where, w, calls, uses.works ?? {})
+    if (around.length > 0) { errors.push(...around); continue }
+    works[name] = {
+      ...w, stale: { regenerate: [...w.stale.regenerate], stop: [...w.stale.stop] }, startOn: [...w.startOn],
+      ...(w.limits ? { limits: { ...w.limits } } : {}),
+      ...(w.context ? { context: Object.fromEntries(Object.entries(w.context).map(([n, c]) => [n, c.kind === 'from' ? { ...c, idFrom: c.idFrom.map(f => ({ ...f })) } : { ...c }])) } : {}),
+    }
   }
   if (errors.length === 0) {
     for (const [f, p] of Object.entries(b.fieldPolicyDefaults)) {

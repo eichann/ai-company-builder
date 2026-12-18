@@ -13,3 +13,8 @@ export function offersCompanyCreation(user: User | null): boolean {
 /** For someone who may not create a company: how to get into one. */
 export const NOT_A_MEMBER_YET =
   '会社に参加するには、届いた招待リンクを開いてください。招待が届いていない場合は、会社の管理者かサービスの運用担当者にお問い合わせください。'
+
+// 「最初の形」 (design 「左レールと記録のオンオフ」 4-2): what a new company's members see before they choose, picked when the
+// company is made and sent with it (`companiesApi.create(…, startingShape)`): the server stores it as the company's
+// 「使う記録」 最初の値 in the same operation. The shapes are the shared rule's (shared/core/record-use.ts).
+export { STARTING_SHAPES, STARTING_SHAPE_IDS, type StartingShape } from '../../../shared/core/record-use'

@@ -70,6 +70,11 @@ export interface JobEventDeps {
    * closed: its records cannot be told apart from a person's).
    */
   minutesReviewId?: MinutesReviewId
+  /**
+   * Whether the responsible person's 会議 runs by itself for this job (「使う記録」, tasks.md): off, a meeting starts no job of
+   * theirs — unless the company marked the job as required (F20, record-switch-work.ts). Absent → yes.
+   */
+  meetingsRunFor?: (companyId: string, userId: string, jobId: string) => boolean
   log?: (message: string) => void
 }
 
@@ -221,7 +226,7 @@ export function createJobEvents(deps: JobEventDeps) {
   /**
    * A chain that stays stopped (jobs.md "A stopped chain", its reminder): `CHAIN_STOP_REMIND_AFTER_MS` after the stop,
    * the responsible person's **own stop notice comes back once** — unread again, on top, worded 「止まったままです」 — and
-   * nothing new is written (no new kind or key: a build that does not know the reminder, the rollback floor included,
+   * nothing new is written (no new kind or key: a build that does not know the reminder
    * shows and hides that row exactly as before). Only while they can act on it and nothing changed since: the job active
    * (not paused, retired or under the company's stop), **not written since the stop** (`ai_jobs.updated_at`: no approval —
    * also an older version approved again —, edit, acceptance, pause or resume after it, so its approved version and
@@ -425,7 +430,7 @@ export function createJobEvents(deps: JobEventDeps) {
         }
         // Reached while paused or stopped: never runs (③).
         if (inGap(row.seq)) { mark('paused'); continue }
-        const refused = responsible
+        const refused = responsible && (deps.meetingsRunFor?.(handle.companyId, responsible.userId, job.id) ?? true)
           ? setGuardRefusal(handle, trigger, definition, { responsible, boundary: at.setBoundary, recordId: event.recordId, version: row.version, meetingId: event.meetingId, at: t.stamp })
           : 'not_matched'
         if (refused) { mark(refused); continue }

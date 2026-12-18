@@ -86,7 +86,8 @@ test('the editor\'s shortcuts reach it only while the focus is inside it', async
   await open(page)
   await pauseClock(page)
   await typeAtEnd(page, '\n追記')
-  await page.getByRole('button', { name: '営業部' }).click()
+  // The focus leaves the editor (a press on the page outside it).
+  await page.getByText('表示確認用の人工データです。').click()
   await shortcut(page, { key: 's' })
   await shortcut(page, { key: 'v', shiftKey: true })
   await expect(editor(page)).toBeVisible()

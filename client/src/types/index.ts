@@ -32,3 +32,17 @@ export interface CompanyView extends Pick<Company, 'id' | 'name' | 'createdAt'> 
   folderKind?: Company['folderKind']
   departments: DepartmentFolder[]
 }
+
+/**
+ * Where the member's work goes, as 所属 answers it (tasks.md "Each member's affiliation"; worked out once by the
+ * workspace's `affiliationPlaces`, read by the task list, the 案件 dialog and the Skill dialogs): `known` with the places to
+ * choose from and, when 所属 gives one, the home among them (absent → the member is asked: they belong nowhere or 所属
+ * could not be read — never 全社); `loading` while 所属 or the departments are read (a failed department read waits too:
+ * no department known is not "none"); `company` only when the company is known to have no department at all — then the
+ * company itself is the place.
+ */
+export type WhereWorkGoes<P> =
+  | { state: 'loading' }
+  | { state: 'known'; choices: readonly P[]; home?: P }
+  | { state: 'company' }
+

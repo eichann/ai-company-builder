@@ -38,8 +38,10 @@
  */
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
 import { EXTERNAL_ID_RE, type PluginEndpoint, type PluginEndpointName } from '../../shared/core/plugins'
+import type { PluginInstallRow } from '../ports/plugins'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { ActivePlugin } from './plugins'
+import { readLimited } from '../lib/read-limited'
 
 /** One outside id as it may appear in a path (a plain id: `EXTERNAL_ID_RE`). */
 export { EXTERNAL_ID_RE }
@@ -57,6 +59,38 @@ export interface ConnectorCall {
 }
 
 /** One contract-3 call: a declared path with `{id}` not yet filled, the query or the body, and who acted. */
+/**
+ * The caller's check before each attempt: awaited before the key is read, and — when it has one — its synchronous part
+ * `now` asked again after the key and once more inside the way out, after the host lookup, with no await before the
+ * request is made (second authorization review follow-up: a typed write never leaves after access was taken away while
+ * DNS answered). Build one with `withNow`.
+ */
+export type Precheck = (() => Promise<string | null>) & { now?: () => string | null }
+
+/** `check` with its synchronous part `now` (asked last, right before sending). */
+export function withNow(check: () => Promise<string | null>, now: () => string | null): Precheck {
+  return Object.assign(async () => (await check()) ?? now(), { now })
+}
+
+/**
+ * The installs read again with no await, compared with the plugin a request was prepared from: the business plugin and
+ * its connector still on, at the same versions, mapping and key, **on the same connection** (a connection renewed while
+ * the host was looked up is another outside account: authorization review follow-up round 3). The one copy every
+ * precheck's synchronous part asks (inventory-tested); non-null: not sent.
+ */
+export function installsAsPrepared(
+  installs: { install(pluginId: string): PluginInstallRow | null }, plugin: ActivePlugin, opts: { whileOff?: boolean } = {},
+): string | null {
+  const own = installs.install(plugin.pluginId)
+  const connector = installs.install(plugin.connectorId)
+  // `whileOff`: the mapping check, which asks before the plugin is turned on (its switch is not what it was prepared on).
+  const on = (row: PluginInstallRow) => opts.whileOff === true || row.enabled
+  if (!own || !on(own) || own.version !== plugin.version || own.mappingVersion !== plugin.mappingVersion) return 'policy-changed'
+  if (!connector || !on(connector) || connector.version !== plugin.connectorVersion || connector.keyId !== plugin.keyId) return 'policy-changed'
+  if (connector.connectionId !== plugin.connectionId) return 'connection-changed'
+  return null
+}
+
 export interface DeclaredCall {
   method: 'GET' | 'POST'
   path: string
@@ -67,6 +101,11 @@ export interface DeclaredCall {
   actor: { member: string; email: string | null }
   /** Told right before each attempt goes out: what the access log needs (a call refused before this reached nobody). */
   onSend?: () => void
+  /**
+   * Asked synchronously right before each attempt goes out — after the key was revealed, with no await in between
+   * (outside-works.md "Reads around a work": a work stopped while the key was awaited sends nothing). Non-null: not sent.
+   */
+  lastCheck?: () => string | null
   /**
    * A write (a declared `act`): sent once, never retried here (a lost answer is `unknown`), with this key in
    * `Idempotency-Key` — decided and stored by the caller before the first send.
@@ -115,25 +154,11 @@ const PER_TEN_SECONDS = 80
 const SEARCH_PER_SECOND = 4
 const ERROR_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/
 
-async function readBody(body: AsyncIterable<Uint8Array>): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > MAX_ANSWER_BYTES) return null
-    chunks.push(chunk)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
-}
-
 /**
  * Failures of the way out that certainly happen before the request leaves
  * (`connect` is any socket error, also after sending: not in this list).
  */
-const BEFORE_SENDING: readonly UpstreamFailure[] = ['private-address', 'dns', 'tls', 'practice-real-secret']
+const BEFORE_SENDING: readonly UpstreamFailure[] = ['private-address', 'dns', 'tls', 'practice-real-secret', 'stopped']
 
 export function createPluginConnector(deps: PluginConnectorDeps) {
   /** Recent request times per company × connection (and searches separately). */
@@ -207,6 +232,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
   async function attempts(companyId: string, plugin: ActivePlugin, r: {
     method: string; path: string; isRead: boolean; isSearch: boolean; perMinute: number | null; body: unknown
     credential: { header: string; value: (key: string) => string }; headers: Record<string, string>; errorCodes: boolean; onSend?: () => void
+    lastCheck?: () => string | null
   }, precheck: () => Promise<string | null>): Promise<ConnectorResult> {
     const { method, path, isRead, credential } = r
     const body = r.body === undefined ? null : new TextEncoder().encode(JSON.stringify(r.body))
@@ -215,29 +241,37 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       const paced = await pace(`${companyId}|${plugin.connectorId}|${plugin.connectionId}`, r.isSearch, r.perMinute)
       if (paced === null) return { ok: false, kind: 'rate-limited', reason: 'rate-limited' }
       waitedInAll += paced
-      const stop = await precheck()
-      if (stop) return { ok: false, kind: 'not-sent', reason: stop }
+      // The key first, the caller's check last (Codex round 1): nothing outside is awaited between the check and the send.
       const key = await deps.reveal(companyId, plugin.keyId)
       if (!key) return { ok: false, kind: 'not-sent', reason: 'no-key' }
+      const stop = await precheck()
+      if (stop) return { ok: false, kind: 'not-sent', reason: stop }
+      // From here to the send, no await: what the caller checks last holds when the request leaves. The caller's
+      // synchronous check (`lastCheck`, else the precheck's `now`) is asked here and again after the host lookup.
+      const last = () => r.lastCheck?.() ?? (precheck as Precheck).now?.() ?? null
+      const late = last()
+      if (late) return { ok: false, kind: 'not-sent', reason: late }
       const headers: Record<string, string> = { accept: 'application/json', ...r.headers, [credential.header]: credential.value(key), 'accept-encoding': 'identity' }
       if (body) { headers['content-type'] = 'application/json'; headers['content-length'] = String(body.byteLength) }
       const controller = new AbortController()
       r.onSend?.()
       const sent = await deps.upstream.send({
-        host: plugin.manifest.baseUrl.host, method, path, headers,
+        host: plugin.manifest.baseUrl.host, method, path, headers, credentialHeaders: [credential.header],
         body: body ? (async function* () { yield body })() : null,
         allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
+        // Once more in the way out, after its host lookup (an await this module cannot see).
+        beforeRequest: last,
       })
       let retryAfterMs: number | null = null
       let failure: ConnectorResult
       if (!sent.ok) {
         const before = BEFORE_SENDING.includes(sent.reason)
         failure = { ok: false, kind: before || isRead ? 'not-sent' : 'unknown', reason: sent.reason }
-        // Writes are never retried: nothing sent, or perhaps applied (`unknown`).
-        if (!isRead) return failure
+        // Writes are never retried: nothing sent, or perhaps applied (`unknown`). The caller's stop is final.
+        if (!isRead || sent.reason === 'stopped') return failure
       } else {
         const { status } = sent.response
-        const bytes = await readBody(sent.response.body).catch(() => null)
+        const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
         if (status >= 200 && status < 300) {
           if (status === 204) return { ok: true, status, body: null }
           if (!bytes) return isRead ? { ok: false, kind: 'server-error', status, reason: 'unreadable-answer' } : { ok: false, kind: 'unknown', status, reason: 'unreadable-answer' }
@@ -300,6 +334,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       return attempts(companyId, plugin, {
         method: call.method, path, isRead: call.idempotencyKey === undefined, isSearch: false, perMinute: limits?.perMinute ?? null, body: call.body,
         credential: { header: auth.header.toLowerCase(), value: key => (auth.format === 'bearer' ? `Bearer ${key}` : key) }, headers, errorCodes: true, onSend: call.onSend,
+        lastCheck: call.lastCheck,
       }, precheck)
     },
   }

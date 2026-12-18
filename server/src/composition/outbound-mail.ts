@@ -6,6 +6,7 @@
  * may import adapters.
  */
 import { sha256Bytes, sha256TokenDigest } from '../adapters/system'
+import { mailDailySendLimit } from '../lib/config'
 import type { CompanyRepository } from '../ports/companies'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Member } from '../services/access'
@@ -27,13 +28,24 @@ export interface OutboundMailWiringDeps {
   /** The engine's service writer (records.md "Service writer"). */
   serviceRecords: ServiceRecordWriter
   fixedPayloads: OutboundMailDeps['payloads']
-  minutes: Pick<MinutesService, 'meetingAttendees'>
+  minutes: Pick<MinutesService, 'meetingAttendees' | 'attendsNow'>
+  /**
+   * Whether the member's own calendar permission still holds now (no await; google-client.ts `callableNow`): the
+   * attendees read with it are offered only while it does (authorization review follow-up round 3).
+   */
+  calendarGrantNow: (companyId: string, userId: string) => boolean
+  /** The same for the member's own permission to read their mail (a reply's thread recipients). */
+  mailReadNow: (companyId: string, userId: string) => boolean
   pluginImport: Pick<PluginImportService, 'recordContacts' | 'contactProviders'>
   /** The core roles メールを送る / メールを読む / チャットに返す (connector-roles.md). */
   roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'mailSender' | 'mailReader' | 'chatSender'>
   taskSettings: Pick<TaskSettingsService, 'settingsOf'>
   /** 「使う機能」 受信の振り分け・返事のお願い (records.md "Features on and off"). */
   inboxOn: (companyId: string) => boolean
+  /** Whether her reply would put its meeting time on her calendar (the inbox, built later: called only after construction). */
+  scheduleOnCalendar: OutboundMailDeps['scheduleOnCalendar']
+  /** The one rule of concerned records (approval-access.ts): who reads an earlier send (outbound-mail.md "Who reads a sent mail"). */
+  concerned: OutboundMailDeps['concerned']
 }
 
 export function wireOutboundMail(deps: OutboundMailWiringDeps) {
@@ -47,11 +59,13 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
   const outboundMail = createOutboundMailService({
     ...shared,
     slots: sourceSlots,
+    concerned: deps.concerned,
     writer: serviceRecords,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     payloads: fixedPayloads,
     digest: text => sha256TokenDigest.digest(text),
     digestBytes: sha256Bytes,
+    dailySendLimit: mailDailySendLimit(),
     members: companyId => {
       const ids = repos.memberships.listByCompany(companyId).map(m => m.user_id)
       const accounts = shared.accounts.byIds(ids)
@@ -65,7 +79,12 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
       const role = access.memberOf(companyId, userId)?.role
       if (!role) return null
       const r = await minutes.meetingAttendees(companyId, userId, role, meetingId)
-      return r.ok ? r.value : null
+      // The same right, asked again later with the role as it is then (outbound-mail.ts `collect`).
+      const still = () => {
+        const now = access.memberOf(companyId, userId)?.role
+        return !!now && minutes.attendsNow(companyId, userId, now, meetingId) && deps.calendarGrantNow(companyId, userId)
+      }
+      return r.ok ? { attendees: r.value, still } : null
     },
     bundleContacts: (member, bundleId) => pluginImport.recordContacts(member, bundleId),
     contactSources: companyId => pluginImport.contactProviders(companyId),
@@ -73,12 +92,14 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     mail: coreConnectors.roleProviders.mailSender,
     // A reply into its 連絡's thread (outbound-mail.md "Replies"): the thread read through メールを読む; Slack's チャットに返す.
     mailReader: coreConnectors.roleProviders.mailReader,
+    mailReadNow: deps.mailReadNow,
     chat: coreConnectors.roleProviders.chatSender,
     companyIds: () => repos.companies.allIds(),
     // 「返事を待つ」's default day counts the company's business days (task settings).
     holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
     // 「返事を待つ」 needs the inbox to see their answer (records.md "Features on and off").
     inboxOn: deps.inboxOn,
+    scheduleOnCalendar: deps.scheduleOnCalendar,
   })
 
   return { outboundMail }

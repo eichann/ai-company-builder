@@ -71,7 +71,7 @@ export function createCalendarTool(deps: CalendarToolDeps, companyId: string, si
   // into the earlier member's conversation (the record token would stay bound; the session does not).
   const turnAccount = deps.account()
   const spec: RecordToolDescriptor = {
-    name: CALENDAR_UPCOMING_TOOL, readOnly: true,
+    name: CALENDAR_UPCOMING_TOOL, readOnly: true, pureRead: true,
     display: { label: '予定を確かめました', running: '予定を確かめています', many: '予定を {n} 回確かめました' },
     schema: INPUT,
     description: `メンバー本人の予定（カレンダー）を、今日から最大 ${CALENDAR_UPCOMING_MAX_DAYS} 日分読む。読むだけで、ほかの人の予定は読めない。` +
@@ -81,7 +81,7 @@ export function createCalendarTool(deps: CalendarToolDeps, companyId: string, si
   }
   return {
     specs: [spec],
-    instructions: `\n予定・空き時間・会議の日時を聞かれたら calendar_upcoming で本人の予定を読む（${CALENDAR_UPCOMING_MAX_DAYS} 日先まで。毎回の答えの前には読まない）。`,
+    instructions: `\n予定・会議の日時を聞かれたら calendar_upcoming で本人の予定を読む（${CALENDAR_UPCOMING_MAX_DAYS} 日先まで。毎回の答えの前には読まない）。空いている時間（日程の候補）は calendar_free_slots で見る。`,
     async execute(name, input) {
       if (name !== spec.name) return json({ error: 'この道具はありません。' })
       const parsed = INPUT.safeParse(input ?? {})

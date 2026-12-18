@@ -75,6 +75,22 @@ export interface PluginPackageView {
   fingerprint: string
   /** Stopped for every company by the operator. */
   stopped: boolean
+  /**
+   * A connector whose service goes through the relay (contracts 1–2): it needs 「<service> を読める人」 to turn on.
+   * False for a contract-3 connector (the relay is closed to it) and for a business plugin. Absent from an older server.
+   */
+  requiresReadScope?: boolean
+  /**
+   * A connector: how its events can reach ACB, from this version's declaration. `webhook`: an endpoint may be made for
+   * it (the same rule as `WEBHOOK_NOT_POSSIBLE`; whether one exists and works is the endpoint's own `problem`). `polls`:
+   * the lists ACB reads, and how often. Absent for a business plugin and from an older server (then: not known).
+   */
+  intake?: { webhook: boolean; polls: Array<{ name: string; every: string }> }
+  /**
+   * A business plugin: its kinds of work about one outside subject, from this version's declaration (`startOn`: the
+   * connector's events that start one; empty: only a person starts one). Empty for a connector. Absent from an older server.
+   */
+  works?: Array<{ name: string; label: string; startOn: string[] }>
 }
 
 export interface PluginInstallView {
@@ -439,6 +455,53 @@ export interface PluginRolesView {
   /** A まとまり's own holders; `title` only when the viewer may read that record. */
   overrides: Array<{ role: string; bundleId: string; title: string | null; userIds: string[] }>
   history: Array<{ role: string; bundleId: string | null; action: 'assign' | 'override' | 'clear-override'; userIds: string[]; at: string; by: string }>
+}
+
+/** One choice of 「見られる人」: the whole company (id ''), a department, a group or a person. */
+export interface PluginAudienceSubject {
+  type: 'everyone' | 'department' | 'group' | 'user'
+  id: string
+}
+
+/** GET / PUT …/plugins/:pluginId/audience (owner/admin): who sees a business plugin's records. */
+export interface PluginAudienceView {
+  /** False until someone chooses: the records' folder alone decides. */
+  chosen: boolean
+  /** Goes back in the PUT: 0 until chosen. */
+  revision: number
+  /** Empty although chosen: what it named is gone, owners and admins alone see them. */
+  subjects: PluginAudienceSubject[]
+  /** The records it decides that the asker may read: the plugin's, and what was made from them. */
+  records: number
+  /** People it names who still do not see the records, as they cannot read these folders. Never owners or admins. */
+  cannotReadFolder: Array<{ userId: string; folders: string[] }>
+}
+
+/** GET / PUT …/plugins/:pluginId/users (owner/admin): whose screens a business plugin's things are put on (never who may see them). */
+export interface PluginUsersView {
+  /** False: the same people as who sees its records. */
+  chosen: boolean
+  /** Goes back in the PUT ({ subjects: PluginAudienceSubject[] | null, revision }; null = the same people again). */
+  revision: number
+  subjects: PluginAudienceSubject[]
+  /** They use it whoever is chosen: they hold one of its roles. */
+  byRole: string[]
+  /** People named or holding a role who still do not use it, as they are not among who sees its records. */
+  cannotSee: string[]
+}
+
+/** GET …/me/plugin-use (any member; an older server has none = every plugin is used). */
+export interface MyPluginUse {
+  /** The business plugins that are not on the member's screens (an id nobody knows here changes nothing). */
+  notUsed: string[]
+}
+
+/** POST …/plugins/:pluginId/audience/preview { subjects }: what saving it would do. */
+export interface PluginAudiencePreview {
+  records: number
+  /** Who would see records they do not see now, and how many records someone would newly see. */
+  gained: { userIds: string[]; records: number }
+  cannotReadFolder: PluginAudienceView['cannotReadFolder']
 }
 
 /** GET …/plugins/:pluginId/package/:version (any member, a listed version only): the package's files. */

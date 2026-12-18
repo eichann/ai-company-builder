@@ -3,7 +3,6 @@
  * records later", owner decision 2026-11-02 「つなぐ・外す・新しく作るの動線」): the same shape as
  * linking files (./file-links.ts) for record links.
  */
-import { INTERFACES } from '../../../shared/core/record-types'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
@@ -19,8 +18,11 @@ import { bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SE
 import type { ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
 import { followLinkName, followWords, NAMED_PERSON_CANNOT_READ, PLACE_NOT_FOR_TYPE, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
+import { linksNeedAudience } from './audience'
 import { placeOfRow } from './service-writer'
 import { listLedgerValue } from './members'
+import { implementsInterface, interfaceDef } from '../../../shared/core/record-types'
+import { linksShown, scrubLedger } from './personal-links'
 
 /** A link that says where the record came from (`origin: true`): history, never changed by hand. */
 export const LINK_IS_ORIGIN = { error: 'このつながりは、この記録がどこから来たかを表すので外せません', code: 'LINK_IS_ORIGIN' } as const
@@ -85,13 +87,13 @@ export function recordLinking(ctx: EngineContext) {
       let targetRow: RecordAccessRow | null = null
       if (op === 'link') {
         const t = records.byIds([target]).find(r => r.removedAt === null)
-        const fits = !!t && (l.targetIsInterface ? types.get(t.type)?.definition.implements.includes(l.target) === true : t.type === l.target)
+        const fits = !!t && (l.targetIsInterface ? implementsInterface(types.get(t.type)?.definition, l.target) : t.type === l.target)
         if (!t || !fits || !reader.record(t) || !linkAllowed(row, t)) {
           // One answer for another type, an unreadable record, another company's and a missing id.
-          const label = l.targetIsInterface ? (INTERFACES[l.target]?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
+          const label = l.targetIsInterface ? (interfaceDef(l.target)?.label ?? l.target) : (types.get(l.target)?.definition.label ?? l.target)
           return refuse('bad-request', `つながり「${l.label}」には、あなたが見られる「${label}」の記録だけをつなげます`, { code: 'BAD_LINK', link: name })
         }
-        if (before.includes(target)) return ok({ record: summaryOf(records, row.id), entry: null, changed: false })
+        if (before.includes(target)) return ok({ record: summaryOf(records, row.id, reader), entry: null, changed: false })
         targetRow = t
         after = l.cardinality === 'one' ? [target] : [...before, target]
         if (after.length > MAX_LINK_TARGETS) return bad(`At most ${MAX_LINK_TARGETS} records per link`, 'TOO_MANY_LINKS')
@@ -107,19 +109,29 @@ export function recordLinking(ctx: EngineContext) {
       // parent's 見える範囲", a task's まとまり): a wider one is linked only when the person asks to narrow it to the
       // parent's place (`narrow: true`, the card's 「プロジェクトと同じ人たちだけに見えるようにしますか？」) — in the same entry.
       let narrowTo: { folder: string | null; personalOwner: string | null } | null = null
+      let giveAudience: string | null = null
       if (targetRow && name === followLinkName(def)) {
         const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
         if (!placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), row, targetRow)) {
           const from = placeOfRow(targetRow)
           const wider = followWords(row.type, WIDER_THAN_BUNDLE)
+          const parent = targetRow
+          // Its place already is the parent's readers' or fewer, and only the audience is missing: it keeps its place
+          // (a list is not traded for the wider folder) and takes the audience.
+          const placed = row.audience === null && parent.audience !== null
+            && placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), { ...row, audience: parent.audience }, parent)
           // A list cannot be given to a record that has none (never quietly wider): refused as wider.
-          if (b.narrow !== true || 'members' in from) return bad(wider.error, wider.code)
+          if (b.narrow !== true || (!placed && 'members' in from)) return bad(wider.error, wider.code)
+          // A record keeps its audience: one of another audience cannot be narrowed into this parent's.
+          if (row.audience && from.audience && row.audience.id !== from.audience.id) return bad(wider.error, wider.code)
           // A business plugin's record is never owner-only (other records take their readers from it).
-          if ('personalOwner' in from && records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')) {
+          if (!placed && 'personalOwner' in from && records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')) {
             return bad(PLACE_NOT_FOR_TYPE.error, PLACE_NOT_FOR_TYPE.code)
           }
-          narrowTo = 'personalOwner' in from ? { folder: null, personalOwner: from.personalOwner } : { folder: from.folder, personalOwner: null }
-          const place = { ...row, ...narrowTo, members: null }
+          if (!placed && 'personalOwner' in from) narrowTo = { folder: null, personalOwner: from.personalOwner }
+          else if (!placed && 'folder' in from) narrowTo = { folder: from.folder ?? null, personalOwner: null }
+          if (from.audience && !row.audience && !('personalOwner' in from)) giveAudience = from.audience.id
+          const place = { ...row, ...(narrowTo ? { ...narrowTo, members: null } : {}), audience: row.audience ?? from.audience ?? null }
           const named = Object.entries(current.fields).filter(([f, v]) => def.fields[f]?.kind === 'person' && typeof v === 'string' && v !== '')
           if (named.some(([, v]) => !canRead(member.companyId, v as string, place))) {
             const r = followWords(row.type, NAMED_PERSON_CANNOT_READ)
@@ -139,14 +151,17 @@ export function recordLinking(ctx: EngineContext) {
       const expected = b.expectedVersion as number
       if (expected !== current.version) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: current.version })
       const nextLinks = withLinkTargets(row.id, allLinks, name, l.target, after)
+      // …and one linked later to something with an audience it lacks (records.md "Audiences"), likewise.
+      if (op === 'link' && linksNeedAudience(records, def, nextLinks, row)) return bad(DECISION_WIDER_THAN_BUNDLE.error, DECISION_WIDER_THAN_BUNDLE.code)
       const at = clock.now()
       // Narrowed: `place.*` changes, so the entry is never undone (undoing it would widen the task again).
-      const placeChanges = narrowTo === null ? [] : [
+      const placeChanges: LedgerEntry['changes'] = narrowTo === null ? [] : [
         row.members !== null
           ? { field: 'place.members', before: listLedgerValue(row.members, (row.memberSets ?? []).map(s => ({ type: s.type, id: s.id }))), after: null }
           : { field: 'place.personal_owner', before: row.personalOwner, after: narrowTo.personalOwner },
         { field: 'place.folder', before: row.folder, after: narrowTo.folder },
       ]
+      if (giveAudience) placeChanges.push({ field: 'place.audience', before: null, after: giveAudience })
       const entry: LedgerEntry = {
         recordId: row.id, version: current.version + 1, action: op === 'link' ? 'link_record' : 'unlink_record', fromState: current.state, toState: current.state,
         actorId: member.userId, actorKind: actor.kind, actorSource: actor.source ?? null, at, note,
@@ -156,13 +171,17 @@ export function recordLinking(ctx: EngineContext) {
       const written = transactions.run(() => {
         if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) return false
         if (narrowTo) records.setPlace(row.id, narrowTo, at)
+        if (giveAudience) records.giveAudience(row.id, giveAudience, at)
         records.replaceLinks(row.id, nextLinks)
         records.appendLedger(entry)
         return true
       })
       if (!written) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
-      return ok({ record: summaryOf(records, row.id), entry, changed: true })
+      // The answer's entry as this member may see it: the link's other targets they do not read now left out
+      // (records.md "Links in 経緯 and versions"); the change they made is theirs, so it stays.
+      const shown = linksShown(member.userId, row, [entry], nextLinks, reader, records)
+      return ok({ record: summaryOf(records, row.id, reader), entry: scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] }, changed: true })
     },
   }
 }

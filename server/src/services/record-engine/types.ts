@@ -1,12 +1,15 @@
+import type { ConcernedReading } from '../record-access'
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
+import type { OwnAiMakes } from '../own-ai-makes'
 import type { ActionVia } from '../../../shared/core/record-types'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { TokenDigest } from '../../ports/key-broker'
+import type { RecordAudience } from '../../ports/records'
 import type { RecordFileWriter } from '../../ports/record-files'
 import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
-import type { Refusal } from '../outcome'
+import { refuse, type Refusal } from '../outcome'
 import type { AcceptanceQuestion } from '../task-acceptance'
 
 /**
@@ -23,6 +26,8 @@ export interface RoleHolders {
 
 export interface RecordEngineDeps {
   companyData: CompanyDataSource
+  /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does through the engine. */
+  concerned?: ConcernedReading
   transactions: Transactions
   clock: Clock
   ids: IdGenerator
@@ -103,6 +108,8 @@ export interface RecordEngineDeps {
    * or link change runs on it (409 FEATURE_OFF); reading is unchanged. Absent → never.
    */
   featureOff?: (companyId: string, type: string) => boolean
+  /** The member's own 「使う記録」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
+  ownAiMakes?: OwnAiMakes
   /**
    * 「AI に完了を頼めるようにする」 (records.md "The AI at the member's request"): is the member's own setting
    * on now (services/work-switches.ts `isOn(…, 'aiCompletes')`)? Asked before the write and again inside its
@@ -115,6 +122,11 @@ export interface RecordEngineDeps {
    * or a lease that ran out during the request's awaits writes nothing. Absent → not asked.
    */
   runFence?: (member: Member, run: { id: string; generation: number }) => Refusal | null
+  /**
+   * The audience (範囲, records.md "Audiences") every record of this type is in now, whoever decides it — the engine
+   * is not told who; null = none. Asked in the write itself. Absent → none.
+   */
+  typeAudience?: (companyId: string, type: string) => RecordAudience | null
   /**
    * 全社 is a choice (records.md "全社 is a choice"): must a create now say where it goes? True once
    * every active member's app names 全社 explicitly (`place: 'company'`, lib/client-version.ts
@@ -180,7 +192,19 @@ export interface ActorInput {
    * a person. Only with it may the AI run an `ai_on_request` action; its count is the per-turn cap.
    */
   askedTurn?: { tokenId: string } | null
+  /**
+   * For the AI: whether the credential it acts by (its record token) still holds now — synchronous, from the route
+   * (routes/record-ai-auth.ts `aiActor`). A service that awaited something asks it before anything leaves for the
+   * outside and before a write (`actorGone`); absent (a person, a server service) = nothing to ask.
+   */
+  held?: () => boolean
 }
+
+/** The actor's credential was lost since the request was let in (`ActorInput.held` answered false): fail closed. */
+export const actorGone = (actor: { held?: () => boolean } | null | undefined): boolean => !!actor?.held && !actor.held()
+
+/** The answer when `actorGone`: the record token's own 401, nothing of what was read or prepared. */
+export const credentialGone = (): Refusal => refuse('unauthorized', 'Unauthorized', { code: 'UNAUTHORIZED' })
 
 /**
  * Where a call comes from, as an action's `via` names it (shared/core/record-types.ts

@@ -20,6 +20,12 @@ export interface MinutesReviewDeps {
   companyData: CompanyDataSource
   writer: Pick<ServiceRecordWriter, 'create'>
   tokenDigest: TokenDigest
+  /**
+   * Whether the member's 会議 runs by itself (「使う記録」, tasks.md): 「裏で読む」 does — without anyone to check the reading
+   * the company's business could not use it. Absent → yes. Since F20 also their やること: the review is a やること made for
+   * them by itself, so it stops with that switch too (composition.ts).
+   */
+  runsFor?: (companyId: string, userId: string) => boolean
 }
 
 /** The state of a meeting that has been read (core `meeting`). */
@@ -45,7 +51,7 @@ export function createMinutesReview(deps: MinutesReviewDeps) {
     let fields: Record<string, unknown> = {}
     try { fields = JSON.parse(records.states([meetingId])[0]?.fields ?? '{}') as Record<string, unknown> } catch { /* no assignee */ }
     const assignee = typeof fields.assignee === 'string' && fields.assignee !== '' ? fields.assignee : null
-    if (!assignee) return null
+    if (!assignee || !(deps.runsFor?.(companyId, assignee) ?? true)) return null
     const r = deps.writer.create(companyId, {
       type: 'task', id, title: `議事録を確認する：${meeting.title}`.slice(0, TITLE_MAX), folder: meeting.folder,
       fields: { assignee, requested_by: assignee, task_kind: MINUTES_REVIEW_KIND },

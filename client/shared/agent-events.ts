@@ -46,8 +46,11 @@ export type { AgentToolEvent, FileTarget, GuardReason, SandboxMark, SensitiveLoc
  * whose reason is the same string.
  */
 export const TURN_STOPPED_PART_TYPE = 'data-turn-stopped'
-/** `job-ended`: a scheduled job's run reached its time or the server took it away (jobs.md). */
-export type TurnStopReason = 'stopped-by-admin' | 'app-quit' | 'job-ended'
+/**
+ * `job-ended`: a scheduled job's run reached its time or the server took it away (jobs.md). `handoff-given-up`: a
+ * consultation とまり handed work to whose AI began too late (the queue had given up on it, chat-and-agents.md).
+ */
+export type TurnStopReason = 'stopped-by-admin' | 'app-quit' | 'job-ended' | 'handoff-given-up'
 
 // ---------------------------------------------------------------------------
 // Categories

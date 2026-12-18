@@ -3,6 +3,8 @@
  * `.claude/rules/decide-list.md`). Session only, the member's own.
  *
  *   GET /api/companies/:id/me/decide → DecideListAnswer (writes nothing)
+ *   GET /api/companies/:id/me/decide?include=handed → the same, with 頼まれごと: the member's other tasks they did not
+ *       make themselves, as `kind: 'asked', detail: 'handed'` (`handed` in the answer says the server knows the question)
  *
  * The rules are `shared/core/decide-list.ts`. Additive from here on: released apps will read these. `kind`, `back`
  * and `detail` are closed lists that only grow; an app shows nothing for a value it does not know.
@@ -45,10 +47,11 @@ export interface AiDoneItemView {
   version: number
   /**
    * The type's own person action that puts it back, when one exists: `take_up` 「やることにする」 from やることにしなかった
-   * (back to 届いた, judged again; the AI may not set it aside again: inbox.md `PERSON_DECIDED`). Absent: the type has no
-   * such action (a message the AI marked 対応済み).
+   * (back to 届いた, judged again; the AI may not set it aside again: inbox.md `PERSON_DECIDED`), or `needs_reply`
+   * 「返事が要る」 for a message the AI judged 「返事は要らない」 (`POST …/inbox/items/:id/needs-reply`: a 返事のお願い for it; the
+   * message is not moved). Added only: an app that does not know a value drops it and shows the row without a button.
    */
-  putBack?: 'take_up'
+  putBack?: 'take_up' | 'needs_reply'
 }
 
 export interface DecideListAnswer {
@@ -62,6 +65,11 @@ export interface DecideListAnswer {
   coverage: DecideCoverage[]
   /** The server's time of the read (ISO instant). */
   checkedAt: string
+  /**
+   * Only for `?include=handed` (an older server leaves it out: it answered without 頼まれごと). `total`: how many in all,
+   * shown or not; the rest is cut first, so more than the `handed` items here = open the rest in the やること list.
+   */
+  handed?: { total: number }
 }
 
 export interface DecideItemView {

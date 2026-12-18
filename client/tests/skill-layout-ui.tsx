@@ -9,8 +9,6 @@
 //   keep      1 = keep what the previous load saved (an app restart); otherwise storage starts empty
 //   seed      JSON {key: value} written to localStorage before the screen mounts
 //             (what an earlier version of the app saved)
-//   frame     destinations = the new frame (UX stage 5: the destination strip, no bottom panel) | classic;
-//             absent = classic on an empty start (tests/ui/frame-parity.spec.ts runs its checks in both)
 //   tasks     1 = records on with a task list: the やること tab shows (tests/ui/tasks-layout.spec.ts)
 //             slow = the same list, answered only after window.__acbLayout.answerTasks() (the tab while it loads)
 //   check     1 = (with tasks=1) each row offers its ☑ 完了にする, and the opened task's card its ［完了にする］;
@@ -29,19 +27,17 @@
 //             window.__acbLayout.turnRecordsOff() turns records off after the first answers (the arrivals keep theirs)
 //   companies 1 | 2 = the member's companies from the server (株式会社デモ, then 別会社); absent = the list cannot be read
 //   sync      manual = 「サーバーと同期」 runs until window.__acbLayout.finishSync()
-//   bottom    1 = a sample in the bottom panel instead of the inbox; absent = the inbox when main has one (see inbox)
-//   inbox     1 = records on with one approval waiting and one notice: the real inbox (I1) in the bottom panel
-//             (the destination frame: its 受け箱・連絡 places); work = two approvals and the real approval card, whose
+//   inbox     1 = records on with one approval waiting and one notice: the real inbox (I1): its 受け箱・連絡 places; work = two approvals and the real approval card, whose
 //             「承認する」 lands (working through the inbox); with slow=1 it answers a second later
 //   insights  (with inbox=1) 気づき at the top of 受け箱, the member's switch on: 1 = four insights (three at the head, one
 //             folded; one about 見積の下書きを確かめる of tasks=1, one with a mail draft), many = five at the head, offline = 1 off
 //             line since 14:05 (only opening offered), one = that one on line, title = as 1 with the nudge's record readable
 //             (getRecordCard, recorded), off = the switch off, empty = on with nothing to show, empty-offline = that
 //             off line since 14:05, unchecked = on but never checked yet; the presses are recorded (markInsight)
-//   decide    (with inbox=1, frame=destinations) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
+//   decide    (with inbox=1) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
 //             1 = 決めること with an approval (④), a request to accept (③) and A社 提案書を仕上げる of tasks=1 come back with a
 //             draft (⑦); empty = nothing to decide; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
-//             with 「AI が済ませたもの」 3 (set aside, no reply, bulk; 「決めることに戻す」 recorded as actOnTask); aidone=old = a
+//             with 「AI が済ませたもの」 4 (set aside, no reply, bulk, an unknown put-back; presses recorded as actOnTask / markNeedsReply); aidone=old = a
 //             server with 決めること but without 「AI が済ませたもの」 (its 404 hides the entry);
 //             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline();
 //             notice = 1 plus 見積書の確認, the record of inbox=1's notice
@@ -101,24 +97,21 @@ import { builtinToolDisplay } from '../shared/tool-display'
 import { NO_INSIGHTS, type InsightItem, type InsightMarkInput, type InsightsState } from '../shared/insights'
 import { insightWords } from '../../shared/core/insight-words'
 import { aiDoneStateOf, DECIDE_NONE, nextDecideState } from '../shared/decide-inbox'
+import { recordSwitchesApi } from './ui/fixtures/record-switches'
+import { runCommand } from '../src/shared/commands/commands'
 
 const params = new URLSearchParams(location.search)
-// A sample for the bottom panel's frame (B2) in place of the inbox (I1), which needs records on (?inbox=1).
-const BOTTOM_PANEL = params.get('bottom') === '1'
-  ? { title: '受け箱', body: <p className="p-3 text-small text-text-muted">見本の中身です。</p> }
-  : undefined
 const featuresParam = (params.get('features') ?? '').split(',')
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
 const downloadOffline = params.get('download') === 'offline'
 try {
   if (params.get('keep') !== '1') localStorage.clear()
   for (const [key, value] of Object.entries(JSON.parse(params.get('seed') ?? '{}') as Record<string, string>)) localStorage.setItem(key, value)
-  // ?frame=destinations|classic: the frame this PC chose (frameChoice.ts). A page that starts empty shows the
-  // classic one, which the older specs were written for (the manual's scenes pass ?frame=destinations); ?keep=1 keeps what was switched.
-  const frame = params.get('frame')
-  if (frame) localStorage.setItem('appFrame', frame)
-  if (params.get('decide')) localStorage.setItem('newInbox:demo', 'on')
-  else if (params.get('keep') !== '1' && localStorage.getItem('appFrame') === null) localStorage.setItem('appFrame', 'classic')
+  // ?decide=…: the new 受け箱 (on by default in the app, newInboxSwitch.ts); without it a page that starts empty keeps
+  // today's 受け箱, which the older specs were written for (as 使わない chosen).
+  // ?decideswitch=off: the member chose 使わない on this PC (やること off still brings the new 受け箱, 「使う記録」).
+  if (params.get('decide') && params.get('decideswitch') !== 'off') localStorage.setItem('newInbox:demo', 'on')
+  else if (params.get('keep') !== '1') localStorage.setItem('newInbox:demo', 'off')
 } catch { /* preview only */ }
 // The one-time AI action log notice only with ?notice=1 (it would cover the chat in the other specs).
 if (params.get('notice') !== '1') markAgentLogNoticeSeen('u_me')
@@ -226,11 +219,14 @@ const DEPARTMENTS = (MANUAL ? [
 ]).map((d, i) => ({ ...d, companyId: COMPANY, parentId: null, nameEn: null, icon: 'folder', description: null, sortOrder: i, isActive: true, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' }))
 
 let excluded = [MANUAL ? '総務部' : '開発部']
+const LIST_DEPARTMENT_IDS = params.get('listdepts') === null ? null : params.get('listdepts') === 'none' ? [] : params.get('listdepts')!.split(',')
 /** The file a department brings when it is downloaded (sparseSetExclusions). */
 const DOWNLOADED_FILE = MANUAL ? '申請書のひな形.md' : '設計.md'
 
 const skill = (folder: string, name: string, description: string) => ({
   id: `${folder}:${name}`, name, description, departmentId: DEPARTMENTS.find(d => d.folder === folder)?.id ?? 'company',
+  // As main groups them (skills:list): 全社, else the department's name.
+  group: DEPARTMENTS.find(d => d.folder === folder)?.name ?? '全社',
   skillPath: `${ROOT}/${folder}/.claude/skills/${name}`, files: { skillMd: 'SKILL.md' },
 })
 const SHELF_VERSION = 'abcd1234'.repeat(8)
@@ -264,6 +260,12 @@ const SKILLS: Record<string, ReturnType<typeof skill>[]> = MANUAL ? {
   総務: [],
 }
 // ?extra=1 (chapter 38): a Skill 山田さん made for himself, kept on this PC.
+// ?mine=ask|share (a company with the shared folder): 営業部's proposal is kept on this PC only (「自分だけ」); `ask`: the member may
+// not share it there (［管理する人に頼む］), `share`: they may. &asked=pending|declined|changed: their request.
+const MINE = params.get('mine')
+if (MINE && !MANUAL) SKILLS['営業部'] = SKILLS['営業部'].map(s => ({ ...s, isPrivate: true }))
+const ASKED = params.get('asked')
+const SKILL_ASK = ASKED ? { approvalId: 'approval-ask0001', place: '営業部', name: 'proposal', version: 'f'.repeat(64), state: ASKED === 'declined' ? 'sent_back' as const : 'pending' as const, reason: ASKED === 'declined' ? '個人の名前が入っています' : null, at: '2026-12-12T01:00:00Z' } : null
 if (EXTRA) SKILLS['営業部'].push({ ...skill('営業部', 'estimate-outline', '訪問メモから見積の骨子を作る'), isPrivate: true } as ReturnType<typeof skill>)
 
 const COMMITS = MANUAL ? [
@@ -322,6 +324,8 @@ const calls: Array<{ name: string; args: unknown[] }> = []
 const record = (name: string, args: unknown[]) => { calls.push({ name, args }) }
 
 const api: Partial<ElectronAPI> = {
+  // 「使う記録」 (?records=…, tests/ui/fixtures/record-switches.ts); absent: no such API (everything shown).
+  ...(recordSwitchesApi(params) as Partial<ElectronAPI>),
   // 「使い方」: main would show the page in a view of its own; here it answers why not, so the pane shows it.
   openManual: async (pageId: string, anchor: string | null) => {
     record('openManual', [pageId, anchor])
@@ -350,6 +354,7 @@ const api: Partial<ElectronAPI> = {
   exists: async (path: string) => path === ROOT || path === OTHER_ROOT || path in DISK || path in FILES,
   // Opening a company registers its folder (the title bar's switch, features/company/reopen.ts).
   registerAllowedRoot: async (folder: string) => { record('registerAllowedRoot', [folder]); return { success: true } },
+  openCompanyFolder: async (companyId: string, folder: string) => { record('openCompanyFolder', [companyId, folder]); return { success: true } },
   // 「ブラウザ操作」 ships switched off: the real screen's inbox must never read the plans (agent-browser.md).
   listBrowserPlans: async (companyId: string) => { record('listBrowserPlans', [companyId]); return { ok: true, inbox: { plans: [], unsure: [] } } },
   getCompanies: async () => {
@@ -371,7 +376,8 @@ const api: Partial<ElectronAPI> = {
     }
     return true
   },
-  getStats: async () => { throw new Error('not found') },
+  // A folder of the preview's disk is there (「よく使う場所」 asks); anything else is not.
+  getStats: async (path: string) => (DISK[path] ? { success: true, data: { isDirectory: true, isFile: false, size: 0, mtime: '2026-12-01T00:00:00Z', ctime: '2026-12-01T00:00:00Z' } } : { success: false }),
   readDirectoryTree: async (dir: string, max?: number) => { record('readDirectoryTree', [dir]); return tree(dir, 0, max ?? 2) },
   readDirectory: async (dir: string) => { record('readDirectory', [dir]); return listDir(dir) },
   readFile: async (path: string) => FILES[path] ?? null,
@@ -524,7 +530,8 @@ const api: Partial<ElectronAPI> = {
       members: [{ id: 'u_me', name: '山田' }, { id: 'u_takahashi', name: '高橋' }, { id: 'u_sato', name: '佐藤' }],
       items: MANUAL_TASK_ITEMS } }
     : params.get('tasks') === '1' || params.get('tasks') === 'slow'
-    ? { success: true, data: { available: true, listDepartmentIds: null, items: Array.from({ length: ROWS }, (_, i) => ({
+    // ?listdepts=none|<id>: the admin's 「どの部署で、やることの一覧を使いますか？」 (no longer read on screen since 2026-12-12).
+    ? { success: true, data: { available: true, listDepartmentIds: LIST_DEPARTMENT_IDS, items: Array.from({ length: ROWS }, (_, i) => ({
       id: i === 0 ? RECORD_TASK.id : `task-row00${i}`, type: 'task', typeLabel: 'タスク', title: i === 0 ? RECORD_TASK.title : `やること ${i + 1}`, turn: 'mine' as const, state: 'todo', version: i === 0 ? taskVersion : 1, due: null,
       tags: [], waitingFor: null, personal: false, own: true, actingFor: null, bundle: null, finishedAt: null, stateLabel: null,
       ...(params.get('check') === '1' ? { check: { action: 'complete' as const } } : {}),
@@ -572,6 +579,11 @@ const api: Partial<ElectronAPI> = {
     record('requestCompanySkill', [skillPath.split('/').pop(), leaveOutOutputs])
     if (params.get('outputs') === '1' && !leaveOutOutputs) return { success: false as const, outputs: SHELF_OUTPUTS }
     return { success: true as const, ...(leaveOutOutputs ? { keptAside: 'all' as const } : {}) }
+  },
+  skillAskState: async () => ({ success: true as const, mayShare: MINE === 'share', place: '営業部', name: 'proposal', ask: SKILL_ASK, changedSince: ASKED === 'changed', askRefusal: params.get('unshown') === '1' ? '文字でないファイル（画像やプログラムなど）が入っているため、確かめる人が画面で中身を読めません（logo.png）。外してから頼むか、Skill を直せる人に置いてもらってください。' : null }),
+  askManagerForSkill: async (_root: string, skillPath: string) => {
+    record('askManagerForSkill', [skillPath.split('/').pop()])
+    return { success: true as const }
   },
   openCompanySkillBackup: async (_root: string, skillPath: string) => {
     record('openCompanySkillBackup', [skillPath.split('/').pop()])
@@ -706,9 +718,15 @@ if (params.get('decide')) {
     // `notice`: also the task inbox=1's notice is about, so お知らせ leaves that row out and opening it here reads it.
     ...(mode === 'notice' ? [{ key: 'record:task-done0001', kind: 'asked', detail: 'review', recordId: 'task-done0001', recordType: 'task', title: '見積書の確認', at, due: null }] : []),
   ]
-  let state = nextDecideState(DECIDE_NONE, mode === 'old'
+  // 頼まれごと when the app asks (`?include=handed`, やること off): one with its 期限. ?decide=nohanded: a server that does
+  // not know the question (no `handed` in its answer).
+  const handedItems = [{ key: 'record:task-handed01', kind: 'asked', detail: 'handed', recordId: 'task-handed01', recordType: 'task', title: '請求書の宛名を直す', at, due: '2026-12-15T17:00' }]
+  const read = (handed: boolean) => nextDecideState(DECIDE_NONE, mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }
-    : { status: 200, json: { data: { available: true, items, total: items.length, coverage: [], checkedAt: at } } }, at)
+    : handed && mode !== 'nohanded'
+      ? { status: 200, json: { data: { available: true, items: [...items, ...handedItems], total: items.length + 1, coverage: [], checkedAt: at, handed: { total: 1 } } } }
+      : { status: 200, json: { data: { available: true, items, total: items.length, coverage: [], checkedAt: at } } }, at)
+  let state = read(false)
   let holding = false
   const held: Array<() => void> = []
   decideHooks.holdReads = on => { holding = on; if (!on) held.splice(0).forEach(r => r()) }
@@ -716,19 +734,46 @@ if (params.get('decide')) {
   // 「AI が済ませたもの」 (decide-list.md): ?aidone=old = a server that has 決めること but not it yet (404 NOT_FOUND).
   const aiDoneItems = [
     { key: 'record:interaction-ad0001', recordId: 'interaction-ad0001', title: '年末のお知らせ', why: 'set_aside', at, version: 2, putBack: 'take_up' },
-    { key: 'record:interaction-ad0002', recordId: 'interaction-ad0002', title: 'ご注文ありがとうございました', why: 'no_reply', at, version: 2 },
+    { key: 'record:interaction-ad0002', recordId: 'interaction-ad0002', title: 'ご注文ありがとうございました', why: 'no_reply', at, version: 2, putBack: 'needs_reply' },
     { key: 'record:interaction-ad0003', recordId: 'interaction-ad0003', title: 'ノートPC 比較ナビ', why: 'bulk', at, version: 1, putBack: 'take_up' },
+    // A put-back this app does not know (a newer server's): the row shows without a button.
+    { key: 'record:interaction-ad0004', recordId: 'interaction-ad0004', title: 'セミナーのご案内', why: 'no_reply', at, version: 3, putBack: 'something_newer' },
   ]
+  // 「返事が要る」 made: the 返事のお願い its ［取り消す］ drops.
+  const NEEDS_REPLY_MADE = 'reply_request-ad0002'
   const aiDoneRead = () => aiDoneStateOf(params.get('aidone') === 'old' || mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }
     : { status: 200, json: { data: { available: true, items: aiDoneItems, total: aiDoneItems.length, days: 7, checkedAt: at } } })
+  // ?outside=1: the member's outside works (usability memo 67) — one the AI is on, one for a person, one finished.
+  const outsideWorks = params.get('outside') ? [
+    { id: 'ow-moving01', label: '返事の下書き', subject: 'T-101', state: 'open', status: '読んでから下書きを作ります', startedBy: 'event' as const, updatedAt: at, closable: false },
+    { id: 'ow-person01', label: '返事の下書き', subject: 'T-102', state: 'needs_person', status: 'AI が途中で止まりました。人が確かめてください', startedBy: 'event' as const, updatedAt: at, closable: true },
+    { id: 'ow-closed01', label: '返事の下書き', subject: 'T-103', state: 'closed', status: '片付けました', startedBy: 'event' as const, updatedAt: at, closable: false },
+  ] : []
   const actOnTask = api.actOnTask
   Object.assign(api, {
-    watchDecide: async (companyId: string | null) => { record('watchDecide', [companyId]) },
+    ...(params.get('outside') ? { getMyOutsideWorks: async () => ({ success: true as const, works: outsideWorks }) } : {}),
+    watchDecide: async (companyId: string | null, handed?: boolean) => {
+      record('watchDecide', handed ? [companyId, handed] : [companyId])
+      if (companyId) state = read(handed === true)
+    },
     getDecideState: async () => { if (holding) await new Promise<void>(r => held.push(r)); return state },
     onDecideChanged: changed.subscribe,
     getDecideAiDone: async (companyId: string) => { record('getDecideAiDone', [companyId]); return aiDoneRead() },
+    markNeedsReply: async (companyId: string, recordId: string, expectedVersion: number) => {
+      record('markNeedsReply', [companyId, recordId, expectedVersion])
+      const i = aiDoneItems.findIndex(x => x.recordId === recordId)
+      if (i < 0) return { success: false as const, offline: false, code: 'ALREADY_MADE', error: 'もうできています', replyRequestId: NEEDS_REPLY_MADE }
+      aiDoneItems.splice(i, 1)
+      return { success: true as const, result: { interactionId: recordId, replyRequestId: NEEDS_REPLY_MADE, state: 'preparing' as const, version: 1 } }
+    },
     actOnTask: async (companyId: string, recordId: string, input: Parameters<ElectronAPI['actOnTask']>[2]) => {
+      if (recordId === NEEDS_REPLY_MADE) {
+        record('actOnTask', [companyId, recordId, input])
+        // The undo takes a moment: the list's other buttons wait for it.
+        await new Promise(r => setTimeout(r, 400))
+        return { success: true as const, recordId }
+      }
       const i = aiDoneItems.findIndex(x => x.recordId === recordId)
       if (i < 0) return actOnTask ? actOnTask(companyId, recordId, input) : { success: false as const, offline: false, code: null, error: 'preview' }
       record('actOnTask', [companyId, recordId, input])
@@ -757,7 +802,7 @@ if (params.get('insights')) {
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const insightsState = (): InsightsState => mode === 'off'
     ? NO_INSIGHTS
-    : { available: true, checkedAt: mode === 'unchecked' ? '' : `${today}T${mode === 'offline' || mode === 'empty-offline' ? '14:05' : '14:30'}`, coverage: [], items, pending: 0, mutedKinds: [], unreached: mode === 'offline' || mode === 'empty-offline' || mode === 'unchecked' }
+    : { available: true, checkedAt: mode === 'unchecked' ? '' : `${today}T${mode === 'offline' || mode === 'empty-offline' ? '14:05' : '14:30'}`, coverage: [], items, pending: 0, mutedKinds: [], watching: mode === 'empty-none-watched' ? [] : ['nudge_draft_waiting', 'reply_overdue', 'asked_overdue', 'asked_not_accepted'], unreached: mode === 'offline' || mode === 'empty-offline' || mode === 'unchecked' }
   Object.assign(api, {
     getInsightsState: async (companyId: string) => { record('getInsightsState', [companyId]); return insightsState() },
     refreshInsights: async (companyId: string) => { record('refreshInsights', [companyId]); return insightsState() },
@@ -784,6 +829,13 @@ if (params.get('insights')) {
 if (params.get('tomari') === '1') {
   Object.assign(api, {
     openTomari: async (companyId: string) => ({ offered: true as const, conversationId: `tomari-preview-${companyId}` }),
+    getTomariSession: async (companyId: string, conversationId: string) => ({
+      id: conversationId, companyId, title: 'とまり', titleAutoGenerated: false, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:01:00.000Z', revision: 1,
+      messages: [
+        { id: 'tp1', role: 'user' as const, content: '今日の予定を教えて', timestamp: '2026-11-20T00:00:00.000Z' },
+        { id: 'tp2', role: 'assistant' as const, content: '10時から A社との打ち合わせがあります。', timestamp: '2026-11-20T00:01:00.000Z' },
+      ],
+    }),
     // The box's microphone: no voice input here.
     voiceInput: {
       capabilities: async () => ({ available: false, reason: '', retryable: false }),
@@ -1259,6 +1311,15 @@ if (MANUAL) {
     Object.assign(api, {
       getChatSessionSummaries: async () => summaries(),
       searchChatSessions: async () => [],
+      searchArchivedChatSessions: async () => ({ hits: [], total: 0, complete: true }),
+      getArchivedChatSessionsAbout: async () => [],
+      archiveChatSessions: async () => [],
+      getArchivedChatSessions: async () => ({ items: [], total: 0, previous: 0, lastSweep: null }),
+      getPreviousChatVersions: async () => [],
+      restoreChatSession: async () => 'missing' as const,
+      restorePreviousChatVersion: async () => null,
+      deleteChatSessionIfBlank: async () => 'absent' as const,
+      reportHeldChatSessions: () => {},
       getChatSession: async (_company: string, id: string) => (id === session.id ? { ...session, topicRecordId: RECORD_TASK.id } : id === estimate.id ? estimate : null),
       getConsultationTopics: async (_company: string, ids: string[]) => ({ success: true as const, topics: Object.fromEntries(ids.map(id => [id,
         id === RECORD_TASK.id ? { own: look(RECORD_TASK), bundle: null } : id === RECORD_PROJECT.id ? { own: null, bundle: look(RECORD_PROJECT) } : null])) }),
@@ -1342,6 +1403,8 @@ new MutationObserver(records => {
 
 Object.assign((window as unknown as { __acbLayout: object }).__acbLayout, {
   editorWasEmpty: () => editorWasEmpty,
+  /** A folder link of a record is opened (the command 「フォルダを開く」 a record's card runs). */
+  revealFolder: (path: string) => runCommand('folder.reveal', { path }),
   /** ?decide=…: main's next read of 決めること got no answer (off line). */
   goOffline: () => decideHooks.goOffline?.(),
   /** ?decide=…: main's answers to 「決めること」 wait until released (false). */
@@ -1373,6 +1436,6 @@ const PREVIEW_NEWS_SINCE = '2026-01-01T00:00:00.000Z'
 function Screen() {
   const company = useAppStore(s => s.currentCompany)
   // The manual's fixed clock (2026-11-20) is before the inbox's first day: its notices count as 新着 here.
-  return company ? <AppShell key={company.id} bottomPanel={BOTTOM_PANEL} inboxNewsSince={PREVIEW_NEWS_SINCE} /> : null
+  return company ? <AppShell key={company.id} inboxNewsSince={PREVIEW_NEWS_SINCE} /> : null
 }
 createRoot(document.getElementById('root')!).render(<div className="h-screen"><Screen /></div>)

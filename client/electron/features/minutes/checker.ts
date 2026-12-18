@@ -10,7 +10,7 @@
 // module ask the server again for the member's received minutes.
 
 import type { MeetingBundleQuestionResult, MinutesActionResult, MinutesNotice, MinutesNoticesResult } from '../../../shared/minutes-app'
-import { MINUTES_OFFLINE_TEXT } from '../../../shared/minutes-app'
+import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_OFFLINE_TEXT, type LinkBundleOptions } from '../../../shared/minutes-app'
 import type { AiTurnReads } from '../../services/turn-reads'
 
 export interface MinutesCheckerDeps {
@@ -253,9 +253,22 @@ export function createMinutesChecker(deps: MinutesCheckerDeps) {
     },
 
     /** 「どのまとまりの会議ですか？」: link the chosen まとまり (nothing is written to the outside system). */
-    async linkBundle(companyId: string, minutesId: string, bundleId: string): Promise<MinutesActionResult> {
+    async linkBundle(companyId: string, minutesId: string, bundleId: string, opts?: LinkBundleOptions): Promise<MinutesActionResult> {
       if (!COMPANY.test(companyId) || !MINUTES.test(minutesId) || !RECORD.test(bundleId)) return { success: false, error: '入力が正しくありません。' }
-      const r = await call(companyId, 'POST', `/me/minutes/item/${encodeURIComponent(minutesId)}/bundle`, { bundleId })
+      let at: { expectedVersion?: number } = {}
+      if (opts?.onlyWhileUnlinked === true) {
+        // A list shown earlier (the consultation's card) never replaces a まとまり someone — or their AI —
+        // linked meanwhile: asked first, then linked at that version; an unclear answer links nothing.
+        const q = await call(companyId, 'GET', `/me/minutes/item/${encodeURIComponent(minutesId)}/bundle-question`)
+        if (!q) return { success: false, error: MINUTES_OFFLINE_TEXT }
+        const now = q.status === 200 ? q.body?.data as { canChoose?: unknown; version?: unknown } | undefined : undefined
+        if (now?.canChoose === false) return { success: false, error: MEETING_BUNDLE_NOT_CHOOSABLE_TEXT }
+        if (now?.canChoose !== true || typeof now.version !== 'number' || !Number.isInteger(now.version)) {
+          return { success: false, error: memberText(q.body, `いまの状態を確かめられませんでした（サーバーの応答 ${q.status}）。`) }
+        }
+        at = { expectedVersion: now.version }
+      }
+      const r = await call(companyId, 'POST', `/me/minutes/item/${encodeURIComponent(minutesId)}/bundle`, { bundleId, ...at })
       if (!r) return { success: false, error: MINUTES_OFFLINE_TEXT }
       if (r.status >= 300) {
         log.warn(`[minutes] bundle: answered ${r.status}`)

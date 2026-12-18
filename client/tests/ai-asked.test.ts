@@ -11,6 +11,7 @@
  * - 経緯 says 「AI が（本人の頼みで）完了にしました」.
  */
 import { test } from 'node:test'
+import { trustingChatPlace } from './chat-place-trusting.ts'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import { createRecordsApi } from '../electron/records/api'
@@ -74,7 +75,7 @@ test('the asked-only description and instructions only for a marked token; other
     assert.ok(spec(marked.tools, name).askedCard, name)
   }
   // Task version 16: the requester's AI too, said by the type's own field names.
-  assert.match(spec(marked.tools, 'task__retitle').description, /メンバー本人が依頼した人か担当の記録で/)
+  assert.match(spec(marked.tools, 'task__retitle').description, /メンバー本人が始めた人か担当の記録で/)
   assert.match(spec(marked.tools, 'task__complete').description, /メンバー本人が担当の記録で/)
   assert.match(marked.tools.instructions, /task__retitle/)
   // The title argument is the one title rule: one line, up to 200 characters.
@@ -189,7 +190,7 @@ async function chatTurn(body: Record<string, unknown>, extra: Record<string, unk
   // mark itself): what is tested here is which turns may count as the member's at all.
   const messages = (body.messages ?? [{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'この7件を完了にして' }] }]) as Parameters<typeof latestMemberText>[0]
   const text = latestMemberText(messages)
-  const server = await startChatServer({
+  const server = await startChatServer({ chatPlace: trustingChatPlace,
     redeemOwnWords: (ids, target) => Array.isArray(ids) && ids[0] === 'mark' && text !== '' && target.text === text ? { kind: 'own-words', texts: [text] } : null,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,

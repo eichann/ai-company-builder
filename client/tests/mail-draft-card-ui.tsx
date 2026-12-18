@@ -11,6 +11,7 @@ import type { UIMessage } from 'ai'
 import '../src/i18n'
 import '../src/index.css'
 import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
+import { appCardMirroredElement } from '../src/features/chat/appCardViews'
 import { useAppStore } from '../src/stores/appStore'
 import { MAIL_DRAFT_PART_TYPE, type MailDraftCard } from '../shared/outbound-mail'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
@@ -20,7 +21,7 @@ useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュ�
 
 const SHOWN_HASH = `sha256:${'a1'.repeat(32)}`
 const draft: OutboundMailView = {
-  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 2, hash: SHOWN_HASH, channel: 'email', interactionId: null, from: 'sato@div.example',
+  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 2, hash: SHOWN_HASH, channel: 'email', interactionId: null, from: 'sato@div.example', byMe: true,
   to: [
     { ref: `r${'1'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'calendar', firstTime: true },
     { ref: `r${'2'.repeat(24)}`, email: 'yamaguchi@a-corp.example', name: '山口 花子', source: 'hubspot', firstTime: true },
@@ -54,6 +55,22 @@ const withFiles: OutboundMailView = {
   ],
 }
 const filesCard: MailDraftCard = { ...card, id: 'card-3', draft: withFiles }
+// A draft nobody changed for 90 days: the server removed its file's copy and says why (outbound-mail.md "Retention").
+const FILE_GONE_WHY = 'このファイルは、下書きが90日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。'
+const idleFiles: OutboundMailView = {
+  ...withFiles, id: 'outbound_message-9a9a9a9a9a9a9a9a', subject: '以前の資料のお送り', version: 2, hash: `sha256:${'f2'.repeat(32)}`,
+  attachments: [{ name: '古い提案書.pdf', size: 900_000, sha256: 'e'.repeat(64), bytesDeleted: true, bytesDeletedText: FILE_GONE_WHY }],
+}
+const idleFilesCard: MailDraftCard = { ...card, id: 'card-5', draft: idleFiles }
+// The same drawn before the copy was removed: the send is refused and the card reads the draft again.
+const staleFiles: OutboundMailView = {
+  ...idleFiles, id: 'outbound_message-8b8b8b8b8b8b8b8b', subject: '以前の資料のお送り（開いたまま）',
+  attachments: [{ name: '古い提案書.pdf', size: 900_000, sha256: 'e'.repeat(64), bytesDeleted: false }],
+}
+const staleFilesCard: MailDraftCard = { ...card, id: 'card-6', draft: staleFiles }
+// Another such card: 「開いて確かめる」 finds the copy gone and the card reads the draft again.
+const staleOpen: OutboundMailView = { ...staleFiles, id: 'outbound_message-7c7c7c7c7c7c7c7c', subject: '以前の資料のお送り（開こうとした）' }
+const staleOpenCard: MailDraftCard = { ...card, id: 'card-7', draft: staleOpen }
 const afterRemoval: OutboundMailView = { ...withFiles, version: 4, hash: `sha256:${'f1'.repeat(32)}`, attachments: [withFiles.attachments![0]] }
 // A colleague already sent this meeting's thank-you (outbound-mail.md "One send per source").
 const second: OutboundMailView = { ...draft, id: 'outbound_message-5e5e5e5e5e5e5e5e', subject: '商談のお礼（2通目）', cc: [], to: [draft.to[0]], linkCount: 0, awaitReply: undefined }
@@ -64,10 +81,20 @@ const EARLIER = {
 }
 
 const MANUAL = new URLSearchParams(location.search).get('manual') === '1'
+// `?mirrored=1`: the same cards drawn outside their consultation (とまり's 「頼んだこと」, stage 2c): the copy the history kept
+// says 下書き, the server knows better.
+const MIRRORED = new URLSearchParams(location.search).get('mirrored') === '1'
+/** Sent from the consultation since the card was kept: the server's record says so. */
+const sentElsewhere: OutboundMailView = { ...asking, state: 'sent', sentAt: '2026-11-05T06:51:00Z', providerMessageId: 'gm-x', version: 3 }
+/** Thrown away in the consultation since; and a draft the member throws away in the list. */
+const goneElsewhere: OutboundMailView = { ...asking, id: 'outbound_message-d1d1d1d1d1d1d1d1', subject: '捨てたお礼', state: 'discarded' }
+const goneHere: OutboundMailView = { ...asking, id: 'outbound_message-d2d2d2d2d2d2d2d2', subject: 'これから捨てるお礼', state: 'draft' }
+/** Still a draft when read; sent elsewhere before this card's press reaches the server (NOT_DRAFT, no draft in it). */
+let racedReads = 0
 const r = (n: string) => `r${n.repeat(24)}`
 const TAMURA = { ref: r('5'), email: 'tamura@a-sha.example', name: '田村 様', source: 'calendar' as const, firstTime: false }
 const mDraft: OutboundMailView = {
-  id: 'outbound_message-a1a1a1a1a1a1a1a1', state: 'draft', version: 1, hash: `sha256:${'b1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example',
+  id: 'outbound_message-a1a1a1a1a1a1a1a1', state: 'draft', version: 1, hash: `sha256:${'b1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'yamada@kensho-a.example', byMe: true,
   to: [TAMURA], cc: [{ ref: r('6'), email: 'takahashi@kensho-a.example', name: '高橋', source: 'member', firstTime: false }],
   subject: '本日の打ち合わせのお礼', body: 'A社 田村様\n\n本日はお時間をいただき、ありがとうございました。\nご相談いただいた研修の進め方は、来週中に見積とあわせてお送りします。\n\n引き続きよろしくお願いいたします。\n\n検証A社 営業部 山田\n',
   bodyDeleted: false, linkCount: 0, meetingId: 'meeting-a1a1a1a1a1a1a1a1', bundleId: null, sentAt: null, providerMessageId: null,
@@ -113,8 +140,29 @@ if (MANUAL) installElectronAPI({
     ? { success: false, offline: false, code: 'ALREADY_SENT_FOR_SOURCE', error: M_EARLIER.message, alreadySent: M_EARLIER }
     : { success: true, outcome: 'sent', draft: { ...mDraft, state: 'sent', sentAt: '2026-11-20T01:30:00Z', providerMessageId: 'gm-m' } }),
 })
+else if (MIRRORED) installElectronAPI({
+  getOutboundMail: async (_companyId, messageId) => {
+    if (messageId === asking.id) return { success: true, draft: sentElsewhere }
+    if (messageId === goneElsewhere.id) return { success: true, draft: goneElsewhere }
+    if (messageId === goneHere.id) return { success: true, draft: goneHere }
+    racedReads++
+    return { success: true, draft: racedReads === 1 ? draft : { ...draft, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-y', version: 3 } }
+  },
+  discardOutboundMail: async () => ({ success: true, draft: { ...goneHere, state: 'discarded' } }),
+  sendOutboundMail: async (_companyId, _messageId, hash) => {
+    report(hash, 'null')
+    return { success: false, offline: false, code: 'NOT_DRAFT', error: 'この下書きはもう送ったか、捨てたか、結果を確かめている途中です。' }
+  },
+})
 else installElectronAPI({
-  openOutboundMailAttachment: async (_companyId, _messageId, sha256) => { opened(sha256); return { success: true } },
+  getOutboundMail: async (_companyId, messageId) => (messageId === staleFiles.id || messageId === staleOpen.id
+    ? { success: true, draft: { ...(messageId === staleOpen.id ? staleOpen : staleFiles), attachments: idleFiles.attachments } }
+    : { success: false, offline: false, code: 'MAIL_NOT_FOUND', error: 'メールの下書きが見つかりません' }),
+  openOutboundMailAttachment: async (_companyId, messageId, sha256) => {
+    if (messageId === staleOpen.id) return { success: false, offline: false, code: 'ATTACHMENT_GONE', error: FILE_GONE_WHY }
+    opened(sha256)
+    return { success: true }
+  },
   removeOutboundMailAttachment: async (_companyId, _messageId, sha256, expectedVersion) => (
     sha256 === ESTIMATE && expectedVersion === withFiles.version
       ? { success: true, draft: afterRemoval }
@@ -125,6 +173,7 @@ else installElectronAPI({
       return { success: false, offline: false, code: 'ALREADY_SENT_FOR_SOURCE', error: `${EARLIER.message}。それでも送るときは、アプリを新しくしてから…`, alreadySent: EARLIER }
     }
     if (messageId === second.id) return { success: true, outcome: 'sent', draft: { ...second, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-3' } }
+    if (messageId === staleFiles.id) return { success: false, offline: false, code: 'ATTACHMENT_GONE', error: `${FILE_GONE_WHY}何も送っていません。` }
     if (messageId === withFiles.id) return { success: true, outcome: 'sent', draft: { ...afterRemoval, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-2' } }
     const shown = messageId === asking.id ? asking : draft
     return {
@@ -134,6 +183,18 @@ else installElectronAPI({
   },
 })
 
+// A colleague's Slack reply whose result is unknown, opened read-only by this member (audit H01–H03): never 「あなたとして」,
+// never asked to look in a thread that is not theirs, no 送られていた／送られていなかった (only its sender answers).
+const othersUnknownSlack: OutboundMailView = {
+  ...draft, id: 'outbound_message-0c0c0c0c0c0c0c0c', state: 'unknown', channel: 'slack', byMe: false, subject: '', to: [], cc: [],
+  interactionId: 'interaction-0c0c0c0c0c0c0c0c', meetingId: null, awaitReply: undefined, body: '承知しました。明日までにお送りします。',
+}
+const othersUnknownSlackCard: MailDraftCard = { ...card, id: 'card-others-slack', draft: othersUnknownSlack }
+// The member's own unknown mail on a card stored before the server said `byMe`: still theirs to answer.
+const storedUnknown: OutboundMailView = { ...draft, id: 'outbound_message-0d0d0d0d0d0d0d0d', state: 'unknown', subject: '前に保存したカード', awaitReply: undefined }
+delete storedUnknown.byMe
+const storedUnknownCard: MailDraftCard = { ...card, id: 'card-stored-unknown', draft: storedUnknown }
+
 const message: UIMessage = {
   id: 'm', role: 'assistant',
   parts: [
@@ -141,6 +202,11 @@ const message: UIMessage = {
     { type: 'text', text: 'お見積りのメールも用意しました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-2', data: askingCard },
     { type: 'text', text: '提案書を付けたメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-3', data: filesCard },
     { type: 'text', text: 'お礼メールをもう1通作りました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-4', data: secondCard },
+    { type: 'text', text: '前に作った提案書のメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-5', data: idleFilesCard },
+    { type: 'text', text: '開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-6', data: staleFilesCard },
+    { type: 'text', text: 'もう1枚、開いたままのカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-7', data: staleOpenCard },
+    { type: 'text', text: '同僚の Slack の返事です。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-8', data: othersUnknownSlackCard },
+    { type: 'text', text: '前に保存したカードです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-9', data: storedUnknownCard },
   ] as UIMessage['parts'],
 }
 
@@ -158,7 +224,16 @@ function Preview() {
   return (
     <main className="min-h-screen bg-white p-8 text-gray-900 dark:bg-zinc-900 dark:text-zinc-100">
       <p className="mb-4 text-xs text-gray-500">表示確認用の人工データ。本番のメールは送りません。</p>
-      <section className="mx-auto max-w-xl"><AssistantMessageParts parts={(MANUAL ? manualMessage : message).parts} isStreaming={false} markdown /></section>
+      {MIRRORED
+        ? <section aria-label="頼んだことのカード" className="mx-auto max-w-xl">
+          {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: askingCard }, 'm1')}
+          {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: card }, 'm2')}
+          {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: { ...card, id: 'gone-1', draft: { ...goneElsewhere, state: 'draft' } } }, 'm4')}
+          {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: { ...card, id: 'gone-2', draft: goneHere } }, 'm5')}
+          {/* A kind not mirrorable is never drawn outside its consultation, whoever asks. */}
+          <div data-not-mirrorable>{appCardMirroredElement({ type: 'data-settle-proposal', data: { id: 's1', companyId: 'co-preview', conversationId: 'conv-1', items: [{ recordId: 'task-0000aa', action: 'complete', label: '完了にする', version: 1 }], at: '2026-12-04T00:00:00.000Z' } }, 'm3')}</div>
+        </section>
+        : <section className="mx-auto max-w-xl"><AssistantMessageParts parts={(MANUAL ? manualMessage : message).parts} isStreaming={false} markdown /></section>}
       {received !== null && <p aria-label="受け取った印">{received}</p>}
       {awaited !== null && <p aria-label="受け取った返事待ち">{awaited}</p>}
       {files !== null && <p aria-label="受け取ったファイル">{files}</p>}

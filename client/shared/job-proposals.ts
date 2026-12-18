@@ -323,5 +323,13 @@ export function readSetWatchChoice(v: unknown): SetWatchChoice | null {
   return { trigger: c.trigger, skill: run, readSkills: all }
 }
 
-/** A member's 「定期の仕事の案」. The app's card kind (app-card.ts). */
-export const JOB_PROPOSAL_CARD = appCardKind({ partType: JOB_PROPOSAL_PART_TYPE, idPrefix: 'job-proposal', field: 'jobProposals', read: readJobProposalCardRef })
+/**
+ * A member's 「定期の仕事の案」. The app's card kind (app-card.ts). Mirrorable (とまり's 「頼んだこと」, stage 2c, owner
+ * 2026-12-04 夜): the card reads the candidate from the server whenever shown (one store per window, jobProposalStore.ts),
+ * an answer that did not come is read again, never sent again (unknownResult.ts); submit is answered once and revise is a
+ * compare-and-set on the fingerprint, inside the write (server/tests/integration/job-proposals.test.ts 「the same
+ * candidate submitted twice at once…」, 「two changes sent at once from the same card…」, 「an old fingerprint is
+ * refused…」, 「a discard or a lost right while a change awaits…」; client src/shared/lib/jobProposalStore.test.ts,
+ * src/features/chat/unknownResult.test.ts).
+ */
+export const JOB_PROPOSAL_CARD = appCardKind({ partType: JOB_PROPOSAL_PART_TYPE, idPrefix: 'job-proposal', field: 'jobProposals', read: readJobProposalCardRef, mirrorable: true })

@@ -3,13 +3,13 @@
 // Pure data: today's panel and a later frame (段5: a destination with tabs) read the same list.
 
 export type SettingsSectionId =
-  | 'mine' | 'jobs' | 'input'
+  | 'records' | 'mine' | 'jobs' | 'input'
   | 'tools' | 'google' | 'slack' | 'browser' | 'ownkeys'
   | 'absences'
   | 'sync' | 'autosync'
   | 'gitignore' | 'envkeys' | 'aienv'
 
-export type SettingsGroupId = 'ai' | 'services' | 'notices' | 'files' | 'advanced'
+export type SettingsGroupId = 'screen' | 'ai' | 'services' | 'notices' | 'files' | 'advanced'
 
 /** What a company or member must have for a section to show (nothing = always). */
 type Needs = 'sharedFolder' | 'browserSites'
@@ -29,6 +29,10 @@ export interface SettingsGroup {
 }
 
 export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
+  // 「使う記録」 (design 「左レールと記録のオンオフ」 §4): what the member's screen shows.
+  { id: 'screen', label: '画面', items: [
+    { id: 'records', label: '使う記録' },
+  ] },
   { id: 'ai', label: 'AI', items: [
     { id: 'mine', label: 'AI に任せること' },
     { id: 'jobs', label: '定期の仕事' },
@@ -76,14 +80,6 @@ export function shownSectionIds(ctx: SettingsContext): SettingsSectionId[] {
 /** The section to open: the one asked for when this member sees it, else 「AI に任せること」. */
 export function sectionToOpen(asked: SettingsSectionId | undefined, ctx: SettingsContext): SettingsSectionId {
   return asked && shownSectionIds(ctx).includes(asked) ? asked : 'mine'
-}
-
-export function sectionLabel(id: SettingsSectionId): string {
-  for (const group of SETTINGS_GROUPS) {
-    const item = group.items.find(x => x.id === id)
-    if (item) return item.label
-  }
-  return id
 }
 
 export function groupOf(id: SettingsSectionId): SettingsGroupId | null {

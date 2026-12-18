@@ -11,6 +11,8 @@
 
 import * as z from 'zod/mini'
 
+import { MAIL_VISIBILITY_LEVELS } from '../../../shared/core/mail-visibility'
+import type { MailVisibilityView } from '../../../shared/types/mail-visibility'
 import type { AbsenceCreated, MemberAbsencesView } from '../../../shared/types/absences'
 import type {
   AgentEventPage,
@@ -32,7 +34,7 @@ import type { FeaturesView } from '../../../shared/types/features'
 import type { CoreConnectorsView } from '../../../shared/types/core-connectors'
 import type { GoogleAdminView, GoogleRelayAdminView } from '../../../shared/types/google'
 import type { MemberGroup, MemberGroupsView } from '../../../shared/types/groups'
-import type { OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
+import type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorksPage } from '../../../shared/types/outside-works'
 import type { WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
 import type { InboxSettingsView } from '../../../shared/types/inbox'
 import type { JobList, JobOccurrenceView, JobRetryResult, JobView } from '../../../shared/types/jobs'
@@ -44,6 +46,8 @@ import type {
   ImportReport,
   PluginDetail,
   PluginListItem,
+  PluginAudiencePreview,
+  PluginAudienceView,
   PluginMappingCheck,
   PluginRolesView,
   PluginStepSkillsView,
@@ -62,7 +66,8 @@ import type { SecurityAlertSettings, SecurityAlertView, SecurityAlertsView } fro
 import type { InsightCountsAnswer } from '../../../shared/types/insights'
 import type { ShelfListView, ShelfPublishResult, ShelfRequestContent, ShelfRequestDecided, ShelfRequestsView, ShelfVersionsView } from '../../../shared/types/skill-shelf'
 import type { SlackAdminView } from '../../../shared/types/slack'
-import type { DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+import type { DepartmentBelonging, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+import type { RecordSwitchDefaults, RecordUseView, RequiredWorkView } from '../../../shared/types/record-switches'
 import type {
   Capabilities,
   ClientActivity,
@@ -247,6 +252,8 @@ export const adminHomeSchema: z.ZodMiniType<AdminHome> = z.looseObject({
     securityAlerts: z.optional(z.array(securityAlertSchema)),
     // Absent from a server before the holding place's review (private-folders.md "Holding: review").
     holding: z.optional(z.looseObject({ waiting: z.number(), expiringSoon: z.number() })),
+    // Absent from a server before 所属なし (design 4-3).
+    withoutDepartment: z.optional(z.array(z.looseObject({ userId: str, name: z.nullable(str), email: z.nullable(str) }))),
   }),
   counts: z.looseObject({ members: z.number(), departments: z.number() }),
 })
@@ -354,6 +361,8 @@ export const departmentStatsSchema = topLevel<{ files: number; folders: number; 
 export const managersSchema = topLevel<{ managers: DepartmentManager[] }>({ managers: list })
 export const skillEditorsSchema = topLevel<SkillEditors>({ everyone: bool, company: list, departments: list })
 export const departmentMembersSchema = topLevel<DepartmentMembersView>({ members: list, canEdit: bool })
+export const departmentMembershipsSchema = topLevel<DepartmentMembershipsView>({ members: list, withoutDepartment: list, mayChange: z.optional(list) })
+export const departmentBelongingSchema = topLevel<DepartmentBelonging>({ userId: str, departmentIds: list })
 
 // The AI action log, sandbox and emergency stop
 export const agentEventPageSchema = topLevel<AgentEventPage>({ events: list, nextCursor: nullableStr })
@@ -400,11 +409,22 @@ export const agentStopSchema = topLevel<AgentStopView>({ active: list, history: 
 // 「もう一方の AI に聞く」 (shared/types/second-opinion.ts)
 export const secondOpinionSchema = topLevel<SecondOpinionView>({ allowed: bool, updatedAt: nullableStr, updatedByName: nullableStr })
 
+// 「送ったメールを見られる人」 (shared/types/mail-visibility.ts)
+export const mailVisibilitySchema = topLevel<MailVisibilityView>({ level: z.enum(MAIL_VISIBILITY_LEVELS), updatedAt: nullableStr, updatedByName: nullableStr })
+
 // 「記録とやることの一覧を使う」 (shared/types/records.ts)
 export const recordSettingsSchema = topLevel<RecordSettings>({ enabled: bool, updatedAt: nullableStr })
 
 // 「使う機能」 (shared/types/features.ts)
 export const featuresSchema = topLevel<FeaturesView>({ features: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr })
+// 「使う記録」's company 最初の値 (shared/types/record-switches.ts); `following` only for owners / admins.
+export const recordSwitchDefaultsSchema = topLevel<RecordSwitchDefaults>({
+  defaults: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr, following: z.optional(obj), members: z.optional(z.number()),
+})
+// 会社が必須にする仕事 (shared/types/record-switches.ts RequiredWorkView).
+export const requiredWorkSchema = topLevel<RequiredWorkView>({ work: list })
+// 「使う機能」's one choice: both views after it (shared/types/record-switches.ts RecordUseView).
+export const recordUseSchema = topLevel<RecordUseView>({ features: featuresSchema, defaults: recordSwitchDefaultsSchema })
 
 // Tasks, inbox and absences
 export const taskSettingsSchema = topLevel<TaskSettingsView>({
@@ -426,7 +446,8 @@ export const webhookEndpointSchema = topLevel<WebhookEndpointView>({
 })
 export const webhookCreatedSchema = topLevel<WebhookEndpointCreated>({ endpoint: obj, secret: str })
 export const outsideWorkRoutesSchema = topLevel<{ routes: OutsideWorkRouteView[] }>({ routes: list })
-export const outsideWorksSchema = topLevel<{ works: OutsideWorkView[] }>({ works: list })
+export const outsideWorksSchema = topLevel<OutsideWorksPage>({ works: list, nextBefore: z.optional(nullableStr) })
+export const outsideWorkCountsSchema = topLevel<OutsideWorkCountsView>({ days: list, kinds: list })
 export const groupDeletedSchema = topLevel<{ deleted: true }>({ deleted: bool })
 
 // 定期の仕事 (shared/types/jobs.ts)
@@ -452,7 +473,7 @@ export const jobListSchema = topLevel<JobList>({ stopped: z.boolean(), canManage
 export const jobOccurrencesSchema = topLevel<{ occurrences: JobOccurrenceView[] }>({ occurrences: z.array(z.unknown()) })
 export const jobsStopSchema = topLevel<{ stopped: boolean }>({ stopped: z.boolean() })
 // An event-triggered job's start record (jobs.md "Event-triggered jobs"): the records the admin reads, from the query.
-export const jobStartChoicesSchema = topLevel<RecordQueryResult>({ total: z.number(), records: z.array(z.unknown()) })
+export const jobStartChoicesSchema = topLevel<RecordQueryResult>({ total: z.number(), records: z.array(z.unknown()), more: z.optional(z.literal(true)) })
 // 「もう一度」 (jobs.md, B PR 5b)
 export const jobRetrySchema = topLevel<JobRetryResult>({ occurrence: obj })
 export const jobReconcileSchema = topLevel<{ occurrenceId: string }>({ occurrenceId: str })
@@ -474,13 +495,15 @@ export const shelfRequestDecidedSchema = topLevel<ShelfRequestDecided>({ request
 
 // API keys, plugins and connectors
 export const brokerSchema = topLevel<BrokerView>({
-  status: obj, settings: obj, services: list, keys: list, departments: list, history: list, check: z.optional(obj),
+  status: obj, settings: obj, services: list, keys: list, departments: list, history: list, check: z.optional(obj), createdKeyId: z.optional(z.string()),
 })
 export const pluginListSchema = topLevel<{ plugins: PluginListItem[] }>({ plugins: list })
 export const pluginSchema = topLevel<PluginDetail>({
   plugin: obj, mapping: nullableObj, mappingVersions: list, policies: list, labels: obj,
   mappingErrors: list, autoAcknowledgements: list, history: list, readScope: obj,
 })
+export const pluginAudienceSchema = topLevel<PluginAudienceView>({ chosen: bool, revision: num, subjects: list, records: num, cannotReadFolder: list })
+export const pluginAudiencePreviewSchema = topLevel<PluginAudiencePreview>({ records: num, gained: obj, cannotReadFolder: list })
 export const pluginMappingCheckSchema = topLevel<PluginMappingCheck>({ reachable: bool, reason: nullableStr, objects: obj, checkedAt: str })
 export const importReportSchema = topLevel<ImportReport>({ status: str, reason: nullableStr, objects: obj, startedAt: str, finishedAt: str })
 export const connectionRenewSchema = topLevel<{ connectionId: string }>({ connectionId: str })

@@ -4,7 +4,6 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import { type AuthUser } from '../lib/auth'
 import { clientIdentityFromHeaders, receivePackSucceeded } from '../lib/client-activity'
-import { agentConfigRuleApplies, skillFileRuleApplies } from '../lib/client-version'
 import { REPOS_DIR } from '../lib/config'
 import { services } from '../composition'
 import { preparePushCheck, scrubPushCheckEnv, type PreparedPushCheck } from '../lib/git-server'
@@ -21,6 +20,7 @@ import {
 import { logError } from '../lib/error-log'
 import { timeGitProcess } from '../lib/git-exec'
 import { ownCredential } from './guard-tags'
+import { pushRefusalOf, SERVER_DISK_LOW_STATUS, SERVER_DISK_LOW_TEXT } from '../../shared/core/push-limits'
 
 /** git sends the member's session token as the Basic-auth password (accounts.bySessionToken), not a cookie. */
 const SMART_HTTP_AUTH = 'Basic auth carrying the member\'s session token'
@@ -95,8 +95,12 @@ async function handleGitCgi(
   // ACB_PUSH_POLICY / ACB_INTERNAL_PUSH select how the hook checks write
   // permission; only this request (below) may decide them.
   scrubPushCheckEnv(inherited)
+  // git's messages in English whatever the host's locale: the app and the push-limit notice recognise git's own
+  // words for a pack over the size limit (shared/core/push-limits.ts), printed before the hook (which pins C) runs.
+  delete inherited.LANGUAGE
   const cgiEnv: Record<string, string> = {
     ...inherited,
+    LC_ALL: 'C',
     GIT_PROJECT_ROOT: REPOS_DIR,
     GIT_HTTP_EXPORT_ALL: '1',
     PATH_INFO: pathInfo,
@@ -146,6 +150,9 @@ async function handleGitCgi(
     ['pack.threads', '1'],
     ['pack.deltaCacheSize', '128m'],
     ['core.bigFileThreshold', '16m'],
+    // One push's size limit (push-check.md "Limits on receiving"): git counts what it reads (chunked uploads
+    // included), stops there and lands nothing. Set on every request, so no receive-pack runs without it.
+    ['receive.maxInputSize', String(services.pushLimits.maxPushBytes())],
   ]
   cgiEnv.GIT_CONFIG_COUNT = String(gitConfigs.length)
   gitConfigs.forEach(([key, value], i) => {
@@ -397,6 +404,16 @@ async function handleGitCgi(
 // Route handlers
 // ============================================================================
 
+/**
+ * The server's disk under its floor (push-check.md "Limits on receiving"): no push is received, before git starts —
+ * on the advertisement a push begins with (git shows the text as `remote: …`) and on the upload itself. The status is
+ * what the app recognises (shared/core/push-limits.ts); the owners / admins are told by the service.
+ */
+async function refusedForDisk(companyId: string): Promise<Response | null> {
+  if (await services.pushLimits.roomToReceive(companyId)) return null
+  return new Response(`${SERVER_DISK_LOW_TEXT}\n`, { status: SERVER_DISK_LOW_STATUS, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+}
+
 // Extract companyId from repo param (e.g. "97dfe9kimy5cnl5crh87e.git" -> "97dfe9kimy5cnl5crh87e")
 function extractCompanyId(repo: string): string {
   return sanitizeCompanyId(repo.replace(/\.git$/, ''))
@@ -444,7 +461,7 @@ function authAndAuthorize(c: { req: { raw: Request; header: (name: string) => st
 // For a scope repository (`scopePath` set) the checker evaluates every pushed
 // path as `<scopePath>/<path>`; for the company repository it also refuses
 // changes under private folders' paths ([RESERVED_PATH]).
-function pushCheckFor(companyId: string, userId: string, clientVersion: string | null | undefined, scopePath?: string): PreparedPushCheck {
+function pushCheckFor(companyId: string, userId: string, scopePath?: string): PreparedPushCheck {
   try {
     // The pusher's membership (checked before this runs); without one, no snapshot (fail closed).
     const member = services.access.memberOf(companyId, userId)
@@ -462,9 +479,6 @@ function pushCheckFor(companyId: string, userId: string, clientVersion: string |
       managedFolders,
       // Skill files: also for the people on 「Skill を直せる人」.
       skillEditing: services.permissionViews.skillEditing(companyId, userId),
-      appPredatesSkillRule: !skillFileRuleApplies(clientVersion),
-      // The rest of .claude/ and .agents/ (default-deny): not for an app that would loop on it.
-      appPredatesAgentConfigRule: !agentConfigRuleApplies(clientVersion),
     })
   } catch (err) {
     logError('git-http', 'cannot build the push permission snapshot', err)
@@ -506,6 +520,8 @@ function trackActivity(
           if (member) services.records.afterPush(member)
           try { afterAccepted?.() } catch (err) { logError('git-http', 'after-push step failed', err) }
         } else {
+          // Over the size limit (git's own words in the answer): the owners / admins are told.
+          if (body && pushRefusalOf(body.toString('latin1')) === 'push_too_large') services.pushLimits.refusedTooLarge(companyId, userId)
           // Rejected (or unproven): record any pre-receive hook sections it
           // printed. Deferred and non-throwing — see services/push-rejections.ts.
           services.pushRejections.observe(companyId, userId, body)
@@ -525,6 +541,10 @@ gitHttpRoute.get('/:repo/info/refs', ownCredential(SMART_HTTP_AUTH), async (c) =
   const service = c.req.query('service')
   if (!service || !['git-upload-pack', 'git-receive-pack'].includes(service)) {
     return c.text('Invalid service', 400)
+  }
+  if (service === 'git-receive-pack') {
+    const refused = await refusedForDisk(companyId)
+    if (refused) return refused
   }
 
   // A fetch that finds nothing new stops after this advertisement (no
@@ -548,6 +568,8 @@ gitHttpRoute.post('/:repo/git-receive-pack', ownCredential(SMART_HTTP_AUTH), asy
   const result = authAndAuthorize(c)
   if (result instanceof Response) return result
   const { user, companyId, role } = result
+  const refused = await refusedForDisk(companyId)
+  if (refused) return refused
 
   // What the checker accepted, read before its temp dir goes (cleanup runs before the observer).
   let accepted: string | null = null
@@ -559,7 +581,7 @@ gitHttpRoute.post('/:repo/git-receive-pack', ownCredential(SMART_HTTP_AUTH), asy
   // Registered BEFORE the snapshot: creating a private folder waits for every
   // push whose snapshot may predate its reservation (lib/private-folders.ts).
   const endPush = beginCompanyPush(companyId)
-  const check = pushCheckFor(companyId, user.id, clientIdentityFromHeaders((n) => c.req.header(n)).version)
+  const check = pushCheckFor(companyId, user.id)
   const pushCheck: PreparedPushCheck = {
     env: check.env,
     cleanup: () => {
@@ -651,6 +673,10 @@ gitHttpRoute.get('/:company/scopes/:repo/info/refs', ownCredential(SMART_HTTP_AU
   }
   const r = authAndAuthorizeScope(c, service === 'git-receive-pack' ? 'write' : 'read')
   if (r instanceof Response) return r
+  if (service === 'git-receive-pack') {
+    const refused = await refusedForDisk(r.companyId)
+    if (refused) return refused
+  }
   const observer = trackActivity(c, r.user.id, r.companyId, service === 'git-upload-pack' ? 'fetch' : 'other')
   return handleGitCgi(c, r.user, r.role, `${r.repoPathInfo}/info/refs`, 'GET', observer)
 })
@@ -665,12 +691,14 @@ gitHttpRoute.post('/:company/scopes/:repo/git-upload-pack', ownCredential(SMART_
 gitHttpRoute.post('/:company/scopes/:repo/git-receive-pack', ownCredential(SMART_HTTP_AUTH), async (c) => {
   const r = authAndAuthorizeScope(c, 'write')
   if (r instanceof Response) return r
+  const refused = await refusedForDisk(r.companyId)
+  if (refused) return refused
   // Being made public (lib/private-folders.ts): its contents are moving into
   // the company repository; a push now would be lost.
   if (isScopeClosing(r.scope.id) || !beginScopePush(r.scope.id)) {
     return new Response('This folder is being changed; try again shortly', { status: 503 })
   }
-  const check = pushCheckFor(r.companyId, r.user.id, clientIdentityFromHeaders((n) => c.req.header(n)).version, r.scope.path)
+  const check = pushCheckFor(r.companyId, r.user.id, r.scope.path)
   let ended = false
   const pushCheck: PreparedPushCheck = {
     env: check.env,

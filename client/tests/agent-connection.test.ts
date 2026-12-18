@@ -38,6 +38,14 @@ test('resume, effort and spawn are confined to Claude connection; title has no r
   assert.equal(typeof chat.options.spawnClaudeCodeProcess, 'function')
 })
 
+// The provider keeps only the head of a longer tool result (its default is 10,000): a failed command's last line — a
+// traceback's, a relay's `[ACB_GOOGLE_GRANT:…]` — was gone before the app's own limits, which keep the end (ui-stream-limits.ts).
+test('a chat turn lets the provider hand on tool results up to what the CLI shows the AI', () => {
+  const { connection, read } = capture()
+  connection.createChatModel({ workingDirectory: '/project' })
+  assert.equal(read().options.maxToolResultSize, 32_000)
+})
+
 test('progress summaries and the SDK message tap are on only when the chat server listens', async () => {
   const { connection, read } = capture()
   connection.createChatModel({ workingDirectory: '/project' })
@@ -129,11 +137,25 @@ test('an unattended step keeps its bare prompt: no preset, even when standing in
   assert.equal(read().options.settings?.includeGitInstructions, undefined)
 })
 
+// Measured 2026-12-17 (CLI 2.1.347): left to the default, Opus 5.5 sends its thinking `omitted` — an empty block — and
+// every reply showed 「考えたこと」 folds with nothing inside. As a setting: the SDK's `thinking.display` becomes a flag a
+// CLI before 2.1.94 refuses at start (measured on 2.1.76).
+test('a consultation asks for its thinking summarized, never through a flag an older CLI refuses; an unattended step keeps the CLI default', () => {
+  const { connection, read } = capture()
+  connection.createChatModel({ workingDirectory: '/project' })
+  assert.equal(read().options.settings?.showThinkingSummaries, true)
+  assert.equal(read().options.thinking, undefined)
+  assert.equal(read().options.sdkOptions?.thinking, undefined)
+  connection.createChatModel({ workingDirectory: '/project', unattended: { builtinTools: [] } })
+  assert.equal(read().options.settings?.showThinkingSummaries, undefined)
+})
+
 // 「とまりが覚え直すまでの長さ」 (とまり design §4-4, T3; chat-and-agents.md "How long とまり remembers").
 test('an ordinary consultation passes no compaction setting: the CLI keeps its own default', () => {
   const { connection, read } = capture()
   connection.createChatModel({ workingDirectory: '/project' })
-  assert.equal(read().options.settings, undefined)
+  assert.equal(read().options.settings?.autoCompactWindow, undefined)
+  assert.equal(read().options.settings?.autoCompactEnabled, undefined)
   connection.createChatModel({ workingDirectory: '/project', standingInstructions: 'x' })
   assert.equal(read().options.settings.autoCompactWindow, undefined)
   assert.equal(read().options.settings.autoCompactEnabled, undefined)

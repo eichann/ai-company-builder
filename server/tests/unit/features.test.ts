@@ -34,6 +34,7 @@ import { createBundleKinds } from '../../src/services/bundle-kinds'
 import type { Member } from '../../src/services/access'
 import { noticeTurnedOff } from '../../../shared/core/features'
 import type { MeetingRecordsReader } from '../../src/ports/meeting-records'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-01T00:00:00.000Z'
 let conn: Database.Database
@@ -99,8 +100,9 @@ beforeEach(() => {
     files: { appendHistoryLine: async () => true, fileAtCommit: async () => false },
     managedFolders: () => [],
     featureOff: typeOff,
+    concerned: concernedOver(source),
   })
-  records = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} }, features: co => features.of(co) })
+  records = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} }, features: co => features.of(co), concerned: concernedOver(source) })
   writer = createServiceRecordWriter({ ...base, featureOff: typeOff })
   decisions = createDecisionService({
     companyData: source, writer, ids,
@@ -276,6 +278,7 @@ describe('the clock and the notices', () => {
       push: () => {},
       roleOf: (_c, u) => (PEOPLE.includes(u) ? 'member' : null),
       noticeOff: (co, kind, type) => noticeTurnedOff(features.of(co), kind, type),
+      concerned: concernedOver(source),
     })
     const id = waitingReplyRequest('2026-11-30')
     const change = (version: number): RecordChange => ({
@@ -301,6 +304,7 @@ describe('the clock and the notices', () => {
 
 describe('会議 and プロジェクト in the minutes service and bundle kinds', () => {
   let calendarReads: number
+  let notSuggested: string[] = []
   function minutesService() {
     calendarReads = 0
     const reader = {
@@ -313,6 +317,7 @@ describe('会議 and プロジェクト in the minutes service and bundle kinds'
       members: () => [{ userId: 'u-alice', email: 'alice@example.com', name: 'alice', role: 'member' }],
       enabled: co => features.isOn(co, 'meetings'),
       projectsOn: co => features.isOn(co, 'projects'),
+      typesNotSuggested: () => new Set(notSuggested),
     })
   }
 
@@ -342,6 +347,10 @@ describe('会議 and プロジェクト in the minutes service and bundle kinds'
     ok(await engine.act(m('u-alice'), AI, made.record.id, 'start_reading', { expectedVersion: 1 }))
     ok(await engine.act(m('u-alice'), AI, made.record.id, 'finish_reading', { expectedVersion: 2, args: { summary_text: 'まとめ' } }))
     expect(ok(minutes.bundleQuestions(m('u-alice'))).questions.map(q => q.recordId)).toEqual([made.record.id])
+    // The only kind is one never suggested to them: no question either.
+    notSuggested = ['project']
+    expect(ok(minutes.bundleQuestions(m('u-alice'))).questions).toEqual([])
+    notSuggested = []
     turnOff('projects')
     expect(ok(minutes.bundleQuestions(m('u-alice'))).questions).toEqual([])
 

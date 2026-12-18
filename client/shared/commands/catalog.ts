@@ -37,6 +37,8 @@ export const COMMANDS = defineCommands([
         step: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
       }).optional()
         .describe('A business plugin\'s person step it was started from (plugin-steps.md): its AI\'s plugin power stays that step\'s'),
+      skill: z.object({ path: z.string().min(1).max(1024) }).optional()
+        .describe('The Skill chosen to run, by its company-relative place (chosen-skill.ts): `/<name>` then means exactly that one'),
     }),
     target: { arg: 'pane', area: 'chat' },
   },
@@ -156,8 +158,7 @@ export const COMMANDS = defineCommands([
     args: z.object({ recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/) }),
   },
   {
-    // Shows one of the inbox's cards (a mail draft to check, an approval, a 「連絡」) where the inbox shows its cards: beside its
-    // list (classic) or as the middle's one card tab (destination frame). Only a view: every press is the card's own (気づき D5).
+    // Shows one of the inbox's cards (a mail draft to check, an approval, a 「連絡」) as the middle's one card tab. Only a view: every press is the card's own (気づき D5).
     id: 'card.open', title: '受け箱のカードを開く', class: 'view',
     args: z.object({
       kind: z.enum(['mail', 'approval', 'contact']).describe('Which card: a mail draft, an approval request, a 連絡'),
@@ -204,9 +205,9 @@ export const COMMANDS = defineCommands([
     args: z.object({}), keybinding: { key: 'mod+b', area: 'app' },
   },
   {
-    // ⌘J as in VS Code: no editor or composer of the app binds it (CodeMirror has no Mod-j). Does nothing
-    // while no feature gives the bottom panel content (BottomPanel.tsx).
-    id: 'layout.toggleBottom', title: '下のパネルを開く・閉じる', class: 'view',
+    // ⌘J as in VS Code: no editor or composer of the app binds it (CodeMirror has no Mod-j). It chooses 受け箱 (the bottom
+    // panel it once opened is gone; the id stays, as kept shortcuts name it). Does nothing while there is no inbox.
+    id: 'layout.toggleBottom', title: '受け箱を開く', class: 'view',
     args: z.object({}), keybinding: { key: 'mod+j', area: 'app' },
   },
   // Working through a list one item after another (tasks-ui.md "Working through a list"): the やること list, a 案件's
@@ -245,7 +246,7 @@ export const COMMANDS = defineCommands([
     args: z.object({}), keybinding: { key: 'mod+p', area: 'app' },
   },
   {
-    // 今日のフォルダ (<department>/.personal/inbox/日付別/YYYY/YYYYMMDD): its department's files, the folder
+    // 今日のフォルダ (<department>/.personal/<the member's shape>, today-folder.ts): its department's files, the folder
     // shown in the tree; made when missing. Only this computer is touched (never synced), hence local.
     id: 'files.openToday', title: '今日のフォルダを開く', class: 'local',
     args: z.object({}), keybinding: { key: 'mod+shift+t', area: 'app' },

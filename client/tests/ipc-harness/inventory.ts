@@ -23,6 +23,28 @@ import * as electronFake from './fake-electron.ts'
 const CLIENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 /** The IPC contract: channel types and window.electronAPI (ElectronAPI). */
 export const CONTRACT_FILE = 'shared/ipc-contract.ts'
+/** Area files whose interfaces the contract's composites may extend (read when the folder exists). */
+export const CONTRACT_AREA_DIR = 'shared/ipc'
+
+/** Every file of the contract: CONTRACT_FILE, then CONTRACT_AREA_DIR's `*.ts` in name order. */
+export function contractFiles(): string[] {
+  const dir = path.join(CLIENT, CONTRACT_AREA_DIR)
+  const areas = fs.existsSync(dir)
+    ? fs.readdirSync(dir).filter(n => n.endsWith('.ts') && !n.endsWith('.d.ts')).sort().map(n => `${CONTRACT_AREA_DIR}/${n}`)
+    : []
+  return [CONTRACT_FILE, ...areas]
+}
+
+/**
+ * The interfaces CONTRACT_FILE exports that make up the contract, with the
+ * channel kind their members list (null: ElectronAPI, window.electronAPI).
+ * Each may `extends` interfaces of the contract's files (areas); their
+ * members are recorded under the composite's name, so moving a member from
+ * the composite into an area it extends changes no inventory line.
+ */
+export const CONTRACT_COMPOSITES: Record<string, keyof ContractChannels | null> = {
+  IpcInvokeChannels: 'invoke', IpcSendChannels: 'send', IpcSyncChannels: 'sync', IpcEventChannels: 'events', ElectronAPI: null,
+}
 
 /**
  * Main-process files that register IPC handlers or send to the window:
@@ -56,11 +78,12 @@ export interface Inventory {
   }
   preload: Record<string, { calls: string[]; declared: string | null }>
   /**
-   * shared/ipc-contract.ts: the channels it lists per kind, and every type it
-   * exports as written (a change to a payload's shape shows up here). An
-   * interface is recorded per member (`Name.member`, plus `Name` for its
-   * heading), so two branches adding different channels change different
-   * entries instead of the same long line.
+   * The contract's files (contractFiles): the channels it lists per kind, and
+   * every type they export as written (a change to a payload's shape shows up
+   * here). An interface is recorded per member (`Name.member`, plus `Name` for
+   * its heading), so two branches adding different channels change different
+   * entries instead of the same long line; a composite's members (those of
+   * the areas it extends included) under the composite's name.
    */
   contract: {
     channels: ContractChannels
@@ -82,34 +105,166 @@ export interface Inventory {
 
 export interface ContractChannels { invoke: string[]; send: string[]; sync: string[]; events: string[] }
 
-/** The channel names (members) of the contract's channel interfaces, and its exported types' text. */
-export function contractFromSource(): Inventory['contract'] {
-  const source = parse(CONTRACT_FILE)
-  const kinds: Record<string, keyof ContractChannels> = {
-    IpcInvokeChannels: 'invoke', IpcSendChannels: 'send', IpcSyncChannels: 'sync', IpcEventChannels: 'events',
+/** The contract's files (absolute paths), the composite's file first. */
+const contractPaths = () => contractFiles().map(rel => path.join(CLIENT, rel))
+
+const programs = new Map<string, ts.Program>()
+/** One compiler program over the contract's files (cached per file list). */
+function contractProgram(files: string[]): ts.Program {
+  const key = files.join('\n')
+  let program = programs.get(key)
+  if (!program) {
+    program = ts.createProgram(files, {
+      strict: true, noEmit: true, skipLibCheck: true,
+      target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    })
+    // Binding sets the parent pointers getText() and getSourceFile() walk.
+    program.getTypeChecker()
+    programs.set(key, program)
   }
+  return program
+}
+
+const isExported = (statement: ts.Statement) =>
+  ts.canHaveModifiers(statement) && !!ts.getModifiers(statement)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+
+/**
+ * Each composite (CONTRACT_COMPOSITES) → the interface declarations whose
+ * members are its own: its declarations in the first file, then every
+ * interface they `extends`, depth first, each once. A base must be an
+ * interface declared in one of the contract's files and may belong to one
+ * composite only; anything else throws, so no member is read past silently.
+ */
+export function compositeDeclarations(files: string[] = contractPaths()): Map<string, ts.InterfaceDeclaration[]> {
+  const program = contractProgram(files)
+  const checker = program.getTypeChecker()
+  const inContract = new Set(files.map(f => program.getSourceFile(f)).filter(Boolean))
+  const main = program.getSourceFile(files[0])
+  if (!main) throw new Error(`Cannot read ${files[0]}`)
+  const owner = new Map<ts.InterfaceDeclaration, string>()
+  const out = new Map<string, ts.InterfaceDeclaration[]>()
+  const where = (node: ts.Node) => path.relative(CLIENT, node.getSourceFile().fileName)
+  for (const composite of Object.keys(CONTRACT_COMPOSITES)) {
+    const own = main.statements.filter((s): s is ts.InterfaceDeclaration =>
+      ts.isInterfaceDeclaration(s) && s.name.text === composite && isExported(s))
+    if (own.length === 0) throw new Error(`${where(main)} exports no interface ${composite}`)
+    const family: ts.InterfaceDeclaration[] = []
+    const visit = (declaration: ts.InterfaceDeclaration) => {
+      if (family.includes(declaration)) return
+      const other = owner.get(declaration)
+      if (other) throw new Error(`${declaration.name.text} (${where(declaration)}) is part of both ${other} and ${composite}`)
+      owner.set(declaration, composite)
+      family.push(declaration)
+      for (const clause of declaration.heritageClauses ?? []) {
+        for (const base of clause.types) {
+          let symbol = checker.getSymbolAtLocation(base.expression)
+          if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol)
+          const bases = (symbol?.declarations ?? []).filter(ts.isInterfaceDeclaration)
+          if (bases.length === 0 || bases.length !== symbol?.declarations?.length || bases.some(b => !inContract.has(b.getSourceFile()))) {
+            throw new Error(`${composite}: ${declaration.name.text} extends ${base.getText()}, which is not an interface of the contract's files (${files.map(f => path.relative(CLIENT, f)).join(', ')})`)
+          }
+          bases.forEach(visit)
+        }
+      }
+    }
+    own.forEach(visit)
+    out.set(composite, family)
+  }
+  return out
+}
+
+/**
+ * A member's name as the compiler keys it: `foo`, `'foo'`, `"foo"` and
+ * `['foo']` (or a constant holding 'foo') are one name. A computed name that
+ * is not one string or number literal type throws: it cannot be compared.
+ */
+function memberKey(checker: ts.TypeChecker, member: ts.TypeElement): string | null {
+  const name = member.name
+  if (!name) return null
+  if (ts.isComputedPropertyName(name)) {
+    const type = checker.getTypeAtLocation(name.expression)
+    if (type.isStringLiteral() || type.isNumberLiteral()) return String(type.value)
+    throw new Error(`Cannot tell the name of member ${name.getText()} (${path.relative(CLIENT, member.getSourceFile().fileName)}): use a literal name`)
+  }
+  return name.text
+}
+
+/**
+ * Members declared in more than one interface of a composite (its own
+ * declarations and the areas it extends). TypeScript accepts the same member
+ * in two bases when both have the same type, so a channel or an ElectronAPI
+ * key could be declared twice without any compile error; this finds it.
+ * Overloads inside one declaration are one member.
+ */
+export function duplicateContractMembers(files: string[] = contractPaths()): string[] {
+  const out: string[] = []
+  const checker = contractProgram(files).getTypeChecker()
+  for (const [composite, family] of compositeDeclarations(files)) {
+    const owners = new Map<string, Set<string>>()
+    for (const declaration of family) {
+      const source = declaration.getSourceFile()
+      const label = `${declaration.name.text} (${path.relative(CLIENT, source.fileName)}:${source.getLineAndCharacterOfPosition(declaration.getStart()).line + 1})`
+      for (const member of declaration.members) {
+        const key = memberKey(checker, member)
+        if (key === null) continue
+        const set = owners.get(key) ?? new Set<string>()
+        set.add(label)
+        owners.set(key, set)
+      }
+    }
+    for (const [key, set] of owners) if (set.size > 1) out.push(`${composite}.${key}: ${[...set].join(', ')}`)
+  }
+  return out.sort()
+}
+
+/**
+ * The channel names of the contract's channel interfaces, and its exported
+ * types' text. A composite's members — its own and those of the areas it
+ * extends — are recorded under the composite's name; every exported
+ * interface or type alias of the contract's files gets its own heading line.
+ */
+export function contractFromSource(files: string[] = contractPaths()): Inventory['contract'] {
+  const program = contractProgram(files)
+  const families = compositeDeclarations(files)
+  const partOfComposite = new Set([...families.values()].flat())
   const channels: ContractChannels = { invoke: [], send: [], sync: [], events: [] }
   const types: Record<string, string> = {}
-  for (const statement of source.statements) {
-    if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) continue
-    const exported = statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
-    if (!exported) continue
-    const name = statement.name.text
-    if (ts.isInterfaceDeclaration(statement)) {
-      // The heading (`export interface X extends Y {`) and each member on its own.
-      types[name] = `${squash(withoutComments(source.text.slice(statement.getStart(), statement.members.pos)))} }`
-      for (const member of statement.members) {
-        const text = squash(withoutComments(member.getText())).replace(/[;,]$/, '')
-        types[`${name}.${member.name ? squash(member.name.getText()) : text}`] = text
-      }
-    } else {
-      types[name] = squash(withoutComments(statement.getText()))
+  const recordMembers = (name: string, declaration: ts.InterfaceDeclaration) => {
+    for (const member of declaration.members) {
+      const text = squash(withoutComments(member.getText())).replace(/[;,]$/, '')
+      types[`${name}.${member.name ? squash(member.name.getText()) : text}`] = text
     }
-    const kind = kinds[statement.name.text]
-    if (kind && ts.isInterfaceDeclaration(statement)) {
-      for (const member of statement.members) {
-        const name = member.name && literalText(member.name)
-        if (name) channels[kind].push(name)
+  }
+  // A type name exported by two of the contract's files would share its lines (the later one's
+  // text would hide the earlier one's): refused, like a second definition anywhere in the app.
+  const declaredIn = new Map<string, string>()
+  for (const file of files) {
+    const source = program.getSourceFile(file)
+    if (!source) throw new Error(`Cannot read ${file}`)
+    for (const statement of source.statements) {
+      if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) continue
+      if (!isExported(statement)) continue
+      const name = statement.name.text
+      const first = declaredIn.get(name) ?? file
+      if (first !== file) throw new Error(`${name} is exported by both ${path.relative(CLIENT, first)} and ${path.relative(CLIENT, file)}`)
+      declaredIn.set(name, file)
+      if (ts.isInterfaceDeclaration(statement)) {
+        // The heading (`export interface X extends Y {`); the members on their own (below for a composite's).
+        types[name] = `${squash(withoutComments(source.text.slice(statement.getStart(), statement.members.pos)))} }`
+        if (!partOfComposite.has(statement)) recordMembers(name, statement)
+      } else {
+        types[name] = squash(withoutComments(statement.getText()))
+      }
+    }
+  }
+  for (const [composite, family] of families) {
+    const kind = CONTRACT_COMPOSITES[composite]
+    for (const declaration of family) {
+      recordMembers(composite, declaration)
+      if (!kind) continue
+      for (const member of declaration.members) {
+        const channel = member.name && literalText(member.name)
+        if (channel) channels[kind].push(channel)
       }
     }
   }
@@ -171,10 +326,8 @@ export function staticMainChannels(): Inventory['main'] {
  */
 function declaredPreloadApi(): Record<string, string> {
   const file = path.join(CLIENT, CONTRACT_FILE)
-  const program = ts.createProgram([file], {
-    strict: true, noEmit: true, skipLibCheck: true,
-    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
-  })
+  // The composite's resolved type: members of the areas it extends included.
+  const program = contractProgram(contractPaths())
   const checker = program.getTypeChecker()
   const moduleSymbol = checker.getSymbolAtLocation(program.getSourceFile(file)!)!
   const apiSymbol = checker.getExportsOfModule(moduleSymbol).find(s => s.name === 'ElectronAPI')

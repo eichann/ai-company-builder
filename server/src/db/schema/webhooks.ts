@@ -74,6 +74,19 @@ export const webhookSchema = `
       PRIMARY KEY (company_id, plugin_id, connection_id, poll)
     );
 
+    -- The last run of a declared poll, whatever its end (outside-works.md "Reading the events list"): the server clock
+    -- counts the next one from it, and an admin sees a failure until a run ends well. Not the cursor (which moves
+    -- only when a page was saved).
+    CREATE TABLE IF NOT EXISTS outside_poll_runs (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
+      poll TEXT NOT NULL,
+      polled_at TEXT NOT NULL,
+      ended TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id, connection_id, poll)
+    );
+
     -- No row moves to another company; an event names an endpoint of its own company only.
     CREATE TRIGGER IF NOT EXISTS webhook_endpoints_company_fixed BEFORE UPDATE OF company_id ON webhook_endpoints
     BEGIN SELECT RAISE(ABORT, 'a webhook endpoint never moves to another company'); END;

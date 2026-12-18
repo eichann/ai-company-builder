@@ -4,6 +4,7 @@
 // unattended 「AI の番」 still gets only what its step names (`client/shared/ai-turn-steps/`).
 import { createDriveTools, type DrivePicking } from '../features/google/drive'
 import { createInboxTools } from '../features/inbox/tools'
+import { createFreeSlotsTools } from '../features/calendar/free-slots-tool'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
 import { createJobReportTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
@@ -17,6 +18,7 @@ import { DRIVE_OVERWRITE_CARD } from '../../shared/drive-overwrite'
 import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import type { WritingStyleKey } from '../../../shared/types/writing-style'
 import type { TurnTools } from '../../shared/turn-tools'
+import type { HeldOutsideWork } from '../../shared/ai-turn-steps/outside-work'
 import { askProposalProvider } from './ask-proposal-tool'
 import { handProposalProvider } from './hand-proposal-tool'
 
@@ -37,7 +39,7 @@ export interface RecordToolProviderDeps {
    */
   jobDelivery?: (conversationId: string) => { connector: string | null } | null
   /** An outside work's run held for this consultation (outside-works.md): the work its two tools reach; null otherwise. */
-  outsideWork?: (conversationId: string) => { companyId: string; workId: string } | null
+  outsideWork?: (conversationId: string) => HeldOutsideWork | null
   /** Whether this consultation's record token is bound to an execution run (then drive_put reads only a job's area, else nothing). */
   runBound?: (companyId: string, conversationId: string) => boolean
   /**
@@ -45,6 +47,8 @@ export interface RecordToolProviderDeps {
    * key, handed beside the thread `inbox_read` reads; null when none or the member's check is off.
    */
   writingStyle?: (companyId: string) => ((key: WritingStyleKey | null | undefined) => string | null) | null
+  /** A Drive put of a consultation made a new file (`DriveToolsDeps.onPutDone`): とまり records what it made. Absent: nobody. */
+  driveMade?: (companyId: string, conversationId: string, put: { fileId: string; putId: string; fromPrivate: boolean }) => void
 }
 
 /** The turn the tools are for: its company and the consultation's company folder. */
@@ -91,12 +95,17 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
     const bound = !!turn.conversationId && (deps.runBound?.(turn.companyId, turn.conversationId) === true || (deps.jobReport?.(turn.conversationId) ?? null) !== null)
     const onlyUnder = area === null ? (bound ? null : undefined) : 'nowhere' in area ? null : `${area.place}/.personal/${area.folder}`
     providers.push((access, signal) => createDriveTools(access, {
-      picking: drivePicking, companyId: turn.companyId, companyRoot: turn.companyRoot, topicTask: turn.topicTask, onOverwriteCard: turn.onAppCard ? card => turn.onAppCard?.(appCardPart(DRIVE_OVERWRITE_CARD, card)) : undefined, workingFolder: turn.workingFolder === true,
+      picking: drivePicking, companyId: turn.companyId, companyRoot: turn.companyRoot, topicTask: turn.topicTask,
+      ...(deps.driveMade && turn.conversationId ? { onPutDone: (put: { fileId: string; putId: string; fromPrivate: boolean }) => deps.driveMade?.(turn.companyId, turn.conversationId!, put) } : {}),
+      onOverwriteCard: turn.onAppCard ? card => turn.onAppCard?.(appCardPart(DRIVE_OVERWRITE_CARD, card)) : undefined, workingFolder: turn.workingFolder === true,
       local: { pathGuard: paths, notDownloaded: notDownloadedFolders, privateFolders: () => deps.privateFolders.readable(turn.companyId), onlyUnder },
     }, signal))
   }
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  // The member's own calendar, free / taken only (calendar.md "Free slots for the AI"): ACB's own tool, in every turn —
+  // a consultation and the automatic 「AI の番」 alike (an unattended step still gets it only when the step names it).
+  providers.push((access, signal) => Promise.resolve(createFreeSlotsTools(access, signal)))
   // lane A ▲
   // lane B ▼
   // The inbox (来た連絡, inbox.md): read a message's thread on demand, record the judgement (B4).
@@ -133,7 +142,7 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // A set watch's run (4b-4 PR5): its folder and its judgement, only in the consultation main holds that run for.
   const setTools = turn.conversationId ? deps.jobSetTools?.(turn.conversationId) ?? null : null
   if (setTools) providers.push(() => Promise.resolve(setTools))
-  // An outside work's run: its read and its one draft, bound to the work main holds for this consultation.
-  if (work && work.companyId === turn.companyId) providers.push((access, signal) => Promise.resolve(createOutsideWorkTools(access, work.workId, signal)))
+  // An outside work's run: its read, its one draft and its declared reads around it, bound to the work main holds for this consultation.
+  if (work && work.companyId === turn.companyId) providers.push((access, signal) => Promise.resolve(createOutsideWorkTools(access, work.workId, work.inputs, signal, work.context)))
   return providers
 }

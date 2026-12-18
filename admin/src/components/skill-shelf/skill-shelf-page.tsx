@@ -17,6 +17,10 @@ import { describeError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
 import { ShelfRequests } from './shelf-requests'
+import { BusinessStepSkills } from './business-step-skills'
+import { SkillEditorsCard } from '@/components/folders/skill-editors-card'
+import { OwnersOnly } from '@/components/plugins/plugin-parts'
+import { companiesApi, departmentsApi } from '@/lib/api'
 
 /** What the page says at the top (plain words: no Git words). */
 export const SHELF_INTRO =
@@ -24,7 +28,10 @@ export const SHELF_INTRO =
 
 /** Shown in a company that uses the shared company folder. */
 export const SHELF_WITH_FOLDER_NOTE =
-  'この会社では、Skill と AI への指示は全社フォルダで共有しています。このページは、全社フォルダを使わない会社で使います。'
+  'この会社では、Skill と AI への指示は全社フォルダ（.claude/skills）で共有し、同期で全員に配ります。作る・直すのはアプリの Skill タブからです。'
+
+/** The page's name (管理画面の整理 段5, owner decision D1): the app's Skill tab says the same. */
+export const SKILL_TITLE = 'Skill'
 
 const KIND_SECTIONS: Array<{ kind: ShelfKind; title: string; empty: string }> = [
   { kind: 'skill', title: 'Skill', empty: 'まだ Skill はありません。' },
@@ -47,10 +54,14 @@ export function SkillShelfPage() {
   const [removing, setRemoving] = useState<ShelfItemView | null>(null)
 
   if (hasCompanyFolder) {
+    // Its Skills are files of the company folder; until the console reads them (design D6), owners and admins decide here
+    // who may change them and see which business steps use one. Anyone else has nothing here.
+    if (!isAdmin) return <OwnersOnly title={SKILL_TITLE} />
     return (
-      <div className="mx-auto w-full max-w-4xl">
-        <PageHeader title="会社の Skill" />
+      <div className="mx-auto w-full max-w-4xl space-y-6">
+        <PageHeader title={SKILL_TITLE} />
         <Callout variant="info">{SHELF_WITH_FOLDER_NOTE}</Callout>
+        <AdminSkillSections />
       </div>
     )
   }
@@ -61,7 +72,7 @@ export function SkillShelfPage() {
 
   return (
     <div className="mx-auto w-full max-w-4xl">
-      <PageHeader title="会社の Skill" description={SHELF_INTRO} />
+      <PageHeader title={SKILL_TITLE} description={SHELF_INTRO} />
       <ShelfRequests companyId={companyId} onPublished={shelf.reload} />
       {shelf.error && !shelf.data ? (
         <ErrorState error={shelf.error} onRetry={shelf.reload} />
@@ -120,6 +131,7 @@ export function SkillShelfPage() {
           })}
         </div>
       )}
+      {isAdmin && <div className="mt-8 space-y-6"><AdminSkillSections /></div>}
 
       <VersionsDialog
         item={viewing}
@@ -305,5 +317,23 @@ function VersionsDialog({
         />
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * Owners and admins only (the server answers anyone else 403, and nothing is asked for them): 「Skill を直せる人」 (moved
+ * from 「フォルダ」, owner decision D5) and 「業務の手順」.
+ */
+function AdminSkillSections() {
+  const { companyId, isAdmin } = useCompany()
+  const departments = useQuery(isAdmin ? `departments:${companyId}` : null, () => departmentsApi.list(companyId))
+  const members = useQuery(isAdmin ? `members:${companyId}` : null, () => companiesApi.getMembers(companyId))
+  if (!isAdmin) return null
+  return (
+    <>
+      <SkillEditorsCard companyId={companyId} departments={departments.data ?? []} members={members.data ?? []} />
+      <BusinessStepSkills />
+      <p className="text-small text-muted-foreground">ブラウザを操作する Skill の承認は「詳しい設定 › AI の安全 › ブラウザ操作」にあります。</p>
+    </>
   )
 }

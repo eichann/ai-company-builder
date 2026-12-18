@@ -57,6 +57,7 @@ export function percentText(p: number | null): string | null {
 /** The card's status line for each state (names from the app's member list). */
 export function stateLine(v: ApprovalView, names: Record<string, string>): string {
   const first = v.changes[0]
+  if (v.skill) return skillStateLine(v, names)
   switch (v.state as ApprovalState) {
     case 'pending': return `${nameOf(names, v.approver)}さんの承認待ち`
     case 'approved': return first
@@ -66,6 +67,21 @@ export function stateLine(v: ApprovalView, names: Record<string, string>): strin
     case 'stale': return `${v.systemLabel} 側で変わっています。もう一度お願いし直してください`
     case 'withdrawn': return '取り下げられました'
     case 'failed': return `${v.systemLabel} に書けたか確かめられませんでした。${v.systemLabel} の画面で確かめてください（自動で送り直すことはしません）`
+  }
+}
+
+/** 「管理する人に頼む」's state line (approvals.md "Skills asked to be shared"): no outside system is named. */
+function skillStateLine(v: ApprovalView, names: Record<string, string>): string {
+  switch (v.state as ApprovalState) {
+    case 'pending': return `${nameOf(names, v.approver)}さんが確かめるのを待っています`
+    case 'approved':
+      if (v.skill?.placed) return '承認して置きました。次の同期でみんなに届きます'
+      if (v.skill?.superseded) return '承認されましたが、あとから頼まれた別の中身が承認されたため、これは置きません'
+      return '承認されました。まだ置いていません（確かめた人の PC から置くと、次の同期でみんなに届きます）'
+    case 'sent_back': return `断られました：${v.outcome?.note ?? ''}`
+    case 'stale': return 'Skill が直されて頼み直されたため、このお願いは古くなりました'
+    case 'withdrawn': return '取り下げられました'
+    case 'failed': return 'うまく置けませんでした'
   }
 }
 
@@ -97,4 +113,12 @@ export function approvalSummaryForAi(v: ApprovalView, existing: boolean, note: s
 }
 
 /** An approval request made or shown. The app's card kind (app-card.ts). */
-export const APPROVAL_CARD = appCardKind({ partType: APPROVAL_PART_TYPE, idPrefix: 'approval', field: 'approvals', read: readApprovalCardRef })
+/**
+ * Mirrorable (とまり's 「頼んだこと」, stage 2c): the card reads the request with the member's session (once per window; a
+ * window's cards of one request share what they know, and a press's refusal reads it again), and approve / send back /
+ * withdraw are serialised on the server and compare-and-set on the request's version with the
+ * hash of the content shown (approvals.md "Used once"; server/tests/integration/approvals.test.ts 「used once: two
+ * approvals at the same moment…」, 「…changed since the request: stale…」); an answer that did not come says so
+ * (`useUnknownResult`). The inbox already draws the same card outside its consultation.
+ */
+export const APPROVAL_CARD = appCardKind({ partType: APPROVAL_PART_TYPE, idPrefix: 'approval', field: 'approvals', read: readApprovalCardRef, mirrorable: true })

@@ -160,7 +160,7 @@ describe('the practice HubSpot (staging only)', () => {
     // A real key saved while the redirect was off is never sent once it is on.
     const { practiceUpstream } = await import('../../src/adapters/upstream-practice')
     const way = practiceUpstream(realWayOut, (practiceUpstreamsFrom(staging()) as { upstreams: never[] }).upstreams)
-    const sent = await way.send({ host: 'api.hubapi.com', method: 'GET', path: '/crm/objects/2026-03/deals', headers: { authorization: `Bearer ${REAL}` }, body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: 5000 })
+    const sent = await way.send({ host: 'api.hubapi.com', method: 'GET', path: '/crm/objects/2026-03/deals', headers: { authorization: `Bearer ${REAL}` }, credentialHeaders: ['authorization'], body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: 5000 })
     expect(sent).toEqual({ ok: false, reason: 'practice-real-secret' })
     expect(atPractice.length - before).toBe(1)
     // Off staging the same real key is accepted (no practice copy).

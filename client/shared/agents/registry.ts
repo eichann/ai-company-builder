@@ -44,10 +44,12 @@ export interface AgentModel<Id extends string = string> {
 
 /**
  * Which of the agent's own tools a chat turn has (`ownTools` on the request): `all`, or `read` — only its own read and
- * question tools, and no MCP server but the app's. An allowlist, not a list of what is taken away: a tool a newer CLI
- * adds is not given by default. Only an agent with `capabilities.dropsOwnTools` runs a `read` turn.
+ * question tools, and no MCP server but the app's — or `files`: `read` and its file-writing tools (no shell, web,
+ * subagents or Skills: a turn whose writes are held to a folder, which the shell would slip past; とまり's finishing,
+ * orchestrator design 2026-12-04 D-N5). An allowlist, not a list of what is taken away: a tool a newer CLI adds is not
+ * given by default. Only an agent with `capabilities.dropsOwnTools` runs a `read` or `files` turn.
  */
-export type OwnTools = 'all' | 'read'
+export type OwnTools = 'all' | 'read' | 'files'
 
 export interface AgentCapabilities {
   /**
@@ -64,6 +66,12 @@ export interface AgentCapabilities {
   readonly choicePrompts: boolean
   /** Running subagent rows get progress lines (agent-progress.ts). */
   readonly subagentProgress: boolean
+  /**
+   * The chat turn may split its reading into sub-agents with every guard of the turn inherited (shared/agents/subagents.ts,
+   * chat-and-agents.md "Sub-agents"): the AI is told when to use them. Codex has its own (`spawn_agent`), but the app does
+   * not see a sub-agent's calls (the emergency stop, the AI action log), so it is turned off there.
+   */
+  readonly subagents: boolean
   /** Plan usage for the header meter (rate-limits.ts). */
   readonly rateLimits: boolean
   /** Images attached to a message reach the model. */
@@ -290,6 +298,7 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
     promptSuggestions: true,
     choicePrompts: true,
     subagentProgress: true,
+    subagents: true,
     rateLimits: true,
     imageInput: true,
     ruleFiles: true,
@@ -374,6 +383,7 @@ const CODEX: AgentDescriptor = {
     promptSuggestions: false,
     choicePrompts: true,
     subagentProgress: false,
+    subagents: false,
     rateLimits: true,
     imageInput: true,
     ruleFiles: false,
@@ -382,7 +392,9 @@ const CODEX: AgentDescriptor = {
     recordActions: false,
     references: true,
     writeGuard: false,
-    privateReadGuard: false,
+    // Per turn, not per call: its own writes pass no hook, so a marked conversation asks before the turn goes on
+    // (private-read-guard.ts `decidePrivateTurn`, agents/codex.ts).
+    privateReadGuard: true,
     handoff: true,
     oneShotText: true,
     webReader: true,
@@ -428,6 +440,7 @@ const API_KEY: AgentDescriptor = {
     promptSuggestions: false,
     choicePrompts: false,
     subagentProgress: false,
+    subagents: false,
     rateLimits: false,
     imageInput: true,
     ruleFiles: false,

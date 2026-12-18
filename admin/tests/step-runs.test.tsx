@@ -5,7 +5,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { StepRunsSection } from '@/app/companies/[id]/integrations/step-runs'
+import { StepRunsSection } from '@/components/business/step-runs'
 import type { PluginStepSkillsView } from '@/lib/api'
 import { base, companyRoutes, renderInCompany } from './company-harness'
 import { ok } from './fixtures'

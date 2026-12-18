@@ -5,9 +5,9 @@ import { useState } from 'react'
 import { Warning } from '@phosphor-icons/react'
 import type { BundleChoice } from '../../../../shared/tasks'
 import { SMALL_BUTTON } from '../../../shared/ui/RecordPage'
-import { useBundleChoices } from '../hooks/useBundleChoices'
-import { similarBundles } from '../similarBundles'
-import { mayMakePrivateBundle, type BundlePlace } from '../model'
+import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
+import { namePieces, similarBundles } from '../similarBundles'
+import { chosenBundlePlace, mayMakePrivateBundle, type BundlePlace, type NewBundlePlaces } from '../model'
 import { Dialog, DialogCloseButton, DialogFooter, DialogTitle } from '../../../shared/ui/Dialog'
 import { Button } from '../../../shared/ui/primitives'
 
@@ -23,11 +23,11 @@ export interface NewBundleSource {
   homework: number
 }
 
-/** Where a new one may go and where it goes unless the member changes it (the creator's own department). */
-export interface NewBundlePlaces {
-  choices: BundlePlace[]
-  defaultFolder: string | null
-}
+export type { NewBundlePlaces } from '../model'
+
+// The select's values: a department's folder, 全社 (only a company without departments has it), or nothing chosen yet.
+const WHOLE_COMPANY = '/'
+const valueOf = (folder: string | null) => folder ?? WHOLE_COMPANY
 
 export function NewBundleDialog({ companyId, word, source, places, privateRights, onCreate, onPick, onClose }: {
   companyId: string
@@ -48,19 +48,24 @@ export function NewBundleDialog({ companyId, word, source, places, privateRights
 }) {
   const choices = useBundleChoices(companyId)
   const [title, setTitle] = useState(source.title)
+  const search = useBundleSearch(companyId, namePieces(title).slice(0, 5))
   const [withHomework, setWithHomework] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [folder, setFolder] = useState<string | null>(places?.defaultFolder ?? null)
+  // What the member chose (undefined = not yet): until then the default from 所属, which may arrive after the dialog opened.
+  const [folder, setFolder] = useState<string | null | undefined>(undefined)
   const [changing, setChanging] = useState(false)
-  const place = places ? places.choices.find(c => c.folder === folder) ?? places.choices[0] ?? null : null
+  // The pick, else the default, else the one place there is (a company with no department: 全社 alone).
+  const place = places ? chosenBundlePlace(places, folder) ?? null : null
+  // No default (they belong nowhere, or 所属 could not be read): the member chooses; never 全社 by itself.
+  const asksPlace = !!places && !place && !places.waiting
   const [wantsPrivate, setWantsPrivate] = useState(false)
   const kindWord = place?.kind?.name ?? word
   // Offered wherever the department can be chosen (the window of a task, a meeting or a 来た連絡).
   const offersPrivate = places !== undefined
   const privateAllowed = !!place && !!privateRights && mayMakePrivateBundle(place, privateRights)
   const isPrivate = wantsPrivate && privateAllowed
-  const similar = choices?.success ? similarBundles(title, choices.bundles) : []
+  const similar = choices?.success ? similarBundles(title, [...choices.bundles, ...search.bundles.filter(f => !choices.bundles.some(b => b.id === f.id))]) : []
   const run = async (fn: () => Promise<string | null>) => {
     setBusy(true)
     const failure = await fn()
@@ -87,11 +92,13 @@ export function NewBundleDialog({ companyId, word, source, places, privateRights
           <label className="block text-small"><span className="text-gray-500">名前</span>
             <input aria-label="名前" value={title} onChange={e => setTitle(e.target.value)} className={FIELD} />
             <span className="text-caption font-normal text-gray-400">{source.titleNote}</span></label>
-          {place && (
+          {places?.waiting && !place && <p className="text-small text-text-muted">あなたの部署を確かめています…</p>}
+          {(place || asksPlace) && (
             <div className="text-small"><span className="text-gray-500">どこの{word}</span>
-              {changing
-                ? <select aria-label="部署" value={place.folder ?? ''} onChange={e => { setFolder(e.target.value || null); setChanging(false) }} className={FIELD}>
-                  {places!.choices.map(c => <option key={c.folder ?? ''} value={c.folder ?? ''}>{c.name}の{c.kind?.name ?? word}</option>)}
+              {changing || !place
+                ? <select aria-label="部署" value={place ? valueOf(place.folder) : ''} onChange={e => { if (e.target.value) { setFolder(e.target.value === WHOLE_COMPANY ? null : e.target.value); setChanging(false) } }} className={FIELD}>
+                  {!place && <option value="">選んでください</option>}
+                  {places!.choices.map(c => <option key={valueOf(c.folder)} value={valueOf(c.folder)}>{c.name}の{c.kind?.name ?? word}</option>)}
                 </select>
                 : <p className="flex items-center gap-2 py-1 text-body">{place.name}の{place.kind?.name ?? word}
                   {places!.choices.length > 1 && <button type="button" onClick={() => setChanging(true)} className={SMALL_BUTTON}>変える</button>}</p>}
@@ -121,7 +128,7 @@ export function NewBundleDialog({ companyId, word, source, places, privateRights
         </div>
         <DialogFooter>
           <Button onClick={onClose}>やめておく</Button>
-          <Button variant="primary" disabled={busy || !title.trim()} onClick={() => void run(() => onCreate(title.trim(), withHomework && source.homework > 0, place, isPrivate))}>作る</Button>
+          <Button variant="primary" disabled={busy || !title.trim() || (!!places && !place)} onClick={() => void run(() => onCreate(title.trim(), withHomework && source.homework > 0, place, isPrivate))}>作る</Button>
         </DialogFooter>
     </Dialog>
   )

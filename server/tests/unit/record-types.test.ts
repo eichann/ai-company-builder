@@ -34,11 +34,15 @@
  *   without a breaking change, and `who` stays without `ai`;
  * - an action's `title: text` names the record's own title (task 16): only on a type stored on the server, only
  *   kind text (a type's `title` field can only be `source: file`); the core's 件名を直す / 目的を直す are additive;
- *   only a correction of words (`isCorrection`) goes without the member's setting.
+ *   only a correction of words (`isCorrection`) goes without the member's setting;
+ * - `auto_match` (自動でまとめる印, design 2026-12-13 §9-5) is a boolean on an `actor` only, absent when not written;
+ *   an old-name `counterpart` type reads as marked, a new-name `actor` as not; a new version may change whether
+ *   records are matched only by saying so (a rename alone that would turn it off or on is breaking);
+ * - a field kept under the interface's old name written with the new one (`actor_kind`) is pointed out.
  */
 import { describe, expect, it } from 'vitest'
 import { parseYamlLite } from '../../../shared/core/yaml-lite'
-import { aiAskedNeedsSetting, canonicalTypeJson, compareTypeDefinitions, normalizeRecordTitle, normalizeTagsValue, setsRecordTitle, parseTagsValue, parseTypeFile, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type TypeDefinition } from '../../../shared/core/record-types'
+import { aiAskedNeedsSetting, autoMatchesIdentity, canonicalTypeJson, compareTypeDefinitions, normalizeRecordTitle, normalizeTagsValue, setsRecordTitle, parseTagsValue, parseTypeFile, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type TypeDefinition } from '../../../shared/core/record-types'
 import { newRecordId, parseRecordFile } from '../../../shared/core/records'
 import { companyExtensionConflicts } from '../../../shared/core/plugin-type-upgrade'
 import { CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
@@ -612,5 +616,47 @@ describe('ai_on_request (task 15, reply_request 6: the AI at the member\'s reque
     const withKey = (ask: string) => core('task').text.replace(/(complete: .*)ai_on_request: \[assignee\] \}/, `$1ai_on_request: [${ask}] }`)
     expect(parseTypeFile('task', withKey('assignee')).ok).toBe(true)
     for (const bad of ['next_actor', 'ai', 'admin', 'nobody']) expect(parseTypeFile('task', withKey(bad)).ok).toBe(false)
+  })
+})
+
+describe('the mark 「自動でまとめる」 (auto_match, design 2026-12-13 §9-5)', () => {
+  const keys = '  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\n'
+  const actor = (head: string, fields = keys, version = 1) => parseTypeFile('guest', `---\nlabel: ゲスト\nversion: ${version}\nstorage: server\n${head}\nfields:\n${fields}states: [active]\n---\n`)
+  const def = (head: string, version = 1) => { const r = actor(head, keys, version); if (!r.ok) throw new Error(r.errors.join()); return r.definition }
+
+  it('is a boolean on an actor only, and absent from the definition when not written', () => {
+    expect(def('implements: [actor]\nauto_match: true').autoMatch).toBe(true)
+    expect(def('implements: [counterpart]\nauto_match: false').autoMatch).toBe(false)
+    expect('autoMatch' in def('implements: [counterpart]')).toBe(false)
+    expect(actor('implements: [actor]\nauto_match: yes').ok).toBe(false)
+    expect(actor('implements: [actor]\nauto_match: 1').ok).toBe(false)
+    // Present means said: an empty value is no answer.
+    expect(actor('implements: [actor]\nauto_match: null').ok).toBe(false)
+    expect(actor('implements: [actor]\nauto_match:').ok).toBe(false)
+    const notActor = actor('implements: []\nauto_match: true')
+    expect(notActor.ok).toBe(false)
+    if (!notActor.ok) expect(notActor.errors.join()).toContain('actor（もとの名前 counterpart）')
+  })
+
+  it('an actor is marked under either name unless it says auto_match: false (owner 2026-12-14)', () => {
+    expect(autoMatchesIdentity(def('implements: [counterpart]'))).toBe(true)
+    expect(autoMatchesIdentity(def('implements: [actor]'))).toBe(true)
+    expect(autoMatchesIdentity(def('implements: [actor]\nauto_match: false'))).toBe(false)
+    expect(autoMatchesIdentity(def('implements: [counterpart]\nauto_match: false'))).toBe(false)
+    expect(autoMatchesIdentity(task())).toBe(false)
+  })
+
+  it('renaming counterpart to actor is an ordinary change: the mark carries over', () => {
+    const r = compareTypeDefinitions(def('implements: [counterpart]'), def('implements: [actor]', 2))
+    expect(r).toMatchObject({ changed: true, breaking: [], versionProblem: null })
+  })
+
+  it('points out a field written with the new name where it keeps its old one (actor_kind)', () => {
+    const r = actor('implements: [actor]', keys.replace('counterpart_kind', 'actor_kind'))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.errors.join()).toContain('「actor_kind」ではなく「counterpart_kind」です')
+    // Simply missing: no such hint.
+    const missing = actor('implements: [actor]', keys.split('\n').slice(1).join('\n'))
+    if (!missing.ok) expect(missing.errors.join()).not.toContain('ではなく')
   })
 })

@@ -11,8 +11,23 @@ import { scheduleServerClock } from './lib/server-clock-schedule'
 import { startLoadLog } from './lib/load-log'
 import { services } from './composition'
 import { CLOCK_INTERVAL_MS } from './services/server-clock'
-import { PRACTICE_UPSTREAMS } from './lib/config'
+import { minAppVersion, PRACTICE_UPSTREAMS, pushLimits } from './lib/config'
 import { app } from './app'
+import { sizeText } from '../shared/core/push-limits'
+
+// The minimum app version (server.md "The minimum app version"): a value that is not major.minor.patch stops the start
+// here, never at the first request.
+{
+  const minimum = minAppVersion()
+  console.log(minimum ? `Minimum app version: ${minimum} (older apps are asked to update)` : 'Minimum app version: off')
+}
+
+// The limits on receiving a push (push-check.md "Limits on receiving"): a mistyped size stops the start here, never
+// leaves pushes unlimited.
+{
+  const { maxPushBytes, minFreeDiskBytes } = pushLimits()
+  console.log(`Push limits: ${sizeText(maxPushBytes)} per push, refused below ${sizeText(minFreeDiskBytes)} free disk`)
+}
 
 // Initialize database
 initDatabase()

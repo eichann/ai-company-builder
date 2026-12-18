@@ -45,6 +45,12 @@ export interface ChatRequestOptions {
   /** The departments whose Skills the consultation lists (the shown one first, then 所属; department-skills.ts). Main checks each. */
   skillDepartments?: string[]
   /**
+   * The Skill the member chose to run, by its place (company-relative `<place>/.claude/skills/<name>`; chosen-skill.ts):
+   * `/<name>` then means exactly that one, and a deeper Skill's folder is handed too. Main checks it on disk. Absent (an
+   * older renderer) = `/<name>` alone, as before.
+   */
+  skill?: { path: string }
+  /**
    * Records the member dropped on the input since the last message (record-drop.ts): main reads each
    * once, with the member's record token, and gives the AI their summary with this message only.
    */

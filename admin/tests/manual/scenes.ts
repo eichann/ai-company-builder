@@ -299,8 +299,9 @@ export const scenes: Scene[] = [
   // ── 7節 Skill ─────────────────────────────────────────────────────────────
   {
     id: 'skill-editors',
-    about: '「フォルダ」 › 「Skill を直せる人」: the whole company and each department, 「選ぶ」, and 全員が直せるようにする.',
-    path: at('/folders'),
+    about: '「Skill」 › 「Skill を直せる人」: the whole company and each department, 「選ぶ」, and 全員が直せるようにする.',
+    path: at('/skills'),
+    api: { [`GET ${API}/plugins/corporate-sales/step-skills`]: ok({ steps: [] }) },
     viewport: { width: 1280, height: 1400 },
     crop: { target: `${CARD}:has(h2:text-is("Skill を直せる人"))`, padding: 16 },
     annotations: [
@@ -310,7 +311,7 @@ export const scenes: Scene[] = [
   },
   {
     id: 'skill-shelf',
-    about: '「会社の Skill」 of a company without the shared folder: a request to publish, and the shelf with 「これまでの版」.',
+    about: '「Skill」 of a company without the shared folder: a request to publish, and the shelf with 「これまでの版」.',
     path: at('/skills'),
     api: {
       ...withoutFolder,
@@ -329,7 +330,7 @@ export const scenes: Scene[] = [
   // ── 8節 仕事の進め方 ─────────────────────────────────────────────────────
   {
     id: 'advanced-index',
-    about: '「詳しい設定」: its six headings, with 「変えています」 where 検証A社 changed something.',
+    about: '「詳しい設定」: its seven headings, with 「変えています」 where 検証A社 changed something.',
     path: at('/advanced'),
     api: { [`GET ${API}/features`]: ok(firstMonthFeatures), [`GET ${API}/task-settings`]: ok(firstMonthTasks) },
     annotations: [
@@ -434,12 +435,16 @@ export const scenes: Scene[] = [
   // ── 11節 業務プラグイン ───────────────────────────────────────────────────
   {
     id: 'plugins-list',
-    about: '「つなぎ先」: HubSpot (a connector, not on yet) and 法人営業 (a business using it): its exchange with HubSpot waits.',
-    path: at('/integrations'),
+    about: '業務 「法人営業」 › 概要: 動くまでの準備 with its next step (HubSpot on), the line that its exchange waits, いまの動き and 使うつなぎ先.',
+    path: at('/business/corporate-sales'),
     api: {
       [`GET ${API}/plugins`]: ok({ plugins: [hubspotItem, salesItem] }),
+      [`GET ${API}/plugins/corporate-sales`]: ok({ ...salesDetail, plugin: salesItem }),
+      [`GET ${API}/plugins/hubspot`]: ok({ ...salesDetail, plugin: hubspotItem, readScope: { departmentIds: ['d_sales'], userIds: [] } }),
+      [`GET ${API}/plugins/corporate-sales/roles`]: ok({ pluginId: 'corporate-sales', label: '法人営業', roles: [{ name: 'sales_lead', label: '営業の責任者', description: null, userIds: [people.kobayashi.userId] }], overrides: [], history: [] }),
     },
-    crop: { target: 'role=main >> div.space-y-4.pb-4 >> nth=0', padding: { x: 16, y: 6 } },
+    viewport: { width: 1280, height: 1100 },
+    crop: { target: 'role=main', padding: 0 },
     annotations: [
       { box: '[data-connection-stopped]' },
       { marker: { target: '[data-connection-stopped]', label: '1', at: 'left' } },
@@ -448,7 +453,7 @@ export const scenes: Scene[] = [
   {
     id: 'plugins-mapping',
     about: '法人営業\'s 読み替え表 in 「表で直す」: per field, 閲覧のみ / 承認してから書き戻す / 自動で書き戻す.',
-    path: at('/integrations'),
+    path: at('/business/corporate-sales?tab=mapping'),
     api: {
       [`GET ${API}/plugins`]: ok({ plugins: [{ ...salesItem, install: { ...salesItem.install!, problem: null } }] }),
       [`GET ${API}/plugins/corporate-sales`]: ok(salesDetail),
@@ -622,7 +627,7 @@ export const scenes: Scene[] = [
     id: 'video-mapping-gross-profit',
     about: 'Video: 法人営業\'s 読み替え表 with 案件・金額 read from HubSpot\'s 粗利 (gross_profit) — a mistake HubSpot\'s check does not catch.',
     video: true,
-    path: at('/integrations'),
+    path: at('/business/corporate-sales?tab=mapping'),
     api: {
       [`GET ${API}/plugins`]: ok({ plugins: [{ ...salesItem, install: { ...salesItem.install!, problem: null } }] }),
       [`GET ${API}/plugins/corporate-sales`]: ok(grossProfitDetail),

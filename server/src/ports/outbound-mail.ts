@@ -82,6 +82,11 @@ export interface OutboundMailRepository {
   setFinished(messageId: string, at: string | null): void
   /** Drafts finished before `before` whose body is not yet deleted. */
   finishedBefore(before: string, limit: number): OutboundMailRow[]
+  /**
+   * Mails not marked finished whose body is still kept, by message id after `after` (paging): the ones a draft's end
+   * reached without the mail service's finish (the inbox putting a reply draft away) are judged by their record.
+   */
+  unfinishedWithBody(after: string, limit: number): OutboundMailRow[]
   markBodyDeleted(messageId: string, at: string): void
 
   insertVersion(row: OutboundVersionRow): void
@@ -91,10 +96,17 @@ export interface OutboundMailRepository {
   putAttachment(row: { messageId: string; sha256: string; name: string; size: number; bytes: Uint8Array; addedBy: string; addedAt: string }): void
   /** A stored file of a draft (with its bytes, null once deleted), or null. */
   attachment(messageId: string, sha256: string): OutboundAttachmentRow | null
-  /** The sha256 of a draft's files whose bytes were deleted. */
-  deletedAttachmentBytes(messageId: string): string[]
+  /** A draft's files whose bytes were deleted: each sha256 and when. */
+  deletedAttachmentBytes(messageId: string): Array<{ sha256: string; deletedAt: string | null }>
   /** Deletes the bytes of a draft's files, except those named in `keep`; the rows stay. Returns how many. */
   deleteAttachmentBytes(messageId: string, at: string, keep?: readonly string[]): number
+  /**
+   * Drafts not finished (never sent or discarded), with no send under way, unknown or sent (a send row `sent` before
+   * its mail was marked finished — a stop between the two writes), that still
+   * keep some file's bytes and whose content has not changed since `before` (no version made at or
+   * after it): retention of idle drafts' files (outbound-mail.md "Retention"). By message id after `after` (paging).
+   */
+  idleDraftsWithFiles(before: string, after: string, limit: number): string[]
 
   /** Addresses a person typed for this draft (「あなたが入力」). */
   typedRecipients(messageId: string): OutboundRecipientRow[]
@@ -127,6 +139,32 @@ export interface OutboundMailRepository {
    * applies the reader). A send settled 「送られていなかった」 (`not-sent`) is not among them.
    */
   sendsForSource(sourceKey: string): OutboundSendRow[]
-  /** Lower-case domains of every recipient of a send that went out (sent). */
-  sentDomains(): string[]
+  /**
+   * Which of these mails have a send that went out, is going out or may have gone out (`sent`, `sending`, `unknown`) —
+   * the same sends 「もう送りました」 / 「送ろうとしました」 name: such a mail is read at its place, whatever its record's state.
+   */
+  withStartedSend(messageIds: string[]): string[]
+  /**
+   * The To / CC addresses of every version of these mails whose send went out, is going out or may have gone out
+   * (`sent`, `sending`, `unknown`): who a sent mail's internal parties are (outbound-mail.md "Who reads a sent mail").
+   * A mail with no such send is absent.
+   */
+  startedSendRecipients(messageIds: string[]): Array<{ messageId: string; emails: string[] }>
+  /** The 「やりとり」 a mail's send made (`receipt_id`), kept when it is made: that record is read by the mail's rule. */
+  setReceipt(messageId: string, receiptId: string): void
+  /** Which of these records are a sent mail's 「やりとり」, with that mail. */
+  receiptsOf(recordIds: string[]): Array<{ receiptId: string; messageId: string }>
+  /**
+   * A member's own sends that went out, are going out or may have gone out (`sending`, `sent`, `unknown`) started at
+   * or after `since`, oldest first, at most `limit`: what 「わたしの書き方に合わせる」 leaves out of the member's samples
+   * (writing-style.md "ACB's own sends"). Pointers only.
+   */
+  sendsBy(userId: string, since: string, limit: number): OutboundSendRow[]
+  /** How many send rows a member started at or after `since`, whatever their outcome: the daily send limit's count. */
+  sendsStartedSince(userId: string, since: string): number
+  /**
+   * Per mail with a send that went out (sent): the lower-case domains of its recipients. Who asks counts only the mails
+   * they read (outbound-mail.md "Who reads a sent mail": 「初めての相手」 never tells of a mail kept from them).
+   */
+  sentDomains(): Array<{ messageId: string; domains: string[] }>
 }

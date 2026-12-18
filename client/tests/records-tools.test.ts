@@ -244,11 +244,11 @@ test('minutes_read hands the minutes over as outside text: the header above, the
     return json(200, { plugins: [] })
   }) as unknown as typeof globalThis.fetch
   const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch })
-  // A read token (Codex) reads minutes too; choosing the deal needs act.
+  // A read token (Codex) reads minutes too; proposing the deal needs act (and nobody's AI links it).
   const access = await api.openTurn('co', { conversationId: 'c1', agent: 'codex', scope: 'read' })
   const tools = await createRecordTools(access!)
   assert.ok(tools!.specs.some(s => s.name === 'minutes_read'))
-  assert.ok(!tools!.specs.some(s => s.name === 'minutes_link_bundle'))
+  assert.ok(!tools!.specs.some(s => s.name === 'minutes_propose_bundle' || s.name === 'minutes_link_bundle'))
   const out = await tools!.execute('minutes_read', { id: 'minutes-abcdef123456' })
   assert.ok(out.startsWith(`${MINUTES_TEXT_HEADER}\n会議メモ`), out.slice(0, 80))
   const footerAt = out.indexOf(MINUTES_TEXT_FOOTER)
@@ -322,8 +322,8 @@ test('minutes_read hands long minutes over in parts (owner report 2026-11-05): e
   assert.match(urls[0], /\/text\?paged=1$/)
   const outs = [first]
   for (let part = 2; part <= expected.length; part++) outs.push(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part }))
-  // Google is read once for the whole reading; the card is offered once.
-  assert.equal(urls.length, 1)
+  // Every part asks the server again (access taken away between parts is refused there); the card is offered once.
+  assert.equal(urls.length, expected.length)
   assert.equal(cards.length, 1)
   const inside: string[] = []
   outs.forEach((out, i) => {
@@ -350,6 +350,39 @@ test('minutes_read hands long minutes over in parts (owner report 2026-11-05): e
   const past = JSON.parse(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: expected.length + 1 }))
   assert.equal(past.parts, expected.length)
   assert.match(past.error, /part は 1〜/)
+  await tools!.close()
+})
+
+test('minutes_read: a later part is refused when the server refuses it now — never served from the earlier part\'s read (second authorization review #1)', async () => {
+  const text = Array.from({ length: 1700 }, (_, i) => `${i + 1} 佐藤：研修の進め方について、営業部と相談して来週までに決めます。`).join('\n')
+  const minutesText = {
+    recordId: 'meeting-abcdef123456', version: 4, header: MINUTES_TEXT_HEADER, text, footer: MINUTES_TEXT_FOOTER,
+    truncated: false, docVersion: 'notes:7', meeting: { title: '1on1', at: '2026-11-05T05:00:00.000Z' },
+    attendees: [], externalAttendees: 0, bundle: null, candidates: [], noBundle: true, instructionLike: [],
+  }
+  let revoked = false
+  const fetch = (async (url: string) => {
+    const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
+    if (url.endsWith('/me/record-tokens')) return json(201, { token: 'acb_rec_co.' + 'a'.repeat(64), tokenId: 'tok-1', scope: 'act', expiresAt: 'x' })
+    if (url.includes('/me/record-tokens/')) return json(200, { revoked: true })
+    if (url.endsWith('/api/records-ai/types')) return json(200, { types: TYPES.map(definition => ({ definition, source: 'core', versions: [1] })) })
+    if (url.includes('/api/records-ai/minutes/meeting-abcdef123456/text')) {
+      return revoked
+        ? new Response(JSON.stringify({ error: '見つかりません', code: 'RECORD_NOT_FOUND' }), { status: 404 })
+        : json(200, minutesText)
+    }
+    return json(200, { plugins: [] })
+  }) as unknown as typeof globalThis.fetch
+  const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch })
+  const access = await api.openTurn('co', { conversationId: 'c1', agent: 'claude-code', scope: 'act' })
+  const tools = await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'c1', largeContext: true })
+  const first = await tools!.execute('minutes_read', { id: 'meeting-abcdef123456' })
+  assert.ok(first.includes('1 佐藤'))
+  // Taken off the meeting (or the token revoked) before the second part is asked.
+  revoked = true
+  const second = await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 })
+  assert.ok(!second.includes('佐藤：研修'), second.slice(0, 200))
+  assert.ok(!second.includes(MINUTES_TEXT_HEADER))
   await tools!.close()
 })
 
@@ -497,12 +530,8 @@ test('records_create: the consultation\'s department goes along as the server\'s
   await tools!.execute('records_create', { type: 'task', title: 'テスト自分用' })
   const sent = seen.find(s => s.url.endsWith('/api/records-ai/item'))!
   assert.deepEqual(JSON.parse(sent.body!), { type: 'task', title: 'テスト自分用', defaultFolder: 'コンテンツ' })
-  // The 全社 tab: 全社 said on purpose (records.md "全社 is a choice").
-  const { api: api2, seen: seen2 } = fakeServer('act')
-  const company = await createRecordTools((await api2.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!, undefined, { department: null, companyScreen: true })
-  await company!.execute('records_create', { type: 'task', title: 'x' })
-  assert.deepEqual(JSON.parse(seen2.find(s => s.url.endsWith('/api/records-ai/item'))!.body!), { type: 'task', title: 'x', defaultPlace: 'company' })
-  // No screen (an unattended run): nothing is added, so the server never reads it as 全社 by the app's word.
+  // No department (no clue, or an unattended run): nothing is added, so the server never reads it as 全社 by the app's word
+  // (the department tab and its 全社 hint went: design memo 2026-12-11 §3).
   const { api: api3, seen: seen3 } = fakeServer('act')
   const run = await createRecordTools((await api3.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!, undefined, { department: null })
   await run!.execute('records_create', { type: 'task', title: 'x' })
@@ -598,6 +627,49 @@ test('a meeting output whose basis quote is not in the minutes this turn read ne
   assert.equal(tools!.specs.find(s => s.name === 'records_create')!.schema.safeParse({ type: 'task', title: 'x', key: 'task:1' }).success, false)
 })
 
+test('minutes read again and refused: what an earlier read kept stands for nothing; a later part of changed minutes is refused (second authorization review #1)', async () => {
+  const text = '■ 会議メモ\n佐藤さんが来週までに修正見積を鈴木様へ送る。'
+  let refuse = false
+  let docVersion = 'notes:1'
+  let long = false
+  const posted: unknown[] = []
+  const fetch = (async (url: string, init?: RequestInit) => {
+    const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
+    if (url.endsWith('/me/record-tokens')) return json(201, { token: 'acb_rec_co.' + 'a'.repeat(64), tokenId: 'tok-1', scope: 'act', expiresAt: 'x' })
+    if (url.includes('/me/record-tokens/')) return json(200, { revoked: true })
+    if (url.endsWith('/api/records-ai/types')) return json(200, { types: TYPES.map(definition => ({ definition, source: 'core', versions: [1] })) })
+    if (url.includes('/api/records-ai/minutes/meeting-abcdef123456/text')) {
+      if (refuse) return new Response(JSON.stringify({ success: false, error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }), { status: 404 })
+      return json(200, { recordId: 'meeting-abcdef123456', version: 2, header: MINUTES_TEXT_HEADER, text: long ? `${'あ'.repeat(100)}\n`.repeat(300) : text, footer: MINUTES_TEXT_FOOTER, truncated: false, docVersion,
+        meeting: { title: '商談', at: null }, attendees: [], externalAttendees: 0, bundle: null, candidates: [], noBundle: true, instructionLike: [] })
+    }
+    if (url.endsWith('/api/records-ai/item')) { posted.push(JSON.parse(String(init?.body))); return json(201, { record: { id: 'task-0000aa', type: 'task', fields: {} }, entry: null }) }
+    return json(200, { plugins: [] })
+  }) as unknown as typeof globalThis.fetch
+  const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch })
+  const tools = await createRecordTools((await api.openTurn('co', { conversationId: 'c1', agent: 'claude-code', scope: 'act' }))!, undefined, { companyId: 'co', conversationId: 'c1' })
+  const create = (quote: string) => tools!.execute('records_create', { type: 'task', title: '見積を送る', links: { meeting: 'meeting-abcdef123456' }, quote })
+  await tools!.execute('minutes_read', { id: 'meeting-abcdef123456' })
+  assert.equal(JSON.parse(await create('どこにもない作り話の文です')).code, 'QUOTE_NOT_IN_MINUTES')
+  // Access taken away: the read is refused, and the text read before is no longer used to judge a quote.
+  refuse = true
+  assert.match(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456' }), /RECORD_NOT_FOUND|見つかりません/)
+  const after = await create('来週までに修正見積を鈴木様へ送る。')
+  assert.notEqual(JSON.parse(after).code, 'QUOTE_NOT_IN_MINUTES')
+  assert.equal(posted.length, 1)
+  // Long minutes changed between part 1 and part 2: part 2 is not cut from the new text.
+  refuse = false
+  long = true
+  await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 1 })
+  docVersion = 'notes:2'
+  assert.equal(JSON.parse(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 })).code, 'MINUTES_CHANGED')
+  // Asked again for the same later part: still refused until part 1 is read again (Codex round 2).
+  assert.equal(JSON.parse(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 })).code, 'MINUTES_CHANGED')
+  await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 1 })
+  assert.match(await tools!.execute('minutes_read', { id: 'meeting-abcdef123456', part: 2 }), /2 つめ/)
+  await tools!.close()
+})
+
 test('moving a linked file (gap report 2026-11-27 Bug B): the AI is told a move inside the company folder follows, .personal/ links are allowed and the linker\'s own, and only private folders cannot be linked', async () => {
   const { api } = fakeServer('act')
   const tools = await createRecordTools((await api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!)
@@ -624,4 +696,18 @@ test('an operation without an AI tool: the AI says where in the app to do it, ne
   assert.ok(tools.instructions.includes('案件のなんのため・期限・責任者を変える'))
   // 案件 taken off with set_bundle: the tool says null does it.
   assert.match(tools.specs.find(s => s.name === 'task__set_bundle')!.description, /null を渡す/)
+})
+
+test('the kinds the member turned off (「使う記録」) are told to the AI; nothing is said without any, or by an older server', async () => {
+  const instructions = async (extra: object) => {
+    const fetch = (async (url: string) => new Response(JSON.stringify({ success: true, data: url.endsWith('/types')
+      ? { types: TYPES.map(definition => ({ definition, source: 'core', versions: [1] })), ...extra }
+      : { token: 'acb_rec_co.' + 'a'.repeat(64), tokenId: 'tok-1', scope: 'act', expiresAt: 'x' } }), { status: url.endsWith('/me/record-tokens') ? 201 : 200 })) as unknown as typeof globalThis.fetch
+    const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['better-auth.session_token=SECRET.sig'], fetch })
+    return (await createRecordTools((await api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!))!.instructions
+  }
+  const plain = await instructions({})
+  assert.doesNotMatch(plain, /使う記録/)
+  assert.equal(await instructions({ onlyWhenAsked: ['unknown', 3] }), plain)
+  assert.match(await instructions({ onlyWhenAsked: ['tasks', 'decisions'] }), /やること・決めたことをオフ.*頼んだときだけ/)
 })

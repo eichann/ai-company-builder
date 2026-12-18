@@ -6,10 +6,12 @@
  * the relay read scope. Reads only.
  */
 import { effectiveFieldPolicy } from '../../shared/core/plugins'
+import { outsideWebhookPossible } from '../../shared/core/outside-events'
 import type { PluginDetail, PluginFieldPolicyView, PluginInstallView, PluginListItem, PluginPackageView, PluginReadScopeView } from '../../shared/types/plugins'
 import type { PluginInstallRow, PluginReadScopeEntry } from '../ports/plugins'
 import type { PluginEvaluation } from './plugin-evaluation'
 import { connectorRequired, type PluginServiceDeps } from './plugin-service-common'
+import { closesRelay } from './plugin-relay-scope'
 import type { ShelfPackage } from './plugin-shelf'
 
 function packageView(p: ShelfPackage, stopped: boolean, connector: ShelfPackage | null): PluginPackageView {
@@ -33,6 +35,12 @@ function packageView(p: ShelfPackage, stopped: boolean, connector: ShelfPackage 
       }
       : null,
     operations,
+    // What the admin offers is the server's rule carried as is (never rebuilt on the page from the contract number).
+    requiresReadScope: m.role === 'connector' && !closesRelay(m),
+    ...(m.role === 'connector'
+      ? { intake: { webhook: outsideWebhookPossible(m), polls: Object.entries(m.polls ?? {}).map(([name, poll]) => ({ name, every: poll.every })) } }
+      : {}),
+    works: Object.entries(uses?.works ?? {}).map(([name, w]) => ({ name, label: w.label, startOn: [...w.startOn] })),
   }
 }
 

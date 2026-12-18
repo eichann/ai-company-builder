@@ -9,7 +9,8 @@
  *   contact's 「済んだ」: both written or neither, whether refused while checking or while writing;
  * - pressed twice (one after the other, or at the same time), the change is written once; a part already written by
  *   this member's same change is `already`; anything changed by someone else is VERSION_CONFLICT with nothing written;
- * - undo takes back both or neither with the generic undo's rules, a second undo is `already`, only a finish's entries.
+ * - undo takes back both or neither with the generic undo's rules, a second undo is `already`, only a finish's entries;
+ * - `truncated` and the cut count only what the member reads (records nobody else reads never set it or push hers out).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -26,6 +27,7 @@ import type { Member } from '../../src/services/access'
 import { defaultTaskSettings } from '../../../shared/core/task-settings'
 import { AI_ASKED_PER_TURN } from '../../../shared/core/record-types'
 import type { IncomingMessage } from '../../../shared/types/inbox'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const ROLES: Record<string, string> = { 'u-owner': 'owner', 'u-admin': 'admin' }
@@ -123,9 +125,9 @@ beforeEach(() => {
     companyData: source, transactions: sqliteTransactions(conn), clock, ids,
     isMember: (co, u) => roleOf(co, u) !== null, roleOf, notify: () => {},
   })
-  const identities = createIdentityService({ companyData: source, transactions: sqliteTransactions(conn), clock, ids })
+  const identities = createIdentityService({ companyData: source, transactions: sqliteTransactions(conn), clock, ids, concerned: concernedOver(source) })
   inbox = createInboxService({
-    companyData: source, clock, ids, writer,
+    companyData: source, concerned: concernedOver(source), clock, ids, writer, transactions: sqliteTransactions(conn),
     resolveAddress: (member, address) => identities.resolveAddress(member, address),
     roleOf,
     memberAddresses: () => MEMBERS.map(u => ({ userId: u, email: EMAILS[u] })),
@@ -133,6 +135,7 @@ beforeEach(() => {
     enabled: co => !inboxOff.has(co),
   })
   engine = createRecordEngine({
+    concerned: concernedOver(source),
     companyData: source, transactions: sqliteTransactions(conn), clock, ids,
     files: { appendHistoryLine: async () => true, fileAtCommit: async () => true },
     managedFolders: () => [], isMember: (co, u) => roleOf(co, u) !== null, roleOf, notify: () => {},
@@ -140,7 +143,7 @@ beforeEach(() => {
     aiAskedOn: (_co, u) => askedOn.has(u),
     featureOff: (co, type) => inboxOff.has(co) && (type === 'interaction' || type === 'reply_request'),
   })
-  contacts = createContactThreads({ companyData: source, engine })
+  contacts = createContactThreads({ companyData: source, engine, concerned: concernedOver(source) })
   company('a')
   company('b')
 })
@@ -193,6 +196,20 @@ describe('a contact with very many linked records', () => {
     const v = ok(contacts.view(m('u-alice'), c.id))
     expect(v.truncated).toBe(true)
     expect(v.tasks).toHaveLength(CONTACT_READ_LIMIT)
+  })
+
+  it('counts only what the member reads: others\' records neither set `truncated` nor push hers out', () => {
+    const c = contactWithReply()
+    const task = (owner: string, title: string) => {
+      const t = writer.create('a', { type: 'task', title, personalOwner: owner, fields: { assignee: owner, requested_by: owner }, links: { interaction: [c.id] }, actor: { id: owner, kind: 'human', source: null }, quiet: true })
+      if (!t.ok) throw new Error(t.reason)
+      return t.record.id
+    }
+    const hers = task('u-alice', '見積を出す')
+    for (let i = 0; i < CONTACT_READ_LIMIT + 1; i++) task('u-bob', `ボブの仕事 ${i}`)
+    const v = ok(contacts.view(m('u-alice'), c.id))
+    expect(v.truncated).toBeUndefined()
+    expect(v.tasks.map(t => t.id)).toEqual([hers])
   })
 })
 

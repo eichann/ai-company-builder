@@ -40,7 +40,7 @@ export interface RecordRunSubjectDeps {
    * A run finished as failed: its step may give the record back to 「AI の番」 (minutes reading:
    * still 「読んでいる」 → 「届いた」), recorded as caused by the run, not by the member.
    */
-  afterFailedRun?: (member: Member, run: { id: string; recordId: string; step: string }) => void
+  afterFailedRun?: (member: Member, run: { id: string; recordId: string; step: string; state?: string }) => void
 }
 
 const NOT_AI_TURN = { error: 'この記録はいま AI の番ではありません', code: 'NOT_AI_TURN' }
@@ -80,7 +80,7 @@ export function createRecordRunSubjects(deps: RecordRunSubjectDeps) {
     afterFailed(member, run: RunSubjectRun) {
       // The minutes' read-back puts a record back to 「AI の番」: never for a run of another kind.
       if (run.subject.kind !== 'record') return
-      deps.afterFailedRun?.(member, { id: run.id, recordId: run.subject.id, step: run.step })
+      deps.afterFailedRun?.(member, { id: run.id, recordId: run.subject.id, step: run.step, ...(run.state ? { state: run.state } : {}) })
     },
   }
 
@@ -109,6 +109,7 @@ export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurr
     afterDone(member, run) { of(run.subject.kind)?.afterDone(member, run) },
     afterFailed(member, run) { of(run.subject.kind)?.afterFailed(member, run) },
     claimed(member, run, asked) { return of(run.subject.kind)?.claimed?.(member, run, asked) ?? null },
+    claiming(member, subject) { return of(subject.kind)?.claiming?.(member, subject) ?? null },
     finishing(member, run, body) { return of(run.subject.kind)?.finishing?.(member, run, body) ?? null },
     beforeFinish(member, run, body) { return of(run.subject.kind)?.beforeFinish?.(member, run, body) ?? null },
     routeRefusal(member, run, route, params) {

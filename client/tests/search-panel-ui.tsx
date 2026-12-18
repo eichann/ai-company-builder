@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
 // Preview page for the left 「探す」 tab (features/search SearchPanel): the real panel over a fake main
 // process holding a made-up 営業部 (相手, 案件, やること, 会議, files) and a 開発部, plus this PC's
-// consultations. `?dept=` picks the department on screen ('' = 全社, default 営業部); `?theme=dark`.
+// consultations. `?theme=dark`.
 // Records, consultations and files opened show in `#opened`; the words each search sent, in `#calls`.
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
@@ -16,7 +16,6 @@ import { installElectronAPI } from './ui/fixtures/electron-api'
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
-const dept = params.get('dept') ?? '営業部'
 const ROOT = '/company'
 const fold = (s: string) => foldAsciiCase(s.normalize('NFC'))
 
@@ -105,7 +104,7 @@ function Preview() {
     <main className="h-screen flex bg-gray-100 dark:bg-zinc-950 text-gray-900 dark:text-zinc-100">
       <aside style={{ width: 320 }} className="shrink-0 overflow-hidden border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
         <SearchPanel
-          rootPath={ROOT} companyId="demo" departmentFolder={dept}
+          rootPath={ROOT} companyId="demo"
           departmentNames={{ 営業部: '営業部', 開発部: '開発部' }}
           bundleWord="案件"
           recent={[

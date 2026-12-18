@@ -152,13 +152,16 @@ permissionRulesRoute.put('/permissions/scopes/by-path', companyMember, serviceBo
   if (!body) return c.json({ error: 'Invalid JSON body' }, 400)
   const parsed = parseScopePath(body.path)
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
-  if (!editor.canEditPath(actor, parsed.path)) return forbiddenEdit(c)
+  // At or inside a private folder the manager does not read: every step below as for a folder that is
+  // not there (reach 'missing'; private-folders.md "Names never leak"), nothing written.
+  const reach = editor.reach(actor, parsed.path)
+  if (reach === 'refuse') return forbiddenEdit(c)
   const force = parseForce(c, actor, body)
   if (force instanceof Response) return force
 
   if (!Array.isArray(body.rules)) return replaceError(c, 'rules must be an array')
   if (body.rules.length > MAX_RULES_PER_SCOPE) return replaceError(c, `At most ${MAX_RULES_PER_SCOPE} rules per folder`)
-  const place = editor.privatePlaceOf(actor.companyId, parsed.path)
+  const place = reach === 'missing' ? null : editor.privatePlaceOf(actor.companyId, parsed.path)
   const restrictable = editor.readRestrictable(actor.companyId, parsed.path, place)
   const rules: Array<Omit<ScopeRule, 'id'>> = []
   const seen = new Set<string>()
@@ -187,7 +190,7 @@ permissionRulesRoute.put('/permissions/scopes/by-path', companyMember, serviceBo
     return replaceError(c, 'A folder with its own rules needs a rule for everyone (it is what lets everyone else read)', 'EVERYONE_RULE_REQUIRED')
   }
 
-  if (!(await editor.folderExists(actor.companyId, parsed.path, place))) {
+  if (reach === 'missing' || !(await editor.folderExists(actor.companyId, parsed.path, place))) {
     return c.json({ error: 'Folder not found in the company repository' }, 400)
   }
 
@@ -208,10 +211,11 @@ permissionRulesRoute.post('/permissions/rules', companyMember, serviceBody, asyn
   if (!body) return c.json({ error: 'Invalid JSON body' }, 400)
   const parsed = parseScopePath(body.path)
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
-  if (!editor.canEditPath(actor, parsed.path)) return forbiddenEdit(c)
+  const reach = editor.reach(actor, parsed.path)
+  if (reach === 'refuse') return forbiddenEdit(c)
   const force = parseForce(c, actor, body)
   if (force instanceof Response) return force
-  const place = editor.privatePlaceOf(actor.companyId, parsed.path)
+  const place = reach === 'missing' ? null : editor.privatePlaceOf(actor.companyId, parsed.path)
   const ruleAccess = parseAccess(body, editor.readRestrictable(actor.companyId, parsed.path, place))
   if ('error' in ruleAccess) return c.json({ error: ruleAccess.error, code: ruleAccess.error === READ_RESTRICTION_UNAVAILABLE ? 'READ_RESTRICTION_UNAVAILABLE' : undefined }, 400)
   const subject = editor.parseSubject(actor, body)
@@ -221,7 +225,7 @@ permissionRulesRoute.post('/permissions/rules', companyMember, serviceBody, asyn
   if (editor.writeNeedsRead(actor.companyId, ruleAccess)) return c.json({ error: WRITE_NEEDS_READ, code: 'WRITE_NEEDS_READ' }, 400)
   if (!place && editor.readersChangeRefusal(actor, parsed.path, [ruleAccess])) return readersOwnerOnly(c)
 
-  if (!(await editor.folderExists(actor.companyId, parsed.path, place))) {
+  if (reach === 'missing' || !(await editor.folderExists(actor.companyId, parsed.path, place))) {
     return c.json({ error: 'Folder not found in the company repository' }, 400)
   }
 
@@ -236,7 +240,8 @@ permissionRulesRoute.patch('/permissions/rules/:ruleId', companyMember, serviceB
   const actor = c.var.member
   if (!editor.canEditAnything(actor)) return forbiddenEdit(c)
   const found = editor.getRule(actor.companyId, c.req.param('ruleId'))
-  if (!found) return c.json({ error: 'Rule not found' }, 404)
+  // A rule of a private folder the manager does not read is one that does not exist (reach 'missing').
+  if (!found || editor.reach(actor, found.scope.path) === 'missing') return c.json({ error: 'Rule not found' }, 404)
   if (!editor.canEditPath(actor, found.scope.path)) return forbiddenEdit(c)
 
   const body = objectBody(c.var.body)
@@ -265,7 +270,8 @@ permissionRulesRoute.delete('/permissions/rules/:ruleId', companyMember, service
   const actor = c.var.member
   if (!editor.canEditAnything(actor)) return forbiddenEdit(c)
   const found = editor.getRule(actor.companyId, c.req.param('ruleId'))
-  if (!found) return c.json({ error: 'Rule not found' }, 404)
+  // A rule of a private folder the manager does not read is one that does not exist (reach 'missing').
+  if (!found || editor.reach(actor, found.scope.path) === 'missing') return c.json({ error: 'Rule not found' }, 404)
   if (!editor.canEditPath(actor, found.scope.path)) return forbiddenEdit(c)
   const force = parseForce(c, actor, objectBody(c.var.body))
   if (force instanceof Response) return force
@@ -297,7 +303,7 @@ permissionRulesRoute.delete('/permissions/scopes/:scopeId/rules', companyMember,
   const actor = c.var.member
   if (!editor.canEditAnything(actor)) return forbiddenEdit(c)
   const scope = editor.getScope(actor.companyId, c.req.param('scopeId'))
-  if (!scope) return c.json({ error: 'Scope not found' }, 404)
+  if (!scope || editor.reach(actor, scope.path) === 'missing') return c.json({ error: 'Scope not found' }, 404)
   if (!editor.canEditPath(actor, scope.path)) return forbiddenEdit(c)
   if (scope.path === '') return c.json({ error: 'The company-wide rule cannot be removed; change it instead' }, 400)
   const place = editor.privatePlaceOf(actor.companyId, scope.path)
@@ -318,26 +324,30 @@ permissionRulesRoute.post('/permissions/scopes/:scopeId/move', companyMember, se
   const actor = c.var.member
   if (!editor.canEditAnything(actor)) return forbiddenEdit(c)
   const scope = editor.getScope(actor.companyId, c.req.param('scopeId'))
-  if (!scope) return c.json({ error: 'Scope not found' }, 404)
+  if (!scope || editor.reach(actor, scope.path) === 'missing') return c.json({ error: 'Scope not found' }, 404)
   if (scope.path === '') return c.json({ error: 'The company-wide rules cannot be moved' }, 400)
   if (!editor.canEditPath(actor, scope.path)) return forbiddenEdit(c)
+  // A read-restricted place inside would be opened by the move: an owner's or admin's (audit #4).
+  if (!editor.canMoveRulesOf(actor, scope.path)) return forbiddenEdit(c)
 
   const body = objectBody(c.var.body)
   if (!body) return c.json({ error: 'Invalid JSON body' }, 400)
   const parsed = parseScopePath(body.toPath)
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
   if (parsed.path === '') return c.json({ error: 'Rules cannot be moved to the company root' }, 400)
-  if (!editor.canEditPath(actor, parsed.path)) return forbiddenEdit(c)
+  // A destination at or inside a private folder the manager does not read: as one that does not exist.
+  const reach = editor.reach(actor, parsed.path)
+  if (reach === 'refuse') return forbiddenEdit(c)
   if (isSameOrAncestorPath(scope.path, parsed.path) || isSameOrAncestorPath(parsed.path, scope.path)) {
     return c.json({ error: 'Rules cannot be moved into or out of their own folder' }, 400)
   }
-  if (editor.touchesPrivate(actor.companyId, scope.path) || editor.touchesPrivate(actor.companyId, parsed.path)) {
+  if (editor.sourceTouchesPrivate(actor.companyId, scope.path) || editor.touchesPrivate(actor, parsed.path)) {
     return c.json({ error: 'Rules of or inside a private folder cannot be moved', code: 'PRIVATE_FOLDER' }, 400)
   }
   const force = parseForce(c, actor, body)
   if (force instanceof Response) return force
 
-  if (!(await editor.folderExists(actor.companyId, parsed.path, null))) {
+  if (reach === 'missing' || !(await editor.folderExists(actor.companyId, parsed.path, null))) {
     return c.json({ error: 'Folder not found in the company repository' }, 400)
   }
   if (editor.hasRulesAtOrBelow(actor.companyId, parsed.path)) {
@@ -357,9 +367,12 @@ permissionRulesRoute.get('/permissions/effective', companyMember, async (c) => {
   if (!editor.canEditAnything(actor)) return forbiddenEdit(c)
   const parsed = parseScopePath(c.req.query('path') ?? '')
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
-  if (!editor.canEditPath(actor, parsed.path)) return forbiddenEdit(c)
+  // A path that names no place answers like a read-restricted one (403, canEditPath), never 200 (audit #4);
+  // one inside a private folder the manager does not read like a folder that is not there (effective
+  // leaves out what the viewer may not know of).
+  if (editor.reach(actor, parsed.path) === 'refuse') return forbiddenEdit(c)
 
-  return c.json({ success: true, data: editor.effective(actor.companyId, parsed.path) })
+  return c.json({ success: true, data: editor.effective(actor, parsed.path) })
 })
 
 // GET /permissions/folders?path=
@@ -368,9 +381,10 @@ permissionRulesRoute.get('/permissions/folders', companyMember, async (c) => {
   if (!editor.canEditAnything(actor)) return forbiddenEdit(c)
   const parsed = parseScopePath(c.req.query('path') ?? '')
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
-  if (!editor.canEditPath(actor, parsed.path)) return forbiddenEdit(c)
+  const reach = editor.reach(actor, parsed.path)
+  if (reach === 'refuse') return forbiddenEdit(c)
 
-  const folders = await editor.folders(actor, parsed.path)
+  const folders = reach === 'missing' ? null : await editor.folders(actor, parsed.path)
   if (folders === null) return c.json({ error: 'Folder not found in the company repository' }, 404)
   return c.json({ success: true, data: folders })
 })

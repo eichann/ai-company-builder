@@ -39,23 +39,16 @@ import type { Context } from 'hono'
 import { services } from '../composition'
 import { logError } from '../lib/error-log'
 import type { DrivePutAnswer } from '../../shared/types/google-drive'
-import type { Outcome } from '../services/outcome'
 import type { Member } from '../services/access'
 import { NOT_IN_STEP } from '../services/not-in-step'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import type { ActorInput } from '../services/record-engine/types'
 import type { DriveJobScope } from '../services/google-drive'
-import { aiActor, keyedWrite } from './record-ai-auth'
-import { refusal } from './respond'
-import { aiActs, aiReads, companyMember, publicRoute, serviceBody } from './guards'
+import { aiActor, holderAgain, keyedWrite } from './record-ai-auth'
+import { answerNoStore, refusal } from './respond'
+import { aiActs, aiReads, companyMember, publicRoute, serviceBody, sessionMemberNow, stillStanding } from './guards'
 
 const { googleDrive, googleDriveView, recordEngine, jobRuns } = services
-
-function answer<T>(c: Context, result: Outcome<T>) {
-  c.header('Cache-Control', 'no-store')
-  if (!result.ok) return refusal(c, result)
-  return c.json({ success: true, data: result.value })
-}
 
 // ---- the member's app (session) ----
 
@@ -63,38 +56,38 @@ export const googleDriveRoute = new Hono()
 
 googleDriveRoute.post('/me/google/drive/picker', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await googleDrive.pickerSession(member, c.var.body))
+  return answerNoStore(c, await googleDrive.pickerSession(member, c.var.body))
 })
 
 googleDriveRoute.post('/me/google/drive/pick-tickets', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, await googleDrive.startPick(member, c.var.body))
+  return answerNoStore(c, await googleDrive.startPick(member, c.var.body))
 })
 
 googleDriveRoute.get('/me/google/drive/pick-tickets/:ticketId', companyMember, (c) => {
   const member = c.var.member
-  return answer(c, googleDrive.pickState(member, c.req.param('ticketId')))
+  return answerNoStore(c, googleDrive.pickState(member, c.req.param('ticketId')))
 })
 
 googleDriveRoute.delete('/me/google/drive/pick-tickets/:ticketId', companyMember, (c) => {
   const member = c.var.member
-  return answer(c, googleDrive.cancelPick(member, c.req.param('ticketId')))
+  return answerNoStore(c, googleDrive.cancelPick(member, c.req.param('ticketId')))
 })
 
 // Fails closed (google-drive.md "Viewing a video"): a pick is made only through a ticket's Picker press.
 googleDriveRoute.post('/me/google/drive/picks', companyMember, serviceBody, (c) => {
   const member = c.var.member
-  return answer(c, googleDrive.savePicks(member, c.var.body))
+  return answerNoStore(c, googleDrive.savePicks(member, c.var.body))
 })
 
 googleDriveRoute.get('/me/google/drive/files', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, await googleDrive.ownFiles(member))
+  return answerNoStore(c, await googleDrive.ownFiles(member))
 })
 
 // 「このフォルダはもう聞かない」 (google-drive.md "Asking before a put"): the member's own list, and taking one away.
-googleDriveRoute.get('/me/google/drive/trusted-folders', companyMember, (c) => answer(c, googleDrive.trustedFolders(c.var.member)))
-googleDriveRoute.delete('/me/google/drive/trusted-folders/:folderId', companyMember, (c) => answer(c, googleDrive.untrustFolder(c.var.member, c.req.param('folderId'))))
+googleDriveRoute.get('/me/google/drive/trusted-folders', companyMember, (c) => answerNoStore(c, googleDrive.trustedFolders(c.var.member)))
+googleDriveRoute.delete('/me/google/drive/trusted-folders/:folderId', companyMember, (c) => answerNoStore(c, googleDrive.untrustFolder(c.var.member, c.req.param('folderId'))))
 
 /**
  * A range of a picked Drive video for the member's own player (google-drive.md "Streaming a picked video"): the session
@@ -123,16 +116,17 @@ googleDriveRoute.get('/me/google/drive/view/:fileId', companyMember, async (c) =
  */
 googleDriveRoute.post('/me/google/drive/overwrite-confirmations/:confirmationId', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  const r = await googleDrive.decideOverwrite(member, c.req.param('confirmationId'), c.var.body)
-  if (!r.ok) return answer(c, r)
+  const r = await googleDrive.decideOverwrite(member, c.req.param('confirmationId'), c.var.body, () => stillStanding(c))
+  if (!r.ok) return answerNoStore(c, r)
   const { recordId, conversationId, ...decision } = r.value
   if (decision.state === 'written' && typeof recordId === 'string') {
     // As the AI of that consultation (it named the record): every record check an AI's link meets applies. A refusal
     // there is said on the card (`notLinked`), never only a log line.
-    const linked = linkPutToRecord(member, { kind: 'ai', conversationId: conversationId ?? null, runId: null }, recordId, { drivePut: decision.drivePut, existing: false })
-    if (linked !== null && linked !== true) return answer(c, { ok: true, value: { ...decision, notLinked: { recordId, code: linked.code } } })
+    // The write was awaited: linked as the member is now (the session and the membership read again).
+    const linked = linkPutToRecord(await sessionMemberNow(c, member), { kind: 'ai', conversationId: conversationId ?? null, runId: null }, recordId, { drivePut: decision.drivePut, existing: false })
+    if (linked !== null && linked !== true) return answerNoStore(c, { ok: true, value: { ...decision, notLinked: { recordId, code: linked.code } } })
   }
-  return answer(c, { ok: true, value: decision })
+  return answerNoStore(c, { ok: true, value: decision })
 })
 
 // ---- the member's AI (record token) ----
@@ -159,7 +153,7 @@ googleDriveAiRoute.get('/status', aiReads, async (c) => {
   const scope = jobScope(c, h)
   if (scope instanceof Response) return scope
   // `fileId`: one file's latest put, whatever its age (the app's check before an overwrite); `putsBefore`: the next page.
-  return answer(c, await googleDrive.aiStatus(h.member, scope, { fileId: c.req.query('fileId'), putsBefore: c.req.query('putsBefore') }))
+  return answerNoStore(c, await googleDrive.aiStatus(h.member, scope, { fileId: c.req.query('fileId'), putsBefore: c.req.query('putsBefore') }))
 })
 
 googleDriveAiRoute.post('/read', aiReads, serviceBody, async (c) => {
@@ -168,26 +162,28 @@ googleDriveAiRoute.post('/read', aiReads, serviceBody, async (c) => {
   // a business plugin's step, a built-in step's (also from an app too old to be route-scoped). The apps' allowlists
   // already hide drive_read from unattended runs; this is the server's own refusal.
   if (h.run) return c.json({ error: NOT_IN_STEP.error, code: NOT_IN_STEP.code }, 403)
-  return answer(c, await googleDrive.read(h.member, c.var.body, h.conversationId))
+  return answerNoStore(c, await googleDrive.read(h.member, c.var.body, h.conversationId))
 })
 
 googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
-  const actor = aiActor(h)
   const scope = jobScope(c, h)
   if (scope instanceof Response) return scope
-  return keyedWrite(c, h, 'drive-put', body, async () => {
-    const put = await googleDrive.put(h.member, { kind: 'ai', conversationId: actor.conversationId, runId: actor.runId, runGeneration: actor.runGeneration }, body, scope)
-    if (!put.ok) return answer(c, put)
+  return keyedWrite(c, h, 'drive-put', body, async (now) => {
+    const actor = aiActor(c, now)
+    const put = await googleDrive.put(now.member, { kind: 'ai', conversationId: actor.conversationId, runId: actor.runId, runGeneration: actor.runGeneration, held: actor.held }, body, scope)
+    if (!put.ok) return answerNoStore(c, put)
     // A job's run links its puts to the やること its finish makes (jobs.md), never to a record its body names.
     const recordId = scope ? undefined : (body as { recordId?: unknown } | null)?.recordId
-    const linked = typeof recordId === 'string' ? linkPutToRecord(h.member, actor, recordId, put.value) : null
+    // The upload was awaited: linked for the token's member as they are now (`holderAgain`, the one re-read), else not.
+    const after = holderAgain(c, now)
+    const linked = typeof recordId === 'string' ? linkPutToRecord(after instanceof Response ? null : after.member, actor, recordId, put.value) : null
     // Linked, or done in Drive but not linked (said plainly: the member can link it from the card), or nothing to say.
     const value = linked === null ? put.value
       : linked === true ? { ...put.value, linkedTo: { recordId: recordId as string } }
         : { ...put.value, notLinked: { recordId: recordId as string, code: linked.code } }
-    return answer(c, { ok: true, value })
+    return answerNoStore(c, { ok: true, value })
   })
 })
 
@@ -199,8 +195,10 @@ googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
  * (owner FB 2026-11-14: never only a log line — the AI tells the member, who can link it from the card).
  * null: nothing to say (a replay, not done, already linked).
  */
-function linkPutToRecord(member: Member, actor: ActorInput, recordId: string, put: DrivePutAnswer): true | { code: string } | null {
+function linkPutToRecord(member: Member | null, actor: ActorInput, recordId: string, put: DrivePutAnswer): true | { code: string } | null {
   if (put.existing || put.drivePut.state !== 'done') return null
+  // `member`: read again after the upload's await by the caller (null: the credential or the membership is gone).
+  if (!member) return { code: 'UNAUTHORIZED' }
   try {
     const file = googleDrive.putLinkable(member, put.drivePut.id)
     if (!file) return { code: 'NOT_LINKABLE' }
@@ -221,7 +219,7 @@ googleDriveAiRoute.get('/puts/:putId', aiReads, async (c) => {
   const h = c.var.holder
   const scope = jobScope(c, h)
   if (scope instanceof Response) return scope
-  return answer(c, await googleDrive.putState(h.member, c.req.param('putId'), scope))
+  return answerNoStore(c, await googleDrive.putState(h.member, c.req.param('putId'), scope))
 })
 
 // ---- the Picker page (public, static) and its two calls (the pick ticket is the proof) ----
@@ -391,11 +389,11 @@ googlePickerPageRoute.get('/', publicRoute('a static page holding no secret; the
 /** The Picker's config, once per pick ticket (the ticket is the proof; it holds the company and the member). */
 googlePickerPageRoute.post('/config', publicRoute('the one-time pick ticket the member\'s app asked for with its session is the proof (found by its sha256; once; 10 minutes)'), serviceBody, async (c) => {
   pickerHeaders(c)
-  return answer(c, await googleDrive.pageConfig(c.var.body))
+  return answerNoStore(c, await googleDrive.pageConfig(c.var.body))
 })
 
 /** The person's choice (Drive ids only) or a cancel, once per pick ticket; each id checked with Google before it is kept. */
 googlePickerPageRoute.post('/result', publicRoute('the one-time pick ticket is the proof; only Drive ids, checked with Google for the ticket\'s member'), serviceBody, async (c) => {
   pickerHeaders(c)
-  return answer(c, await googleDrive.pageResult(c.var.body))
+  return answerNoStore(c, await googleDrive.pageResult(c.var.body))
 })

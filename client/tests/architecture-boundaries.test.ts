@@ -33,7 +33,7 @@
 //   src/app/frames/           the frame: values from features only from workspace;
 //                             features import nothing of src/app or the frame but
 //                             src/shared/frame/destinations.ts; declared ids unique
-//                             and every id a frame (classic, destinations) places declared
+//                             and every id the frame places declared
 //   window.electronAPI        in the renderer only through a data layer
 //                             (src/features/<name>/api.ts, src/shared/ipc/);
 //                             the files that still call it directly are a
@@ -537,7 +537,7 @@ function destinationProblems(declared: Array<[file: string, ids: string[]]>, ord
   ]
 }
 
-test('every destination id is declared once, and every id either frame places is declared', async () => {
+test('every destination id is declared once, and every id the frame places is declared', async () => {
   const featuresDir = join(CLIENT, 'src', 'features')
   const files = readdirSync(featuresDir).map(name => join(featuresDir, name, 'destinations.ts')).filter(f => existsSync(f))
   assert.ok(files.length > 0, 'no feature declares a destination: update this test')
@@ -546,15 +546,13 @@ test('every destination id is declared once, and every id either frame places is
     const module: Record<string, unknown> = await import(pathToFileURL(file).href)
     declared.push([rel(file), Object.values(module).filter(isDestination).map(d => d.id)])
   }
-  const { CLASSIC_TABS } = await import(pathToFileURL(join(CLIENT, 'src', 'app', 'frames', 'classicTabs.ts')).href)
-  assert.deepEqual(destinationProblems(declared, CLASSIC_TABS), [])
   const { DESTINATION_ORDER } = await import(pathToFileURL(join(CLIENT, 'src', 'app', 'frames', 'destinationOrder.ts')).href)
   assert.deepEqual(destinationProblems(declared, DESTINATION_ORDER), [])
 })
 
 test('the frame and destination checks catch violations (self-test)', () => {
   const feature = join(CLIENT, 'src/features/tasks/components/X.tsx')
-  assert.equal(featureMayImportFrame(target(feature, '../../../app/frames/ClassicFrame')), false)
+  assert.equal(featureMayImportFrame(target(feature, '../../../app/frames/DestinationFrame')), false)
   assert.equal(featureMayImportFrame(target(feature, '../../../app/AppShell')), false)
   assert.equal(featureMayImportFrame(target(feature, '@/shared/frame/layout')), false)
   assert.equal(featureMayImportFrame(target(feature, '../../../shared/frame/destinations')), true)
@@ -720,7 +718,7 @@ test('exhaustive-deps is turned off no more often than today, and each time with
  * homes (renderer-structure.md "Effects"). The count may only go down: lower
  * this when you remove effects, never raise it.
  */
-const MAX_USE_EFFECTS = 112
+const MAX_USE_EFFECTS = 110
 
 /** `useEffect(` calls in one file's code (comments do not count). */
 function useEffectCalls(source: string): number {
@@ -769,7 +767,6 @@ test('the duplicate type name check sees definitions, not re-exports or imports 
 const MAIN_FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'agent-control -> plugins/fetch.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl fetches their packages with each policy answer (plan C2)',
   'agent-control -> plugins/store.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl keeps their verified packages in step with each policy answer (plan C2)',
-  'broker -> tools/ipc.ts': 'skills\' web-app tools get the key broker\'s short-lived token variables like the chat, so the broker\'s wiring registers tools:* with its token store (key-broker.md)',
   'fs -> backups/keep-current.ts': 'editor:backupBeforeOverwrite keeps the version on disk in .backups/ through the one keep-current helper, owned by backups',
   'git-history -> backups/keep-current.ts': 'git:revertFile keeps the current version in .backups/ first, through the same keep-current helper (before_revert)',
   'sync -> git-history/ipc.ts': 'wireSync registers the history views with the same app git and AI commit messages the sync button uses',

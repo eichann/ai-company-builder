@@ -331,6 +331,14 @@ export function savePickedPdf(root: string, fileId: string, name: string, bytes:
   return rel
 }
 
+/**
+ * A Drive file's page, built from its id only (とまり's 「作ったもの」, Codex design review 3): never a link an answer or a
+ * record carried. Null when the id is not one.
+ */
+export function driveFileViewUrl(fileId: string): string | null {
+  return isDriveId(fileId) ? `https://drive.google.com/file/d/${fileId}/view` : null
+}
+
 // ---------------------------------------------------------------------------
 // The AI's tools (on the record server, the turn's record token).
 
@@ -362,6 +370,12 @@ export interface DriveToolsDeps {
    * to update the app (no card can be shown).
    */
   onOverwriteCard?: (card: DriveOverwriteCard) => void
+  /**
+   * A put this turn asked for was done in Drive and made a new file (never an update, never a replay of an earlier put):
+   * its file id, the put's id and whether the local file was in a private folder — what the app records of what a
+   * consultation made (とまり's 「作ったもの」, orchestrator design stage 2b). Never a name or a link. Must not throw.
+   */
+  onPutDone?: (put: { fileId: string; putId: string; fromPrivate: boolean }) => void
   newId?: () => string
   now?: () => Date
 }
@@ -576,6 +590,10 @@ export async function createDriveTools(access: RecordTurnAccess, deps: DriveTool
             ...(file.privateSource ? { privateSource: true } : {}),
           }, signal, { timeoutMs: PUT_TIMEOUT_MS }) as DrivePutAnswer
           const p = a.drivePut
+          // A new file this put made (the structured answer, not the AI's words): told once, as it happened.
+          if (p.state === 'done' && !a.existing && !p.updatedFileId && p.fileId && isDriveId(p.fileId)) {
+            try { deps.onPutDone?.({ fileId: p.fileId, putId: p.id, fromPrivate: file.privateSource }) } catch { /* the record is not this put's */ }
+          }
           return json({
             state: p.state, existing: a.existing, updated: !!p.updatedFileId, name: p.name, folderName: p.folderName, link: p.link, fileId: p.fileId, revisionId: p.revisionId, mimeType: p.mimeType,
             putId: p.id,

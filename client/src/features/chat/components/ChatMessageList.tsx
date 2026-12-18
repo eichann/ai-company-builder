@@ -1,5 +1,5 @@
 // Over 300 lines: MessageList, MessageItem and UserMessageBubble change together (the windowed list and its items).
-import { Fragment, useState, useEffect, useLayoutEffect, useRef, memo, type ReactNode } from 'react'
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, memo, useContext, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { UIMessage } from 'ai'
 import { Sparkle, CaretUp, File, PencilSimple, ArrowCounterClockwise, ListChecks } from '@phosphor-icons/react'
@@ -13,6 +13,7 @@ import { isAutomaticStartMessage } from '../chatSessionMessages'
 import { droppedRecordsOf } from '../../../../shared/record-drop'
 import { relayMarkOf } from '../../../../shared/relay'
 import { RelayedMessage } from './RelayedMessage'
+import { AppLineExtraContext } from '../app-line-extra'
 import { droppedRecordLine } from '../recordDrop'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { THING_NAMES } from '../../../../shared/thing-words'
@@ -226,6 +227,11 @@ interface MessageItemProps {
   assistant?: AssistantLook
   /** Brought into view just now (a card 「頼んだこと」 opened): ringed for a moment. */
   marked?: boolean
+  /** The AI's in-between words fold into 「作業メモ」 (`MessageList`'s `foldNotes`); `stopped`: this reply's turn stopped. */
+  foldNotes?: boolean
+  stopped?: boolean
+  /** The reply has ended and its work folds into one line (「作業の見え方：まとめだけ」, `AssistantMessageParts` `foldWork`). */
+  foldWork?: boolean
 }
 
 /** A conversation's own answerer: its name and face over each reply. */
@@ -234,15 +240,18 @@ export interface AssistantLook { name: string; icon: ReactNode }
 /** A line the app put into the conversation (own-words.ts `appLineOf`): not the member's words, and the AI does not run on it. */
 function AppLine({ message }: { message: UIMessage }) {
   const text = message.parts.filter((p): p is Extract<typeof p, { type: 'text' }> => p.type === 'text').map(p => p.text).join('')
+  // The kept conversation's own addition (とまり's: what the line is about, read now), under the app's words.
+  const extra = useContext(AppLineExtraContext)?.(message.id) ?? null
   return (
     <div data-app-line className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-control border border-dashed border-[color:var(--color-border)] px-3 py-1.5 text-small">
       <span className="text-caption font-normal text-text-subtle">アプリより</span>
       <span className="min-w-0 flex-1 text-text-muted">{text}</span>
+      {extra && <div data-app-line-extra className="w-full">{extra}</div>}
     </div>
   )
 }
 
-const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant, marked }: MessageItemProps) {
+const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp, images, referenceFiles, isLastAssistant, canRegenerate, onRegenerate, canEdit, onEditSubmit, onEditingChange, deferOffscreen, assistant, marked, foldNotes, stopped, foldWork }: MessageItemProps) {
   const { t } = useTranslation()
   const isUser = message.role === 'user'
   const relayMark = isUser ? relayMarkOf(message) : null
@@ -266,7 +275,7 @@ const MessageItem = memo(function MessageItem({ message, isStreaming, timestamp,
         {!isUser && <AssistantName assistant={assistant} label={t('chat.assistant')} />}
 
         {/* Parts rendering for assistant */}
-        {!isUser && <AssistantMessageParts parts={message.parts} isStreaming={isStreaming} markdown={markdownRender} />}
+        {!isUser && <AssistantMessageParts parts={message.parts} isStreaming={isStreaming} markdown={markdownRender} foldWork={!!foldWork} {...(foldNotes ? { foldNotes: { stopped: !!stopped } } : {})} />}
 
         {/* Words another consultation passed here (「とまりが伝えました」, shared/relay.ts): never drawn as the member's own. */}
         {isUser && relayMark && <RelayedMessage message={message} mark={relayMark} />}
@@ -327,6 +336,11 @@ interface MessageListProps {
   emptyHint?: string
   /** A message to bring into view and mark for a moment (a card 「頼んだこと」 opened); a new `seq` asks again. */
   reveal?: { messageId: string; seq: number } | null
+  /**
+   * The AI's words between its tool calls fold into 「作業メモ」 and only a finished reply's answer shows
+   * (`reply-answer.ts`; とまり's conversation, `KeptConversation.foldNotes`). `stoppedReplyIds`: the replies whose turn stopped.
+   */
+  foldNotes?: { stoppedReplyIds: ReadonlySet<string> }
 }
 
 /** Who answers: the sparkle and 「アシスタント」, or the conversation's own answerer. */
@@ -377,6 +391,7 @@ export const MessageList = memo(function MessageList({
   linesAfter,
   emptyHint = EMPTY_CONVERSATION_HINT,
   reveal = null,
+  foldNotes,
 }: MessageListProps) {
   const { t } = useTranslation()
 
@@ -389,6 +404,8 @@ export const MessageList = memo(function MessageList({
   })()
 
   const canRegenerate = (status === 'ready' || status === 'error') && messages.length > 1
+  // 「作業の見え方」: a reply's work folds once the reply has ended; the last one while its turn runs or failed stays whole.
+  const workView = useAppStore(s => s.chatWorkView)
   const canEdit = status === 'ready'
 
   // Only the latest messages are rendered (messageWindow.ts).
@@ -465,6 +482,9 @@ export const MessageList = memo(function MessageList({
           deferOffscreen={index < messages.length - ALWAYS_RENDERED_MESSAGES}
           assistant={assistant}
           marked={marked === message.id}
+          foldNotes={!!foldNotes}
+          stopped={!!foldNotes?.stoppedReplyIds.has(message.id)}
+          foldWork={workView === 'summary' && message.role === 'assistant' && !(index === messages.length - 1 && status !== 'ready')}
         />
         {after && <DividerLine text={after} />}
         </Fragment>

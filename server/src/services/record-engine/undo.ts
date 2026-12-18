@@ -1,36 +1,27 @@
 /** Reversing an earlier ledger entry with a new one (records.md "The state engine"). */
-import { undoableByAssignee } from '../../../shared/core/core-types'
+import { undoableByAssignee, undoOnlyByAssignee } from '../../../shared/core/core-types'
 import { AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_UNDO_WINDOW_MS, aiAskedNeedsSetting, aiOnRequestField, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ACT_TOGETHER_MAX, AskedLimitReached, VERSION_CONFLICT_TEXT, withStep, writeAllOrNone, type PreparedWrite } from './act'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { RECORD_TITLE_CHANGE, replayRecordState, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { ERASED_PREFIX } from '../../../shared/core/record-contents'
 import { writeTitle } from './act'
-import { isOwnOnlyLinkTarget, RECORD_ID_RE } from '../../../shared/core/records'
+import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow } from '../../ports/records'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { sourceFieldsView } from '../source-fields'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
+import { linksNeedAudience } from './audience'
 import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
-import { personalPathsSeen, scrubLedger } from './personal-links'
+import { linksShown, movesHiddenTarget, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { callVia, type ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
-
-/** Whether an entry adds or removes a link target this member may not see. */
-function changesUnseenTarget(entry: LedgerEntry, seen: ReadonlySet<string>): boolean {
-  return entry.changes.some(c => {
-    if (!c.field.startsWith('links.')) return false
-    const before = linkTargetsOf('file', c.before) ?? []
-    const after = linkTargetsOf('file', c.after) ?? []
-    const moved = [...before.filter(t => !after.includes(t)), ...after.filter(t => !before.includes(t))]
-    return moved.some(t => isOwnOnlyLinkTarget(t) && !seen.has(t))
-  })
-}
 
 /** What an undo answers: the record as it is now and the new entry (scrubbed for the caller). */
 export type UndoAnswer = { record: RecordSummary; entry: LedgerEntry }
@@ -124,11 +115,12 @@ export function undoing(ctx: EngineContext) {
       if (typeof note !== 'string' || note.length > NOTE_MAX) return bad(`note: up to ${NOTE_MAX} characters`)
       const ledger = records.ledger(row.id)
       const found = ledger.find(e => e.version === b.version)
-      // An entry that linked or took off another member's `.personal/` or PC file is not there for
-      // this member (records.md "Drive and PC file links"): the same answer as a
-      // version that does not exist, so undoing cannot tell it existed nor take it away.
-      const seen = personalPathsSeen(member.userId, row, ledger, records.linksFrom([row.id]))
-      const target = found && !changesUnseenTarget(found, seen) ? found : undefined
+      // An entry that linked or took off another member's `.personal/` or PC file — or a file or record
+      // this member does not read now — is not there for this member (records.md "Drive and PC file
+      // links", "Links in 経緯 and versions"): the same answer as a version that does not exist, so
+      // undoing cannot tell it existed nor take it away.
+      const shown = linksShown(member.userId, row, ledger, records.linksFrom([row.id]), reader, records)
+      const target = found && !movesHiddenTarget(found, shown) ? found : undefined
       if (!target) return refuse('not-found', 'その変更はありません', { code: 'ENTRY_NOT_FOUND' })
       // Sharing an owner-only record is not taken back: the folder's readers may already have seen it.
       if (target.action === 'create' || target.action === 'undo' || target.changes.some(c => c.field.startsWith('place.'))) {
@@ -140,6 +132,10 @@ export function undoing(ctx: EngineContext) {
       // that left the mailbox inbox, or taking it out there — each told with ［元に戻す］).
       const assigneeMay = undoableByAssignee(row.type, target, now.fields.assignee, member.userId)
       let undoNeedsSetting = false
+      // Her own calendar's event: only she takes it back (its undo deletes it with her permission).
+      if (undoOnlyByAssignee(row.type, target.action) && !assigneeMay) {
+        return refuse('forbidden', '本人のカレンダーの予定なので、本人だけが取り消せます', { code: 'NOT_ALLOWED' })
+      }
       if (askedTurn) {
         // The inbox's own entries its assignee may take back put mail back in Gmail: the person's ［元に戻す］ only.
         if (assigneeMay) return refuse('forbidden', AI_ASKED_REFUSALS.undoMailbox.error, { code: AI_ASKED_REFUSALS.undoMailbox.code })
@@ -216,6 +212,11 @@ export function undoing(ctx: EngineContext) {
           }
         }
       }
+      // …and a source with an audience this record lacks (records.md "Audiences"; given one meanwhile) is not brought back.
+      if (def && nextLinks && linksNeedAudience(records, def, nextLinks, row)) {
+        const r = followWords(row.type, WIDER_THAN_BUNDLE)
+        return bad(r.error, r.code)
+      }
       const at = clock.now()
       const entry: LedgerEntry = {
         recordId: row.id, version: latest + 1, action: 'undo', fromState: now.state, toState: nextState, actorId: member.userId,
@@ -240,7 +241,8 @@ export function undoing(ctx: EngineContext) {
           tell(member, [nextFields.next_actor], { type: row.type, entry, fields: nextFields })
           // The services' follow-up of an undo (the inbox puts a mail back in the mailbox inbox).
           try { ctx.deps.afterAct?.(member.companyId, { type: row.type, entry, fields: nextFields }) } catch { /* the undo stands */ }
-          return { record: summaryOf(records, row.id), entry: scrubLedger([entry], seen)[0] ?? { ...entry, changes: [] } }
+          // A source's value in the entry by the source's readers, as 経緯 shows it (source-fields.ts; Codex round 2).
+          return { record: summaryOf(records, row.id, reader), entry: sourceFieldsView(records, reader).entry(row, scrubLedger([entry], shown)[0] ?? { ...entry, changes: [] }) }
         },
       })
   }

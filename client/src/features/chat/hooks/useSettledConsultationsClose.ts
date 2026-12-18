@@ -2,7 +2,8 @@ import { useRef, useState } from 'react'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { MAX_TOPIC_IDS } from '../../../../shared/consultation-topics'
-import { getChatSessionSummaries, getConsultationTopics } from '../api'
+import { getConsultationTopics } from '../api'
+import { chatSummaries } from '../chatSummariesStore'
 import { consultationHoldOf, forgetAutomaticConsultations } from '../automaticConsultationsStore'
 
 /** How often open automatic consultations are checked against their records (a few reads of the member's own records). */
@@ -37,7 +38,7 @@ export function useSettledConsultationsClose(options: Options): void {
       const { companyId } = latest.current
       // The rules load with the first check, not at start (startup budget, testing.md).
       const { closesWhenRecordSettled, nextBatch, settledCandidates } = await import('../settledConsultations')
-      const candidates = settledCandidates(latest.current.tabs, await getChatSessionSummaries(companyId))
+      const candidates = settledCandidates(latest.current.tabs, await chatSummaries.read(companyId))
       if (candidates.length === 0) return
       const batch = nextBatch([...new Set(candidates.map(c => c.recordId))], cursor.current, MAX_TOPIC_IDS)
       cursor.current = batch.cursor

@@ -77,7 +77,7 @@ async function adapter(lookup: (host: string) => Promise<Array<{ address: string
 }
 
 const request = (host: string, allow: string[] = []) => ({
-  host, method: 'GET', path: '/v1beta/models', headers: { 'x-goog-api-key': FAKE_KEY }, body: null,
+  host, method: 'GET', path: '/v1beta/models', headers: { 'x-goog-api-key': FAKE_KEY }, credentialHeaders: ['x-goog-api-key'], body: null,
   allowPrivateHosts: allow, signal: new AbortController().signal, headersTimeoutMs: 5000,
 })
 
@@ -104,6 +104,15 @@ describe('the relay over HTTPS', () => {
     const r = await up.send(request(HOST, [HOST]))
     expect(r.ok).toBe(true)
     expect(calls).toBe(1)
+  })
+
+  it('a caller\'s last check after the host lookup\'s await: refused there, nothing connects (outside-works.md "Reading around a work")', async () => {
+    let moved = false
+    const up = await adapter(async () => { moved = true; return [{ address: '127.0.0.1', family: 4 }] })
+    const before = hits.length
+    expect(await up.send({ ...request(HOST, [HOST]), beforeRequest: () => (moved ? 'work-moved' : null) })).toEqual({ ok: false, reason: 'stopped' })
+    expect(hits.length).toBe(before)
+    expect((await up.send({ ...request(HOST, [HOST]), beforeRequest: () => null })).ok).toBe(true)
   })
 
   it('verifies TLS against the destination name, not the address', async () => {

@@ -4,13 +4,18 @@
 //   inbox:undoContact    its ［取り消す］: both entries taken back, both or neither
 //   inbox:contactArchived  after it: whether the mail stays archived in Gmail (the contact's history: ACB's archive note
 //                        written after the finish and not taken back)
+//   inbox:needsReply     「返事が要る」 on a row of 「AI が済ませたもの」 (POST …/inbox/items/:id/needs-reply { expectedVersion }): a
+//                        返事のお願い for that message; its ［取り消す］ is the 返事のお願い's own 返事をしない (tasks:act)
+//   inbox:restoreDraft   ［戻す］ of a reply draft the flow put away as out of date (POST …/inbox/items/:id/drafts/:draftId/restore
+//                        { expectedVersion }, inbox.md "One flow, one card")
 // The server decides who may do what and answers only what the member reads; main checks the shapes and adds nothing.
 // Nothing of a contact is logged (only the status and the code).
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import {
-  archiveStays, CONTACT_OFFLINE_TEXT, readContactView, readFinishResult, readUndoResult,
-  type ContactArchivedResult, type ContactFinishAnswer, type ContactFinishRequest, type ContactReadResult, type ContactRefusal, type ContactUndoAnswer, type ContactUndoRequest,
+  archiveStays, CONTACT_OFFLINE_TEXT, readContactView, readDraftRestoreResult, readFinishResult, readUndoResult,
+  type ContactArchivedResult, type DraftRestoreAnswer, type ContactFinishAnswer, type ContactFinishRequest, type ContactReadResult, type ContactRefusal, type ContactUndoAnswer, type ContactUndoRequest,
 } from '../../../shared/contact-card'
+import { needsReplyResultOf, type NeedsReplyAnswer } from '../../../shared/decide-inbox'
 import type { IpcRegistrar } from '../../ipc/registrar'
 
 export interface ContactDeps {
@@ -115,6 +120,27 @@ export function createContactApi(deps: ContactDeps) {
       return { success: true, stays: archiveStays((a.json?.data as { entries?: unknown } | undefined)?.entries, afterVersion) }
     },
 
+    /** 「返事が要る」: only the company, the message's id and the version listed leave this PC. */
+    async needsReply(companyId: unknown, interactionId: unknown, expectedVersion: unknown): Promise<NeedsReplyAnswer> {
+      if (typeof companyId !== 'string' || !COMPANY.test(companyId) || !recordId(interactionId) || !version(expectedVersion)) {
+        return { success: false, offline: false, code: 'BAD_REQUEST', error: BAD_INPUT.error }
+      }
+      const a = await call(companyId, 'POST', `/inbox/items/${encodeURIComponent(interactionId)}/needs-reply`, { expectedVersion })
+      const result = a?.status === 200 ? needsReplyResultOf(a.json?.data) : null
+      if (result) return { success: true, result }
+      const r = refusal('needs-reply', a)
+      const made = (a?.json as { replyRequestId?: unknown } | null)?.replyRequestId
+      return { success: false, offline: r.offline, code: r.code, error: r.error, ...(r.code === 'ALREADY_MADE' && recordId(made) ? { replyRequestId: made } : {}) }
+    },
+
+    /** ［戻す］: only the company, the contact's and the draft's ids and the version read leave this PC. */
+    async restoreDraft(companyId: unknown, interactionId: unknown, draftId: unknown, expectedVersion: unknown): Promise<DraftRestoreAnswer> {
+      if (typeof companyId !== 'string' || !COMPANY.test(companyId) || !recordId(interactionId) || !recordId(draftId) || !version(expectedVersion)) return BAD_INPUT
+      const a = await call(companyId, 'POST', `/inbox/items/${encodeURIComponent(interactionId)}/drafts/${encodeURIComponent(draftId)}/restore`, { expectedVersion })
+      const result = a?.status === 200 ? readDraftRestoreResult(a.json?.data) : null
+      return result ? { success: true, result } : refusal('restore-draft', a)
+    },
+
     async undo(companyId: unknown, interactionId: unknown, input: unknown): Promise<ContactUndoAnswer> {
       const body = undoBody(input)
       if (typeof companyId !== 'string' || !COMPANY.test(companyId) || !recordId(interactionId) || !body) return BAD_INPUT
@@ -131,4 +157,6 @@ export function registerContactIpc(ipc: IpcRegistrar, deps: ContactDeps): void {
   ipc.handle('inbox:finishContact', (_event, companyId, interactionId, input) => api.finish(companyId, interactionId, input))
   ipc.handle('inbox:undoContact', (_event, companyId, interactionId, input) => api.undo(companyId, interactionId, input))
   ipc.handle('inbox:contactArchived', (_event, companyId, interactionId, afterVersion) => api.archived(companyId, interactionId, afterVersion))
+  ipc.handle('inbox:needsReply', (_event, companyId, interactionId, expectedVersion) => api.needsReply(companyId, interactionId, expectedVersion))
+  ipc.handle('inbox:restoreDraft', (_event, companyId, interactionId, draftId, expectedVersion) => api.restoreDraft(companyId, interactionId, draftId, expectedVersion))
 }

@@ -45,6 +45,7 @@ import { createReaderChangeGate } from '../../src/lib/reader-change-gate'
 import type { Member } from '../../src/services/access'
 import type { PushEvent } from '../../../shared/types/agent-stop'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-04T00:00:00.000Z'
 const TODAY = '2026-11-04'
@@ -146,14 +147,15 @@ beforeEach(() => {
     accounts: { byIds: (list: string[]) => new Map(list.map(id => [id, { name: NAMES[id] ?? null, email: `${id}@acme.example` }])) } as never,
   })
   const tokenDigest = { digest: (t: string) => createHash('sha256').update(t).digest('hex') }
-  decisions = createDecisionService({ companyData: source, writer, ids, tokenDigest, roleOf } as never)
+  decisions = createDecisionService({ companyData: source, concerned: concernedOver(source), writer, ids, tokenDigest, roleOf } as never)
   mail = createOutboundMailService({
+    dailySendLimit: 300,
     companyData: source, transactions, clock, ids, writer, roleOf,
     payloads: createFixedPayloads({ companyData: source, clock }),
     digest: t => createHash('sha256').update(t).digest('hex'),
     members: co => (PEOPLE[co] ?? []).map(u => ({ userId: u, email: `${u}@acme.example`, name: NAMES[u] ?? null })),
-    meetingAttendees: async () => [{ email: 'tanaka@client.example', name: '田中', organizer: false }],
-    bundleContacts: async () => ({ ok: true, contacts: [] }),
+    meetingAttendees: async () => ({ attendees: [{ email: 'tanaka@client.example', name: '田中', organizer: false }], still: () => true }),
+    bundleContacts: async () => ({ ok: true, contacts: [], still: () => true }),
     // Gmail answers that it sent (the real send path runs: hash, sender, recipients, the receipt).
     mail: {
       senderAccount: async (_co: string, userId: string) => ({ ok: true, account: `${userId}@acme.example` }),
@@ -605,5 +607,33 @@ describe('who sees it, who hears of it, who leaves', () => {
     expect(conn.prepare('SELECT user_id, added_by FROM record_viewers WHERE company_id = ? AND record_id = ? ORDER BY user_id').all('a', t.id))
       .toEqual([{ user_id: 'u-alice', added_by: 'u-alice' }, { user_id: 'u-bob', added_by: 'u-alice' }])
     expect(conn.prepare('SELECT personal_owner FROM records WHERE id = ?').get(t.id)).toEqual({ personal_owner: '@members' })
+  })
+})
+
+describe('a company type\'s minutes quote, end to end (authorization review follow-up)', () => {
+  // A company's own type with the server-filled `basis` the core task has, and an action that rewrites it.
+  const VISIT_TYPE = '---\nlabel: 訪問\nversion: 1\nstorage: server\nfields:\n  basis: { label: もとの文, kind: long_text, source: server }\nlinks:\n  meeting: { label: 会議, target: meeting, cardinality: one }\nstates: [open]\nactions:\n  requote: { label: 直す, who: [anyone], args: { basis: long_text }, note: optional }\n---\n'
+  const QUOTE = '評価は来期に見直すと伝えた'
+
+  it('one who reads the record but not its meeting gets the quote from no answer: detail, act, undo, history', async () => {
+    const parsed = parseTypeFile('visit', VISIT_TYPE)
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'visit', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'file', commitSha: null, createdAt: TS })
+    const mtg = meeting()
+    // 坊野 attended; he shows the visit to 加賀 too (a person may widen the meeting's list for the record), not the meeting.
+    const visit = ok(engine.create(m('u-bob'), HUMAN, { type: 'visit', title: '面談のあとの訪問', members: ['u-carol'], links: { meeting: mtg.id }, quote: QUOTE })).record
+    expect(ok(await service.get(m('u-bob'), visit.id)).record.fields.basis).toBe(QUOTE)
+    const carol = m('u-carol')
+    const seen = ok(await service.get(carol, visit.id))
+    expect(seen.record.id).toBe(visit.id)
+    expect(JSON.stringify(seen)).not.toContain(QUOTE)
+
+    const acted = ok(await engine.act(carol, HUMAN, visit.id, 'requote', { expectedVersion: 1, args: { basis: '加賀が書き直した文' } }))
+    expect(JSON.stringify(acted)).not.toContain(QUOTE)
+    const undone = ok(engine.undo(carol, HUMAN, visit.id, { version: 2, expectedVersion: 2 }))
+    expect(JSON.stringify(undone)).not.toContain(QUOTE)
+    expect(JSON.stringify(ok(engine.history(carol, visit.id)))).not.toContain(QUOTE)
+    // The meeting's reader still has it all.
+    expect(JSON.stringify(ok(engine.history(m('u-bob'), visit.id)))).toContain(QUOTE)
   })
 })

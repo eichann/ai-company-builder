@@ -7,7 +7,8 @@
  * - only PDFs (the name and the first bytes), at most 10 MB;
  * - a file that cannot be attached stops the tool before anything reaches the server; the files go
  *   up with the turn's record token (never the session), and the draft is still not sent;
- * - mail_draft_update's list is the draft's list: files no longer named are taken off;
+ * - mail_draft_update's list is the draft's list: files no longer named are taken off; a file whose
+ *   server copy retention removed is sent up again (one still kept is not), and the AI is told which;
  * - the card's send names the files shown (their sha256 only; anything else never leaves main);
  * - 「開いて確かめる」 opens exactly the bytes asked for (other bytes from the server are not opened),
  *   fetched with the session.
@@ -90,9 +91,9 @@ const draft = (over: Partial<OutboundMailView> = {}): OutboundMailView => ({
 interface Seen { url: string; method: string; headers: Record<string, string>; body?: string }
 
 /** A server holding one draft: attaching / taking off a file makes a new version. */
-function fakeServer() {
+function fakeServer(start: OutboundMailView = draft()) {
   const seen: Seen[] = []
-  let current = draft()
+  let current = start
   const fetch = (async (url: string, init: RequestInit) => {
     const method = init.method ?? 'GET'
     seen.push({ url, method, headers: init.headers as Record<string, string>, body: init.body as string | undefined })
@@ -104,7 +105,7 @@ function fakeServer() {
     if (url.endsWith(`/outbound/${MAIL}/attachments`) && method === 'POST') {
       const body = JSON.parse(String(init.body)) as { expectedVersion: number; name: string; contentBase64: string }
       const bytes = Buffer.from(body.contentBase64, 'base64')
-      current = { ...current, version: current.version + 1, attachments: [...(current.attachments ?? []), { name: body.name, size: bytes.byteLength, sha256: sha(bytes), bytesDeleted: false }] }
+      current = { ...current, version: current.version + 1, attachments: [...(current.attachments ?? []).filter(a => a.sha256 !== sha(bytes)), { name: body.name, size: bytes.byteLength, sha256: sha(bytes), bytesDeleted: false }] }
       return json(200, { draft: current })
     }
     const del = /\/outbound\/[^/]+\/attachments\/([0-9a-f]{64})\?expectedVersion=\d+$/.exec(url)
@@ -118,8 +119,8 @@ function fakeServer() {
   return { api: createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch }), seen, now: () => current }
 }
 
-async function turnWith(root: string | null) {
-  const server = fakeServer()
+async function turnWith(root: string | null, start?: OutboundMailView) {
+  const server = fakeServer(start)
   const cards: unknown[] = []
   const access = await server.api.openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
   const tools = await createRecordTools(access!, undefined, {
@@ -169,6 +170,33 @@ test('the AI attaches PDFs: checked first (nothing made when one cannot be), upl
   }
 })
 
+test('a file whose server copy was removed (a draft unchanged for 90 days) is sent up again by the update; the AI is told which one was removed', async () => {
+  const c = company()
+  try {
+    const removed = pdf('removed')
+    const kept = pdf('kept')
+    c.write('営業部/.personal/提案書/removed.pdf', removed)
+    c.write('営業部/.personal/提案書/kept.pdf', kept)
+    const why = 'このファイルは、下書きが90日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。'
+    const start = draft({ version: 3, attachments: [
+      { name: 'removed.pdf', size: removed.byteLength, sha256: sha(removed), bytesDeleted: true, bytesDeletedText: why },
+      { name: 'kept.pdf', size: kept.byteLength, sha256: sha(kept), bytesDeleted: false },
+    ] })
+    const { tools, seen, current } = await turnWith(c.root, start)
+    const shown = JSON.parse(await tools.execute('mail_draft_show', { id: MAIL }))
+    assert.deepEqual(shown.attachments, [{ name: 'removed.pdf', size: removed.byteLength, removed: why }, { name: 'kept.pdf', size: kept.byteLength }])
+    const updated = JSON.parse(await tools.execute('mail_draft_update', { id: MAIL, expectedVersion: 3, attachments: [{ path: '営業部/.personal/提案書/removed.pdf' }, { path: '営業部/.personal/提案書/kept.pdf' }] }))
+    const uploads = seen.filter(s => s.url.endsWith('/attachments') && s.method === 'POST').map(s => JSON.parse(s.body!))
+    assert.deepEqual(uploads, [{ expectedVersion: 3, name: 'removed.pdf', contentBase64: removed.toString('base64') }])
+    assert.equal(current().attachments?.every(a => !a.bytesDeleted), true)
+    // The AI is told the draft as the server keeps it now: nothing removed any more.
+    assert.equal(updated.version, 4)
+    assert.deepEqual(updated.attachments, [{ name: 'kept.pdf', size: kept.byteLength }, { name: 'removed.pdf', size: removed.byteLength }])
+  } finally {
+    c.done()
+  }
+})
+
 test('without a company folder no file can be attached (nothing made)', async () => {
   const { tools, seen } = await turnWith(null)
   const r = JSON.parse(await tools.execute('mail_draft_create', { bundleId: 'deal-0123456789', toRefs: [REF], subject: 's', body: 'b', attachments: [{ path: 'a.pdf' }] }))
@@ -205,9 +233,11 @@ test('「開いて確かめる」: the bytes asked for, fetched with the session
   try {
     const bytes = pdf('the proposal')
     let answer = bytes
+    let gone = false
     const seen: Seen[] = []
     const fetch = (async (url: string, init: RequestInit) => {
       seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string> })
+      if (gone) return new Response(JSON.stringify({ error: 'このファイルは、下書きが90日変わらなかったためサーバーから消しました。', code: 'ATTACHMENT_GONE' }), { status: 410 })
       return new Response(answer, { status: 200, headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="file.pdf"; filename*=UTF-8''${encodeURIComponent('../提案書.pdf')}` } })
     }) as unknown as typeof globalThis.fetch
     const opened: string[] = []
@@ -226,6 +256,12 @@ test('「開いて確かめる」: the bytes asked for, fetched with the session
     answer = pdf('something else')
     assert.equal((await api.openAttachment('co', MAIL, sha(bytes))).success, false)
     assert.equal((await api.openAttachment('co', MAIL, 'not-a-hash')).success, false)
+    assert.equal(opened.length, 1)
+    // Its copy removed (a draft unchanged for 90 days): the server's words and the code the card reads the draft again on.
+    gone = true
+    assert.deepEqual(await api.openAttachment('co', MAIL, sha(bytes)), {
+      success: false, offline: false, error: 'このファイルは、下書きが90日変わらなかったためサーバーから消しました。', code: 'ATTACHMENT_GONE',
+    })
     assert.equal(opened.length, 1)
   } finally {
     fs.rmSync(filesDir, { recursive: true, force: true })

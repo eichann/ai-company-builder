@@ -1,5 +1,6 @@
 import { OUTSIDE_WORK_RUN_STEP } from '../../shared/core/ai-runs'
 import { boundedShelfPrompt } from '../shared/skill-shelf'
+import { chosenSkillInstruction, type ChosenSkill } from '../shared/chosen-skill'
 import { JOB_PC_STEP } from '../../shared/core/jobs'
 import { aiTurnStepAllowsRecordCall, aiTurnStepAllowsRecordTool, aiTurnStepCreateTypes, aiTurnStepDefinition, isAiTurnStep } from '../shared/ai-turn-steps/registry'
 import { REFERENCE_INSTRUCTIONS, type ReferenceTools } from './consultations/tools'
@@ -36,7 +37,7 @@ import {
   stepCountIs,
   type UIMessage,
 } from 'ai'
-import { createChunkInjector, limitedUIMessageStreamResponse, type ChunkInjector } from './ui-stream-limits'
+import { createChunkInjector, limitedUIMessageStreamResponse, toolFailuresAsText, type ChunkInjector } from './ui-stream-limits'
 import { acbToolDisplays, toolDisplayTransform } from './tool-display-stream'
 import type { AgentConnection, AgentEvent, AgentHostConfig, AskUser, TurnSandbox } from './agents/connection'
 import { SANDBOX_INSTRUCTIONS, SANDBOX_MESSAGES, decideTurnSandbox, sandboxPlatform, type ResolvedSandbox, type SandboxHost } from '../shared/agents/sandbox-policy'
@@ -44,20 +45,23 @@ import { BROWSER_WORDS } from '../shared/browser-operation'
 import type { AgentSandboxSettings } from '../../shared/core/agent-sandbox'
 import { CHOICE_PART_TYPE, type ChoicePromptRecord, type ChoiceResult } from '../shared/choice-prompt'
 import { createAgentConnection, type AgentHost } from './agents/registry'
-import { AGENTS, isAgentId, modelHasLargeContext, type AgentId } from '../shared/agents/registry'
-import { createFileSystemTools, createSkillTools } from './chat-tools'
+import { AGENTS, isAgentId, modelHasLargeContext, type AgentId, type OwnTools } from '../shared/agents/registry'
+import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
-import { forgetPrivateReads, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import { carryFromConsultation, carryPrivateReads, forgetPrivateReads, hasReadPrivate, privateReadStateIfAny, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import type { PrivateMarks } from './private-marks-store'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
+import { subagentInstruction } from '../shared/agents/subagents'
 import { createChatTurns } from './chat-turns'
 import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
-import { replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
+import { REPLY_PAGE_FOLDER, replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
 import { droppedRecordIdsOf, droppedRecordsContext, recordTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
 import { TOPIC_RECORD_RE } from '../shared/task-consult'
 import { isTodayFolderPath } from '../shared/today-folder'
+import { linkOnTheWay } from './file-guards'
 import { skillLoadedBy, type AgentToolEvent, type SkillUseSighting } from '../shared/agent-events'
 import type { ToolStopCheck } from '../shared/agent-stop'
 import type { ChatRequestOptions, GenerateTitleRequest, GenerateTitleResponse, PromptSuggestionResponse, RateLimitsResponse, SessionInfoResponse } from '../shared/chat-server-api'
@@ -78,14 +82,29 @@ export interface AiTurnToolCeiling {
   builtinTools: string[]
 }
 
+/** What a request names of where its AI works: only a choice among the places main knows (features/chat/place.ts). */
+export interface ChatPlaceRequest { companyId?: unknown; companyRootPath?: unknown; workingDirectory?: unknown }
+/** Where a turn's AI works, as main decided it. */
+export interface ChatPlace { companyId: string; companyRoot: string; workingDirectory: string }
+/** The refusal of a turn whose place main does not know (the screen shows `error` as it is). */
+export const CHAT_PLACE_REFUSED_CODE = 'CHAT_PLACE_REFUSED'
+
 export interface ChatServerConfig extends AgentHost {
+  /**
+   * Where a turn's AI works, decided by main (features/chat/place.ts): the request's company, company folder and
+   * working folder only pick among the places main knows. null — or no decider at all — refuses the turn before
+   * anything of it starts; the turn then uses only what this answered (sandbox, write guard, tools, prompt).
+   */
+  chatPlace?: (request: ChatPlaceRequest) => Promise<ChatPlace | null>
+  /** The sentence a refused place shows. */
+  chatPlaceRefused?: string
   /** How a turn's agent is started; tests hand in a fake agent to see what the chat server gives it. Default: the registry's. */
   createConnection?: (id: AgentId, host: AgentHost) => AgentConnection
   /** Runs one of the app's AI commands in the window showing the consultation (features/app-commands/ipc.ts). */
   runAppCommand?: (sessionId: string, companyId: string, commandId: string, args: unknown, signal?: AbortSignal) => Promise<AppCommandAnswer>
   /** Where to listen; 0 = any free port (tests running in parallel). Default: the first free port of 3300–3399. */
   listenPort?: number
-  createReferences?: (company: string, id: string, signal: AbortSignal) => ReferenceTools
+  createReferences?: (company: string, id: string, signal: AbortSignal, onRead?: (consultationId: string) => void) => ReferenceTools
   /**
    * Read-only company files for this turn (company-files/tools.ts): the tools
    * and the system-prompt paragraph that tells the AI when to use them.
@@ -108,11 +127,37 @@ export interface ChatServerConfig extends AgentHost {
    */
   redeemOwnWords?: (markIds: unknown, target: { companyId: string; conversationId: string; text: string }) => OwnWords | null
   /**
+   * A turn with the person's own words (marks redeemed above, never a step's, a relayed or an app-sent message) is
+   * starting in this conversation — asked before its tools and its write area are decided, so whoever holds a
+   * conversation narrower only until the person speaks there lets go from this very turn (とまり's finishing started
+   * without a press: chat-and-agents.md "A group's finishing"). A throw changes nothing. Absent: nothing.
+   */
+  ownWordsTurn?: (companyId: string, conversationId: string) => void
+  /**
    * A business plugin step's run or consultation (plugin-steps.md "The deliverable folder"): the
    * folder under `<department>/.personal/` its writes are held to this turn; null = an ordinary one.
    */
   stepWriteArea?: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
-  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; companyScreen?: boolean; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; onAppCard?: AppCardSink }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
+  /**
+   * The conversation was made from others that read a private folder (とまり's finishing: orchestrator design 2026-12-04
+   * I16c): it is marked as having read one, every turn. A throw counts as yes. Absent: never.
+   */
+  carriesPrivateReads?: (companyId: string, conversationId: string) => boolean
+  /**
+   * The consultations whose words the app itself put into this conversation, outside any tool of its turn (とまり's
+   * hand-off and 「伝える」 into a consultation; the handed consultations' titles and questions in とまり's 「渡した仕事の今」).
+   * Asked at every turn and again when words are pushed into a running one; each reports to the one rule
+   * (`carryFromConsultation`), as a tool that read another consultation does. A throw: as words from a consultation not
+   * known. Absent: none.
+   */
+  wordsFrom?: (companyId: string, conversationId: string, messages: unknown) => readonly string[]
+  /**
+   * The private-read mark kept with each consultation (private-marks-store.ts): restored at every turn, kept as soon as
+   * the conversation is marked, and its kept sources carried like `wordsFrom`'s. A throw on read counts as a source not
+   * known; one on write is logged (the mark holds in memory). Absent: in memory only (tests).
+   */
+  privateMarks?: Pick<PrivateMarks, 'read' | 'mark'>
+  createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink; onConsultationRead?: (consultationId: string) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
    * (consultation-task.ts). Read at each new file, so a task the AI made earlier in the turn counts.
@@ -149,6 +194,12 @@ export interface ChatServerConfig extends AgentHost {
    */
   secondOpinionOffered?: (conversationId: string) => boolean
   /**
+   * The agent's own tools this conversation's turns have (turn-tools.ts: とまり's `read`, a held finishing's `files`);
+   * absent = `all`. Only what the AI is told about sub-agents follows it (chat-and-agents.md "Sub-agents"); the tools
+   * themselves are the connection's.
+   */
+  ownToolsOf?: (conversationId: string) => OwnTools
+  /**
    * 「ブラウザ操作」's request (browser-request/tools.ts; agent-browser.md "The card, the IPC and the request
    * tool"): undefined while the switch is off (this PC not registered and enabled) — then the tool does not exist. `onPlan` puts the
    * plan's card into the reply (a reference; the card reads the server).
@@ -170,14 +221,29 @@ export interface ChatServerConfig extends AgentHost {
    * consultation"; `features/chat/department-skill-folders.ts`): main checks the requested names against the disk.
    */
   departmentSkillFolders?: (input: { companyRoot: string; workingDirectory: string; departments: unknown }) => Promise<string[]>
-  /** A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts `turn`). */
-  shelfTurn?: (companyId: string, root: string, departmentFolder: string | undefined) => { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined
+  /**
+   * The Skill the member chose to run, checked on disk (plugins.md "The chosen Skill"; `features/chat/chosen-skill.ts`):
+   * null = no choice (the turn goes on with `/<name>` alone).
+   */
+  chosenSkill?: (input: { companyRoot: string; workingDirectory: string; requested: unknown }) => Promise<ChosenSkill | null>
+  /**
+   * A working folder's turn: the delivered instruction texts and where Codex's project root is (features/skill-shelf/store.ts
+   * `turn`). `departmentFolder` is the work's clue the app sent; whose department texts go is decided from 所属
+   * (`instructionDepartments`, shared/core/affiliation.ts).
+   */
+  shelfTurn?: (companyId: string, root: string, departmentFolder: string | undefined) =>
+    { instructions: string; ruleInstructions: string; rootMarker?: string } | undefined | Promise<{ instructions: string; ruleInstructions: string; rootMarker?: string } | undefined>
   /**
    * The write guard for a chat in this company (write-guard.ts): refreshes the
    * member's write access (short timeout, cached answer on failure) and
    * returns undefined when nothing is known — then nothing is blocked.
    */
   getWriteGuard?: (companyId: string, companyRoot: string) => Promise<WriteGuard | undefined>
+  /**
+   * The places the app lets the member open now (allowed-roots.ts AllowedRoots): the API key's file tools open nothing
+   * else, every link resolved (chat-tools.ts `ToolPlaces`). Absent = the turn's company folder alone bounds them.
+   */
+  localPaths?: { validate(inputPath: string): string }
   /**
    * The member's AI sandbox setting for this company and this computer's facts
    * (「AI の囲い」, sandbox-policy.ts); undefined = unknown (off this turn).
@@ -198,6 +264,8 @@ export interface ChatServerConfig extends AgentHost {
   getBrokerEnv?: (request: { agent: AgentId; companyId: string; conversationId: string; department: string | null }) => Promise<Record<string, string>>
   /** Cancel a conversation's pending tool approvals and choice cards (a stopped turn). */
   cancelInteractions?: (appSessionId: string) => void
+  /** A response of the conversation ended (finished, failed or stopped): no turn of it runs now unless another began. */
+  turnEnded?: (appSessionId: string) => void
   /**
    * The emergency stop before a turn in this company (services/agent-stop.ts):
    * `refused` = the AI is stopped (the turn is not started); `toolStopped`
@@ -262,7 +330,21 @@ export function skillFileInstruction(): string {
  * Who reads the reply and where (chat-and-agents.md "What ACB tells the AI"): Claude Code's preset says its text is
  * shown in a terminal to a developer; ACB's members read it in the app and are not engineers.
  */
+/**
+ * Every consultation's standing line (owner decision 2026-12-16, calendar.md "Free slots for the AI"): the member's own
+ * outside tools (MCP servers) load in a chat too, and a request about the calendar went to one of them and failed. ACB's
+ * own tools read with the member's own permission through the server's gate, so they come first.
+ */
+export const ACB_TOOLS_FIRST_INSTRUCTION = '【道具の順番】カレンダー（予定・空き時間）、メール・来た連絡、会社の記録（やること・案件など）は、まず ACB の道具（acb_ で始まるもの。カレンダーの空きは calendar_free_slots）を使ってください。ほかのつなぎ先の道具は、ACB にその道具がないときだけ使ってください。'
+
 export const MEMBER_SCREEN_INSTRUCTION = '【返事の読み手】あなたの返事はターミナルではなく、AI Company Builder（ACB）のチャット画面に表示されます。読むのはエンジニアではない会社の社員です。Git・コマンド・プログラムの言葉を使わず、やさしい日本語で書いてください。'
+
+/**
+ * What the member reads when the AI provider's safety system refused a turn (`AgentConnection.isSafetyRefusal`), instead of
+ * the provider's English. An ordinary consultation keeps its session: the refused words are in it, so going on here may be
+ * refused again — a new consultation (or other words) is the way on.
+ */
+export const SAFETY_REFUSAL_WORDS = 'AI の安全の仕組みに止められました（ふつうの話でも起きることがあります）。この相談で続けると、また止まることがあります。言い方を変えて送るか、新しい相談で話してください。'
 
 /**
  * The host for one consultation's turn (records.md "Which Skill"): every tool
@@ -377,7 +459,7 @@ export async function startChatServer(config: ChatServerConfig) {
   // Current native session for each ACB conversation (provider-tagged).
   const agentSessionMap = new Map<string, AgentSession>()
   // Running turns: steering (extra instructions), next-prompt suggestions, abort handles.
-  const chatTurns = createChatTurns(undefined, { cancelInteractions: config.cancelInteractions })
+  const chatTurns = createChatTurns(undefined, { cancelInteractions: config.cancelInteractions, responseEnded: config.turnEnded })
   // 「もう一方の AI に聞く」: calls per conversation, for the app's lifetime.
   const secondOpinionBudget = createSecondOpinionBudget()
 
@@ -400,13 +482,16 @@ export async function startChatServer(config: ChatServerConfig) {
 
   // POST /api/chat
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request body as parsed, read field by field below
-  const chatTurn = async (c: Context, body: any) => {
+  const chatTurn = async (c: Context, requested: any) => {
+    // Where this turn's AI works is main's decision, before anything of the turn starts (marks, the agent, the sandbox).
+    const place = config.chatPlace && requested && typeof requested === 'object' ? await config.chatPlace(requested).catch(() => null) : null
+    if (!place) return c.json({ error: config.chatPlaceRefused ?? 'この相談の会社フォルダを確かめられませんでした。', code: CHAT_PLACE_REFUSED_CODE }, 403)
+    const body = { ...requested, companyId: place.companyId, companyRootPath: place.companyRoot, workingDirectory: place.workingDirectory }
     const {
       messages,
       systemPrompt,
       workingDirectory,
       activeDepartment,
-      skillInfo,
       images,
       modelId,
       effort,
@@ -422,13 +507,13 @@ export async function startChatServer(config: ChatServerConfig) {
       pluginStep: requestedPluginStep,
       todayFolder: requestedTodayFolder,
       skillDepartments: requestedSkillDepartments,
+      skill: requestedSkill,
       droppedRecordIds: requestedDroppedRecords,
       replyStyle,
       ownWordsMarks,
     }: ChatRequestOptions & {
       messages: UIMessage[]
       systemPrompt?: string
-      skillInfo?: { skillFolderPath: string }
     } = body
 
     const authMode = requestedAuthMode || config.getAuthMode()
@@ -444,6 +529,9 @@ export async function startChatServer(config: ChatServerConfig) {
     // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
     const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined
     if (lastMessage && appLineOf(lastMessage)) return c.json({ error: 'アプリが入れた行では AI は動きません。', code: 'APP_LINE_NO_TURN' }, 400)
+    if (ownWords && companyId && appSessionId && config.ownWordsTurn) {
+      try { config.ownWordsTurn(companyId, appSessionId) } catch { /* held as before */ }
+    }
     // Which Skill this consultation used (records.md "Which Skill"): seen in the AI action log's events.
     // 「毎週同じ時間にやりましょうか？」's count (jobs.md "Asking after repeats (PR D)"): connected below, only when this turn
     // offers the job proposal tools — an unattended run's or a step's Skill never counts.
@@ -485,12 +573,15 @@ export async function startChatServer(config: ChatServerConfig) {
         finalSystemPrompt += `\n\n${externalRepositoryInstruction(companyRootPath)}`
         finalSystemPrompt += `\n\n${skillFileInstruction()}`
         finalSystemPrompt += `\n\n${documentImageInstruction()}`
+        // The screen has no department tab (design memo 2026-12-11 §3): the department is only the work's clue, and none
+        // is never 全社.
         if (activeDepartment) {
-          turnPrompt += `\n\n現在ユーザーが閲覧中の部署: 「${activeDepartment.name}」（フォルダ: ${activeDepartment.folder}/）\nユーザーの質問やファイル操作は、特に指定がなければこの部署のフォルダ内が対象です。`
+          turnPrompt += `\n\nいまの作業の手がかり: ユーザーが開いているファイルは部署「${activeDepartment.name}」のフォルダ（${activeDepartment.folder}/）にあります。特に指定がなければ、この部署の話として扱ってください。`
         } else {
-          turnPrompt += `\n\n現在ユーザーは全社共通の画面を閲覧しています。`
+          turnPrompt += `\n\nどの部署の話かは、話題・添付・開いているものから判断してください。分からなければユーザーの所属の部署の話とし、それでも分からなければ本人に聞いてください。全社の話と決めつけないでください。`
         }
       }
+      if (!aiTurnStep) finalSystemPrompt = `${finalSystemPrompt ? `${finalSystemPrompt}\n\n` : ''}${ACB_TOOLS_FIRST_INSTRUCTION}`
       if (referenceFiles && referenceFiles.length > 0) {
         const fileList = referenceFiles.map(p => `- ${p}`).join('\n')
         const refInstruction = `\n\n重要: ユーザーが以下のファイルを参照として添付しました。回答する前に、必ずこれらのファイルを読み込み、内容を踏まえて回答してください:\n${fileList}`
@@ -498,13 +589,16 @@ export async function startChatServer(config: ChatServerConfig) {
       }
     } else {
       finalSystemPrompt = (systemPrompt || config.buildSystemPrompt(workingDirectory)) + SECURITY_POLICY
+      if (!aiTurnStep) finalSystemPrompt += `\n\n${ACB_TOOLS_FIRST_INSTRUCTION}`
       // Its executeCommand runs the same clone / init guard (chat-tools.ts).
       if (workingDirectory) finalSystemPrompt += `\n\n${externalRepositoryInstruction(companyRootPath)}`
     }
 
     // A company without the shared folder (plugins.md "The Skill shelf in the app"): its AI instruction
     // texts go with the system prompt, for every agent. An unattended step loads no project instructions.
-    const shelf = !aiTurnStep && companyRootPath && companyId ? config.shelfTurn?.(companyId, companyRootPath, activeDepartment?.folder) : undefined
+    const shelf = !aiTurnStep && companyRootPath && companyId
+      ? await Promise.resolve(config.shelfTurn?.(companyId, companyRootPath, activeDepartment?.folder)).catch(() => undefined)
+      : undefined
     finalSystemPrompt = withShelfInstructions(finalSystemPrompt, shelf, can.ruleFiles)
 
     // A different provider/model starts from visible history, never an older native session.
@@ -514,8 +608,6 @@ export async function startChatServer(config: ChatServerConfig) {
 
     const authenticationError = connection.authenticationError()
     if (authenticationError) return c.json({ error: authenticationError }, 401)
-    const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal) : undefined
-    if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const companyGuard = companyId && companyRootPath ? await Promise.resolve(config.getWriteGuard?.(companyId, companyRootPath)).catch(() => undefined) : undefined
     let writeGuard = companyGuard
     // What this conversation has read from private folders (private-read-guard.ts).
@@ -523,10 +615,67 @@ export async function startChatServer(config: ChatServerConfig) {
     // remembers (restart, reopened from history) is re-marked from its visible tool calls.
     const privateContext: PrivateReadContext | undefined = companyGuard ? { root: companyGuard.root, getPrivateFolders: () => companyGuard.getPrivateFolders?.() } : undefined
     const privateState = appSessionId ? privateReadStateFor(appSessionId) : createPrivateReadState()
+    // Kept with the consultation as soon as it is marked, by whatever marks it (private-marks-store.ts): it holds after a
+    // restart or a closed tab, for every agent.
+    const privateMarks = companyId && appSessionId ? config.privateMarks : undefined
+    if (privateMarks) {
+      privateState.onMarked = () => {
+        try {
+          privateMarks.mark(companyId!, appSessionId!)
+          privateState.unkept = false
+        } catch (e) {
+          // Held in memory until it is kept: the next turn tries again, and closing the tab does not forget it.
+          privateState.unkept = true
+          console.warn('[chat-server] Could not keep the private-read mark:', e instanceof Error ? e.message : String(e))
+        }
+      }
+    }
     if (!privateState.seeded) {
       privateState.seeded = true
       try { seedFromMessages(privateContext, privateState, messages, workingDirectory) } catch { /* best effort */ }
     }
+    // Made from conversations that read a private folder (とまり's finishing, I16c): asked every turn, so it holds after a
+    // restart too. A throw counts as carried (asking costs a confirmation; not asking could copy private words out).
+    if (companyId && appSessionId && config.carriesPrivateReads) {
+      let carried = true
+      try { carried = config.carriesPrivateReads(companyId, appSessionId) } catch { carried = true }
+      if (carried) carryPrivateReads(privateState)
+    }
+    // Every tool that reads another consultation's words reports it here (audit F17): its private-read mark comes along.
+    const onConsultationRead = (consultationId: string | null) => carryFromConsultation(privateState, consultationId, {
+      ...(companyId && (config.carriesPrivateReads || config.privateMarks) ? {
+        carried: (id: string) => {
+          if (config.carriesPrivateReads?.(companyId, id)) return true
+          // Kept marks that cannot be read: not known — the rule's last step (`mayReadPrivate`) decides.
+          try { return config.privateMarks?.read(companyId, id).marked ?? false } catch { return false }
+        },
+      } : {}),
+      // Unknown private folders (offline, no context) count as some: fails closed.
+      mayReadPrivate: () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 },
+    })
+    // Words the app put here from other consultations (とまり's hand-off, relays, 「渡した仕事の今」): the same rule, every
+    // turn, whatever agent runs it — and again when words are pushed into this turn while it runs (`wordsArrived`).
+    const carryWordsFrom = () => {
+      if (!companyId || !appSessionId || !config.wordsFrom) return
+      let sources: readonly (string | null)[]
+      try { sources = config.wordsFrom(companyId, appSessionId, messages) } catch { sources = [null] }
+      for (const source of sources) onConsultationRead(source)
+    }
+    carryWordsFrom()
+    // The mark and the sources kept with the consultation (restart, closed tab, とまり's record cleared): the same rule.
+    if (privateMarks) {
+      let kept: { marked: boolean; from: string[] } | null = null
+      try { kept = privateMarks.read(companyId!, appSessionId!) } catch { kept = null }
+      if (!kept) onConsultationRead(null)
+      else {
+        if (kept.marked) carryPrivateReads(privateState)
+        for (const source of kept.from) onConsultationRead(source)
+      }
+      // Marked before the mark could be kept (earlier in this run, or the seeding above).
+      if (hasReadPrivate(privateState)) privateState.onMarked?.()
+    }
+    const references = !aiTurnStep && connection.ownsConversation && companyId && appSessionId ? config.createReferences?.(companyId, appSessionId, c.req.raw.signal, onConsultationRead) : undefined
+    if (references) finalSystemPrompt = (finalSystemPrompt || "") + REFERENCE_INSTRUCTIONS
     const createdCompanyFiles = !aiTurnStep && connection.ownsConversation && companyId ? config.createCompanyFiles?.(companyId, companyRootPath, c.req.raw.signal) : undefined
     const companyFiles = createdCompanyFiles && {
       ...createdCompanyFiles,
@@ -647,8 +796,6 @@ export async function startChatServer(config: ChatServerConfig) {
         ...(!aiTurnStep && requestedStep === undefined ? { renewExpired: true } : {}),
         // The department on screen: where a request for someone else goes (records.md "Where the AI puts a request").
         department: activeDepartment?.folder ?? null,
-        // The 全社 tab of a consultation the member is in (never an unattended run or a step): 全社 said on purpose.
-        companyScreen: !activeDepartment && requestedStep === undefined && !requestedPluginStep,
         // How much of long minutes this turn's model is handed (minutes.md "Long minutes").
         largeContext: modelHasLargeContext(authMode, typeof modelId === 'string' ? modelId : undefined),
         // A member's proposal of a time job (jobs.md "Member proposals"): only where the member is present — never an
@@ -661,9 +808,12 @@ export async function startChatServer(config: ChatServerConfig) {
         // This turn's own words (the redeemed marks; none for a step's run or consultation, above), for a narrowed turn's
         // own tools only: とまり's 「伝える」 decides with them (relay.ts).
         ownWords,
+        // The person-side message this turn answers (an id only: とまり groups one turn's hand-offs by it).
+        memberMessageId: lastMessage?.role === 'user' && typeof lastMessage.id === 'string' && lastMessage.id.length <= 200 ? lastMessage.id : null,
         // The app's own cards (app-card.ts: approval, mail draft, 「まとめて片づける案」, 「伝える」, …), never the AI's text;
         // what a card's press does is its own (its IPC and the server), never decided here.
         onAppCard: part => injector.push(part),
+        onConsultationRead,
       }, c.req.raw.signal)).catch(() => ({ unavailable: 'unknown' as const })) ?? { unavailable: 'unknown' as const }
       : undefined
     const allRecords = prepared && !('unavailable' in prepared) ? prepared : undefined
@@ -695,7 +845,12 @@ export async function startChatServer(config: ChatServerConfig) {
     if (repeatAsk) turnPrompt += repeatAsk
     // 「返事の形：リッチ」 (reply-style.ts): its lines with the turn, never in an unattended step (nobody reads it). Pages go
     // to the member's 今日のフォルダ only (never synced); without one (a consultation's own window) no page line.
-    if (!aiTurnStep) turnPrompt += replyStyleInstruction(replyStyle, can.richReplies, replyPageFolderOf(companyRootPath, requestedTodayFolder))
+    // The today folder only when it is one the app could build and no folder of it, nor its ページ/, is a link (one to a
+    // shared folder would have the AI write where everyone sees it: file-guards.ts linkOnTheWay).
+    const todayFolder = isTodayFolderPath(requestedTodayFolder) && companyRootPath
+      && !(await linkOnTheWay(companyRootPath, `${requestedTodayFolder}/${REPLY_PAGE_FOLDER}`))
+      ? requestedTodayFolder : null
+    if (!aiTurnStep) turnPrompt += replyStyleInstruction(replyStyle, can.richReplies, replyPageFolderOf(companyRootPath, todayFolder))
     // A consultation about a task (consultation-task.ts): new files are linked to it; a task only the
     // member sees keeps them in the member's 今日のフォルダ. Unattended steps are left as they are.
     const topicOf = () => {
@@ -703,7 +858,7 @@ export async function startChatServer(config: ChatServerConfig) {
     }
     const topicAtStart = records && !aiTurnStep ? topicOf() : null
     const topicTask = topicAtStart ? await records!.readTask(topicAtStart) : null
-    if (topicTask) turnPrompt += taskTopicInstructions(topicTask, isTodayFolderPath(requestedTodayFolder) ? requestedTodayFolder : null)
+    if (topicTask) turnPrompt += taskTopicInstructions(topicTask, todayFolder)
     else if (records && !aiTurnStep) {
       // A topic that is not a やること (案件, 会議…): one line naming it, never its contents (record-drop.ts).
       const topicId = (() => { try { return companyId && appSessionId ? config.consultationTopic?.(companyId, appSessionId)?.topicRecordId : undefined } catch { return undefined } })()
@@ -736,7 +891,7 @@ export async function startChatServer(config: ChatServerConfig) {
       ? createAskUser(config.requestInteraction, appSessionId, authMode, injector) : undefined
     // Steering and next-prompt suggestions ride on the running turn.
     const turn = !aiTurnStep && appSessionId && connection.ownsConversation && (can.steering || can.promptSuggestions)
-      ? chatTurns.open(appSessionId, injector, { suggestions: can.promptSuggestions && promptSuggestions !== false }) : undefined
+      ? chatTurns.open(appSessionId, injector, { suggestions: can.promptSuggestions && promptSuggestions !== false, wordsArrived: carryWordsFrom }) : undefined
     // Usage limits and subagent progress reach the renderer as transient data
     // parts (useChat onData), never stored in the transcript.
     const onEvent = connection.ownsConversation && (can.rateLimits || can.subagentProgress)
@@ -757,8 +912,9 @@ export async function startChatServer(config: ChatServerConfig) {
     const unnamedBelow = stepArea && typeof stepArea === 'object' && 'run' in stepArea && 'place' in stepArea && stepArea.place
       ? [`${stepArea.place}/.personal/${stepArea.folder}`] : undefined
     const toolEventContext = { companyId, companyRoot: companyRootPath, turnId: crypto.randomUUID(), department: activeDepartment?.folder, onFileCreated, ...(unnamedBelow ? { unnamedBelow } : {}) }
-    // 「AI の囲い」: the member's sandbox for this turn (agent-sandbox.md).
-    const sandboxInput = connection.ownsConversation && companyId && companyRootPath
+    // 「AI の囲い」: the member's sandbox for this turn (agent-sandbox.md). The API key too: its commands run as the
+    // member's OS user with no sandbox of their own, so enforce degrades — stopped by 「AI を使えなくする」, else marked.
+    const sandboxInput = companyId && companyRootPath
       ? await Promise.resolve(config.getAgentSandbox?.(companyId, companyRootPath)).catch(() => undefined) : undefined
     const sandboxDecision = sandboxInput ? decideTurnSandbox(sandboxInput.settings, sandboxInput.host, can.sandbox && sandboxPlatform(process.platform)) : undefined
     if (sandboxDecision && sandboxDecision.mode !== 'off' && sandboxDecision.degraded) {
@@ -771,6 +927,14 @@ export async function startChatServer(config: ChatServerConfig) {
       console.warn(`[agent-sandbox] ${authMode} cannot run the sandbox here; recording only this turn`)
     }
     if (sandboxDecision?.mode === 'enforce') finalSystemPrompt = (finalSystemPrompt || '') + SANDBOX_INSTRUCTIONS
+    // Sub-agents (chat-and-agents.md "Sub-agents"): when to split reading into helpers, by the turn's own tools. A turn
+    // whose tools cannot be told is not told (a narrowed turn's own check may throw: it narrows).
+    if (connection.ownsConversation && !aiTurnStep && can.subagents) {
+      let ownTools: OwnTools | undefined
+      try { ownTools = appSessionId ? config.ownToolsOf?.(appSessionId) ?? 'all' : 'all' } catch { ownTools = undefined }
+      const words = ownTools ? subagentInstruction(ownTools) : undefined
+      if (words) finalSystemPrompt = (finalSystemPrompt || '') + words
+    }
     // A browser login kept on this PC sits next to enclosed turns only (agent-browser.md "Keeping a login on disk"):
     // asked before this turn's agent starts, and again by an agent about to fall back to running without the sandbox.
     const beforeUnenclosed = async () => {
@@ -791,9 +955,18 @@ export async function startChatServer(config: ChatServerConfig) {
       : undefined
     // Department Skills (plugins.md "Department Skills in a consultation"): an ordinary consultation only — an unattended
     // step keeps its own read places alone. A failed look hands none (the consultation goes on with the company's Skills).
-    const skillFolders = !aiTurnStep && companyRootPath && workingDirectory && requestedSkillDepartments !== undefined
+    const departmentFolders = !aiTurnStep && companyRootPath && workingDirectory && requestedSkillDepartments !== undefined
       ? await Promise.resolve(config.departmentSkillFolders?.({ companyRoot: companyRootPath, workingDirectory, departments: requestedSkillDepartments })).catch(() => undefined)
       : undefined
+    // The chosen Skill (plugins.md "The chosen Skill"): told by its place, and its folder handed first, so `/<name>` is that
+    // one whatever else has the name, and a deeper Skill is found. A failed look is no choice.
+    const chosen = !aiTurnStep && companyRootPath && workingDirectory && requestedSkill !== undefined
+      ? await Promise.resolve(config.chosenSkill?.({ companyRoot: companyRootPath, workingDirectory, requested: requestedSkill })).catch(() => null) ?? null
+      : null
+    if (chosen) turnPrompt += chosenSkillInstruction(chosen)
+    const skillFolders = chosen?.placeFolder
+      ? [chosen.placeFolder, ...(departmentFolders ?? []).filter(f => f !== chosen.placeFolder)]
+      : departmentFolders
     // The conversation's standing instructions go to the agent's own instructions slot; an unattended step (no member,
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
@@ -820,14 +993,13 @@ export async function startChatServer(config: ChatServerConfig) {
       }) : connection.createChatModel(modelRequest)
     } catch (error) { turn?.end('failed'); void records?.close(); return c.json({ error: error instanceof Error ? error.message : String(error) }, 400) }
 
-    // API key mode: add filesystem tools + optional skill tools
+    // API key mode: add filesystem tools
     const tools = (() => {
       if (connection.ownsConversation) return undefined
       const toolEvents = turnToolEvents(host, authMode, modelRequest)
-      const fsTools = workingDirectory ? createFileSystemTools(workingDirectory, config.requestToolApproval, writeGuard, toolEvents, turnEnv, turnStop?.toolStopped) : undefined
-      const skillTools = skillInfo?.skillFolderPath ? createSkillTools(skillInfo.skillFolderPath, toolEvents, turnStop?.toolStopped) : undefined
-      if (!fsTools && !skillTools) return undefined
-      return { ...fsTools, ...skillTools }
+      const places = { companyRoot: companyRootPath, allowed: config.localPaths }
+      const fsTools = workingDirectory ? createFileSystemTools(workingDirectory, config.requestToolApproval, writeGuard, toolEvents, turnEnv, turnStop?.toolStopped, places) : undefined
+      return fsTools
     })()
 
     let inputMessages = messages
@@ -924,6 +1096,35 @@ export async function startChatServer(config: ChatServerConfig) {
     if ((requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP) && (!appSessionId || !config.pluginStepTools?.(appSessionId, requestedStep))) {
       chatTurns.abort(info => info.appSessionId === appSessionId, 'job-ended')
     }
+    // The provider's safety system refused the turn: plain words instead of its English, and a conversation that can start
+    // afresh does so once (a narrowed one's own step, `afterSafetyRefusal`). Asked by both error hooks (and for every other
+    // error, e.g. a tool's bad input, which never stops a refusal after it from being handled), acted on once.
+    let refused: { words: string } | undefined
+    const refusalWords = (error: unknown): string | undefined => {
+      if (refused) return refused.words
+      let isRefusal = false
+      try { isRefusal = connection.isSafetyRefusal?.(error) ?? false } catch { isRefusal = false }
+      if (!isRefusal) return undefined
+      let own: string | undefined
+      if (appSessionId) { try { own = connection.afterSafetyRefusal?.(appSessionId) } catch { own = undefined } }
+      refused = { words: own ?? SAFETY_REFUSAL_WORDS }
+      console.warn(`[chat-server] Turn refused by the provider's safety system (${own ? 'conversation starts afresh' : 'general words'})`)
+      return refused.words
+    }
+    // The provider no longer accepts the agent's sign-in (a revoked or expired login, an account removed from the
+    // company's organisation): the agent's words, which the chat answers with its sign-in card; told once.
+    let signInRejected: { words: string } | undefined
+    const signInTurn = { workingDirectory: workingDirectory || undefined, startedAt: Date.now() }
+    const signInWords = (error: unknown): string | undefined => {
+      if (signInRejected) return signInRejected.words
+      let words: string | undefined
+      try { words = connection.signInRejected?.(error, signInTurn) } catch { words = undefined }
+      if (!words) return undefined
+      signInRejected = { words }
+      console.warn('[chat-server] Turn failed: the provider does not accept the sign-in')
+      return words
+    }
+    const errorWords = (error: unknown): string | undefined => refusalWords(error) ?? signInWords(error)
     let result
     try { result = streamText({
       abortSignal: running.signal,
@@ -932,6 +1133,8 @@ export async function startChatServer(config: ChatServerConfig) {
       ...(turnSystem ? { system: turnSystem } : {}),
       messages: finalMessages,
       ...(tools ? { tools, stopWhen: stepCountIs(10) } : {}),
+      // A command that failed shows its own text (bounded), not the connection's error words (ui-stream-limits.ts).
+      experimental_transform: toolFailuresAsText,
       onStepFinish: ({ finishReason, usage, toolCalls, providerMetadata }) => {
         console.log(`[chat-server] Step finished: reason=${finishReason}, tokens=${usage.totalTokens}, tools=${toolCalls.length}`)
         if (!connection.ownsConversation && appSessionId) agentSessionMap.set(appSessionId, { providerId: authMode, id: appSessionId, modelId })
@@ -940,11 +1143,17 @@ export async function startChatServer(config: ChatServerConfig) {
           agentSessionMap.set(appSessionId, { providerId: authMode, id: metadata.sessionId, modelId })
         }
       },
-      onFinish: () => release('finished'),
+      onFinish: ({ finishReason }) => {
+        release('finished')
+        // A turn the provider answered: its sign-in works (a rejection remembered earlier is forgotten).
+        if (!signInRejected && finishReason !== 'error') { try { connection.signInAccepted?.(signInTurn) } catch { /* side information only */ } }
+      },
       onAbort: () => release('failed'),
       onError: ({ error }) => {
         release()
-        console.error('[chat-server] Stream error:', error instanceof Error ? error.message : 'unknown')
+        // A refused sign-in's words may carry the CLI's account details: logged by kind only.
+        const words = errorWords(error)
+        console.error('[chat-server] Stream error:', signInRejected && words === signInRejected.words ? 'the provider refused the sign-in' : error instanceof Error ? error.message : 'unknown')
       },
     }) } catch (error) { release(); throw error }
 
@@ -958,7 +1167,7 @@ export async function startChatServer(config: ChatServerConfig) {
       ownsConversation: connection.ownsConversation,
       inject: injector,
       label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
-      onError: error => error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。',
+      onError: error => errorWords(error) ?? (error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。'),
     })
   }
 
@@ -1061,7 +1270,10 @@ ${transcript}
   app.delete('/api/session/:appSessionId', (c) => {
     const id = c.req.param('appSessionId')
     const deleted = agentSessionMap.delete(id)
-    forgetPrivateReads(id)
+    // A mark not kept on disk yet (its write failed) is tried once more, and held in memory if it still is not.
+    const reads = privateReadStateIfAny(id)
+    if (reads?.unkept) reads.onMarked?.()
+    if (!reads?.unkept) forgetPrivateReads(id)
     chatTurns.forget(id)
     console.log(`[chat-server] Session cleared: ${id} (found: ${deleted})`)
     return c.json({ success: true })
@@ -1084,6 +1296,6 @@ ${transcript}
 
   // `turns.abort` / `abortAll` stop running turns from the main process (monitoring M2);
   // `runningCount` lets automatic sync wait while the AI works.
-  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning } }
+  return { port, authToken, server, turns: { abort: chatTurns.abort, abortAll: chatTurns.abortAll, runningCount: chatTurns.runningCount, isRunning: chatTurns.isRunning, isBusy: chatTurns.isBusy, steerRelay: chatTurns.steerRelay } }
 }
 

@@ -4,7 +4,7 @@ import {
   CONSULTATION_LIST_WIDTH, DESTINATION_LAYOUT_STORAGE, DESTINATION_STRIP_WIDTH, consultationListOpen, consultationListPlacement, parseDestinationLayout,
   serializeDestinationLayout,
 } from './destinationLayout'
-import { CLASSIC_LAYOUT_STORAGE, DEFAULT_LAYOUT, MIDDLE_MIN, fitLayout, layoutAfterResize, paneRange, paneSize, serializeLayout, withPaneSize, type PaneView } from './layoutTree'
+import { DEFAULT_LAYOUT, MIDDLE_MIN, fitLayout, layoutAfterResize, paneRange, paneSize, withPaneSize, type PaneView } from './layoutTree'
 
 const ALL: PaneView = { leftShown: true, chatShown: true, middleShown: true }
 const DIVIDER = 4
@@ -13,12 +13,11 @@ const drawn = (layout = DEFAULT_LAYOUT, window: number, view = ALL) => fitLayout
 const middleOf = (window: number, layout: ReturnType<typeof drawn>) =>
   window - DESTINATION_STRIP_WIDTH - paneSize(layout.files, 'fileTree')! - DIVIDER - DIVIDER - paneSize(layout.screen, 'chat')!
 
-test('the new frame keeps its sizes under its own key, never the classic layout:<id> one (switching back shows the old layout)', () => {
+test('the frame keeps its sizes under its own key, never the old layout:<id> one', () => {
   assert.equal(DESTINATION_LAYOUT_STORAGE.key('c1'), 'frameLayout:c1')
-  assert.notEqual(DESTINATION_LAYOUT_STORAGE.key('c1'), CLASSIC_LAYOUT_STORAGE.key('c1'))
-  // A classic entry read by the new frame (or a copy under its key) is not taken as its sizes.
-  const classic = serializeLayout({ ...DEFAULT_LAYOUT, screen: withPaneSize(DEFAULT_LAYOUT.screen, 'chat', 600) })
-  assert.deepEqual(parseDestinationLayout(classic), DEFAULT_LAYOUT)
+  // An old layout:<id> entry (a copy under this key) is not taken as its sizes.
+  const old = JSON.stringify({ version: 2, trees: { ...DEFAULT_LAYOUT, screen: withPaneSize(DEFAULT_LAYOUT.screen, 'chat', 600) } })
+  assert.deepEqual(parseDestinationLayout(old), DEFAULT_LAYOUT)
 })
 
 test('the list column and the consultation the member set come back after a restart', () => {

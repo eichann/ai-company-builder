@@ -51,9 +51,13 @@ import type { JobService } from './jobs'
 import { notInStep } from './not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ServiceCreateInput, ServiceRecordWriter } from './record-engine'
+import type { ConcernedReading } from './record-access'
+import { runRefReader } from './run-refs'
 
 export interface JobRunDeps {
   companyData: CompanyDataSource
+  /** Who reads an approval request or a draft (record-access.ts): what earlier runs made is shown by it. */
+  concerned?: ConcernedReading
   transactions: Transactions
   clock: Clock
   ids: Pick<IdGenerator, 'newId'>
@@ -66,6 +70,8 @@ export interface JobRunDeps {
    */
   eventRuns?: Pick<JobOccurrences, 'eventCondition' | 'endEvent' | 'eventEnded'>
   writer: Pick<ServiceRecordWriter, 'check' | 'create'>
+  /** 「使う記録」 (F20, record-switch-work.ts `stops`): this job's やること does not run for its responsible person now. Absent → runs. */
+  tasksStopFor?: (companyId: string, userId: string, jobId: string) => boolean
   /**
    * The meetings the member attended with a time in [since, until), oldest first (`minutes.attendedSince`:
    * people-only lists, what they read now). Absent: none (a `new_meetings` check then finds nothing).
@@ -104,6 +110,7 @@ const REFUSALS: Record<string, () => Refusal> = {
   NOT_ACCEPTED: () => conflict('JOB_NOT_ACCEPTED', '受け取る前の定期の仕事は動かせません。'),
   OWNER_RIGHTS_CHANGED: () => conflict('JOB_GRANT_EXCEEDS', '責任者の今の権限では、この仕事の範囲に足りません。範囲か責任者を見直してください。'),
   OWNER_ABSENT: () => conflict('JOB_OWNER_ABSENT', '不在の日のため、この回は見送りました。'),
+  RECORD_SWITCH_OFF: () => conflict('JOB_RECORD_SWITCH_OFF', '責任者が「使う記録」でやることをオフにしているため、この回は見送りました。'),
   SKILL_MISSING: () => conflict('JOB_SKILL_MISSING', '手順の Skill が、承認された版のまま見つかりません。'),
   TIME_LIMIT: () => conflict('JOB_TIME_LIMIT', '承認された時間を過ぎたため、この回は AI を止めました。人が確かめる必要があります。'),
   EARLIER_RUNNING: () => conflict('JOB_EARLIER_RUNNING', '前の回がまだ動いているため、この回は終わるまで待ちます。'),
@@ -207,6 +214,8 @@ export function createJobRuns(deps: JobRunDeps) {
     // D5: nobody runs it for them — and an absent person's own PC does not either (as the server's runner). An event
     // occurrence's day is its event's (checked with its conditions above): never the `ev:` slot read as a date.
     if (!f.event && f.occ.state === 'due' && f.handle.tasks.absencesFrom(day).some(a => a.userId === f.definition.actingUser && a.from <= day && day <= a.until)) return { why: 'OWNER_ABSENT' }
+    // 「使う記録」 (F20): before a time occurrence starts, as the absence (an event one asks it with its conditions above).
+    if (!f.event && f.occ.state === 'due' && deps.tasksStopFor?.(f.handle.companyId, f.definition.actingUser, f.job.id)) return { why: 'RECORD_SWITCH_OFF' }
     if (!deps.jobs.pinnedSkillKept(f.handle.companyId, f.version)) return { why: 'SKILL_MISSING' }
     // A deliverable place outside: the one the responsible person chose must still be usable (decision: an expired
     // Drive folder pick is never renewed by itself — the occurrence goes to a person, who chooses it again).
@@ -271,6 +280,7 @@ export function createJobRuns(deps: JobRunDeps) {
         // Only an occurrence that moved here stops its chain (another end got there first: its own end said so).
         if (moved !== null) told = f.event ? [...moved, ...(deps.eventRuns?.eventEnded(f.handle.companyId, f.occ, null, 'PLACE_NOT_USABLE') ?? [])] : moved
       } else if (why === 'OWNER_ABSENT') told = end(f, ['due'], 'skipped', 'OWNER_ABSENT', 'job_skipped') ?? []
+      else if (why === 'RECORD_SWITCH_OFF') end(f, ['due'], 'skipped', 'RECORD_SWITCH_OFF', null)
       else if (why === 'JOB_VERSION_CHANGED') end(f, ['due'], 'held', 'JOB_VERSION_CHANGED', null)
     })
     deps.notices.tell(f.handle.companyId, told)
@@ -417,7 +427,11 @@ export function createJobRuns(deps: JobRunDeps) {
     const runIds = new Set(f.handle.aiRuns.runsOf({ kind: 'occurrence', id: f.occ.id }).map(r => r.id))
     const files = new Set<string>()
     const made: JobMadeBefore[] = []
-    for (const m of madeBefore(f.handle, f.occ.id)) {
+    // Each earlier output's id only while the responsible person reads it now (second authorization review #4): the
+    // retried AI is told that something of that kind was made, never the id of what they lost.
+    const refs = runRefReader(member, f.handle, deps.concerned)
+    for (const shown of madeBefore(f.handle, f.occ.id)) {
+      const m: JobMadeBefore = shown.ref && !refs.shows(shown.ref) ? { ...shown, ref: null } : shown
       const file = place && m.ref && deps.places?.madeFile ? deps.places.madeFile(member, place, m.ref, runIds) : null
       if (!file) { made.push(m); continue }
       if (files.has(file.id)) continue
@@ -629,8 +643,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     /**
-     * Whether a run of an occurrence is a missing run for the member (`ai-runs.ts` `ownRun`): a frozen occurrence's (a later
-     * build's shape), and an event occurrence's unless it is a PC's of schema 3 whose record the member reads now (⑥;
+     * Whether a run of an occurrence is a missing run for the member (`ai-runs.ts` `ownRun`): an event occurrence's unless it is a PC's of schema 3 whose record the member reads now (⑥;
      * stage 4-0.1 / 4a hid every one: none had a PC run).
      */
     hides(member, run) {

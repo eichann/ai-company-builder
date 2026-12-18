@@ -14,10 +14,38 @@
  */
 import { describe, expect, it } from 'vitest'
 import { coreTypeDefinitions } from '../../../shared/core/core-types'
+import { madeBySelf } from '../../../shared/core/record-origin'
 import { comeBackOf, decisionKindOf, needsOlderRows, type DecideFacts, type TurnEntry } from '../../../shared/core/decide-list'
-import type { TypeDefinition } from '../../../shared/core/record-types'
+import { parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 
-const DEFS = new Map<string, TypeDefinition>(coreTypeDefinitions().map(d => [d.name, d]))
+/** A business plugin's work type (not a core type): a person's turns, the AI's preparation, a proposal state and done. */
+const DEAL_TASK = `---
+label: 商談のやること
+version: 1
+storage: server
+implements: [request]
+fields:
+  requested_by: { label: 始めた人, kind: person, source: server }
+  assignee:     { label: 担当, kind: person, source: server }
+  next_actor:   { label: 次に動く人, kind: person, source: server }
+  waiting_on:   { label: 待っているもの, kind: text, source: server }
+  due:          { label: 期限, kind: date, source: server }
+states: [idea, preparing, open, waiting, done]
+initial: open
+final: [done]
+proposal_states: [idea]
+actions:
+  draft: { label: 用意する, from: [preparing], to: open, who: [ai] }
+  wait:  { label: 待つ, from: [open], to: waiting, who: [assignee] }
+  close: { label: 終える, from: [open, waiting], to: done, who: [assignee] }
+---
+`
+const dealTask = (() => {
+  const r = parseTypeFile('deal_task', DEAL_TASK)
+  if (!r.ok) throw new Error(r.errors.join())
+  return r.definition
+})()
+const DEFS = new Map<string, TypeDefinition>([...coreTypeDefinitions().map(d => [d.name, d] as const), ['deal_task', dealTask]])
 const def = (type: string) => DEFS.get(type)!
 const ME = 'u-me'
 const BOB = 'u-bob'
@@ -103,6 +131,21 @@ describe('decisionKindOf: the phase-1 kinds', () => {
     expect(decisionKindOf(facts('task', 'todo', { assignee: ME }))).toBeNull()
     expect(decisionKindOf(facts('task', 'done', { assignee: ME }))).toBeNull()
     expect(decisionKindOf(facts('task', 'proposed', { assignee: ME }, { openProposals: 1 }))).toBeNull()
+  })
+
+  it('頼まれごと (`handed`) comes last: every other kind wins, and waiting for a reply or another\'s turn is still nothing', () => {
+    expect(decisionKindOf(facts('task', 'todo', { assignee: ME }, { handed: true }))).toMatchObject({ kind: 'asked', detail: 'handed' })
+    expect(decisionKindOf(facts('task', 'todo', { assignee: ME }, { handed: false }))).toBeNull()
+    expect(decisionKindOf({ ...preparedTask(), handed: true })).toMatchObject({ kind: 'came_back', back: 'draft_ready' })
+    expect(decisionKindOf(facts('task', 'awaiting_acceptance', { assignee: ME }, { handed: true }))?.detail).toBeUndefined()
+    expect(decisionKindOf(facts('task', 'waiting', { assignee: ME }, { handed: true }))).toBeNull()
+    expect(decisionKindOf(facts('task', 'todo', { assignee: BOB }, { handed: true }))).toBeNull()
+  })
+
+  it('who made a task: a record without an origin entry goes by who asked', () => {
+    expect(madeBySelf(null, ME, [ME])).toBe(true)
+    expect(madeBySelf(null, BOB, [ME])).toBe(false)
+    expect(madeBySelf(null, null, [ME])).toBe(false)
   })
 
   it('the time is when the turn came to the member, else the record\'s last change', () => {
@@ -257,6 +300,100 @@ describe('⑦ stopped', () => {
   })
 })
 
+describe('another type\'s work that first comes to the member (design 型の型の入れ替え §9-4)', () => {
+  const made = (over: Partial<TurnEntry> = {}, assignee: string = ME) => entry(1, {
+    action: 'create', toState: 'open', ...over,
+    turnChanges: [{ field: 'state', before: null, after: 'open' }, { field: 'assignee', before: null, after: assignee }],
+  })
+  const deal = (entries: TurnEntry[], fields: DecideFacts['fields'] = { assignee: ME }, more: Partial<DecideFacts> = {}) =>
+    facts('deal_task', 'open', fields, { recentEntries: entries, ...more })
+
+  it('made for her by someone else: 頼まれています (`asked` / `handed`, the wording an app without acceptance reads), at the arrival', () => {
+    const f = deal([made()])
+    expect(decisionKindOf(f)).toEqual({ kind: 'asked', detail: 'handed', at: f.recentEntries![0].at })
+    // Another person's AI at their request asks too.
+    expect(decisionKindOf(deal([made({ actorKind: 'ai', actorId: BOB, askedBy: BOB })]))).toMatchObject({ kind: 'asked', detail: 'handed' })
+  })
+
+  it('a core type keeps its own rules (a task is 頼まれごと only through `handed`)', () => {
+    const task = facts('task', 'todo', { assignee: ME }, { recentEntries: [made()] })
+    expect(decisionKindOf(task)).toBeNull()
+  })
+
+  it('assigned later from nobody\'s turn (an idea taken up, an empty assignee filled) is a first arrival too', () => {
+    const adopted = deal([
+      entry(1, { action: 'create', toState: 'idea', actorId: ME, turnChanges: [{ field: 'state', before: null, after: 'idea' }, { field: 'assignee', before: null, after: ME }] }),
+      entry(2, { action: 'adopt', fromState: 'idea', toState: 'open', turnChanges: [{ field: 'state', before: 'idea', after: 'open' }] }),
+    ])
+    expect(decisionKindOf(adopted)).toMatchObject({ kind: 'asked', detail: 'handed', at: adopted.recentEntries![1].at })
+    const filled = deal([
+      entry(1, { action: 'create', toState: 'open', turnChanges: [{ field: 'state', before: null, after: 'open' }] }),
+      entry(2, { action: 'assign', turnChanges: [{ field: 'assignee', before: null, after: ME }] }),
+    ])
+    expect(decisionKindOf(filled)).toMatchObject({ kind: 'asked', detail: 'handed' })
+  })
+
+  it('self-assignment is not asked: in person, her AI at her request, or someone on her behalf', () => {
+    expect(decisionKindOf(deal([made({ actorId: ME })]))).toBeNull()
+    expect(decisionKindOf(deal([made({ actorKind: 'ai', actorId: ME, askedBy: ME })]))).toBeNull()
+    expect(decisionKindOf(deal([made({ actorId: 'u-helper', onBehalfOf: ME })]))).toBeNull()
+  })
+
+  it('nobody asked: an outside system\'s import or sync, an AI working on its own (a job, a run)', () => {
+    expect(decisionKindOf(deal([made({ actorKind: 'external', actorId: 'acb:plugin' })]))).toBeNull()
+    expect(decisionKindOf(deal([made({ actorKind: 'ai', actorId: ME, askedBy: null })]))).toBeNull()
+  })
+
+  it('after she has dealt with it (any write of hers, also through her AI at her request) it is gone; someone else\'s write does not', () => {
+    expect(decisionKindOf(deal([made(), entry(2, { action: 'set_tags', actorId: ME, turnChanges: [] })]))).toBeNull()
+    expect(decisionKindOf(deal([made(), entry(2, { action: 'set_tags', actorKind: 'ai', actorId: ME, askedBy: ME, turnChanges: [] })]))).toBeNull()
+    expect(decisionKindOf(deal([made(), entry(2, { action: 'set_tags', actorId: BOB, turnChanges: [] })]))).toMatchObject({ kind: 'asked', detail: 'handed' })
+  })
+
+  it('waiting (the Work promise\'s `waiting_on` set, or a state of nobody\'s turn) is never a decision', () => {
+    expect(decisionKindOf(deal([made()], { assignee: ME, waiting_on: '先方の見積もり' }))).toBeNull()
+    expect(decisionKindOf(deal([made()], { assignee: ME, waiting_on: '' }))).toMatchObject({ kind: 'asked' })
+    // Made straight into `waiting` with nothing named: the app's やること shows it under 返事待ち (Codex review 1).
+    expect(decisionKindOf({ ...deal([made()]), state: 'waiting' })).toBeNull()
+    expect(decisionKindOf({ ...deal([made()]), state: 'done' })).toBeNull()
+    expect(decisionKindOf({ ...deal([made()]), state: 'idea' })).toBeNull()
+    // The AI's turn without a stopped run is nothing; with the member's stopped run it is ⑦ (as for any work).
+    expect(decisionKindOf({ ...deal([made()]), state: 'preparing' })).toBeNull()
+    expect(decisionKindOf({ ...deal([made()]), state: 'preparing', runs: [{ id: 'run-1', state: 'waiting_person', generation: 1, updatedAt: AT }] }))
+      .toMatchObject({ kind: 'came_back', back: 'stopped' })
+  })
+
+  it('handed over by a person or by the AI out of its turn is ⑦ 「戻ってきた」, never 頼まれた (the order stays)', () => {
+    const fromBob = deal([made({}, BOB), entry(2, { action: 'assign', turnChanges: [{ field: 'assignee', before: BOB, after: ME }] })])
+    expect(decisionKindOf(fromBob)).toMatchObject({ kind: 'came_back', back: 'from_person' })
+    const drafted = facts('deal_task', 'open', { assignee: ME }, {
+      recentEntries: [
+        entry(1, { action: 'create', toState: 'preparing', turnChanges: [{ field: 'state', before: null, after: 'preparing' }, { field: 'assignee', before: null, after: ME }] }),
+        entry(2, { action: 'draft', fromState: 'preparing', toState: 'open', actorKind: 'ai', actorId: ME, turnChanges: [{ field: 'state', before: 'preparing', after: 'open' }] }),
+      ],
+    })
+    expect(decisionKindOf(drafted)).toMatchObject({ kind: 'came_back', back: 'draft_ready' })
+  })
+
+  it('not her turn: another\'s, or gone to someone else after it came', () => {
+    expect(decisionKindOf(deal([made({}, BOB)], { assignee: BOB }))).toBeNull()
+    expect(decisionKindOf(deal([made(), entry(2, { action: 'hand', turnChanges: [{ field: 'next_actor', before: null, after: BOB }] })], { assignee: ME, next_actor: BOB }))).toBeNull()
+  })
+
+  it('the delegate sees what was asked of the absent member; a write by either of the two deals with it', () => {
+    const ABSENT = 'u-absent'
+    const f = deal([made({}, ABSENT)], { assignee: ABSENT }, { actingFor: ABSENT })
+    expect(decisionKindOf(f)).toMatchObject({ kind: 'asked', detail: 'handed' })
+    expect(decisionKindOf({ ...f, actingFor: null })).toBeNull()
+    expect(decisionKindOf(deal([made({ actorId: ABSENT }, ABSENT)], { assignee: ABSENT }, { actingFor: ABSENT }))).toBeNull()
+    expect(decisionKindOf(deal([made({}, ABSENT), entry(2, { action: 'set_tags', actorId: ME, turnChanges: [] })], { assignee: ABSENT }, { actingFor: ABSENT }))).toBeNull()
+  })
+
+  it('an arrival older than the rows read is not shown (the read-history cap, as ⑦)', () => {
+    expect(decisionKindOf(deal([entry(60, { action: 'set_tags', actorId: BOB, turnChanges: [] })]))).toBeNull()
+  })
+})
+
 describe('needsOlderRows: reading a few rows first gives the same answer', () => {
   /** A seeded life of a task: tags, hand-overs, reassignments, the AI's turn and back, by several people. */
   function lifeOf(seed: number, length: number, open: string): { entries: TurnEntry[]; state: string; fields: Record<string, string | null> } {
@@ -279,7 +416,9 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
         entries.push({ ...base, action: 'back_to_ai', toState: 'preparing', turnChanges: [{ field: 'state', before: open, after: 'preparing' }] })
         state = 'preparing'
       } else if (kind === 1 && state === 'preparing') {
-        entries.push({ ...base, action: 'finish_prep', toState: open, actorKind: 'ai', actorId: ME, turnChanges: [{ field: 'state', before: 'preparing', after: open }] })
+        // The AI hands its draft over, or a person takes it over (from nobody's turn: another type's work is then 頼まれた).
+        if (rnd(2) === 0) entries.push({ ...base, action: 'finish_prep', toState: open, actorKind: 'ai', actorId: ME, turnChanges: [{ field: 'state', before: 'preparing', after: open }] })
+        else entries.push({ ...base, action: 'take_over', toState: open, turnChanges: [{ field: 'state', before: 'preparing', after: open }] })
         state = open
       } else if (kind === 2) {
         const to = people[rnd(3)]
@@ -297,11 +436,14 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
   }
 
   it('whenever it says no, the first rows decide exactly as all of them (2000 seeded lives, also when covering someone)', () => {
+    // Counted apart: the core types and another type's work.
     let decided = 0
+    let decidedNew = 0
     let differ = 0
     for (let seed = 1; seed <= 2000; seed++) {
       // A task (⑦ only) and a reply request (① takes its time from the arrival).
-      for (const [type, open] of [['task', 'todo'], ['reply_request', 'open']] as const) {
+      // …and another type's work, whose first arrival is 頼まれた (`workArrivalOf`).
+      for (const [type, open] of [['task', 'todo'], ['reply_request', 'open'], ['deal_task', 'open']] as const) {
       const life = lifeOf(seed, 5 + (seed % 40), open)
       for (const actingFor of [null, BOB]) {
         const all = facts(type, life.state, life.fields, { recentEntries: life.entries, actingFor })
@@ -309,7 +451,8 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
         const same = JSON.stringify(decisionKindOf(first)) === JSON.stringify(decisionKindOf(all))
         if (!same) differ++
         if (!needsOlderRows(first)) {
-          decided++
+          if (type !== 'deal_task') decided++
+          else decidedNew++
           expect(decisionKindOf(first)).toEqual(decisionKindOf(all))
         }
       }
@@ -319,5 +462,6 @@ describe('needsOlderRows: reading a few rows first gives the same answer', () =>
     expect(differ).toBeGreaterThan(100)
     // …and most are decided by their first rows (the point of reading a few first).
     expect(decided).toBeGreaterThan(2000)
+    expect(decidedNew).toBeGreaterThan(2000)
   })
 })

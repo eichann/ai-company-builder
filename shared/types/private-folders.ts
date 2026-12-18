@@ -108,11 +108,6 @@ export const RESERVED_PATH_ALGORITHM = 'sha256-salt-nfc-asciilower-v1' as const
  */
 export { normalizeReservedPath }
 
-/** @deprecated The hashes are no longer sent; kept for one release. */
-export function reservedPathKeyInput(salt: string, path: string): string {
-  return `${salt}\u0000${normalizeReservedPath(path)}`
-}
-
 /**
  * The prefixes of `path`, shortest first ('a/b/c' → 'a', 'a/b', 'a/b/c').
  * To name the folder that makes a path unusable (in the member's own

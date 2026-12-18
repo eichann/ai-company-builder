@@ -294,6 +294,72 @@ export function migrateRecordViewerSets(conn: Database.Database): void {
 }
 
 /**
+ * The audience of a record (範囲, records.md "Audiences", owner decision 2026-12-11): a named set of
+ * people a record points at (`records.audience_id`), one more condition ANDed onto whoever its place
+ * lets read it. Only the id is on the record, so changing who is in an audience changes every record
+ * in it at once. Additive and nullable: every existing row stays null = read exactly as before.
+ *
+ * Fails closed: a subject row disappears with its group or department, and a record whose audience has
+ * no row left (or does not exist) is read by owners and admins alone. **An older server build ignores the
+ * column, so it would read such a record by its place alone (wider)**: once a company has chosen an
+ * audience, a build from before this migration is not deployed again. Idempotent.
+ */
+export function migrateRecordAudiences(conn: Database.Database): void {
+  const cols = new Set((conn.prepare(`PRAGMA table_info(records)`).all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('audience_id')) conn.exec(`ALTER TABLE records ADD COLUMN audience_id TEXT`)
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS record_audiences (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      PRIMARY KEY (company_id, id)
+    );
+    -- subject_id is '' for 'everyone', which is the whole company's members.
+    CREATE TABLE IF NOT EXISTS record_audience_subjects (
+      company_id TEXT NOT NULL,
+      audience_id TEXT NOT NULL,
+      subject_type TEXT NOT NULL CHECK (subject_type IN ('everyone', 'department', 'group', 'user')),
+      subject_id TEXT NOT NULL,
+      added_at TEXT NOT NULL,
+      added_by TEXT NOT NULL,
+      PRIMARY KEY (company_id, audience_id, subject_type, subject_id),
+      FOREIGN KEY (company_id, audience_id) REFERENCES record_audiences(company_id, id) ON DELETE CASCADE,
+      CHECK ((subject_type = 'everyone') = (subject_id = ''))
+    );
+    CREATE INDEX IF NOT EXISTS idx_record_audience_subjects_subject ON record_audience_subjects(company_id, subject_type, subject_id);
+    CREATE INDEX IF NOT EXISTS idx_records_audience ON records(company_id, audience_id) WHERE audience_id IS NOT NULL;
+
+    CREATE TRIGGER IF NOT EXISTS record_audience_subjects_company_insert BEFORE INSERT ON record_audience_subjects
+    WHEN (NEW.subject_type = 'group' AND NOT EXISTS (SELECT 1 FROM member_groups WHERE id = NEW.subject_id AND company_id = NEW.company_id))
+      OR (NEW.subject_type = 'department' AND NOT EXISTS (SELECT 1 FROM departments WHERE id = NEW.subject_id AND company_id = NEW.company_id))
+      OR (NEW.subject_type = 'user' AND NOT EXISTS (SELECT 1 FROM memberships WHERE user_id = NEW.subject_id AND company_id = NEW.company_id))
+    BEGIN SELECT RAISE(ABORT, 'record_audience_subjects: the subject must be of the same company'); END;
+
+    CREATE TRIGGER IF NOT EXISTS record_audience_subjects_no_update BEFORE UPDATE ON record_audience_subjects
+    BEGIN SELECT RAISE(ABORT, 'record_audience_subjects rows are added or removed, never changed'); END;
+
+    CREATE TRIGGER IF NOT EXISTS record_audience_subjects_group_gone AFTER DELETE ON member_groups
+    BEGIN DELETE FROM record_audience_subjects WHERE company_id = OLD.company_id AND subject_type = 'group' AND subject_id = OLD.id; END;
+
+    CREATE TRIGGER IF NOT EXISTS record_audience_subjects_department_gone AFTER DELETE ON departments
+    BEGIN DELETE FROM record_audience_subjects WHERE company_id = OLD.company_id AND subject_type = 'department' AND subject_id = OLD.id; END;
+
+    -- A member who leaves is in no audience any more (re-joining starts from nothing).
+    CREATE TRIGGER IF NOT EXISTS record_audience_subjects_member_gone AFTER DELETE ON memberships
+    BEGIN DELETE FROM record_audience_subjects WHERE company_id = OLD.company_id AND subject_type = 'user' AND subject_id = OLD.user_id; END;
+
+    CREATE TRIGGER IF NOT EXISTS records_audience_insert BEFORE INSERT ON records
+    WHEN NEW.audience_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM record_audiences WHERE company_id = NEW.company_id AND id = NEW.audience_id)
+    BEGIN SELECT RAISE(ABORT, 'records: the audience must be of the same company'); END;
+
+    CREATE TRIGGER IF NOT EXISTS records_audience_update BEFORE UPDATE OF audience_id ON records
+    WHEN NEW.audience_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM record_audiences WHERE company_id = NEW.company_id AND id = NEW.audience_id)
+    BEGIN SELECT RAISE(ABORT, 'records: the audience must be of the same company'); END;
+  `)
+}
+
+/**
  * 「この定例は次から自動で読む」 (minutes.md "Meetings for their attendees", owner decision
  * 2026-11-04): a member's own choice per recurring series. `series_key` is a digest of the
  * calendar's series id (no Google id stored here). `meeting_events`: what discovery knows of one

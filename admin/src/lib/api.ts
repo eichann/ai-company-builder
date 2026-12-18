@@ -8,6 +8,7 @@ import type { ZodMiniType } from 'zod/mini'
 
 import type { ClientBuild } from '../../../shared/core/client-version'
 import type { CompanyFolderKind } from '../../../shared/core/company-folder'
+import type { StartingShape } from '../../../shared/core/record-use'
 import type { SecurityAlertView } from '../../../shared/types/security-alerts'
 import type { BrowserSiteGrantChange } from '../../../shared/types/browser-site-grants'
 import {
@@ -32,6 +33,7 @@ import {
   agentStopSchema,
   recordSettingsSchema,
   secondOpinionSchema,
+  mailVisibilitySchema,
   securityAlertSettingsSchema,
   securityAlertsSchema,
   insightCountsSchema,
@@ -70,6 +72,8 @@ import {
   adminHomeSchema,
   permissionsSchema,
   pluginListSchema,
+  pluginAudiencePreviewSchema,
+  pluginAudienceSchema,
   pluginMappingCheckSchema,
   pluginRolesSchema,
   pluginSchema,
@@ -77,6 +81,7 @@ import {
   webhookEndpointsSchema,
   webhookEndpointSchema,
   webhookCreatedSchema,
+  outsideWorkCountsSchema,
   outsideWorkRoutesSchema,
   outsideWorksSchema,
   privateFolderSchema,
@@ -94,6 +99,11 @@ import {
   slackSchema,
   taskSettingsSchema,
   featuresSchema,
+  recordSwitchDefaultsSchema,
+  requiredWorkSchema,
+  recordUseSchema,
+  departmentBelongingSchema,
+  departmentMembershipsSchema,
   userSchema,
   memberGroupSchema,
   memberGroupsSchema,
@@ -299,8 +309,11 @@ export const companiesApi = {
   list: () => getData('/api/companies', companiesSchema),
 
   /** `folderKind` is chosen once: it cannot be changed later. */
-  create: (name: string, slug?: string, folderKind?: CompanyFolderKind) =>
-    getData('/api/companies', companySchema, { method: 'POST', body: { name, slug, ...(folderKind ? { folderKind } : {}) } }),
+  create: (name: string, slug?: string, folderKind?: CompanyFolderKind, startingShape?: StartingShape) =>
+    getData('/api/companies', companySchema, {
+      method: 'POST',
+      body: { name, slug, ...(folderKind ? { folderKind } : {}), ...(startingShape ? { startingShape } : {}) },
+    }),
 
   get: (id: string) => getData(`/api/companies/${enc(id)}`, companySchema),
 
@@ -418,6 +431,8 @@ export interface AdminHome {
     securityAlerts?: SecurityAlertView[]
     /** 「預かり」 the caller may review, and those discarded by the clock within 7 days; absent from an older server. */
     holding?: { waiting: number; expiringSoon: number }
+    /** Owner / admin: members who belong to no department and were not marked 「このままでよい」; absent from an older server. */
+    withoutDepartment?: Array<{ userId: string; name: string | null; email: string | null }>
   }
   counts: { members: number; departments: number }
 }
@@ -427,6 +442,9 @@ export const homeApi = {
   /** 「会社の休みを確かめた」 (owner/admin). */
   checkHolidays: (companyId: string) =>
     getData(`/api/companies/${enc(companyId)}/home/holidays-checked`, adminHomeSchema, { method: 'PUT', body: { checked: true } }),
+  /** 「このままでよい」: this member stays without a department and is not asked about again (owner/admin). */
+  keepWithoutDepartment: (companyId: string, userId: string) =>
+    getData(`/api/companies/${enc(companyId)}/home/without-department`, adminHomeSchema, { method: 'PUT', body: { userId } }),
 }
 
 // ---------------------------------------------------------------------------
@@ -1047,6 +1065,20 @@ export const secondOpinionApi = {
 }
 
 // ---------------------------------------------------------------------------
+// 「送ったメールを見られる人」 (outbound-mail.md "Who reads a sent mail"): shapes from
+// shared/types/mail-visibility.ts. Owners/admins; widening needs `confirmWiden` (the screen asks first).
+// ---------------------------------------------------------------------------
+
+import type { MailVisibility } from '../../../shared/core/mail-visibility'
+export type { MailVisibilityView } from '../../../shared/types/mail-visibility'
+
+export const mailVisibilityApi = {
+  get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/mail-visibility`, mailVisibilitySchema),
+  update: (companyId: string, level: MailVisibility, confirmWiden: boolean) =>
+    getData(`/api/companies/${enc(companyId)}/mail-visibility`, mailVisibilitySchema, { method: 'PUT', body: { level, ...(confirmWiden ? { confirmWiden: true } : {}) } }),
+}
+
+// ---------------------------------------------------------------------------
 // 「記録とやることの一覧を使う」 (records.md "Off per company"): the per-company switch, owners/admins.
 // Turning it off deletes nothing; the app's やること・来た連絡・議事録・案件 stop until it is on again.
 // ---------------------------------------------------------------------------
@@ -1073,6 +1105,38 @@ export const featuresApi = {
   get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/features`, featuresSchema),
   set: (companyId: string, feature: FeatureId, on: boolean) =>
     getData(`/api/companies/${enc(companyId)}/features`, featuresSchema, { method: 'PUT', body: { feature, on } }),
+}
+
+// 「使う記録」 (tasks.md "Each member's record switches"): what a member who never chose starts with. Not a permission.
+export type { RecordSwitchDefaults } from '../../../shared/types/record-switches'
+export type { RecordSwitch, RecordSwitchValue } from '../../../shared/core/record-switches'
+
+import type { RecordSwitch, RecordSwitchValue } from '../../../shared/core/record-switches'
+
+export const recordSwitchDefaultsApi = {
+  get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/record-switch-defaults`, recordSwitchDefaultsSchema),
+  set: (companyId: string, which: RecordSwitch, value: RecordSwitchValue) =>
+    getData(`/api/companies/${enc(companyId)}/record-switch-defaults`, recordSwitchDefaultsSchema, { method: 'PUT', body: { switch: which, value } }),
+}
+
+// 会社が必須にする仕事 (tasks.md "Automatic work"): runs for a member whose 「使う記録」 is off. Owner / admin only.
+export type { RequiredWorkView, RequiredWorkItem } from '../../../shared/types/record-switches'
+
+export const requiredWorkApi = {
+  get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/required-work`, requiredWorkSchema),
+  set: (companyId: string, kind: 'job' | 'plugin-step', id: string, required: boolean) =>
+    getData(`/api/companies/${enc(companyId)}/required-work`, requiredWorkSchema, { method: 'PUT', body: { kind, id, required } }),
+}
+
+export type { RecordUseView } from '../../../shared/types/record-switches'
+export type { RecordUse } from '../../../shared/core/record-use'
+
+import type { RecordUse } from '../../../shared/core/record-use'
+
+/** 「使う機能」's one choice per kind (owner/admin): the server writes the feature and the 最初の値 together. */
+export const recordUseApi = {
+  choose: (companyId: string, which: RecordSwitch, use: RecordUse) =>
+    getData(`/api/companies/${enc(companyId)}/record-use`, recordUseSchema, { method: 'PUT', body: { switch: which, use } }),
 }
 
 // ---------------------------------------------------------------------------
@@ -1366,6 +1430,24 @@ export const departmentsApi = {
       method: 'PUT',
       body: force ? { userIds, force: true } : { userIds },
     }),
+
+  /** Every member's departments at once (所属), and 所属なし for owner/admin. */
+  memberships: (companyId: string) =>
+    getData(`/api/companies/${enc(companyId)}/department-memberships`, departmentMembershipsSchema),
+
+  /** 「このままでよい」 from 「部署」 (owner/admin): this member is not asked about again; answers the memberships. */
+  keepWithoutDepartment: (companyId: string, userId: string) =>
+    getData(`/api/companies/${enc(companyId)}/without-department-ok`, departmentMembershipsSchema, { method: 'PUT', body: { userId } }),
+
+  /**
+   * Owner/admin: one person put in `add` and taken out of `remove`, each department as it is now on the server (the
+   * 所属 dialog; departments not named are left alone). 409 OUTDATED_CLIENTS as `setMembers`; `force` for the same.
+   */
+  setBelonging: (companyId: string, userId: string, change: { add: string[]; remove: string[] }, { force = false }: ForceOption = {}) =>
+    getData(`/api/companies/${enc(companyId)}/department-memberships/${enc(userId)}`, departmentBelongingSchema, {
+      method: 'PUT',
+      body: force ? { ...change, force: true } : change,
+    }),
 }
 
 // ---------------------------------------------------------------------------
@@ -1373,7 +1455,7 @@ export const departmentsApi = {
 // shared/types/task-settings.ts, rules in shared/core/task-settings.ts.
 // ---------------------------------------------------------------------------
 
-export type { DepartmentMember, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
+export type { DepartmentAddHeldBack, DepartmentBelonging, DepartmentMember, DepartmentMembershipsView, DepartmentMembersView, TaskSettingsView } from '../../../shared/types/task-settings'
 export type { CompanyHoliday, ReplyRule, TaskSettings } from '../../../shared/core/task-settings'
 
 import type { TaskSettings } from '../../../shared/core/task-settings'
@@ -1506,6 +1588,9 @@ export const keyBrokerApi = {
 // ---------------------------------------------------------------------------
 
 export type {
+  PluginAudiencePreview,
+  PluginAudienceSubject,
+  PluginAudienceView,
   ImportObjectReport,
   ImportReport,
   PluginDetail,
@@ -1522,7 +1607,7 @@ export type {
 } from '../../../shared/types/plugins'
 export type { FieldPolicy } from '../../../shared/core/plugins'
 
-import type { PluginReadScopeView } from '../../../shared/types/plugins'
+import type { PluginAudienceSubject, PluginReadScopeView } from '../../../shared/types/plugins'
 
 const pluginPath = (companyId: string, pluginId: string) => `/api/companies/${enc(companyId)}/plugins/${enc(pluginId)}`
 
@@ -1537,6 +1622,14 @@ export const pluginsApi = {
   /** Who may read the outside system through the relay (departments / members; empty = nobody). */
   setReadScope: (companyId: string, pluginId: string, scope: PluginReadScopeView) =>
     getData(`${pluginPath(companyId, pluginId)}/read-scope`, pluginSchema, { method: 'PUT', body: scope }),
+  /** 「見られる人」 of a business's records (owner/admin). */
+  audience: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/audience`, pluginAudienceSchema),
+  /** What saving that choice would do; changes nothing. */
+  previewAudience: (companyId: string, pluginId: string, subjects: PluginAudienceSubject[]) =>
+    getData(`${pluginPath(companyId, pluginId)}/audience/preview`, pluginAudiencePreviewSchema, { method: 'POST', body: { subjects } }),
+  /** `revision`: the one the screen was read with; someone saved meanwhile → 409 PLUGIN_AUDIENCE_CHANGED. */
+  saveAudience: (companyId: string, pluginId: string, subjects: PluginAudienceSubject[], revision: number) =>
+    getData(`${pluginPath(companyId, pluginId)}/audience`, pluginAudienceSchema, { method: 'PUT', body: { subjects, revision } }),
   /** A new mapping version; `acknowledgeAuto` = the fields the admin confirmed trigger no HubSpot workflow. */
   saveMapping: (companyId: string, pluginId: string, text: string, acknowledgeAuto: string[] = []) =>
     getData(`${pluginPath(companyId, pluginId)}/mapping`, pluginSchema, { method: 'PUT', body: { text, acknowledgeAuto } }),
@@ -1712,15 +1805,20 @@ const JOB_READS = { headers: { [JOB_SCHEMAS_HEADER]: ADMIN_JOB_SCHEMAS.join(',')
 // 外から届く知らせ (owners / admins; webhooks.md, outside-works.md)
 // ---------------------------------------------------------------------------
 
-export type { OutsideWorkRouteView, OutsideWorkView } from '../../../shared/types/outside-works'
+export type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorkView, OutsideWorksPage } from '../../../shared/types/outside-works'
 export type { OutsideEventView, WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
 
 const outsideBase = (companyId: string) => `/api/companies/${enc(companyId)}`
+/** `?a=1&b=2` of the values given (none: ''). */
+const query = (params: Record<string, string | undefined>): string => {
+  const set = Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined && e[1] !== '')
+  return set.length === 0 ? '' : `?${set.map(([k, v]) => `${k}=${enc(v)}`).join('&')}`
+}
 
 export const outsideApi = {
-  /** The endpoints and the newest received events (`before` for the next page). */
-  endpoints: (companyId: string, before?: string) =>
-    getData(`${outsideBase(companyId)}/webhook-endpoints${before ? `?before=${enc(before)}` : ''}`, webhookEndpointsSchema),
+  /** The endpoints and the newest received events (`before` for the next page; `pluginId`: one connector's only). */
+  endpoints: (companyId: string, before?: string, pluginId?: string) =>
+    getData(`${outsideBase(companyId)}/webhook-endpoints${query({ before, pluginId })}`, webhookEndpointsSchema),
   /** A new endpoint for a connector: its URL and its secret, shown this once. */
   createEndpoint: (companyId: string, pluginId: string) =>
     getData(`${outsideBase(companyId)}/webhook-endpoints`, webhookCreatedSchema, { method: 'POST', body: { pluginId } }),
@@ -1733,9 +1831,13 @@ export const outsideApi = {
   setEndpointEnabled: (companyId: string, endpointId: string, enabled: boolean) =>
     getData(`${outsideBase(companyId)}/webhook-endpoints/${enc(endpointId)}/enabled`, webhookEndpointSchema, { method: 'PUT', body: { enabled } }),
   routes: (companyId: string) => getData(`${outsideBase(companyId)}/outside-work-routes`, outsideWorkRoutesSchema),
-  setRoute: (companyId: string, pluginId: string, work: string, body: { responsibleUserId: string; enabled: boolean; dailyCap?: number }) =>
+  setRoute: (companyId: string, pluginId: string, work: string, body: { responsibleUserId: string; enabled: boolean; dailyCap?: number; backupUserIds?: string[]; handoverMinutes?: number }) =>
     getData(`${outsideBase(companyId)}/plugins/${enc(pluginId)}/works/${enc(work)}/route`, outsideWorkRoutesSchema, { method: 'PUT', body }),
-  works: (companyId: string) => getData(`${outsideBase(companyId)}/outside-works?scope=all`, outsideWorksSchema),
+  /** Every work, newest first (`pluginId`: one business's only, narrowed before the page; `before`: the next page). */
+  works: (companyId: string, opts: { pluginId?: string; before?: string } = {}) =>
+    getData(`${outsideBase(companyId)}/outside-works${query({ scope: 'all', ...opts })}`, outsideWorksSchema),
+  /** How each kind's works ended, per company day, as they stand now (never a person). */
+  counts: (companyId: string, days = 14) => getData(`${outsideBase(companyId)}/outside-work-counts?days=${days}`, outsideWorkCountsSchema),
 }
 
 export const jobsApi = {

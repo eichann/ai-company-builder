@@ -1,6 +1,6 @@
 {
   "name": "@ai-company-builder/client",
-  "version": "0.7.2",
+  "version": "0.8.7",
   "description": "AI Company Builder Desktop Client",
   "author": "AI Company Builder",
   "type": "module",
@@ -51,7 +51,9 @@
     ],
     "beforePack": "./scripts/before-pack.mjs",
     "electronFuses": {
-      "enableCookieEncryption": true
+      "enableCookieEncryption": true,
+      "runAsNode": false,
+      "enableNodeCliInspectArguments": false
     },
     "mac": {
       "category": "public.app-category.productivity",
@@ -96,7 +98,6 @@
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/lang-yaml": "^6.1.2",
     "@codemirror/language": "^6.12.1",
-    "@codemirror/lint": "^6.9.4",
     "@codemirror/search": "^6.6.0",
     "@codemirror/state": "^6.5.4",
     "@codemirror/theme-one-dark": "^6.1.3",
@@ -106,11 +107,9 @@
     "@milkdown/core": "7.23.0",
     "@milkdown/ctx": "7.23.0",
     "@milkdown/plugin-history": "7.23.0",
-    "@milkdown/plugin-listener": "7.23.0",
     "@milkdown/preset-commonmark": "7.23.0",
     "@milkdown/preset-gfm": "7.23.0",
     "@milkdown/prose": "7.23.0",
-    "@milkdown/transformer": "7.23.0",
     "@milkdown/utils": "7.23.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@phosphor-icons/react": "^2.1.7",
@@ -127,6 +126,7 @@
     "react-i18next": "^16.5.4",
     "react-markdown": "^10.1.0",
     "react-syntax-highlighter": "^16.1.1",
+    "remark-cjk-friendly": "^2.3.4",
     "remark-gfm": "^4.0.1",
     "simple-git": "^4.0.2",
     "zod": "^4.6.6",

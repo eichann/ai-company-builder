@@ -96,9 +96,9 @@ function setAcceptance(co: string, acceptance: Partial<AcceptanceSettings>) {
 
 // Each ask is its own item: one meeting's tasks of the same title are one (minutes.md "Outputs made once").
 let asked = 0
-function ask(by: string, assignee: string, opts: { co?: string; actor?: typeof HUMAN | typeof AI; links?: Record<string, string>; personal?: boolean } = {}) {
+function ask(by: string, assignee: string, opts: { co?: string; actor?: typeof HUMAN | typeof AI; links?: Record<string, string>; personal?: boolean; folder?: string } = {}) {
   return ok(engine.create(m(by, opts.co ?? 'a'), opts.actor ?? HUMAN, {
-    type: 'task', title: `請求書を確かめる ${++asked}`, fields: { assignee }, ...(opts.links ? { links: opts.links } : {}), ...(opts.personal ? { personal: true } : {}),
+    type: 'task', title: `請求書を確かめる ${++asked}`, fields: { assignee }, ...(opts.links ? { links: opts.links } : {}), ...(opts.personal ? { personal: true } : {}), ...(opts.folder ? { folder: opts.folder } : {}),
   })).record
 }
 
@@ -187,7 +187,7 @@ describe('who may accept', () => {
   })
 
   it('the AI handing over what it prepared is not the assignee accepting, even when it is the assignee\'s AI', async () => {
-    const t = ok(engine.create(m('u-alice'), AI, { type: 'task', title: '下調べ', state: 'preparing', fields: { assignee: 'u-dan' } })).record
+    const t = ok(engine.create(m('u-alice'), AI, { type: 'task', title: '下調べ', state: 'preparing', folder: '総務', fields: { assignee: 'u-dan' } })).record
     expect(t.state).toBe('preparing')
     const r = ok(await engine.act(m('u-dan'), AI, t.id, 'finish_prep', { expectedVersion: 1, args: { prep_summary: '調べました' } }))
     expect(r.record).toMatchObject({ state: 'awaiting_acceptance', fields: { next_actor: 'u-dan' } })
@@ -310,7 +310,8 @@ describe('when it is accepted by itself (the company\'s setting)', () => {
     expect(ask('u-alice', 'u-dan', { actor: AI, links: { meeting: mtg } })).toMatchObject({ state: 'todo', fields: { accepted_by: 'u-dan' } })
     expect(ask('u-alice', 'u-dan', { links: { meeting: mtg } }).state).toBe('awaiting_acceptance')
     expect(ask('u-alice', 'u-dan', { actor: AI, links: { meeting: meeting(['u-alice']) } }).state).toBe('awaiting_acceptance')
-    expect(ask('u-alice', 'u-dan', { actor: AI }).state).toBe('awaiting_acceptance')
+    // The AI never makes it company-wide (records.md "The AI never makes it company-wide"): a department both are in.
+    expect(ask('u-alice', 'u-dan', { actor: AI, folder: '総務' }).state).toBe('awaiting_acceptance')
     setAcceptance('a', { meetingHomework: false })
     expect(ask('u-alice', 'u-dan', { actor: AI, links: { meeting: mtg } }).state).toBe('awaiting_acceptance')
   })

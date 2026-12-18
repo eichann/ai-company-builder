@@ -1,7 +1,7 @@
 // The left 「探す」 tab (features/search SearchPanel) on its preview page (tests/search-panel-ui.html):
 // the empty tab's own lists, the live search (no Enter, IME-safe, Esc clears, one search per pause),
 // summary cards before 名前 / 中身, one row per thing, consultations found through their やること
-// and folded under it, the department scope with 全社で探す, and the period / 自分 narrowing.
+// and folded under it, the whole company searched (each row with its department), and the period / 自分 narrowing.
 import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
@@ -69,17 +69,11 @@ test('cards for the 相手 / 案件 first, then names, then contents — one row
   expectNoPageErrors(state)
 })
 
-test('the scope starts at the department on screen; other departments are counted and one press away', async ({ page }) => {
+test('the whole company is searched; a row of a department carries its name', async ({ page }) => {
   await openPreview(page, 'search-panel')
   await box(page).fill('サンプル')
-  await expect(page.locator('[data-scope]')).toContainText('営業部の中で')
-  await expect(page.locator('[data-hit="record:task-devapp01"]')).toHaveCount(0)
-  const elsewhere = page.locator('[data-elsewhere]')
-  await expect(elsewhere).toContainText('ほかの部署にも 2件 あります（全社で探す）')
-  await elsewhere.click()
   await expect(page.locator('[data-scope]')).toContainText('全社で')
   await expect(page.locator('[data-hit="record:task-devapp01"] [data-other-department]')).toHaveText('開発部')
-  // The file contents are searched company-wide now.
   await expect.poll(() => calls(page)).toContain('grep サンプル in 全社')
 })
 

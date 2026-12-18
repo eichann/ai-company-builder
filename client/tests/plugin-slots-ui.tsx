@@ -14,7 +14,9 @@ import { FolderSimple } from '@phosphor-icons/react'
 import i18n from '../src/i18n'
 import '../src/index.css'
 import { pluginSlots, type FileActionOpen } from '../src/app/pluginSlots'
-import { LeftPanelTabs } from '../src/features/workspace/components/LeftPanelTabs'
+import { DestinationStrip } from '../src/features/workspace/components/DestinationStrip'
+import { LeftPanelScreens } from '../src/features/workspace/components/LeftPanelScreens'
+import { resolveLeftPanel } from '../src/features/workspace/leftPanels'
 import { RecordCard } from '../src/features/records/components/RecordCard'
 import { treeMenuItems } from '../src/features/files/contextMenuItems'
 import { ContextMenu } from '../src/shared/ui/ContextMenu'
@@ -136,8 +138,9 @@ function Preview() {
   ]
   return (
     <main className="flex h-screen bg-white text-gray-900">
-      <div className="flex w-[420px] flex-col border-r">
-        <LeftPanelTabs panels={panels} selectedId={tab} onSelect={setTab} />
+      <div className="flex w-[420px] border-r">
+        <DestinationStrip panels={panels} activeId={resolveLeftPanel(tab, panels)} onSelect={setTab} />
+        <div className="flex min-w-0 flex-1 flex-col"><LeftPanelScreens panels={panels} activeId={resolveLeftPanel(tab, panels)} /></div>
       </div>
       <div className="flex-1 overflow-auto">
         {MANUAL && <div data-testid="deal-top">

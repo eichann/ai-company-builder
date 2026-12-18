@@ -48,8 +48,6 @@ export interface FoundRowActions {
   /** The consultations folded under a やること / 案件 row. */
   consultationsOf: (t: FoundThing) => FindConsultation[]
   activeRecordId?: string | null
-  /** The department on screen (null = 全社): rows of another get its name. */
-  department: string | null
   departmentName: (folder: string | null) => string
   today: string
   /** The company folder: a found file is dragged by its full path, as the file tree does. */
@@ -89,7 +87,7 @@ export function SummaryCard({ t, hub, q, bundleWord, consults, consultsOn, onCon
         </span>
       )}
       <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-gray-400 dark:text-zinc-500">
-        {t.department !== a.department && <span className="rounded-small bg-gray-100 dark:bg-zinc-800 px-1">{a.departmentName(t.department)}</span>}
+        {t.department !== null && <span className="rounded-small bg-gray-100 dark:bg-zinc-800 px-1">{a.departmentName(t.department)}</span>}
         <span className="truncate">{hub.nextMeetingAt ? `次の会議 ${dateWords(hub.nextMeetingAt)}` : hub.lastMovedAt ? `最後の動き ${shortDate(hub.lastMovedAt, a.today)}` : ''}</span>
         <span className="ml-auto inline-flex items-center gap-0.5 text-link shrink-0">開く<ArrowsOutSimple size={10} /></span>
       </span>
@@ -143,7 +141,7 @@ export function HitRow({ t, q, a }: { t: FoundThing; q: string; a: FoundRowActio
             <span className={`flex-1 min-w-0 truncate text-small ${t.finished ? 'text-gray-400 line-through' : 'text-gray-800 dark:text-zinc-200'}`} title={t.path ?? t.title}>
               <Marked text={t.title} q={q} />
             </span>
-            {t.department !== a.department && (
+            {t.department !== null && (
               <span className="shrink-0 rounded-small bg-gray-100 dark:bg-zinc-800 px-1 text-[10px] text-gray-500 dark:text-zinc-400" data-other-department>{a.departmentName(t.department)}</span>
             )}
             {when && <span className="shrink-0 text-[10px] text-gray-400 tabular-nums">{when}</span>}

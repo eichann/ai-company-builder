@@ -39,6 +39,8 @@ export interface ChatRequestSources {
   aiTurnStep?: Ref<AiTurnStep | PluginRunStep | JobRunStep | null>
   /** A business plugin's person step the consultation was started from: consumed by its first request (plugin-steps.md). */
   pluginStep?: Ref<PluginPersonStep | null>
+  /** The Skill the member chose to run, by its place: consumed by the request that runs it (plugins.md "The chosen Skill"). */
+  chosenSkill?: Ref<{ path: string } | null>
   /** Which conversation the hand-off memo of this turn belongs to (read in onFinish). */
   handoffRequest: Ref<{ companyId: string; sessionId: string; provider: AuthMode } | null>
 }
@@ -98,6 +100,10 @@ export function buildChatRequestBody(s: ChatRequestSources): ChatRequestOptions 
   if (s.pluginStep?.current) {
     body.pluginStep = s.pluginStep.current
     s.pluginStep.current = null
+  }
+  if (s.chosenSkill?.current) {
+    body.skill = s.chosenSkill.current
+    s.chosenSkill.current = null
   }
   s.handoffRequest.current = s.companyId.current && s.appSessionId.current ? { companyId: s.companyId.current, sessionId: s.appSessionId.current, provider: s.authMode.current } : null
   return body

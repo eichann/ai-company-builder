@@ -32,10 +32,12 @@
 //          would answer; the lines sent land in window.recordingSent
 //   closed 1 = start with the settings closed: a 「設定を開く」 button (always there) opens them (Esc closes, focus returns)
 import { useState } from 'react'
+import { defaultInsightTuning, readInsightTuning, type InsightTuning } from '../../shared/core/insights'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
 import { useAppStore } from '../src/stores/appStore'
+import { useAuthStore } from '../src/stores/authStore'
 import { SettingsPanel } from '../src/features/settings/components/SettingsPanel'
 import type { SettingsUnsavedAsk } from '../src/features/settings/unsaved'
 import { FileTreePanel } from '../src/features/files/components/FileTreePanel'
@@ -45,6 +47,8 @@ import { setWatchProposalDefinition } from '../../shared/core/job-proposals'
 import { JOB_SET_WATCH_OPENED } from '../../shared/core/jobs'
 import type { BrowserOperatorToolset } from '../shared/browser-operator-toolset-choice'
 import { DEFAULT_VOICE_INSTRUCTIONS } from '../shared/voice-prompt'
+import { recordSwitchesApi } from './ui/fixtures/record-switches'
+import { featuresFrom } from '../../shared/core/features'
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') ?? 'settings'
@@ -59,6 +63,7 @@ const policy = { readIncoming: params.get('company') !== 'off' && params.get('co
 let stoppedLater = params.get('company') === 'later'
 let autoRead = { mode: 'off' as 'outside' | 'all' | 'off', chosen: false }
 const autoReadSet: string[] = []
+let insightTuning: InsightTuning = defaultInsightTuning()
 const chosen: Record<string, boolean | null> = { readIncoming: null, autoRun: null, aiCompletes: null, insights: null }
 const switchState = (k: 'readIncoming' | 'autoRun' | 'aiCompletes' | 'insights', def: boolean) => ({ on: policy[k] && (chosen[k] ?? def), allowed: policy[k] || (k === 'readIncoming' && stoppedLater), companyDefault: def, chosen: chosen[k] })
 const mySwitches = () => ({ readIncoming: { ...switchState('readIncoming', false), connected: { mail: params.get('mail') !== 'no', chat: false } }, autoRun: switchState('autoRun', true),
@@ -282,12 +287,22 @@ Object.assign(window, {
       getSlackStatus: async () => ({ success: true, data: { available: true, reason: null, connected: true, status: 'active', features: ['read', 'notices'], featuresOff: [], practice: false, seen: ['read', 'notices'] } }),
     } : {}),
     getWorkSwitches: async () => ({ success: true, switches: mySwitches() }),
+    ...recordSwitchesApi(params),
     // とまり's settings on this PC (T14): kept as main would; `?tomari=off` the agent answered auto compaction is turned off,
     // `?tomari=codex` / `apikey` the agent in use. What was saved is kept on the window (`__tomariSaved`).
     // `?tomarishown=no`: main's gate says とまり does not show for this member (role unknown: offline, not in the company);
     // `?tomarienabled=no`: 「とまりを使う」 starts off (the gate then says not shown either).
     isTomariShown: async () => params.get('tomarishown') !== 'no' && tomari.enabled,
     getTomariSettings: async () => tomariView(),
+    // 気づき's tuning on this PC: kept as main would (the one rule first); what was kept is on the window (`__insightTuningSaved`).
+    getInsightTuning: async () => insightTuning,
+    setInsightTuning: async (_companyId: string, next: InsightTuning) => {
+      const read = readInsightTuning(next)
+      if (!read) return null
+      insightTuning = read
+      ;((window as unknown as { __insightTuningSaved: unknown[] }).__insightTuningSaved ??= []).push(read)
+      return read
+    },
     setTomariSettings: async (change: { enabled?: boolean; compaction?: TomariStep; callKey?: TomariKey | null }) => {
       ;((window as unknown as { __tomariSaved: unknown[] }).__tomariSaved ??= []).push(change)
       tomari = { ...tomari, ...change }
@@ -462,9 +477,12 @@ function Preview() {
   return (
     <main className="h-screen bg-zinc-100 dark:bg-zinc-950">
       {params.get('closed') === '1' && <button type="button" className="m-6" onClick={() => setSettingsOpen(true)}>設定を開く</button>}
-      {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} initialTab={tab as never} unsavedRef={settingsUnsaved} />}
+      {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} initialTab={tab as never} unsavedRef={settingsUnsaved}
+        features={featuresFrom(Object.fromEntries((params.get('featuresoff') ?? '').split(',').filter(Boolean).map(f => [f, false])))} />}
     </main>
   )
 }
 
+// Signed in, as the settings always are (「使う記録」 are this account's).
+useAuthStore.setState({ user: { id: 'u_me', email: 'yamada@example.com', name: '山田 花子', image: null, emailVerified: true } })
 createRoot(document.getElementById('root')!).render(<Preview />)

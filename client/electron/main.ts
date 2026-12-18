@@ -6,6 +6,7 @@ import { registerVoiceInput } from './voice-input'
 import { app, BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
+import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
@@ -25,7 +26,7 @@ import { readCliVersionOutput } from './agents/codex-version'
 import { killAgentProcess, spawnAgentProcess } from './agents/process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -38,25 +39,34 @@ import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
 import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
 import type { ChatWindowStatus } from '../shared/chat-windows'
 import { createSession } from './services/session'
+import { createMyCompanies, legacyOwnerIsMe, ownerFolderName } from './account-scope'
 import { createInFlightReads } from './services/in-flight-reads'
 import { createPushSignalFanout } from './services/push-signal-fanout'
 import { createTurnReads } from './services/turn-reads'
 import { createCalendarTodayReads } from './services/calendar-today-reads'
 import { registerAuthIpc } from './features/auth/ipc'
 import { wireChatHistory } from './features/chat-history/wire'
+import type { ConsultationUse } from './features/chat-history/auto-archive'
+import { tomariConsultationUse } from './features/tomari/archive-use'
 import { createToolApprovals, registerAgentInteractionsIpc } from './features/agent-interactions/ipc'
 import { requestFromOwner } from './features/agent-interactions/owner'
 import { wireAgentControl } from './features/agent-control/wire'
 import { wirePluginTrust } from './features/plugins/trust-wire'
 import { registerSettingsIpc } from './features/settings/ipc'
+import { registerServerAddressIpc } from './features/settings/server-address-ipc'
+import { createServerChangeConfirm } from './services/server-address'
 import { registerAppLinkIpc } from './features/app-link/ipc'
+import { registerAppUpdateIpc } from './features/app-update/ipc'
 import { APP_LINK_SCHEME, appLinkInArgs } from './features/app-link/link'
 import { registerEnvIpc } from './features/env/ipc'
 import { registerBackupsIpc } from './features/backups/ipc'
 import { registerFsIpc } from './features/fs/ipc'
 import { registerReplyPagesIpc } from './features/reply-pages/ipc'
-import { wireSync } from './features/sync/wire'
+import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
+import { isolateCheckoutFor } from './sync/private-sync'
+import { createAccountFolders } from './services/account-folders'
 import { createChatServerConfig } from './features/chat/server-config'
+import { companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
 import { createRelayMouth, type RelayTargets } from './features/relay/mouth'
@@ -65,14 +75,19 @@ import { registerRelayCardIpc, registerRelayIpc } from './features/relay/ipc'
 import { registerSkillsIpc } from './features/skills/ipc'
 import { createShelfClient } from './features/skill-shelf/client'
 import { registerSkillShelfIpc } from './features/skill-shelf/ipc'
+import { registerSkillAskIpc } from './features/skill-shelf/asks'
+import { companyFileOf } from './sync/private-folders'
+import { setLocalPrivateSkill } from './sync/local-ignores'
 import { createSkillShelfStore } from './features/skill-shelf/store'
 import { skillIsShared } from './features/skills/shared-check'
 import { registerCompanySetupIpc } from './features/company-setup/ipc'
 import { registerDownloadChoicesIpc } from './features/download-choices/ipc'
 import { wirePrivateFolders } from './features/private-folders/wire'
+import type { PrivateFolderGuards } from './features/private-folders/guards'
 import { wireKeyBroker } from './features/broker/wire'
+import { registerShellIpc } from './features/shell/ipc'
 import { registerGoogleIpc } from './features/google/ipc'
-import { createDrivePicking } from './features/google/drive'
+import { createDrivePicking, driveFileViewUrl } from './features/google/drive'
 import { driveFolderSharingText, drivePickRefusedText } from '../../shared/core/google-drive'
 import { createCalendarApi, registerCalendarIpc } from './features/calendar/ipc'
 import { calendarUpcomingProvider } from './features/calendar/tool'
@@ -87,6 +102,7 @@ import { registerJobsIpc } from './features/jobs/ipc'
 import { registerJobProposalsIpc } from './features/jobs/proposals'
 import { createJobRepeatAsks, registerJobRepeatAsksIpc } from './features/jobs/repeat-asks'
 import { registerWorkSwitchesIpc } from './features/work-switches/ipc'
+import { registerRecordSwitchesIpc } from './features/record-switches/ipc'
 import { registerViewersIpc } from './features/viewers/ipc'
 import { createMinutesChecker } from './features/minutes/checker'
 import { registerMinutesIpc } from './features/minutes/ipc'
@@ -105,8 +121,10 @@ import { registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
+import { createMyAffiliationReader } from './services/my-affiliation'
 import { createSkillUseReporter } from './services/skill-use-reporter'
 import type { StoppableTurns } from './services/agent-stop'
+import type { ChatTurns } from './chat-turns'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { registerSlackIpc } from './features/slack/ipc'
@@ -126,20 +144,28 @@ import { registerContactIpc } from './features/inbox/contact-ipc'
 import { registerDecideIpc } from './features/inbox/decide-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
 import { createInsightsWatch } from './features/insights/watch'
+import { createInsightTuning } from './features/insights/tuning'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
-import { createTomariStore } from './features/tomari/store'
+import { createPrivateMarksStore } from './private-marks-store'
+import { createTomariStore, type TomariMemberStore } from './features/tomari/store'
 import { createTomariSession, tomariConversationId } from './features/tomari/session'
+import { fileChatAttentionStore, registerChatAttentionIpc } from './features/chat-attention/ipc'
 import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
 import { tomariTurnNarrowing } from './features/tomari/turn'
 import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
 import { tomariRequestsProvider } from './features/tomari/tools'
 import { tomariConsultationsProvider } from './features/tomari/consultations-tool'
+import { readValidMemo } from './consultations/service'
 import { createTomariAsked } from './features/tomari/asked'
 import { registerTomariAskedIpc } from './features/tomari/asked-ipc'
 import { createTomariMemos } from './features/tomari/memo'
 import { topicRecordTitle } from '../shared/consultation-topics'
 import { createTomariRelay } from './features/tomari/relay'
-import { createTomariHandoffs } from './features/tomari/handoff'
+import { createTomariHandoffs, type TomariHandoffs } from './features/tomari/handoff'
+import { createTomariMade } from './features/tomari/made'
+import { notDownloadedFolders } from './sync/not-downloaded'
+import { readPrivateScopesCache } from './sync/private-folders'
+import { createTomariHandedCards } from './features/tomari/handed-cards'
 import { createTomariDesktop, createTomariOnScreen, fileTomariNotifiedStore } from './features/tomari/desktop'
 import { createTomariReview } from './features/tomari/review'
 import { registerTomariReviewIpc } from './features/tomari/review-ipc'
@@ -147,9 +173,11 @@ import { registerTomariHandoffIpc } from './features/tomari/handoff-ipc'
 import { insightsListProvider } from './features/insights/tool'
 import { tomariAgentRefusal } from '../shared/tomari-tools'
 import { AGENTS } from '../shared/agents/registry'
+import { hasReadPrivate, privateReadStateIfAny } from './private-read-guard'
+import { lastAnswerOf } from './features/tomari/handed-results-tool'
 // lane B ▲
 // lane C ▼
-import { createBrowserWindowShell } from './browser-window'
+import { createBrowserWindowShell, startRefusingProxy } from './browser-window'
 import { createBrowserController } from './features/browser/controller'
 import { createKeptLogins, turnEnclosesKeptLogins } from './features/browser/kept-logins'
 import { sandboxPlatform } from '../shared/agents/sandbox-policy'
@@ -181,10 +209,23 @@ import { createProcedureReader } from './features/ai-turns/procedures'
 import { createPersonStepBinder, registerPluginStepsIpc } from './features/plugin-steps/ipc'
 import { createStepWriteAreas } from './features/plugin-steps/write-areas'
 import { registerAppCommandsIpc } from './features/app-commands/ipc'
+import { createStartupTimeline } from './services/startup-timeline'
 // lane C ▲
 
+// The always-on startup timeline (services/startup-timeline.ts, shared/startup-timeline.ts): a timestamp per phase
+// and every IPC call answered until the startup settled, by name; one `[startup] …` line per startup, in the log and
+// in <userData>/startup-timeline.log. Names, milliseconds and counts only.
+const startup = createStartupTimeline({
+  now: () => performance.now(),
+  originEpochMs: performance.timeOrigin,
+  version: BUILD_INFO.semver,
+  file: () => path.join(app.getPath('userData'), 'startup-timeline.log'),
+  log: console,
+})
+startup.mark('main.imported')
+
 // Every channel below is checked against the IPC contract (shared/ipc-contract.ts).
-const ipc = typedIpc<IpcMainInvokeEvent, IpcMainEvent>(ipcMain)
+const ipc = typedIpc<IpcMainInvokeEvent, IpcMainEvent>(ipcMain, { active: startup.active, now: () => performance.now(), call: startup.call })
 // Quit hooks for the features, run in the order they were added, behind one listener per event: a dozen features stop
 // something on quit, and one `app` listener each set off Node's MaxListenersExceededWarning (staging 2026-11-29). One
 // hook that throws never keeps the others from stopping their work or saving.
@@ -256,13 +297,18 @@ if (!hasInstanceLock) app.quit()
 app.on('second-instance', () => { mainWindowHost.focus() })
 // The server address from an invitation's 「アプリを開く」 (features/app-link): offered only,
 // the member confirms it on the server screen. Focus the window on every link.
+// Every change of this computer's server is asked in main's own dialog naming the address
+// (services/server-address.ts; audit 2026-12-05 High #3): the renderer only proposes.
+const confirmServerChange = createServerChangeConfirm(createMessageBoxHost(mainWindowHost.window))
+const saveServerUrl = (origin: string): void => {
+  const current = config.load()
+  current.serverUrl = origin
+  config.save(current)
+}
 const appLinks = registerAppLinkIpc(ipc, {
   currentServer: () => config.serverUrl(),
-  saveServer: origin => {
-    const current = config.load()
-    current.serverUrl = origin
-    config.save(current)
-  },
+  saveServer: saveServerUrl,
+  confirm: confirmServerChange,
   log: message => console.warn(message),
 })
 receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.focus() }, appLinkInArgs)
@@ -270,14 +316,20 @@ receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.fo
 // Chat server info (shared between app.whenReady and IPC handler)
 let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
-let chatTurns: ({ runningCount(): number } & StoppableTurns) | null = null
+let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay'] } & StoppableTurns) | null = null
 
+// No page may make the resolver look up a name (DNS prefetch), app-wide; before the first renderer
+// (electron-adapter.ts applyBlinkSettings, plugin-frame.md "What leaves the computer").
+applyBlinkSettings()
 // local-file:// (images etc. from the company folder); the scheme must be
 // registered before app.whenReady().
 registerLocalFileScheme()
 // Web permissions: only what the app's own page uses (permission-policy.ts),
 // on every session, before any window exists.
 guardEverySession(appPages.page())
+// What a page's CSP does not hold on the app's session (WebRTC; DNS prefetch is applyBlinkSettings' above): closed before any window exists
+// (app-session-exits.ts, plugin-frame.md "What leaves the computer"). A plugin's screen is served only once closed.
+const appSessionExitsClosed = closeAppSessionExits({ refusingProxy: startRefusingProxy })
 
 lifecycle.beforeQuit(() => mainWindowHost.quitting())
 // The main window's answer to app:closeRequested (only that window may answer).
@@ -285,6 +337,10 @@ ipc.handle('app:closeResponse', (event, answer: 'ack' | 'close' | 'stay') => mai
 
 // IPC handler for renderer to request chat server info on demand
 ipc.handle('chat-server:getInfo', () => chatServerInfo)
+// The main window's renderer reports its startup marks once; that ends the startup's timeline.
+ipc.handle('startup:report', (event, report) => {
+  if (mainWindowHost.isWindow(event.sender.id)) startup.rendererReported(report)
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
@@ -382,6 +438,13 @@ const claudeSignIn = createClaudeSignIn({
 })
 lifecycle.beforeQuit(() => claudeSignIn.stop())
 registerSettingsIpc(ipc, { config, apiKey, claudeCli, claudeSignIn, paths: allowedRoots, codexStatus: () => getCodexStatus(shellEnv.env()) })
+// The typed address (first-run 「招待のメールが見当たらないとき」): checked, asked, the old server left, then saved.
+registerServerAddressIpc(ipc, {
+  currentServer: () => config.serverUrl(),
+  saveServer: saveServerUrl,
+  confirm: confirmServerChange,
+  leaveServer: () => leaveServerHere(),
+})
 
 // A question belongs to the window that showed its conversation when it was asked (its owner).
 const agentInteractions = new AgentInteractions((owner, event, request) => {
@@ -396,7 +459,9 @@ registerAgentInteractionsIpc(ipc, { interactions: agentInteractions, approvals: 
 const getServerApiUrl = (): string => config.serverUrl()
 // Every fetch() to the server's origin carries X-ACB-Client-Version /
 // X-ACB-Client-Platform, so the server knows which build each member runs.
-installServerFetchIdentity(getServerApiUrl)
+// A refusal of this build as too old (features/app-update) reaches the window once, from whichever call met it.
+const appUpdate = registerAppUpdateIpc(ipc, getServerApiUrl)
+installServerFetchIdentity(getServerApiUrl, globalThis, (info, origin) => appUpdate.required(info, origin, shown => appWindow.send('appUpdate:required', shown)))
 console.log(`[client-identity] build ${BUILD_INFO.version} (built ${BUILD_INFO.builtAt})`)
 // The member's session with the server (cookies, in memory only).
 const session = createSession()
@@ -450,12 +515,15 @@ registerMinutesIpc(ipc, minutes, createMeetingsApi({
 // bar's look found a change — never on every look; nothing while the member's switch is off.
 // 気づき's Mac notification (features/insights/desktop.ts): ≤ 2 a day, once per insight on this PC, no title or name
 // (the lock screen shows it); a click opens 受け箱, whose top is 「気づき」.
+// The member's own tuning of 気づき per company, kept on this PC only (features/insights/tuning.ts): sent with each read.
+const insightTuning = createInsightTuning({ config, userId: session.userId })
 const insightsDesktop = createInsightsDesktop({
   notify: (title, body, companyId) => desktopShell.notify(title, body, () => {
     mainWindowHost.focus()
     appWindow.send('notifications:openTasks', { companyId })
   }),
   store: fileInsightsNotifiedStore(path.join(userDataDir(), 'insights-notified.json')),
+  perDay: companyId => insightTuning.get(companyId)?.desktopPerDay,
 })
 const insights = createInsightsWatch({
   baseUrl: getServerApiUrl,
@@ -463,6 +531,7 @@ const insights = createInsightsWatch({
   onChanged: companyId => appWindow.send('insights:changed', { companyId }),
   // A review's new ones: one Mac notification when the server allows it (insightsDesktop above).
   onReviewed: (companyId, reviewed) => insightsDesktop.reviewed(companyId, reviewed),
+  tuningOf: companyId => insightTuning.input(companyId),
 })
 onMainWindowFocus = () => insights.focus()
 lifecycle.beforeQuit(() => insights.stop())
@@ -508,7 +577,23 @@ lifecycle.beforeQuit(() => notices.stop())
 registerNotificationsIpc(ipc, notices)
 
 // Local chat history and hand-off memos (features/chat-history).
+// What keeps a consultation from being put away (features/chat-history/auto-archive.ts), known once the AI turns, 「伝える」
+// and とまり are wired below: nothing is put away before.
+let archiveUse: ConsultationUse | null = null
+startup.mark('main.servicesWired')
+let historyLoads = 0
+// The companies the signed-in account belongs to (electron/account-scope.ts): what a screen's company id is checked
+// against (the history below, the company folders in fs). Not known (offline): the history opens, as before.
+const myCompanies = createMyCompanies({ serverUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation })
 const chatHistory = wireChatHistory(ipc, {
+  // Not known offline = allowed; not known because the sign-in changed while asking = refused.
+  mayOpen: async companyId => {
+    const at = session.generation()
+    const mine = session.userId() !== null ? await myCompanies.isMine(companyId) : false
+    return session.generation() === at && mine !== false
+  },
+  generation: () => session.generation(),
+  mayOpenNow: companyId => session.userId() !== null && myCompanies.knownNow(companyId) !== false,
   userDataDir: userDataDir(),
   shellEnv,
   claudeCli,
@@ -516,7 +601,15 @@ const chatHistory = wireChatHistory(ipc, {
   windows: conversationWindows,
   onHandoffChanged: (companyId, sessionId) => conversationWindows.send('handoff:changed', { companyId, sessionId }),
   lifecycle,
+  // The first company's history read from disk is a phase of its own on the startup timeline.
+  consultationUse: () => archiveUse,
+  quiet: () => (chatTurns?.runningCount() ?? 0) === 0,
+  onHistoryLoaded: (ms, sessions) => {
+    if (historyLoads++ === 0) startup.mark('chatHistory.loaded', sessions)
+    startup.call('chatHistory.load', ms)
+  },
 })
+startup.mark('main.chatHistoryWired')
 
 // Per-folder write access of the signed-in member (shared/write-access.ts).
 // The renderer asks when it opens a company and gets writeAccess:changed
@@ -527,7 +620,9 @@ const writeAccessStore = createWriteAccessStore({
   onChange: (companyId, access) => appWindow.send('writeAccess:changed', { companyId, access }),
 })
 // The key broker's tokens, the member's own keys and skills' tools (features/broker).
-const { tokens: brokerTokens } = wireKeyBroker(ipc, { serverUrl: getServerApiUrl, session, paths: allowedRoots, shellEnv, shell: desktopShell, lifecycle })
+const { tokens: brokerTokens } = wireKeyBroker(ipc, { serverUrl: getServerApiUrl, session, paths: allowedRoots })
+// Links in the member's browser (http / https / mailto, a connector's declared app link: external-url.ts).
+registerShellIpc(ipc, { shell: desktopShell })
 // 「Google で許可」 (features/google): the session stays here; the sign-in page opens in the browser.
 const googleApi = registerGoogleIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 // Google Drive (google-drive.md): the person picks in Google Picker in their own browser (a one-time pick
@@ -612,6 +707,7 @@ registerJobsIpc(ipc, {
 })
 // AI に任せること → 「受信を読む」「AI が自動で進める」 (features/work-switches): the member's own, with the session.
 // 「気づき」 as the server answers it here: turned on → read now; off → nothing more is read (features/insights).
+registerRecordSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 registerWorkSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, onSwitches: (companyId, switches) => insights.memberSwitch(companyId, switches.insights?.on) })
 // 見られる人 for the lists (features/viewers): with the session.
 registerViewersIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
@@ -626,7 +722,7 @@ const aiRunRegistry = createRunRegistry()
 // registered by companySetup:openWorkingFolder; no git ever runs in one (services/working-folders.ts).
 const workingFolders = createWorkingFolders()
 // The app's git (binary, credentials, guarded configuration: services/app-git.ts), refusing working folders.
-const appGit = withoutWorkingFolders(createAppGit({ token: session.gitToken, appGitDir: () => path.join(userDataDir(), 'git') }), workingFolders)
+const appGit = withoutWorkingFolders(createAppGit({ token: session.gitToken, serverUrl: getServerApiUrl, appGitDir: () => path.join(userDataDir(), 'git') }), workingFolders)
 // The company's Skills, rules and AI instructions in a working folder (features/skill-shelf): fetched
 // when the folder opens and, at most every few minutes, when the AI policy answers.
 let skillShelfChanged: (root: string) => void = () => {}
@@ -651,7 +747,7 @@ const skillUses = createSkillUseReporter({
 // are made below (they need this API); bound once they exist, long before any turn runs.
 let jobRunRefused: (companyId: string, conversationId: string, runId: string, status: number, code: string | undefined) => void = () => {}
 const recordsApi = createRecordsApi({
-  baseUrl: getServerApiUrl, cookies: session.cookies, log: console, runOf: aiRunRegistry.runOf,
+  baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation, log: console, runOf: aiRunRegistry.runOf,
   beforeWrite: conversationId => skillUses.settled(conversationId),
   onRunRefused: (companyId, conversationId, run, status, code) => jobRunRefused(companyId, conversationId, run.id, status, code),
 })
@@ -719,10 +815,12 @@ const aiTurnClaims = createAiTurnClaims({
 // shows the target (else the main window, which opens it). とまり's 「伝える」 (features/tomari/relay.ts) takes `relayMouth`.
 const relayTargets: RelayTargets = {
   consultations: companyId => {
+    // Live consultations only: words are never passed into one put away (archive memo, decision 3).
     try { return chatHistory.history.list(companyId).map(s => ({ id: s.id, title: s.title })) } catch { return null }
   },
   automatic: (_companyId, sessionId) => aiTurnClaims.runsConversation(sessionId),
   hasMessage: (companyId, sessionId, messageId) => {
+    // Read from the archive too (never brought back by it): a delivered message stays delivered after it is put away.
     try { return chatHistory.history.get(companyId, sessionId)?.messages.some(m => m.id === messageId) ?? false } catch { return false }
   },
 }
@@ -730,6 +828,8 @@ const relayTargets: RelayTargets = {
 const madeFiles = createMadeFiles()
 const relayMouth = createRelayMouth({
   targets: relayTargets,
+  // Words the member asked とまり to tell a consultation go into its running turn (owner 2026-12-17 A; relay.ts).
+  steer: { steer: async (companyId, sessionId, text, mark) => (chatTurns ? (await chatTurns.steerRelay(sessionId, companyId, text, mark)).status : 'unavailable') },
   port: {
     offer: offer => {
       const contents = webContentsForSession(offer.sessionId)
@@ -754,7 +854,7 @@ registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shel
 registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
 const pluginFiles = createPluginFileServer({ packages: { keptPackage: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) } })
-servePluginFiles(pluginFiles)
+servePluginFiles(pluginFiles, appSessionExitsClosed)
 registerPluginBridgeIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   keeps: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
@@ -786,8 +886,8 @@ registerWritingStyleIpc(ipc, writingStyles)
 const tomariSettings = createTomariSettings({ config, userId: session.userId })
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 // The new 受け箱's 「決めること」 (features/inbox/decide-watch.ts): read on the title bar's watcher's moments, only while the switch is on.
-registerDecideIpc(ipc, decideWatch, decideReads)
-registerInsightsIpc(ipc, insights)
+registerDecideIpc(ipc, decideWatch, decideReads, { isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
+registerInsightsIpc(ipc, insights, insightTuning)
 // とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
 // Who sees とまり (owner decision 2026-11-30: every member of the company, with their own 「とまりを使う」 on — 「気づき」
 // is not asked): the one gate every とまり part asks (tomari:shown).
@@ -808,6 +908,15 @@ const tomariStore = createTomariStore({
     tomariTurnMayNotify(companyId)
   },
 })
+// What keeps a consultation from being put away (chat history, above): each fact from the part that owns it.
+archiveUse = {
+  shownInWindow: sessionId => chatWindows.windowForSession(sessionId) !== undefined,
+  aiTurnRuns: sessionId => aiTurnClaims.runsConversation(sessionId),
+  // Before the chat server started nothing runs in a consultation; unknown then counts as busy.
+  turnBusy: sessionId => chatTurns ? chatTurns.isBusy(sessionId) : true,
+  ...tomariConsultationUse(companyId => tomariStore.read(companyId)),
+  relayWaiting: (companyId, sessionId) => relayMouth.waitsFor(companyId, sessionId),
+}
 // The company whose とまり conversation the main window's chat shows (tomari:onScreen), for the member who said so; a page
 // that went or a closed window forgets it.
 const tomariOnScreen = createTomariOnScreen({ userId: session.userId, focused: () => mainWindowHost.isFocused() })
@@ -829,7 +938,12 @@ const tomariDesktop = createTomariDesktop({
   store: fileTomariNotifiedStore(path.join(userDataDir(), 'tomari-notified.json')),
 })
 tomariTurnMayNotify = companyId => { void tomariDesktop.changed(companyId) }
-const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.get(companyId, sessionId)?.title ?? null
+// Live or put away, without reading an archived body when the archive's index is read (many requests list titles).
+const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.titleOf(companyId, sessionId)
+/** The hand-offs' 「全部終わった」 lines (set once the queue below is made; 「頼んだこと」 is read only after start-up). */
+let tomariGroupsDue: ((handle: TomariMemberStore) => void) | null = null
+/** A press on a group's finishing (stage 2a; set once the queue below is made). */
+let tomariPressFinish: TomariHandoffs['pressFinish'] | null = null
 const tomariConversationOf = (companyId: string) => { const userId = session.userId(); return userId ? tomariConversationId(userId, companyId) : null }
 // 「とまりのメモ」 at fixed times: the member's agent as a tool-less one-shot; record titles read with the session never stay.
 const tomariRecordReads = createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
@@ -848,21 +962,34 @@ const tomariMemos = createTomariMemos({
 const tomariAsked = createTomariAsked({
   store: tomariStore, shown: companyId => tomariGate.shown(companyId), conversationIdOf: tomariConversationOf, consultationTitle,
   makeMemo: (handle, reason) => { void tomariMemos.make(handle, reason) },
+  // A group's 「全部終わった」 line the app could not put in before it stopped goes in when とまり is read again.
+  groupsDue: handle => { tomariGroupsDue?.(handle) },
+  pressFinish: (handle, groupId, action, seen) => tomariPressFinish?.(handle, groupId, action, seen) ?? { ok: false, reason: 'refused' },
 })
 lifecycle.beforeQuit(() => tomariAsked.closing())
 const tomariSession = createTomariSession({
   store: tomariStore,
   userId: session.userId,
   // The one gate (a member of the company with 「とまりを使う」 on), and only on an agent that can run it with とまり's tools alone (T5).
-  shown: companyId => tomariGate.shown(companyId),
+  // Its `answer` tells a role not read now (the screen asks again) from a definite no.
+  shown: companyId => tomariGate.answer(companyId),
   agentRefusal: () => tomariAgentRefusal(AGENTS[config.authMode()].capabilities),
   // 「とまりが覚え直すまでの長さ」 (T14) goes to T3 for とまり's turns only.
   compaction: agent => tomariSettings.forTurn(agent),
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   saved: (handle, messages) => tomariAsked.conversationSaved(handle, messages),
+  // 「渡した仕事の今」 (stage 1): a handed consultation's title and what it asks, from this PC's history.
+  consultation: (companyId, sessionId) => chatHistory.history.get(companyId, sessionId),
 })
 // 「とまりを使う」 off closes とまり's conversation in main too (no turn, read or save from a screen still holding its id).
 registerTomariIpc(ipc, tomariSettings, { switchedOff: () => tomariSession.closeAll() })
+// The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3): a click brings the main window forward.
+registerChatAttentionIpc(ipc, {
+  isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  store: fileChatAttentionStore(path.join(userDataDir(), 'chat-attention.json')),
+  notify: notice => desktopShell.notify(notice.title, notice.body, () => mainWindowHost.focus()),
+  setBadge: count => desktopShell.setBadgeCount(count),
+})
 registerTomariConversationIpc(ipc, {
   session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   onScreen: companyId => tomariOnScreen.set(companyId),
@@ -877,20 +1004,66 @@ const tomariRelay = createTomariRelay({
   changed: (companyId, relayId) => appWindow.send('relay:changed', { companyId, relayId }),
   tomariConversation: tomariConversationOf,
 })
-registerTomariAskedIpc(ipc, { asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
+// What handed consultations made (stage 2b): recorded by the app when it happens (the chat's new files, the Drive tool's
+// puts), checked again (company folder, links, left out, private folders read now) whenever shown or opened.
+let tomariPrivateReads: Pick<PrivateFolderGuards, 'readableFresh'> | null = null
+const tomariMade = createTomariMade({
+  store: tomariStore, shown: companyId => tomariGate.shown(companyId),
+  // The private folders the member reads now: the server's answer got now, never an earlier one (set once those guards
+  // are made below; until then: not known).
+  readableNow: async companyId => tomariPrivateReads?.readableFresh(companyId, 3_000),
+  notDownloaded: root => notDownloadedFolders(root),
+  // A registered company folder, and this company's own checkout (its private scopes' record names the company; a
+  // working folder without one has no private folders): never another company's folder with this company's records.
+  companyRoot: (companyId, root) => {
+    const r = allowedRoots.rootOf(root)
+    if (r === null || r !== path.resolve(root)) return null
+    const scopes = readPrivateScopesCache(r)
+    return !scopes || scopes.companyId === companyId ? r : null
+  },
+  openPath: abs => desktopShell.openPath(abs),
+  openCloud: async fileId => { const url = driveFileViewUrl(fileId); if (!url) return false; await desktopShell.openExternal(url); return true },
+})
+registerTomariAskedIpc(ipc, {
+  asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId),
+  made: tomariMade, conversationIdOf: tomariConversationOf, shown: companyId => tomariGate.shown(companyId),
+  // The cards handed consultations show (stage 2c): read from their history each time; mirrorable kinds drawn in とまり's list.
+  handedCards: createTomariHandedCards({ store: tomariStore, shown: companyId => tomariGate.shown(companyId), consultation: (c, id) => chatHistory.history.get(c, id) }),
+})
 registerRelayCardIpc(ipc, {
   cards: tomariRelay,
   redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),
   showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId),
 })
 // とまり's hand-offs to consultations started behind the shown one (T7), only where とまり is shown (the gate).
+// The private-read mark kept with each consultation (restart, closed tab; とまり's hand-offs named after 「全部忘れる」).
+const privateMarks = createPrivateMarksStore({ dir: () => path.join(userDataDir(), 'private-marks'), userId: session.userId })
 const tomariHandoffs = createTomariHandoffs({
   store: tomariStore,
   starts: hiddenStarts,
+  handedTo: (companyId, conversationId) => {
+    const userId = session.userId()
+    if (!userId) throw new Error('nobody signed in')
+    privateMarks.addSource(companyId, conversationId, tomariConversationId(userId, companyId))
+  },
   changed: companyId => appWindow.send('tomari:changed', { companyId }),
   finished: handle => { void tomariMemos.make(handle, 'handoffFinished') },
   every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
+  // A start given up on whose AI began late is stopped the way the chat's stop does (never an ad-hoc kill).
+  stopWork: (_companyId, conversationId) => chatTurns?.abort(info => info.appSessionId === conversationId, 'handoff-given-up') ?? 0,
+  // A turn of とまり may still add to its group: no 「全部終わった」 line while one is prepared or runs.
+  busy: handle => chatTurns?.isBusy(tomariConversationId(handle.userId, handle.companyId)) ?? false,
+  // A group's finishing (stage 2a): its materials read now from this PC's history (title, last answer), whether one read a
+  // private folder in this run (I16c), and whether the member's agent can be held to a folder without a shell (D-N5).
+  material: (companyId, sessionId) => {
+    const consultation = chatHistory.history.get(companyId, sessionId)
+    return consultation ? { title: consultation.title ?? null, answer: lastAnswerOf(consultation)?.text ?? null } : null
+  },
+  readPrivate: conversationId => hasReadPrivate(privateReadStateIfAny(conversationId)),
+  enforceable: () => AGENTS[config.authMode()].capabilities.dropsOwnTools,
 })
+tomariGroupsDue = handle => { tomariHandoffs.groupsDue(handle) }
+tomariPressFinish = (handle, groupId, action, seen) => tomariHandoffs.pressFinish(handle, groupId, action, seen)
 handedInWindows = (companyId, sessionId, status) => {
   const handle = tomariStore.forSignedIn(companyId)
   if (!handle) return
@@ -914,18 +1087,27 @@ const tomariNarrowing = tomariTurnNarrowing({
   isTomari: tomariSession.isTomari,
   // T8 (D7): a consultation とまり handed work to asks another person only through the 「頼む案」 card.
   isHanded: conversationId => tomariStore.startedByTomariAnywhere(conversationId),
+  // Stage 2a (D-N5): a finishing started without a press is held to its folder, with no shell.
+  isHeldFinishing: conversationId => tomariStore.finishingAnywhere(conversationId)?.enforced ?? false,
   reads: companyId => [
     insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
     tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
     // 「あの件どうなった？」 (memo 62): the 件's consultation, found on demand (とまり follows only what it handed on).
-    tomariConsultationsProvider({ summaries: c => chatHistory.history.summaries(c) })(companyId),
+    // Consultations put away count (archive memo P2): live and archived together, then today's order.
+    tomariConsultationsProvider({ summaries: c => chatHistory.history.summariesWithArchived(c), summariesReady: c => chatHistory.history.archiveReady(c) })(companyId),
     // U3 (N10): the member's own calendar, ≤ 14 days, with the session; never `/me/calendar/today`.
     calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId })(companyId),
   ],
   relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
-  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c), summaries: c => chatHistory.history.summaries(c) },
+  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c), summaries: c => chatHistory.history.summariesWithArchived(c), summariesReady: c => chatHistory.history.archiveReady(c) },
+  // Stage 0-C (D-O7): the results of the consultations とまり handed on, by id, in a budget apart from search_consultations'.
+  handedResults: {
+    store: tomariStore, consultation: (c, id) => chatHistory.history.get(c, id),
+    memo: async (c, s) => (await readValidMemo(chatHistory.handoffStore, c, s))?.markdown,
+  },
   prepare: (request, agent) => tomariSession.prepare(request, agent),
   inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
+  safetyRefused: conversationId => tomariSession.safetyRefused(conversationId),
 })
 // lane B ▲
 // lane C ▼
@@ -1115,10 +1297,52 @@ const browserWrites = wireBrowserWriteLines(ipc, {
 })
 // lane C ▲
 
-registerAuthIpc(ipc, {
+// 所属 (tasks.md "Each member's affiliation"): one reader for the screen (IPC) and the chat's instruction texts; what it
+// kept is the signed-in member's alone.
+const myAffiliation = createMyAffiliationReader({ session, serverUrl: getServerApiUrl })
+// The account the allowed roots were opened for (cleared when another one signs in).
+let rootsOwner: string | null = null
+// The signed-in account's email (/api/me), for telling whether an older app's files were this account's
+// (account-scope.ts `legacyOwnerIsMe`); null signed out.
+let signedInEmail: string | null = null
+const currentOwner = () => { const id = session.userId(); return id ? ownerFolderName(getServerApiUrl(), id) : null }
+// The working folders each account chose (companies without the shared folder: features/fs/company-roots.ts).
+const accountFolders = createAccountFolders(() => path.join(userDataDir(), 'account-folders'))
+/**
+ * Before a folder becomes reachable as the signed-in account's (opened again, set up, picked in the dialog): what an
+ * older app or another account left in it is settled first, before anything rewrites its git identity (Codex review
+ * 2026-12-13 #1 #3 #7). The folder's identity says whether an older app's files were this account's
+ * (`legacyOwnerIsMe`); another account's private folders and backups go out of the company folder
+ * (`isolateCheckoutFor`); the company's history from before the update is handed over or set aside. False: the sign-in
+ * changed meanwhile.
+ */
+async function beforeOpening(companyId: string | null, folder: string): Promise<boolean> {
+  const at = session.generation()
+  const owner = currentOwner()
+  // Nobody signed in: nobody to hand anything to (and every root goes at the next sign-in).
+  if (!owner) return true
+  const hasGit = existsSync(path.join(folder, '.git'))
+  const recorded = hasGit ? (await appGit.create(folder).raw(['config', '--local', '--get', 'user.email']).catch(() => '')).trim() : null
+  if (session.generation() !== at) return false
+  // A folder without git says nothing about whose it was: the history from before the update is the account's that
+  // used this computer before it (services/account-folders.ts `usedBeforeUpdate`; Codex review 2026-12-13 round 2 #4).
+  const sameAccount = hasGit ? legacyOwnerIsMe(recorded, signedInEmail) : accountFolders.usedBeforeUpdate(owner)
+  if (hasGit) {
+    await isolateCheckoutFor({ createGit: appGit.create, log: console, now: () => new Date(), heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR) }, folder, owner, sameAccount)
+  }
+  if (companyId) chatHistory.legacyFound(companyId, sameAccount)
+  return session.generation() === at
+}
+
+const auth = registerAuthIpc(ipc, {
   session,
   serverUrl: getServerApiUrl,
   onSignedOut: () => {
+    // No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
+    allowedRoots.clear()
+    rootsOwner = null
+    signedInEmail = null
+    myAffiliation.forget()
     writeAccessStore.clear()
     agentControl.signedOut()
     brokerTokens.clear()
@@ -1145,14 +1369,39 @@ registerAuthIpc(ipc, {
     drivePlayers.closeAll()
     // …nor be shown とまり on this one's role.
     tomariGate.forget()
+    // A writing-style making still reading this account's messages (or summarizing them) stops at once.
+    writingStyles.signedOut()
   },
-  onSignedIn: userId => {
+  onSignedIn: (userId, email) => {
+    signedInEmail = email
+    // Everything of the history is this account's from now on (features/chat-history/wire.ts).
+    const owner = ownerFolderName(getServerApiUrl(), userId)
+    // The first account after the update is the one this computer was used by before it (services/account-folders.ts).
+    accountFolders.claimUpdate(owner)
+    chatHistory.signedIn(owner)
+    // Another account than the folders were opened for: none of them stays reachable.
+    if (rootsOwner !== owner) { allowedRoots.clear(); rootsOwner = owner }
+    myAffiliation.forget()
     tomariGate.forget()
+    writingStyles.signedOut()
     agentControl.eventSender.sessionStarted()
     browser.signedIn(userId)
     browserPlans.context.advance()
   },
 })
+
+// Before another server is saved (features/settings/server-address-ipc.ts): sign out of the old
+// one exactly as auth:signOut does — its cookies, git's token (read from the session), the broker's
+// and records' tokens, site logins, watchers and everything onSignedOut forgets — and then show the
+// app's page afresh, so nothing on screen belongs to the old server. Called only after the member
+// confirmed in main's dialog; the reload runs once the new address is saved (right after this).
+async function leaveServerHere(): Promise<void> {
+  await auth.signOut()
+  setImmediate(() => {
+    const win = mainWindowHost.window()
+    if (win && !win.isDestroyed()) win.webContents.reload()
+  })
+}
 
 // The sync button, automatic sync and the history views (features/sync, features/git-history).
 const { gitSync, activity: syncActivity } = wireSync(ipc, {
@@ -1171,11 +1420,13 @@ const { gitSync, activity: syncActivity } = wireSync(ipc, {
   aiAllowed: () => agentControl.stop.oneShotAiAllowed(),
   workingFolders,
 })
+startup.mark('main.syncWired')
 syncBeforeClose = gitSync
 
 // Private folders: the 「新しいフォルダ…」 dialog, the lock icons and the guards
 // the chat and the file operations ask (features/private-folders).
 const privateFolderGuards = wirePrivateFolders(ipc, { serverUrl: getServerApiUrl, session, paths: allowedRoots, pathChecker: gitSync.pathChecker, activity: syncActivity })
+tomariPrivateReads = privateFolderGuards
 
 // Skills (features/skills).
 const skills = registerSkillsIpc(ipc, {
@@ -1191,8 +1442,43 @@ const skills = registerSkillsIpc(ipc, {
 })
 skillShelfChanged = root => skills.invalidateRoot(root)
 registerSkillShelfIpc(ipc, { paths: allowedRoots, isWorkingFolder: rootPath => workingFolders.has(rootPath), store: skillShelf, client: shelfClient, shell: desktopShell })
+// 「管理する人に頼む」 in a company with the shared folder (approvals.md "Skills asked to be shared").
+registerSkillAskIpc(ipc, {
+  paths: allowedRoots,
+  isWorkingFolder: rootPath => workingFolders.has(rootPath),
+  companyOf: rootPath => {
+    const where = companyFileOf(path.join(rootPath, '.claude'))
+    return where && path.resolve(where.root) === path.resolve(rootPath) ? where.companyId : null
+  },
+  shareRefusal: absPath => privateFolderGuards.skillRefusal(absPath, { sharing: true }),
+  makeShared: (rootPath, rel) => { setLocalPrivateSkill(rootPath, rel, false) },
+  baseUrl: getServerApiUrl,
+  cookies: session.cookies,
+})
 
 // The company folder on disk (features/fs): file tree, editor, watchers.
+// Whether a folder is the signed-in account's folder of a company: opening a remembered company folder
+// (fs:openCompanyFolder) and where a consultation's AI works (features/chat/place.ts) ask the same.
+const companyRoots: CompanyRootCheckDeps = {
+  isMine: companyId => myCompanies.isMine(companyId),
+  folderKind: async companyId => {
+    const res = await fetch(`${getServerApiUrl()}/api/companies/${encodeURIComponent(companyId)}`, { headers: { Cookie: session.cookies().join('; ') }, redirect: 'error' })
+    const body = res.ok ? await res.json() as { data?: { folderKind?: unknown } } | null : null
+    return typeof body?.data?.folderKind === 'string' ? body.data.folderKind : null
+  },
+  originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
+  serverUrl: getServerApiUrl,
+  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+  chosenBefore: (companyId, folder) => {
+    const owner = currentOwner()
+    if (owner === null) return false
+    if (accountFolders.chose(owner, companyId, folder)) return true
+    // The update: the account that used this computer before it keeps its folders — unless another one chose it since.
+    if (!accountFolders.usedBeforeUpdate(owner) || accountFolders.chosenByAnother(owner, folder)) return false
+    accountFolders.remember(owner, companyId, folder)
+    return true
+  },
+}
 const files = registerFsIpc(ipc, {
   paths: allowedRoots,
   shell: desktopShell,
@@ -1202,18 +1488,30 @@ const files = registerFsIpc(ipc, {
   // A skill the AI (or anything else) created, changed or removed is scanned
   // afresh by the next skills:list.
   onFileChanges: changes => skills.invalidateForChanges(changes),
+  // A remembered company folder opened again: the signed-in account's company and that company's folder only.
+  companyRoots,
+  beforeExposing: beforeOpening,
+  generation: () => session.generation(),
 })
 lifecycle.beforeQuit(() => files.closeWatchers())
 // A rich reply kept as a page in the member's 今日のフォルダ (features/reply-pages): main alone builds its path.
 registerReplyPagesIpc(ipc, {
   paths: allowedRoots,
   writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath),
-  consultationTitle: (companyId, sessionId) => chatHistory.history.get(companyId, sessionId)?.title ?? null,
+  consultationTitle: (companyId, sessionId) => chatHistory.history.titleOf(companyId, sessionId),
 })
 
 // Setting a company folder up, and what this computer downloads
 // (features/company-setup, features/download-choices).
-registerCompanySetupIpc(ipc, { paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, userDataDir, home: () => app.getPath('home'), workingFolders, onWorkingFolder: (companyId, folder) => void skillShelf.attach(companyId, folder), workingFolderTaken: (companyId, folder) => skillShelf.takenByAnother(companyId, folder) })
+registerCompanySetupIpc(ipc, {
+  paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, userDataDir, home: () => app.getPath('home'), workingFolders,
+  onWorkingFolder: (companyId, folder) => void skillShelf.attach(companyId, folder),
+  workingFolderTaken: (companyId, folder) => skillShelf.takenByAnother(companyId, folder),
+  myAffiliation: myAffiliation.read,
+  beforeOpening: (companyId, folder) => beforeOpening(companyId, folder),
+  onWorkingFolderChosen: (companyId, folder) => { const owner = currentOwner(); if (owner) accountFolders.remember(owner, companyId, folder) },
+  generation: () => session.generation(),
+})
 registerDownloadChoicesIpc(ipc, { paths: allowedRoots, appGit, session, serverUrl: getServerApiUrl, privateFolders: gitSync, activity: syncActivity })
 
 registerBackupsIpc(ipc, { paths: allowedRoots, shell: desktopShell, writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath) })
@@ -1248,18 +1546,28 @@ registerManualIpc(ipc, {
 // Startup runs last, once every store and service above is initialised: the
 // chat server config below captures them, and keeping the use after the
 // declaration makes no-use-before-define (TDZ) hold by construction.
+startup.mark('main.wired')
 app.whenReady().then(async () => {
   if (!hasInstanceLock) return
+  startup.mark('app.ready')
+  startup.armCap()
   registerVoiceInput(claudeCli.path, shellEnv.env, () => ({ authMode: config.authMode(), apiKey: apiKey.read() }), () => agentControl.stop.oneShotAiAllowed())
   serveLocalFiles(allowedRoots)
   // Start embedded Hono chat server
   try {
     const serverConfig = createChatServerConfig({
       config,
+      // 所属 decides whose department instruction texts a working folder's turn gets (owner decision 2026-12-12).
+      myAffiliation: myAffiliation.read,
       narrowing: tomariNarrowing,
-      madeFiles,
+      // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
+      madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
+      driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
+      recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
       apiKey: apiKey.read,
       claudeCli,
+      // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).
+      claudeLogin: claudeSignIn,
       shellEnv,
       history: chatHistory.history,
       handoffStore: chatHistory.handoffStore,
@@ -1295,6 +1603,9 @@ app.whenReady().then(async () => {
       drivePicking,
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
+      // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
+      companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder),
+      generation: () => session.generation(),
       requestInteraction: (request, appSessionId, signal) =>
         requestFromOwner(agentInteractions, webContentsForSession(appSessionId), request, appSessionId, signal),
       runAppCommand: appCommands.run,
@@ -1328,9 +1639,36 @@ app.whenReady().then(async () => {
         stepWriteAreas.forget(companyId, conversationId)
         return bound
       },
+      // The member wrote in a finishing とまり started without a press: from this turn on it is an ordinary handed
+      // consultation (owner 2026-12-04 夜). Only a turn with their own words (relayed or app-sent never).
+      ownWordsTurn: (companyId, conversationId) => {
+        const handle = tomariStore.forSignedIn(companyId)
+        if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
+      },
+      // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
+      turnEnded: conversationId => {
+        const companyId = tomariSession.companyOf(conversationId)
+        const handle = companyId ? tomariStore.forSignedIn(companyId) : null
+        if (handle) tomariHandoffs.groupsDue(handle)
+      },
       // A step's run or consultation writes only inside its deliverable folder (plugin-steps.md).
       // A scheduled job's run writes only where its grant says, or nowhere (jobs.md).
+      // とまり's finishing (stage 2a, I16c): made from consultations that read a private folder, it carries that mark.
+      // Not knowable (とまり's file did not read): not carried — that file being broken must not touch every consultation.
+      carriesPrivateReads: (_companyId, conversationId) => {
+        try { return tomariStore.finishingAnywhere(conversationId)?.readPrivate ?? false } catch { return false }
+      },
+      // Words とまり put into a consultation (hand-off, 「伝える」) and the handed ones' words in とまり's 「渡した仕事の今」:
+      // their private-read mark comes along (chat-server.ts `wordsFrom`; a throw counts as words from one not known).
+      wordsFrom: (companyId, conversationId, messages) => tomariSession.wordsFrom(companyId, conversationId, messages),
+      privateMarks,
       stepWriteArea: (companyId, conversationId) => {
+        // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
+        // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).
+        let finishing: { folder: string | null; enforced: boolean } | null = null
+        try { finishing = tomariStore.finishingAnywhere(conversationId) } catch { finishing = null }
+        // Its file reads stay in the company folder too (`reads: ['']`): outside text it was made from cannot send it to ~/.ssh.
+        if (finishing?.enforced) return Promise.resolve(finishing.folder ? { within: finishing.folder, reads: [''] } : { nowhere: true as const, reads: [''] })
         const job = aiTurnClaims.jobWriteArea(conversationId)
         // An outside work's run writes nowhere on this PC (its one draft goes through the work's route).
         if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
@@ -1339,14 +1677,17 @@ app.whenReady().then(async () => {
     })
     chatServerInfo = { port: result.port, authToken: result.authToken }
     chatTurns = result.turns
+    startup.mark('chatServer.started')
   } catch (err) {
     console.error('[chat-server] Failed to start:', err)
   }
 
   mainWindowHost.open()
+  startup.mark('window.opened')
 
   // Send chat server info to renderer once window is ready
   const mainWindow = mainWindowHost.window()
+  mainWindow?.webContents.once('did-finish-load', () => startup.mark('window.loaded'))
   if (mainWindow && chatServerInfo) {
     mainWindow.webContents.on('did-finish-load', () => {
       mainWindow.webContents.send('chat-server:info', chatServerInfo)

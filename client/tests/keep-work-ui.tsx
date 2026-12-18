@@ -40,6 +40,8 @@ const DEPARTMENTS = [
   { id: 'd-sales', name: '営業部', folder: '営業部', color: '#6366f1', icon: 'Briefcase', description: '' },
   { id: 'd-hr', name: '人事部', folder: '人事部', color: '#10b981', icon: 'Users', description: '' },
 ]
+// Where a new or copied Skill goes: the member's home department, 営業部 (no department tab since 2026-12-12).
+const PLACES = { choices: [{ id: 'd-sales', folder: '営業部', name: '営業部', color: '#6366f1' }], defaultFolder: '営業部' }
 
 installElectronAPI({
   gitPreview: async () => ({ success: true, hasChanges: true, changes, totalCount: 2 }),
@@ -134,17 +136,23 @@ function NoticeView() {
   )
 }
 
+// ?places=late: 所属 not read yet when the dialogs open (no choice), read 300 ms later (the home department alone).
+const LATE_PLACES = new URLSearchParams(location.search).get('places') === 'late'
+const WAITING_PLACES: { choices: never[]; waiting: true } = { choices: [], waiting: true }
+
 function SkillsView() {
   const [selected, setSelected] = useState('')
-  const tab = useSkillsTab({ rootPath: ROOT, departments: DEPARTMENTS, departmentFolder: '営業部', departmentId: 'd-sales-営業部', skills: [], refreshSkills: () => {} })
+  const [places, setPlaces] = useState<typeof PLACES | typeof WAITING_PLACES>(LATE_PLACES ? WAITING_PLACES : PLACES)
+  if (LATE_PLACES && places === WAITING_PLACES) setTimeout(() => setPlaces(PLACES), 300)
+  const tab = useSkillsTab({ rootPath: ROOT, departments: DEPARTMENTS, skills: [], refreshSkills: () => {} })
   if (tab.selectedSkillId && tab.selectedSkillId !== selected) setSelected(tab.selectedSkillId)
   return (
     <div className="p-6 space-x-2">
       <button onClick={() => tab.setWizardOpen(true)} className="px-3 py-1.5 rounded-small bg-primary text-on-primary text-sm">新しいスキル</button>
       <button onClick={() => tab.setCopyOpen(true)} className="px-3 py-1.5 rounded-small bg-primary text-on-primary text-sm">スキルをコピー</button>
       <output aria-label="選んだスキル" className="block mt-2 text-xs">{selected}</output>
-      {tab.wizardOpen && <NewSkillWizard departmentName="営業部" color="#6366f1" onClose={() => tab.setWizardOpen(false)} onComplete={tab.create} />}
-      {tab.copyOpen && <CopySkillModal rootPath={ROOT} currentDepartmentId="d-sales" departments={DEPARTMENTS} color="#6366f1" onClose={() => tab.setCopyOpen(false)} onCopy={tab.copy} />}
+      {tab.wizardOpen && <NewSkillWizard places={places} onClose={() => tab.setWizardOpen(false)} onComplete={tab.create} />}
+      {tab.copyOpen && <CopySkillModal rootPath={ROOT} departments={DEPARTMENTS} places={places} onClose={() => tab.setCopyOpen(false)} onCopy={tab.copy} />}
     </div>
   )
 }

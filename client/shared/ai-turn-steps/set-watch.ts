@@ -19,8 +19,6 @@ import { AUTOMATIC_NO_SHELL_RULE } from './plugin'
 
 /** The files a draft is made of (§5-1), in the order the Skill writes them: the last one says the folder is whole. */
 export const SET_WATCH_DRAFT_FILES = ['voices.md', '骨子（仮）.md', 'proposal.html', '確認してほしいこと.md'] as const
-/** The file whose images the app copies (`assets/<name>`). */
-export const SET_WATCH_DRAFT_HTML = 'proposal.html'
 /** At most this many update proposals a run may count (PR3b's `updates`, an integer 0–20). */
 export const SET_WATCH_UPDATES_MAX = 20
 /** At most this many quotes a report keeps on the PC. */
@@ -124,6 +122,43 @@ export function isDayValue(v: unknown): v is string {
   return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
     && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v
 }
+/**
+ * The one place that decides what kind of value an item takes (H10, 2026-12-17: the editor chose by 項目 while the checks did
+ * not, so a 金額 written as text showed an empty field and was still applied). Only the outside system's fixed items have a
+ * fixed kind — `day` 受注予定日, `money` 金額 (a number), `months` 計上月 (`[{ 月, 金額 }]`), `text` 確度・次のアクション・商談の記録;
+ * a coefficient sheet line is named by its company and keeps the file's general shape (`any`: the editor follows the value).
+ */
+export type SetItemValueKind = 'day' | 'money' | 'months' | 'text' | 'any'
+export function setItemValueKind(target: unknown, item: unknown): SetItemValueKind {
+  if (target !== SET_WATCH_OUTSIDE_TARGET) return 'any'
+  if (item === SET_WATCH_CLOSE_DATE) return 'day'
+  if (item === '金額') return 'money'
+  if (item === '計上月') return 'months'
+  if (item === '確度' || item === '次のアクション' || item === '商談の記録') return 'text'
+  return 'any'
+}
+/** A value of the item's kind (`any`: always). */
+export function setItemValueFits(kind: SetItemValueKind, v: unknown): boolean {
+  if (kind === 'day') return isDayValue(v)
+  if (kind === 'money') return typeof v === 'number' && Number.isFinite(v)
+  if (kind === 'months') return Array.isArray(v)
+  if (kind === 'text') return typeof v === 'string'
+  return true
+}
+const MONEY_TEXT_RE = /^-?(?:\d{1,3}(?:,\d{3})+|\d+)$/
+const WIDE_DIGITS: Record<string, string> = { '０': '0', '１': '1', '２': '2', '３': '3', '４': '4', '５': '5', '６': '6', '７': '7', '８': '8', '９': '9', '，': ',', '－': '-' }
+/**
+ * A value made the item's kind when it plainly is one: a 金額 written as whole yen in digits — ASCII or full-width, commas
+ * between thousands, 円 at the end (「100,000」「１００，０００円」) — becomes that number. Anything else (decimals, 万, other
+ * digit-like characters) is returned as it was: the card names the problem and does not apply it (never a guess).
+ */
+export function normalizeSetItemValue<T>(kind: SetItemValueKind, v: T): T | number {
+  if (kind !== 'money' || typeof v !== 'string') return v
+  const t = v.trim().replace(/[０-９，－]/g, c => WIDE_DIGITS[c]).replace(/円$/, '')
+  if (!MONEY_TEXT_RE.test(t)) return v
+  const n = Number(t.replace(/,/g, ''))
+  return Number.isSafeInteger(n) ? n : v
+}
 export const SET_WATCH_UPDATE_TARGETS = [SET_WATCH_OUTSIDE_TARGET, '係数表'] as const
 /** The largest update proposals' file read (a few dozen short items). */
 export const SET_WATCH_UPDATES_FILE_MAX = 64 * 1024
@@ -141,6 +176,14 @@ function updateValue(v: unknown): v is SetUpdateValue {
   return Array.isArray(v) && v.length > 0 && v.length <= 24 && v.every(x => typeof x === 'object' && x !== null && !Array.isArray(x)
     && Object.keys(x).length === 2 && typeof (x as Record<string, unknown>).月 === 'string' && MONTH_RE.test((x as Record<string, string>).月)
     && typeof (x as Record<string, unknown>).金額 === 'number' && Number.isFinite((x as Record<string, number>).金額))
+}
+
+/** What the AI is told when a value is not of its item's kind (words it can act on). */
+const VALUE_KIND_ASK: Record<Exclude<SetItemValueKind, 'any'>, string> = {
+  day: `「${SET_WATCH_CLOSE_DATE}」の「値」は日付 "YYYY-MM-DD"（例："2026-12-15"）にしてください。`,
+  money: '「{項目}」の「値」は数（例：300000）にしてください。文や単位は書けません。',
+  months: '「{項目}」の「値」は [{ "月": "YYYY-MM", "金額": 数 }] にしてください。',
+  text: '「{項目}」の「値」は文（"…"）にしてください。',
 }
 
 /**
@@ -169,13 +212,15 @@ export function parseUpdateProposals(text: string, meetingId: string, minutes: s
     const item = x.書き先 === SET_WATCH_OUTSIDE_TARGET ? (SET_WATCH_OUTSIDE_ITEMS as readonly unknown[]).includes(x.項目) : ONE_LINE(x.項目, 40)
     if (!item) return { problem: `${at}：「項目」は ${x.書き先 === SET_WATCH_OUTSIDE_TARGET ? SET_WATCH_OUTSIDE_ITEMS.join('・') + ' のどれか' : '1行・40字まで'}にしてください。` }
     if (!updateValue(x.値)) return { problem: `${at}：「値」は文（2000字まで）・数・または [{ "月": "YYYY-MM", "金額": 数 }] にしてください。` }
-    if (x.書き先 === SET_WATCH_OUTSIDE_TARGET && x.項目 === SET_WATCH_CLOSE_DATE && !isDayValue(x.値)) return { problem: `${at}：「${SET_WATCH_CLOSE_DATE}」の「値」は日付 "YYYY-MM-DD"（例："2026-12-15"）にしてください。` }
+    const kind = setItemValueKind(x.書き先, x.項目)
+    const 値 = normalizeSetItemValue(kind, x.値)
+    if (!setItemValueFits(kind, 値)) return { problem: `${at}：${VALUE_KIND_ASK[kind as Exclude<SetItemValueKind, 'any'>].replace('{項目}', x.項目 as string)}` }
     if (x.根拠 !== undefined && (typeof x.根拠 !== 'string' || minutes === null || !quoteAppearsIn(minutes, x.根拠))) return { problem: `${at}：「根拠」が議事録に見つかりません。議事録の文をそのまま写してください。` }
     if (x.理由 !== undefined && (typeof x.理由 !== 'string' || x.理由.length > 300)) return { problem: `${at}：「理由」は300字までにしてください。` }
     const key = `${x.書き先}\n${(x.取引 as string).normalize('NFC')}\n${(x.項目 as string).normalize('NFC')}`
     if (seen.has(key)) return { problem: `${at}：同じ取引の同じ項目が2回あります（取引と項目ごとに1つにしてください）。` }
     seen.add(key)
-    items.push({ 書き先: x.書き先 as SetUpdateItem['書き先'], 取引: x.取引 as string, 項目: x.項目 as string, 値: x.値 as SetUpdateValue, ...(typeof x.根拠 === 'string' ? { 根拠: x.根拠 } : {}), ...(typeof x.理由 === 'string' ? { 理由: x.理由 } : {}) })
+    items.push({ 書き先: x.書き先 as SetUpdateItem['書き先'], 取引: x.取引 as string, 項目: x.項目 as string, 値: 値 as SetUpdateValue, ...(typeof x.根拠 === 'string' ? { 根拠: x.根拠 } : {}), ...(typeof x.理由 === 'string' ? { 理由: x.理由 } : {}) })
   }
   return { items }
 }
@@ -263,7 +308,7 @@ export function setWatchFirstMessage(input: SetWatchMessageInput): string {
     `- これまでの提案書のフォルダ「${input.base}/」は読めますが、書き換えられません。`,
     `- ファイルを作るときは、先に ${PROPOSAL_FOLDER_TOOL} を1回呼んで（company に会社名、meetingDate に会議の日付 YYYY-MM-DD）、この実行だけのフォルダをもらってください。書けるのはそのフォルダの中だけです。`,
     `- 提案書を作るときは、そのフォルダに ${SET_WATCH_DRAFT_FILES.join('・')} を作ってください（${SET_WATCH_DRAFT_FILES[SET_WATCH_DRAFT_FILES.length - 1]} は最後に）。画像は proposal.html に assets/<ファイル名> と書くだけにしてください（コピーはアプリがします）。`,
-    `- ${SET_WATCH_OUTSIDE_LABEL} や係数表の更新案は、そのフォルダの ${SET_WATCH_UPDATES_FILE} に1つのファイルで置いてください（どこにも書き込まないでください）。形：{ "版": ${SET_WATCH_UPDATES_VERSION}, "会議": "${input.meetingId}", "更新案": [{ "書き先": "${SET_WATCH_OUTSIDE_TARGET}" または "係数表", "取引": 取引の番号（無ければ 新規:会社名）, "項目": ${SET_WATCH_OUTSIDE_LABEL} なら ${SET_WATCH_OUTSIDE_ITEMS.join('・')}, "値": 文・数・[{ "月": "YYYY-MM", "金額": 数 }], "根拠": 議事録の文そのまま, "理由": 短い説明 }] }（${SET_WATCH_UPDATES_MAX} 件まで、同じ取引の同じ項目は1つ）。`,
+    `- ${SET_WATCH_OUTSIDE_LABEL} や係数表の更新案は、そのフォルダの ${SET_WATCH_UPDATES_FILE} に1つのファイルで置いてください（どこにも書き込まないでください）。形：{ "版": ${SET_WATCH_UPDATES_VERSION}, "会議": "${input.meetingId}", "更新案": [{ "書き先": "${SET_WATCH_OUTSIDE_TARGET}" または "係数表", "取引": 取引の番号（無ければ 新規:会社名）, "項目": ${SET_WATCH_OUTSIDE_LABEL} なら ${SET_WATCH_OUTSIDE_ITEMS.join('・')}, "値": 文・数・[{ "月": "YYYY-MM", "金額": 数 }], "根拠": 議事録の文そのまま, "理由": 短い説明 }] }（${SET_WATCH_UPDATES_MAX} 件まで、同じ取引の同じ項目は1つ）。${SET_WATCH_OUTSIDE_LABEL} の「値」は、金額＝数（例：300000、文や単位は付けない）・計上月＝[{ "月": "YYYY-MM", "金額": 数 }]・${SET_WATCH_CLOSE_DATE}＝"YYYY-MM-DD"・確度・次のアクション・商談の記録＝文にしてください。`,
     '- 送る・承認するは人がします。やることや記録は自分で作らないでください。',
     AUTOMATIC_NO_SHELL_RULE,
     `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,

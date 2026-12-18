@@ -49,6 +49,9 @@ export class FakeWebContents extends EventEmitter {
   }
   send(channel: string, ...args: unknown[]): void { this.sent.push({ channel, args }) }
   isDestroyed(): boolean { return this.destroyed }
+  /** How many times the page was reloaded (a change of this computer's server reloads it). */
+  reloads = 0
+  reload(): void { this.reloads++ }
   startDrag(item: unknown): void { this.drags.push(item) }
   loadURL(url: string): Promise<void> { this.loaded = url; return Promise.resolve() }
   loadFile(file: string, options?: unknown): Promise<void> { this.loaded = file; this.loadOptions = options; return Promise.resolve() }
@@ -138,6 +141,8 @@ const readyPromise = new Promise<void>(resolve => { fake.ready = resolve })
 export const app = {
   isPackaged: false,
   requestSingleInstanceLock: () => true,
+  // main.ts applies the Blink settings at load (electron-adapter.ts applyBlinkSettings); no renderer here.
+  commandLine: { appendSwitch: () => {} },
   setAsDefaultProtocolClient: () => true,
   quit: () => { throw new Error('app.quit() called under test') },
   on: (event: string, fn: (...args: unknown[]) => void) => { appEvents.on(event, fn); return app },
@@ -279,6 +284,25 @@ export const ipcRenderer = {
   removeListener: (channel: string, ...args: unknown[]) => { renderer.calls.push({ method: 'removeListener', channel, args }); return removeRendererListener(channel, args[0]) },
 }
 
+/** A file the member dropped from Finder, as the page holds it: only Electron knows where it lies. */
+export class DroppedFile {
+  constructor(readonly fakePath: string) {}
+}
+
+/**
+ * Electron's `webUtils.getPathForFile`: a dropped File's place on disk ('' for a File made in the page);
+ * anything that is not a File throws, as Electron's does. The inventory's placeholder arguments
+ * (`<arg0>`, tests/ipc-harness/inventory.ts) stand for a dropped File and answer themselves.
+ */
+export const webUtils = {
+  getPathForFile: (file: unknown): string => {
+    if (file instanceof DroppedFile) return file.fakePath
+    if (typeof file === 'string' && /^<arg\d+>$/.test(file)) return file
+    if (typeof File !== 'undefined' && file instanceof File) return ''
+    throw new TypeError('Error processing argument at index 0, conversion failure from')
+  },
+}
+
 function removeRendererListener(channel: string, listener: unknown) {
   const list = rendererListeners.get(channel) ?? []
   const at = list.indexOf(listener as RendererListener)
@@ -287,6 +311,6 @@ function removeRendererListener(channel: string, listener: unknown) {
 }
 
 export default {
-  app, BrowserWindow, ipcMain, dialog, shell, net, protocol, nativeImage, Notification, session, systemPreferences, contextBridge, ipcRenderer, screen,
+  app, BrowserWindow, ipcMain, dialog, shell, net, protocol, nativeImage, Notification, session, systemPreferences, contextBridge, ipcRenderer, webUtils, screen,
   WebContentsView, webContents,
 }

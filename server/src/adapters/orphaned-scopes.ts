@@ -33,7 +33,6 @@
  */
 import { existsSync } from 'fs'
 import type Database from 'better-sqlite3'
-import { now } from '../db'
 import { companyRepoPath } from '../lib/config'
 import { gitAsync } from '../lib/git-exec'
 import { listScopesWithRules } from './sqlite/permission-store'
@@ -129,7 +128,7 @@ function withSince(db: Database.Database, companyId: string, scopes: ScopeWithRu
   return ids
     .map(id => byId.get(id))
     .filter((s): s is ScopeWithRules => !!s)
-    .map(scope => ({ scope, since: since.get(scope.id) ?? now() }))
+    .map(scope => ({ scope, since: since.get(scope.id) ?? new Date().toISOString() }))
 }
 
 /**
@@ -161,7 +160,7 @@ async function compute(db: Database.Database, companyId: string): Promise<Orphan
   const stillCandidates = new Map(current.filter(s => isCandidate(s, current)).map(s => [s.id, s.path]))
   const orphanIds = candidates.filter(s => missing.has(s.path) && stillCandidates.get(s.id) === s.path).map(s => s.id)
 
-  const ts = now()
+  const ts = new Date().toISOString()
   db.transaction(() => {
     const keep = new Set(orphanIds)
     const rows = db.prepare(`SELECT scope_id FROM orphaned_scopes WHERE company_id = ?`).all(companyId) as Array<{ scope_id: string }>

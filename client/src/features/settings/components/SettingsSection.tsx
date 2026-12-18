@@ -1,6 +1,6 @@
 // One settings section by its id, with no frame of its own: today's panel draws it beside its left list,
 // a later frame (段5) can draw it in a tab. What a section has typed is asked through `unsaved`.
-import { useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { VoiceShortcutSettings } from '../../voice/components/VoiceShortcutSettings'
 import { VoicePromptSettings } from '../../voice/components/VoicePromptSettings'
 import { AbsenceSection } from '../../absences/components/AbsenceSection'
@@ -15,17 +15,21 @@ import type { EnvDraft } from '../hooks/useEnvDraft'
 import type { GitignoreDraft } from '../hooks/useGitignoreDraft'
 import { PromptSuggestionSettings } from './PromptSuggestionSettings'
 import { AgentEnvSettings } from './AgentEnvSettings'
-import { DownloadFoldersSection } from './DownloadFoldersSection'
 import { AutoSyncSettings } from './AutoSyncSettings'
 import { OwnKeysSection } from './OwnKeysSection'
 import { GoogleSection } from './GoogleSection'
 import { SlackSection } from './SlackSection'
 import { ConnectToolsScreen } from './ConnectToolsScreen'
 import { MySwitchesSection } from './MySwitchesSection'
+import { RecordSwitchesSection } from './RecordSwitchesSection'
+import type { CompanyFeatures } from '../../../../../shared/core/features'
 import { JobRepeatAskSetting } from './JobRepeatAskSetting'
 import { BrowserSection } from './BrowserSection'
 import { EnvKeysSection } from './EnvKeysSection'
 import { GitignoreSection } from './GitignoreSection'
+
+// Loaded when its section is opened (the startup bundle).
+const DownloadFoldersSection = lazy(() => import('./DownloadFoldersSection').then(m => ({ default: m.DownloadFoldersSection })))
 
 export interface SettingsSectionProps {
   id: SettingsSectionId
@@ -42,6 +46,8 @@ export interface SettingsSectionProps {
   focusService?: string
   /** 「AI に任せること」's rows the screen composes (今日のフォルダ, 前の日のタブ). */
   mineRows?: ReactNode
+  /** The company's 「使う機能」: 「使う記録」 offers only the kinds the company uses. */
+  features: CompanyFeatures
 }
 
 const PAGE = 'space-y-5 px-8 pb-8 pt-7'
@@ -50,6 +56,8 @@ export function SettingsSection(props: SettingsSectionProps) {
   const { id, company, unsaved, go } = props
   const ref = unsaved.refFor(id)
   switch (id) {
+    case 'records':
+      return <RecordSwitchesSection key={company.id} companyId={company.id} features={props.features} />
     case 'mine':
       return (
         <>
@@ -86,7 +94,7 @@ export function SettingsSection(props: SettingsSectionProps) {
       return (
         <>
           <GitBinaryNotice />
-          <DownloadFoldersSection unsavedRef={ref} rootPath={company.rootPath} companyId={company.id} departments={props.departments} />
+          <Suspense fallback={null}><DownloadFoldersSection unsavedRef={ref} rootPath={company.rootPath} companyId={company.id} departments={props.departments} /></Suspense>
         </>
       )
     case 'autosync':

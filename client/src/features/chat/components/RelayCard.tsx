@@ -52,18 +52,22 @@ export const RelayCard = memo(function RelayCard({ card, port }: { card: RelayCa
   }
 
   const proposal = card.proposal
+  // Sent as とまり's own wording (D-O8): said so, with the member's words it rests on.
+  const wording = !proposal && !!card.basis
   const target = status ? (status.targetTitle ?? W.targetGone) : '…'
   const can = status ? relayCardActions(status) : { send: false, drop: false, cancel: false }
   const state = status?.state ?? null
   return (
-    <div role="group" aria-label={W.title(target, proposal)} data-relay-card={card.id} data-relay-state={state ?? 'reading'}
+    <div role="group" aria-label={W.title(target, proposal, wording)} data-relay-card={card.id} data-relay-state={state ?? 'reading'} data-relay-wording={wording ? '' : undefined}
       className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
       <div className="flex items-center gap-1.5 text-body font-strong text-text">
         <ArrowRight size={14} weight="bold" aria-hidden className="text-text-muted" />
-        {W.title(target, proposal)}
+        {W.title(target, proposal, wording)}
       </div>
       <p data-relay-words className="mt-1.5 whitespace-pre-wrap break-words rounded-control bg-surface-sunken px-2 py-1.5 text-body text-text">{card.words}</p>
-      <p className="mt-1 text-caption text-text-subtle">{proposal ? W.proposalNote : W.ownNote}</p>
+      {wording && <p data-relay-basis className="mt-1 break-words text-small text-text-muted">{W.basis}「{card.basis}」</p>}
+      {card.quote && <p data-relay-quote className="mt-1 whitespace-pre-wrap break-words text-small text-text-muted">{W.quote}{card.quote}</p>}
+      <p className="mt-1 text-caption text-text-subtle">{proposal ? W.proposalNote : wording ? W.wordingNote : W.ownNote}</p>
       {state && state !== 'proposal' && (
         <p role="status" className={`mt-2 rounded-control border px-2 py-1 text-small ${STATE_BOX[TONE[state]]}`}>{W.state[state]}</p>
       )}

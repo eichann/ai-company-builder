@@ -10,6 +10,7 @@
  *   (ports/company-data.ts): no method takes a company, every statement is
  *   limited to the handle's company.
  */
+import type { AudienceSubjectRef } from './records'
 
 /** One package folder as found on the shelf (the files' text; nothing parsed yet). */
 export interface PluginPackageFiles {
@@ -206,6 +207,20 @@ export interface PluginAccessLogRow {
   at: string
 }
 
+/** A plugin's audience: the one its records point at, and how often it was saved (two people saving at once). */
+export interface PluginAudienceRow {
+  audienceId: string
+  revision: number
+  /** The plugin's record types, kept so that the choice holds while its package is off the shelf. */
+  types: string[]
+}
+
+/** Who uses a plugin, as chosen. */
+export interface PluginUsersRow {
+  subjects: AudienceSubjectRef[] | null
+  revision: number
+}
+
 export interface PluginRepository {
   addAccessLog(row: PluginAccessLogRow): void
   /** Newest first; `before`: only rows after that one in this order. */
@@ -271,7 +286,20 @@ export interface PluginRepository {
    * linked through the current one: kept, never deleted, but no longer used.
    */
   oldConnectionRecordIds(): string[]
+  /** Every record the plugin brought in or made, through any connection of it, earlier ones too. */
+  linkedRecordIds(pluginId: string): string[]
   saveLink(row: ExternalLinkRow): void
+
+  /** The audience the company chose for the plugin's records (plugins.md "Who sees its records"); null = none chosen yet. */
+  audience(pluginId: string): PluginAudienceRow | null
+  /** The plugin that has chosen an audience and last had this record type; null = none. */
+  audienceTypeOwner(type: string): string | null
+  /** Set it (the caller's transaction): the audience is chosen once; later only who it names and `revision` change. */
+  saveAudience(pluginId: string, row: PluginAudienceRow, at: string, by: string): void
+
+  /** Who uses the plugin (plugins.md "Who uses it"); `subjects` null = as who sees its records, null = never set. */
+  users(pluginId: string): PluginUsersRow | null
+  saveUsers(pluginId: string, row: PluginUsersRow, at: string, by: string): void
 
   /** Who may read the outside system through the relay, for this connection (none = closed). */
   readScope(pluginId: string, connectionId: string): PluginReadScopeEntry[]

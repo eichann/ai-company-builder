@@ -7,7 +7,7 @@ import type { AuthMode, CodexStatus } from '../../../../shared/agent'
 import { agentCan } from '../../../../shared/agents/registry'
 import { latestMemberText, type ConversationMessage } from '../../../../shared/agents/second-opinion'
 import { promptSuggestionSetting } from '../../../shared/lib/promptSuggestionSetting'
-import { useEffect, useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import type { DroppedRecordRef } from '../../../../shared/record-drop'
 import { topicOnDrop, withPendingRecord } from '../recordDrop'
@@ -42,7 +42,7 @@ import { useAgentModelSelection } from '../hooks/useAgentModelSelection'
 import { useRateLimitsRefresh, useStreamingChat } from '../hooks/useStreamingChat'
 import { ChatHeader } from './ChatHeader'
 import { ModelMenu } from './ModelMenu'
-import type { ReplyStyle } from '../../../../shared/reply-style'
+import { NEW_CONSULTATION_REPLY_STYLE, type ReplyStyle } from '../../../../shared/reply-style'
 import { RateLimitMeter } from './RateLimitMeter'
 import { hasRateLimits } from '../../../../shared/rate-limits'
 import { MessageList, type AssistantLook } from './ChatMessageList'
@@ -50,21 +50,36 @@ import { Button, Callout } from '../../../shared/ui/primitives'
 import { appLineOf } from '../../../../shared/own-words'
 import { ToolApprovalBanner } from './ToolApprovalBanner'
 import { ChatInput } from './ChatComposer'
-import { QueuedSendList } from './QueuedSendList'
+import { useQueuedSendChips } from '../hooks/useQueuedSendChips'
+import { LongConsultationHint } from './LongConsultationHint'
+import { carryOnText, isLongConsultation } from '../consultationLength'
+import { queueHeld, type SendWhileWorking } from '../queuedSends'
+import { useEventListener } from '../../../shared/hooks/useEventListener'
+import { runCommand } from '../../../shared/commands/commands'
 import { AppInstructionChip } from './AppInstructionChip'
 import { TopicChip } from './TopicChip'
 import { CardAnsweredContext } from '../cardAnswered'
 import { useKeptAppLines } from '../hooks/useKeptAppLines'
+import { AppLineExtraContext } from '../app-line-extra'
 import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
 import { isAutomaticStartMessage } from '../chatSessionMessages'
-import { inlineFixTurnAnswer, type InlineFixReply } from '../../../../shared/inline-fix'
+import { inlineFixTurnAnswer, turnEndOf, type InlineFixReply, type TurnEndReply } from '../../../../shared/inline-fix'
 import { chatErrorText } from '../chatErrorText'
+import { isClaudeLoginRejectedText } from '../../../../shared/claude-sign-in'
+import { ClaudeSignInContext } from '../claudeSignInContext'
+import { ClaudeLoginRejectedCard } from './ClaudeLoginRejectedCard'
 import { replyAsksTheMember } from '../aiTurns'
 import { useRelayDelivery } from '../hooks/useRelayDelivery'
+import { withoutSteerParts } from '../queuedSends'
 import { isAutomaticConsultation } from '../automaticConsultationsStore'
 import { useAuthStore } from '../../../stores/authStore'
-import type { RelayOffer } from '../../../../shared/relay'
+import { relayMarkOfId, type RelayOffer } from '../../../../shared/relay'
+
+// Shown only now and then (sends while the AI works, ⌘F): loaded when first needed, not at start (the startup bundle's
+// budget, testing.md). The long-consultation line stays: arriving late it would move a restored conversation's view.
+const QueuedSendChips = lazy(() => import('./QueuedSendChips').then(m => ({ default: m.QueuedSendChips })))
+const ConversationSearchBar = lazy(() => import('./ConversationSearchBar').then(m => ({ default: m.ConversationSearchBar })))
 
 // One chat tab: a conversation with the agent. A composition of hooks
 // (hooks/, one concern each, in the order useChat needs them) and
@@ -142,12 +157,18 @@ export interface KeptConversation {
   onCardAnswered?: (cardId: string) => void
   /** Its store may gain lines the app wrote (とまり's 「終わりました」): told when it changed (`useKeptAppLines`). */
   onStoredChange?: (listener: () => void) => () => void
+  /** The AI's words between its tool calls fold into 「作業メモ」; only a finished reply's answer shows (`reply-answer.ts`). */
+  foldNotes?: boolean
+  /** Drawn under an app line of this conversation, by the line's id (`AppLineExtraContext`); null = nothing. */
+  appLineExtra?: (messageId: string) => ReactNode
 }
 
 /** What chat.newConsultation / chat.insertText asked the pane to do (ChatPanel holds it until a tab can). */
 export type ChatInputRequest =
   /** `instruction`: `message` is the app's instruction to the AI, sent but shown only as a chip (app-instruction.ts). */
   | { kind: 'newConsultation'; message?: string; title?: string; minutesId?: string; topicRecordId?: string; pluginStep?: PluginPersonStep; instruction?: AppInstruction
+    /** The Skill chosen to run (its company-relative place): sent with the first request only (plugins.md "The chosen Skill"). */
+    skill?: { path: string }
     /** The app's first message went out (its id) in this tab's new conversation (「この作業をする」 closes it by itself once done). */
     onSent?: (sent: { tabId: string; conversationId: string; messageId: string }) => void }
   | { kind: 'insertText'; text: string }
@@ -160,9 +181,16 @@ export type ChatInputRequest =
   /**
    * The member's words, pressed to send outside the chat (とまり's box and strip, for its pinned conversation): sent as
    * from this tab's composer — the person's own (the mark is asked at once, while main still holds the press) — without
-   * touching the composer; `answer` gets the reply when that turn ends, or busy while anything here runs or waits.
+   * touching the composer; `answer` gets the reply's parts when that turn ends (the box takes its answer from them,
+   * `reply-answer.ts`), or busy while anything here runs or waits.
    */
-  | { kind: 'pressedSend'; text: string; wanted: () => boolean; answer: (reply: InlineFixReply) => void }
+  | { kind: 'pressedSend'; text: string; wanted: () => boolean; answer: (reply: TurnEndReply) => void }
+  /**
+   * The app's words sent into this conversation as its next turn in the member's place (`appSent`: never their own words,
+   * no mark), with the id the app chose for the message (とまり's ［まとめを聞く］: the id makes that turn read only);
+   * `answer` as for `pressedSend`, or busy while anything here runs or waits.
+   */
+  | { kind: 'appSend'; text: string; messageId: string; answer: (reply: TurnEndReply) => void }
   /**
    * 「AI の番」 run automatically (ai-turns.md), for a fresh tab behind the shown one: claim the
    * record with this tab's conversation id; only when that wins, send the first message.
@@ -222,6 +250,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const aiTurnStepRef = useRef<AiTurnStep | PluginRunStep | JobRunStep | null>(null)
   // A business plugin's person step this consultation was started from: its first request binds it (plugin-steps.md).
   const pluginStepRef = useRef<PluginPersonStep | null>(null)
+  const chosenSkillRef = useRef<{ path: string } | null>(null)
   // Records dropped on the input (recordDrop.ts): shown in the composer until sent; the request takes their ids once.
   const [pendingRecords, setPendingRecords] = useState<DroppedRecordRef[]>([])
   const pendingRecordsRef = useLatestRef(pendingRecords)
@@ -237,7 +266,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // 「本人の頼み」's marks for the next request's message (shared/own-words.ts), consumed by it.
   const pendingOwnWordsMarksRef = useRef<string[]>([])
   // 「返事の形」 (reply-style.ts): read by each request, restored and stored with the conversation (useChatHistory).
-  const replyStyleRef = useRef<ReplyStyle>('plain')
+  const replyStyleRef = useRef<ReplyStyle>(NEW_CONSULTATION_REPLY_STYLE)
   const transport = useChatTransport(chatServer, {
     authMode: authModeRef,
     agentSession: agentSessionRef,
@@ -260,6 +289,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     handoffRequest: handoffRequestRef,
     aiTurnStep: aiTurnStepRef,
     pluginStep: pluginStepRef,
+    chosenSkill: chosenSkillRef,
   })
 
   // Next-prompt suggestion and messages sent while the AI works. Declared
@@ -267,7 +297,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const suggestions = usePromptSuggestion({ chatServer, authModeRef, appSessionIdRef, inputApiRef: chatInputApiRef, currentSessionId })
   const { onTurnFinished: suggestionTurnFinished, resetSuggestion } = suggestions
   const steering = useSteering({ chatServer, authModeRef, appSessionIdRef, inputApiRef: chatInputApiRef })
-  const { queuedSends, lastTurnAbortedRef, sendWhileRunning, cancelQueuedSend } = steering
+  const { queuedSends, lastTurnAbortedRef, sendWhileRunning } = steering
+  const queuedChips = useQueuedSendChips(steering, agentCan(authMode, 'steering'))
 
   // A 「AI に直してもらう」 request waiting for its turn to end (its message id once created).
   const inlineFixRef = useRef<{ messageId: string | null; answer: (reply: InlineFixReply) => void } | null>(null)
@@ -276,22 +307,38 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const requestErrorRef = useRef<unknown>(null)
   const relayNextRef = useRef<(() => void) | null>(null)
   // A pressed send from outside the chat waiting for its turn to end (the same answer as above).
-  const pressedSendRef = useRef<{ messageId: string | null; answer: (reply: InlineFixReply) => void } | null>(null)
+  const pressedSendRef = useRef<{ messageId: string | null; answer: (reply: TurnEndReply) => void } | null>(null)
+  // The replies whose turn stopped (the member's stop, an error, a cut connection), for as long as this conversation is
+  // open — a later turn never makes an earlier one 'ended': their words are never raised to an answer where notes fold
+  // (`KeptConversation.foldNotes`). Known only live: a stored reply reads as ended.
+  const [stoppedReplyIds, setStoppedReplyIds] = useState<ReadonlySet<string>>(() => new Set())
+  const signInState = useContext(ClaudeSignInContext)
+  const signInRef = useLatestRef(signInState)
   const { messages, sendMessage, status, stop, setMessages, error, regenerate } = useStreamingChat(transport, ({ messages: finishedMessages, message, isAbort, isDisconnect, isError, finishReason }) => {
     lastTurnAbortedRef.current = isAbort || isDisconnect || isError
+    if (message?.role === 'assistant') {
+      const stopped = lastTurnAbortedRef.current
+      setStoppedReplyIds(ids => (stopped === ids.has(message.id) ? ids
+        : new Set(stopped ? [...ids, message.id] : [...ids].filter(id => id !== message.id))))
+    }
     relayTurnFinishedRef.current?.({ messages: finishedMessages, message, isError, error: requestErrorRef.current })
     requestErrorRef.current = null
     const fix = inlineFixRef.current
     const fixAnswer = fix?.messageId ? inlineFixTurnAnswer(fix.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
     if (fix && fixAnswer) { inlineFixRef.current = null; fix.answer(fixAnswer) }
     const pressed = pressedSendRef.current
-    const pressedAnswer = pressed?.messageId ? inlineFixTurnAnswer(pressed.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
+    const pressedAnswer = pressed?.messageId ? turnEndOf(pressed.messageId, { messageIds: finishedMessages.map(m => m.id), reply: message, isAbort, isError, isDisconnect }) : null
     if (pressed && pressedAnswer) { pressedSendRef.current = null; pressed.answer(pressedAnswer) }
     suggestionTurnFinished(lastTurnAbortedRef.current)
     completeHandoffTurn(conversation, companyIdRef, { finishedMessages, message, isAbort, isDisconnect, isError, finishReason })
     // Fetch and store Claude CLI session ID for resume persistence
     persistAgentSession(conversation, chatServer, currentCompany?.id)
-  }, err => { requestErrorRef.current = err })
+  }, err => {
+    requestErrorRef.current = err
+    // Anthropic refused the Claude login: the chat's status is asked again, so the card names the account signed in
+    // now and 「AI の番」 waits instead of failing again.
+    if (isClaudeLoginRejectedText(err instanceof Error ? err.message : undefined)) signInRef.current?.recheck()
+  })
   const { pendingApproval, respondToApproval } = useToolApprovals(appSessionIdRef, status)
 
   useRateLimitsRefresh(chatServer, authMode, authModeRef)
@@ -364,7 +411,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // press); marks = issued earlier at each press of messages that waited; absent = never the person's own request.
   // `relay`: words another consultation passed here (shared/relay.ts), sent as the app's message with the relay's id and
   // mark — only as this consultation's next turn, never into a running one (then nothing happens; the relay waits).
-  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer) => {
+  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer, appMessageId?: string, how: SendWhileWorking = 'now') => {
     if (!text.trim() && (!files || files.length === 0)) return
     const editing = editedMessageId !== undefined
     // An edit replaces part of the conversation: only while nothing runs.
@@ -396,7 +443,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     // A relay goes only into this very conversation, as its next turn, while nothing of the person's is on its way
     // (useRelayDelivery checks first; this is the last word, read right before the send).
     if (relay && (appSessionIdRef.current !== relay.sessionId || companyIdRef.current !== relay.companyId || preparingSendsRef.current > 0)) return
-    if (status === 'streaming' || status === 'submitted') {
+    // While a waiting chip is held (told to the work, or open in 直す), a new message waits with them: no turn overtakes them.
+    if (status === 'streaming' || status === 'submitted' || queueHeld(queuedSends)) {
       if (relay) return
       void marksAsked.then(([mark]) => {
         if (unmountedRef.current) return
@@ -405,7 +453,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
           setHistoryError(SEND_SWITCHED_CONVERSATION)
           return
         }
-        sendWhileRunning({ text, files, filePaths, ...(mark ? { ownWordsMark: mark } : {}) })
+        sendWhileRunning({ text, files, filePaths, ...(mark ? { ownWordsMark: mark } : {}) }, how)
       })
       return
     }
@@ -455,7 +503,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
 
       const metadata = { ...(instruction ? { appInstruction: instruction } : {}), ...(appSent || relay ? { appSent: true } : {}), ...(dropped.length > 0 ? { droppedRecords: dropped } : {}), ...(relay ? { relay: relay.mark } : {}) }
       const message: UIMessage = {
-        id: relay ? relay.messageId : crypto.randomUUID(), role: 'user',
+        id: relay ? relay.messageId : appSent && appMessageId ? appMessageId : crypto.randomUUID(), role: 'user',
         ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
         parts: [{ type: 'text', text: text || '画像を確認してください' }],
       }
@@ -477,9 +525,10 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       // A relay waiting for this send to be over may go now (「伝える」).
       relayNextRef.current?.()
     }
-  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
-  // The composer's send: the person's press of their own words.
-  const handleSend = useCallback((text: string, files?: File[], filePaths?: string[]) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, 'press'), [sendTurn])
+  }, [status, sendMessage, setMessages, currentSessionId, stageImages, stageFilePaths, appSessionIdRef, chatInputApiRef, messagesRef, saveRef, setCurrentSessionId, setHistoryError, timestampsRef, resetSuggestion, sendWhileRunning, queuedSends, lastTurnAbortedRef, pendingRecordsRef, unmountedRef, companyIdRef])
+  // The composer's send: the person's press of their own words. While the AI works only ⌘Enter (`now`) tells the running
+  // work; the button and ⇧⌘Enter wait for it to end (item 4).
+  const handleSend = useCallback((text: string, files?: File[], filePaths?: string[], now?: boolean) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, 'press', undefined, undefined, now ? 'now' : 'after'), [sendTurn])
   // Messages that waited for the turn: their own marks, nobody pressed now.
   const sendQueued = useCallback((text: string, files?: File[], filePaths?: string[], marks?: string[]) => sendTurn(text, files, filePaths, undefined, undefined, undefined, undefined, undefined, marks ?? []), [sendTurn])
 
@@ -528,12 +577,25 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       setMessages(kept)
       return saveRef.current(kept, true)
     },
+    dropSteerPart: partId => setMessages(current => withoutSteerParts(current, new Set([partId]))),
   })
   relayTurnFinishedRef.current = relay.turnFinished
   relayNextRef.current = relay.tryNext
   useQueuedSendFlush(steering, status, sendQueued, setMessages, chatInputApiRef, relay.tryNext)
 
   const running = status === 'submitted' || status === 'streaming'
+  // ⌘F: 「この相談の中を探す」 in the shown tab (its older messages too: the list draws back to a hit).
+  const [searchOpen, setSearchOpen] = useState(false)
+  useEventListener<KeyboardEvent>(window, 'keydown', event => {
+    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f') return
+    event.preventDefault()
+    setSearchOpen(true)
+  }, { enabled: isShown && !kept })
+  const revealHit = useCallback((messageId: string) => setReveal(r => ({ messageId, seq: (r?.seq ?? 0) + 1 })), [])
+  // 「この相談は長くなっています」: judged between turns only (not per streamed chunk); 今はこのまま hides it for this tab.
+  const [longHintDismissed, setLongHintDismissed] = useState(false)
+  const settledMessages = running ? null : messages
+  const longConsultation = useMemo(() => !!settledMessages && isLongConsultation(settledMessages), [settledMessages])
   // Something of the member's is on its way or waits on them: a turn runs, a send is still reading
   // its images (the composer is already empty), messages wait for the turn, or an approval or a
   // question is open. One rule for closing an automatic run's tab and for discarding a blank tab.
@@ -645,6 +707,20 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         .finally(() => { if (pressedSendRef.current === waiting) { pressedSendRef.current = null; answer({ ok: false, reason: 'failed' }) } })
       return
     }
+    if (inputRequest?.kind === 'appSend') {
+      if (!historyReadyRef.current) return
+      onInputRequestConsumed?.()
+      const { text, messageId, answer } = inputRequest
+      // Sent once: a message of that id here already (pressed twice, or sent before) sends nothing again; never an id that
+      // reads as another consultation's relay (relay.ts) — the app's own words are not a relay.
+      if (relayMarkOfId(messageId) || tabBusy() || pressedSendRef.current || messagesRef.current.some(m => m.id === messageId)) { answer({ ok: false, reason: 'busy' }); return }
+      const waiting = { messageId: null as string | null, answer }
+      pressedSendRef.current = waiting
+      void sendTurn(text, undefined, undefined, undefined, undefined, id => { waiting.messageId = id }, true, true, undefined, undefined, messageId)
+        .catch(() => {})
+        .finally(() => { if (pressedSendRef.current === waiting) { pressedSendRef.current = null; answer({ ok: false, reason: 'failed' }) } })
+      return
+    }
     if (inputRequest?.kind === 'focusInput') {
       if (!isShown || !historyReadyRef.current) return
       onInputRequestConsumed?.()
@@ -700,7 +776,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       return
     }
     if (!isShown || !historyReadyRef.current || inputRequest?.kind !== 'newConsultation') return
-    const { message, title, minutesId, topicRecordId, pluginStep, instruction, onSent } = inputRequest
+    const { message, title, minutesId, topicRecordId, pluginStep, instruction, onSent, skill } = inputRequest
     onInputRequestConsumed?.()
     // Reading minutes needs the minutes' actions (registry recordActions): Codex only reads.
     if (minutesId && !agentCan(authMode, 'recordActions')) { setHistoryError(MINUTES_NEEDS_CLAUDE_TEXT); return }
@@ -716,6 +792,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       setPendingRecords([])
       setTopicSwitch(null)
       if (pluginStep) pluginStepRef.current = pluginStep
+      chosenSkillRef.current = skill ?? null
       const conversationId = appSessionIdRef.current
       if (message) void sendTurn(message, undefined, undefined, undefined, instruction, onSent && conversationId ? messageId => onSent({ tabId, conversationId, messageId }) : undefined, true)
     })
@@ -773,6 +850,12 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // A kept conversation never goes on by itself: a turn that failed, or one the app closed in the middle of (the member's
   // words are last, with no reply), shows 止まりました until the member presses ［続ける］.
   const lastMessage = messages[messages.length - 1]
+  // The turn failed because Anthropic no longer accepts the Claude login: the sign-in card shows in the error's place
+  // (outside the chat panel, where nobody can sign in, the error's words show as they are).
+  const loginRejected = !!signInState && status === 'error' && isClaudeLoginRejectedText(error?.message)
+  // An automatic 「AI の番」 run is sent again by its runner (its claim and narrowed tools), never by a plain resend here.
+  const automaticStart = loginRejected && (messages.some(message => message.role === 'user' && isAutomaticStartMessage(message))
+    || (!!companyIdRef.current && !!appSessionIdRef.current && !!userId && isAutomaticConsultation(companyIdRef.current, userId, appSessionIdRef.current)))
   const stoppedTurn = !!kept && !running && !isRestoringSession && historyReadyRef.current && queuedSends.length === 0
     && (status === 'error' || (status === 'ready' && lastMessage?.role === 'user' && !appLineOf(lastMessage)))
   const continueTurn = useCallback(() => {
@@ -787,6 +870,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     <ReviewActionsContext.Provider value={reviewActions}>
       <ReplyPagesContext.Provider value={replyPages}>
       <ChatFollowContext.Provider value={followIfFollowing}>
+      <AppLineExtraContext.Provider value={kept?.appLineExtra ?? null}>
       <MessageList
         messages={messages}
         status={status}
@@ -800,9 +884,11 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         onEditingChange={handleEditingChange}
         assistant={kept?.assistant}
         linesAfter={kept?.linesAfter}
+        {...(kept?.foldNotes ? { foldNotes: { stoppedReplyIds } } : {})}
         reveal={reveal}
         {...(kept?.emptyHint ? { emptyHint: kept.emptyHint } : {})}
       />
+      </AppLineExtraContext.Provider>
       </ChatFollowContext.Provider>
       </ReplyPagesContext.Provider>
     </ReviewActionsContext.Provider>
@@ -828,6 +914,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         onShowHandoff={!kept && currentCompany?.id && appSessionIdRef.current ? () => handoffRef.current?.open() : undefined}
       />
       {!kept && currentCompany?.id && appSessionIdRef.current && <HandoffControl ref={handoffRef} companyId={currentCompany.id} sessionId={appSessionIdRef.current} active={isShown} />}
+      {searchOpen && !kept && <Suspense fallback={null}><ConversationSearchBar messages={messages} containerRef={messagesContainerRef} onReveal={revealHit} onClose={() => setSearchOpen(false)} /></Suspense>}
       {kept?.strip}
 
 
@@ -844,13 +931,17 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         </div>
       )}
       {/* Error Banner */}
-      {status === 'error' && error && (
+      {status === 'error' && error && (loginRejected ? (
+        <div className="flex-shrink-0 px-3 pt-2">
+          <ClaudeLoginRejectedCard onRetry={automaticStart ? undefined : () => void handleRegenerate()} />
+        </div>
+      ) : (
         <div className="flex-shrink-0 px-4 py-2 bg-danger-bg border-b border-danger-border">
           <div className="text-sm text-danger-text">
             {chatErrorText(error.message, e => t('chat.errorOccurred', { error: e }))}
           </div>
         </div>
-      )}
+      ))}
 
       {/* A kept conversation's turn that stopped (an error, or the app closed mid-turn) waits for the member's press. */}
       {stoppedTurn && (
@@ -882,7 +973,21 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
 
       {/* Input Area */}
       <div className="flex-shrink-0">
-        <QueuedSendList queuedSends={queuedSends} onCancel={cancelQueuedSend} />
+        {/* Only where the agent keeps a hand-off memo, and carrying on only where the new one can read it (registry). */}
+        {longConsultation && !longHintDismissed && !kept && agentCan(authMode, 'handoff') && (
+          <LongConsultationHint
+            onShowMemo={currentCompany?.id && appSessionIdRef.current ? () => handoffRef.current?.open() : undefined}
+            onCarryOn={standalone || !onNewTab || !agentCan(authMode, 'references') || !appSessionIdRef.current ? undefined : () => {
+              const from = appSessionIdRef.current
+              if (!from) return
+              const text = carryOnText(title || t('chat.newChat'), from)
+              onNewTab()
+              void runCommand('chat.insertText', { text, pane: paneId })
+            }}
+            onDismiss={() => setLongHintDismissed(true)}
+          />
+        )}
+        {queuedChips.items.length > 0 && <Suspense fallback={null}><QueuedSendChips {...queuedChips} /></Suspense>}
         <div className="px-3 pt-1 pb-3">
           <ChatInput
             initialDraft={draftInputRef.current}

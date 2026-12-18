@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
   Archive,
@@ -22,6 +22,8 @@ import {
 import type { Icon } from '@phosphor-icons/react'
 
 import { DepartmentIcon } from '@/components/app/department-icon'
+import { BelongingDialog, WITHOUT_DEPARTMENT_HELP, WITHOUT_DEPARTMENT_TITLE, WithoutDepartmentRows, type PersonRef } from '@/components/departments/belonging'
+import { BusinessesLeftCard } from '@/components/business/business-pages'
 import { SecurityAlertRow } from '@/components/security-alerts/alert-row'
 import { ORPHANED_DESCRIPTION, ORPHANED_TITLE } from '@/components/permissions/orphaned-scopes'
 import { EmptyState, ErrorState, PageHeader } from '@/components/app/states'
@@ -90,14 +92,21 @@ function HomeView() {
       ) : data ? (
         <div className="space-y-8">
           {data.setup && <SetupCard setup={data.setup} base={base} hasCompanyFolder={hasCompanyFolder} />}
+          <BusinessesLeftCard />
           <Attention
             attention={data.attention}
             hasCompanyFolder={hasCompanyFolder}
             membersHref={`${base}/members`}
             permissionsHref={`${base}/folders`}
             rejectionsHref={`${base}/advanced/info/rules`}
-            extra={<ExtraAttention attention={data.attention} base={base} />}
+            extra={
+              <>
+                <WithoutDepartmentAttention people={data.attention.withoutDepartment ?? []} base={base} onChanged={home.reload} />
+                <ExtraAttention attention={data.attention} base={base} />
+              </>
+            }
             extraCount={
+              ((data.attention.withoutDepartment?.length ?? 0) > 0 ? 1 : 0) +
               (data.attention.meetingDuplicates > 0 ? 1 : 0) +
               data.attention.stoppedPlugins.length +
               (data.attention.securityAlerts?.length ?? 0) +
@@ -181,6 +190,47 @@ function SetupCard({ setup, base, hasCompanyFolder }: { setup: NonNullable<Admin
 }
 
 /** What the home gathers besides the overview's lists (管理画面の見直し 2-3). */
+/** 所属なし (design 4-3, owner / admin): put each one in a department here, or keep them as they are. */
+function WithoutDepartmentAttention({ people, base, onChanged }: { people: PersonRef[]; base: string; onChanged: () => void }) {
+  const { companyId } = useCompany()
+  const [putting, setPutting] = useState<PersonRef | null>(null)
+  const departments = useQuery(people.length > 0 ? `departments:${companyId}` : null, () => departmentsApi.list(companyId))
+  if (people.length === 0) return null
+  return (
+    <>
+      <AttentionCard
+        icon={Users}
+        tone="warning"
+        title={WITHOUT_DEPARTMENT_TITLE}
+        description={WITHOUT_DEPARTMENT_HELP}
+        footer={<FooterLink href={`${base}/departments`}>部署の画面で所属を見る</FooterLink>}
+      >
+        {/* One element per person: the card's count badge counts its children. */}
+        {people.map((p) => (
+          <WithoutDepartmentRows
+            key={p.userId}
+            people={[p]}
+            rowClassName="px-5 py-2.5 text-body"
+          onPut={setPutting}
+          onKeep={async (p) => {
+              await homeApi.keepWithoutDepartment(companyId, p.userId)
+              onChanged()
+            }}
+          />
+        ))}
+      </AttentionCard>
+      <BelongingDialog
+        companyId={companyId}
+        person={putting}
+        departments={[...(departments.data ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)}
+        current={[]}
+        onOpenChange={(o) => !o && setPutting(null)}
+        onSaved={onChanged}
+      />
+    </>
+  )
+}
+
 function ExtraAttention({ attention, base }: { attention: AdminHome['attention']; base: string }) {
   const alerts = attention.securityAlerts ?? []
   // Counts only, of the items the server lets this caller review (private-folders.md "Holding: review").
@@ -230,7 +280,7 @@ function ExtraAttention({ attention, base }: { attention: AdminHome['attention']
           icon={PlugsConnected}
           tone="destructive"
           title="動いていない業務・つなぎ先"
-          description="オンになっているのに、いまは動いていません。つなぎ先の画面に理由が出ています。"
+          description="オンになっているのに、いまは動いていません。業務・つなぎ先それぞれの画面に理由が出ています。"
           footer={<FooterLink href={`${base}/integrations`}>つなぎ先の画面で見る</FooterLink>}
         >
           {attention.stoppedPlugins.map((p) => (

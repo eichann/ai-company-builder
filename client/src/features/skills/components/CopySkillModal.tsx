@@ -10,19 +10,20 @@ import {
 } from '@phosphor-icons/react'
 import { isValidSkillName, sanitizeSkillNameInput, suggestSkillName } from '../../../../../shared/core/names'
 import type { DepartmentConfig } from '../../../types'
-import type { Skill } from '../model'
+import { chosenSkillPlace, type Skill, type SkillPlace } from '../model'
+import { SkillPlaceSelect } from './SkillPlaceSelect'
 import { COMPANY_TAB_ID } from '../../../shared/lib/departments'
 import { listSkills, readSkillFile } from '../api'
 import { Dialog } from '../../../shared/ui/Dialog'
 
 interface CopySkillModalProps {
   rootPath: string
-  currentDepartmentId: string
   departments: DepartmentConfig[]
-  color: string
+  /** The departments the copy may go into, and the one chosen first (`skillPlacesOf`); none chosen → the member picks. */
+  places: { choices: SkillPlace[]; defaultFolder?: string; waiting?: true }
   onClose: () => void
   /** Answers why nothing was copied (shown here, the modal stays open), or null. */
-  onCopy: (sourceSkillPath: string, name: string, folderName: string) => Promise<string | null>
+  onCopy: (sourceSkillPath: string, name: string, folderName: string, place: SkillPlace) => Promise<string | null>
   /** Folders excluded by sparse checkout (not available locally) */
   unsyncedFolders?: Set<string>
 }
@@ -34,20 +35,22 @@ function generateFolderName(displayName: string): string {
 
 export function CopySkillModal({
   rootPath,
-  currentDepartmentId,
   departments,
-  color,
+  places,
   onClose,
   onCopy,
   unsyncedFolders,
 }: CopySkillModalProps) {
   useTranslation() // keep hook for future i18n
 
-  // Available sources: other departments + company-wide (exclude unsynced departments)
+  const [placeFolder, setPlaceFolder] = useState<string | null>(null)
+  const place = chosenSkillPlace(places, placeFolder)
+  const color = place?.color || '#6366f1'
+  // Available sources: company-wide + the departments on this PC other than the one copied into
   const sources = [
     { id: COMPANY_TAB_ID, name: '全社', folder: '' },
     ...departments
-      .filter(d => d.id !== currentDepartmentId)
+      .filter(d => d.folder !== placeFolder)
       .filter(d => !unsyncedFolders?.has(d.folder))
       .map(d => ({ id: d.id, name: d.name, folder: d.folder })),
   ]
@@ -160,11 +163,11 @@ export function CopySkillModal({
   const folderNameValid = isValidSkillName(folderName)
 
   const handleCopy = async () => {
-    if (!selectedSkill?.skillPath || !name.trim() || !folderNameValid) return
+    if (!selectedSkill?.skillPath || !name.trim() || !folderNameValid || !place) return
     setIsCopying(true)
     setCopyError(null)
     try {
-      setCopyError(await onCopy(selectedSkill.skillPath, name.trim(), folderName))
+      setCopyError(await onCopy(selectedSkill.skillPath, name.trim(), folderName, place))
     } catch {
       setCopyError('Skill をコピーできませんでした。もう一度試してください。')
     } finally {
@@ -297,6 +300,9 @@ export function CopySkillModal({
 
                 {/* Copy form */}
                 <div className="flex-shrink-0 p-4 border-t border-gray-200 dark:border-zinc-800 space-y-3 bg-gray-50 dark:bg-zinc-900/50">
+                  {places.choices.length !== 1 && (
+                    <SkillPlaceSelect label="コピー先の部署" places={places.choices} waiting={places.waiting} value={place ? place.folder : null} onChange={setPlaceFolder} />
+                  )}
                   <div>
                     <label className="block text-xs font-medium text-gray-600 dark:text-zinc-400 mb-1">
                       Skill の名前
@@ -331,7 +337,7 @@ export function CopySkillModal({
                   )}
                   <button
                     onClick={handleCopy}
-                    disabled={!name.trim() || !folderNameValid || isCopying}
+                    disabled={!name.trim() || !folderNameValid || isCopying || !place}
                     className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-control text-sm font-medium text-white transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
                     style={{ backgroundColor: color }}
                   >

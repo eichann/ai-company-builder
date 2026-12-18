@@ -22,11 +22,12 @@
 
 import fs from 'fs'
 import path from 'path'
+import { createHash } from 'node:crypto'
 import type { SimpleGit } from 'simple-git'
 import type { MyPrivateScope, MyScopesResponse } from '../../../shared/types/private-folders'
 import { pathKey } from '../../shared/sparse-paths'
 import { diskKey } from '../../../shared/core/paths'
-import { folderExcludeLines, readExcludeBlock, writeExcludeBlock, type ExcludeBlock } from './local-excludes'
+import { readExcludeBlock, writeExcludeBlock, type ExcludeBlock } from './local-excludes'
 
 export type { MyPrivateScope, MyScopesResponse }
 
@@ -47,6 +48,11 @@ export interface PrivateScopesCache {
    * could not answer): still excluded and left alone.
    */
   pendingPublic?: MyPrivateScope[]
+  /**
+   * Whose answer it is (`SyncDeps.owner`: server × account, electron/account-scope.ts); null or absent: not known (an
+   * older app, or nobody was known). Another account's list is never this account's (security review 2026-12-13 #13).
+   */
+  owner?: string | null
 }
 
 const CACHE_FILE = 'acb-private-scopes.json'
@@ -109,6 +115,7 @@ export function readPrivateScopesCache(repoPath: string): PrivateScopesCache | n
         fetchedAt: typeof raw.fetchedAt === 'string' ? raw.fetchedAt : '',
         scopes: parsed.scopes,
         pendingPublic: Array.isArray(raw.pendingPublic) ? raw.pendingPublic.filter(isScope) : [],
+        owner: typeof raw.owner === 'string' ? raw.owner : null,
       }
     }
   } catch {
@@ -123,8 +130,8 @@ export function writePrivateScopesCache(repoPath: string, cache: PrivateScopesCa
   const file = privateScopesCachePath(repoPath)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.tmp`
-  const { companyId, version, fetchedAt, scopes, pendingPublic } = cache
-  fs.writeFileSync(tmp, JSON.stringify({ companyId, version, fetchedAt, scopes, pendingPublic }, null, 2))
+  const { companyId, version, fetchedAt, scopes, pendingPublic, owner } = cache
+  fs.writeFileSync(tmp, JSON.stringify({ companyId, version, fetchedAt, scopes, pendingPublic, owner: owner ?? null }, null, 2))
   fs.renameSync(tmp, file)
 }
 
@@ -180,17 +187,6 @@ export function companyFileOf(absPath: string): { root: string; companyId: strin
   return cache ? { root, companyId: cache.companyId, rel } : null
 }
 
-/** The readable private folder an absolute path lies in, with its company root — or null. */
-export function privateFolderFor(absPath: string): { root: string; scope: MyPrivateScope } | null {
-  const root = privateCheckoutRootOf(path.dirname(path.resolve(absPath)))
-  if (!root) return null
-  const rel = path.relative(root, path.resolve(absPath)).split(path.sep).join('/')
-  if (!rel || rel.startsWith('..')) return null
-  const cache = readPrivateScopesCache(root)
-  const scope = cache ? readableScopeOf(cache.scopes, rel) : null
-  return scope ? { root, scope } : null
-}
-
 // ---------------------------------------------------------------------------
 // .git/info/exclude
 // ---------------------------------------------------------------------------
@@ -199,9 +195,6 @@ const PRIVATE_EXCLUDES: ExcludeBlock = {
   begin: '# >>> ACB private folders (managed by the app, local only) >>>',
   end: '# <<< ACB private folders <<<',
 }
-
-/** The exclude lines for these folders: each anchored, in NFC and NFD (git matches the bytes it reads from disk). */
-export const privateExcludeLines = folderExcludeLines
 
 /**
  * Write the managed block of the company repository's .git/info/exclude so
@@ -338,6 +331,22 @@ export async function localChangesInClone(git: SimpleGit, dir: string, options: 
 export function privateBackupsDir(repoPath: string): string {
   return path.join(repoPath, '.git', 'acb-private-backups')
 }
+
+/**
+ * Where what another account (or an account not known) left of its private folders in this checkout is held when the
+ * account signed in now may not read it: its clones as they are (unsynced work included) and its private backups.
+ * **Outside the company folder** (`heldRoot`: the app's own folder, `<userData>/private-held`; Codex review
+ * 2026-12-13 #3): nothing under an allowed root reaches it, neither the file IPC nor the AI's own file reads.
+ * One folder per checkout (a digest of its real path).
+ */
+export function heldForOtherAccountDir(heldRoot: string, repoPath: string): string {
+  let real = path.resolve(repoPath)
+  try { real = fs.realpathSync.native(real) } catch { /* not on disk: its name */ }
+  return path.join(heldRoot, createHash('sha256').update(real.normalize('NFC')).digest('hex').slice(0, 32))
+}
+
+/** The owner written for an older app's list whose account could not be told (never anyone's: held, not used). */
+export const OWNER_BEFORE_UPDATE = 'before-update:not-known'
 
 /**
  * The absolute directory of a private folder's clone, or null when it is not

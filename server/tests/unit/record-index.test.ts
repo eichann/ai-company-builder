@@ -67,7 +67,7 @@ function company(id: string) {
   source.forCompany(id).records.setEnabled(true, 'u-owner', TS)
 }
 
-function push(co: string, changes: Record<string, string | null>, opts: { scope?: boolean; full?: boolean } = {}) {
+function push(co: string, changes: Record<string, string | null>, opts: { scope?: boolean; full?: boolean; typeAudience?: (type: string) => { id: string; subjects: [] } | null } = {}) {
   const handle = source.forCompany(co)
   const list: RecordFileChange[] = Object.entries(changes).map(([path, text]) => ({ path, text }))
   sqliteTransactions(conn).run(() => applyRecordChanges(handle.records, {
@@ -79,6 +79,7 @@ function push(co: string, changes: Record<string, string | null>, opts: { scope?
     at: at(),
     changes: list,
     scopes: handle.scopes.listWithRules(),
+    typeAudience: opts.typeAudience,
   }))
 }
 
@@ -108,6 +109,25 @@ beforeEach(() => {
     })
     push(co, { '査定.md': record(`deal-${co}priv01`, 'deal', `${co} 査定 値引き`, `  customer: customer-${co}cust01\n`) }, { scope: true })
   }
+})
+
+describe('index: a type in an audience (records.md "Audiences")', () => {
+  it('its record files are in it, one indexed before too when read again; another type\'s are not', () => {
+    const records = source.forCompany('a').records
+    records.createAudience('aud', [{ type: 'everyone', id: '' }], TS, 'u-owner')
+    const typeAudience = (type: string) => (type === 'deal' ? { id: 'aud', subjects: [] as [] } : null)
+    const files = {
+      '営業部/商談/商談1.md': record('deal-adeal01', 'deal', 'a 商談1 直した'), '営業部/商談/商談9.md': record('deal-adeal09', 'deal', 'a 商談9'),
+      '営業部/顧客/B社.md': record('customer-acust09', 'customer', 'B社'),
+    }
+    push('a', files, { typeAudience })
+    push('a', { ...files, '営業部/商談/商談9.md': record('deal-adeal09', 'deal', 'a 商談9 直した') }, { typeAudience })
+    expect(['deal-adeal01', 'deal-adeal09', 'customer-acust09', 'deal-adeal02'].map(id => records.find(id)?.audience?.id ?? null)).toEqual(['aud', 'aud', null, null])
+    // One that is in an audience stays in it, whatever its type's is now (and the index goes on).
+    records.createAudience('aud2', [{ type: 'everyone', id: '' }], TS, 'u-owner')
+    push('a', { '営業部/商談/商談9.md': record('deal-adeal09', 'deal', 'a 商談9 また直した') }, { typeAudience: () => ({ id: 'aud2', subjects: [] }) })
+    expect(records.find('deal-adeal09')).toMatchObject({ title: 'a 商談9 また直した', audience: { id: 'aud' } })
+  })
 })
 
 describe('index: ids cannot be taken over', () => {
@@ -157,6 +177,22 @@ describe('index: type definitions', () => {
     const kinds = source.forCompany('a').records.problems(50).map(p => p.kind)
     expect(kinds).toContain('breaking_type_change')
     expect(kinds).toContain('type_version')
+  })
+
+  it('an interface’s new name (work / actor / artifact) is taken like its old one, and both come back as written', () => {
+    const withLink = (version: number, iface: string) => DEAL_TYPE(version, '[open, won, lost, paused]').replace('links:\n', `links:\n  maker: { label: 作った人, interface: ${iface}, cardinality: one }\n`)
+    const deal = () => {
+      const types = service.types(owner('a'))
+      if (!types.ok) throw new Error('types')
+      return types.value.types.find(t => t.definition.name === 'deal')!
+    }
+    push('a', { '.acb/types/deal.md': withLink(2, 'actor') })
+    expect(deal().versions).toEqual([1, 2])
+    expect(deal().definition.links.maker).toMatchObject({ target: 'actor', targetIsInterface: true })
+    push('a', { '.acb/types/deal.md': withLink(3, 'counterpart') })
+    expect(deal().versions).toEqual([1, 2, 3])
+    expect(deal().definition.links.maker).toMatchObject({ target: 'counterpart', targetIsInterface: true })
+    expect(source.forCompany('a').records.problems(50).filter(p => p.kind === 'invalid_type')).toEqual([])
   })
 
   it('an additive change with a higher version is the new version; records keep theirs', () => {

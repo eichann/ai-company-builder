@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { generateId, now } from '../../db'
+import { randomUUID } from 'crypto'
 import type { PushRejectionQuery, PushRejectionRepository, PushRejectionRow } from '../../ports/push-rejections'
 
 type Row = { id: string; user_id: string; marker: string; paths: string; created_at: string }
@@ -40,12 +40,12 @@ export function sqlitePushRejectionRepository(conn: Database.Database): PushReje
       .all(companyId) as Array<{ marker: string }>).map(r => r.marker),
 
     record(companyId, userId, rejections) {
-      const ts = now()
+      const ts = new Date().toISOString()
       const insert = conn.prepare(`
         INSERT INTO push_rejections (id, company_id, user_id, marker, paths, created_at) VALUES (?, ?, ?, ?, ?, ?)
       `)
       conn.transaction(() => {
-        for (const r of rejections) insert.run(generateId(), companyId, userId, r.marker, JSON.stringify(r.paths), ts)
+        for (const r of rejections) insert.run(randomUUID(), companyId, userId, r.marker, JSON.stringify(r.paths), ts)
       })()
     },
   }

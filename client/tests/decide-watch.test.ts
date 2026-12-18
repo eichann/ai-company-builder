@@ -26,7 +26,7 @@ function world() {
   const fetch = (async (input: string) => {
     const path = new URL(input).pathname.replace(/^\/api\/companies\/[^/]+/, '')
     const company = new URL(input).pathname.split('/')[3]
-    asked.push(`${company}${path}`)
+    asked.push(`${company}${path}${new URL(input).search}`)
     if (path === '/me/decide') {
       const now = decide
       if (hold) await new Promise<void>(r => held.push(r))
@@ -43,7 +43,7 @@ function world() {
   const notices = createNotificationsWatcher({ baseUrl: () => BASE, cookies: () => cookies, onChanged: () => {}, onLook: c => { void decideWatch.look(c) }, fetch, log: quiet, setInterval: () => 0, clearInterval: () => {} })
   return {
     asked, changed, decideWatch, notices, reads,
-    decides: () => asked.filter(a => a.endsWith('/me/decide')),
+    decides: () => asked.filter(a => /\/me\/decide(\?|$)/.test(a)),
     set: (v: typeof decide) => { decide = v },
     hold: (on: boolean) => { hold = on; if (!on) held.splice(0).forEach(r => r()) },
     signOut: () => { cookies = []; decideWatch.stop() },
@@ -127,12 +127,17 @@ test('「AI が済ませたもの」 is read only for the watched company with �
   }) as typeof globalThis.fetch
   const reads = createDecideReads({ baseUrl: () => BASE, cookies: () => ['s=1'], reads: createInFlightReads(() => BASE), fetch })
   const watch = createDecideWatch({ reads, onChanged: () => {} })
-  registerDecideIpc(ipc as never, watch, reads)
-  const ask = (companyId: unknown) => handlers.get('inbox:decideAiDone')!({}, companyId) as Promise<{ status: string }>
+  registerDecideIpc(ipc as never, watch, reads, { isMainWindow: id => id === 1 })
+  const ask = (companyId: unknown) => handlers.get('inbox:decideAiDone')!({ sender: { id: 1 } }, companyId) as Promise<{ status: string }>
 
   assert.deepEqual(await ask('c1'), { status: 'none' })
   assert.equal(asked.length, 0, 'nothing asked while the switch is off')
-  await watch.watch('c1')
+  // The switch is the main window's: a consultation window (another sender) neither turns it on nor off.
+  await handlers.get('inbox:decideWatch')!({ sender: { id: 2 } }, 'c1')
+  assert.equal(watch.state('c1').status === 'ready', false)
+  await handlers.get('inbox:decideWatch')!({ sender: { id: 1 } }, 'c1')
+  assert.equal((await ask('c1')).status, 'ready')
+  await handlers.get('inbox:decideWatch')!({ sender: { id: 2 } }, null)
   assert.equal((await ask('c1')).status, 'ready')
   asked.length = 0
   assert.deepEqual(await ask('c2'), { status: 'none' })
@@ -141,4 +146,40 @@ test('「AI が済ませたもの」 is read only for the watched company with �
   assert.deepEqual(await ask('c1'), { status: 'none' })
   await watch.watch(null)
   assert.deepEqual(await ask('c1'), { status: 'none' })
+})
+
+test('頼まれごと are asked only when the window asks for them (やること off), and the other question\'s answer never shows', async () => {
+  const w = world()
+  await w.decideWatch.watch('co')
+  assert.deepEqual(w.decides(), ['co/me/decide'], 'a member who chose nothing: the list as it always was')
+  w.set({ status: 200, body: { data: { ...answer('頼まれた件'), handed: { total: 1 } } } })
+  await w.decideWatch.watch('co', true)
+  assert.deepEqual(w.decides(), ['co/me/decide', 'co/me/decide?include=handed'])
+  const state = w.decideWatch.state('co')
+  assert.equal(state.status === 'ready' && state.answer.handed?.total, 1)
+  // Asked without 頼まれごと while one with them was on its way: that answer is dropped.
+  w.hold(true)
+  const late = w.decideWatch.look('co')
+  await tick()
+  w.set({ status: 200, body: { data: answer('頼まれた件') } })
+  void w.decideWatch.watch('co', false)
+  w.hold(false)
+  await late
+  await tick()
+  const after = w.decideWatch.state('co')
+  assert.equal(after.status === 'ready' && after.answer.handed, undefined)
+})
+
+// A Skill asked to be shared is in 決めること only for an app that shows its card (approvals.md "Skills asked to be
+// shared"): this app says so on every read, so the server never hides it from it nor shows it to an older one.
+test('決めること is asked with the approval cards this app shows (a Skill asked to be shared)', async () => {
+  const headers: Headers[] = []
+  const fetch = (async (_input: string, init?: RequestInit) => {
+    headers.push(new Headers(init?.headers))
+    return new Response(JSON.stringify({ data: answer('見積を出すか') }))
+  }) as typeof globalThis.fetch
+  const reads = createDecideReads({ baseUrl: () => BASE, cookies: () => ['s=1'], reads: createInFlightReads(() => BASE), fetch })
+  await reads.decide('c1')
+  assert.equal(headers.length, 1)
+  assert.equal(headers[0].get('X-ACB-Approval-Kinds'), 'skill-share')
 })

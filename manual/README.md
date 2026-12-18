@@ -56,9 +56,7 @@ describes the picture.
 
 The main screen and the screens before a company opens show the manual's own company with
 `manual: '1'` (`skill-layout-ui.html`, `company-selector-ui.html`): 検証A社, 山田 太郎 in 営業部,
-総務部 not downloaded, one consultation in 「AIへの相談」. The main screen is shot in the frame the app
-opens in, `frame: 'destinations'` (the destinations at the far left; `MAIN` in `scenes.ts`): the preview page
-alone would start in the classic frame, which the manual no longer describes. Add `tasks: 'manual'` for
+総務部 not downloaded, one consultation in 「AIへの相談」. Add `tasks: 'manual'` for
 受け箱・やること・連絡 among the destinations.
 
 ### Names of buttons

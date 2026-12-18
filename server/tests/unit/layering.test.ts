@@ -47,6 +47,10 @@ function target(file: string, spec: string): string {
 const PURE_LIB = new Set(['lib/client-version', 'lib/write-loss', 'lib/overview', 'lib/push-rejections',
   // sha256 of fixed content (node crypto, no I/O): the one hashing helper (approvals.md).
   'lib/content-hash',
+  // An outside answer's body read up to a limit (the stream it is given; no I/O of its own).
+  'lib/read-limited',
+  // A received mail's bytes → text (charset labels, inheritance, detection): bytes in, text out.
+  'lib/mail-charset',
   // Not pure (prints to stderr, reads the request id), but the one allowed way to log an error:
   // it never prints the error's text (paths, private-folder names), which a service's own
   // console.error would (.claude/rules/server.md "Request log"). No database, git or files.
@@ -119,6 +123,18 @@ describe('server layering', () => {
     for (const file of tsFiles(SRC)) {
       for (const spec of importsOf(file)) {
         expect(target(file, spec), `${relative(SRC, file)}: ${spec}`).not.toMatch(/^\.\.\/tests(\/|$)/)
+      }
+    }
+  })
+
+  // Who may read a record, and how one is written, know nothing of the business plugins that use them (records.md
+  // "Audiences", owner decision 2026-12-11): a plugin's service hands the core an audience, never the reverse.
+  it('record access and the record engine import no plugin service', () => {
+    const files = [join(SRC, 'services', 'record-access.ts'), join(SRC, 'services', 'record-engine.ts'), ...tsFiles(join(SRC, 'services', 'record-engine'))]
+    expect(files.length).toBeGreaterThan(5)
+    for (const file of files) {
+      for (const spec of importsOf(file)) {
+        expect(target(file, spec), `${relative(SRC, file)}: ${spec}`).not.toMatch(/^services\/(.*\/)?plugin|^ports\/plugin/)
       }
     }
   })
@@ -205,11 +221,7 @@ function cyclesIn(edges: Array<[from: string, to: string]>): string[] {
  * untangle it later. No new cycle may appear (a folder joining a listed one is a
  * new cycle too); when one disappears, remove it, so the list only gets shorter.
  */
-const KNOWN_FOLDER_CYCLES: Record<string, string> = {
-  'adapters ⇄ db':
-    'db/index.ts runs the sqlite adapters in DB_INDEX_ADAPTERS while it migrates at startup, and adapters use db/index.ts\'s '
-    + 'connection. To untangle later: run those per-company migrations from the composition root right after initDatabase().',
-}
+const KNOWN_FOLDER_CYCLES: Record<string, string> = {}
 
 /** Value imports between src/ files, as [importing file, imported file] (both src-relative, with extension). */
 function fileEdges(): Array<[from: string, to: string]> {

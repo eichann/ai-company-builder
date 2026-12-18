@@ -46,7 +46,7 @@ import { hasFullAccess } from './access'
 import type { JobService } from './jobs'
 import { companyNow } from './notifications'
 import type { ServiceCreateInput, ServiceRecordWriter } from './record-engine'
-import { aiTurnState, createJobEvents, eventShown, type AiStepStates } from './job-events'
+import { aiTurnState, createJobEvents, eventShown, type AiStepStates, type JobEventDeps } from './job-events'
 import { isSetWatchOccurrence, setWatchCondition, type MinutesReviewId } from './job-set-watch'
 import { madeBefore } from './job-retry'
 
@@ -81,6 +81,14 @@ export interface JobOccurrenceDeps {
   aiStepStates?: AiStepStates
   /** 4b-4 PR2, the set watch: the id of a meeting's 「議事録を確認する」 (absent → a set watch reads nothing). */
   minutesReviewId?: MinutesReviewId
+  /** The responsible person's own 会議 (job-events.ts). Absent → on. */
+  meetingsRunFor?: JobEventDeps['meetingsRunFor']
+  /**
+   * 「使う記録」 (owner decision 2026-12-17, F20): this job's やること for its responsible person does not run while their
+   * やること is off — unless the company marked the job as required (record-switch-work.ts `stops`). Asked before the
+   * server makes it and before a PC run starts (`eventCondition` with `absentToo`). Absent → never stopped.
+   */
+  tasksStopFor?: (companyId: string, userId: string, jobId: string) => boolean
 }
 
 /** Company time `YYYY-MM-DDTHH:MM` in `timeZone` → the UTC instant (ISO). Two passes settle a zone's offset. */
@@ -162,7 +170,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
   const { companyData, transactions, clock, ids } = deps
   const log = deps.log ?? ((message: string) => console.log(message))
   // Event-triggered jobs (stage 4a, services/job-events.ts): the scan the clock runs, the checks before acting.
-  const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, log })
+  const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, meetingsRunFor: deps.meetingsRunFor, log })
 
   /** Write an occurrence notice for the responsible person and the job's creator (if owner / admin now), in the caller's transaction. */
   function notice(companyId: string, handle: CompanyData, kind: NotificationKind, occ: JobOccurrenceRow, job: JobRow | null, actingUserId: string | null, told: Set<string>) {
@@ -225,7 +233,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     const version = handle.jobs.version(job.id, job.approvedVersion)
     if (!version || version.approvedAt === null) return null
     const definition = definitionOf(version)
-    // A shape this build does not know (a newer build approved it, then the server was rolled back): no occurrence.
+    // A stored version this build cannot read (fail closed): no occurrence.
     if (definition === null || (definition.placement !== 'e' && definition.placement !== 'a')) return null
     // An event-triggered job has no slots: its occurrences come from the ledger (`events.scan`).
     if (!isTimeTrigger(definition.trigger)) return null
@@ -305,8 +313,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       const run = occ.runId ? handle.aiRuns.byId(occ.runId) : null
       const version = handle.jobs.version(occ.jobId, occ.jobVersion)
       const pinned = version ? definitionOf(version) : null
-      // A shape this build does not know never comes here (stage 4b-0.5: frozen, left out by the repository before the
-      // limit — never expired, ended or told by this build); `pinned` null is a defence only.
+      // `pinned` null (a stored version this build cannot read: never written by it) is a defence only.
       const overdue = run !== null && pinned !== null && nowMs >= pcRunDeadlineMs(run, pinned)
       const expired = nowMs >= Date.parse(occ.expiresAt)
       const job = handle.jobs.find(occ.jobId)
@@ -347,8 +354,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     }
     // A waiting event occurrence of the PC whose conditions failed (stage 4b-1) ends now rather than at its expiry.
     changed += endFailedEvents(companyId, handle, handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT).filter(o => nowMs < Date.parse(o.expiresAt)), told)
-    // A `due` occurrence whose time ran out (the runner, or a PC, could not take it): expired, and said so. Never a frozen
-    // one (stage 4b-0.5: the repository does not answer it) — its own build decides when it comes back.
+    // A `due` occurrence whose time ran out (the runner, or a PC, could not take it): expired, and said so.
     for (const occ of handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT)) {
       if (nowMs < Date.parse(occ.expiresAt)) continue
       transactions.run(() => {
@@ -408,7 +414,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
         if (clock.nowMs() >= Date.parse(occ.expiresAt)) return end('expired', 'EXPIRED', 'job_expired', job, acting)
         if (!job || !version) return end('held', 'JOB_VERSION_CHANGED', null, job, acting)
         const definition = definitionOf(version)
-        // Not run, not changed: a shape this build does not know is left as it is (its own build runs it).
+        // Not run, not changed: a stored version this build cannot read is left as it is (fail closed).
         if (definition === null || definition.placement !== 'e' || definition.run.kind !== 'operation') return null
         // Stopped after it was made: held, nothing made (D8; a pause holds it too, also on resume).
         if (handle.jobs.stopped()) return end('held', 'COMPANY_STOPPED', null, job, acting)
@@ -433,6 +439,9 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
           const why = events.recheck(handle, occ, definition)
           if (why) return end('skipped', why, null, job, acting)
         }
+        // 「使う記録」 (F20): the responsible person turned やること off and the job is not required — skipped, no occurrence
+        // notice (an event job's chain stops once and is told, as for an absence: they choose the next watched やること).
+        if (deps.tasksStopFor?.(companyId, definition.actingUser, job.id)) return end('skipped', 'RECORD_SWITCH_OFF', null, job, acting)
         // Absent that day (D5): nobody runs it for them.
         const day = dayOf(occ)
         if (handle.tasks.absencesFrom(day).some(a => a.userId === definition.actingUser && a.from <= day && day <= a.until)) {
@@ -497,8 +506,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
    * the job (null: of every job of the company) still `due` is `held` — it never runs, also not after resuming.
    * One a PC is running (B PR 5a) is `held` too and its run ended (`endPcRun`): its token, renew and finish are
    * refused from now on, and resuming or lifting the stop brings neither back. A waiting event occurrence (stage 4a) is
-   * held like any other and its chain stops (owner decision ①). Every one, without a limit (stage 4b-0.5), and a frozen
-   * one (a later build's shape) too — held, its run ended, nothing told (`holdFrozen`).
+   * held like any other and its chain stops (owner decision ①). Every one, without a limit (stage 4b-0.5).
    */
   function holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED'): void {
     const handle = companyData.forCompany(companyId)
@@ -531,9 +539,6 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       }
       if (moved === 0) break
     }
-    // Frozen ones (stage 4b-0.5: a later build's shape) are held as well, all of them, and their runs ended — nothing else:
-    // no notice, no chain stopped (a later build reads them again, as held).
-    for (const runId of handle.jobs.holdFrozen(jobId, code, at)) endPcRun(handle, runId, code, at)
     tell(companyId, told)
   }
 
@@ -573,9 +578,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       }
       return placement.get(key)
     }
-    // A version gone (never: versions are append-only) is left to runOccurrence, which holds it. A shape this build
-    // does not know never takes a place in the batch: the repository leaves it out before the limit (stage 4b-0.5,
-    // frozen); the `unknown` filter here is a defence only.
+    // A version gone (never: versions are append-only) is left to runOccurrence, which holds it. A stored version this
+    // build cannot read (`unknown`, fail closed) is never run here.
     return handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT).filter(o => placementOf(o) !== 'a' && placementOf(o) !== 'unknown').slice(0, limit)
   }
 
@@ -627,6 +631,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       const why = setWatchCondition(handle, definition, responsible, occ)
       if (why) return why
       if (absentToo) {
+        if (deps.tasksStopFor?.(handle.companyId, definition.actingUser, job.id)) return 'RECORD_SWITCH_OFF'
         const day = dayOf(occ)
         if (handle.tasks.absencesFrom(day).some(a => a.userId === definition.actingUser && a.from <= day && day <= a.until)) return 'OWNER_ABSENT'
       }
@@ -645,6 +650,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     if (definition.check.kind === 'source_record' && definition.check.doneMark === 'file_linked'
       && handle.records.linksFrom([recordId]).some(l => l.targetPath !== null)) return 'EVENT_DONE_MARK'
     if (absentToo) {
+      // 「使う記録」 (F20): before a run starts, as the absence — the run would make the responsible person's やること.
+      if (deps.tasksStopFor?.(handle.companyId, definition.actingUser, job.id)) return 'RECORD_SWITCH_OFF'
       const day = dayOf(occ)
       if (handle.tasks.absencesFrom(day).some(a => a.userId === definition.actingUser && a.from <= day && day <= a.until)) return 'OWNER_ABSENT'
     }

@@ -18,7 +18,8 @@ import { createClaudeConnection, CLAUDE_READ_ONLY_TOOLS, type ClaudeConnectionCo
 import { createApiConnection } from '../electron/agents/anthropic-api'
 import { createCodexConnection } from '../electron/agents/codex'
 import type { AgentConnection } from '../electron/agents/connection'
-import { narrowedConnection, turnToolsOf } from '../electron/features/chat/narrowed-turn'
+import { TOMARI_READ_ONLY_TURN } from '../electron/features/tomari/handoff-tool'
+import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from '../electron/features/chat/narrowed-turn'
 import { tomariTurnNarrowing } from '../electron/features/tomari/turn'
 import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { actionToolSpecs, createRecordTools } from '../electron/records/tools'
@@ -96,11 +97,12 @@ test('Claude Code: a read-only turn has only its read and question tools (an all
   connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x', ownTools: 'read' })
   const tomari = options()
   // An allowlist: a tool a newer CLI adds (Monitor, PowerShell …) is not given by default.
-  assert.deepEqual([...tomari.tools].sort(), ['AskUserQuestion', 'Glob', 'Grep', 'Read', 'ToolSearch'])
-  assert.deepEqual(tomari.tools, [...CLAUDE_READ_ONLY_TOOLS])
+  // …and the sub-agent tool, held to its read-only helper (tests/subagents.test.ts).
+  assert.deepEqual([...tomari.tools].sort(), ['Agent', 'AskUserQuestion', 'Glob', 'Grep', 'Read', 'Task', 'ToolSearch'])
+  assert.deepEqual(tomari.tools, [...CLAUDE_READ_ONLY_TOOLS, 'Agent', 'Task'])
   assert.equal(tomari.strictMcpConfig, true, 'the member\'s connectors, .mcp.json and plugins\' MCP servers are not loaded')
   const deny: string[] = tomari.settings.permissions.deny
-  for (const name of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch', 'Skill', 'Task', 'Agent']) assert.ok(deny.includes(name), name)
+  for (const name of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch', 'Skill']) assert.ok(deny.includes(name), name)
   // An ordinary turn keeps everything.
   connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x' })
   const ordinary = options()
@@ -110,11 +112,24 @@ test('Claude Code: a read-only turn has only its read and question tools (an all
   for (const name of ['Write', 'Edit', 'Bash', 'WebFetch', 'Monitor']) assert.ok(!ordinaryDeny.includes(name), name)
 })
 
+test('Claude Code: a files-only turn (a finishing held to its folder, D-N5) writes files but has no shell, web, subagent or Skill', () => {
+  const { connection, options } = claudeCapture()
+  connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x', ownTools: 'files' })
+  const held = options()
+  assert.deepEqual([...held.tools].sort(), ['AskUserQuestion', 'Edit', 'Glob', 'Grep', 'MultiEdit', 'Read', 'ToolSearch', 'Write'])
+  assert.equal(held.strictMcpConfig, true)
+  const deny: string[] = held.settings.permissions.deny
+  for (const name of ['Bash', 'BashOutput', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch', 'Skill', 'Task', 'Agent', 'NotebookEdit']) assert.ok(deny.includes(name), name)
+  for (const name of ['Write', 'Edit', 'MultiEdit']) assert.ok(!deny.includes(name), name)
+})
+
 test('Codex and the API key refuse a turn without their own tools instead of running with them', () => {
   const codex = createCodexConnection({ getCodexPath: () => '/none', getShellEnv: () => ({}) } as unknown as Parameters<typeof createCodexConnection>[0])
   assert.throws(() => codex.createChatModel({ ownTools: 'read' }), /not supported/)
+  assert.throws(() => codex.createChatModel({ ownTools: 'files' }), /not supported/)
   const api = createApiConnection({ getApiKey: () => 'k' })
   assert.throws(() => api.createChatModel({ ownTools: 'read' }), /not supported/)
+  assert.throws(() => api.createChatModel({ ownTools: 'files' }), /not supported/)
 })
 
 // ─── The connection every とまり request passes ──────────────────────────────────────────────
@@ -223,8 +238,8 @@ function fakeAccess(answer: (method: string, path: string, body?: unknown) => un
 
 // At the member's request, or ending the record (an AI's own ending too).
 const AT_REQUEST = ['task__complete', 'task__cancel', 'task__accept', 'task__retitle', 'records_undo', 'reply_request__ai_close']
-// Taking a person, or telling anyone (a prepared やること handed to its assignee, a new due told to the requester).
-const NAMES_PERSON = ['task__assign', 'task__request_review', 'task__finish_prep', 'task__hand_over', 'task__set_due']
+// Taking a person, or telling anyone (a prepared やること handed to its assignee).
+const NAMES_PERSON = ['task__assign', 'task__request_review', 'task__finish_prep', 'task__hand_over']
 
 test('とまり\'s record tools: no action at the member\'s request, no undo, no action that takes a person', async () => {
   const tomari = await createRecordTools(fakeAccess().access, undefined, { tools: TOMARI_TOOLS })
@@ -234,6 +249,52 @@ test('とまり\'s record tools: no action at the member\'s request, no undo, no
   // An ordinary consultation the member started keeps them.
   const ordinary = (await createRecordTools(fakeAccess().access)).specs.map(s => s.name)
   for (const name of [...AT_REQUEST, ...NAMES_PERSON]) assert.ok(ordinary.includes(name), name)
+})
+
+test('期限を変える from とまり: only a やること the member asked for and holds, and it is no one else\'s turn; nothing else that tells someone is added', async () => {
+  const ME = 'user-me'
+  const run = async (record: Record<string, unknown> | null, options: { memberId?: string | null } = {}) => {
+    const { access, calls } = fakeAccess((method, path) => (method === 'GET' && path === '/item/task-abcdef12' ? (record ? { record } : undefined) : { ok: true }))
+    const tools = await createRecordTools(access, undefined, { tools: TOMARI_TOOLS, memberId: ME, ...options })
+    const answer = JSON.parse(await tools.execute('task__set_due', { id: 'task-abcdef12', expectedVersion: 3, due: '2026-12-15' }))
+    return { answer, wrote: calls.filter(c => c.method !== 'GET').map(c => [c.path, c.body]) }
+  }
+  const record = (fields: Record<string, unknown>, version = 3) => ({ id: 'task-abcdef12', type: 'task', version, fields })
+  const own = { requested_by: ME, assignee: ME, next_actor: ME }
+  assert.deepEqual((await run(record(own))).wrote, [['/item/task-abcdef12/actions/set_due', { expectedVersion: 3, args: { due: '2026-12-15' } }]])
+  assert.equal((await run(record({ requested_by: ME, assignee: ME }))).wrote.length, 1)
+  for (const [why, fields] of [
+    ['asked by someone else', { ...own, requested_by: 'user-other' }], ['held by someone else', { ...own, assignee: 'user-other' }],
+    ['someone else\'s turn', { ...own, next_actor: 'user-reviewer' }], ['no requester named', { ...own, requested_by: null }],
+  ] as const) {
+    const { answer, wrote } = await run(record(fields))
+    assert.equal(answer.code, 'OTHERS_NOT_HERE', why)
+    assert.deepEqual(wrote, [], why)
+  }
+  // Nobody known to be signed in, a record that moved on, one not readable: nothing is written.
+  assert.deepEqual((await run(record({ ...own, requested_by: null, assignee: null, next_actor: null }), { memberId: null })).wrote, [])
+  const moved = await run(record(own, 4))
+  assert.deepEqual([moved.answer.code, moved.wrote], ['VERSION_CONFLICT', []])
+  assert.deepEqual((await run(null)).wrote, [])
+  // Only in a turn the member started.
+  const { access } = fakeAccess()
+  const unattended = await createRecordTools({ ...access, memberTurn: false }, undefined, { tools: TOMARI_TOOLS, memberId: ME })
+  assert.ok(!unattended.specs.some(s => s.name === 'task__set_due'))
+  // Nor when the token is renewed (no longer that turn) while the record is read.
+  const renewed = fakeAccess(() => { renewed.access.memberTurn = false; return { record: record(own) } })
+  await (await createRecordTools(renewed.access, undefined, { tools: TOMARI_TOOLS, memberId: ME })).execute('task__set_due', { id: 'task-abcdef12', expectedVersion: 3, due: '2026-12-15' })
+  assert.deepEqual(renewed.calls.filter(c => c.path.startsWith('/item/')).map(c => c.method), ['GET'])
+  // Of what tells someone, this one alone is added.
+  const tomari = await createRecordTools(fakeAccess().access, undefined, { tools: TOMARI_TOOLS, memberId: ME })
+  assert.deepEqual(tomari.specs.filter(s => 'ownRecordOnly' in s).map(s => s.name), ['task__set_due'])
+  // A company's own action that also hands the record to the next person (whom the engine tells) is not given.
+  const task = TYPES.find(t => t.name === 'task')!
+  const given = (handTo: string | null) => actionToolSpecs([{ ...task, actions: { set_due: { ...task.actions.set_due, handTo } } }], { askedTurn: true, tools: TOMARI_TOOLS }).some(s => s.name === 'task__set_due')
+  assert.deepEqual([given(null), given('reviewer')], [true, false])
+  // An ordinary consultation is as before: no look first.
+  const { access: plain, calls } = fakeAccess()
+  await (await createRecordTools(plain, undefined, { memberId: ME })).execute('task__set_due', { id: 'task-abcdef12', expectedVersion: 3, due: '2026-12-15' })
+  assert.ok(!calls.some(c => c.path === '/item/task-abcdef12') && calls.some(c => c.path.endsWith('/actions/set_due')))
 })
 
 test('とまり gets no action that takes a person even when it tells nobody (a company\'s own type)', () => {
@@ -372,4 +433,64 @@ test('tomari_requests_list: titles read again now, unreadable records only count
   // Nobody signed in (or the file unreadable): nothing.
   const none = createTomariTools({ store: { read: () => null }, consultationTitle: () => null }, 'co', access)
   assert.ok(JSON.parse(await none.execute('tomari_requests_list', {})).error)
+})
+
+test('［まとめを聞く］\'s turn only reads: a read token, no member turn, and the narrowed tools are told so; any other turn as before', async () => {
+  const seen: Array<{ scope: string; memberTurn?: boolean; readOnly?: boolean }> = []
+  const open = async (memberMessageId: string | null) => {
+    const { access } = fakeAccess()
+    const contexts: Array<{ readOnly: boolean }> = []
+    const own = tomariTurnNarrowing({ isTomari: id => id === TOMARI, isHanded: () => false, reads: () => [] })
+    const spy: TurnNarrowing = { turnOf: id => { const t = own.turnOf(id); return t && { ...t, reads: (c, context) => { contexts.push(context); return t.reads?.(c, context) ?? [] } } } }
+    const deps = {
+      narrowing: spy,
+      records: { openTurnFor: async (_c: string, opts: { scope: string; memberTurn?: boolean }) => { seen.push({ scope: opts.scope, ...(opts.memberTurn ? { memberTurn: true } : {}) }); return { access } } },
+      history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
+    } as unknown as ChatServerConfigDeps
+    await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', conversationId: TOMARI, agent: 'claude-code', actions: true, memberTurn: true, memberMessageId })
+    seen[seen.length - 1].readOnly = contexts[0]?.readOnly
+  }
+  await open('ts-msg-turn-1')
+  await open('msg-turn-1')
+  await open(null)
+  assert.deepEqual(seen, [
+    { scope: 'read', readOnly: true },
+    { scope: 'act', memberTurn: true, readOnly: false },
+    { scope: 'act', memberTurn: true, readOnly: false },
+  ])
+  // A narrowing that throws while asked counts as read only (narrower, never wider).
+  assert.equal(narrowedReadOnly({ turnOf: () => ({ tools: TOMARI_TOOLS, refusedFor: () => null, readOnlyFor: () => { throw new Error('x') } }) }, TOMARI, 'm1'), true)
+})
+
+test('［まとめを聞く］\'s turn as main wires it: とまり\'s own tools there refuse to hand on or pass on, and no card proposes asking or telling anyone', async () => {
+  const handedOff: string[] = []
+  const relayed: string[] = []
+  const wired = tomariTurnNarrowing({
+    isTomari: id => id === TOMARI, isHanded: () => false, reads: () => [],
+    handoff: { store: { forSignedIn: () => ({ read: () => null }) as never }, handoffs: { handOff: (_h, input) => { handedOff.push(input.requestId); return { ok: true, outcome: 'accepted', waiting: false, wait: null } } }, shown: async () => true },
+    relay: { relay: { forTurn: () => ({ tell: () => { relayed.push('x'); return { status: 'waiting', relayId: 'r1' } } }) } as never, store: { read: () => null }, consultationTitle: () => null },
+  })
+  const make = async (memberMessageId: string) => {
+    const { access } = fakeAccess()
+    const deps = {
+      narrowing: wired, records: { openTurnFor: async () => ({ access }) }, history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
+    } as unknown as ChatServerConfigDeps
+    const made = await createChatServerConfig(deps).createRecordTools!({
+      companyId: 'co', conversationId: TOMARI, agent: 'claude-code', actions: true, memberTurn: true, memberMessageId,
+      ownWords: { kind: 'own-words', texts: ['見積もりの相談に、税込でと伝えて'] }, onAppCard: () => {},
+    })
+    assert.ok(made && !('unavailable' in made))
+    return made
+  }
+  const summing = await make('ts-msg-g')
+  const names = summing.specs.map(s => s.name)
+  assert.ok(!names.includes('records_propose_ask') && !names.includes('nudge_propose') && !names.includes('nudge_text_draft'), 'no card proposing to ask or tell anyone')
+  const handOff = JSON.parse(await summing.execute('tomari_hand_off', { title: 'A社', message: 'A社を調べて', folder: null }))
+  const tell = JSON.parse(await summing.execute('tomari_relay_tell', { consultationId: 'est', words: '税込で', naming: '見積もり' }))
+  assert.equal(handOff.error, TOMARI_READ_ONLY_TURN)
+  assert.equal(tell.error, TOMARI_READ_ONLY_TURN)
+  assert.deepEqual([handedOff, relayed], [[], []])
+  // An ordinary turn keeps them.
+  const ordinary = (await make('msg-1')).specs.map(s => s.name)
+  assert.ok(ordinary.includes('records_propose_ask') && ordinary.includes('tomari_hand_off'))
 })

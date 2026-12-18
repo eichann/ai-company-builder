@@ -1,4 +1,4 @@
-// The new 受け箱 on the real main screen (skill-layout-ui.html, frame=destinations, inbox=1, `decide`; notifications.md
+// The new 受け箱 on the real main screen (skill-layout-ui.html, inbox=1, `decide`; notifications.md
 // "The new 受け箱"). Guards: with the switch on, 受け箱 is 決めること (one line a row, opening the card today's screens open)
 // and お知らせ (today's 受け箱 as it is: nothing of it lost); ⑦'s mark reaches the やること row by record id; an older server
 // and the switch turned off give today's screens; off line keeps what was shown with its time; nothing left = 決めることは
@@ -11,7 +11,7 @@ const inboxPlace = (page: Page) => strip(page).locator('[data-destination="inbox
 const decideList = (page: Page) => page.locator('[data-inbox-place="decide"]')
 
 test('switch on: 決めること one line a row, an approval opens its card, お知らせ is today\'s 受け箱, ⑦\'s mark on the やること row', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', tasks: '1', decide: '1' })
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1' })
   await expect(inboxPlace(page).locator('[data-decide-count]')).toHaveText('3')
   await inboxPlace(page).click()
   const list = decideList(page)
@@ -66,7 +66,7 @@ test('switch on: 決めること one line a row, an approval opens its card, お
 })
 
 test('the switch turned off in the member\'s menu gives today\'s screens back at once', async ({ page }) => {
-  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', tasks: '1', decide: '1' })
+  await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1' })
   await inboxPlace(page).click()
   await expect(decideList(page)).toBeVisible()
   await page.getByRole('button', { name: 'あなたのメニュー' }).click()
@@ -76,7 +76,7 @@ test('the switch turned off in the member\'s menu gives today\'s screens back at
   await expect(decideList(page)).toHaveCount(0)
   await expect(page.locator('[data-inbox-place="inbox"]')).toBeVisible()
   await expect(inboxPlace(page).locator('[data-inbox-waiting]')).toHaveText('1')
-  expect(await page.evaluate(() => localStorage.getItem('newInbox:demo'))).toBeNull()
+  expect(await page.evaluate(() => localStorage.getItem('newInbox:demo'))).toBe('off')
   await strip(page).locator('[data-destination="tasks"]').click()
   await expect(page.locator('[data-list-group]')).toHaveCount(0)
 
@@ -93,7 +93,7 @@ test('the switch turned off in the member\'s menu gives today\'s screens back at
 })
 
 test('an older server without 決めること: today\'s 受け箱 and やること, without a word', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', tasks: '1', decide: 'old' })
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: 'old' })
   await inboxPlace(page).click()
   await expect(page.locator('[data-inbox-place="inbox"]')).toBeVisible()
   await expect(decideList(page)).toHaveCount(0)
@@ -106,11 +106,11 @@ test('an older server without 決めること: today\'s 受け箱 and やるこ�
 })
 
 test('nothing to decide says so; off line keeps the rows with the time they were read', async ({ page }) => {
-  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: 'empty' })
+  await openPreview(page, 'skill-layout', { inbox: '1', decide: 'empty' })
   await inboxPlace(page).click()
   await expect(decideList(page).locator('[data-decide-empty]')).toContainText('決めることはありません')
 
-  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1' })
+  await openPreview(page, 'skill-layout', { inbox: '1', decide: '1' })
   await inboxPlace(page).click()
   await expect(decideList(page).locator('[data-decide-row]')).toHaveCount(3)
   await page.evaluate(() => (window as unknown as { __acbLayout: { goOffline: () => void } }).__acbLayout.goOffline())
@@ -119,7 +119,7 @@ test('nothing to decide says so; off line keeps the rows with the time they were
 })
 
 test('a record 決めること shows is left out of お知らせ, and opening it from 決めること reads its notices there too', async ({ page }) => {
-  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: 'notice' })
+  await openPreview(page, 'skill-layout', { inbox: '1', decide: 'notice' })
   await inboxPlace(page).click()
   const list = decideList(page)
   await list.getByRole('tab', { name: /お知らせ/ }).click()
@@ -131,7 +131,7 @@ test('a record 決めること shows is left out of お知らせ, and opening it
 })
 
 test('とまり (気づき, the box, 頼んだこと) is drawn once above the tabs, the same under 決めること and お知らせ', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1', insights: '1', tomari: '1' })
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: '1', insights: '1', tomari: '1' })
   await inboxPlace(page).click()
   const list = decideList(page)
   const once = async () => {
@@ -152,7 +152,7 @@ test('とまり (気づき, the box, 頼んだこと) is drawn once above the ta
 })
 
 test('お知らせ is one plain list: no second heading, no あなた待ち, no kinds — and a stop 決めること does not show stays reachable there', async ({ page }) => {
-  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1', stop: '1' })
+  await openPreview(page, 'skill-layout', { inbox: '1', decide: '1', stop: '1' })
   await inboxPlace(page).click()
   const list = decideList(page)
   await list.getByRole('tab', { name: /お知らせ/ }).click()
@@ -184,7 +184,7 @@ test('お知らせ is one plain list: no second heading, no あなた待ち, no 
 })
 
 test('お知らせ is what happened, one line each: no due coming up, a settled notice gone by itself, a row opens its home; the switch off shows today\'s', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1', more: '1' })
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: '1', more: '1' })
   await inboxPlace(page).click()
   const list = decideList(page)
   await list.getByRole('tab', { name: /お知らせ/ }).click()
@@ -214,7 +214,7 @@ test('お知らせ is what happened, one line each: no due coming up, a settled 
   expectNoPageErrors(state)
 
   // The switch off: today's 受け箱 exactly, 明日が期限 included, its two counts on the title bar.
-  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', more: '1' })
+  await openPreview(page, 'skill-layout', { inbox: '1', more: '1' })
   await inboxPlace(page).click()
   await expect(page.locator('[data-inbox-place="inbox"] [data-inbox-row="record:task-due0001"]')).toBeVisible()
   await expect(page.locator('[data-inbox-button] [data-inbox-news]')).toBeVisible()
@@ -223,7 +223,7 @@ test('お知らせ is what happened, one line each: no due coming up, a settled 
 
 test('without 決めること (an older server) or with the switch off, 受け箱 keeps today\'s heading, あなた待ち, kinds and とまり inside', async ({ page }) => {
   for (const decide of ['old', undefined]) {
-    await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', insights: '1', tomari: '1', stop: '1', ...(decide ? { decide } : {}) })
+    await openPreview(page, 'skill-layout', { inbox: '1', insights: '1', tomari: '1', stop: '1', ...(decide ? { decide } : {}) })
     await inboxPlace(page).click()
     const today = page.locator('[data-inbox-place="inbox"]')
     await expect(today.getByRole('heading', { name: '受け箱' })).toBeVisible()
@@ -237,46 +237,83 @@ test('without 決めること (an older server) or with the switch off, 受け�
 })
 
 // 「AI が済ませたもの」 (decide-list.md "What the AI dealt with by itself"): a quiet entry under 決めること with the count; open,
-// one line a row with why; 「決めることに戻す」 sends the type's own 「やることにする」 at the listed version and the row goes;
-// a row without such an action has no button; a server without it (404) shows no entry at all.
+// one line a row with why; each row's button is what the server listed — 「決めることに戻す」 sends the type's own 「やることにする」
+// at the listed version, 「返事が要る」 (inbox.md "返事が要る") asks for a 返事のお願い at the listed version, and its line offers
+// ［連絡を開く］ and ［取り消す］ (the 返事のお願い's 返事をしない at the version the press answered); a row whose action this app does
+// not know has no button; a server without it (404) shows no entry at all.
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls)
 
 test('「AI が済ませたもの」: the entry under 決めること opens the rows; 決めることに戻す sends やることにする at the listed version', async ({ page }) => {
-  const state = await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1' })
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: '1' })
   await inboxPlace(page).click()
   const list = decideList(page)
   const entry = list.locator('[data-ai-done-entry]')
-  await expect(entry).toHaveText(/AI が済ませたもの\s*3件/)
+  await expect(entry).toHaveText(/AI が済ませたもの\s*4件/)
   await expect(list.locator('[data-ai-done-row]')).toHaveCount(0)
   await entry.click()
-  await expect(list.locator('[data-ai-done-row]')).toHaveCount(3)
+  await expect(list.locator('[data-ai-done-row]')).toHaveCount(4)
   await expect(list.locator('[data-ai-done-row="interaction-ad0001"]')).toContainText('やることにしないと判断')
   await expect(list.locator('[data-ai-done-row="interaction-ad0002"]')).toContainText('返事は要らないと判断')
   await expect(list.locator('[data-ai-done-row="interaction-ad0003"]')).toContainText('メルマガ・一斉送信')
-  // 対応済み has no person action that puts it back: no button.
-  await expect(list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]')).toHaveCount(0)
+  await expect(list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]')).toHaveText('返事が要る')
+  // A put-back this app does not know: no button.
+  await expect(list.locator('[data-ai-done-row="interaction-ad0004"] [data-ai-done-put-back]')).toHaveCount(0)
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-ai-done.png` })
 
   await list.locator('[data-ai-done-row="interaction-ad0001"] [data-ai-done-put-back]').click()
   await expect(list.locator('[data-ai-done-said]')).toContainText('決めることに戻しました')
   await expect(list.locator('[data-ai-done-row="interaction-ad0001"]')).toHaveCount(0)
-  await expect(entry).toHaveText(/2件/)
+  await expect(entry).toHaveText(/3件/)
   const acts = (await calls(page)).filter(c => c.name === 'actOnTask')
   expect(acts.map(c => c.args)).toEqual([['demo', 'interaction-ad0001', { action: 'take_up', expectedVersion: 2 }]])
   expectNoPageErrors(state)
 })
 
+test('「AI が済ませたもの」: 返事が要る makes a 返事のお願い at the listed version; its line offers the contact and takes it back', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: '1' })
+  await inboxPlace(page).click()
+  const list = decideList(page)
+  await list.locator('[data-ai-done-entry]').click()
+  await list.locator('[data-ai-done-row="interaction-ad0002"] [data-ai-done-put-back]').click()
+  const said = list.locator('[data-ai-done-said]')
+  await expect(said).toContainText('返事のお願いにしました。AI が下書きを用意します')
+  await expect(list.locator('[data-ai-done-row="interaction-ad0002"]')).toHaveCount(0)
+  expect((await calls(page)).filter(c => c.name === 'markNeedsReply').map(c => c.args)).toEqual([['demo', 'interaction-ad0002', 2]])
+  await expect(said.locator('[data-ai-done-open-contact]')).toBeVisible()
+  await said.locator('[data-ai-done-undo]').click()
+  // While the undo runs, no other row can be pressed (its answer must not land on another press's line).
+  await expect(list.locator('[data-ai-done-row="interaction-ad0003"] [data-ai-done-put-back]')).toBeDisabled()
+  await expect(said).toContainText('返事のお願いを取り消しました')
+  await expect(list.locator('[data-ai-done-row="interaction-ad0003"] [data-ai-done-put-back]')).toBeEnabled()
+  await expect(said.locator('[data-ai-done-undo]')).toHaveCount(0)
+  const acts = (await calls(page)).filter(c => c.name === 'actOnTask')
+  expect(acts.map(c => c.args)).toEqual([['demo', 'reply_request-ad0002', { action: 'drop', expectedVersion: 1, note: '返事が要るを取り消しました' }]])
+  expectNoPageErrors(state)
+})
+
 test('「AI が済ませたもの」 is not there with the switch off, nor on a server without it (404)', async ({ page }) => {
-  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1', aidone: 'old' })
+  await openPreview(page, 'skill-layout', { inbox: '1', decide: '1', aidone: 'old' })
   await inboxPlace(page).click()
   await expect(decideList(page).locator('[data-decide-row]')).toHaveCount(3)
   await expect(page.locator('[data-ai-done]')).toHaveCount(0)
 
-  await openPreview(page, 'skill-layout', { frame: 'destinations', inbox: '1', decide: '1' })
+  await openPreview(page, 'skill-layout', { inbox: '1', decide: '1' })
   await inboxPlace(page).click()
   await expect(decideList(page).locator('[data-ai-done-entry]')).toBeVisible()
   await page.getByRole('button', { name: 'あなたのメニュー' }).click()
   await page.getByRole('menuitemcheckbox', { name: /新しい受け箱/ }).click()
   await expect(page.locator('[data-ai-done]')).toHaveCount(0)
   await expect(page.locator('[data-inbox-place="inbox"]')).toBeVisible()
+})
+
+test('決めること shows the member\'s outside works still moving or waiting for a person, never a finished one (memo 67)', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: '1', outside: '1' })
+  await inboxPlace(page).click()
+  const works = decideList(page).getByRole('region', { name: '外から届いた仕事' })
+  await expect(works.locator('li')).toHaveCount(2)
+  await expect(works).toContainText('T-101')
+  await expect(works).toContainText('AI が途中で止まりました')
+  await expect(works).not.toContainText('T-103')
+  await expect(works.getByRole('button', { name: '片付ける' })).toHaveCount(1)
+  expectNoPageErrors(state)
 })

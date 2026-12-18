@@ -73,6 +73,16 @@ describe('watch generations are additive', () => {
       plugin_step_requests: [', done_by_job TEXT'],
       record_ai_tokens: [', member_turn INTEGER', ', asked_closes INTEGER NOT NULL DEFAULT 0'],
       record_ledger: [', asked_by TEXT'],
+      // records.md "Audiences".
+      records: [', audience_id TEXT'],
+      // identity.md "Approving": the two groups as proposed.
+      identity_proposals: [', members_seen TEXT'],
+      // identity.md "The mark": whether a member joined carrying the mark.
+      identity_members: [', marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
+      // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
+      outbound_mails: [', receipt_id TEXT'],
+      // inbox.md "A meeting time settled by her reply": who wrote each mail that came in (a digest).
+      inbox_messages: [', from_digest TEXT'],
     }
     const withoutLater = (o: { name: string; sql: string | null }) => (LATER_COLUMNS[o.name] && o.sql ? LATER_COLUMNS[o.name].reduce((s, c) => s.replace(c, ''), o.sql) : o.sql)
     const changed = once.filter(o => before.some(b => b.name === o.name) && !before.some(b => b.name === o.name && b.sql === withoutLater(o)))

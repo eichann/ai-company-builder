@@ -13,6 +13,7 @@ import { useWritingStyle } from '../hooks/useWritingStyle'
 import { writingCheckOffered } from '../writingStyle'
 import { WritingStyleSection } from './WritingStyleSection'
 import { Dialog } from '../../../shared/ui/Dialog'
+import { BUILTIN_CONNECTORS } from '../../../../../shared/core/builtin-connectors'
 
 interface Props {
   companyId: string
@@ -84,7 +85,15 @@ export function ConnectToolsScreen({ companyId, firstRun = false, onOpenService 
       )}
       {tools.loaded && (view.google || view.slack) && (
         <div ref={writing.loadRef}>
-          {writingCheckOffered(writing.status) && <WritingStyleSection writing={writing} status={writing.status} />}
+          {writingCheckOffered(writing.status) && (
+            <WritingStyleSection
+              writing={writing}
+              status={writing.status}
+              allowBusy={tools.busy || tools.waiting}
+              // Only a server that knows Slack's search permission offers it (an older one answers no `ownHistory`).
+              onAllowHistory={tools.slack?.ownHistory ? connectorId => { if (connectorId === BUILTIN_CONNECTORS.slack.id) void tools.addSlackHistory() } : undefined}
+            />
+          )}
         </div>
       )}
       {tools.message && <p role="status" className="text-small leading-relaxed text-zinc-600 dark:text-zinc-300">{tools.message}</p>}

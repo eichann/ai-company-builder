@@ -354,10 +354,12 @@ export function boundedShelfPrompt(text: string): string {
 }
 
 /** What goes with the system prompt: the places' instruction texts, and the rule files for an agent that does not load them. */
-export function shelfInstructionsPrompt(input: { company?: string; department?: { folder: string; text: string }; ruleFiles?: readonly string[] }): string {
+export function shelfInstructionsPrompt(input: { company?: string; department?: { folder: string; text: string }; departments?: ReadonlyArray<{ folder: string; text: string }>; ruleFiles?: readonly string[] }): string {
   const parts: string[] = []
   if (input.company) parts.push(`## 会社の指示\n\n${input.company}`)
-  if (input.department) parts.push(`## 部署（${input.department.folder}）の指示\n\n${input.department.text}`)
+  for (const department of [...(input.department ? [input.department] : []), ...(input.departments ?? [])]) {
+    parts.push(`## 部署（${department.folder}）の指示\n\n${department.text}`)
+  }
   if (input.ruleFiles?.length) parts.push(`## 会社の決まり\n\n次のファイルに会社の決まりがあります。関係する作業の前に読んで従ってください。\n${input.ruleFiles.map(f => `- ${f}`).join('\n')}`)
   return parts.join('\n\n')
 }

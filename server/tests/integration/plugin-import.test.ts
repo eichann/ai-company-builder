@@ -230,6 +230,32 @@ describe('runs, stops and connections', () => {
     expect((await first).ok).toBe(true)
   })
 
+  it('the plugin turned off while an object of a page is read: nothing of it is written (follow-up round 3)', async () => {
+    fake.changeDealOutside('1000000002', { hs_next_step: '止めた後の一歩' })
+    const real = way.send.bind(way)
+    let fired = false
+    way.send = async (req) => {
+      const r = await real(req)
+      // The first object's own get (its links): the last answer awaited before it is written.
+      if (!fired && req.method === 'GET' && /\/deals\/\d+/.test(req.path)) {
+        fired = true
+        db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
+      }
+      return r
+    }
+    const ledger = db.prepare('SELECT COUNT(*) AS n FROM record_ledger WHERE company_id = ?').get(CO).n
+    try {
+      const r = await services.pluginImport.run(owner, 'sample-sales')
+      expect(fired).toBe(true)
+      expect(r.ok && r.value.status).not.toBe('done')
+      expect(db.prepare('SELECT COUNT(*) AS n FROM record_ledger WHERE company_id = ?').get(CO).n).toBe(ledger)
+      expect(JSON.stringify(deals())).not.toContain('止めた後の一歩')
+    } finally {
+      way.send = real
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
+    }
+  })
+
   it('a stop between requests ends the run: nothing more is sent', async () => {
     fake.faults.delayMs = 20
     const run = services.pluginImport.run(owner, 'sample-sales')
@@ -358,6 +384,31 @@ describe('runs, stops and connections', () => {
     const tools = (await services.plugins.aiTools(owner, 'act')).value.plugins
     expect(tools.map((p: Json) => p.id)).toEqual(['sample-sales'])
     expect((await services.plugins.setEnabled(owner, 'sample-leads', { enabled: false })).ok).toBe(true)
+  })
+
+  it('the plugin turned off while a new connection\'s account is read: the account is not bound (stillWrites)', async () => {
+    const kept = db.prepare("SELECT connection_id, account_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-hub'").get(CO)
+    expect(services.pluginImport.renewConnection(owner, 'sample-hub').ok).toBe(true)
+    const real = way.send.bind(way)
+    let fired = false
+    way.send = async (req) => {
+      const r = await real(req)
+      if (!fired && /\/account-info\//.test(req.path)) {
+        fired = true
+        db.prepare("UPDATE plugin_installs SET enabled = 0 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
+      }
+      return r
+    }
+    try {
+      const r = await services.pluginImport.run(owner, 'sample-sales')
+      expect(fired).toBe(true)
+      expect(r.ok && r.value.status).toBe('stopped')
+      expect(db.prepare("SELECT account_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-hub'").get(CO).account_id).toBeNull()
+    } finally {
+      way.send = real
+      db.prepare("UPDATE plugin_installs SET enabled = 1 WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
+      db.prepare("UPDATE plugin_installs SET connection_id = ?, account_id = ? WHERE company_id = ? AND plugin_id IN ('sample-hub', 'sample-sales')").run(kept.connection_id, kept.account_id, CO)
+    }
   })
 
   it('the records switch off: no import', async () => {

@@ -2,6 +2,7 @@
 // (`shared/types/decide-list.ts`), used by main (the read), the 受け箱 (features/decide) and the やること list (⑦'s mark).
 import { AI_DONE_DAYS, AI_DONE_MAX, AI_DONE_WHYS, COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS, DECIDE_MAX, type AiDoneWhy, type ComeBack } from '../../shared/core/decide-list'
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
+import type { InboxNeedsReplyResult } from '../../shared/types/inbox'
 
 /**
  * A mark on a row of the member's やること, handed in from outside the task list (AppShell: ⑦ 「戻ってきた仕事」, read from
@@ -27,6 +28,20 @@ export type DecideState =
   | { status: 'ready'; answer: DecideListAnswer; checkedAt: string; failed?: true }
 
 export const DECIDE_NONE: DecideState = { status: 'none' }
+
+/**
+ * 頼まれごと have a place in 決めること now: it answered the question (`?include=handed`). Without that answer (an older
+ * server, nothing read yet) a member who turned やること off still sees the list: nothing asked of them is missed.
+ */
+export const decideTakesHanded = (s: DecideState): boolean => s.status === 'ready' && s.answer.handed !== undefined
+
+/** 「12/15まで」 from a due (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`): what a 頼まれごと row says of its 期限. */
+export function dueWords(due: string | null): string | null {
+  const m = due ? /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(due) : null
+  if (!m) return null
+  const day = `${Number(m[2])}/${Number(m[3])}`
+  return m[4] ? `${day} ${Number(m[4])}:${m[5]}まで` : `${day}まで`
+}
 
 /** Today's 受け箱 stands in for the new one: the server has no 決めること, or none for this member here. */
 export const fallsBackToToday = (s: DecideState): boolean => s.status === 'off' || s.status === 'unsupported'
@@ -66,7 +81,13 @@ export function decideAnswerOf(data: unknown): DecideListAnswer | null {
   if (!x || typeof x !== 'object' || typeof x.available !== 'boolean' || !Array.isArray(x.items) || typeof x.total !== 'number' || typeof x.checkedAt !== 'string') return null
   const items = x.items.slice(0, DECIDE_MAX).map(itemOf).filter((i): i is DecideItemView => i !== null)
   const coverage = Array.isArray(x.coverage) && x.coverage.includes('items_cap') ? ['items_cap' as const] : []
-  return { available: x.available, items, total: Math.max(items.length, Math.floor(x.total)), coverage, checkedAt: x.checkedAt.slice(0, 40) }
+  // `handed` only from a server that knows the question (`?include=handed`): its absence says 頼まれごと are not here.
+  const handed = x.handed as { total?: unknown } | undefined
+  const handedTotal = handed && typeof handed === 'object' && typeof handed.total === 'number' && handed.total >= 0 ? Math.floor(handed.total) : null
+  return {
+    available: x.available, items, total: Math.max(items.length, Math.floor(x.total)), coverage, checkedAt: x.checkedAt.slice(0, 40),
+    ...(handedTotal !== null ? { handed: { total: handedTotal } } : {}),
+  }
 }
 
 /** What one read gave (null: no answer at all — off line, no session, a time-out). */
@@ -133,7 +154,7 @@ export function decideLine(i: DecideItemView): string {
     switch (i.kind) {
       case 'reply_needed': return '返事が要ります'
       case 'unsorted': return i.detail === 'department' ? '部署あての連絡です。まだだれも引き受けていません' : '仕分けできませんでした。確かめてください'
-      case 'asked': return i.detail === 'review' ? '確かめてください' : '引き受けるか決めてください'
+      case 'asked': return i.detail === 'review' ? '確かめてください' : i.detail === 'handed' ? '頼まれています' : '引き受けるか決めてください'
       case 'approval': return i.detail === 'sent_back' ? '差し戻されました' : '承認のお願いです'
       case 'minutes_proposals': return '議事録の宿題の案があります'
       case 'came_back': return i.back ? COME_BACK_WORDS[i.back] : ''
@@ -162,7 +183,8 @@ function aiDoneItemOf(raw: unknown): AiDoneItemView | null {
   const version = typeof x.version === 'number' && Number.isInteger(x.version) && x.version > 0 ? x.version : null
   if (!recordId || !why || !title || !at || version === null || x.key !== `record:${recordId}`) return null
   const out: AiDoneItemView = { key: `record:${recordId}`, recordId, title, why, at, version }
-  if (x.putBack === 'take_up') out.putBack = 'take_up'
+  // Only what this app knows how to send (a newer server may add one: the row then shows without a button).
+  if (x.putBack === 'take_up' || x.putBack === 'needs_reply') out.putBack = x.putBack
   return out
 }
 
@@ -188,6 +210,39 @@ export const AI_DONE_WORDS: Record<AiDoneWhy, string> = {
   automated: '自動で送られたもの',
   set_aside: 'やることにしないと判断',
   no_reply: '返事は要らないと判断',
+  source_gone: '元の連絡が見つかりませんでした',
+}
+
+/** The button of a row, by what it sends. */
+export const AI_DONE_PUT_BACK_LABELS: Record<NonNullable<AiDoneItemView['putBack']>, string> = {
+  take_up: '決めることに戻す',
+  needs_reply: '返事が要る',
+}
+
+// ── 「返事が要る」 (`POST …/inbox/items/:id/needs-reply`; inbox.md "返事が要る") ──────────────────────────────────────
+
+/** What main answers for a press: the 返事のお願い made, or the server's refusal (its `code`; `replyRequestId` only on ALREADY_MADE). */
+export type NeedsReplyAnswer =
+  | { success: true; result: InboxNeedsReplyResult }
+  | { success: false; offline: boolean; code: string | null; error: string; replyRequestId?: string }
+
+/** The server's answer read strictly (null: not its shape). */
+export function needsReplyResultOf(data: unknown): InboxNeedsReplyResult | null {
+  const x = data as Record<string, unknown> | null
+  if (!x || typeof x !== 'object') return null
+  if (typeof x.interactionId !== 'string' || !RECORD_ID.test(x.interactionId)) return null
+  if (typeof x.replyRequestId !== 'string' || !RECORD_ID.test(x.replyRequestId)) return null
+  if (x.state !== 'preparing' && x.state !== 'open') return null
+  if (typeof x.version !== 'number' || !Number.isInteger(x.version) || x.version < 1) return null
+  return { interactionId: x.interactionId, replyRequestId: x.replyRequestId, state: x.state, version: x.version }
+}
+
+/** The note of ［取り消す］ after 「返事が要る」 (the 返事のお願い's 返事をしない, whose note its type requires). */
+export const NEEDS_REPLY_UNDO_NOTE = '返事が要るを取り消しました'
+
+/** What the list says after 「返事が要る」 made one: who writes the reply now. */
+export function needsReplyMadeWords(state: InboxNeedsReplyResult['state']): string {
+  return state === 'preparing' ? '返事のお願いにしました。AI が下書きを用意します。' : '返事のお願いにしました。決めることから返事を書けます。'
 }
 
 /** Where a row opens: the inbox's own card (an approval, a 連絡) or the record's card in the middle. */
