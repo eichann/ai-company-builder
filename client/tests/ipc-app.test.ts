@@ -593,7 +593,7 @@ test('private folders and write access: malformed arguments never reach the serv
     { success: true, scopeId: 's1', path: '人事/評価', viewerCount: 2 })
   assert.deepEqual(JSON.parse(h.server.to('/api/companies/co-1/private-folders')[0].body!), { parentPath: '人事', name: '評価', viewers: ['u1'] })
   await h.invoke('privateFolders:create', 'co-1', { parentPath: '', name: 'x', editors: ['u2'], force: true })
-  assert.deepEqual(JSON.parse(h.server.to('/api/companies/co-1/private-folders')[1].body!), { parentPath: '', name: 'x', editors: ['u2'], force: true })
+  assert.deepEqual(JSON.parse(h.server.to('/api/companies/co-1/private-folders')[1].body!), { parentPath: '', name: 'x', editors: ['u2'] })
 })
 
 test('chat server: its port and token reach the renderer on request and after each load', async () => {

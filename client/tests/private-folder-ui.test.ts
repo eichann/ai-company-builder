@@ -101,12 +101,11 @@ function fakeFetch(routes: Record<string, (init?: RequestInit) => { status: numb
   return { f, calls }
 }
 
-test('api.create: success, taken name, outdated apps, offline', async () => {
+test('api.create: success, taken name, offline', async () => {
   const { f, calls } = fakeFetch({
     'POST /private-folders': init => {
       const body = JSON.parse(String(init?.body))
       if (body.name === '提案書') return { status: 409, body: { error: '『営業部/提案書』というフォルダ名は使えません。別の名前にしてください。', code: 'FOLDER_NAME_UNAVAILABLE' } }
-      if (body.name === 'old' && !body.force) return { status: 409, body: { error: 'x', code: 'OUTDATED_CLIENTS', canForce: true, members: [{ name: '伊藤', email: null }] } }
       return { status: 201, body: { success: true, data: { scopeId: 's1', path: `営業部/${body.name}`, viewerCount: 3 } } }
     },
   })
@@ -116,9 +115,6 @@ test('api.create: success, taken name, outdated apps, offline', async () => {
   const taken = await api.create('co', { parentPath: '営業部', name: '提案書' })
   assert.equal(taken.success, false)
   assert.ok(!taken.success && taken.code === 'FOLDER_NAME_UNAVAILABLE' && taken.error.startsWith('『営業部/提案書』'))
-  const old = await api.create('co', { parentPath: '営業部', name: 'old' })
-  assert.ok(!old.success && old.code === 'OUTDATED_CLIENTS' && old.canForce && old.outdatedMembers?.[0] === '伊藤')
-  assert.equal((await api.create('co', { parentPath: '営業部', name: 'old', force: true })).success, true)
 
   const offline = createPrivateFoldersApi({ baseUrl: () => 'http://srv', cookies: () => [], fetch: (async () => { throw new TypeError('fetch failed') }) as typeof fetch })
   assert.deepEqual(await offline.create('co', { parentPath: '', name: 'x' }), { success: false, offline: true, error: 'サーバーに接続できませんでした。' })

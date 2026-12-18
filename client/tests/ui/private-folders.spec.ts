@@ -39,7 +39,7 @@ test('a member cannot choose 非公開; a manager gets the viewers list with the
   ])
 })
 
-test('creating: success is announced; a taken name and outdated apps keep the dialog open with the server\'s answer', async ({ page }) => {
+test('creating: success is announced; a taken name keeps the dialog open with the server\'s answer', async ({ page }) => {
   await openPreview(page, 'private-folders')
   let dialog = await createPrivate(page, '面談')
   await expect(page.getByText('「面談」を非公開フォルダとして作成しました。同期すると、あなたの手元に届きます。')).toBeVisible()
@@ -48,10 +48,4 @@ test('creating: success is announced; a taken name and outdated apps keep the di
   await openPreview(page, 'private-folders', { state: 'taken' })
   dialog = await createPrivate(page, '面談')
   await expect(dialog.getByText('『人事部/面談』というフォルダ名は使えません。別の名前にしてください。')).toBeVisible()
-
-  await openPreview(page, 'private-folders', { state: 'outdated', role: 'admin' })
-  dialog = await createPrivate(page, '面談')
-  await expect(dialog.getByText('次のメンバーは古いアプリを使っているため、非公開フォルダを扱えません：伊藤 翔。')).toBeVisible()
-  await dialog.getByRole('button', { name: 'それでも作成する' }).click()
-  await expect(page.getByText('「面談」を非公開フォルダとして作成しました。同期すると、あなたの手元に届きます。')).toBeVisible()
 })

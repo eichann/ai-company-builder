@@ -180,10 +180,6 @@ export function createPrivateFoldersApi(deps: PrivateFoldersApiDeps): PrivateFol
         status: res.status,
         code: typeof body?.code === 'string' ? body.code : undefined,
         error: typeof body?.error === 'string' ? body.error : `HTTP ${res.status}`,
-        outdatedMembers: Array.isArray(body?.members)
-          ? (body.members as Array<{ name: string | null; email: string | null }>).map(m => m.name || m.email || '名前未設定')
-          : undefined,
-        canForce: body?.canForce === true,
       }
     },
   }
