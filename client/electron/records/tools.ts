@@ -440,6 +440,29 @@ export const MAIL_LOOKUP_TOOL: RecordToolSpec = {
   request: input => ({ method: 'POST', path: '/outbound-recipients', body: input }),
 }
 
+/**
+ * 「返事の下調べ」 (owner decision 2026-12-18): before drafting a reply or a mail to someone outside, the records about the
+ * counterpart and the topic of the AI turn's own record — read on the server, only what the member reads, at most 20 items
+ * and 8,000 characters. Everything in it is 「社外に出さない」 unless marked; the draft keeps what was used (`basis`).
+ */
+export const REPLY_CONTEXT_TOOL: RecordToolSpec = {
+  name: 'reply_context', readOnly: true,
+  display: recordToolDisplay('reply_context'),
+  schema: z.object({
+    recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/).describe('返事をする来た連絡・返事のお願い・やること・会議の id（自動の番ならその番の記録） / the 連絡, 返事のお願い, やること or meeting the draft is about (in an automatic turn: its own record)'),
+  }).strict(),
+  description: '返事の下調べ：下書きを書く前に、相手と件（案件・やること・決めたこと・最近の会議・前のやりとり）の会社の記録を、サーバーが決めた順で読む（本人が読める記録だけ、20件・8,000字まで）。ここにあるものは判断のためだけに使い、本文には書かない（社外に出さない）。本文に書いてよいのは同じスレッドで相手と話したことと sayable だけ。outside が confirm のもの・分からないことは（要確認：〇〇）と残す。使った ref・確かめられなかったこと・書かなかったことは mail_draft_create の basis に入れる。\n' +
+    'Look up before drafting: the company\'s records about the counterpart and the topic (their まとまり, やること, decisions, recent meetings, earlier exchanges), chosen by the server, only what the member reads (≤ 20 items, 8,000 characters). Use them to decide only — never write them into the mail. The body may state only what was said with them in the same thread and what `sayable` lists; anything marked confirm or unknown stays as （要確認：…）. Put the refs used, what could not be confirmed and what was left out in the draft\'s `basis`.',
+  request: input => ({ method: 'GET', path: `/inbox/reply-context/${enc(String(input.recordId))}` }),
+}
+
+/** What the AI looked up for a draft (`basis`): kept with the version for the member's card, never sent. */
+const mailBasis = z.object({
+  sources: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/)).max(20).optional().describe('reply_context の答えで使った ref / the refs of reply_context you used'),
+  unconfirmed: z.array(z.string().min(1).max(100)).max(5).optional().describe('確かめられなかったこと（1つ1行・短く） / what you could not confirm (one short line each)'),
+  leftOut: z.array(z.string().min(1).max(100)).max(5).optional().describe('あえて書かなかったこととわけ（例「値引きの上限（社内の決まり）」） / what you left out on purpose, and why'),
+}).strict().optional().describe('調べたこと：reply_context で見たもののうち使ったもの・確かめられなかったこと・書かなかったこと。本文にも送るメールにも入らず、下書きのカードに一行で出る / what you looked up: kept with the draft for the member\'s card; never part of the mail')
+
 const mailId = z.string().regex(/^outbound_message-[0-9a-z]{6,32}$/)
 /** PDFs on this PC to attach (outbound-mail.md "Attachments"): main reads them, the AI names the paths. */
 const mailAttachments = z.array(z.object({
@@ -485,6 +508,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       expectsReply: z.boolean().optional().describe('新しく送るメールで、相手に返事をもらう必要があるなら true（質問・お願い・日程調整など）。送る画面の「返事を待つ」に最初からチェックが入る。返事には使わない / true for a new mail that asks for an answer (a question, a request, scheduling): pre-ticks 「返事を待つ」 on the send screen; not for replies'),
       attachments: mailAttachments.optional().describe(`付けるファイル。${ATTACHMENTS_SAY}新しく送るメールだけ（返事や Slack には付けられない） / PDFs to attach (paths in the company folder, .personal/ allowed); new mails only; NOT sent — the member checks them`),
       schedule: mailSchedule,
+      basis: mailBasis,
     }).strict(),
     description: 'メールの下書きを作る（送らない）。来た連絡への返事は interactionId を渡す：メールなら同じスレッドへの返信（宛先は mail_recipients のスレッドの相手から）、Slack ならそのスレッドへの返事（本文だけ）。相談の中にカードとして出て、送るのはメンバー本人が画面で「確かめて送る」を押したときだけ。AI は送れないので、「送りました」とは決して言わない。' +
       '新しく送るメールが相手の返事を必要とするなら expectsReply: true（メンバーが送るときに「返事を待つ」を選べ、返事が来なければ催促を用意する流れになる）。\n' +
@@ -504,6 +528,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       expectsReply: z.boolean().optional().describe('相手の返事が要るメールか（「返事を待つ」の最初のチェック） / whether the mail needs their answer (pre-ticks 「返事を待つ」)'),
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
       schedule: mailSchedule,
+      basis: mailBasis,
     }).strict(),
     description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す（ただし日時を決める返事では、schedule を毎回付け直す。値はその返事がお受けする日時（メンバーが日時を変えたらその日時）。日時をお受けしなくなったときだけ付けない。付けない版は日時を決めない）。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes — except schedule: a reply that settles a meeting time gives schedule again every time, the time it accepts now (the member's new time if they changed it); left out only when it no longer accepts one (a version without it settles none) —, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
     request: input => {
@@ -1206,7 +1231,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     if (answer && Array.isArray(answer.plugins)) plugins = answer
   } catch { /* no plugin tools this turn */ }
   // Mail tools exist where outbound_message does; drafting needs an act token (Codex reads only).
-  const mail = types.some(t => t.name === 'outbound_message') ? [MAIL_LOOKUP_TOOL, MAIL_SHOW_TOOL, ...(access.scope === 'act' ? mailActionTools(features) : [])] : []
+  const mail = types.some(t => t.name === 'outbound_message') ? [REPLY_CONTEXT_TOOL, MAIL_LOOKUP_TOOL, MAIL_SHOW_TOOL, ...(access.scope === 'act' ? mailActionTools(features) : [])] : []
   // A member's job proposal: a person present (never an unattended run), an act token not bound to a run.
   const offersJobProposals = options.jobProposals === true && access.scope === 'act' && access.boundToRun !== true
   // A turn the member started, as the server marked its token (records.md "The AI at the member's request").

@@ -14,6 +14,19 @@ import type { AiTurnStepDefinition } from './types'
 const TITLE_MAX = 40
 
 /**
+ * 「返事の下調べ」 first (owner decision 2026-12-18): every draft to someone outside is written after reply_context on the
+ * turn's own record (the server allows no other), and keeps what was used in its `basis`. One copy of the words, for every
+ * step that drafts (inbox-triage, follow-up, task-wait-over, minutes-reading).
+ */
+export function lookUpFirst(recordId: string): string[] {
+  return [
+    `   a0. 書く前に reply_context { recordId: ${recordId} } で、相手と件の会社の記録を読む（下調べ。1回だけ）。ここにあるものは言えること・言えないことを決めるためだけに使い、本文には書かない（社外に出さない）。`,
+    '      本文で言い切ってよいのは、同じスレッドですでに相手と話したことと、sayable にある相手についての事実だけ。outside が confirm のもの・決まっていない日付や金額は（要確認：〇〇）と残す。記録の文を写さない・記録の id や社内の呼び名を書かない（写すと下書きは断られる。断られたら言い換えて作り直す）。',
+    '      下書きの basis に、使った ref（sources）・確かめられなかったこと（unconfirmed）・あえて書かなかったこととわけ（leftOut）を短く入れる（メンバーのカードに一行で出る。送るメールには入らない）。読めなかったときも下書きは作り、unconfirmed に「記録を調べられなかった」と書く。',
+  ]
+}
+
+/**
  * The draft-then-hand-over part of a run (shared with follow-up.ts): a reply in the 連絡's own thread, never sent.
  * Always made when a reply is needed (owner decision 2026-12-16: cards judged 「返事が要る」 came with an empty reply
  * box): a deadline near is a reason to draft, not to skip; what is not known is left marked in the draft for the member.
@@ -22,10 +35,11 @@ const TITLE_MAX = 40
  * for ours → three proposals, nothing settled; their pick of our proposals → that time checked and settled with the
  * confirmation (owner request 2026-12-17); not readable → 「（要確認：日程）」 and why.
  */
-export function replyDraftSteps(what: string): string[] {
+export function replyDraftSteps(what: string, lookUpId: string): string[] {
   return [
+    ...lookUpFirst(lookUpId),
     `   a. inbox_read の答えの item.recordId（もとの連絡）を interactionId にする。メールなら mail_recipients { interactionId } でスレッドの相手の ref を得る（アドレスは書かない）。`,
-    `   b. mail_draft_create { interactionId, toRefs, subject, body } で${what}の下書きを作る（Slack の連絡なら interactionId と body だけ）。相手の文は引用しない。送られません。`,
+    `   b. mail_draft_create { interactionId, toRefs, subject, body, basis } で${what}の下書きを作る（Slack の連絡なら interactionId と body と basis だけ）。相手の文は引用しない。送られません。`,
     '      打ち合わせの日時を決める連絡なら、書く前に calendar_free_slots で私のカレンダーを確かめる（ほかのつなぎ先のカレンダーの道具は使わない）：相手が日時の候補を出していれば candidates に（長さが書いてあれば end に入れて）、こちらの都合を聞かれていれば candidates なしで。',
     '      - chosen が返ったら、その日時でお受けする返事にし、mail_draft_create に schedule: { date, start, end }（chosen の値そのまま）を付ける。私が送ると、入れられるときはその日時が私のカレンダーに入る（入るかどうかは下書きのカードに出る）。',
     '      - proposals が返ったら、その日時を候補として書く。schedule は付けない（候補を出しただけでは何も決まらない）。',
@@ -58,7 +72,7 @@ export function inboxTriageFirstMessage(c: { id: string; title: string }, versio
       ? [`   この連絡には件名がありません。inbox_judge の title に、何の連絡かが一目で分かる短い名前（${INBOX_AI_TITLE_MAX}字以内、飾りのない言葉で。スレッドに書かれていない個人情報は入れない）を必ず入れてください（例：「見積書の送付のお願い」）。`]
       : []),
     '3. reply のときは、inbox_judge の答えの replyRequestId の返事のお願いに、返事の下書きを用意する：',
-    ...replyDraftSteps('返事'),
+    ...replyDraftSteps('返事', c.id),
     '',
     '自動で進めるときの決まり：',
     ...(version !== null
@@ -80,7 +94,7 @@ export const inboxTriage = {
   settle: { done: ['handled', 'excluded', 'unsure'], couldNot: [], closed: [], working: 'received', putBack: null },
   tools: {
     recordTools: [
-      'inbox_read', 'inbox_judge', 'records_create', 'calendar_free_slots', 'mail_recipients', 'mail_draft_create',
+      'inbox_read', 'inbox_judge', 'records_create', 'calendar_free_slots', 'reply_context', 'mail_recipients', 'mail_draft_create',
       'reply_request__finish_prep', 'reply_request__hand_over',
     ],
     recordToolEndings: [],

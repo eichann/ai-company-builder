@@ -16,8 +16,9 @@
  * - **Everything is 「社外に出さない」 by default** (`keep`); a 決めたこと not yet confirmed and a まとまり not changed for
  *   `STALE_DAYS` are 「確かめてから」 (`confirm`); only the counterpart's own name is sayable. No field of a まとまり but its state is read (an amount stays where it is).
  */
-import { REPLY_CONTEXT_LIMITS, type ReplyContextItem, type ReplyContextView } from '../../shared/types/reply-context'
+import { REPLY_CONTEXT_LIMITS, type ReplyContextItem, type ReplyContextKind, type ReplyContextView } from '../../shared/types/reply-context'
 import { implementsInterface, type TypeDefinition } from '../../shared/core/record-types'
+import { copiedRun, namedRecordId, type DraftBasis, type DraftBasisView, type StoredDraftBasis } from '../../shared/core/reply-context'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordCandidateFilter, RecordRow } from '../ports/records'
@@ -40,6 +41,12 @@ const EXCHANGES_MAX = 5
 const CANDIDATES = 50
 const WHY_MAX = 200
 
+/** A draft that names a record's id (meaningless outside, and the company's own). */
+export const DRAFT_NAMES_RECORD = '下書きの本文に、社内の記録の id が入っています。社外の人には意味がないので、消してから作り直してください。下書きは作っていません。'
+/** A draft that copies a record's words: what was copied, and what to do. */
+export const draftCopiesWords = (run: string) =>
+  `社内の記録の文が、そのまま下書きに入っています（「${run}」の部分）。社外に送る文なので、言い換えるか、その部分を（要確認：…）にしてください。下書きは作っていません。`
+
 /** The one rule handed with every answer (ACB's own words). */
 export const REPLY_CONTEXT_RULE = [
   'ここにあるものは、言えること・言えないことを判断するためだけに使い、本文には書かない（社外に出さない）。',
@@ -52,6 +59,21 @@ export const REPLY_CONTEXT_RULE = [
 const START_TYPES = ['interaction', 'reply_request', 'task', 'meeting'] as const
 /** The records of the same exchange: already in the thread the AI reads, so not listed again. */
 const THREAD_TYPES = ['interaction', 'reply_request'] as const
+
+declare const checkedMark: unique symbol
+/**
+ * The internal texts of one look-up for one member (what a draft's body must not copy), and the ids it found. Made only
+ * by `internalTexts` here (a cast into it elsewhere is an ESLint error: `shared/guardrails/gates.mjs`).
+ */
+export interface ReplyContextChecked {
+  readonly [checkedMark]: true
+  readonly member: { companyId: string; userId: string }
+  readonly texts: readonly string[]
+  /** Every record id the look-up read (the start, the thread, each item): none may appear in a body. */
+  readonly ids: readonly string[]
+  /** The items' refs (what a draft's `basis.sources` may name). */
+  readonly refs: ReadonlyMap<string, { kind: ReplyContextKind; title: string }>
+}
 
 export interface ReplyContextDeps {
   companyData: CompanyDataSource
@@ -229,11 +251,68 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     return ok({ view: { about: start.id, items: kept, notConfirmed, truncated, rule: REPLY_CONTEXT_RULE }, texts, ids })
   }
 
+  /**
+   * The same look-ups, for the draft check: the texts a body must not copy and the ids it must not name, over every
+   * record the draft is about. A record the member does not read (or not a start) adds nothing.
+   */
+  function internalTexts(member: Member, recordIds: readonly string[]): ReplyContextChecked {
+    const texts: string[] = []
+    const ids: string[] = []
+    const refs = new Map<string, { kind: ReplyContextKind; title: string }>()
+    for (const id of new Set(recordIds)) {
+      const r = gather(member, id)
+      if (!r.ok) continue
+      texts.push(...r.value.texts)
+      ids.push(...r.value.ids)
+      for (const i of r.value.view.items) refs.set(i.ref, { kind: i.kind, title: i.title })
+    }
+    const checked = { member: { companyId: member.companyId, userId: member.userId }, texts, ids: [...new Set(ids)], refs }
+    return checked as unknown as ReplyContextChecked
+  }
+
   return {
     /** The look-up the AI asks (GET /api/records-ai/inbox/reply-context/:recordId). */
     lookUp(member: Member, recordId: unknown): Outcome<ReplyContextView> {
       const r = gather(member, recordId)
       return r.ok ? ok(r.value.view) : r
+    },
+
+    internalTexts,
+
+    /**
+     * The server's check of a draft its AI wrote (outbound-mail.ts, every way an AI draft is made or changed): refused
+     * when its words copy a company record's text the look-up of what it is about holds (`copiedRun`, the safe side) or
+     * name one of those records' ids; else the basis to keep, its sources only refs that look-up answered for the member.
+     */
+    checkDraft(member: Member, about: readonly string[], text: string, basis: DraftBasis | null): Outcome<StoredDraftBasis | null> {
+      const checked = internalTexts(member, about)
+      const id = namedRecordId(text, checked.ids)
+      if (id) return refuse('bad-request', DRAFT_NAMES_RECORD, { code: 'DRAFT_COPIES_RECORD', id })
+      const run = copiedRun(text, checked.texts)
+      if (run) return refuse('bad-request', draftCopiesWords(run), { code: 'DRAFT_COPIES_RECORD', copied: run })
+      if (!basis) return ok(null)
+      return ok({
+        sources: basis.sources.flatMap(s => { const r = checked.refs.get(s); return r ? [{ id: s, kind: r.kind }] : [] }),
+        unconfirmed: basis.unconfirmed, leftOut: basis.leftOut,
+      })
+    },
+
+    /**
+     * What the draft's card shows of its basis, for its author now: each kept source read again through the reader (one
+     * the member no longer reads is left out, its title never shown). `lookedUp` false: the AI kept no basis.
+     */
+    basisView(member: Member, stored: StoredDraftBasis | null): DraftBasisView {
+      if (!stored) return { lookedUp: false, sources: [], unconfirmed: [], leftOut: [] }
+      const handle = deps.companyData.forCompany(member.companyId)
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+      const kindOf = new Map(stored.sources.map(s => [s.id, s.kind]))
+      const rows = stored.sources.length === 0 ? [] : readableRows(reader, member, handle.records, handle.records.byIds(stored.sources.map(s => s.id)))
+      const byId = new Map(rows.map(r => [r.id, r]))
+      return {
+        lookedUp: true,
+        sources: stored.sources.flatMap(s => { const r = byId.get(s.id); return r ? [{ id: r.id, kind: kindOf.get(r.id) ?? s.kind, title: r.title }] : [] }),
+        unconfirmed: [...stored.unconfirmed], leftOut: [...stored.leftOut],
+      }
     },
   }
 }
