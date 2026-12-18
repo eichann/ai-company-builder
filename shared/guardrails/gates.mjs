@@ -25,6 +25,8 @@ export const GATES = [
   { file: 'server/src/services/mail-reading.ts', types: [] },
   { file: 'server/src/services/readable-row.ts', types: ['ReadableRow', 'WhoAndWhenOnlyRow', 'RowRead'] },
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
+  // 「返事の下調べ」: what the AI reads before it drafts a reply — only rows the member reads in full (#1293's checked rows).
+  { file: 'server/src/services/reply-context.ts', types: [] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */

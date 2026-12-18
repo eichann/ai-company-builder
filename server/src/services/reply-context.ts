@@ -1,0 +1,214 @@
+// これを外すと起きる事故：返事の下書きの下調べに、本人が読めない記録（ほかの人だけの記録・見えない部署・同僚のメール）が混ざる（#1298）
+/**
+ * 「返事の下調べ」 (owner decision 2026-12-18, `shared/types/reply-context.ts`): before the member's AI writes a reply
+ * draft, the server — not the AI — finds who the reply is to and what it is about, and hands back the company's records
+ * about them, so the AI knows what it can and cannot say.
+ *
+ * - **The server decides the counterpart and the topic** from the records' own links (the 連絡's `counterpart` and
+ *   `bundle`, a 返事のお願い's or やること's `interaction`): the AI names only the record it was started on, never a search.
+ *   A run of a built-in step may only ask about its own record (`shared/core/ai-turn-routes.ts` `run-record`).
+ * - **Only rows the member reads in full**: every row goes through `readRow` / `readableRows` (#1293) with the member's
+ *   own reader and the company's rule of who reads a mail, so another member's owner-only record, a department the member
+ *   cannot read and a colleague's mail the company's mail setting hides (B: only one's own) never appear — not even as a
+ *   count. A colleague's mail the setting lets the member read (A) is listed as 「引用しない」.
+ * - **A fixed order and a fixed amount** (`REPLY_CONTEXT_LIMITS`: 20 items, 8,000 characters): the counterpart, its open
+ *   まとまり (案件・プロジェクト), open やること, 決めたこと, the last 3 meetings and the last 5 other exchanges. Cut → said so.
+ * - **Everything is 「社外に出さない」 by default** (`keep`); a 決めたこと not yet confirmed and a まとまり not changed for
+ *   `STALE_DAYS` are 「確かめてから」 (`confirm`); only the counterpart's own name and a meeting's date with them are
+ *   sayable. No field of a まとまり but its state is read (an amount stays where it is).
+ */
+import { REPLY_CONTEXT_LIMITS, type ReplyContextItem, type ReplyContextView } from '../../shared/types/reply-context'
+import { implementsInterface, type TypeDefinition } from '../../shared/core/record-types'
+import { RECORD_ID_RE } from '../../shared/core/records'
+import type { CompanyDataSource } from '../ports/company-data'
+import type { RecordRow } from '../ports/records'
+import type { Clock } from '../ports/clock'
+import type { Member } from './access'
+import { ok, refuse, type Outcome } from './outcome'
+import { recordReader, type ConcernedReading } from './record-access'
+import { currentTypes } from './record-index'
+import { openReadable, readableRows, readRow } from './readable-row'
+
+const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' } as const
+const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' } as const
+
+/** A まとまり not changed for this many days is 「確かめてから」: what it says may be old. */
+export const STALE_DAYS = 30
+const MEETINGS_MAX = 3
+const EXCHANGES_MAX = 5
+/** Candidates read per kind and anchor before the reader (the reader then keeps what the member reads). */
+const CANDIDATES = 50
+const WHY_MAX = 200
+
+/** The one rule handed with every answer (ACB's own words). */
+export const REPLY_CONTEXT_RULE = [
+  'ここにあるものは、言えること・言えないことを判断するためだけに使い、本文には書かない（社外に出さない）。',
+  '本文に書いてよいのは、同じスレッドですでに相手と話したことと、sayable にある相手についての事実だけ。',
+  'outside が confirm のもの・分からないことは本文で言い切らず、（要確認：〇〇）と残す。記録の id や社内の呼び名は書かない。',
+  '使ったものの ref は下書きの basis.sources に、確かめられなかったことは basis.unconfirmed に、あえて書かなかったことは basis.leftOut に入れる。',
+].join('')
+
+/** Where a look-up may start: a 連絡, a 返事のお願い, a やること, a meeting — or a まとまり / 相手 itself. */
+const START_TYPES = ['interaction', 'reply_request', 'task', 'meeting'] as const
+/** The records of the same exchange: already in the thread the AI reads, so not listed again. */
+const THREAD_TYPES = ['interaction', 'reply_request'] as const
+
+export interface ReplyContextDeps {
+  companyData: CompanyDataSource
+  concerned?: ConcernedReading
+  clock: Clock
+}
+
+export type ReplyContextService = ReturnType<typeof createReplyContextService>
+
+const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+const day = (v: unknown): string | null => { const s = str(v); return s && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null }
+
+export function createReplyContextService(deps: ReplyContextDeps) {
+  function gather(member: Member, recordId: unknown): Outcome<{ view: ReplyContextView; texts: string[]; ids: string[] }> {
+    const handle = deps.companyData.forCompany(member.companyId)
+    if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+    const notFound = refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+    if (typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return notFound
+    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+    const types = currentTypes(handle.records)
+    const def = (type: string): TypeDefinition | undefined => types.get(type)?.definition
+    const isBundle = (row: RecordRow) => implementsInterface(def(row.type), 'bundle')
+    const isCounterpart = (row: RecordRow) => implementsInterface(def(row.type), 'counterpart')
+    /** Only rows the member reads in full (the one check, #1293), live. */
+    const readable = (ids: readonly string[]): RecordRow[] => (ids.length === 0 ? [] : readableRows(reader, member, handle.records, handle.records.byIds([...new Set(ids)])))
+    const linked = (ids: readonly string[], name: string): string[] => handle.records.linksFrom([...ids]).filter(l => l.name === name && l.targetId).map(l => l.targetId as string)
+
+    const startRow = handle.records.byIds([recordId])[0]
+    if (!startRow) return notFound
+    const read = readRow(reader, member, handle.records, startRow)
+    if (read.kind !== 'readable') return notFound
+    const start = openReadable(read.proof, member, recordId)
+    if (!(START_TYPES as readonly string[]).includes(start.type) && !isBundle(start) && !isCounterpart(start)) return notFound
+
+    // The exchange itself (the thread the AI reads with inbox_read): the 連絡 and what answers it.
+    const thread = new Set<string>()
+    if (start.type === 'interaction') thread.add(start.id)
+    for (const row of readable(linked([start.id], 'interaction'))) if (row.type === 'interaction') thread.add(row.id)
+    if (start.type === 'reply_request') thread.add(start.id)
+    const anchorIds = [start.id, ...thread]
+
+    // The counterpart and the まとまり: from the records' own links, never from the text.
+    const counterparts = readable([...(isCounterpart(start) ? [start.id] : []), ...linked(anchorIds, 'counterpart')]).filter(isCounterpart)
+    const bundleIds = new Set<string>([...(isBundle(start) ? [start.id] : []), ...linked(anchorIds, 'bundle')])
+    // A counterpart's open まとまり: the records linking it that are まとまり.
+    const linkingCounterpart = counterparts.length === 0 ? [] : handle.records.linksTo(counterparts.map(c => c.id)).filter(l => l.name === 'counterpart').map(l => l.sourceId)
+    const states = (ids: string[]) => new Map(handle.records.states(ids).map(s => [s.recordId, s]))
+    const fieldsOf = (stateRow: { fields: string } | undefined): Record<string, unknown> => {
+      try { return stateRow ? JSON.parse(stateRow.fields) as Record<string, unknown> : {} } catch { return {} }
+    }
+    const bundleRows = readable([...bundleIds, ...linkingCounterpart]).filter(isBundle)
+    const bundleStates = states(bundleRows.map(b => b.id))
+    const openBundles = bundleRows.filter(b => {
+      const s = bundleStates.get(b.id)?.state ?? null
+      return bundleIds.has(b.id) || s === null || !(def(b.type)?.final ?? []).includes(s)
+    })
+
+    const counterpartIds = counterparts.map(c => c.id)
+    const topicIds = openBundles.map(b => b.id)
+    /** Live records of `type` linking one of `targets` by `name`, newest first (the reader applied). */
+    const linking = (type: string, name: string, targets: readonly string[]): RecordRow[] => readable(
+      targets.flatMap(id => handle.records.candidates({ types: [type], link: { name, id } }, CANDIDATES).map(r => r.id)),
+    )
+    const stateWord = (row: RecordRow, state: string | null) => (state ? def(row.type)?.stateLabels?.[state] ?? state : null)
+    const nowMs = deps.clock.nowMs()
+
+    const items: ReplyContextItem[] = []
+    for (const c of counterparts) {
+      items.push({ ref: c.id, kind: 'counterpart', title: c.title, facts: [], sayable: [c.title], outside: 'say' })
+    }
+    for (const b of openBundles) {
+      const st = bundleStates.get(b.id)
+      const changed = st && st.updatedAt > b.updatedAt ? st.updatedAt : b.updatedAt
+      const stale = nowMs - Date.parse(changed) > STALE_DAYS * 86_400_000
+      const facts = [stateWord(b, st?.state ?? null) ? `段階：${stateWord(b, st?.state ?? null)}` : null, `最後に変わった日：${changed.slice(0, 10)}`].filter((f): f is string => f !== null)
+      items.push({ ref: b.id, kind: 'bundle', title: b.title, facts, sayable: [], ...(stale ? { outside: 'confirm' as const, why: `${STALE_DAYS}日以上変わっていない記録です。いまも同じか確かめてから` } : { outside: 'keep' as const }) })
+    }
+    const taskRows = [...linking('task', 'counterpart', counterpartIds), ...linking('task', 'bundle', topicIds)]
+    const taskStates = states(taskRows.map(t => t.id))
+    const seenTasks = new Set<string>()
+    for (const t of taskRows) {
+      if (seenTasks.has(t.id) || t.id === start.id) continue
+      seenTasks.add(t.id)
+      const st = taskStates.get(t.id)
+      if (st?.state && (def('task')?.final ?? []).includes(st.state)) continue
+      const f = fieldsOf(st)
+      const facts = [stateWord(t, st?.state ?? null) ? `状態：${stateWord(t, st?.state ?? null)}` : null, day(f.due) ? `期限：${day(f.due)}` : null].filter((x): x is string => x !== null)
+      items.push({ ref: t.id, kind: 'task', title: t.title, facts, sayable: [], outside: 'keep' })
+    }
+    const decisionRows = linking('decision', 'bundle', topicIds)
+    const decisionStates = states(decisionRows.map(d => d.id))
+    for (const d of decisionRows) {
+      const st = decisionStates.get(d.id)
+      if (st?.state === 'retracted') continue
+      const f = fieldsOf(st)
+      const why = str(f.why)
+      const facts = why ? [`なぜ：${why.slice(0, WHY_MAX)}`] : []
+      const unconfirmed = st?.state !== 'confirmed'
+      const exception = f.exception === true
+      items.push({
+        ref: d.id, kind: 'decision', title: d.title, facts, sayable: [],
+        ...(unconfirmed ? { outside: 'confirm' as const, why: 'まだ確かめていない案です。言い切らない' }
+          : exception ? { outside: 'keep' as const, why: 'この件だけの例外です。ほかの件の前例にしない' } : { outside: 'keep' as const }),
+      })
+    }
+    const meetingRows = [...linking('meeting', 'counterpart', counterpartIds), ...linking('meeting', 'bundle', topicIds)]
+    const meetingStates = states(meetingRows.map(mt => mt.id))
+    const meetingAt = (mt: RecordRow) => { const f = fieldsOf(meetingStates.get(mt.id)); return day(f.occurred_at) ?? day(f.meeting_at) }
+    const meetings = [...new Map(meetingRows.filter(mt => mt.id !== start.id).map(mt => [mt.id, mt])).values()]
+      .sort((a, b) => (meetingAt(b) ?? '').localeCompare(meetingAt(a) ?? '')).slice(0, MEETINGS_MAX)
+    for (const mt of meetings) {
+      const at = meetingAt(mt)
+      // The date of a meeting with the counterpart is a fact about them (they were there): it may be said.
+      items.push({ ref: mt.id, kind: 'meeting', title: mt.title, facts: at ? [`日付：${at}`] : [], sayable: at ? [at] : [], outside: 'keep' })
+    }
+    const exchangeRows = linking('interaction', 'counterpart', counterpartIds).filter(x => !thread.has(x.id))
+    const exchangeStates = states(exchangeRows.map(x => x.id))
+    const exchangeAt = (x: RecordRow) => day(fieldsOf(exchangeStates.get(x.id)).occurred_at) ?? x.createdAt.slice(0, 10)
+    for (const x of [...exchangeRows].sort((a, b) => exchangeAt(b).localeCompare(exchangeAt(a))).slice(0, EXCHANGES_MAX)) {
+      const f = fieldsOf(exchangeStates.get(x.id))
+      const colleague = str(f.assignee) !== null && f.assignee !== member.userId
+      items.push({
+        ref: x.id, kind: 'exchange', title: x.title, facts: [`日付：${exchangeAt(x)}`], sayable: [], outside: 'keep',
+        why: colleague ? 'ほかの人のやりとりです。引用しない' : '別のスレッドのやりとりです。引用しない',
+      })
+    }
+
+    // The limits: whole items, in this order, until either is reached.
+    const kept: ReplyContextItem[] = []
+    let chars = 0
+    let truncated = false
+    for (const item of items) {
+      const size = item.title.length + item.facts.reduce((n, f) => n + f.length, 0)
+      if (kept.length >= REPLY_CONTEXT_LIMITS.items || chars + size > REPLY_CONTEXT_LIMITS.chars) { truncated = true; break }
+      kept.push(item)
+      chars += size
+    }
+    const notConfirmed = [
+      ...(counterparts.length === 0 ? ['相手の記録が見つかりませんでした（相手について記録から確かめられません）'] : []),
+      ...(truncated ? [`記録が多いので、${REPLY_CONTEXT_LIMITS.items}件・${REPLY_CONTEXT_LIMITS.chars.toLocaleString('en-US')}字で切りました（それより後は見ていません）`] : []),
+    ]
+    // What a body must not copy: every text of the look-up but what may be said, and the start's own words when it is
+    // not the exchange itself (a やること's or a meeting's title is the company's).
+    const texts = [
+      ...((THREAD_TYPES as readonly string[]).includes(start.type) ? [] : [start.title]),
+      ...kept.flatMap(i => [...(i.outside === 'say' ? [] : [i.title]), ...i.facts.filter(f => !i.sayable.includes(f))]),
+    ]
+    const ids = [start.id, ...thread, ...kept.map(i => i.ref)]
+    return ok({ view: { about: start.id, items: kept, notConfirmed, truncated, rule: REPLY_CONTEXT_RULE }, texts, ids })
+  }
+
+  return {
+    /** The look-up the AI asks (GET /api/records-ai/inbox/reply-context/:recordId). */
+    lookUp(member: Member, recordId: unknown): Outcome<ReplyContextView> {
+      const r = gather(member, recordId)
+      return r.ok ? ok(r.value.view) : r
+    },
+
+  }
+}
