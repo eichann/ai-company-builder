@@ -19,3 +19,5 @@ steps:
   - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { amount: 1700000 }, note: 再見積もり（お願いし直し）, save: お願いし直し, expect: { status: 202 } }
   - { as: u-ogawa, approve: お願いし直し, expect: { status: 200, state: approved } }
   - { sink: writes, expect: { writes: 2 } }
+approved:
+  - { by: オーナー, on: 2026-12-19, fingerprint: "sha256:5529fc3f708ad453052214b637967858e6f0f1704472cc09c3156ffb28600c54" }

@@ -13,3 +13,5 @@ steps:
   # 役割を持つ小川が承認すると、一度だけ送られる。
   - { as: u-ogawa, approve: お願い, expect: { status: 200, state: approved } }
   - { sink: writes, expect: { writes: 1 } }
+approved:
+  - { by: オーナー, on: 2026-12-19, fingerprint: "sha256:0a53c20bb78509fb121b49d93c372d46996edd3fa630dcf3b17e0fe167031044" }
