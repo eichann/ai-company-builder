@@ -41,7 +41,6 @@ import {
   looksLikeBrokerToken,
   normalizeBrokerModel,
   relayCredentialOf,
-  relayCredentialValue,
   type BrokerRelayDefinition,
   type BrokerServiceInfo,
 } from '../../shared/core/key-broker'
@@ -53,6 +52,7 @@ import type { BrokerKeyRepository } from '../ports/key-broker'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { BrokerGrant, BrokerTokenHolder, BrokerTokenRefusal, BrokerTokenService } from './broker-tokens'
 import type { BrokerVault } from './broker-vault'
+import { hideSecret, holdsSecret, noSecrets, withSecretHeader } from '../ports/opened-secret'
 import type { KeyBrokerService } from './key-broker'
 import { readLimited } from '../lib/read-limited'
 
@@ -710,9 +710,10 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       }
       headers['accept-encoding'] = 'identity'
       if (rewrittenLength !== null) headers['content-length'] = String(rewrittenLength)
-      if (relay) headers[relay.header] = relayCredentialValue(relay.format, secret)
-      else if (builtin?.credential === 'authorization') headers.authorization = `Bearer ${secret}`
-      else if (builtin) headers[builtin.credential] = secret
+      // The key goes in through the one function that writes down where (ports/opened-secret.ts, #1280).
+      const placed = relay ? withSecretHeader(headers, relay.header, secret, relay.format)
+        : builtin ? withSecretHeader(headers, builtin.credential, secret, builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}')
+          : { headers, secrets: noSecrets }
       query.delete('key')
       for (const [name, value] of [...query]) if (value.includes(token) || name.includes(token)) query.delete(name)
       const search = query.toString()
@@ -737,8 +738,8 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         host,
         method: req.method,
         path: `${basePath}${path.path}${search ? `?${search}` : ''}`,
-        headers,
-        credentialHeaders: relay ? [relay.header] : builtin ? [builtin.credential] : [],
+        headers: placed.headers,
+        secrets: placed.secrets,
         body: counted,
         allowPrivateHosts: keyBroker.internalHosts(grant.companyId),
         signal: AbortSignal.any([req.signal, timeout]),
@@ -777,18 +778,18 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         if (name === 'location' || name === 'x-goog-upload-url' || name === 'content-location') {
           const rewritten = relayUrl(value)
           if (rewritten && name === 'x-goog-upload-url') rememberUpload(rewritten, token)
-          if (rewritten && !rewritten.includes(secret)) out.push([name, rewritten])
+          if (rewritten && !holdsSecret(rewritten, secret)) out.push([name, rewritten])
           else if (name === 'location' && res.status >= 300 && res.status < 400) redirectRefused = true
           continue
         }
-        if (value.includes(secret) || value.includes(token)) continue
+        if (holdsSecret(value, secret) || value.includes(token)) continue
         out.push([name, value])
       }
       if (redirectRefused) return jsonError(502, 'ACB_REDIRECT_REFUSED', '送り先が、許可されていない場所への転送を返したため止めました。', grant)
 
       if (res.status >= 400) {
         const bytes = await readLimited(res.body, ERROR_BODY_LIMIT).catch(() => null)
-        const text = replaceAll(bytes ? new TextDecoder().decode(bytes) : '', [secret, token])
+        const text = replaceAll(hideSecret(bytes ? new TextDecoder().decode(bytes) : '', secret), [token])
         return { status: res.status, headers: out.filter(([n]) => n !== 'content-length'), body: new TextEncoder().encode(text), grant }
       }
       return { status: res.status, headers: out, body: res.body, grant }
