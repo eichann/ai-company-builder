@@ -39,6 +39,8 @@ import type { MiddlewareHandler } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import { parseClientVersion } from '../../shared/core/client-version'
 import type { OperationCategory, OperationMetrics } from '../ports/operation-metrics'
+import { logAmount, logCode, logId, logLine, logRoute, type LineSink, type LogSafe } from './error-log'
+import { runAsRequest } from './request-context'
 
 export const REQUEST_ID_HEADER = 'X-Request-Id'
 
@@ -59,18 +61,12 @@ function busyUntil(b: Busy, now: number): number {
 }
 
 interface RequestState {
-  id: string
   busy: BusyByCategory
 }
 
-// The request being handled: its id for error lines printed further down
-// (lib/error-log.ts), its operations' time for its own line.
+// The request being handled: its operations' time for its own line. (Its id, for the lines printed further down,
+// is lib/request-context.ts's.)
 const currentRequest = new AsyncLocalStorage<RequestState>()
-
-/** The id of the request this code runs for (also after awaits and setImmediate), if any. */
-export function currentRequestId(): string | undefined {
-  return currentRequest.getStore()?.id
-}
 
 // The whole server's, for the per-minute load line (lib/load-log.ts): requests
 // logged and operations' busy time since the last take, requests or not.
@@ -122,32 +118,42 @@ export function takeServerLoadCounters(): ServerLoadCounters {
 }
 
 /** db always, git / ext when used: `db=1.25`. */
-function operationFields(busy: BusyByCategory, now: number): string[] {
-  const fields: string[] = []
+function operationFields(busy: BusyByCategory, now: number): Partial<Record<OperationCategory, LogSafe>> {
+  const fields: Partial<Record<OperationCategory, LogSafe>> = {}
   for (const category of CATEGORIES) {
     const ms = busyUntil(busy[category], now)
-    if (category === 'db' || ms > 0) fields.push(`${category}=${ms.toFixed(2)}`)
+    if (category === 'db' || ms > 0) fields[category] = logAmount(ms, '', 2)
   }
   return fields
 }
 
 const APP_VERSION_HEADER = 'X-ACB-Client-Version'
+const BUILD_METADATA = /^\+[0-9a-f]{6,40}(\.\d{8,14})?$/
 
 /** The app build to print: only a value that parses as one (its characters are [0-9A-Za-z.+-]). */
-export function appBuildField(raw: string | undefined): string[] {
-  if (!raw || raw.length > 80) return []
+export function appBuildField(raw: string | undefined): { app?: LogSafe } {
+  if (!raw || raw.length > 80) return {}
   const parsed = parseClientVersion(raw)
-  return parsed ? [`app=${parsed.raw}`] : []
+  if (!parsed) return {}
+  // Build metadata only as the app's builds write it (`+<commit>.<timestamp>`); anything else after `+` is left out.
+  const plus = parsed.raw.indexOf('+')
+  const shown = plus < 0 || BUILD_METADATA.test(parsed.raw.slice(plus)) ? parsed.raw : parsed.raw.slice(0, plus)
+  return { app: logId(shown) }
 }
 
 /** Route parameters that hold opaque ids (or a service name), safe to print. */
-const OPAQUE_PARAMS = new Set([
+const OPAQUE_PARAM_NAMES = [
   'companyId', 'company', 'id', 'userId', 'ruleId', 'scopeId', 'stopId', 'keyId', 'tokenId',
   'invitationId', 'repo', 'service', 'ticketId', 'itemId', 'deviceId',
-])
+] as const
+type OpaqueParam = typeof OPAQUE_PARAM_NAMES[number]
+const OPAQUE_PARAMS: ReadonlySet<string> = new Set(OPAQUE_PARAM_NAMES)
+/** The request line's fields after the timings: each key one the code names. */
+type RequestFields = Partial<Record<OpaqueParam | 'user', LogSafe>>
 
 /** What an id looks like; any other value (a name, a path, Japanese text) is not printed. */
 const ID_SHAPE = /^[A-Za-z0-9._-]{1,80}$/
+const SERVICE_SHAPE = /^[a-z][a-z0-9-]{0,39}$/
 
 // The signed-in user of a request, noted by whoever authenticated it
 // (lib/auth.ts getUserFromRequest, git-http's token check).
@@ -166,32 +172,34 @@ function companyOf(pattern: string, params: Record<string, string>): string | un
 }
 
 /** The log line's fields after the duration, each `key=value` with an id-shaped value. */
-export function describeRequest(pattern: string, params: Record<string, string>, userId: string | undefined): string[] {
-  const fields: string[] = []
+export function describeRequest(pattern: string, params: Record<string, string>, userId: string | undefined): RequestFields {
+  const fields: RequestFields = {}
   const company = companyOf(pattern, params)
-  if (company && ID_SHAPE.test(company)) fields.push(`company=${company}`)
-  if (userId && ID_SHAPE.test(userId)) fields.push(`user=${userId}`)
+  if (company && ID_SHAPE.test(company)) fields.company = logId(company)
+  if (userId && ID_SHAPE.test(userId)) fields.user = logId(userId)
   for (const [key, value] of Object.entries(params)) {
     if (!OPAQUE_PARAMS.has(key) || !ID_SHAPE.test(value)) continue
+    // A relay's service is a registered name (lower case); the segment is the caller's, so nothing else is printed.
+    if (key === 'service' && !SERVICE_SHAPE.test(value)) continue
     if (value === company && (key === 'companyId' || key === 'company' || key === 'id' || key === 'repo')) continue
-    fields.push(`${key}=${value}`)
+    fields[key as OpaqueParam] = logId(value)
   }
   return fields
 }
 
-export function requestLog(print: (line: string) => void = line => console.log(line)): MiddlewareHandler {
+export function requestLog(print: LineSink = logLine): MiddlewareHandler {
   return async (c, next) => {
     const id = randomUUID()
     const started = performance.now()
-    const state: RequestState = { id, busy: newBusyByCategory() }
+    const state: RequestState = { busy: newBusyByCategory() }
     c.header(REQUEST_ID_HEADER, id)
     try {
-      await currentRequest.run(state, () => next())
+      await runAsRequest(id, () => currentRequest.run(state, () => next()))
     } finally {
       // The route that answered; middleware (app.use: method ALL) answering
       // means no route did (unknown path, CORS preflight).
       const answered = matchedRoutes(c)[c.req.routeIndex]
-      const route = answered && answered.method !== 'ALL' ? answered.path : '(no route)'
+      const route = answered && answered.method !== 'ALL' ? answered.path : null
       let params: Record<string, string> = {}
       try {
         if (answered && answered.method !== 'ALL') params = c.req.param() as Record<string, string>
@@ -201,7 +209,7 @@ export function requestLog(print: (line: string) => void = line => console.log(l
       const now = performance.now()
       const ms = Math.round(now - started)
       const operations = operationFields(state.busy, now)
-      const fields = describeRequest(route, params, usersByRequest.get(c.req.raw))
+      const fields = describeRequest(route ?? '', params, usersByRequest.get(c.req.raw))
       // A response a handler built itself (git-http, Better Auth) does not carry it yet.
       if (!c.res.headers.get(REQUEST_ID_HEADER)) {
         try {
@@ -211,7 +219,7 @@ export function requestLog(print: (line: string) => void = line => console.log(l
         } catch { /* the log line still carries the id */ }
       }
       serverRequests++
-      print(['[http]', id, c.req.method, route, String(c.res.status), `${ms}ms`, ...operations, ...fields, ...appBuildField(c.req.header(APP_VERSION_HEADER))].join(' '))
+      print('http', [logId(id), logCode(c.req.method), logRoute(route), c.res.status, logAmount(ms, 'ms')], { ...operations, ...fields, ...appBuildField(c.req.header(APP_VERSION_HEADER)) })
     }
   }
 }

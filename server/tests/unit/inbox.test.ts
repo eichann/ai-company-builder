@@ -1543,7 +1543,7 @@ describe('notification mails of connected services (owner FB #18)', () => {
     nowMs += 60 * 60_000
     mailbox['u-alice'] = messages.map(x => ({ ...x, occurredAt: new Date(nowMs - 30 * 60_000).toISOString() }))
     const logged: string[] = []
-    const spy = vi.spyOn(console, 'info').mockImplementation((line: string) => { logged.push(line) })
+    const spy = vi.spyOn(console, 'log').mockImplementation((line: string) => { logged.push(line) })
     try { await inbox.poll('a', 'u-alice') } finally { spy.mockRestore() }
     return { titles: handle().records.byIds(interactions().map(r => r.id)).map(r => r.title).sort(), logged }
   }
@@ -1555,7 +1555,7 @@ describe('notification mails of connected services (owner FB #18)', () => {
     // A person at google.com is a person: still taken in.
     expect(titles).toEqual(['ご相談'])
     expect(handle().inbox.messagesOf(interactions()[0].id)).toHaveLength(1)
-    expect(logged).toEqual(['[inbox] notification mails of connected services left out: google_meet=1 google_calendar=2'])
+    expect(logged).toEqual(['[inbox] notification mails of a connected service left out service=google_meet count=1', '[inbox] notification mails of a connected service left out service=google_calendar count=2'])
     // Counts only: no subject, address or id in the log.
     expect(logged.join('')).not.toMatch(/定例|打ち合わせ|tanaka|gemini|@/)
   })
@@ -1574,7 +1574,7 @@ describe('notification mails of connected services (owner FB #18)', () => {
     slackReads.add('u-alice')
     r = await pollWith(mail({ from: SLACK, subject: 'もう一つのメンション' }))
     expect(r.titles).toEqual(['新しいメンション'])
-    expect(r.logged).toEqual(['[inbox] notification mails of connected services left out: slack=1'])
+    expect(r.logged).toEqual(['[inbox] notification mails of a connected service left out service=slack count=1'])
   })
 
   it('a Slack grant does not count while Slack is not the company\'s chat connector', async () => {
@@ -1588,7 +1588,7 @@ describe('notification mails of connected services (owner FB #18)', () => {
     pluginNotifiers = [{ service: 'plugin:hubspot', from: ['@hubspot.com'], sender: [] }]
     r = await pollWith(mail({ from: HUBSPOT, subject: '取引が更新されました' }), mail({ from: { address: 'sales@nothubspot.com' }, subject: '別の会社' }))
     expect(r.titles).toEqual(['タスクの期限', '別の会社'])
-    expect(r.logged).toEqual(['[inbox] notification mails of connected services left out: plugin:hubspot=1'])
+    expect(r.logged).toEqual(['[inbox] notification mails of a connected service left out service=plugin:hubspot count=1'])
   })
 
   it('a chat message is never matched, and receive() alone (Slack\'s events, our replies) is unchanged', async () => {

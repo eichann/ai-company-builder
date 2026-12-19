@@ -17,7 +17,7 @@ import { GOOGLE_PICKER_PAGE_PATH } from '../../shared/core/google-drive'
 import { sqlitePickTicketDirectory } from '../adapters/sqlite/google-drive'
 import { sha256TokenDigest, systemMonotonicWait } from '../adapters/system'
 import { driveDocTiming, driveViewLimits, type PracticeUpstream } from '../lib/config'
-import { logError } from '../lib/error-log'
+import { logError, logCode, logWarn } from '../lib/error-log'
 import type { AgentEventRepository } from '../ports/agent-events'
 import type { BrokerKeyRepository } from '../ports/key-broker'
 import type { UpstreamClient } from '../ports/upstream'
@@ -98,7 +98,7 @@ export function wireGoogle(deps: GoogleWiringDeps) {
           outcome: e.ok ? 'ok' : 'error',
         })
       } catch {
-        console.warn('[google] a call could not be recorded')
+        logWarn('google', 'a call could not be recorded')
       }
     },
     practiceGoogle: practiceGoogle !== undefined,
@@ -213,7 +213,7 @@ export function wireGoogle(deps: GoogleWiringDeps) {
       for (const file of googleDrive.runDeliverables(member, runId)) {
         try {
           const r = recordEngine.linkDrivePut(member, { kind: 'ai', source: 'job', conversationId: null, runId }, recordId, file)
-          if (!r.ok) console.warn(`[jobs] a deliverable was not linked to the job's task: ${typeof r.body.code === 'string' && /^[A-Z_]{1,60}$/.test(r.body.code) ? r.body.code : r.kind}`)
+          if (!r.ok) logWarn('jobs', 'a deliverable was not linked to the job\'s task', { code: logCode(typeof r.body.code === 'string' ? r.body.code : r.kind) })
         } catch (error) {
           logError('jobs', 'linking a deliverable to the job\'s task failed', error)
         }

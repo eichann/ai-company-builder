@@ -118,6 +118,8 @@ async function aiAsksAmount(externalId: string, amount: number, note = '先方�
   return { deal: id, approval: r.body.data.approval as Json, existing: r.body.data.existing as boolean }
 }
 
+const printed: string[] = []
+
 beforeAll(async () => {
   fake = createFakeHubSpot()
   fake.addKey(KEY)
@@ -133,9 +135,10 @@ beforeAll(async () => {
   Object.assign(process.env, {
     BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${port}`,
   })
-  vi.spyOn(console, 'log').mockImplementation(() => {})
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
-  vi.spyOn(console, 'error').mockImplementation(() => {})
+  // Kept off the test's output, and read by 「ログに出るもの」 below.
+  for (const level of ['log', 'info', 'warn', 'error'] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { printed.push(args.map(String).join(' ')) })
+  }
 
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
@@ -1049,5 +1052,26 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     const r = await person('ap-owner', 'POST', `/${approval.id}/same-as`, { recordId: recordOf('1000000002') })
     expect(r.body.data).toMatchObject({ meeting: 'not-asked', approval: { state: 'withdrawn' } })
     expect((db.prepare("SELECT COUNT(*) AS n FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'bundle'").get(CO, meeting) as Json).n).toBe(0)
+  })
+})
+
+describe('ログに出るもの（#1278）', () => {
+  it('承認の理由と依頼の中身は全社共通のログに出ない（#1278）— 決めたことの記録が失敗しても、出るのは決まった文と会社の id とエラーの種類だけ', async () => {
+    const REASON = '承認理由の本文ZQX1278'
+    const NOTE = '依頼の経緯の本文ZQX1278'
+    const { approval } = await aiAsksAmount('1000000010', 712000, NOTE)
+    // The decision record fails the way a write does, its message quoting what it was given.
+    const failing = vi.spyOn(services.decisions, 'record').mockRejectedValue(new Error(`could not write 決めたこと: ${REASON} / ${NOTE}`))
+    printed.length = 0
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: REASON })
+      expect(r.status).toBe(200)
+      expect(failing).toHaveBeenCalled()
+    } finally {
+      failing.mockRestore()
+    }
+    const lines = printed.join('\n')
+    expect(lines).toMatch(/^\[approvals\] The decision of an approval was not recorded: Error company=/m)
+    for (const marker of [REASON, NOTE, '決めたこと']) expect(lines, marker).not.toContain(marker)
   })
 })

@@ -47,6 +47,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ServiceRecordWriter } from './record-engine'
 import { companyNow } from './notifications'
 import { currentTypes } from './record-index'
+import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 
 /** Per company and run: tasks moved at most, records looked at per notice kind at most. */
 export const CLOCK_LIMITS = Object.freeze({ moves: 50, notices: 500 })
@@ -103,7 +104,7 @@ export interface ServerClockDeps {
   startJobRunner?: () => void
   /** Let the event loop serve requests between companies. */
   yieldNow: () => Promise<void>
-  log?: (message: string) => void
+  log?: LogLine
   limits?: { moves: number; notices: number }
 }
 
@@ -134,7 +135,7 @@ export interface ClockRun {
 
 export function createServerClock(deps: ServerClockDeps) {
   const limits = deps.limits ?? CLOCK_LIMITS
-  const log = deps.log ?? ((message: string) => console.log(message))
+  const log = deps.log ?? logInfo
   let running = false
   let jobsRunning = false
 
@@ -214,7 +215,7 @@ export function createServerClock(deps: ServerClockDeps) {
             run.occurrences += deps.makeOccurrences(companyId)
           } catch (error) {
             run.failedCompanies++
-            log(`[server-clock] company ${companyId} jobs failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+            log('server-clock', 'company jobs failed', { company: logId(companyId), error: logErrorName(error) })
           }
           await deps.yieldNow()
         }
@@ -246,7 +247,7 @@ export function createServerClock(deps: ServerClockDeps) {
           } catch (error) {
             // One company's failure never stops the others (no content in the log).
             run.failedCompanies++
-            log(`[server-clock] company ${companyId} failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+            log('server-clock', 'company failed', { company: logId(companyId), error: logErrorName(error) })
           }
           await deps.yieldNow()
         }
@@ -257,7 +258,7 @@ export function createServerClock(deps: ServerClockDeps) {
               if (deps.companyData.forCompany(companyId).records.settings().enabled) run.meetingsFound += await deps.pollMeetings(companyId, deps.yieldNow)
             } catch (error) {
               run.failedCompanies++
-              log(`[server-clock] company ${companyId} meetings failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+              log('server-clock', 'company meetings failed', { company: logId(companyId), error: logErrorName(error) })
             }
             await deps.yieldNow()
           }
@@ -266,7 +267,12 @@ export function createServerClock(deps: ServerClockDeps) {
         running = false
       }
       if (run.moved + run.notices + run.expired + run.mailRead + run.meetingsFound + run.alerts + run.occurrences + run.interrupted + run.ticketsExpired + run.holdingSwept + run.recordingsDeleted + run.draftsDeleted + run.failedCompanies > 0) {
-        log(`[server-clock] moved ${run.moved}, notices ${run.notices}, expired ${run.expired}, mail read ${run.mailRead}, meetings ${run.meetingsFound}, alerts ${run.alerts}, occurrences ${run.occurrences}${run.interrupted ? `, interrupted sends ${run.interrupted}` : ''}${run.ticketsExpired ? `, holding tickets expired ${run.ticketsExpired}` : ''}${run.holdingSwept ? `, holding items expired or removed ${run.holdingSwept}` : ''}${run.recordingsDeleted ? `, browser recordings deleted ${run.recordingsDeleted}` : ''}${run.draftsDeleted ? `, Skill drafts deleted ${run.draftsDeleted}` : ''}${run.failedCompanies ? `, ${run.failedCompanies} company(ies) failed` : ''}`)
+        log('server-clock', 'ran', {
+          moved: run.moved, notices: run.notices, expired: run.expired, mailRead: run.mailRead, meetings: run.meetingsFound, alerts: run.alerts,
+          occurrences: run.occurrences, interruptedSends: run.interrupted || null, holdingTicketsExpired: run.ticketsExpired || null,
+          holdingItemsSwept: run.holdingSwept || null, browserRecordingsDeleted: run.recordingsDeleted || null,
+          skillDraftsDeleted: run.draftsDeleted || null, failedCompanies: run.failedCompanies || null,
+        })
       }
       return run
     },

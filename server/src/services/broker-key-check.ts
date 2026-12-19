@@ -24,6 +24,7 @@ import {
 import type { UpstreamClient } from '../ports/upstream'
 import { secretNotYetSealed, withSecretHeader, type SecretsPlaced } from '../ports/opened-secret'
 import type { KeyBrokerService } from './key-broker'
+import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface BrokerKeyCheckDeps {
   upstream: UpstreamClient
@@ -32,7 +33,7 @@ export interface BrokerKeyCheckDeps {
   enabled: boolean
   /** Until the answer's headers (default 10 s). */
   timeoutMs?: number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** At most this much of the answer is read (and dropped) before the connection closes. */
@@ -40,7 +41,7 @@ const DRAIN_LIMIT = 64 * 1024
 
 export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
   const timeoutMs = deps.timeoutMs ?? 10_000
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   return {
     /**
@@ -88,7 +89,7 @@ export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
         headersTimeoutMs: timeoutMs,
       })
       if (!result.ok) {
-        log.warn(`[broker] key check ${service}: ${result.reason}`)
+        log.warn('broker', 'key check: unreachable', { service: logId(service), reason: logCode(result.reason) })
         return 'unreachable'
       }
       const outcome = brokerKeyCheckOutcome(result.response.status, rejected, limited)
@@ -100,7 +101,7 @@ export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
           if (read >= DRAIN_LIMIT) break
         }
       } catch { /* the status is all we need */ }
-      if (outcome !== 'valid') log.warn(`[broker] key check ${service}: ${outcome} (status ${result.response.status})`)
+      if (outcome !== 'valid') log.warn('broker', 'key check: not valid', { service: logId(service), outcome: logCode(outcome), status: result.response.status })
       return outcome
     },
   }

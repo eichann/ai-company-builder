@@ -22,6 +22,7 @@
 import { BlockList, isIP } from 'net'
 import type { MiddlewareHandler } from 'hono'
 import { expandIpv6, isPrivateAddress } from './net-ranges'
+import { logWarn, type LogLine } from './error-log'
 
 export interface AddressLimitOptions {
   failuresPerMinute: number
@@ -31,7 +32,7 @@ export interface AddressLimitOptions {
   /** What else a failure is counted under besides the address (null: the address alone). Must be short and bounded. */
   failureScope?: (path: string) => string | null
   now?: () => number
-  log?: (line: string) => void
+  log?: LogLine
 }
 
 type Kind = 'ipv4' | 'ipv6'
@@ -204,9 +205,9 @@ const LOG_EVERY_MS = 60_000
 /** The middleware. The peer comes from @hono/node-server's `incoming` socket; without one, every request is `unknown`. */
 export function addressLimit(opts: AddressLimitOptions): MiddlewareHandler {
   const now = opts.now ?? Date.now
-  const log = opts.log ?? ((line: string) => console.warn(line))
+  const log = opts.log ?? logWarn
   const { list, ignored } = trustedProxyList(opts.trustedProxies)
-  if (ignored.length > 0) log(`Address limit: TRUSTED_PROXIES entries ignored (not an IP or CIDR): ${ignored.length}`)
+  if (ignored.length > 0) log('address-limit', 'TRUSTED_PROXIES entries ignored (not an IP or CIDR)', { count: ignored.length })
   const buckets = new AddressBuckets({ failuresPerMinute: opts.failuresPerMinute, requestsPerMinute: opts.requestsPerMinute, maxKeys: opts.maxAddresses })
   let refused = 0
   let warnedUntrustedPeer = false
@@ -223,14 +224,14 @@ export function addressLimit(opts: AddressLimitOptions): MiddlewareHandler {
       // A private peer that is not trusted yet sends X-Forwarded-For: most likely the proxy, outside TRUSTED_PROXIES —
       // then every client shares its one budget. Once per process, no address.
       warnedUntrustedPeer = true
-      log('Address limit: a private peer sent X-Forwarded-For but is not in TRUSTED_PROXIES; clients behind it share one limit')
+      log('address-limit', 'a private peer sent X-Forwarded-For but is not in TRUSTED_PROXIES; clients behind it share one limit')
     }
     const t = now()
     const taken = buckets.take(key, t, failureKey)
     if (!taken.ok) {
       refused++
       if (t - lastLogAt >= LOG_EVERY_MS) {
-        log(`Webhooks: address limit refused ${refused} request(s) since the last line`)
+        log('address-limit', 'webhook requests refused since the last line', { refused })
         refused = 0
         lastLogAt = t
       }
