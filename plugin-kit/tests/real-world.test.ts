@@ -115,3 +115,16 @@ test('inspect が AI の制限を見るために作った鍵は、見終わる�
   const after = await fetch(`${w.base}/api/records-ai/plugins`, { headers: { authorization: `Bearer ${token}` } })
   assert.equal(after.status, 401)
 })
+
+test('inspect は鍵を取り消せなかったとき、何もなかったように答えず止まる', async () => {
+  const as = w.as('u-tamura')
+  let tokenId: string | null = null
+  const failingDelete: typeof as = async (method, path, body, headers) => {
+    if (method === 'DELETE') return { status: 500, data: null, body: null }
+    const a = await as(method, path, body, headers)
+    if (path.endsWith('/me/record-tokens') && typeof a.data?.tokenId === 'string') tokenId = a.data.tokenId
+    return a
+  }
+  await assert.rejects(inspectCompany(failingDelete, w.companyId), /鍵を取り消せませんでした/)
+  assert.ok((await as('DELETE', `/api/companies/${w.companyId}/me/record-tokens/${tokenId}`)).status < 300)
+})

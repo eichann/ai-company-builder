@@ -12,7 +12,7 @@
  * - owners and admins only (others get 403 and nothing is shown): every install, connectors too (version, on / off,
  *   why it does not run), and per business plugin the field policies in force and the mapping's problems.
  */
-import { validatePluginPackage, type PluginManifest, type TypeDefinition } from './contract'
+import { validatePluginPackage, viaOf, type PluginManifest, type TypeDefinition } from './contract'
 import type { Req } from './real/api'
 
 export interface InspectReport {
@@ -34,6 +34,8 @@ export interface InspectReport {
   }>
   /** What the caller's AI may run now: per plugin, per operation, the fields it writes and whether each asks first. */
   aiLimits: Array<{ plugin: string; operation: string; kind: string; decision: boolean; fields: Record<string, string>; policy?: string }> | null
+  /** What could not be read (an answer that failed): never shown as "none". */
+  unavailable: string[]
   /** Owners and admins: every install of the company (connectors included). Null for anyone else. */
   installs: Array<{ id: string; version: string; enabled: boolean; problem: string | null; mappingVersion: number; policies?: Record<string, string>; mappingErrors?: string[] }> | null
 }
@@ -61,9 +63,10 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
   const api = `/api/companies/${companyId}`
   const company = await req('GET', api)
   if (company.status !== 200) throw new Error(`この会社を見られません（HTTP ${company.status}）`)
-  const report: InspectReport = { company: { id: companyId, name: company.data?.name ?? null, role: company.data?.role ?? null }, plugins: [], aiLimits: null, installs: null }
+  const report: InspectReport = { company: { id: companyId, name: company.data?.name ?? null, role: company.data?.role ?? null }, plugins: [], aiLimits: null, installs: null, unavailable: [] }
 
   const policy = await req('GET', `${api}/me/agent-policy`)
+  if (policy.status !== 200) report.unavailable.push(`配られているプラグインを読めません（HTTP ${policy.status}）`)
   for (const p of (policy.data?.plugins ?? []) as Array<{ id: string; version: string; fingerprint: string; use: string }>) {
     const entry: InspectReport['plugins'][number] = { id: p.id, version: p.version, use: p.use, fingerprint: p.fingerprint }
     const pkg = await req('GET', `${api}/plugins/${p.id}/package/${p.version}`)
@@ -76,7 +79,7 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
     entry.types = Object.fromEntries(Object.entries(types).map(([name, t]) => [name, {
       states: t.states, final: t.final,
       money: Object.entries(t.fields).filter(([, f]) => (f as { money?: boolean }).money === true).map(([f]) => f),
-      actions: Object.fromEntries(Object.entries(t.actions ?? {}).map(([a, d]) => [a, { who: d.who ?? [], via: (d as { via?: string[] }).via ?? [] }])),
+      actions: Object.fromEntries(Object.entries(t.actions ?? {}).map(([a, d]) => [a, { who: d.who ?? [], via: [...viaOf(d)] }])),
     }]))
     entry.operations = Object.fromEntries(Object.entries(m.uses?.operations ?? {}).map(([n, o]) => [n, { who: o.who, via: (o as { via?: string[] }).via ?? ['screen', 'run'], decision: o.decision === true }]))
     entry.roles = Object.keys(m.roles)
@@ -88,22 +91,28 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
 
   // The caller's AI, as their chat AI is given it: a token for this one listing, revoked right after.
   const token = await req('POST', `${api}/me/record-tokens`, { conversationId: 'acb-kit-inspect', agent: 'claude-code', scope: 'act' })
-  if (token.status < 300 && typeof token.data?.token === 'string') {
+  if (token.status >= 300 || typeof token.data?.token !== 'string') report.unavailable.push(`AI ができることを読めません（HTTP ${token.status}）`)
+  else {
     try {
       const tools = await req('GET', '/api/records-ai/plugins', undefined, { authorization: `Bearer ${token.data.token}` })
-      if (tools.status === 200) {
+      if (tools.status !== 200) report.unavailable.push(`AI ができることを読めません（HTTP ${tools.status}）`)
+      else {
         report.aiLimits = []
         for (const p of (tools.data?.plugins ?? []) as Array<{ id: string; operations: Array<{ name: string; kind: string; decision: boolean; fields: Array<{ name: string; policy: string }>; policy?: string }> }>) {
           for (const o of p.operations) report.aiLimits.push({ plugin: p.id, operation: o.name, kind: o.kind, decision: o.decision, fields: Object.fromEntries(o.fields.map(f => [f.name, f.policy])), ...(o.policy ? { policy: o.policy } : {}) })
         }
       }
     } finally {
-      await req('DELETE', `${api}/me/record-tokens/${token.data.tokenId}`)
+      // The token must not outlive the listing: tried twice, and a token left behind stops the command.
+      let revoked = false
+      for (let i = 0; i < 2 && !revoked; i++) revoked = (await req('DELETE', `${api}/me/record-tokens/${token.data.tokenId}`).catch(() => ({ status: 0 }))).status < 300
+      if (!revoked) throw new Error(`AI の制限を見るために作った鍵を取り消せませんでした（鍵の id ${token.data.tokenId}）。この id を管理者に伝えてください`)
     }
   }
 
   // Owners and admins: every install (connectors too) and the policies in force.
   const list = await req('GET', `${api}/plugins`)
+  if (list.status !== 200 && list.status !== 403) report.unavailable.push(`会社に入っているものを読めません（HTTP ${list.status}）`)
   if (list.status === 200) {
     report.installs = []
     const items = (Array.isArray(list.data) ? list.data : list.data?.plugins ?? []) as Array<{ id: string; install: { version: string; enabled: boolean; mappingVersion: number; problem?: string | null } | null; problem?: string | null }>
@@ -111,9 +120,12 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
       if (!it.install) continue
       const row: NonNullable<InspectReport['installs']>[number] = { id: it.id, version: it.install.version, enabled: it.install.enabled, problem: it.install.problem ?? it.problem ?? null, mappingVersion: it.install.mappingVersion }
       const detail = await req('GET', `${api}/plugins/${it.id}`)
-      if (detail.status === 200 && Array.isArray(detail.data?.policies) && detail.data.policies.length) {
-        row.policies = Object.fromEntries(detail.data.policies.map((p: { operation: string; field: string; policy: string }) => [`${p.operation}.${p.field}`, p.policy]))
-        row.mappingErrors = detail.data.mappingErrors ?? []
+      if (detail.status !== 200) report.unavailable.push(`${it.id} の中身を読めません（HTTP ${detail.status}）`)
+      else {
+        if (Array.isArray(detail.data?.policies) && detail.data.policies.length) {
+          row.policies = Object.fromEntries(detail.data.policies.map((p: { operation: string; field: string; policy: string }) => [`${p.operation}.${p.field}`, p.policy]))
+        }
+        if (Array.isArray(detail.data?.mappingErrors) && detail.data.mappingErrors.length) row.mappingErrors = detail.data.mappingErrors
       }
       report.installs.push(row)
     }
@@ -123,6 +135,7 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
 
 export function renderInspect(r: InspectReport): string {
   const out = [`会社 ${r.company.name ?? r.company.id}（あなたの役割: ${r.company.role ?? '不明'}）`]
+  for (const u of r.unavailable) out.push(`✗ ${u}`)
   if (r.plugins.length === 0) out.push('あなたのアプリに配られている業務のプラグインはありません')
   for (const p of r.plugins) {
     out.push('', `■ ${p.label ?? p.id} ${p.id}@${p.version}（${p.use === 'pinned' ? '進行中の仕事が使う前の版' : '使っている版'}）${p.connector ? ` つなぎ先 ${p.connector}` : ''}`)
@@ -135,7 +148,8 @@ export function renderInspect(r: InspectReport): string {
     if (p.screens?.length) out.push(`  画面 ${p.screens.join(', ')}`)
   }
   out.push('', 'あなたの AI ができること（承認なし = auto、承認のお願い = prior）:')
-  if (!r.aiLimits || r.aiLimits.length === 0) out.push('  なし')
+  if (!r.aiLimits) out.push('  （読めませんでした）')
+  else if (r.aiLimits.length === 0) out.push('  なし')
   else for (const l of r.aiLimits) out.push(`  ${l.plugin}.${l.operation}（${l.kind}${l.decision ? '・理由が要る' : ''}）${Object.entries(l.fields).map(([f, p]) => `${f}=${p}`).join(' ')}${l.policy ? ` 作る=${l.policy}` : ''}`)
   if (r.installs) {
     out.push('', '会社に入っているもの（オーナー・管理者だけに見える）:')
