@@ -37,7 +37,7 @@ import { createHash } from 'crypto'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
-import { logError } from '../lib/error-log'
+import { logError, logCode, logWarn } from '../lib/error-log'
 import type { DrivePutAnswer } from '../../shared/types/google-drive'
 import type { Member } from '../services/access'
 import { NOT_IN_STEP } from '../services/not-in-step'
@@ -205,7 +205,7 @@ function linkPutToRecord(member: Member | null, actor: ActorInput, recordId: str
     const r = recordEngine.linkDrivePut(member, actor, recordId, file)
     if (!r.ok) {
       const code = typeof r.body.code === 'string' && /^[A-Z_]{1,60}$/.test(r.body.code) ? r.body.code : r.kind.toUpperCase().replace(/[^A-Z_]/g, '_')
-      console.warn(`[google-drive] the put's file was not linked to the record: ${code}`)
+      logWarn('google-drive', 'the put\'s file was not linked to the record', { code: logCode(code) })
       return { code }
     }
     return r.value.changed ? true : null

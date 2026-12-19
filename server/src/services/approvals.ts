@@ -53,7 +53,7 @@ import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordAudience, RecordRow } from '../ports/records'
 import type { Transactions } from '../ports/transactions'
 import { hashCanonical as fixedHash } from '../lib/content-hash'
-import { logError } from '../lib/error-log'
+import { logError, logId, logCode } from '../lib/error-log'
 import type { Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
@@ -683,7 +683,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         })
       } catch (err) {
         if (failure) return failure
-        logError('approvals', 'Recording an approval request failed', err, { company: member.companyId })
+        logError('approvals', 'Recording an approval request failed', err, { company: logId(member.companyId) })
         return refuse('conflict', '承認のお願いを記録できませんでした', { code: 'APPROVAL_NOT_RECORDED' })
       }
       const found = existing as { id: string; by: string } | null
@@ -758,7 +758,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         })
       } catch (err) {
         if (failure) return failure
-        logError('approvals', 'Recording a Skill share request failed', err, { company: member.companyId })
+        logError('approvals', 'Recording a Skill share request failed', err, { company: logId(member.companyId) })
         return refuse('conflict', '頼んだことを記録できませんでした', { code: 'APPROVAL_NOT_RECORDED' })
       }
       const found = existing as string | null
@@ -1001,13 +1001,13 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (STALE_CODES.has(code)) {
             const staleText = deps.outsideWords(member.companyId, payload.plugin.id).staleApproval
             const t = settle('stale', {}, staleText, false)
-            if (!t.ok) logError('approvals', 'Marking an approval stale failed', undefined, { company: member.companyId, reason: t.reason })
+            if (!t.ok) logError('approvals', 'Marking an approval stale failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
             return refuse('conflict', staleText, { code, ...(await after().then(v => (v ? { approval: v } : {}))) })
           }
           if (op) {
             // Sent and refused, or not known to have arrived: the approval is used (never retried automatically).
             const t = settle('failed', { result_operation_id: op.id }, reason, false)
-            if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: member.companyId, reason: t.reason })
+            if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
             const card = await after()
             const body = shownTo(op) ? result.body : Object.fromEntries(Object.entries(result.body).filter(([k]) => k !== 'operation'))
             return refuse(result.kind, result.body.error as string, { ...body, ...(card ? { approval: card } : {}) })
@@ -1018,10 +1018,10 @@ export function createApprovalService(deps: ApprovalDeps) {
         const operation = result.value
         if (operation.state !== 'applied') {
           const t = settle('failed', { result_operation_id: operation.id }, reason, false)
-          if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: member.companyId, reason: t.reason })
+          if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
         } else {
           const t = settle('approved', { result_operation_id: operation.id }, reason, true)
-          if (!t.ok) logError('approvals', 'Marking an approval approved failed', undefined, { company: member.companyId, reason: t.reason })
+          if (!t.ok) logError('approvals', 'Marking an approval approved failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
           else await recordDecision(member, a, reason)
         }
         const v = await after()
@@ -1154,9 +1154,9 @@ export function createApprovalService(deps: ApprovalDeps) {
     })
     try {
       const r = await deps.decisions.record(approver, { kind: 'human' }, body(reason.replace(/\s+/g, ' ').slice(0, 1000)))
-      if (!r.ok) logError('approvals', 'The decision of an approval was not recorded', undefined, { company: approver.companyId, code: String(r.body.code ?? r.kind) })
+      if (!r.ok) logError('approvals', 'The decision of an approval was not recorded', undefined, { company: logId(approver.companyId), code: logCode(String(r.body.code ?? r.kind)) })
     } catch (err) {
-      logError('approvals', 'The decision of an approval was not recorded', err, { company: approver.companyId })
+      logError('approvals', 'The decision of an approval was not recorded', err, { company: logId(approver.companyId) })
     }
   }
 

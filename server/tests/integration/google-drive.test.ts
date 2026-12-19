@@ -1169,7 +1169,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
     const from = spy.mock.calls.length
     try {
       await run()
-      const lines = spy.mock.calls.slice(from).map(c => c.map(String).join(' ')).filter(l => l.startsWith('[google-drive]'))
+      const lines = spy.mock.calls.slice(from).map(c => c.map(String).join(' ')).filter(l => l.startsWith('[google-drive]')).map(l => l.replace(/ request=[0-9a-f-]+/, '')) // the request it ran in: an id
       for (const line of lines) {
         for (const secret of [...secrets(), GOOGLE_SEED.proposalsFolder, 'ya29.', '1//']) expect(line, secret).not.toContain(secret)
       }
@@ -1208,7 +1208,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
     const secrets = () => [...seen, '文が変わる', '同じ版', '見た目', 'コメントが付く', '人が直した', '# ']
     const refusedFor = async (part: string, put: () => Promise<unknown>) => {
       const lines = await driveWarnings(put, secrets)
-      expect(lines).toEqual([`[google-drive] document update refused: changed since the baseline (${part})`])
+      expect(lines).toEqual([`[google-drive] document update refused: changed since the baseline part=${part}`])
     }
     const putDoc = async (text: string, name: string) => {
       const p = (await ai(token, 'POST', '/put', docBody(Buffer.from(text), { name }))).body.data.drivePut
@@ -1350,14 +1350,14 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
     }
     // The newest revision's time moves after every read: the read limit (12).
     expect(await settling('版が動き続ける.md', () => google.faults.settleRevisionAfterNextLists(100, 900)))
-      .toEqual(['[google-drive] document baseline not kept: still-settling (reads: 12)'])
+      .toEqual(['[google-drive] document baseline not kept step=still-settling reads=12'])
     // Only the file's time moves after every read (its processing not over): the same.
     expect(await settling('ファイルが動き続ける.md', () => google.faults.settleFileAfterNextGets(100, 900)))
-      .toEqual(['[google-drive] document baseline not kept: still-settling (reads: 12)'])
+      .toEqual(['[google-drive] document baseline not kept step=still-settling reads=12'])
     // The time budget: reads 100 ms apart (at 0, 100, 200 and 300 ms on the observation's clock) give up before a fifth
     // would come past 350 ms since the answer, long before the read limit.
     expect(await settling('時間切れ.md', () => google.faults.settleRevisionAfterNextLists(100, 900), { gap: 100, budget: 350 }))
-      .toEqual(['[google-drive] document baseline not kept: still-settling (reads: 4)'])
+      .toEqual(['[google-drive] document baseline not kept step=still-settling reads=4'])
   })
 
   it('times outside the window after the upload answer keep no baseline (outside-window): later than 30 s, or before the answer — the file\'s or the newest revision\'s; logged with timestamps only', async () => {
@@ -1384,7 +1384,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
         continue
       }
       expect(baseline(doc.id).fingerprint, label).toBeNull()
-      expect(lines, label).toEqual([expect.stringMatching(/^\[google-drive\] document baseline not kept: outside-window upload=\d{4}-\S+Z file=\d{4}-\S+Z newest-revision=\d{4}-\S+Z revisions=1$/)])
+      expect(lines, label).toEqual([expect.stringMatching(/^\[google-drive\] document baseline not kept step=outside-window upload=\d{4}-\S+Z file=\d{4}-\S+Z newestRevision=\d{4}-\S+Z revisions=1$/)])
       await refusedUpdate(token, name, doc.fileId, 'DRIVE_FILE_NOT_VERIFIABLE', '# 窓\n')
     }
     // A time that is not a timestamp (what Google answered is not trusted): outside the window, logged as a fixed word.
@@ -1396,7 +1396,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
     }, () => [odd.fileId, odd.id, '変な時刻', 'secret', 'forged', '\n'])
     expect(baseline(odd.id).fingerprint).toBeNull()
     expect(oddLines).toHaveLength(1)
-    expect(oddLines[0]).toMatch(/^\[google-drive\] document baseline not kept: outside-window upload=\d{4}-\S+Z file=unusual newest-revision=\d{4}-\S+Z revisions=1$/)
+    expect(oddLines[0]).toMatch(/^\[google-drive\] document baseline not kept step=outside-window upload=\d{4}-\S+Z file=unusual newestRevision=\d{4}-\S+Z revisions=1$/)
     // A time JavaScript can read but not in RFC 3339 UTC form (two seconds after the answer): not trusted either.
     let loose: Json = {}
     google.faults.moveTimeAfterNextImport({ fileTimeAs: answered => new Date(answered + 2000).toUTCString() })
@@ -1404,7 +1404,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
       loose = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 緩い時刻\n'), { name: '緩い時刻.md' }))).body.data.drivePut
     }, () => [loose.fileId, loose.id, '緩い時刻'])
     expect(baseline(loose.id).fingerprint).toBeNull()
-    expect(looseLines).toEqual([expect.stringMatching(/^\[google-drive\] document baseline not kept: outside-window upload=\S+ file=unusual /)])
+    expect(looseLines).toEqual([expect.stringMatching(/^\[google-drive\] document baseline not kept step=outside-window upload=\S+ file=unusual /)])
   })
 
   it('exactly one new revision, the import: a second one even by the member, an import merged into the one before, or the previous baseline\'s revision gone keep no baseline', async () => {
@@ -1416,13 +1416,13 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
       }, () => [put.fileId, put.id, name.replace(/\.md$/, ''), '次の版'])
       expect(put.state, name).toBe('done')
       expect(baseline(put.id).fingerprint, name).toBeNull()
-      expect(lines, name).toEqual([`[google-drive] document baseline not kept: ${expected}`])
+      expect(lines, name).toEqual([`[google-drive] document baseline not kept step=${expected}`])
       return put
     }
     // A new document with a second revision by the member right after the import (a change of look).
     google.faults.moveTimeAfterNextImport(REAL_MOVE)
     google.faults.reshapeRevisionsAfterNextImport('extra-own')
-    const extra = await refusedWith('二つめの版.md', null, 'revision-count (revisions: 2, new: 2)')
+    const extra = await refusedWith('二つめの版.md', null, 'revision-count revisions=2 new=2')
     await refusedUpdate(token, '二つめの版.md', extra.fileId, 'DRIVE_FILE_NOT_VERIFIABLE', '# 次の版\n')
     // The member's own text edit between the upload and the reads: a second revision too.
     let own: Json = {}
@@ -1431,7 +1431,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
       own = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 競う\n'), { name: '本人が直す.md' }))).body.data.drivePut
     }, () => [own.fileId, own.id, '本人', '競う'])
     expect(baseline(own.id).fingerprint).toBeNull()
-    expect(ownLines).toEqual(['[google-drive] document baseline not kept: revision-count (revisions: 2, new: 2)'])
+    expect(ownLines).toEqual(['[google-drive] document baseline not kept step=revision-count revisions=2 new=2'])
     await refusedUpdate(token, '本人が直す.md', own.fileId, 'DRIVE_FILE_NOT_VERIFIABLE', '# 本人が直した\n')
     // Updates: each starts from a document with a baseline.
     const fresh = async (name: string) => {
@@ -1441,13 +1441,13 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
     }
     const a = await fresh('更新で二つ.md')
     google.faults.reshapeRevisionsAfterNextImport('extra-own')
-    await refusedWith('更新で二つ.md', a.fileId, 'revision-count (revisions: 3, new: 2)')
+    await refusedWith('更新で二つ.md', a.fileId, 'revision-count revisions=3 new=2')
     const b = await fresh('前に混ざる.md')
     google.faults.reshapeRevisionsAfterNextImport('merged')
-    await refusedWith('前に混ざる.md', b.fileId, 'revision-count (revisions: 1, new: 0)')
+    await refusedWith('前に混ざる.md', b.fileId, 'revision-count revisions=1 new=0')
     const c = await fresh('前の版が消える.md')
     google.faults.reshapeRevisionsAfterNextImport('pruned')
-    await refusedWith('前の版が消える.md', c.fileId, 'base-revision-gone (revisions: 1)')
+    await refusedWith('前の版が消える.md', c.fileId, 'base-revision-gone revisions=1')
   })
 
   it('an edit merged into the member\'s revision during the observation is the accepted residual (google-drive.md "What the window lets through"): taken into the baseline, as the update\'s If-Match race', async () => {
@@ -1527,7 +1527,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
       other = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 競う\n'), { name: '他の人が直す.md' }))).body.data.drivePut
     }, () => [...secrets, other.fileId, other.id])
     expect(baseline(other.id).fingerprint).toBeNull()
-    expect(lines).toEqual(["[google-drive] document baseline not kept: not-me (revisions: 2, not the member's: 1, the newest the member's: false)"])
+    expect(lines).toEqual(["[google-drive] document baseline not kept step=not-me revisions=2 notTheMembers=1 newestTheMembers=false"])
     await refusedUpdate(token, '他の人が直す.md', other.fileId, 'DRIVE_FILE_NOT_VERIFIABLE', '# 他の人が直した\n')
     // Another person's edit and then the member's own: the newest is the member's, the one under it is not.
     let under: Json = {}
@@ -1537,7 +1537,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
       under = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 競う\n'), { name: '下に他の人.md' }))).body.data.drivePut
     }, () => [...secrets, under.fileId, under.id])
     expect(baseline(under.id).fingerprint).toBeNull()
-    expect(lines2).toEqual(["[google-drive] document baseline not kept: not-me (revisions: 3, not the member's: 1, the newest the member's: true)"])
+    expect(lines2).toEqual(["[google-drive] document baseline not kept step=not-me revisions=3 notTheMembers=1 newestTheMembers=true"])
     // The newest revision without `lastModifyingUser` (Google may leave it out): not the member's — none kept.
     let anon: Json = {}
     google.faults.hideNewestRevisionAuthor(true)
@@ -1546,7 +1546,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
         anon = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 作者なし\n'), { name: '作者なし.md' }))).body.data.drivePut
       }, () => [...secrets, anon.fileId, anon.id])
       expect(baseline(anon.id).fingerprint).toBeNull()
-      expect(lines3).toEqual(["[google-drive] document baseline not kept: not-me (revisions: 1, not the member's: 1, the newest the member's: false)"])
+      expect(lines3).toEqual(["[google-drive] document baseline not kept step=not-me revisions=1 notTheMembers=1 newestTheMembers=false"])
     } finally {
       google.faults.hideNewestRevisionAuthor(false)
     }
@@ -1557,7 +1557,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
       lastBy = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 競う\n'), { name: '履歴に出ない.md' }))).body.data.drivePut
     }, () => [...secrets, lastBy.fileId, lastBy.id])
     expect(baseline(lastBy.id).fingerprint).toBeNull()
-    expect(lines4).toEqual(['[google-drive] document baseline not kept: file-not-me'])
+    expect(lines4).toEqual(['[google-drive] document baseline not kept step=file-not-me'])
     // Revisions on several pages: another person's on the second page is seen; a second page that cannot be read keeps
     // none; every page read and every revision the member's — an update of ACB's own document — keeps one.
     const twoRevs = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 一版\n'), { name: '全部のページ.md' }))).body.data.drivePut
@@ -1569,7 +1569,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
         paged = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 競う\n'), { name: '二ページ目.md' }))).body.data.drivePut
       }, () => [...secrets, paged.fileId, paged.id])
       expect(baseline(paged.id).fingerprint).toBeNull()
-      expect(lines5).toEqual(["[google-drive] document baseline not kept: not-me (revisions: 2, not the member's: 1, the newest the member's: false)"])
+      expect(lines5).toEqual(["[google-drive] document baseline not kept step=not-me revisions=2 notTheMembers=1 newestTheMembers=false"])
       const updated = (await ai(token, 'POST', '/put', docBody(Buffer.from('# 二版\n'), { name: '全部のページ.md', updateFileId: twoRevs.fileId }))).body.data.drivePut
       expect(baseline(updated.id).revision).toBe(google.driveFile(twoRevs.fileId)!.headRevisionId)
       let cut: Json = {}
@@ -1580,7 +1580,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
       }, () => [...secrets, cut.fileId, cut.id])
       expect(cut.state).toBe('done')
       expect(baseline(cut.id).fingerprint).toBeNull()
-      expect(lines6).toEqual(['[google-drive] document baseline not kept: no-revision'])
+      expect(lines6).toEqual(['[google-drive] document baseline not kept step=no-revision'])
     } finally {
       google.faults.pageRevisions(0)
     }
@@ -1602,7 +1602,7 @@ describe('review fixes (#678): nothing fetched from outside, a file changed in D
       }, () => [put.fileId, put.id, name.replace(/\.md$/, ''), '手順'])
       expect(put.state, step).toBe('done')
       expect(baseline(put.id).fingerprint, step).toBeNull()
-      expect(lines, step).toEqual([`[google-drive] document baseline not kept: ${step}`])
+      expect(lines, step).toEqual([`[google-drive] document baseline not kept step=${step}`])
     }
   })
 
