@@ -110,6 +110,7 @@ const REVIEWED: Record<string, string> = {
   'services/slack-notices.ts: r.reason': 'the DM sender\'s refusal code, through logCode',
   'services/approvals.ts: r.body': 'String(r.body.code ?? r.kind): the decisions service\'s refusal code, never the approver\'s reason',
   'services/approvals.ts: t.reason ×4': 'the service writer\'s refusal code (stale, assignee-cannot-read, …), never the approver\'s reason',
+  'services/outbound-mail.ts: built.reason': 'approved-content.ts\'s fixed code (file-changed / not-a-mail), only to choose which fixed sentence is logged',
   'services/google-client.ts: googleReason ×2': 'Google\'s error reason, kept only when it matches /^[A-Za-z_]{1,60}$/ (googleReasonOf)',
   'services/google-client.ts: googleReasonOf ×2': 'the function that keeps only an id-shaped reason (above)',
   'services/inbox.ts: moved.reason': 'a refusal code of the record writer',
