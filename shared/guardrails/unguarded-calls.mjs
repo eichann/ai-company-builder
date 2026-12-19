@@ -122,6 +122,8 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
     const add = (kind, node) => out.push({ file, kind, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf).split('\n')[0].slice(0, 120) })
     const consoleCounted = !NOT_COUNTED_FOR_CONSOLE.some(re => re.test(file))
     const sendCounted = file !== SEND_OUTCOME_FILE
+    // company-day.ts checks a written day by printing it back in UTC (calendar arithmetic, not a moment's day).
+    const dayCounted = file !== 'shared/core/company-day.ts'
     const visit = node => {
       // Every use of the global console (a call, `const { error } = console`, `console['log']`, passing it on).
       if (consoleCounted && ts.isIdentifier(node) && node.text === 'console' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
@@ -152,7 +154,7 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
       if (sendCounted && ts.isCaseClause(node) && ts.isStringLiteralLike(node.expression) && SEND_WORDS_MAY_HAVE_LEFT.has(node.expression.text)
         && declaredAsSendFailure(node.parent.parent.expression)) add('send-kind-judged', node)
       // `x.toISOString().slice(0, 10)`: the day in UTC.
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['slice', 'substring', 'substr'].includes(node.expression.name.text)
+      if (dayCounted && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['slice', 'substring', 'substr'].includes(node.expression.name.text)
         && node.arguments.length === 2 && node.arguments.every((a, i) => ts.isNumericLiteral(a) && Number(a.text) === [0, 10][i])
         && ts.isCallExpression(node.expression.expression) && ts.isPropertyAccessExpression(node.expression.expression.expression)
         && node.expression.expression.expression.name.text === 'toISOString') add('utc-day', node)
