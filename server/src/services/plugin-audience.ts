@@ -52,6 +52,12 @@ export interface PluginAudienceDeps {
 
 const CONFLICT = { error: 'ほかの人が見られる人を変えました。画面を読み直してから、もう一度ためしてください', code: 'PLUGIN_AUDIENCE_CHANGED' } as const
 const OTHER_AUDIENCE = { error: 'ほかの業務の見られる人が決まっている記録が含まれているため、変えられません', code: 'PLUGIN_AUDIENCE_CONFLICT' } as const
+/**
+ * A first choice while the installed version's package is not on the shelf (e.g. refused by a newer server's rules): its
+ * types are not known, so ACB-made records of them could be left outside the choice. Refused until the package is back
+ * (Codex review 2026-12-18); changing a choice already made keeps working (its types were kept at that save).
+ */
+const PACKAGE_NOT_ON_SHELF = { error: 'この業務のプラグインの中身がいまサーバーにないため、はじめて見られる人を選ぶことはまだできません。運用の担当に、新しい版を置いてもらってください', code: 'PLUGIN_PACKAGE_NOT_ON_SHELF' } as const
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -163,13 +169,13 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
   }
 
   /** Who may ask, and for which plugin. */
-  function open(member: Member, pluginId: string): Outcome<{ handle: CompanyData; folders: string[]; types: string[] }> {
+  function open(member: Member, pluginId: string): Outcome<{ handle: CompanyData; folders: string[]; types: string[]; onShelf: boolean }> {
     const allowed = requireFullAccess(member, PLUGINS_FORBIDDEN)
     if (!allowed.ok) return allowed
     const plugin = deps.plugins.businessPlugin(member.companyId, pluginId)
     if (!plugin.ok) return plugin
     const handle = companyData.forCompany(member.companyId)
-    return ok({ handle, folders: plugin.value.folders, types: typesOf(handle, pluginId, plugin.value.types) })
+    return ok({ handle, folders: plugin.value.folders, types: typesOf(handle, pluginId, plugin.value.types), onShelf: plugin.value.onShelf })
   }
 
   return {
@@ -230,6 +236,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       if (!o.ok) return o
       const { handle, folders, types } = o.value
       if (!isObject(body) || !Number.isInteger(body.revision)) return refuse('bad-request', 'Body: { subjects: { type, id }[], revision: integer }')
+      if (!o.value.onShelf && handle.plugins.audience(pluginId) === null) return refuse('conflict', PACKAGE_NOT_ON_SHELF.error, { code: PACKAGE_NOT_ON_SHELF.code })
       const saved = transactions.run((): Outcome<null> => {
         const subjects = parseSubjects(handle, body.subjects)
         if (!subjects.ok) return subjects

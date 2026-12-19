@@ -863,6 +863,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
+    // A 相手 across 案件 (query `actor`): its 名寄せ as the caller sees it (the lane is built below, called only after construction).
+    sameActor: (member, ids, leaveOut) => inboxLane.identities.sameActor(member, ids, leaveOut),
   })
   // Execution runs of 「AI の番」 (S10b, records.md "Execution runs"): the server stores and checks; the AI runs on the PC.
   // What a run works on (ports/run-subjects.ts): records only today — a core step by aiTurnOf, a

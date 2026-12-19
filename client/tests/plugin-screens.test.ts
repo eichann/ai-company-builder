@@ -41,7 +41,7 @@ test('a package\'s declaration gives the four slots; anything this app cannot sh
   assert.deepEqual(s, {
     plugin: REF, label: '見本の番組企画',
     tab: { label: '番組', icon: 'FilmSlate', entry: 'ui/index.html' },
-    peek: { implements: 'request', stateGroup: 'mine' },
+    peek: { implements: 'work', stateGroup: 'mine' },
     recordSections: [{ type: 'program_plan', label: '構成', entry: 'ui/plan.html' }, { type: 'task', label: '番組のメモ', entry: 'ui/plan.html' }],
     fileActions: [{ label: '企画の資料にする', entry: 'ui/attach.html', kinds: ['pdf', 'markdown'] }],
   })

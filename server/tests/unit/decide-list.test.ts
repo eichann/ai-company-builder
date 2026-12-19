@@ -410,7 +410,7 @@ describe('another type\'s work that first comes to her (design 型の型の入�
 label: 商談のやること
 version: 1
 storage: server
-implements: [request]
+implements: [work]
 fields:
   requested_by: { label: 始めた人, kind: person, source: server }
   assignee:     { label: 担当, kind: person, source: server }

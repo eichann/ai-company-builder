@@ -25,7 +25,7 @@ import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-i
 import { createRecordEngine, type ActorInput, type RecordEngine } from '../../src/services/record-engine'
 import type { Member } from '../../src/services/access'
 import { CORE_TYPE_FILES, coreTypeDefinitions } from '../../shared/core/core-types'
-import { INTERFACE_ALIASES, INTERFACES, isInterfaceName } from '../../shared/core/record-types'
+import { INTERFACES, isInterfaceName, RETIRED_INTERFACE_NAMES } from '../../shared/core/record-types'
 import { validatePluginPackage } from '../../shared/core/plugins'
 
 const TS = '2026-11-01T00:00:00.000Z'
@@ -49,8 +49,8 @@ const counterpartFields = '  counterpart_kind: { label: 会社か人か, kind: c
 const TYPES: Record<string, string> = {
   deal: `---\nlabel: 案件\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n${bundleFields}states: [open, won]\nfinal: [won]\n---\n`,
   plan: `---\nlabel: 企画\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n${bundleFields}states: [planning, aired]\nfinal: [aired]\n---\n`,
-  customer: `---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n${counterpartFields}states: [active]\n---\n`,
-  guest: `---\nlabel: ゲスト\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n${counterpartFields}states: [active]\n---\n`,
+  customer: `---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n${counterpartFields}states: [active]\n---\n`,
+  guest: `---\nlabel: ゲスト\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n${counterpartFields}states: [active]\n---\n`,
   memo: '---\nlabel: メモ\nversion: 1\nstorage: server\nstates: [open]\n---\n',
 }
 
@@ -111,8 +111,8 @@ describe('the core names no business type', () => {
 
   it('the core interfaces are fixed: bundle and actor for things, work and artifact for turns, outside_event for what happened outside', () => {
     expect(Object.keys(INTERFACES).sort()).toEqual(['actor', 'artifact', 'bundle', 'outside_event', 'work'])
-    // The old names (design 2026-12-13) stay readable for good: stored definitions and plugin files keep them.
-    expect(INTERFACE_ALIASES).toEqual({ request: 'work', counterpart: 'actor', prepared: 'artifact' })
+    // The old names were retired on 2026-12-18: none of them is an interface any more.
+    for (const old of Object.keys(RETIRED_INTERFACE_NAMES)) expect(isInterfaceName(old), old).toBe(false)
   })
 })
 
@@ -144,7 +144,7 @@ describe('a type claiming an interface keeps its promise', () => {
     const records = source.forCompany('a').records
     sqliteTransactions(conn).run(() => applyRecordChanges(records, {
       repoKey: 'company', scopeId: null, prefix: '', full: false, tip: 'b'.repeat(40), at: at(), scopes: source.forCompany('a').scopes.listWithRules(),
-      changes: [{ path: '.acb/types/lead.md', text: '---\nlabel: 引き合い\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  domain: { label: ドメイン, kind: text, source: server }\nstates: [open]\n---\n' }],
+      changes: [{ path: '.acb/types/lead.md', text: '---\nlabel: 引き合い\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n  domain: { label: ドメイン, kind: text, source: server }\nstates: [open]\n---\n' }],
     }))
     expect(records.typeVersions().some(t => t.name === 'lead')).toBe(false)
     expect(records.problems(100).map(p => p.path)).toContain('.acb/types/lead.md')

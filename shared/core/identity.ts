@@ -1,7 +1,7 @@
 /**
  * Matching people and companies across services (名寄せ, `.claude/rules/identity.md`,
  * stage 3 B1): the one copy of the keys a 相手 (a record implementing the
- * `counterpart` interface) is matched by and of the automatic rule.
+ * `actor` interface) is matched by and of the automatic rule.
  *
  * - The same mail address is the same 相手 (person or company alike).
  * - The same domain is the same company — never a free-mail domain

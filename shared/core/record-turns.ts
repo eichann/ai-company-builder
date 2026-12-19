@@ -3,7 +3,7 @@
  * was", owner decision 2026-11-01 「流れを測れる記録」). Pure: the server and the
  * app fold the same entries the same way.
  *
- * A record of a type implementing `request` waits for one person: its
+ * A record of a type implementing `work` waits for one person: its
  * `next_actor`, or — nobody next — its `assignee`, while its state is neither
  * final nor the AI's turn (the rule of 「あなたの番」). Every change of those
  * values or of the state is a ledger entry, so the ledger alone says when the

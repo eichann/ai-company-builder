@@ -1229,7 +1229,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /**
-   * The まとまり's 相手 (the first record it links to whose type implements `counterpart` and that
+   * The まとまり's 相手 (the first record it links to whose type implements `actor` and that
    * the sender reads), as a link of the interaction: one they cannot read does not exist for them
    * (records.md "No leaks").
    */

@@ -96,7 +96,7 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     const types = currentTypes(handle.records)
     const def = (type: string): TypeDefinition | undefined => types.get(type)?.definition
     const isBundle = (row: RecordRow) => implementsInterface(def(row.type), 'bundle')
-    const isCounterpart = (row: RecordRow) => implementsInterface(def(row.type), 'counterpart')
+    const isCounterpart = (row: RecordRow) => implementsInterface(def(row.type), 'actor')
     /** Only rows the member reads in full (the one check, #1293), live. */
     const readable = (ids: readonly string[]): RecordRow[] => (ids.length === 0 ? [] : readableRows(reader, member, handle.records, handle.records.byIds([...new Set(ids)])))
     /** The records `from` link to (any link name), read in full, each link one that may be followed (`linkAllowed`). */
