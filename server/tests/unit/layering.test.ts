@@ -288,3 +288,62 @@ describe('folder-level import cycles', () => {
     expect(folderOf('composition.ts')).toBe('composition')
   })
 })
+
+// ---- Areas: one way in (structure scan 2026-12-18 §1) ----
+//
+// An area's tables are read and written by that area's adapter; another area asks through the owner's port, wired by
+// the handle source (adapters/sqlite/company-data.ts). Otherwise a change to the owner's tables silently breaks the
+// other area, which no test of the owner would notice.
+
+/** A src/ file's code without comments (what the checks below read). */
+const codeOf = (file: string) => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
+
+/**
+ * SQLite adapters that import another one (other than the handle source, which wires them all), each with its
+ * reason. A new one fails: inject the owner's port in company-data.ts instead.
+ */
+const ADAPTER_TO_ADAPTER: Record<string, string> = {
+  'adapters/sqlite/records.ts → adapters/sqlite/record-contents': 'the records area\'s own content store',
+  'adapters/sqlite/records.ts → adapters/sqlite/record-ledger-write': 'the records area\'s own ledger writer',
+  'adapters/sqlite/records.ts → adapters/sqlite/skill-uses': 'the skills a consultation used, stamped on the AI\'s ledger row in the same statement (skillUsesJson)',
+  'adapters/sqlite/google-drive.ts → adapters/sqlite/skill-uses': 'the skills a consultation used, stamped on the AI\'s Drive put in the same statement (skillUsesJson)',
+  'adapters/sqlite/company-archive.ts → adapters/sqlite/record-ledger-write': 'a restored company\'s ledger counter is put above every stored number (restoreLedgerSequence)',
+  'adapters/sqlite/scopes.ts → adapters/sqlite/permission-store': 'the permissions area\'s own rule store',
+}
+
+/** Tables only their owner's adapters name (the schema in db/ excepted): table → owning adapter files. */
+const AREA_TABLES: Record<string, RegExp> = {
+  // The jobs' event scan reads the ledger through RecordLedgerReader (ports/records.ts).
+  record_ledger: /^adapters\/sqlite\/(records|record-[a-z-]+)\.ts$/,
+  record_ledger_seq: /^adapters\/sqlite\/(records|record-[a-z-]+)\.ts$/,
+}
+
+describe('areas: one way in', () => {
+  it('a SQLite adapter reaches another only through the handle source (listed exceptions with the reason)', () => {
+    const found: string[] = []
+    for (const file of tsFiles(join(SRC, 'adapters', 'sqlite'))) {
+      const rel = relative(SRC, file)
+      if (rel === 'adapters/sqlite/company-data.ts') continue
+      for (const spec of importsOf(file)) {
+        const t = target(file, spec)
+        if (t.startsWith('adapters/sqlite/')) found.push(`${rel} → ${t}`)
+      }
+    }
+    expect(found.sort(), 'an adapter imports another adapter: inject the owner\'s port from company-data.ts, or list it with the reason')
+      .toEqual(Object.keys(ADAPTER_TO_ADAPTER).sort())
+  })
+
+  it('an area\'s tables are named only by its own adapters', () => {
+    const files = tsFiles(SRC).map(f => relative(SRC, f)).filter(rel => !rel.startsWith('db/'))
+    let seen = 0
+    for (const rel of files) {
+      const code = codeOf(join(SRC, rel))
+      for (const [table, owner] of Object.entries(AREA_TABLES)) {
+        if (!new RegExp(`\\b${table}\\b`).test(code)) continue
+        seen++
+        expect(rel, `${rel} names ${table}: ask its owner's port instead`).toMatch(owner)
+      }
+    }
+    expect(seen, 'the check finds the owners themselves (self-test)').toBeGreaterThan(1)
+  })
+})
