@@ -544,6 +544,34 @@ describe('the AI puts a PDF / HTML into a picked folder', () => {
     expect(google.uploads()).toHaveLength(before + 1)
   })
 
+  it('社員1人の「Web」か「外部の MCP」を止めると、その人の AI は Google Drive を読むことも置くこともできない。止めを解くと使える（12/19）', async () => {
+    const { services } = await import('../../src/composition')
+    const owner = { companyId: CO, userId: 'm-owner', role: 'owner' as const }
+    const releaseAll = () => { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+    const token = await tokenFor('m-sato', 'act')
+    const made = await ai(token, 'POST', '/put', putBody({ name: 'Web停止の前.pdf' }))
+    expect(made.status, made.text).toBe(200)
+    const fileId = made.body.data.drivePut.fileId
+    const putId = made.body.data.drivePut.id
+    const before = google.uploads().length
+    for (const tool of ['web', 'mcp-external']) {
+      services.agentStops.stop(owner, { userId: 'm-sato', tool })
+      const calls = google.requests.length
+      try {
+        const put = await ai(token, 'POST', '/put', putBody({ name: `${tool}停止中.pdf` }))
+        expect([put.status, put.body.code, put.body.error], tool).toEqual([403, 'ACB_STOPPED', '管理者が AI の動きを止めています。再開されるまで使えません。'])
+        const read = await ai(token, 'POST', '/read', { fileId })
+        expect([read.status, read.body.code], tool).toEqual([403, 'ACB_STOPPED'])
+        const looked = await ai(token, 'GET', `/puts/${putId}`)
+        expect([looked.status, looked.body.code], tool).toEqual([403, 'ACB_STOPPED'])
+        expect(google.requests.length, tool).toBe(calls)
+        expect(google.uploads()).toHaveLength(before)
+      } finally { releaseAll() }
+    }
+    expect((await ai(token, 'POST', '/read', { fileId })).status).toBe(200)
+    expect((await ai(token, 'GET', `/puts/${putId}`)).status).toBe(200)
+  })
+
   it('inside an execution run: a re-claim, a lease run out or a stop while the folder was looked up sends nothing (records.md "Execution runs")', async () => {
     const { services } = await import('../../src/composition')
     const member = { companyId: CO, userId: 'm-sato', role: 'member' as const }
