@@ -6,7 +6,7 @@ server/src/composition/connectors.ts member-by-hand=1
 server/src/services/agent-policy.ts member-by-hand=1
 server/src/services/ai-runs.ts member-by-hand=1
 server/src/services/approval-access.ts record-read-boolean=2
-server/src/services/approvals.ts member-by-hand=2 record-read-boolean=13
+server/src/services/approvals.ts member-by-hand=5 record-read-boolean=13
 server/src/services/browser-frames.ts send-kind-judged=6
 server/src/services/bundle-kinds.ts record-read-boolean=1
 server/src/services/companies.ts member-by-hand=1
@@ -26,13 +26,13 @@ server/src/services/meeting-outputs.ts record-read-boolean=2
 server/src/services/message-work.ts record-read-boolean=1
 server/src/services/minutes.ts member-by-hand=4 record-read-boolean=14
 server/src/services/notifications.ts member-by-hand=4 record-read-boolean=9
-server/src/services/outbound-mail.ts member-by-hand=4 record-read-boolean=7 send-kind-judged=5
+server/src/services/outbound-mail.ts member-by-hand=5 record-read-boolean=7 send-kind-judged=5
 server/src/services/outside-works.ts member-by-hand=2 send-kind-judged=1
 server/src/services/plugin-audience.ts member-by-hand=1 record-read-boolean=2
 server/src/services/plugin-calls.ts send-kind-judged=2
 server/src/services/plugin-import.ts record-read-boolean=2
 server/src/services/plugin-operation-approvals.ts member-by-hand=1
-server/src/services/plugin-operation-checks.ts member-by-hand=1 record-read-boolean=2
+server/src/services/plugin-operation-checks.ts member-by-hand=2 record-read-boolean=2
 server/src/services/plugin-operation-similar.ts record-read-boolean=6
 server/src/services/plugin-relay-scope.ts member-by-hand=1 record-read-boolean=1
 server/src/services/plugin-roles.ts record-read-boolean=2
@@ -53,7 +53,7 @@ server/src/services/record-engine/service-writer.ts member-by-hand=2 record-read
 server/src/services/record-engine/share.ts record-read-boolean=4
 server/src/services/record-engine/undo.ts record-read-boolean=1
 server/src/services/record-find.ts record-read-boolean=8
-server/src/services/records.ts record-read-boolean=23
+server/src/services/records.ts member-by-hand=2 record-read-boolean=23
 server/src/services/run-refs.ts record-read-boolean=1
 server/src/services/source-fields.ts record-read-boolean=1
 server/src/services/source-slots.ts record-read-boolean=3

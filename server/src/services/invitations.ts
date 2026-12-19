@@ -186,6 +186,9 @@ export function createInvitationService(deps: InvitationServiceDeps) {
      * Returns null when the token cannot be claimed (the caller answers 403).
      */
     async signUp(token: string, signUp: () => Promise<Response>): Promise<Response | null> {
+      // A link whose stored role is not a role (older than the database's check) makes no account (as accept refuses it).
+      const stored = invitationTokens.findByToken(token)
+      if (stored && parseRole(stored.role) === null) return null
       const claimed = invitationTokens.claimForSignup(token)
       if (!claimed) return null
       const { id } = claimed

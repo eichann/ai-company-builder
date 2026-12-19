@@ -77,4 +77,17 @@ describe('前から保存されていた知らない役割', () => {
     expect(memberships.roleOf('a', 'u-new')).toBeNull()
     expect(conn.prepare("SELECT used_by FROM invitations WHERE id = 'i-old'").get()).toEqual({ used_by: null })
   })
+
+  it('知らない役割の招待のリンクでは、アカウントも作らない', async () => {
+    conn.exec('DROP TRIGGER invitations_role_known_insert')
+    addInvitation('i-old', 'guest')
+    const service = createInvitationService({
+      invitationTokens: sqliteInvitationTokens(conn), companyData: sqliteCompanyData(conn), companies: sqliteCompanyRepository(conn), memberships: sqliteMembershipRepository(conn),
+      accounts: {} as never, clock: { now: () => TS, nowMs: () => 0 }, ids: { newId: () => 'm-new', newToken: () => 't' },
+      trackReaderChange: (_c, _change, mutate) => mutate(),
+    })
+    let signedUp = false
+    expect(await service.signUp('t-i-old', async () => { signedUp = true; return new Response('{}') })).toBeNull()
+    expect(signedUp).toBe(false)
+  })
 })
