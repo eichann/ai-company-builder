@@ -30,7 +30,7 @@ import { sqliteRecordContentEraser } from './adapters/sqlite/record-contents'
 import { betterAuthAccountDirectory, betterAuthAccountIdByEmail } from './adapters/accounts'
 import { localRepoStore } from './adapters/git-repo-store'
 import { companyFileViews } from './adapters/company-files'
-import { gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
+import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
 import { loadKekFile } from './adapters/kek-file'
 import { localSecretCipher } from './adapters/local-secret-cipher'
@@ -599,6 +599,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     concerned,
     files: gitRecordFileWriter(),
+    // The OK of 「見てもらう」 against the versions handed over (record-engine/reviewed-files.ts): git for company files, the
+    // approver's own Google permission for Drive files (the Google connector, built below; called after construction only).
+    handedFiles: {
+      blobAt: gitBlobAt,
+      driveNow: (member, fileId) => googleDrive.versionNow(member, fileId),
+    },
     // Is a folder in the company folder? (audit B-M1: a missing one answers like a private one.)
     // Without the shared folder (services/company-folder.ts) the places are the departments (and below them).
     folderExists: async (companyId, path) => {

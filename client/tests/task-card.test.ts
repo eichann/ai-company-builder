@@ -257,3 +257,21 @@ test('経緯 says 「件名を直しました（「前」→「後」）」, by 
     '佐藤：件名を直しました（「見積書」→「A社 見積書」）',
   ])
 })
+
+// Owner decision 2026-12-19 (4): a 「見てもらう」 with no file attached is still allowed; the card says so in one line.
+test('ファイルを添えない見てもらうは、確かめ中のカードに一行だけ出る（添えたとき・確かめ中でないときは出ない）', () => {
+  const handOver = (version: number, attachments: unknown[]) => ({
+    version, action: 'request_review', actorId: ME, actorKind: 'human', at: '2026-11-05T02:00:00.000Z', note: '', fromState: 'in_progress', toState: 'review', changes: [], attachments,
+  })
+  const file = { link: 'files', path: '営業部/見積書.md', commit: 'c'.repeat(40) }
+  const reviewing = task('review', { assignee: ME, requested_by: BOSS, reviewer: BOSS })
+  assert.equal(card(reviewing, { entries: [handOver(5, [])] as unknown as LedgerEntry[] }).noFileHanded, true)
+  // The newest hand-over decides: files attached this time.
+  assert.equal(card(reviewing, { entries: [handOver(5, []), handOver(7, [file])] as unknown as LedgerEntry[] }).noFileHanded, false)
+  assert.equal(card(reviewing, { entries: [handOver(5, [file]), handOver(7, [])] as unknown as LedgerEntry[] }).noFileHanded, true)
+  // A later hand-over without files, taken back by an undo: the one in force is the earlier one, with its file.
+  const undo = { version: 9, action: 'undo', actorId: ME, actorKind: 'human', at: '2026-11-05T03:00:00.000Z', note: '', fromState: 'review', toState: 'review', changes: [], attachments: [], reversesVersion: 7 }
+  assert.equal(card(reviewing, { entries: [handOver(5, [file]), handOver(7, []), undo] as unknown as LedgerEntry[] }).noFileHanded, false)
+  // Sent back (not being looked at): nothing to say.
+  assert.equal(card(task('in_progress', { assignee: ME, requested_by: BOSS }), { entries: [handOver(5, [])] as unknown as LedgerEntry[] }).noFileHanded, false)
+})

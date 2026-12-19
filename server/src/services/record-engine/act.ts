@@ -4,10 +4,9 @@ import { isSameOrAncestorPath } from '../../../shared/core/paths'
 import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, normalizeRecordTitle, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
-import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../shared/core/records'
+import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from '../../../shared/core/records'
 import { DRIVE_VERSION_NOT_FIXED, LOCAL_FILE_NOT_SHARED } from '../../../shared/core/company-folder'
 import type { RecordSummary } from '../../../shared/types/records'
-import type { RecordFileRepo } from '../../ports/record-files'
 import type { RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
@@ -22,6 +21,7 @@ import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './b
 import { linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
+import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePlace } from './reviewed-files'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
@@ -102,6 +102,16 @@ export function whoWithFallback(action: ActionDef, who: string[], own: { readers
  */
 /** A record named as evidence (material, precedent, supersedes) that is missing, unreadable or out of reach: one answer. */
 const RECORD_MATERIAL_REFUSED = 'materials: a record you can read, at a version it has had'
+
+/** Where a company file is kept: a private folder's own repository for a path inside one, else the company's. */
+function filePlace(scopes: Parameters<typeof findPrivateScope>[0]): FilePlace {
+  return path => {
+    const priv = findPrivateScope(scopes, path)
+    return priv?.repoId
+      ? { repo: { kind: 'scope', repoId: priv.repoId }, path: path.slice(priv.path.length + 1) }
+      : { repo: { kind: 'company' }, path }
+  }
+}
 
 export function linkedPeopleOf(records: RecordRepository, row: RecordRow, name: string, field: string): string[] {
   const targets = records.linksFrom([row.id]).filter(l => l.name === name && l.targetId !== null).map(l => l.targetId as string)
@@ -521,7 +531,11 @@ export function acting(ctx: EngineContext) {
             const link = target ? linked.find(l => l.name === a.link && l.targetPath === target) : undefined
             if (!link) return bad('attachments: { link, target: { kind: drive, fileId } } of Drive files this record links', 'BAD_ATTACHMENT')
             if (!link.drive?.revisionId || !link.drive.sha256) return bad(DRIVE_VERSION_NOT_FIXED.error, DRIVE_VERSION_NOT_FIXED.code)
-            attachments.push({ link: link.name, kind: 'drive', fileId: t!.fileId as string, revisionId: link.drive.revisionId, sha256: link.drive.sha256 })
+            // The version as it is now, read with the member's own permission the way an OK will read it (a Google document
+            // put as HTML is fingerprinted by its text export then, never by the bytes uploaded); else the link's facts.
+            const now = await deps.handedFiles?.driveNow(member, t!.fileId as string)
+            const fixed = now?.kind === 'opened' && now.revisionId && now.sha256 ? { revisionId: now.revisionId, sha256: now.sha256 } : { revisionId: link.drive.revisionId, sha256: link.drive.sha256 }
+            attachments.push({ link: link.name, kind: 'drive', fileId: t!.fileId as string, ...fixed })
             continue
           }
           if (noFolder) return noFolder
@@ -532,14 +546,30 @@ export function acting(ctx: EngineContext) {
           // The version handed over is shown to every reader of the record: never a file inside a private
           // folder from a record outside it (a link stored before that rule), one answer with an unreadable file.
           if (!evidenceToWrite(reader, scopes, records, row).file(path)) return bad('attachments: { link, path, commit } of files this record links', 'BAD_ATTACHMENT')
-          const priv = findPrivateScope(scopes, path)
-          const repo: RecordFileRepo = priv?.repoId ? { kind: 'scope', repoId: priv.repoId } : { kind: 'company' }
-          const inRepo = priv?.repoId ? path.slice(priv.path.length + 1) : path
-          if (!await deps.files.fileAtCommit(member.companyId, repo, inRepo, a.commit)) {
+          const place = filePlace(scopes)(path)
+          if (!await deps.files.fileAtCommit(member.companyId, place.repo, place.path, a.commit)) {
             return conflict('添えたファイルの版がサーバーにありません。同期してからもう一度お試しください', 'ATTACHMENT_NOT_SYNCED')
           }
-          attachments.push({ link: link.name, path, commit: a.commit })
+          // Its blob beside the commit: what an OK of this hand-over compares (reviewed-files.ts).
+          attachments.push(await withBlob(deps.handedFiles, member.companyId, { link: link.name, path, commit: a.commit }, place))
         }
+      }
+
+      // The OK of 「見てもらう」 (reviewed-files.ts): every file handed over still the version handed over, the approver able
+      // to open it; those versions copied into the OK's entry. Asked right before the write (after every other await).
+      const handed = handedFilesOf(row.type, actionName, def, current.state, () => records.ledger(row.id))
+      const checksFiles = handed !== null && handed.length > 0
+      if (checksFiles) {
+        // The OK names exactly the versions checked: files of its own beside them would read as checked too.
+        if (attachments.length > 0) return bad('この OK には、見てもらったファイルの版が付きます。ほかのファイルは添えられません', 'ATTACHMENTS_WITH_REVIEWED_OK')
+        const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
+        const evidence = evidenceToWrite(reader, scopes, records, row)
+        // A company file the approver does not read now (a private folder they are not in, someone's own .personal/) is one
+        // they could not have looked at.
+        const reads = (path: string) => !isOwnOnlyLinkTarget(path) && evidence.file(path)
+        const reviewed = await checkReviewedFiles(deps.handedFiles, member, handed, filePlace(scopes), reads)
+        if (!reviewed.ok) return reviewed
+        attachments.push(...okAttachments(reviewed.value))
       }
 
       // Decision fields (§13.2 案 Y): only on actions marked as decisions.
@@ -666,6 +696,13 @@ export function acting(ctx: EngineContext) {
           if (fenced) return fenced
           // The AI's token too, a consultation's included (authorization review follow-up round 3, Codex round 1).
           if (actorGone(actor)) return credentialGone()
+          // After the OK's file checks (seconds with Google): still a member who reads the record, else nothing is written.
+          if (checksFiles) {
+            const role = deps.roleOf(member.companyId, member.userId)
+            const still = role === null ? null : open({ ...member, role })
+            const rowNow = still?.records.byIds([row.id])[0]
+            if (!still || !rowNow || rowNow.removedAt !== null || !still.reader.record(rowNow)) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+          }
           // The member's setting again, after those awaits: turned off meanwhile, nothing is written.
           if (askedNeedsSetting && deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, expected)) return false

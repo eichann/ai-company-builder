@@ -956,6 +956,33 @@ export function isActorArg(type: string, action: string, arg: string): boolean {
   return names?.includes(arg) ?? false
 }
 
+/**
+ * 「見てもらう」 and its OK (design 12-18 §2-5, owner decisions 2026-12-19): type → the action that hands the work over
+ * with its files (`handedBy`) and the actions that are the OK of it (`oks`), run from the state the hand-over moved to.
+ * The OK is bound to the versions of the files handed over (`services/record-engine/reviewed-files.ts`); an OK whose
+ * hand-over carried no file is not stopped. Only the core's rules (a company's own type file cannot say this).
+ */
+export const REVIEW_OKS: Readonly<Record<string, { handedBy: string; oks: readonly string[] }>> = {
+  task: { handedBy: 'request_review', oks: ['complete'] },
+}
+
+/**
+ * The hand-over in force (REVIEW_OKS): the newest `handedBy` entry that no undo took back (an undo is never undone, so the
+ * entries an undo reverses are simply out). A send-back undone brings the review of that hand-over back. Null when none.
+ */
+export function handOverInForce<E extends { action: string; version: number; reversesVersion?: number | null }>(entries: readonly E[], handedBy: string): E | null {
+  const undone = new Set(entries.map(e => e.reversesVersion).filter((v): v is number => typeof v === 'number'))
+  let found: E | null = null
+  for (const e of entries) if (e.action === handedBy && !undone.has(e.version) && (found === null || e.version > found.version)) found = e
+  return found
+}
+
+/** The hand-over action whose files the action `action` of `type` is an OK of, or null. */
+export function reviewHandOverOf(type: string, action: string): string | null {
+  const rule = Object.prototype.hasOwnProperty.call(REVIEW_OKS, type) ? REVIEW_OKS[type] : undefined
+  return rule && rule.oks.includes(action) ? rule.handedBy : null
+}
+
 /** The default rule of one argument, or undefined. */
 export function argDefaultOf(type: string, action: string, arg: string): { businessDays: number } | undefined {
   const own = <T>(o: Readonly<Record<string, T>> | undefined, k: string) => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)

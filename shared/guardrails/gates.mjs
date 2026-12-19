@@ -25,6 +25,8 @@ export const GATES = [
   { file: 'server/src/services/mail-reading.ts', types: [] },
   { file: 'server/src/services/readable-row.ts', types: ['ReadableRow', 'WhoAndWhenOnlyRow', 'RowRead'] },
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
+  // The OK of 「見てもらう」: bound to the versions of the files handed over (design 12-18 §2-5).
+  { file: 'server/src/services/record-engine/reviewed-files.ts', types: ['ReviewedAttachments'] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */
