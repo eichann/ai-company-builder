@@ -1,0 +1,24 @@
+name: 送ったかどうか分からない書き込みは、二度送らない
+kind: counterexample
+why: 通信が切れても、同じ変更が外に二度出ないこと（M2 必須）
+steps:
+  # 書き込みは届いたが、答えが返らない → 外を読み直して「外で見えた」（ACB が確かめた成功ではない）。
+  - { fault: { dropAnswerAfterWrite: 1 } }
+  - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { next_step: 見積書を送る }, save: 次のアクション, expect: { status: 200, state: observed } }
+  - { sink: writes, expect: { writes: 1 } }
+  # 外が 503 を返した → 送れたか分からないまま（sent-unknown）。確かめ直しは読むだけで、送り直さない。
+  - { fault: { failNextWrite: 1, failStatus: 503 } }
+  - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { next_step: 電話する }, save: 分からない, expect: { status: 200, state: sent-unknown } }
+  - { sink: writes, expect: { writes: 2 } }
+  - { as: u-tamura, reconcile: 分からない, expect: { status: 200, state: sent-unknown } }
+  - { sink: writes, expect: { writes: 2 } }
+  # 承認のお願いでも同じ: 承認して送り、答えが返らなくても、もう一度の承認では送らない。
+  - { as: u-tamura, operation: update_deal, record: deal-000002, fields: { amount: 350000 }, note: 席の追加, save: 金額, expect: { status: 202 } }
+  - { fault: { dropAnswerAfterWrite: 1 } }
+  - { as: u-ogawa, approve: 金額, save: 金額, expect: { status: 200 } }
+  - { sink: writes, expect: { writes: 3 } }
+  - { as: u-ogawa, approve: 金額, expect: { status: 409, code: NOT_PENDING } }
+  - { as: u-tamura, reconcile: 金額, expect: { status: 200, state: observed } }
+  - { sink: writes, expect: { writes: 3 } }
+approved:
+  - { by: オーナー, on: 2026-12-19, fingerprint: "sha256:b48f194f2f24010b4d74569a8b07a63d4cd70491dc8db28ffd4745e21ef90853" }

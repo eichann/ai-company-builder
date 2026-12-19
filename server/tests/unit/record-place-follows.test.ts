@@ -88,7 +88,7 @@ const BOOKING = `---
 label: 出演の依頼
 version: 1
 storage: server
-implements: [request]
+implements: [work]
 fields:
   requested_by: { label: 頼んだ人, kind: person, source: server }
   assignee: { label: 担当, kind: person, source: server }

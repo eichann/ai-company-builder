@@ -35,6 +35,17 @@ const draft: OutboundMailView = {
   lastChangedBy: 'ai', updatedAt: '2026-11-05T06:50:00Z',
   // A draft made before the AI marked drafts: 「返事を待つ」 is offered, unticked.
   awaitReply: { expected: false, defaultUntil: '2099-01-07', chosenUntil: null },
+  // What the AI looked up before writing it (「返事の下調べ」): the card's one line.
+  basis: {
+    lookedUp: true,
+    sources: [
+      { id: 'project-0a0a0a0a', kind: 'bundle', title: 'A社 導入案件' },
+      { id: 'task-0b0b0b0b', kind: 'task', title: '資料を送る' },
+      { id: 'task-0c0c0c0c', kind: 'task', title: '見積書を作る' },
+    ],
+    unconfirmed: ['次回の日程（まだ決まっていない）'],
+    leftOut: ['値引きの上限（社内の決まり）'],
+  },
 }
 const card: MailDraftCard = { id: 'card-1', companyId: 'co-preview', conversationId: 'conv-1', draft, byAi: true, at: '2026-11-05T06:50:00Z' }
 // A new mail the AI marked as needing their answer: pre-ticked.

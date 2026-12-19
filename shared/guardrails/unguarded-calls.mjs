@@ -18,7 +18,11 @@
 //   the reader does not hide one.
 // - `send-outcome-union`: a type written as a union that spells the send outcome 'not-sent' itself:
 //   one more local copy of "what happened to what we sent" (#1279: one copy read 'unknown' as
-//   "nothing went out" and Slack posted twice).
+//   "nothing went out" and Slack posted twice). The one copy, shared/core/send-outcome.ts, is not counted.
+// - `send-kind-judged`: a send's failure kind (`SendFailureKind`, a part of it, or a union of its words) compared with
+//   'unknown' or 'server-error' (`r.kind === 'unknown'`, `r['kind']`, a copy `const { kind } = r`, a `case
+//   'server-error':`, `['unknown', …].includes(r.kind)`): the caller deciding by itself whether a send may have gone
+//   out. Ask `mayHaveLeft(sendOutcomeOf(r))` / `provenNotSent(…)` instead (#1279). Found through the type checker.
 //
 // Counts are kept per file and kind in unguarded-calls-baseline.txt. More of a kind than went away
 // elsewhere fails; fewer fails too until the baseline is lowered in the same change (so the next
@@ -39,11 +43,14 @@ const SCRIPT_PATH = 'shared/guardrails/unguarded-calls.mjs'
 const SERVER_SRC = path.join(ROOT, 'server', 'src')
 const READER_FILE = path.join(SERVER_SRC, 'services', 'record-access.ts')
 const NOT_COUNTED_FOR_CONSOLE = [/^server\/src\/lib\/error-log\.ts$/, /^server\/src\/cli\//]
+const SEND_OUTCOME_FILE = 'shared/core/send-outcome.ts'
+const SEND_WORDS_MAY_HAVE_LEFT = new Set(['unknown', 'server-error'])
 
 export const KINDS = {
   'console': 'a raw use of console: log through lib/error-log.ts (logError) or the tagged loggers',
   'record-read-boolean': 'RecordReader.record / .stub answers true / false: a new reader of records waits for the checked-row type (第1期), or moves a call instead of adding one',
-  'send-outcome-union': "a local copy of the send outcome ('not-sent' | …): use the existing outcome type of the sender",
+  'send-outcome-union': "a local copy of the send outcome ('not-sent' | …): use SendFailureKind / SendState of shared/core/send-outcome.ts",
+  'send-kind-judged': "a send's failure kind compared with 'unknown' / 'server-error': ask mayHaveLeft / provenNotSent of shared/core/send-outcome.ts",
 }
 
 // Real paths: the server reaches shared/ through its `server/shared` link.
@@ -65,11 +72,48 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
     const decl = sym?.declarations?.[0]
     return !!decl && decl.parent === readerInterface
   }
+  // Whether an expression (`r.kind`, `x?.kind`, a variable) was declared with a type that names SendFailureKind.
+  const namesSendFailure = (typeNode, seen = new Set()) => {
+    if (!typeNode) return false
+    if (ts.isTypeReferenceNode(typeNode)) {
+      let s = checker.getSymbolAtLocation(typeNode.typeName)
+      if (s && s.flags & ts.SymbolFlags.Alias) s = checker.getAliasedSymbol(s)
+      if (s && s.name === 'SendFailureKind' && s.declarations?.some(d => rel(d.getSourceFile().fileName) === SEND_OUTCOME_FILE)) return true
+      if (s && s.flags & ts.SymbolFlags.TypeAlias && !seen.has(s)) {
+        seen.add(s)
+        if (s.declarations?.some(d => namesSendFailure(d.type, seen))) return true
+      }
+    }
+    return typeNode.getChildren().some(c => namesSendFailure(c, seen))
+  }
+  // A type that is SendFailureKind, a part of it, or a copy of its words: an alias of it, or a union of string words
+  // holding 'server-error', or 'unknown' beside another failure word.
+  const FAILURE_WORDS = ['not-sent', 'refused', 'rate-limited']
+  const isSendFailureType = type => {
+    if (!type) return false
+    const alias = type.aliasSymbol
+    if (alias && alias.name === 'SendFailureKind' && alias.declarations?.some(d => rel(d.getSourceFile().fileName) === SEND_OUTCOME_FILE)) return true
+    const parts = type.isUnion() ? type.types : [type]
+    const words = new Set(parts.filter(t => t.isStringLiteral()).map(t => t.value))
+    return words.has('server-error') || (words.has('unknown') && FAILURE_WORDS.some(w => words.has(w)))
+  }
+  // Whether an expression holds a send's failure kind — `r.kind`, `r?.kind`, `r['kind']`, a variable it was copied
+  // into (`const k = r.kind`, `const { kind } = r`) — read from its declared type (before any narrowing), else its type.
+  const declaredAsSendFailure = expr => {
+    let e = expr
+    while (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) e = e.expression
+    const target = ts.isPropertyAccessExpression(e) ? e.name : ts.isIdentifier(e) ? e : null
+    const sym = target && checker.getSymbolAtLocation(target)
+    if (sym?.declarations?.some(d => 'type' in d && d.type && namesSendFailure(d.type))) return true
+    if (sym) return isSendFailureType(checker.getTypeOfSymbolAtLocation(sym, target))
+    return isSendFailureType(checker.getTypeAtLocation(e))
+  }
   for (const sf of program.getSourceFiles()) {
     if (sf.isDeclarationFile || !inFile(sf.fileName)) continue
     const file = rel(sf.fileName)
     const add = (kind, node) => out.push({ file, kind, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf).split('\n')[0].slice(0, 120) })
     const consoleCounted = !NOT_COUNTED_FOR_CONSOLE.some(re => re.test(file))
+    const sendCounted = file !== SEND_OUTCOME_FILE
     const visit = node => {
       // Every use of the global console (a call, `const { error } = console`, `console['log']`, passing it on).
       if (consoleCounted && ts.isIdentifier(node) && node.text === 'console' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
@@ -86,7 +130,19 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
         const name = (node.propertyName ?? node.name).getText(sf)
         if ((name === 'record' || name === 'stub') && isReaderMember(checker.getTypeAtLocation(node.parent).getProperty(name))) add('record-read-boolean', node)
       }
-      if (ts.isUnionTypeNode(node) && node.types.some(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal) && t.literal.text === 'not-sent')) add('send-outcome-union', node)
+      if (sendCounted && ts.isUnionTypeNode(node) && node.types.some(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal) && t.literal.text === 'not-sent')) add('send-outcome-union', node)
+      // `x.kind === 'unknown'` / `'server-error' !== x.kind` / `case 'unknown':` in a switch on such a kind.
+      if (sendCounted && ts.isBinaryExpression(node) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(node.operatorToken.kind)) {
+        const [word, other] = ts.isStringLiteralLike(node.right) ? [node.right, node.left] : [node.left, node.right]
+        if (ts.isStringLiteralLike(word) && SEND_WORDS_MAY_HAVE_LEFT.has(word.text) && declaredAsSendFailure(other)) add('send-kind-judged', node)
+      }
+      // `['unknown', 'server-error'].includes(r.kind)`
+      if (sendCounted && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'includes'
+        && ts.isArrayLiteralExpression(node.expression.expression) && node.arguments.length > 0
+        && node.expression.expression.elements.some(el => ts.isStringLiteralLike(el) && SEND_WORDS_MAY_HAVE_LEFT.has(el.text))
+        && declaredAsSendFailure(node.arguments[0])) add('send-kind-judged', node)
+      if (sendCounted && ts.isCaseClause(node) && ts.isStringLiteralLike(node.expression) && SEND_WORDS_MAY_HAVE_LEFT.has(node.expression.text)
+        && declaredAsSendFailure(node.parent.parent.expression)) add('send-kind-judged', node)
       ts.forEachChild(node, visit)
     }
     visit(sf)

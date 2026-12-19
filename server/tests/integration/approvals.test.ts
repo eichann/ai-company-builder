@@ -224,13 +224,46 @@ describe('making a request', () => {
     expect(await person('ap-owner', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).toMatchObject({ status: 409, body: { code: 'CONTENT_CHANGED' } })
   })
 
-  it('the AI emergency stop stops the AI\'s requests', async () => {
+  it('the AI emergency stop stops the AI\'s requests (one member\'s stop of a kind that reaches outside too)', async () => {
     const id = recordOf('1000000002')
-    const stopped = vi.spyOn(services.agentStops, 'companyStopped').mockReturnValue(true)
+    const stopped = vi.spyOn(services.agentStops, 'policyFor').mockReturnValue({ all: false, tools: ['mcp-external'] })
     try {
       const r = await services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { amount: 900000 }, note: 'x' })
       expect(r).toMatchObject({ ok: false, body: { code: 'ACB_STOPPED' } })
     } finally { stopped.mockRestore() }
+  })
+  it('承認して送る途中（つなぎ先の口座を確かめているあいだ）に社員1人の AI を止めても、送らず、お願いは失敗や古いにならず残る（Codex 1回目）', async () => {
+    const { approval } = await aiAsksAmount('1000000002', 3100000)
+    const n = patches()
+    arrival.on = (method, path) => {
+      if (method === 'GET' && path.startsWith('/account-info/')) { arrival.on = null; services.agentStops.stop(owner, { userId: 'ap-member' }) }
+    }
+    try {
+      expect(await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '前例どおり' }))
+        .toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+      expect(stateOf(approval.id).state).toBe('pending')
+      expect(patches()).toBe(n)
+    } finally {
+      arrival.on = null
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+    expect((await person('ap-member', 'POST', `/${approval.id}/withdraw`)).status).toBe(200)
+  })
+
+  it('社員1人の AI を止めているあいだは、その人の AI が出したお願いを承認しても送らず、お願いは残る（F3）', async () => {
+    const { approval } = await aiAsksAmount('1000000002', 2400000)
+    const n = patches()
+    services.agentStops.stop(owner, { userId: 'ap-member', tool: 'mcp-external' })
+    try {
+      expect(await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '前例どおり' }))
+        .toMatchObject({ status: 403, body: { code: 'ACB_STOPPED', error: '管理者が AI の動きを止めています。再開されるまで使えません。' } })
+      expect(stateOf(approval.id).state).toBe('pending')
+      expect(patches()).toBe(n)
+    } finally {
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+    // Released: the request is still the requester's to withdraw (not approved here, so no other test's precedents change).
+    expect((await person('ap-member', 'POST', `/${approval.id}/withdraw`)).status).toBe(200)
   })
 })
 
@@ -925,6 +958,24 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     // Used: approving it now is refused.
     expect(await person('ap-member', 'POST', `/${approval.id}/same-as`, { recordId: deal1 })).toMatchObject({ status: 409, body: { code: 'NOT_PENDING' } })
     expect((await person('ap-member', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '別の取引' })).body.code).toBe('NOT_PENDING')
+  })
+
+  it('新しい案件を作るお願いも、承認して送る途中に社員1人の AI を止めたら送らず、お願いのまま残る（Codex 2回目）', async () => {
+    const approval = await aiAsksNewDeal(meetingWith(customerOf('2000000001')), '止めている間の新規案件')
+    const n = dealPosts()
+    arrival.on = (method, path) => {
+      if (method === 'GET' && path.startsWith('/account-info/')) { arrival.on = null; services.agentStops.stop(owner, { userId: 'ap-member' }) }
+    }
+    try {
+      expect(await person('ap-member', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '新しい取引のため' }))
+        .toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+      expect(stateOf(approval.id).state).toBe('pending')
+      expect(dealPosts()).toBe(n)
+    } finally {
+      arrival.on = null
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+    expect((await person('ap-member', 'POST', `/${approval.id}/withdraw`)).status).toBe(200)
   })
 
   /** `user`'s AI asks for a new deal from the meeting (approvals.md "One pending create per source"). */

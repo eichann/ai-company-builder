@@ -12,9 +12,12 @@ The core app is not changed here. The kit (`plugin-kit/` of the public core, ver
   types/<name>.md          a record type: fields, links, states, actions (who, via, note, args)
   steps/<name>.md          a step's procedure (what the AI does in that state)
   ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit
-<id>.sample.json           the sample company: people, roles, settings, records (fictional names only)
+<id>.sample.json           the sample company: people, roles, settings, records (fictional names only);
+                           its "real" section makes it a test company on the real server (below)
+connectors/<id>@<version>/ the connector's package the test company installs (a copy; never released from here)
 <id>@<version>.sample.json optional: a released version's own sample, kept when the current one moves on
 tests/ui/*.spec.ts         optional screen tests (Playwright, on the kit's fixtures)
+acceptance/*.yaml          acceptance cases: examples and counter-examples a person approved (acb-kit test)
 acb-kit.waivers.json       optional: warnings let through, each with its rule, location and reason
 .acb-core-ref              the core commit (40-character id) the kit is taken from
 ```
@@ -26,7 +29,24 @@ node plugin-kit/bin/acb-kit.mjs check   <path>/<id>@<version> --strict   # CI: 0
 node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version>        # who acts next, what starts by itself
 node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version> --serve   # the screens in the app's frame
 node plugin-kit/bin/acb-kit.mjs test-ui <path>/<id>@<version> [--specs tests/ui]
+node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version> --real   # a test company on the core's real server
+node plugin-kit/bin/acb-kit.mjs real call <person> <METHOD> <path> [json]  # as that person: {company}, {record:<sample id>}
+node plugin-kit/bin/acb-kit.mjs real sink POST /__fake/faults '{"dropAnswerAfterWrite":1}'  # the practice outside service
+node plugin-kit/bin/acb-kit.mjs real reset                        # back to the start (seconds)
+node plugin-kit/bin/acb-kit.mjs inspect --as <person>             # what the test company runs, as that person sees it
+ACB_KIT_COOKIE=… node plugin-kit/bin/acb-kit.mjs inspect --server <url> --company <id>   # the same on a real server
+node plugin-kit/bin/acb-kit.mjs test <path>/<id>@<version>        # the acceptance cases on a fresh test company
+node plugin-kit/bin/acb-kit.mjs cases --cases <path>/acceptance   # only their form and approvals
 ```
+
+Before changing a plugin a company uses, run `inspect` as the person whose work changes: the versions it runs, its
+types and operations, what their AI may write with or without approval, and (as an owner / admin) every install and the
+field policies in force. It shows only what the server shows that person.
+
+The fake bridge (`preview --serve`, `test-ui`) is for how screens look. Whether people may see, act and approve,
+and what reaches the outside service, is decided by the core: check it with `preview --real` before calling a change
+done. The test company is made from the sample (`"real": { "connector", "audience", "outsidePeople" }`); its records
+come in through the server's own import of the practice copy, and nothing leaves the machine.
 
 ## Rules
 
@@ -45,5 +65,10 @@ node plugin-kit/bin/acb-kit.mjs test-ui <path>/<id>@<version> [--specs tests/ui]
   reason, one that matches no warning any more, or one for an error fails the check. Never waive to get a PR green
   without a reason the reviewer would accept.
 - To change a released version, copy the folder to a new version and change that.
+- **Acceptance cases are written and approved before the work** (`acceptance/*.yaml`, `src/real/cases.ts` in the
+  kit for the form). You may add cases: one without `approved` runs and is reported as a proposal. Never change the
+  steps or the expected results of an approved case to make it pass: that is a different requirement, and CI fails
+  until a person appends `{ by, on, fingerprint }` under `approved` (the fingerprint `acb-kit cases` prints). Do not
+  write that entry yourself; ask, with the reason and the diff. Never rewrite or remove an approval or an approved case.
 - Names in the sample company and the screens are fictional. Never put a real customer's or
   member's name, an address or a key in this repository.

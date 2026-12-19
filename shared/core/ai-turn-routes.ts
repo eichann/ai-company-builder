@@ -35,6 +35,8 @@ export const AI_ROUTES = [
   'POST /outside-works/:workId/read', 'POST /outside-works/:workId/context/:name', 'POST /outside-works/:workId/write',
   'GET /identities/records/:recordId', 'POST /identities/proposals',
   'GET /inbox/items/:recordId', 'POST /inbox/items/:recordId/judgement', 'POST /inbox/items/:recordId/reply-check',
+  // 「返事の下調べ」 (owner decision 2026-12-18): the records about the counterpart and the topic of the run's own record.
+  'GET /inbox/reply-context/:recordId',
   // When the member is taken (calendar.md "Free slots for the AI"): the times only.
   'GET /calendar/busy',
   'GET /google/drive/status', 'POST /google/drive/read', 'POST /google/drive/put', 'GET /google/drive/puts/:putId',
@@ -52,6 +54,11 @@ export type AiRouteId = typeof AI_ROUTES[number]
 export type RouteCondition =
   /** `POST /item/:recordId/actions/:action`: only these `<type>__<action>` (the record's type from its id). */
   | { kind: 'record-actions'; actions: readonly string[] }
+  /**
+   * `:recordId` is the run's own record (the one its step was claimed for): a run looks up nothing else, whatever the text
+   * that started it asks (「返事の下調べ」: the server, not the AI, decides whom a reply is to).
+   */
+  | { kind: 'run-record' }
 
 export type RouteGrant = AiRouteId | { route: AiRouteId; only: RouteCondition }
 
@@ -63,6 +70,8 @@ export type RouteGrant = AiRouteId | { route: AiRouteId; only: RouteCondition }
 export const AI_TURN_BASE_ROUTES: readonly AiRouteId[] = ['GET /types', 'GET /plugins']
 
 const actions = (...names: string[]): RouteGrant => ({ route: 'POST /item/:recordId/actions/:action', only: { kind: 'record-actions', actions: names } })
+/** 「返事の下調べ」 of the run's own record only (every step that drafts a reply or a mail to someone outside). */
+const replyContext: RouteGrant = { route: 'GET /inbox/reply-context/:recordId', only: { kind: 'run-record' } }
 
 /**
  * Each built-in step's routes: its tools' calls (`client/shared/ai-turn-steps/<step>.ts`), plus
@@ -73,13 +82,13 @@ const actions = (...names: string[]): RouteGrant => ({ route: 'POST /item/:recor
 export const AI_TURN_STEP_ROUTES: Readonly<Record<string, readonly RouteGrant[]>> = {
   'minutes-reading': [
     // No 'POST /minutes/:recordId/bundle': the AI never links a meeting to a まとまり (minutes.md "The card in a consultation").
-    'GET /minutes/:recordId/text',
+    'GET /minutes/:recordId/text', replyContext,
     actions('meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading'),
     'POST /item', 'POST /decisions', 'GET /item/:recordId',
     'POST /outbound-recipients', 'POST /outbound', 'PUT /outbound/:messageId', 'GET /outbound/:messageId',
   ],
   'inbox-triage': [
-    'GET /inbox/items/:recordId', 'GET /threads/:recordId', 'POST /inbox/items/:recordId/judgement',
+    'GET /inbox/items/:recordId', 'GET /threads/:recordId', 'POST /inbox/items/:recordId/judgement', replyContext,
     // A reply about a meeting time looks at the member's own calendar first (calendar_free_slots).
     'GET /calendar/busy',
     'POST /item', 'GET /item/:recordId',
@@ -87,7 +96,7 @@ export const AI_TURN_STEP_ROUTES: Readonly<Record<string, readonly RouteGrant[]>
     actions('reply_request__finish_prep', 'reply_request__hand_over'),
   ],
   'follow-up': [
-    'GET /inbox/items/:recordId', 'GET /threads/:recordId', 'GET /calendar/busy',
+    'GET /inbox/items/:recordId', 'GET /threads/:recordId', 'GET /calendar/busy', replyContext,
     'POST /outbound-recipients', 'POST /outbound', 'GET /outbound/:messageId',
     actions('reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close', 'reply_request__await_reply', 'reply_request__set_wait_until'),
   ],
@@ -96,7 +105,7 @@ export const AI_TURN_STEP_ROUTES: Readonly<Record<string, readonly RouteGrant[]>
   ],
   'task-wait-over': [
     'GET /item/:recordId', 'GET /item/:recordId/history',
-    'GET /inbox/items/:recordId', 'GET /threads/:recordId',
+    'GET /inbox/items/:recordId', 'GET /threads/:recordId', replyContext,
     'POST /outbound-recipients', 'POST /outbound', 'GET /outbound/:messageId',
     actions('task__finish_prep', 'task__hand_over'),
   ],
@@ -109,8 +118,10 @@ function actionTypeOf(recordId: string | undefined): string | null {
   return m[1] === 'minutes' ? 'meeting' : m[1]
 }
 
-function routeConditionHolds(condition: RouteCondition, params: Readonly<Record<string, string | undefined>>): boolean {
+function routeConditionHolds(condition: RouteCondition, params: Readonly<Record<string, string | undefined>>, runRecordId: string | null): boolean {
   switch (condition.kind) {
+    case 'run-record':
+      return runRecordId !== null && typeof params.recordId === 'string' && params.recordId === runRecordId
     case 'record-actions': {
       const type = actionTypeOf(params.recordId)
       return type !== null && typeof params.action === 'string' && condition.actions.includes(`${type}__${params.action}`)
@@ -125,11 +136,14 @@ export function isScopedAiTurnStep(step: string): boolean {
   return Object.prototype.hasOwnProperty.call(AI_TURN_STEP_ROUTES, step)
 }
 
-/** May a run of the built-in `step` use this route with these parameters? (A step not scoped here: true.) */
-export function aiTurnRouteAllowed(step: string, route: string, params: Readonly<Record<string, string | undefined>> = {}): boolean {
+/**
+ * May a run of the built-in `step` use this route with these parameters? (A step not scoped here: true.) `runRecordId`
+ * is the record the run was claimed for (a `run-record` condition holds only for it; unknown → refused).
+ */
+export function aiTurnRouteAllowed(step: string, route: string, params: Readonly<Record<string, string | undefined>> = {}, runRecordId: string | null = null): boolean {
   if (!isScopedAiTurnStep(step)) return true
   if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route)) return true
-  return AI_TURN_STEP_ROUTES[step].some(g => typeof g === 'string' ? g === route : g.route === route && routeConditionHolds(g.only, params))
+  return AI_TURN_STEP_ROUTES[step].some(g => typeof g === 'string' ? g === route : g.route === route && routeConditionHolds(g.only, params, runRecordId))
 }
 
 /**

@@ -171,6 +171,7 @@ beforeAll(async () => {
   app = new Hono()
   app.route('/api/companies/:companyId', (await import('../../src/routes/records')).recordsRoute)
   app.route('/api/records-ai', (await import('../../src/routes/records-ai')).recordsAiRoute)
+  app.route('/api/records-ai/inbox', (await import('../../src/routes/records-ai-inbox')).recordsAiInboxRoute)
   const loaded = await services.pluginShelf.load()
   expect(loaded.loaded, JSON.stringify(loaded.refused)).toContain('sample-sales@0.1.0')
 
@@ -498,6 +499,11 @@ describe("the server scopes a built-in step's token to its routes (shared/core/a
       expect([relaxed.status, relaxed.body?.code]).toEqual([403, 'NOT_IN_STEP'])
     }
     expect((await ask(triage, 'GET', '/types', null)).status).toBe(200)
+    // 「返事の下調べ」: the run's own record only (the server binds it to the run, not to what the AI names).
+    const own = await ask(triage, 'GET', `/inbox/reply-context/${recordOf('1000000001')}`, NEW_BUILD)
+    expect(own.body?.code).not.toBe('NOT_IN_STEP')
+    const other = await ask(triage, 'GET', '/inbox/reply-context/interaction-other0001', NEW_BUILD)
+    expect([other.status, other.body?.code]).toEqual([403, 'NOT_IN_STEP'])
     // A consultation, and a business plugin's step (its C4 gate decides): not scoped by the table.
     expect((await ask(null, 'POST', '/query', NEW_BUILD, { type: 'task' })).status).toBe(200)
     expect((await ask(runOf('sample-sales__work'), 'POST', '/query', NEW_BUILD, { type: 'task' })).status).toBe(200)

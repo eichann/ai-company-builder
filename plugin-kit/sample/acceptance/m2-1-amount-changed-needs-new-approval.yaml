@@ -1,0 +1,23 @@
+name: 金額が変わったら、前の承認では送れず、承認し直してから送る
+kind: counterexample
+why: 承認した人が見た金額と違う金額が、外に出ないこと（M2 必須）
+steps:
+  # 田村が 150 万円と 160 万円の二つをお願いし、責任者が 160 万円を先に承認して送る。
+  - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { amount: 1500000 }, note: 値上げの相談, save: 百五十万, expect: { status: 202, outcome: approval-requested } }
+  - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { amount: 1600000 }, note: 追加の席, save: 百六十万, expect: { status: 202, outcome: approval-requested } }
+  - { as: u-ogawa, approve: 百六十万, expect: { status: 200, state: approved } }
+  - { sink: writes, expect: { writes: 1 } }
+  # 金額が変わったあと、前の 150 万円のお願いは承認しても送られない。
+  - { as: u-ogawa, approve: 百五十万, expect: { status: 409 } }
+  - { sink: writes, expect: { writes: 1 } }
+  # 外（つなぎ先）で金額が変わったときも同じ。
+  - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { amount: 1700000 }, note: 再見積もり, save: 百七十万, expect: { status: 202 } }
+  - { outside: { record: deal-000001, set: { amount: "1650000" } } }
+  - { as: u-ogawa, approve: 百七十万, expect: { status: 409, code: CHANGED_OUTSIDE } }
+  - { sink: writes, expect: { writes: 1 } }
+  # 今の金額からお願いし直せば、承認して送れる。
+  - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { amount: 1700000 }, note: 再見積もり（お願いし直し）, save: お願いし直し, expect: { status: 202 } }
+  - { as: u-ogawa, approve: お願いし直し, expect: { status: 200, state: approved } }
+  - { sink: writes, expect: { writes: 2 } }
+approved:
+  - { by: オーナー, on: 2026-12-19, fingerprint: "sha256:5529fc3f708ad453052214b637967858e6f0f1704472cc09c3156ffb28600c54" }

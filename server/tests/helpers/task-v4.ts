@@ -6,7 +6,7 @@
 export const TASK_V4_TEXT = `---
 label: タスク
 version: 4
-implements: [request]
+implements: [work]
 storage: server
 fields:
   title:        { label: 件名, kind: text, source: file }

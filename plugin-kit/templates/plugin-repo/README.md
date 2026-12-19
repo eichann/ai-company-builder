@@ -8,7 +8,8 @@
 2. `node plugin-kit/bin/acb-kit.mjs create <id> --label 名前 --dir <このリポジトリ>` で、見本の法人営業から始める
 3. `types/`・`steps/`・`plugin.yaml`・`ui/` を書き換え、`<id>.sample.json` の見本の会社も合わせる
 4. `acb-kit check` で「直すところ 0」にし、`acb-kit preview --serve` で画面と「次に誰が動くか」を見る
-5. PR を出す。CI（check と画面のテスト）が通らないとマージできません。マージすると版のタグが付き、運用担当に渡す plugins.lock の行が CI の要約に出ます
+5. `acb-kit preview --real` で、本物のサーバーの上の使い捨てのテスト会社で動かす（権限・承認・送信を本体のとおりに確かめる。外へは出ず、練習用のつなぎ先にだけ届く。`acb-kit real reset` で数秒で最初の状態に戻る）
+6. PR を出す。CI（check と画面のテスト）が通らないとマージできません。マージすると版のタグが付き、運用担当に渡す plugins.lock の行が CI の要約に出ます
 
 ## 決まりごと
 

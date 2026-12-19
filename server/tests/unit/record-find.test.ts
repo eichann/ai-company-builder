@@ -145,7 +145,7 @@ describe('探す with nothing typed', () => {
 })
 
 describe('a 相手 across its identity (名寄せ, design 2026-12-13 §9-5)', () => {
-  const CUSTOMER = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
+  const CUSTOMER = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
   function customer(id: string, title: string, opts: { owner?: string; domain?: string; email?: string } = {}) {
     const records = source.forCompany('a').records
     records.upsert({ id, type: 'customer', typeVersion: 1, scopeId: null, path: null, folder: null, personalOwner: opts.owner ?? null, title, summary: '', createdAt: TS, updatedAt: TS, removedAt: null })

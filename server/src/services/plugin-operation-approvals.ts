@@ -8,6 +8,7 @@
  */
 import { approvalReasonProblem, type ApprovalFieldChange, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
 import { acbToExternal, approverFor, effectiveFieldPolicy, externalToAcb, type AcbValue } from '../../shared/core/plugins'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { withNow, type Precheck } from './plugin-connector'
@@ -23,7 +24,7 @@ import type { ActivePlugin } from './plugins'
 import { RECORDS_DISABLED } from './records'
 
 export function createOperationApprovals(
-  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStopped'> & {
+  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStops'> & {
     checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
     sending: Pick<OperationSending, 'readOutside' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
@@ -200,7 +201,12 @@ export function createOperationApprovals(
         || plugin.connectionId !== payload.connectionId || (plugin.accountId !== null && plugin.accountId !== payload.accountId)) {
         return conflict('承認のあとで設定（プラグインの版・読み替え表・つなぎ先）が変わったため、送っていません。もう一度お願いしてください', 'APPROVAL_STALE')
       }
-      if (actor.kind === 'ai' && deps.aiStopped(companyId)) return refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' })
+      // The requester's AI stopped (now, or while the account or the outside values were read, or right before the send):
+      // nothing is sent and the request stays pending (never stale or failed for it), as for an approver who changed.
+      const aiStopped = () => actor.kind === 'ai' && aiStopCovers(deps.aiStops(member), 'plugin-operation')
+      const aiStoppedRefusal = () => refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' })
+      const stoppedForAi = (o: { state: string; reason: string | null }) => o.state === 'failed' && (o.reason === 'ai-stopped' || (o.reason === 'stopped' && aiStopped()))
+      if (aiStopped()) return aiStoppedRefusal()
       const operation = payload.operation
       const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
       if (!op || op.kind === 'read' || op.object !== payload.object) return refuse('bad-request', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' })
@@ -216,6 +222,9 @@ export function createOperationApprovals(
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId }, payload.accountId)
         if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
+        // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
+        if (!sent.ok && aiStopped()) return aiStoppedRefusal()
+        if (sent.ok && sent.value.operation && stoppedForAi(sent.value.operation)) return aiStoppedRefusal()
         return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', words(companyId, payload.plugin.id).notSent, { code: 'WRITE_FAILED' })) : sent
       }
 
@@ -237,6 +246,7 @@ export function createOperationApprovals(
         const precheck = asApproved(precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op) !== 'off'))
         const account = await importer.verifyAccount(companyId, plugin, precheck)
         if (!approverNow()) return approverGone()
+        if (aiStopped()) return aiStoppedRefusal()
         if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         // The ACB words of what is sent, from the payload's raw content (for the operation record and card).
         const fields: Record<string, AcbValue> = {}
@@ -251,6 +261,7 @@ export function createOperationApprovals(
         repo.insertOperation(row0)
         const settled = await sending.sendCreate(companyId, plugin, row0, link.externalId, precheck, decided)
         if (stoppedForApprover(settled)) return approverGone()
+        if (stoppedForAi(settled)) return aiStoppedRefusal()
         return settled.state === 'failed'
           ? refuse('conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
           : ok(records.view(companyId, settled))
@@ -266,10 +277,12 @@ export function createOperationApprovals(
       return serialised(`${companyId}|${plugin.connectionId}|${link.object}|${externalId}`, async () => {
         const account = await importer.verifyAccount(companyId, plugin, precheck)
         if (!approverNow()) return approverGone()
+        if (aiStopped()) return aiStoppedRefusal()
         if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         const props = payload.changes.map(c => c.property)
         const outside = await sending.readOutside(companyId, plugin, link.object, externalId, props, precheck)
         if (!approverNow()) return approverGone()
+        if (aiStopped()) return aiStoppedRefusal()
         // The whole precheck again before the answer is written into the record (the plugin off, a renewed connection).
         if (outside && precheck.now?.()) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         if (!outside) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
@@ -290,6 +303,7 @@ export function createOperationApprovals(
         const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true })
         // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).
         if (stoppedForApprover(settled)) return approverGone()
+        if (stoppedForAi(settled)) return aiStoppedRefusal()
         return settled.state === 'failed'
           ? refuse(settled.reason === 'rate-limited' ? 'rate-limited' : 'conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
           : ok(records.view(companyId, settled))

@@ -66,7 +66,8 @@ for (const step of AI_TURN_STEPS.values()) {
     const tools = (await createRecordTools(access!, undefined, { toolProviders: recordToolProviders({ privateFolders: { readable: () => [] } } as never, { companyId: 'co', companyRoot: null }) }))!
     const allowed = (c: { method: string; path: string }) => {
       const m = matchAiRoute(c.method, c.path)
-      return m !== null && aiTurnRouteAllowed(step.step, m.route, m.params)
+      // The run's own record is the one the tool was given (a `run-record` grant; the server binds it to the run).
+      return m !== null && aiTurnRouteAllowed(step.step, m.route, m.params, m.params.recordId ?? null)
     }
     for (const c of calls) assert.ok(allowed(c), `turn start: ${c.method} ${c.path}`)
     for (const name of step.tools.recordTools) {

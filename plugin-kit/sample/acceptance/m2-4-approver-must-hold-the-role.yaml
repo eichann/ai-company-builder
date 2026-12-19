@@ -1,0 +1,17 @@
+name: 金額を承認できるのは「営業の責任者」の役割の人だけ
+kind: counterexample
+why: お願いした本人やほかの営業が自分で承認して送れないこと（M2 必須）
+steps:
+  - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { amount: 1500000 }, note: 値上げの相談, save: お願い, expect: { status: 202, outcome: approval-requested } }
+  # お願いした本人は承認できない。
+  - { as: u-tamura, approve: お願い, expect: { status: 403, code: NOT_APPROVER } }
+  # 同じ営業の森、見られる人の外の加藤には、お願いそのものが見えない。
+  - { as: u-mori, approve: お願い, expect: { status: 404 } }
+  - { as: u-kato, approve: お願い, expect: { status: 404 } }
+  - { sink: writes, expect: { writes: 0 } }
+  - { as: u-ogawa, approval: お願い, expect: { status: 200, state: pending } }
+  # 役割を持つ小川が承認すると、一度だけ送られる。
+  - { as: u-ogawa, approve: お願い, expect: { status: 200, state: approved } }
+  - { sink: writes, expect: { writes: 1 } }
+approved:
+  - { by: オーナー, on: 2026-12-19, fingerprint: "sha256:0a53c20bb78509fb121b49d93c372d46996edd3fa630dcf3b17e0fe167031044" }

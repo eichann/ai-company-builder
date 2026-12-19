@@ -6,6 +6,7 @@
  * account, serialised with every other write to the same outside object.
  */
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
+import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
 import { externalToAcb, type AcbValue, type PluginOperation } from '../../shared/core/plugins'
 import type { PluginOperationRow } from '../ports/plugins'
 import type { Member } from './access'
@@ -135,7 +136,7 @@ export function createOperationUndo(
       repo.insertOperation(undoRow)
       const r = await connector.call(member.companyId, plugin, { endpoint: 'archive', object: op.object, id: externalId }, precheck)
       if (!r.ok) {
-        repo.updateOperation(undoRow.id, r.kind === 'unknown' || r.kind === 'server-error' ? { state: 'sent-unknown', reason: r.reason } : { state: 'failed', reason: r.reason }, clock.now())
+        repo.updateOperation(undoRow.id, mayHaveLeft(sendOutcomeOf(r)) ? { state: 'sent-unknown', reason: r.reason } : { state: 'failed', reason: r.reason }, clock.now())
         return records.answerFor(member, repo.operation(undoRow.id)!)
       }
       const applied = writer.apply(member.companyId, {

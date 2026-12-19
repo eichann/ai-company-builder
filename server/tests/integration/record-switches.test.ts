@@ -127,7 +127,7 @@ describe('another type\'s work that first came to the member (design 型の型�
 label: 商談のやること
 version: 1
 storage: server
-implements: [request]
+implements: [work]
 fields:
   requested_by: { label: 始めた人, kind: person, source: server }
   assignee:     { label: 担当, kind: person, source: server }
