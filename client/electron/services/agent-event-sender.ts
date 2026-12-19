@@ -28,6 +28,7 @@
 //   (no network wait). Sign-out: sending stops; the queues stay.
 // - Logs counts and status codes only, never an event's content.
 
+import { appLog } from '../app-log'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
@@ -185,7 +186,7 @@ const realClock: SenderClock = {
 export function createAgentEventSender(deps: AgentEventSenderDeps): AgentEventSender {
   const limits: SenderLimits = { ...DEFAULT_LIMITS, ...deps.limits }
   const clock = deps.clock ?? realClock
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const doFetch = (url: string, init: RequestInit) => (deps.fetch ?? fetch)(url, init)
   const queues = new Map<string, Queue>()
   /** turnId → the account its first event was filed under (a turn never changes account). */

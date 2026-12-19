@@ -13,6 +13,7 @@ import { isManualAnchor, MANUAL_WORDS, type ManualExportResult, type ManualOpenR
 import type { IpcInvokeEvent, IpcRegistrar } from '../../ipc/registrar'
 import type { DocViews } from '../doc-frames/views'
 import type { ManualSite } from './site'
+import { appLog } from '../../app-log'
 
 export interface ManualIpcDeps<E> {
   site: Pick<ManualSite, 'current' | 'writeTo'>
@@ -43,7 +44,7 @@ async function prepareFolder(target: string): Promise<{ refusal: string } | { ma
 }
 
 export function registerManualIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E>, deps: ManualIpcDeps<E>): void {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   ipc.handle('manual:open', async (event, pageId, anchor): Promise<ManualOpenResult> => {
     if (!deps.fromMainWindow(event)) return refuse(MANUAL_WORDS.unavailable)

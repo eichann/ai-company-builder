@@ -13,6 +13,7 @@ import type { DesktopShell, PathGuard } from '../ports'
 import { notDownloadedRefusal } from '../../file-guards'
 import { keepCurrentVersion } from './keep-current'
 import type { BackupReason } from '../../../shared/backup-reasons'
+import { logError } from '../../app-log'
 
 /** backup:list ids of private folders' backups (kept in .git, privateBackupsDir). */
 export const PRIVATE_BACKUP_ID_PREFIX = 'private:'
@@ -97,7 +98,7 @@ export function registerBackupsIpc(ipc: IpcRegistrar, { paths, shell, writeRefus
 
       return { success: true, backups }
     } catch (error) {
-      console.error('Backup list error:', error)
+      logError('backups', 'listing backups failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error', backups: [] }
     }
   })
@@ -149,7 +150,7 @@ export function registerBackupsIpc(ipc: IpcRegistrar, { paths, shell, writeRefus
 
       return { success: true, message: `Restored: ${filePath}`, ...(kept.backupPath ? { keptPath: kept.backupPath } : {}) }
     } catch (error) {
-      console.error('Backup restore error:', error)
+      logError('backups', 'restoring a backup failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -167,7 +168,7 @@ export function registerBackupsIpc(ipc: IpcRegistrar, { paths, shell, writeRefus
       await shell.openPath(safe)
       return { success: true }
     } catch (error) {
-      console.error('Open folder error:', error)
+      logError('backups', 'opening the backup folder failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })

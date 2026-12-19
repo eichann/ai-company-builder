@@ -26,6 +26,7 @@ import { DRIVE_OVERWRITE_REFUSALS, type DriveOverwriteDecisionResult, type Drive
 import type { DriveTrustedFolder } from '../../../../shared/types/google-drive'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
+import { appLog } from '../../app-log'
 
 export interface GoogleDeps {
   baseUrl: () => string
@@ -48,7 +49,7 @@ const isMyGoogleRelay = (v: unknown): v is MyGoogleRelay =>
 
 export function createGoogleApi(deps: GoogleDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function send(companyId: string, method: string, rest: string, body?: unknown): Promise<{ res: Response; json: unknown } | null> {
     const base = deps.baseUrl()

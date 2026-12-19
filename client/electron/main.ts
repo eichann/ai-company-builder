@@ -211,6 +211,7 @@ import { createPersonStepBinder, registerPluginStepsIpc } from './features/plugi
 import { createStepWriteAreas } from './features/plugin-steps/write-areas'
 import { registerAppCommandsIpc } from './features/app-commands/ipc'
 import { createStartupTimeline } from './services/startup-timeline'
+import { appLog, logError, logInfo, logId } from './app-log'
 // lane C ▲
 
 // The always-on startup timeline (services/startup-timeline.ts, shared/startup-timeline.ts): a timestamp per phase
@@ -221,7 +222,7 @@ const startup = createStartupTimeline({
   originEpochMs: performance.timeOrigin,
   version: BUILD_INFO.semver,
   file: () => path.join(app.getPath('userData'), 'startup-timeline.log'),
-  log: console,
+  log: appLog,
 })
 startup.mark('main.imported')
 
@@ -233,7 +234,7 @@ const ipc = typedIpc<IpcMainInvokeEvent, IpcMainEvent>(ipcMain, { active: startu
 const quitHooks = { before: [] as Array<() => void>, will: [] as Array<() => void> }
 const runQuitHooks = (hooks: Array<() => void>) => () => {
   for (const hook of hooks) {
-    try { hook() } catch (error) { console.error('[quit] A quit hook failed:', error) }
+    try { hook() } catch (error) { logError('quit', 'a quit hook failed', error) }
   }
 }
 app.on('before-quit', runQuitHooks(quitHooks.before))
@@ -258,7 +259,7 @@ const userDataDir = () => app.getPath('userData')
 // and the member's Claude Code CLI (electron/services/).
 const config = createConfigStore(() => path.join(userDataDir(), 'config.json'))
 // The API key, encrypted by the OS keychain; decrypted only here in main where it is used.
-const apiKey = createApiKeyStore(config, secretBox, message => console.log(message))
+const apiKey = createApiKeyStore(config, secretBox, message => appLog.log(message))
 const shellEnv = createShellEnvironment()
 // Every AI process gets an allowlisted environment plus the member's own
 // pass-through names (agents/agent-env.ts).
@@ -310,7 +311,7 @@ const appLinks = registerAppLinkIpc(ipc, {
   currentServer: () => config.serverUrl(),
   saveServer: saveServerUrl,
   confirm: confirmServerChange,
-  log: message => console.warn(message),
+  log: message => appLog.warn(message),
 })
 receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.focus() }, appLinkInArgs)
 
@@ -463,7 +464,7 @@ const getServerApiUrl = (): string => config.serverUrl()
 // A refusal of this build as too old (features/app-update) reaches the window once, from whichever call met it.
 const appUpdate = registerAppUpdateIpc(ipc, getServerApiUrl)
 installServerFetchIdentity(getServerApiUrl, globalThis, (info, origin) => appUpdate.required(info, origin, shown => appWindow.send('appUpdate:required', shown)))
-console.log(`[client-identity] build ${BUILD_INFO.version} (built ${BUILD_INFO.builtAt})`)
+logInfo('client-identity', 'build', { version: logId(BUILD_INFO.version), built: logId(BUILD_INFO.builtAt) })
 // The member's session with the server (cookies, in memory only).
 const session = createSession()
 
@@ -688,7 +689,7 @@ registerAbsencesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // session — no chat-server route, AI tool or record token reaches it (jobs.md "Member proposals").
 registerJobProposalsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // 「毎週同じ時間にやりましょうか？」 (features/jobs/repeat-asks): this PC's count of the Skills a member's AI used, never sent anywhere.
-const jobRepeatAsks = createJobRepeatAsks({ file: () => path.join(userDataDir(), 'job-repeat-asks.json'), userId: session.userId, home: os.homedir(), log: console })
+const jobRepeatAsks = createJobRepeatAsks({ file: () => path.join(userDataDir(), 'job-repeat-asks.json'), userId: session.userId, home: os.homedir(), log: appLog })
 registerJobRepeatAsksIpc(ipc, jobRepeatAsks)
 // Settings → 「定期の仕事」 (features/jobs): the jobs the member is responsible for, with the session.
 registerJobsIpc(ipc, {
@@ -716,7 +717,7 @@ registerViewersIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 // The chat AI's read-only company files (company-files/): the session stays
 // here in the main process; answers are cached briefly per member.
-const companyFilesApi = createCompanyFilesApi({ baseUrl: getServerApiUrl, cookies: session.cookies, log: console })
+const companyFilesApi = createCompanyFilesApi({ baseUrl: getServerApiUrl, cookies: session.cookies, log: appLog })
 // Execution runs (S10b): which consultation runs which claimed 「AI の番」; its record tokens are bound to the run.
 const aiRunRegistry = createRunRegistry()
 // Working folders of companies without the shared company folder (client/shared/company-folder.ts):
@@ -740,7 +741,7 @@ const skillShelf = createSkillShelfStore({
 agentControl.policy.onPolicy(companyId => skillShelf.poll(companyId))
 // Which Skill a consultation used (records.md "Which Skill"): folder name + git tree id (the shelf's version in a working folder), read-only git, never a blob fetched.
 const skillUses = createSkillUseReporter({
-  baseUrl: getServerApiUrl, cookies: session.cookies, home: os.homedir(), log: console,
+  baseUrl: getServerApiUrl, cookies: session.cookies, home: os.homedir(), log: appLog,
   git: (root, args) => appGit.create(root, { GIT_NO_LAZY_FETCH: '1' }).raw(args),
   shelfVersion: (root, rel) => (workingFolders.has(root) ? skillShelf.versionOf(root, rel) : undefined),
 })
@@ -748,7 +749,7 @@ const skillUses = createSkillUseReporter({
 // are made below (they need this API); bound once they exist, long before any turn runs.
 let jobRunRefused: (companyId: string, conversationId: string, runId: string, status: number, code: string | undefined) => void = () => {}
 const recordsApi = createRecordsApi({
-  baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation, log: console, runOf: aiRunRegistry.runOf,
+  baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation, log: appLog, runOf: aiRunRegistry.runOf,
   beforeWrite: conversationId => skillUses.settled(conversationId),
   onRunRefused: (companyId, conversationId, run, status, code) => jobRunRefused(companyId, conversationId, run.id, status, code),
 })
@@ -1164,7 +1165,7 @@ registerBrowserIpc(ipc, {
 // ［任せる］ and the request tool's factory. Reading a site, the operator and sending ask the switch (below).
 // This PC's registration (agent-browser.md "This PC's registration", D4): the PC's key only in the OS keychain
 // (safeStorage through `secretBox`), sent only in the header of the PC routes and the plans' gated steps.
-const browserDeviceKey = createBrowserDeviceKey({ box: secretBox, dir: userDataDir, server: getServerApiUrl, log: message => console.log(message) })
+const browserDeviceKey = createBrowserDeviceKey({ box: secretBox, dir: userDataDir, server: getServerApiUrl, log: message => appLog.log(message) })
 const browserDevice = createBrowserDevice({ key: browserDeviceKey, baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, computerName: () => os.hostname() })
 registerBrowserDeviceIpc(ipc, { device: browserDevice, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 agentControl.policy.onPolicy(companyId => browserDevice.refresh(companyId))
@@ -1338,7 +1339,7 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
   // used this computer before it (services/account-folders.ts `usedBeforeUpdate`; Codex review 2026-12-13 round 2 #4).
   const sameAccount = hasGit ? legacyOwnerIsMe(recorded, signedInEmail) : accountFolders.usedBeforeUpdate(owner)
   if (hasGit) {
-    await isolateCheckoutFor({ createGit: appGit.create, log: console, now: () => new Date(), heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR) }, folder, owner, sameAccount)
+    await isolateCheckoutFor({ createGit: appGit.create, log: appLog, now: () => new Date(), heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR) }, folder, owner, sameAccount)
   }
   if (companyId) chatHistory.legacyFound(companyId, sameAccount)
   return session.generation() === at
@@ -1689,7 +1690,7 @@ app.whenReady().then(async () => {
     chatTurns = result.turns
     startup.mark('chatServer.started')
   } catch (err) {
-    console.error('[chat-server] Failed to start:', err)
+    logError('chat-server', 'failed to start', err)
   }
 
   mainWindowHost.open()

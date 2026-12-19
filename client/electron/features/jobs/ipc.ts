@@ -22,6 +22,7 @@ import {
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { JobSetReportView, JobView } from '../../../../shared/types/jobs'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface JobsDeps {
   baseUrl: () => string
@@ -129,7 +130,7 @@ export function parseSetReport(v: unknown): JobSetReportView | null {
 
 export function createJobsApi(deps: JobsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function call(path: string, method: 'GET' | 'POST', body?: unknown, root = ''): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '') + root

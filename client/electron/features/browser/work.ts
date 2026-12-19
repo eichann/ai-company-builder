@@ -46,6 +46,7 @@ import { browserPromiseState, buildBrowserRunPromise, type BrowserRunPromiseAddi
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
+import { appLog } from '../../app-log'
 
 export interface BrowserWorkDeps {
   aiSwitch: BrowserAiSwitch
@@ -1053,7 +1054,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // Not heard (the network): kept and sent again until its lease is surely over — the lock goes with it, and a run past
       // its lease counts as ended on the server anyway (agent-browser.md "Letting a domain go").
       // This PC's own record of which tool set the run used (agent-browser.md "The operator's tool sets"); never the server's.
-      ;(deps.log ?? console).info(`[browser] operator run ${browseRunId} (${o.phase}): tool set ${o.toolset}, ${outcome}${reason ? ` (${reason})` : ''}`)
+      ;(deps.log ?? appLog).info(`[browser] operator run ${browseRunId} (${o.phase}): tool set ${o.toolset}, ${outcome}${reason ? ` (${reason})` : ''}`)
       const finished = await sendEnd(deps.pendingEnds, { runId: browseRunId, userId: o.userId, companyId: o.companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, finishAll)
       if (o.finished) o.finished.ok = finished.kind === 'ok'
     }

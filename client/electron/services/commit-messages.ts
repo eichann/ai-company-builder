@@ -5,6 +5,7 @@
 // sync commits its fixed message. A private folder's clone uses the API key
 // only, as before.
 
+import { logInfo } from '../app-log'
 import fs from 'fs'
 import type { SimpleGit } from 'simple-git'
 import { createCommitMessageGenerator, type CommitMessageGenerator } from '../commit-message'
@@ -58,7 +59,7 @@ export function createCommitMessages({ config, apiKey, claudeCli, shellEnv, cwd,
 export function withStop(aiAllowed: (() => boolean) | undefined, generate: CommitMessageGenerator): CommitMessageGenerator {
   if (!aiAllowed) return generate
   return async (repoPath, opts) => {
-    if (!aiAllowed()) { console.log('[commit-message] the AI is stopped by an administrator; using the fixed message'); return null }
+    if (!aiAllowed()) { logInfo('commit-message', 'the AI is stopped by an administrator; using the fixed message'); return null }
     return generate(repoPath, opts)
   }
 }

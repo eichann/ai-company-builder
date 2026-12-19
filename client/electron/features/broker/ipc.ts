@@ -18,6 +18,7 @@ import { ENV_KEY_SERVICES, OWN_KEYS_OFFLINE_TEXT, ownKeysErrorText, type MyBroke
 import { applyEnvChanges, parseEnvFile } from '../../../shared/env-file'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard } from '../ports'
+import { appLog } from '../../app-log'
 
 export interface BrokerDeps {
   baseUrl: () => string
@@ -32,7 +33,7 @@ const SERVICE = /^[a-z0-9][a-z0-9_-]{0,39}$/
 
 export function createOwnKeysApi(deps: BrokerDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function request(companyId: string, method: string, rest: string, body?: unknown): Promise<OwnKeysResult> {
     const base = deps.baseUrl()
@@ -73,7 +74,7 @@ async function envValue(envPath: string, name: string): Promise<string | null> {
 }
 
 export function createEnvKeyMove(deps: Pick<BrokerDeps, 'paths' | 'log'>, api: ReturnType<typeof createOwnKeysApi>) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   return async (companyId: string, rootPath: string, name: string): Promise<OwnKeyMoveResult> => {
     const service = ENV_KEY_SERVICES[name]
     if (!service) return invalid

@@ -23,6 +23,7 @@ import { parsePluginTrustDocuments, takeCompanyTrust, trustServerOf } from '../.
 import type { TrustResult } from '../../../../shared/core/plugin-trust-documents'
 import type { PluginTrustCrypto } from '../../../../shared/core/plugin-trust-sshsig'
 import type { TrustFiles } from './trust-store'
+import { appLog } from '../../app-log'
 
 export interface PluginTrustDeps {
   files: TrustFiles
@@ -45,7 +46,7 @@ export type RefreshOutcome =
   | { ok: false; reason: 'no-trust' | 'no-server' | 'unreachable' | 'unreadable' | 'not-saved' }
 
 export function createPluginTrust(deps: PluginTrustDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const now = deps.now ?? (() => Date.now())
   let state: TrustState | null | undefined // undefined: not started; null: this build has no usable root
   const handles = new Map<string, { list: AcceptedList | null; freshness: AcceptedFreshness | null }>()

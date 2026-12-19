@@ -2,6 +2,7 @@
 // HTTPS credentials through GIT_ASKPASS with the session token, and the
 // guarded configuration of sync/git-factory.ts (.claude/rules/sync-guards.md). Every git the app runs comes from here.
 
+import { logCode, logError, logId, logInfo, logWarn } from '../app-log'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
@@ -124,7 +125,7 @@ function resolveGitBinaryWithFallback(): { binary: string; envOverrides: Record<
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim()
-    console.log(`[git] Using bundled git: ${dugiteBinary} (${version}, ${process.platform}-${process.arch})`)
+    logInfo('git', 'using bundled git', { version: logId(/\d+(?:\.\d+)+/.exec(version)?.[0] ?? null), platform: logCode(process.platform), arch: logCode(process.arch) })
     const gitDir = resolveGitDir()
     return {
       binary: dugiteBinary,
@@ -137,17 +138,16 @@ function resolveGitBinaryWithFallback(): { binary: string; envOverrides: Record<
     }
   } catch (error) {
     // Bundled git failed (e.g. arch mismatch) — fall back to system git
-    const reason = error instanceof Error ? error.message : String(error)
-    console.warn(`[git] Bundled git ${dugiteBinary} failed on ${process.platform}-${process.arch} (${reason}); falling back to system git`)
+    logError('git', 'bundled git failed; falling back to system git', error, { platform: logCode(process.platform), arch: logCode(process.arch) })
     const systemPaths = ['/usr/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git']
     for (const p of systemPaths) {
       if (fs.existsSync(p)) {
-        console.log(`[git] Using system git: ${p}`)
+        logInfo('git', 'using system git', { at: logCode(p.replace(/\//g, '.').replace(/^\./, '')) })
         return { binary: p, envOverrides: {}, fallback: true }
       }
     }
     // Last resort: hope 'git' is in PATH
-    console.warn('[git] No system git found, using PATH lookup')
+    logWarn('git', 'no system git found, using PATH lookup')
     return { binary: 'git', envOverrides: {}, fallback: true }
   }
 }

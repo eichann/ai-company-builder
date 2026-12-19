@@ -19,6 +19,7 @@ import type { PathGuard } from '../ports'
 import { keepCurrentVersion } from '../backups/keep-current'
 import { grepPlainFiles, listPlainFiles } from '../../plain-search'
 import type { WorkingFolders } from '../../services/working-folders'
+import { logError } from '../../app-log'
 
 /** Shown when the member's version could not be kept: nothing was undone. */
 export const REVERT_KEEP_FAILED = '今の内容をバックアップに保存できなかったため、元に戻しませんでした。何も変更していません。'
@@ -70,7 +71,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
         totalCount,
       }
     } catch (err) {
-      console.error('Git preview error:', err)
+      logError('git-history', 'preview failed', err)
       return {
         success: false,
         hasChanges: false,
@@ -112,7 +113,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
 
       return { success: true }
     } catch (err) {
-      console.error('Git revert file error:', err)
+      logError('git-history', 'revert of a file failed', err)
       return { success: false, error: err instanceof Error ? err.message : 'Revert failed' }
     }
   })
@@ -138,7 +139,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
         return { success: true, diff }
       }
     } catch (err) {
-      console.error('Git file diff error:', err)
+      logError('git-history', 'file diff failed', err)
       return { success: false, error: err instanceof Error ? err.message : 'Diff failed', diff: '' }
     }
   })
@@ -152,7 +153,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
       const diff = await git.raw(commitFileDiffArgs(commitHash, rel))
       return { success: true, diff }
     } catch (err) {
-      console.error('Git commit file diff error:', err)
+      logError('git-history', 'commit file diff failed', err)
       return { success: false, error: err instanceof Error ? err.message : 'Diff failed', diff: '' }
     }
   })
@@ -187,7 +188,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
       const { files, truncated } = await listCompanyFiles(appGit.searchCommand(), scope)
       return { success: true, files, truncated }
     } catch (err) {
-      console.error('Git ls-files error:', err)
+      logError('git-history', 'listing files failed', err)
       return { success: false, files: [], error: err instanceof Error ? err.message : 'Failed' }
     }
   })
@@ -199,7 +200,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
       const safePath = paths.validate(repoPath)
       return { success: true, files: await findUnsharedLargeFiles(appGit.create(safePath, { GIT_NO_LAZY_FETCH: '1' }), safePath) }
     } catch (err) {
-      console.error('Unshared large files error:', err instanceof Error ? err.message : err)
+      logError('git-history', 'finding unshared large files failed', err)
       return { success: false, files: [] }
     }
   })
@@ -212,7 +213,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
       const raw = await git.raw(gitLogArgs(rel, limit))
       return { success: true, commits: parseGitLog(raw) }
     } catch (err) {
-      console.error('Git log error:', err)
+      logError('git-history', 'history failed', err)
       return { success: false, commits: [], error: err instanceof Error ? err.message : 'Failed' }
     }
   })
@@ -234,7 +235,7 @@ export function registerGitHistoryIpc(ipc: IpcRegistrar, { paths, git: appGit, c
         : await grepCompany(appGit.searchCommand(), companySearchScope(safePath, normalizeSearchFolder(folderPath)), String(query ?? ''), controller.signal)
       return { success: true, results: matches, truncated, timedOut, cancelled: controller.signal.aborted }
     } catch (err: unknown) {
-      console.error('Git grep error:', err)
+      logError('git-history', 'search failed', err)
       return { success: false, results: [], error: err instanceof Error ? err.message : 'Failed' }
     } finally {
       if (runningGreps.get(senderId) === controller) runningGreps.delete(senderId)

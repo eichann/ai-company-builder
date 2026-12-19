@@ -31,6 +31,7 @@ import { pluginFingerprintV2Listing } from '../../../../shared/core/plugin-finge
 import { isPluginPackagePath } from '../../../../shared/core/plugin-package-paths'
 import { parsePluginFrameUrl, pluginFrameCsp, pluginUiBase } from '../../../shared/plugin-bridge'
 import { pluginPackageName } from '../../../shared/plugin-packages'
+import { appLog } from '../../app-log'
 
 export interface PluginFileSource {
   /** A kept package listed for the signed-in account now (`companyId`: by that company), with the fingerprint it was kept with. */
@@ -95,7 +96,7 @@ async function listPackage(folder: string): Promise<Map<string, string> | null> 
 }
 
 export function createPluginFileServer(deps: PluginFileServerDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   /** Package name → the listing verified in this run, with the fingerprint it matched. */
   const verified = new Map<string, { fingerprint: string; hashes: Map<string, string> }>()
 

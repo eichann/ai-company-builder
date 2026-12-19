@@ -51,6 +51,6 @@ export async function pushLandedDespiteError(git: SimpleGit, log: SyncLogger, pu
   } catch {
     return false
   }
-  log.warn('Git sync: Push reported an error, but the server already has every local commit — treating it as pushed:', message)
+  log.warn('Git sync: Push reported an error, but the server already has every local commit — treating it as pushed:', pushError)
   return true
 }

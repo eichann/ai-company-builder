@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline'
 import { spawnVoiceProcess } from './voice-process'
 import { HELPER_TIMEOUT_MS } from './voice-probe'
 import type { RecognitionEvent } from './voice-session'
+import { logCode, logInfo } from './app-log'
 
 type Helper = { child: ReturnType<typeof spawnVoiceProcess>; emit?: (event: RecognitionEvent) => void; finished: boolean; startedAt: number; ready: boolean }
 
@@ -31,7 +32,7 @@ export class VoiceHelperPool {
         if (helper.finished || !helper.emit) return
         if (data.type === 'timing') {
           if (['locale-ready', 'permission-ready', 'device-ready', 'microphone-started', 'analyzer-ready', 'microphone-rebuilt', 'microphone-stopped'].includes(data.stage) && Number.isFinite(data.elapsedMs)) {
-            console.info('[voice] startup timing', { stage: data.stage, helperMs: data.elapsedMs, totalMs: Date.now() - helper.startedAt })
+            logInfo('voice', 'startup timing', { stage: logCode(data.stage), helperMs: Number(data.elapsedMs), totalMs: Date.now() - helper.startedAt })
           }
           return
         }
@@ -64,7 +65,7 @@ export class VoiceHelperPool {
     this.idle = undefined
     helper.emit = emit
     helper.startedAt = Date.now()
-    console.info('[voice] helper start', { prestarted: helper.ready })
+    logInfo('voice', 'helper start', { prestarted: helper.ready })
     helper.child.stdin.write(JSON.stringify({ command: 'start', deviceId }) + '\n')
     return {
       stop: () => helper.child.stdin.end(),

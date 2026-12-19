@@ -10,7 +10,9 @@
 // What is counted (server/src, and shared/core + shared/types as the server compiles them; tests excluded):
 // - `console`: a use of the global console (a call, a destructured method, `console['log']`). Errors
 //   and lines go through the safe logger (lib/error-log.ts, #1278: raw errors reached the log twice);
-//   the logger itself and the command-line tools (cli/) are not counted.
+//   the logger itself and the command-line tools (cli/) are not counted. The app's main process
+//   (client/electron) is counted the same way, by syntax (a file there that declares its own `console`
+//   is not counted): its logger is electron/app-log.ts, not counted.
 // - `record-read-boolean`: a use of RecordReader.record / .stub (services/record-access.ts) — called,
 //   passed as a callback, destructured or read by `['stub']`: "may this member read this row?"
 //   answered true / false, so nothing shows later that the row was checked, or checked at the right
@@ -42,7 +44,8 @@ const BASELINE_PATH = 'shared/guardrails/unguarded-calls-baseline.txt'
 const SCRIPT_PATH = 'shared/guardrails/unguarded-calls.mjs'
 const SERVER_SRC = path.join(ROOT, 'server', 'src')
 const READER_FILE = path.join(SERVER_SRC, 'services', 'record-access.ts')
-const NOT_COUNTED_FOR_CONSOLE = [/^server\/src\/lib\/error-log\.ts$/, /^server\/src\/cli\//]
+const NOT_COUNTED_FOR_CONSOLE = [/^server\/src\/lib\/error-log\.ts$/, /^server\/src\/cli\//, /^client\/electron\/app-log\.ts$/]
+const CLIENT_ELECTRON = path.join(ROOT, 'client', 'electron')
 const SEND_OUTCOME_FILE = 'shared/core/send-outcome.ts'
 const SEND_WORDS_MAY_HAVE_LEFT = new Set(['unknown', 'server-error'])
 
@@ -150,6 +153,39 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
   return out
 }
 
+/** Uses of the global console in one file's text, by syntax (the app's main process: no type checker needed). */
+export function consoleUsesIn(fileName, text, file = rel(fileName)) {
+  if (NOT_COUNTED_FOR_CONSOLE.some(re => re.test(file))) return []
+  const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const out = []
+  let declaresOwn = false
+  const visit = node => {
+    if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isFunctionDeclaration(node) || ts.isImportSpecifier(node) || ts.isImportClause(node) || ts.isNamespaceImport(node))
+      && node.name && ts.isIdentifier(node.name) && node.name.text === 'console') declaresOwn = true
+    if (ts.isIdentifier(node) && node.text === 'console' && !(('name' in node.parent) && node.parent.name === node && !ts.isShorthandPropertyAssignment(node.parent))) {
+      out.push({ file, kind: 'console', line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.parent.getText(sf).split('\n')[0].slice(0, 120) })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return declaresOwn ? [] : out
+}
+
+/** The app's main-process files (client/electron, tests excluded). */
+function clientElectronFiles(dir = CLIENT_ELECTRON) {
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+    const p = path.join(dir, e.name)
+    if (e.isDirectory()) return e.name === 'node_modules' ? [] : clientElectronFiles(p)
+    return /\.tsx?$/.test(e.name) && !/\.(test|d)\.tsx?$/.test(e.name) ? [p] : []
+  })
+}
+
+/** Every counted use of console in client/electron. */
+export function findClientConsole() {
+  return clientElectronFiles().flatMap(f => consoleUsesIn(f, fs.readFileSync(f, 'utf8')))
+}
+
 /** The server's program (its tsconfig: src/ and what it imports). */
 export function serverProgram() {
   const configPath = path.join(ROOT, 'server', 'tsconfig.json')
@@ -174,7 +210,7 @@ export function formatBaseline(counts) {
 }
 
 function main(argv) {
-  const found = findUnguarded(serverProgram())
+  const found = [...findUnguarded(serverProgram()), ...findClientConsole()]
   if (argv[0] === '--list') {
     for (const x of found) console.log(`${x.file}:${x.line}: ${x.kind}: ${x.text}`)
     return 0

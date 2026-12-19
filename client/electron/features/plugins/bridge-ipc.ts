@@ -15,6 +15,7 @@ import type { PluginBridgeRequest } from '../../../../shared/types/plugin-bridge
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { BRIDGE_ERROR, parseBridgeCall, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface PluginBridgeDeps {
   baseUrl: () => string
@@ -35,7 +36,7 @@ const refuse = (code: string, message: string): PluginBridgeAnswer => ({ ok: fal
 
 export function createPluginBridgeApi(deps: PluginBridgeDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   return {
     async call(companyId: unknown, plugin: unknown, op: unknown, args: unknown): Promise<PluginBridgeAnswer> {

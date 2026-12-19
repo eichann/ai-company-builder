@@ -24,6 +24,7 @@ import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
+import { appLog } from '../../app-log'
 
 export interface BrowserBrowseDeps {
   aiSwitch: BrowserAiSwitch
@@ -231,7 +232,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // over (agent-browser.md "Letting a domain go"; a run past its lease counts as ended on the server anyway).
       const body = { outcome, ...(reason ? { reason } : {}), steps }
       // This PC's own record of which tool set the run used (agent-browser.md "The operator's tool sets"); never the server's.
-      ;(deps.log ?? console).info(`[browser] operator run ${runId} (read): tool set ${toolset}, ${outcome}${reason ? ` (${reason})` : ''}`)
+      ;(deps.log ?? appLog).info(`[browser] operator run ${runId} (read): tool set ${toolset}, ${outcome}${reason ? ` (${reason})` : ''}`)
       void sendEnd(deps.pendingEnds, { runId, userId, companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, () => deps.api.runFinish(companyId, runId, body))
     }
   }

@@ -1,6 +1,7 @@
 import type { AuthMode } from '../shared/agent'
 import { AGENTS, AGENT_IDS, isAgentId, type AgentId } from '../shared/agents/registry'
 import { oneShotUnavailable, runOneShotText, type OneShotHost, type OneShotTextRequest } from './agents/registry'
+import { appLog } from './app-log'
 
 /**
  * Sync's commit message, written by the AI the member already signs in with.
@@ -147,7 +148,7 @@ export type CommitMessageGenerator = (repoPath: string, opts?: { kind?: CommitMe
 export function createCommitMessageGenerator(deps: CommitMessageGeneratorDeps): CommitMessageGenerator {
   const adapter = deps.adapter ?? defaultCommitMessageAdapter
   const timeoutMs = deps.timeoutMs ?? COMMIT_MESSAGE_TIMEOUT_MS
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   return async (repoPath, opts = {}) => {
     const kind = opts.kind ?? 'company'
     const startedAt = Date.now()

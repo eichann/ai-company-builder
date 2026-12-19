@@ -24,6 +24,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { appLog } from './app-log'
 
 export type FileChangeType = 'add' | 'addDir' | 'unlink' | 'unlinkDir' | 'change'
 export interface FileChange { type: FileChangeType; path: string }
@@ -136,7 +137,7 @@ export class CompanyWatcher {
     this.opts = opts
   }
 
-  private get log() { return this.opts.logger ?? console }
+  private get log() { return this.opts.logger ?? appLog }
 
   start(): void {
     if (this.closed || this.handle) return

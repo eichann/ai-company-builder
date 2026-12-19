@@ -35,6 +35,7 @@ import {
 } from '../../../shared/tomari-file'
 import type { AgentSession } from '../../../shared/agent'
 import { tomariAfterRestart, tomariPutAwayAllowed, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
+import { appLog } from '../../app-log'
 
 /** How the file read: as saved; restored from its backup (the broken one kept aside); or neither (とまり starts empty). */
 export type TomariFileHealth = 'ok' | 'restored' | 'unreadable'
@@ -153,7 +154,7 @@ function save(file: string, data: string): Stamp {
 
 export function createTomariStore(deps: TomariStoreDeps) {
   const now = deps.now ?? (() => Date.now())
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const entries = new Map<string, Entry>()
   /** Folders whose 「アプリを閉じていた間」 was already applied in this run. */
   const restarted = new Set<string>()

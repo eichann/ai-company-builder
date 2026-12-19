@@ -13,6 +13,7 @@ import { editorOverwriteBackupPlan, type EditorOverwriteBackupMetadata, type Kee
 import { privateBackupsDir, readPrivateScopesCache } from '../../sync/private-folders'
 import { BACKUP_METADATA_FILE, backupCopyName } from '../../sync/backup-names'
 import type { PathGuard } from '../ports'
+import { logCode, logError } from '../../app-log'
 
 export type KeepCurrentResult =
   | { success: true; backupPath?: string; skipped?: 'missing' | 'outside-company' | 'internal' }
@@ -87,7 +88,7 @@ export async function keepGivenVersion(
     await fs.promises.writeFile(path.join(backupDir, BACKUP_METADATA_FILE), JSON.stringify(metadata, null, 2))
     return { success: true, backupPath: backupDir }
   } catch (error) {
-    console.error(`[backups] keeping a version (${reason}) failed:`, error)
+    logError('backups', 'keeping a version failed', error, { reason: logCode(reason) })
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
   }
 }

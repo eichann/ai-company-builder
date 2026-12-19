@@ -47,6 +47,7 @@ import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 import type { BrowserWorkHooks, HeldBody, HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
+import { appLog } from './app-log'
 
 /** What `ai` mode needs: the approved step's decider (none = no write) and the emergency stop. */
 export interface BrowserAiGate {
@@ -238,7 +239,7 @@ export function createBrowserWindowShell(options: {
   /** Login helpers for a site that does not carry its own (`BrowserWindowSite.loginHelpers`); none = none. */
   loginHelpers?: (host: string) => readonly BrowserLoginHelper[]
 } = {}): BrowserShell & { open(spec: BrowserWindowSpec): BrowserShellWindow } {
-  const log = options.log ?? console
+  const log = options.log ?? appLog
   // A domain's login helpers come with its site (the controller composes them: the company's 「詳しい設定」, else the
   // bundled fallback; agent-browser.md "A domain's parts and login helpers"); `loginHelpers` only for a site without.
   const helpersOf = (site: BrowserSiteSetting & { loginHelpers?: readonly BrowserLoginHelper[] }) => site.loginHelpers ?? options.loginHelpers?.(site.host) ?? []

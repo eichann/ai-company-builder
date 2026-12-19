@@ -1,3 +1,4 @@
+import { logCode, logErrorName, logInfo, logWarn } from '../app-log'
 import { startReferenceMcp } from '../consultations/mcp'
 import { COMPANY_FILES_SERVER, startCompanyFilesMcp } from '../company-files/tools'
 import { REVIEW_SERVER, startReviewMcp } from '../review/tools'
@@ -160,7 +161,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
           try {
             await rpc.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text, text_elements: [] }] })
           } catch (error) {
-            console.warn('[codex] turn/steer failed:', error instanceof Error ? error.message : 'unknown')
+            logWarn('codex', 'turn/steer failed', { error: logErrorName(error) })
             // No answer came (a timeout, a closed connection): Codex may have taken it.
             return error instanceof CodexRpcUnanswered ? 'not-delivered-unconfirmed' : 'not-delivered'
           }
@@ -202,7 +203,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       const stoppedKindOf = (toolName: string) => title ? null : request.toolStop?.(categorizeTool(toolName)) ?? null
       const stopForAdmin = (kind: Exclude<ReturnType<typeof stoppedKindOf>, null>) => {
         if (ended) return
-        console.log(`[codex] Turn stopped: ${kind} is stopped by an administrator`)
+        logInfo('codex', 'turn stopped: stopped by an administrator', { kind: logCode(kind) })
         if (threadId && turnId) rpc?.send({ id: `interrupt-${turnId}`, method: 'turn/interrupt', params: { threadId, turnId } })
         for (const id of openText) emit({ type: 'text-end', id })
         openText.clear()
@@ -219,7 +220,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       // stopped at once, visibly; the next turn asks. Never for a title.
       function stopForPrivateRead() {
         if (ended) return
-        console.log('[codex] Turn stopped: the conversation read a private folder')
+        logInfo('codex', 'turn stopped: the conversation read a private folder')
         if (threadId && turnId) rpc?.send({ id: `interrupt-${turnId}`, method: 'turn/interrupt', params: { threadId, turnId } })
         for (const id of openText) emit({ type: 'text-end', id })
         openText.clear()
@@ -529,7 +530,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             // Self-check: Codex says which profile is in force. Anything else (an older
             // Codex, a config that overrides it) means the sandbox is not running.
             if (sandboxed && (result.activePermissionProfile?.id ?? null) !== CODEX_SANDBOX_PROFILE) {
-              console.warn('[agent-sandbox] Codex did not apply the permission profile; following the company setting:', request.sandbox!.onUnavailable)
+              logWarn('agent-sandbox', 'Codex did not apply the permission profile; following the company setting', { onUnavailable: logCode(request.sandbox!.onUnavailable) })
               if (request.sandbox!.onUnavailable !== 'record-only') throw new Error(SANDBOX_MESSAGES.startFailedStop)
               // Without the profile from here: the host removes what only an enclosed turn may sit next to first
               // (agent-browser.md "Keeping a login on disk"); if it cannot, the turn ends (its sentence) before any input.

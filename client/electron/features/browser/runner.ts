@@ -39,6 +39,7 @@ import {
   type BrowserWriteOutcome,
 } from '../../../shared/browser-runner'
 import { buildAiSwitch, type BrowserAiSwitch } from './ai-switch'
+import { appLog } from '../../app-log'
 
 /** The per-step states kept on this PC (run-records.ts). */
 export interface BrowserRunRecords {
@@ -128,7 +129,7 @@ const REPORT_WORDS: Partial<Record<BrowserRunReason, string>> = { 'window-closed
 const sha256 = (text: string) => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
 
 export function createBrowserRunner(deps: BrowserRunnerDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const mono = deps.monoMs ?? (() => performance.now())
   const busyWindows = deps.busyWindows ?? new Set<string>()
   const runningPlans = new Set<string>()

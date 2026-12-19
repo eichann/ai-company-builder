@@ -13,6 +13,7 @@ import {
   type MeetingArrivalsResult, type MeetingArrivalView, type MeetingCardStateResult, type InviteSet, type MeetingInviteChoicesResult, type MeetingInviteResult, type MeetingPressResult, type MinutesActionResult,
 } from '../../../shared/minutes-app'
 import { reviewOf } from '../../../shared/task-card'
+import { appLog } from '../../app-log'
 
 export interface MeetingsDeps {
   baseUrl: () => string
@@ -81,7 +82,7 @@ export function madeOf(detail: RecordDetail): { decisions: number; proposals: nu
 
 export function createMeetingsApi(deps: MeetingsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   /** `<company>:<meeting>@<version>` → what its reading made: a meeting's links change only with its version… */
   const madeCache = new Map<string, { decisions: number; proposals: number }>()
   let me: { cookies: string; id: string } | null = null

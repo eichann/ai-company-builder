@@ -9,6 +9,7 @@
 
 import { CALENDAR_OFFLINE_TEXT, calendarErrorText, isCalendarToday, isCalendarUpcoming, type CalendarTodayOptions, type CalendarTodayResult, type CalendarUpcomingResult } from '../../../shared/calendar'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface CalendarDeps {
   baseUrl: () => string
@@ -25,7 +26,7 @@ const invalid = { success: false, offline: false, error: '入力が正しくあ�
 
 export function createCalendarApi(deps: CalendarDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   return {
     async today(companyId: string): Promise<CalendarTodayResult> {
       const base = deps.baseUrl()

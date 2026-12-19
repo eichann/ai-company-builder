@@ -22,6 +22,7 @@ import {
   readTomariMemoAnswer, TOMARI_MEMO_DEVELOPER_INSTRUCTIONS, TOMARI_MEMO_SYSTEM_PROMPT, tomariMemoInput, tomariMemoWithoutTitles, type TomariMemoReason,
 } from '../../../shared/tomari-memo'
 import type { TomariMemberStore } from './store'
+import { appLog } from '../../app-log'
 
 export const TOMARI_MEMO_TIMEOUT_MS = 120_000
 
@@ -52,7 +53,7 @@ export type TomariMemoOutcome = 'made' | 'nothing' | 'failed' | 'busy'
 
 export function createTomariMemos(deps: TomariMemosDeps) {
   const adapter = deps.adapter ?? runOneShotText
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const newId = deps.newId ?? (() => crypto.randomUUID())
   const running = new Set<string>()
 

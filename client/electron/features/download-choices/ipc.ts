@@ -17,6 +17,7 @@ import { readPrivateScopesCache } from '../../sync/private-folders'
 import { readSparseConfig, setSparseExclusions, uncommittedChangesIn } from '../../sync/sparse'
 import type { PathGuard } from '../ports'
 import type { SyncActivity } from '../../services/sync-activity'
+import { logError, logWarn } from '../../app-log'
 
 export interface DownloadChoicesDeps {
   paths: PathGuard
@@ -68,13 +69,13 @@ export function registerDownloadChoicesIpc(ipc: IpcRegistrar, { paths, appGit, s
         if (!event.sender.isDestroyed()) event.sender.send('sparse:progress', { repoPath, receivedBytes })
       })
       const result = await setSparseExclusions(appGit.create(safe), safe, Array.isArray(excluded) ? excluded : [])
-      if (!result.success) console.error('Sparse set exclusions error:', result.error)
+      if (!result.success) logWarn('download-choices', 'setting the download choices failed')
       // Private folders are their own repositories: download one that is no
       // longer left out, retire the clone of one that now is (after syncing it).
       const cache = result.success ? readPrivateScopesCache(safe) : null
       if (cache && cache.scopes.length > 0) {
         const reports = await privateFolders.applyPrivateFolderChoices(safe, cache.companyId).catch((e: unknown) => {
-          console.warn('Private folders: could not apply download choices:', e)
+          logError('private-folders', 'could not apply download choices', e)
           return []
         })
         const failed = reports.filter(r => !r.success)
@@ -82,7 +83,7 @@ export function registerDownloadChoicesIpc(ipc: IpcRegistrar, { paths, appGit, s
       }
       return result
     } catch (error) {
-      console.error('Sparse set exclusions error:', error)
+      logError('download-choices', 'setting the download choices failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     } finally {
       stopProgress?.()

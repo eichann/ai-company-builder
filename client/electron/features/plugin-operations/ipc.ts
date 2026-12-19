@@ -10,6 +10,7 @@
 import { PLUGIN_OPERATIONS_OFFLINE_TEXT, type PluginOperationResult } from '../../../shared/plugin-operations'
 import type { PluginFieldValue, PluginOperationRecordView } from '../../../../shared/types/plugins'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface PluginOperationsDeps {
   baseUrl: () => string
@@ -26,7 +27,7 @@ const OPERATION = /^[A-Za-z0-9_-]{1,100}$/
 
 export function createPluginOperationsApi(deps: PluginOperationsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function request(companyId: string, pluginId: string, operationId: string, suffix: '/undo' | '/reconcile' | '/recreate', body?: unknown): Promise<PluginOperationResult> {
     if (!COMPANY.test(companyId) || !PLUGIN.test(pluginId) || !OPERATION.test(operationId)) {

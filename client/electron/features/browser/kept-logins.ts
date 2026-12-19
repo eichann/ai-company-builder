@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { sandboxKeepsPlaceUnread, type ResolvedSandbox } from '../../../shared/agents/sandbox-policy'
+import { appLog } from '../../app-log'
 
 /**
  * What the chat server knows of an AI turn about to run: its sandbox as decided (none = undefined), its company
@@ -130,7 +131,7 @@ export interface KeptLoginsDeps {
 }
 
 export function createKeptLogins(deps: KeptLoginsDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   let stopped = !deps.platformEncloses
   /** Folders whose session this run loaded (a window was opened on them). */
   const loaded = new Set<string>()

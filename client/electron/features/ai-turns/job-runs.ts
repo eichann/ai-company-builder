@@ -30,6 +30,7 @@ import {
   runFolderName, setJobResult, setWatchFirstMessage, type DecisionGate,
 } from '../../../shared/ai-turn-steps/set-watch'
 import type { PinnedCopy, RunFolder, SetRunRecord, SetWatchFs } from './set-watch-run'
+import { appLog } from '../../app-log'
 
 /** One instant on both clocks (stage 4b-2): what a job run's age is measured from (claims.ts). */
 export interface ClockStamp { mono: number; wall: number }
@@ -206,7 +207,7 @@ interface HeldSet {
 
 export function createJobRuns(deps: JobRunDeps) {
   const now = deps.now ?? Date.now
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const keyOf = (companyId: string, occurrenceId: string) => `${companyId}\n${occurrenceId}`
   /** The member's turns as last listed, per company. */
   const listed = new Map<string, Map<string, QueuedJobTurn>>()

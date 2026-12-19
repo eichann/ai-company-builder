@@ -9,7 +9,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { GATES, GUARDED_TYPES } from './gates.mjs'
 import guardrails from './eslint-rule.mjs'
-import { findUnguarded, countsOf, serverProgram } from './unguarded-calls.mjs'
+import { findUnguarded, countsOf, serverProgram, consoleUsesIn } from './unguarded-calls.mjs'
 import { compareToBaseline } from '../design-tokens/design-lint.mjs'
 
 const DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -167,6 +167,22 @@ test('the counter finds raw console calls, record reads through any name, local 
     '20 send-kind-judged', '20 send-kind-judged', '20 send-kind-judged', '20 send-kind-judged',
     '4 console', '6 record-read-boolean', '6 record-read-boolean', '8 record-read-boolean', '9 console',
   ])
+})
+
+test('the counter finds the app main process\'s raw console uses; its logger and a file\'s own `console` are not counted (self-test)', () => {
+  const lines = (file, text) => consoleUsesIn(path.join(ROOT, file), text, file).map(x => x.line)
+  const source = [
+    "import { appLog } from './app-log'",
+    'const log = deps.log ?? console',
+    "console.warn('x')",
+    'const { error } = console',
+    "globalThis.console.log('x')",
+    'const o = { console: 1, log: appLog }',
+    "o.console; console['info']('x')",
+  ].join('\n')
+  assert.deepEqual(lines('client/electron/features/x/ipc.ts', source), [2, 3, 4, 7])
+  assert.deepEqual(lines('client/electron/app-log.ts', source), [])
+  assert.deepEqual(lines('client/electron/x.ts', 'const console = fake\nconsole.log(1)'), [])
 })
 
 /**

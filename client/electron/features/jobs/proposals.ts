@@ -21,6 +21,7 @@ import { JOB_SCHEMAS_HEADER } from '../../../../shared/core/jobs'
 import { isJobCandidateId, isJobProposalId, parseJobCandidateInput } from '../../../../shared/core/job-proposals'
 import type { JobProposalView } from '../../../../shared/types/job-proposals'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface JobProposalsDeps {
   baseUrl: () => string
@@ -40,7 +41,7 @@ type Answer = { status: number; json: Record<string, unknown> | null }
 
 export function createJobProposalsApi(deps: JobProposalsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function call(companyId: string, path: string, method: 'GET' | 'POST', body?: unknown): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')

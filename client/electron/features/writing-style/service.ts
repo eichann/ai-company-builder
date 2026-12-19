@@ -23,6 +23,7 @@ import {
 } from '../../../../shared/core/writing-style'
 import type { WritingHistoryPage, WritingSamplesView, WritingSourcesView, WritingStyleKey } from '../../../../shared/types/writing-style'
 import { writingStyleForAi, type WritingStyleStatus } from '../../../shared/writing-style'
+import { appLog } from '../../app-log'
 
 /** Ids that go into a file name or the server URL: no separators, dots or encoded characters. */
 const ID = /^[A-Za-z0-9_-]{1,100}$/
@@ -109,7 +110,7 @@ const empty = (): KeptFile => ({ version: 1, enabled: false, styles: {}, note: n
 
 export function createWritingStyles(deps: WritingStylesDeps) {
   const now = deps.now ?? (() => Date.now())
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   /** Bumped by 「消す」: a build started before it saves nothing (its summaries would come back). */
   const generation = new Map<string, number>()
   /** When a stale summary's making was last started from a thread read, per account and company (memory only). */
@@ -451,7 +452,7 @@ export type WritingStyles = ReturnType<typeof createWritingStyles>
 /** The server's two routes, with the member's session (the session stays in main). */
 export function createWritingSourcesApi(deps: { baseUrl: () => string; cookies: () => string[]; fetch?: typeof fetch; timeoutMs?: number; log?: Pick<Console, 'warn'> }): WritingSourcesPort {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   async function get(companyId: string, rest: string, init: { method?: 'GET' | 'PUT'; body?: unknown; base?: string } = {}):
   Promise<{ status: number; data: unknown; code: string | null; retryAfterSeconds: number | null } | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')

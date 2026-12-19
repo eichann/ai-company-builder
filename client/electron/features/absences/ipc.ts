@@ -8,6 +8,7 @@ import { ABSENCES_OFFLINE_TEXT, type AbsenceAddInput, type AbsenceAddResult, typ
 import { isAbsenceDate } from '../../../../shared/core/absences'
 import type { AbsenceCreated, MemberAbsencesView } from '../../../../shared/types/absences'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface AbsencesDeps {
   baseUrl: () => string
@@ -26,7 +27,7 @@ type Answer = { status: number; json: Record<string, unknown> | null }
 
 export function createAbsencesApi(deps: AbsencesDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function call(companyId: string, path: string, method: 'GET' | 'POST' | 'DELETE', body?: unknown): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')

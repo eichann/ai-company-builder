@@ -69,6 +69,7 @@ import type { ChatRequestOptions, GenerateTitleRequest, GenerateTitleResponse, P
 import crypto from 'crypto'
 import net from 'net'
 import { documentImageInstruction } from '../shared/document-images'
+import { logCode, logError, logId, logInfo, logWarn } from './app-log'
 
 /**
  * What an unattended step may use (ai-turns.md "Only the step's tools"): its record tools, its
@@ -423,7 +424,7 @@ export function createAskUser(
       result = 'choices' in response ? { answers: response.choices }
         : { cancelled: 'cancelled' in response && response.reason ? response.reason : signal.aborted ? 'aborted' : 'cancelled' }
     } catch (error) {
-      console.warn('[chat-server] choice prompt failed:', error instanceof Error ? error.message : 'unknown')
+      logError('chat-server', 'choice prompt failed', error)
       result = { cancelled: 'unavailable' }
     }
     const record: ChoicePromptRecord = { id, questions, ...('answers' in result ? { answers: result.answers } : { cancelled: result.cancelled }) }
@@ -633,7 +634,7 @@ export async function startChatServer(config: ChatServerConfig) {
         } catch (e) {
           // Held in memory until it is kept: the next turn tries again, and closing the tab does not forget it.
           privateState.unkept = true
-          console.warn('[chat-server] Could not keep the private-read mark:', e instanceof Error ? e.message : String(e))
+          logError('chat-server', 'could not keep the private-read mark', e)
         }
       }
     }
@@ -920,10 +921,10 @@ export async function startChatServer(config: ChatServerConfig) {
       // This agent / computer cannot take the sandbox (Windows, an agent without it):
       // the company decides — no AI, or record only (owner decision: record only first).
       if (sandboxDecision.onUnavailable === 'stop') {
-        console.warn(`[agent-sandbox] ${authMode} cannot run the sandbox here; the company setting stops the AI`)
+        logWarn('agent-sandbox', 'cannot run the sandbox here; the company setting stops the AI', { agent: logCode(authMode) })
         return c.json({ error: SANDBOX_MESSAGES.unavailableStop }, 403)
       }
-      console.warn(`[agent-sandbox] ${authMode} cannot run the sandbox here; recording only this turn`)
+      logWarn('agent-sandbox', 'cannot run the sandbox here; recording only this turn', { agent: logCode(authMode) })
     }
     if (sandboxDecision?.mode === 'enforce') finalSystemPrompt = (finalSystemPrompt || '') + SANDBOX_INSTRUCTIONS
     // Sub-agents (chat-and-agents.md "Sub-agents"): when to split reading into helpers, by the turn's own tools. A turn
@@ -1021,7 +1022,7 @@ export async function startChatServer(config: ChatServerConfig) {
       }
       if (lastUserIdx >= 0) {
         finalMessages = [finalMessages[lastUserIdx]]
-        console.log(`[chat-server] Resume mode: sending only latest user message (trimmed ${modelMessages.length} → 1)`)
+        logInfo('chat-server', 'resume mode: sending only the latest user message', { trimmedFrom: modelMessages.length })
       }
     } else if (!connection.ownsConversation) {
       const prunedMessages = pruneMessages({
@@ -1036,9 +1037,9 @@ export async function startChatServer(config: ChatServerConfig) {
         ? prunedMessages.slice(-MAX_CONTEXT_MESSAGES)
         : prunedMessages
 
-      console.log(`[chat-server] Messages: ${modelMessages.length} → ${prunedMessages.length} (pruned) → ${finalMessages.length} (windowed)`)
+      logInfo('chat-server', 'messages', { all: modelMessages.length, pruned: prunedMessages.length, windowed: finalMessages.length })
     } else {
-      console.log(`[chat-server] Messages: ${modelMessages.length} (no pruning in CLI mode)`)
+      logInfo('chat-server', 'messages (no pruning in CLI mode)', { all: modelMessages.length })
     }
 
     // The dropped records' summary goes in the latest user message, before the member's words.
@@ -1046,7 +1047,7 @@ export async function startChatServer(config: ChatServerConfig) {
 
     // Inject images into the last user message (sent via transport body)
     if (images && images.length > 0) {
-      console.log(`[chat-server] Injecting ${images.length} image(s) into model messages`)
+      logInfo('chat-server', 'injecting images into model messages', { images: images.length })
       for (let i = finalMessages.length - 1; i >= 0; i--) {
         if (finalMessages[i].role === 'user') {
           const userContent = finalMessages[i].content
@@ -1107,7 +1108,7 @@ export async function startChatServer(config: ChatServerConfig) {
       let own: string | undefined
       if (appSessionId) { try { own = connection.afterSafetyRefusal?.(appSessionId) } catch { own = undefined } }
       refused = { words: own ?? SAFETY_REFUSAL_WORDS }
-      console.warn(`[chat-server] Turn refused by the provider's safety system (${own ? 'conversation starts afresh' : 'general words'})`)
+      logWarn('chat-server', 'turn refused by the provider\'s safety system', { conversationStartsAfresh: Boolean(own) })
       return refused.words
     }
     // The provider no longer accepts the agent's sign-in (a revoked or expired login, an account removed from the
@@ -1120,7 +1121,7 @@ export async function startChatServer(config: ChatServerConfig) {
       try { words = connection.signInRejected?.(error, signInTurn) } catch { words = undefined }
       if (!words) return undefined
       signInRejected = { words }
-      console.warn('[chat-server] Turn failed: the provider does not accept the sign-in')
+      logWarn('chat-server', 'turn failed: the provider does not accept the sign-in')
       return words
     }
     const errorWords = (error: unknown): string | undefined => refusalWords(error) ?? signInWords(error)
@@ -1135,7 +1136,7 @@ export async function startChatServer(config: ChatServerConfig) {
       // A command that failed shows its own text (bounded), not the connection's error words (ui-stream-limits.ts).
       experimental_transform: toolFailuresAsText,
       onStepFinish: ({ finishReason, usage, toolCalls, providerMetadata }) => {
-        console.log(`[chat-server] Step finished: reason=${finishReason}, tokens=${usage.totalTokens}, tools=${toolCalls.length}`)
+        logInfo('chat-server', 'step finished', { reason: logCode(finishReason), tokens: usage.totalTokens, tools: toolCalls.length })
         if (!connection.ownsConversation && appSessionId) agentSessionMap.set(appSessionId, { providerId: authMode, id: appSessionId, modelId })
         const metadata = connection.readMetadata(providerMetadata)
         if (metadata.sessionId && appSessionId) {
@@ -1152,7 +1153,8 @@ export async function startChatServer(config: ChatServerConfig) {
         release()
         // A refused sign-in's words may carry the CLI's account details: logged by kind only.
         const words = errorWords(error)
-        console.error('[chat-server] Stream error:', signInRejected && words === signInRejected.words ? 'the provider refused the sign-in' : error instanceof Error ? error.message : 'unknown')
+        if (signInRejected && words === signInRejected.words) logWarn('chat-server', 'stream error: the provider refused the sign-in')
+        else logError('chat-server', 'stream error', error)
       },
     }) } catch (error) { release(); throw error }
 
@@ -1239,7 +1241,7 @@ ${transcript}
       }
       return c.json({ title } satisfies GenerateTitleResponse)
     } catch (e) {
-      console.error('[chat-server] generate-title failed:', e)
+      logError('chat-server', 'generate-title failed', e)
       return c.json({ error: 'Generation failed' }, 500)
     }
   })
@@ -1274,7 +1276,7 @@ ${transcript}
     if (reads?.unkept) reads.onMarked?.()
     if (!reads?.unkept) forgetPrivateReads(id)
     chatTurns.forget(id)
-    console.log(`[chat-server] Session cleared: ${id} (found: ${deleted})`)
+    logInfo('chat-server', 'session cleared', { session: logId(id), found: deleted })
     return c.json({ success: true })
   })
 
@@ -1291,7 +1293,7 @@ ${transcript}
     ? await listenOnFreePort(app.fetch, 3300, 3400)
     : await listenOnFreePort(app.fetch, config.listenPort, config.listenPort + 1)
 
-  console.log(`[chat-server] Started on http://127.0.0.1:${port}`)
+  logInfo('chat-server', 'started on 127.0.0.1', { port })
 
   // `turns.abort` / `abortAll` stop running turns from the main process (monitoring M2);
   // `runningCount` lets automatic sync wait while the AI works.

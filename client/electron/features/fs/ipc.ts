@@ -22,6 +22,7 @@ import { isVideoFileName } from '../../../shared/video-files'
 import { DROP_WORDS, dropRefusal } from '../../../shared/file-drop'
 import { LINK_ESCAPE_MESSAGE, OUTSIDE_ROOTS_MESSAGE } from '../../allowed-roots'
 import { DOCUMENT_IMAGE_FOLDER, DOCUMENT_IMAGE_WORDS, documentImageAddress, documentImageKind, documentImageName, documentImageRefusal } from '../../../shared/document-images'
+import { logError } from '../../app-log'
 
 export interface FsDeps {
   paths: PathGuard
@@ -221,7 +222,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
       const safePath = paths.validate(filePath)
       return await keepCurrentVersion(paths, root, safePath, 'editor_overwrite')
     } catch (error) {
-      console.error('[editor] backup before overwrite failed:', error)
+      logError('editor', 'backup before overwrite failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -238,7 +239,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
       if (!why) return { success: false, error: 'Unknown reason' }
       return await keepGivenVersion(paths, root, safePath, Buffer.from(content, 'utf-8'), why)
     } catch (error) {
-      console.error('[editor] backup of the edits failed:', error)
+      logError('editor', 'backup of the edits failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })

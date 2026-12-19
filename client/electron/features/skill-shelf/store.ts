@@ -40,6 +40,7 @@ import { readVerifiedDir, readVerifiedFile } from '../../verified-files'
 import { backupStamp } from '../../../shared/editor-disk-state'
 import { sha256Hex, type ShelfClient, type ShelfFile } from './client'
 import type { BackupReason } from '../../../shared/backup-reasons'
+import { appLog } from '../../app-log'
 
 export interface SkillShelfDeps {
   /** `<userData>/skill-shelf`. */
@@ -325,7 +326,7 @@ function sweepStaging(root: string, departmentFolders: Iterable<string>): void {
 }
 
 export function createSkillShelfStore(deps: SkillShelfDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const now = deps.now ?? Date.now
   /** company → its working folder. */
   const attached = new Map<string, string>()

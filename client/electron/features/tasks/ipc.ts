@@ -56,6 +56,7 @@ import {
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { AiTurnReads, MyTurnReads } from '../../services/turn-reads'
 import { createTagSuggester, type TagSuggestDeps } from './tag-suggest'
+import { appLog } from '../../app-log'
 
 /** Only a working-folder path or a well-formed Drive id ever reaches the server. */
 function typedTarget(t: unknown): TypedFileTarget | null {
@@ -148,7 +149,7 @@ function withSimilar<T extends { success: true }>(result: T, answer: Answer): T 
 
 export function createTasksApi(deps: TasksDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const now = deps.now ?? Date.now
   /** `<company>:<record>@<version>` → its まとまり and (a 「議事録を確認する」) its meeting's id: a record's links change only with its version. */
   const linkCache = new Map<string, { bundle: { id: string; title: string } | null; meetingId: string | null; readAt: number }>()

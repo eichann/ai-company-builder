@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import { INSIGHT_LIMITS, inWorkingHours, parseInsightKey } from '../../../../shared/core/insights'
 import { insightsDesktopNotice } from '../../../../shared/core/insight-words'
 import type { InsightsState } from '../../../shared/insights'
+import { appLog } from '../../app-log'
 
 /** What a review answered, as main parsed it (watch.ts `onReviewed`). */
 export interface InsightsReviewed {
@@ -98,7 +99,7 @@ export function createInsightsDesktop(deps: {
   perDay?: (companyId: string) => number | undefined
   log?: Pick<Console, 'warn'>
 }) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   let record: InsightsNotified | null = null
   const current = (): InsightsNotified => {
     if (record === null) {

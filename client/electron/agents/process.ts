@@ -1,3 +1,4 @@
+import { logError, logInfo, logWarn } from '../app-log'
 import fs from 'fs'
 import { spawn as nodeSpawn } from 'child_process'
 import { agentEnv } from './agent-env'
@@ -20,7 +21,7 @@ function spawnOnWindows(opts: SpawnInput) {
     args = ['/d', '/s', '/c', quoted]
     extra.windowsVerbatimArguments = true
   }
-  if (!opts.quiet) console.log('[agent-process] spawning (win32):', opts.command, opts.args?.slice(0, 3))
+  if (!opts.quiet) logInfo('agent-process', 'spawning (win32)', { batch: isBatch, args: opts.args.length })
   const child = nodeSpawn(file, args, {
     cwd: opts.cwd,
     env: opts.env,
@@ -49,8 +50,9 @@ function logOrDrain(child: ReturnType<typeof nodeSpawn>, quiet: boolean | undefi
     child.stderr?.resume()
     return
   }
-  child.on('error', (err) => console.error('[agent-process] child process error:', err))
-  child.stderr?.on('data', (data: Buffer) => console.error('[agent-process] stderr:', data.toString()))
+  child.on('error', (err) => logError('agent-process', 'child process error', err))
+  // The child's stderr can carry the prompt, a file's text or a sign-in's output: only its size is logged.
+  child.stderr?.on('data', (data: Buffer) => logWarn('agent-process', 'child wrote to stderr', { bytes: data.length }))
 }
 
 /**
@@ -77,7 +79,7 @@ export function spawnAgentProcess(input: SpawnInput) {
   for (const fd of [0, 1, 2]) {
     try { fs.fstatSync(fd) }
     catch {
-      console.warn(`[agent-process] FD ${fd} invalid, reopening as /dev/null`)
+      logWarn('agent-process', 'standard fd invalid, reopening as /dev/null', { fd })
       fs.openSync('/dev/null', fd === 0 ? 'r' : 'w')
     }
   }

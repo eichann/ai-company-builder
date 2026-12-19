@@ -15,6 +15,7 @@ import { agentConfigMessage, inPrivateSkill, isUnsharedPath, skillFileMessage, t
 import { isSkillFile, mayChangeSkillFile } from '../../../../shared/core/skill-files'
 import { isAgentConfig } from '../../../../shared/core/agent-config'
 import { FULL_ACCESS_ROLES } from '../../../../shared/core/permissions'
+import { logWarn } from '../../app-log'
 
 export interface PrivateFolderGuardsDeps {
   api: PrivateFoldersApi
@@ -102,7 +103,7 @@ export function createPrivateFolderGuards({ api, pathChecker }: PrivateFolderGua
     if (!where) return null
     const folder = await pathChecker.reservedFolderOf(where.companyId, where.rel).catch(() => null)
     if (folder === null) return null
-    console.warn('[fs] Refused a write into a folder name that cannot be used')
+    logWarn('fs', 'refused a write into a folder name that cannot be used')
     return reservedPathMessage(folder)
   }
 
@@ -116,7 +117,7 @@ export function createPrivateFolderGuards({ api, pathChecker }: PrivateFolderGua
     if (!instructionAuthority.has(where.companyId)) await pending
     const authority = instructionAuthority.get(where.companyId)
     if (!authority?.skillEditing || mayChangeSkillFile({ ...authority, skillEditing: authority.skillEditing }, where.rel)) return null
-    console.warn('[fs] Refused a change to a skill file')
+    logWarn('fs', 'refused a change to a skill file')
     return skillFileMessage(where.rel)
   }
 
@@ -127,7 +128,7 @@ export function createPrivateFolderGuards({ api, pathChecker }: PrivateFolderGua
     if (!instructionAuthority.has(where.companyId)) await pending
     const authority = instructionAuthority.get(where.companyId)
     if (!authority || FULL_ACCESS_ROLES.has(authority.role)) return null
-    console.warn('[fs] Refused a change to agent config')
+    logWarn('fs', 'refused a change to agent config')
     return agentConfigMessage(where.rel)
   }
 

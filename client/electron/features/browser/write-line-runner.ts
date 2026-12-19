@@ -45,6 +45,7 @@ import { buildAiSwitch, type BrowserAiSwitch } from './ai-switch'
 import type { BrowserLinesAnswer, BrowserLineWritesApi } from './lines-api'
 import type { BrowserAccountMarker, BrowserReadRunInput, BrowserReadRunResult, BrowserThingAddress } from './read-line-runner'
 import type { BrowserRunRecords } from './runner'
+import { appLog } from '../../app-log'
 
 /** The member's open window of the site as a write run uses it. */
 export interface BrowserWriteRunWindow {
@@ -166,7 +167,7 @@ function parsePermit(v: unknown, index: number): { validMs: number; createdTarge
 }
 
 export function createBrowserWriteRunner(deps: BrowserWriteRunnerDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const mono = deps.monoMs ?? (() => performance.now())
   const busyWindows = deps.busyWindows ?? new Set<string>()
   const runningPlans = new Set<string>()

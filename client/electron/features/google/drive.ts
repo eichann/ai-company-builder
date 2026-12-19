@@ -39,6 +39,7 @@ import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import { driveOverwriteCardFor, type DriveOverwriteCard } from '../../../shared/drive-overwrite'
 import type { PathGuard } from '../ports'
+import { appLog } from '../../app-log'
 
 /** The first use's 「Google で許可」 in the browser: the member may need to sign in first (owner FB 2026-11-14: 2 minutes was short). */
 const CONSENT_WAIT_MS = 5 * 60 * 1000
@@ -91,7 +92,7 @@ export interface DrivePickingDeps {
 export function createDrivePicking(deps: DrivePickingDeps) {
   const doFetch = deps.fetch ?? fetch
   const sleep = deps.sleep ?? (ms => new Promise(r => setTimeout(r, ms)))
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   const now = deps.now ?? Date.now
 

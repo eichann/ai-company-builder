@@ -403,7 +403,7 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
       out.push({ kind: 'sync', scope, dir, cloned, movedAside })
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
-      deps.log.warn(`Git sync: Could not place private folder "${scope.path}":`, msg)
+      deps.log.warn(`Git sync: Could not place private folder "${scope.path}":`, error)
       // A failed clone must not leave a half-made folder that the next sync
       // would treat as the member's own files.
       try {

@@ -6,6 +6,7 @@
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import { readThreadView, THREAD_OFFLINE_TEXT, type RecordThreadResult } from '../../../shared/threads'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface ThreadsDeps {
   baseUrl: () => string
@@ -20,7 +21,7 @@ const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 
 export function createThreadsApi(deps: ThreadsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   return {
     async get(companyId: unknown, recordId: unknown): Promise<RecordThreadResult> {

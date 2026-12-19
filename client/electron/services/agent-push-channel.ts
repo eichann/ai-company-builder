@@ -18,6 +18,7 @@
  * - A fallback check every 60 s (`refresh(companyId)`) whether or not the
  *   stream is up; the chat also checks at each conversation start.
  */
+import { appLog } from '../app-log'
 import { AGENT_STOP_SUPPORT_HEADER, createSseParser, pushChannelUrl } from '../../shared/agent-stop'
 
 export interface AgentPushChannelDeps {
@@ -61,7 +62,7 @@ interface Watch {
 
 export function createAgentPushChannel(deps: AgentPushChannelDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const random = deps.random ?? Math.random
   const later = deps.setTimeout ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return t })
   const cancel = deps.clearTimeout ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>))

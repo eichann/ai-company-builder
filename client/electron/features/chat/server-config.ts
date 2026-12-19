@@ -54,6 +54,7 @@ import { browserInspectForTurn, type BrowserBrowsePlans, type BrowserInspectPlan
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
 import type { HeldOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
+import { logId, logWarn } from '../../app-log'
 
 export interface ChatServerConfigDeps {
   config: ConfigStore
@@ -213,7 +214,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         deps.privateFolders.refreshReadable(companyId, 3000),
         deps.privateFolders.refreshAuthority(companyId, 3000),
       ])
-      if (!access) console.warn(`[write-access] ${companyId}: unknown at chat start; edits to read-only folders are not blocked in the chat`)
+      if (!access) logWarn('write-access', 'unknown at chat start; edits to read-only folders are not blocked in the chat', { company: logId(companyId) })
       // getAccess reads the live cache, so a refresh during a long chat applies at once.
       return {
         root,
