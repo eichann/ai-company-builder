@@ -80,7 +80,7 @@ export interface WebhookDeps {
   ids: IdGenerator
   transactions: Transactions
   signer: WebhookSigner
-  vault: Pick<BrokerVault, 'status' | 'sealConnector' | 'openConnector'>
+  vault: Pick<BrokerVault, 'status' | 'sealConnector' | 'openSigningKey'>
   shelf: Pick<PluginShelf, 'find' | 'isStopped'>
   /** The server's public origin (the URL handed to the outside service). */
   publicUrl(): string
@@ -132,7 +132,7 @@ export function createWebhooks(deps: WebhookDeps) {
     const hit = opened.get(key)
     if (hit && hit.until > clock.nowMs()) return hit.secret
     try {
-      const secret = await vault.openConnector(sealContext(companyId, endpointId), sealed)
+      const secret = await vault.openSigningKey(sealContext(companyId, endpointId), sealed)
       if (opened.size >= OPENED_MAX) opened.clear()
       opened.set(key, { secret, until: clock.nowMs() + OPENED_KEEP_MS })
       return secret

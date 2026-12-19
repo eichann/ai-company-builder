@@ -37,9 +37,11 @@ function claude(overrides: Partial<ClaudeConnectionConfig> = {}) {
 test('Claude: without a recorder nothing extra is installed', () => {
   const { connection, options } = claude({ onToolEvent: undefined })
   connection.createChatModel({ workingDirectory: ROOT })
-  assert.equal(options().hooks.PostToolUse, undefined)
-  assert.equal(options().hooks.PostToolUseFailure, undefined)
-  assert.equal(options().onQueryCreated, undefined)
+  // Only the sub-agent slots' end hooks (subagents.test.ts), never a recorder's hook on every tool.
+  for (const event of ['PostToolUse', 'PostToolUseFailure', 'PermissionDenied']) {
+    assert.ok(options().hooks[event].every((h: { matcher?: string }) => h.matcher === 'Agent|Task'), event)
+  }
+  // (onQueryCreated itself is always there: the sub-agent slots read every query, subagents.test.ts.)
 })
 
 test('Claude: PreToolUse decisions, canUseTool answers and the post hooks make one event per call', async () => {
