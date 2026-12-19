@@ -1,0 +1,104 @@
+/**
+ * The emergency stop's one judgement on the server (`shared/core/agent-stop.ts` `aiStopCovers`): which stop in
+ * force for a member — the company's and their own, the whole AI or one kind of tool — stops which path the AI
+ * reaches the server by. Every path asks it; the scan below finds the AI's ways in by what they read (the AI's
+ * pass to the key broker, the AI's record token) and by what they send outside for an AI, and fails when one of
+ * them does not ask, so a new path cannot skip it (F3, 12/18: one member's stop reached only some paths).
+ */
+import { describe, expect, it } from 'vitest'
+import { readdirSync, readFileSync, statSync } from 'fs'
+import { join, relative, resolve } from 'path'
+import { AI_STOP_PATHS, AI_STOPPED_WORDS, aiStopCovers, type AiStopPath } from '../../shared/core/agent-stop'
+
+const SRC = resolve(__dirname, '../../src')
+const CORE = resolve(__dirname, '../../../shared/core')
+
+const NONE = { all: false, tools: [] as string[] }
+const ALL = { all: true, tools: [] as string[] }
+const kind = (k: string) => ({ all: false, tools: [k] })
+
+/** The decision, written out: which kinds stop each path (the whole AI stops every one). */
+const DECIDED: Record<AiStopPath, string[]> = {
+  'key-broker': ['mcp-external', 'web'],
+  'google-relay': ['mcp-external', 'web'],
+  'consultation-token': [],
+  'plugin-operation': ['mcp-external', 'web'],
+  'connector-read': ['mcp-external', 'web'],
+  'unattended-run': ['mcp-external', 'web', 'write'],
+  'browser': ['mcp-external', 'web'],
+}
+const KINDS = ['command', 'write', 'web', 'mcp-external']
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap(name => {
+    const p = join(dir, name)
+    return statSync(p).isDirectory() ? filesUnder(p) : p.endsWith('.ts') ? [p] : []
+  })
+}
+const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
+const sources = filesUnder(SRC).map(f => ({ file: relative(SRC, f), text: strip(readFileSync(f, 'utf8')) }))
+const count = (text: string, re: RegExp) => [...text.matchAll(new RegExp(re.source, 'g'))].length
+const ASKS = /aiStopCovers\(/
+
+describe('止める判定は1か所で、経路ごとに何が止めるかが決まっている', () => {
+  it('経路の一覧は決めたとおり（経路を足すなら、ここに何が止めるかを書く）', () => {
+    expect(Object.keys(AI_STOP_PATHS).sort()).toEqual(Object.keys(DECIDED).sort())
+    for (const [path, kinds] of Object.entries(DECIDED)) expect([...AI_STOP_PATHS[path as AiStopPath]].sort(), path).toEqual(kinds)
+  })
+
+  it('AI のすべてを止めると、どの経路も止まる。何も止めていなければ、どの経路も止まらない', () => {
+    for (const path of Object.keys(DECIDED) as AiStopPath[]) {
+      expect(aiStopCovers(ALL, path), path).toBe(true)
+      expect(aiStopCovers(NONE, path), path).toBe(false)
+      expect(aiStopCovers(undefined, path), path).toBe(false)
+    }
+  })
+
+  it('操作の種類だけを止めると、その種類が届く経路だけが止まる（相談のトークンは AI のすべてを止めた時だけ）', () => {
+    for (const [path, kinds] of Object.entries(DECIDED)) {
+      for (const k of KINDS) expect(aiStopCovers(kind(k), path as AiStopPath), `${path} × ${k}`).toBe(kinds.includes(k))
+    }
+    // An unknown kind (a newer admin) stops nothing it was not decided for.
+    expect(aiStopCovers(kind('something-new'), 'key-broker')).toBe(false)
+  })
+
+  it('社員に見せる言葉は、平らな日本語の1文（理由も、だれが止めたかも言わない）', () => {
+    expect(AI_STOPPED_WORDS).toBe('管理者が AI の動きを止めています。再開されるまで使えません。')
+  })
+})
+
+describe('AI がサーバーに来る経路は、どれも止める判定を通る（新しい経路が判定を飛ばすと落ちる）', () => {
+  it('AI の通行証（鍵の代理人）と AI の記録のトークンを読む所は、読むたびに判定を通る', () => {
+    const entrance = /brokerTokens\.(?:validate|holder)\(|\.aiTokenByHash\(/
+    const readers = sources.filter(s => entrance.test(s.text))
+    expect(readers.map(s => s.file).sort()).toEqual(['services/broker-relay.ts', 'services/record-ai-tokens.ts'])
+    for (const s of readers) {
+      expect(count(s.text, ASKS), `${s.file}: every reading of the AI's pass asks the stop`).toBeGreaterThanOrEqual(count(s.text, entrance))
+    }
+  })
+
+  /** Files that send outside for an AI and do not ask themselves, each with where it is asked instead. */
+  const ASKED_ELSEWHERE: Record<string, string> = {
+    // Its sends take plugin-operation-checks.ts' precheck (asked before and right before the send).
+    'services/plugin-operation-sending.ts': 'plugin-operation-checks.ts precheckFor',
+    // Drive puts by the AI come only with the AI's record token: the whole AI stops them there
+    // (record-ai-tokens.ts). A kind stop does not stop them yet (not one of F3's four paths).
+    'services/google-drive.ts': 'record-ai-tokens.ts (the whole AI only)',
+  }
+
+  it('AI のために外のサービスへ送る所は、判定を通る（通らない所は、どこで通るかを書いてある）', () => {
+    const outside = sources.filter(s => /actor\.kind === 'ai'/.test(s.text) && /\bconnector\.|deps\.connector\b|upstream\.send\(|\bgoogle\.request\(/.test(s.text))
+    const unasked = outside.filter(s => !ASKS.test(s.text)).map(s => s.file).sort()
+    expect(unasked).toEqual(Object.keys(ASKED_ELSEWHERE).sort())
+  })
+
+  it('一覧のどの経路も、サーバーのどこかで判定に名前を出して聞かれている', () => {
+    const all = [...sources.map(s => s.text), ...filesUnder(CORE).filter(f => !f.endsWith('agent-stop.ts')).map(f => strip(readFileSync(f, 'utf8')))].join('\n')
+    for (const path of Object.keys(DECIDED)) expect(all, path).toMatch(new RegExp(`aiStopCovers\\([^\\n]*?'${path}'\\)`))
+  })
+
+  it('止まっているかを自分で決める所は無い（会社全体の停止だけを見る、すべてかどうかを自分で読む）', () => {
+    const own = sources.filter(s => /companyStopped|\b(?:stop|stops|policy|aiStop)\.all\b/.test(s.text)).map(s => s.file)
+    expect(own).toEqual([])
+  })
+})

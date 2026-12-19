@@ -23,6 +23,8 @@
  * Also the admin's settings (owner/admin) and the member's own view (records of their own calls).
  */
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { DRIVE_OWNER_FIELDS, GOOGLE_API_HOSTS, GOOGLE_SCOPE, googleCompanyFeatureOn, googleCompanySwitched } from '../../shared/core/google'
 import {
   GOOGLE_RELAY_CAP, GOOGLE_RELAY_OPERATIONS, GOOGLE_RELAY_REFUSALS_PER_DAY, GOOGLE_RELAY_SERVICES, GOOGLE_RELAY_SERVICE_FEATURE, RELAY_SHARED_DRIVES_MAX, RELAY_SHARED_DRIVE_NAME_MAX,
@@ -79,8 +81,11 @@ export interface GoogleRelayDeps {
   usage: { count(companyId: string, userId: string, day: string): number; add(companyId: string, userId: string, day: string): void }
   /** The member's refused calls counted for a day (only for how many are recorded). */
   refusals: { count(companyId: string, userId: string, day: string): number; add(companyId: string, userId: string, day: string): void }
-  /** The company's AI emergency stop (M2, agent-stop.md); asked again right before the call leaves. */
-  companyStopped(companyId: string): boolean
+  /**
+   * The emergency stop in force for the member (the company's and their own, merged: `agentStops.policyFor`), judged
+   * by `aiStopCovers` (path `google-relay`); asked before the body and again right before the call leaves.
+   */
+  aiStops(who: { companyId: string; userId: string }): AgentStopPolicy
   /** The caps' day of a moment (the key broker's: Japan by default). */
   dayOf(ms: number): string
   /** The relay's lines in the AI action log, newest first (one member, or everyone with null). */
@@ -306,7 +311,7 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
    * again right before the call leaves (a stop pressed while a large body arrives applies).
    */
   function stopNow(who: PersonRelayCall['who'], service: GoogleRelayService, meta: Partial<PersonRelayResult>): { settings: GoogleRelaySettingsRow } | { refused: PersonRelayResult } {
-    if (deps.companyStopped(who.companyId)) return { refused: out(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', meta) }
+    if (aiStopCovers(deps.aiStops(who), 'google-relay')) return { refused: out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, meta) }
     const connectors = connectorsOf(who.companyId)
     const settings = connectors.relaySettings()
     if (!settings) return { refused: out(403, 'ACB_GOOGLE_OFF', 'この会社では Google がつながっていません。管理者に確かめてください。', meta) }

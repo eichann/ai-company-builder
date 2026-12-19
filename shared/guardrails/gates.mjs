@@ -25,6 +25,9 @@ export const GATES = [
   { file: 'server/src/services/mail-reading.ts', types: [] },
   { file: 'server/src/services/readable-row.ts', types: ['ReadableRow', 'WhoAndWhenOnlyRow', 'RowRead'] },
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
+  // The emergency stop: which stop in force (the company's or one member's, the whole AI or one kind) stops which
+  // server path. Every path asks it (server/tests/unit/ai-stop-paths.test.ts finds the paths).
+  { file: 'shared/core/agent-stop.ts', types: [] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */

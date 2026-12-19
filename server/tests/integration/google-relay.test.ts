@@ -465,8 +465,8 @@ describe('Google relay: the request itself', () => {
   })
 
   // The key broker checks the AI emergency stop only before it hands the call to the relay; a stop
-  // pressed while a write's body arrives is caught only by the relay's own check (agent-stop.md
-  // "The key broker"; the composed `companyStopped`, composition/google.ts).
+  // pressed while a write's body arrives is caught only by the relay's own check (the composed
+  // `aiStops`, composition/google.ts; the judgement `aiStopCovers`, path `google-relay`).
   it('the AI emergency stop (whole company) pressed while the body is still arriving applies to that call', async () => {
     const { token } = await tokenFor('r-sato')
     const owner = { companyId: CO, userId: 'r-owner', role: 'owner' }
@@ -497,6 +497,50 @@ describe('Google relay: the request itself', () => {
     } finally {
       for (const id of stopIds) services.agentStops.release(owner, id)
     }
+    expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).status).toBe(200)
+  })
+
+  it('社員1人の AI を止めると、その人の Google 中継は断られ（読み書きとも、本文が届く途中で止めても）、ほかの人の停止では止まらない（F3）', async () => {
+    const { token } = await tokenFor('r-sato')
+    const owner = { companyId: CO, userId: 'r-owner', role: 'owner' }
+    const releaseAll = () => { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+    const sheetsCalls = () => fake.requests.filter(r => r.path.startsWith('/v4/spreadsheets/')).length
+    currentUser.id = null
+    // Another member's stop leaves this member's relay alone.
+    services.agentStops.stop(owner, { userId: 'r-tanaka' })
+    try { expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).status).toBe(200) } finally { releaseAll() }
+    // Their own stop (the whole AI, or a kind that reaches outside): refused in one plain sentence, nothing sent.
+    for (const scope of [{}, { tool: 'web' }, { tool: 'mcp-external' }]) {
+      services.agentStops.stop(owner, { userId: 'r-sato', ...scope })
+      const before = sheetsCalls()
+      try {
+        const r = await script(token!, 'GET', values(PRACTICE, '案件!A1'))
+        expect(r.status, JSON.stringify(scope)).toBe(403)
+        expect(r.body.error).toMatchObject({ code: 'ACB_STOPPED', message: '管理者が AI の動きを止めています。再開されるまで使えません。' })
+        expect(sheetsCalls()).toBe(before)
+      } finally { releaseAll() }
+    }
+    // Pressed while a write's body arrives: the relay's check right before the call leaves catches it.
+    const chunk = new TextEncoder().encode(JSON.stringify({ values: [['late-after-member-stop']] }))
+    let pulled = false
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (pulled) { controller.close(); return }
+        pulled = true
+        expect(services.agentStops.stop(owner, { userId: 'r-sato' }).ok).toBe(true)
+        controller.enqueue(chunk)
+      },
+    })
+    const before = sheetsCalls()
+    try {
+      const res = await app.request(`${PUBLIC}/api/broker/google/sheets${values(PRACTICE, '案件!A1')}?valueInputOption=RAW`, {
+        method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body, duplex: 'half',
+      } as RequestInit)
+      expect(res.status).toBe(403)
+      expect(JSON.parse(await res.text()).error.code).toBe('ACB_STOPPED')
+      expect(sheetsCalls()).toBe(before)
+      expect(rows()[0][0]).not.toBe('late-after-member-stop')
+    } finally { releaseAll() }
     expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).status).toBe(200)
   })
 

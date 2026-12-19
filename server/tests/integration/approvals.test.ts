@@ -221,9 +221,9 @@ describe('making a request', () => {
     expect(await person('ap-owner', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).toMatchObject({ status: 409, body: { code: 'CONTENT_CHANGED' } })
   })
 
-  it('the AI emergency stop stops the AI\'s requests', async () => {
+  it('the AI emergency stop stops the AI\'s requests (one member\'s stop of a kind that reaches outside too)', async () => {
     const id = recordOf('1000000002')
-    const stopped = vi.spyOn(services.agentStops, 'companyStopped').mockReturnValue(true)
+    const stopped = vi.spyOn(services.agentStops, 'policyFor').mockReturnValue({ all: false, tools: ['mcp-external'] })
     try {
       const r = await services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { amount: 900000 }, note: 'x' })
       expect(r).toMatchObject({ ok: false, body: { code: 'ACB_STOPPED' } })

@@ -8,6 +8,7 @@
  */
 import { approvalReasonProblem, type ApprovalFieldChange, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
 import { acbToExternal, approverFor, effectiveFieldPolicy, externalToAcb, type AcbValue } from '../../shared/core/plugins'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { withNow, type Precheck } from './plugin-connector'
@@ -23,7 +24,7 @@ import type { ActivePlugin } from './plugins'
 import { RECORDS_DISABLED } from './records'
 
 export function createOperationApprovals(
-  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStopped'> & {
+  deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStops'> & {
     checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
     sending: Pick<OperationSending, 'readOutside' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
@@ -200,7 +201,7 @@ export function createOperationApprovals(
         || plugin.connectionId !== payload.connectionId || (plugin.accountId !== null && plugin.accountId !== payload.accountId)) {
         return conflict('承認のあとで設定（プラグインの版・読み替え表・つなぎ先）が変わったため、送っていません。もう一度お願いしてください', 'APPROVAL_STALE')
       }
-      if (actor.kind === 'ai' && deps.aiStopped(companyId)) return refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' })
+      if (actor.kind === 'ai' && aiStopCovers(deps.aiStops(member), 'plugin-operation')) return refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' })
       const operation = payload.operation
       const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
       if (!op || op.kind === 'read' || op.object !== payload.object) return refuse('bad-request', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' })

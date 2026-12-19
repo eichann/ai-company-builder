@@ -63,6 +63,8 @@ app.route('/api/records-ai', recordsAiRoute)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const MINUTE = 60_000
+/** A company-wide stop of the whole AI is in force (the stop table read directly: the service keeps one judgement, per member). */
+const companyWideStop = (co: string) => db.prepare('SELECT 1 FROM agent_stops WHERE company_id = ? AND user_id IS NULL AND tool IS NULL AND released_at IS NULL').get(co) !== undefined
 let CO = ''
 let OTHER = ''
 
@@ -408,7 +410,7 @@ describe('the grant at every call', () => {
     services.jobs.setStopped(owner(), { stopped: false })
     const stops = services.agentStops.get(owner())
     for (const s of stops.ok ? stops.value.active : []) services.agentStops.release(owner(), s.id)
-    expect(services.agentStops.companyStopped(CO)).toBe(false)
+    expect(companyWideStop(CO)).toBe(false)
     expect(await ai(token, 'POST', '/query', { type: 'task' })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
     expect((await finish(run, { outcome: 'done', jobResult: { title: '報告書の下書き' } })).status).toBe(409)
     expect(tasksOf()).toEqual([])
