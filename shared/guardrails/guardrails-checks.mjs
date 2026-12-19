@@ -42,6 +42,12 @@ test('the header check refuses a file without the line, one without a number and
 })
 
 test('a guarded type name belongs to one gate file, and every gate file is listed once', () => {
+  const dir = path.join(DIR, 'gates')
+  assert.deepEqual(fs.readdirSync(dir).filter(f => !f.endsWith('.mjs')), [], 'gates/ holds only registrations (<name>.mjs)')
+  for (const g of GATES) {
+    assert.ok(typeof g.file === 'string' && Array.isArray(g.types), `gates/${g.registeredIn}: export default { file, types }`)
+    assert.equal(g.registeredIn, `${path.basename(g.file).replace(/\.[^.]+$/, '')}.mjs`, `gates/${g.registeredIn} is named after its gate file`)
+  }
   const names = GATES.flatMap(g => g.types)
   assert.equal(new Set(names).size, names.length)
   assert.equal(new Set(GATES.map(g => g.file)).size, GATES.length)

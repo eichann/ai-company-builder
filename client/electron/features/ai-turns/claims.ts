@@ -614,7 +614,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       // Stopped without finishing: tried again later (a few times, then a person — the server counts).
       // Finishing the run puts the reading back (the ledger names the run, not the member).
       const ran = held.has(heldKey(companyId, recordId))
-      await finishRun(companyId, recordId, { class: 'temporary', code: 'UNFINISHED' })
+      const finished = await finishRun(companyId, recordId, { class: 'temporary', code: 'UNFINISHED' })
+      // The claim was lost (its lease ran out, or another PC took the run): this PC stops here and puts nothing back —
+      // the record may be another holder's now; one left reading goes back by the server's own clock.
+      if (finished?.code === 'RUN_SUPERSEDED') return settled('unknown', record)
       if (record.state !== settle.working && !claimStates(step).includes(record.state)) return settled('unknown', record)
       const after = ran ? await recordOf(companyId, recordId) : record
       if (after && claimStates(step).includes(after.state)) return settled('put-back', after)
