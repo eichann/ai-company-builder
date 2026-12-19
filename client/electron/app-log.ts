@@ -1,11 +1,11 @@
-// これを外すと起きる事故：エラーの本文・ファイルの中身・AI への指示文・非公開フォルダの名前・鍵が、アプリのログに出る（#1278 のアプリ側）
+// これを外すと起きる事故：エラーの本文・ファイルの中身・AI への指示文・非公開フォルダの名前・鍵が、アプリのログに出る（#1278・#1317）
 /**
  * The main process's one way to stdout / stderr (2026-12-19, the app's half of #1278; the server's is
  * server/src/lib/error-log.ts). What the main process prints is kept in the member's terminal, crash
  * reports and the support logs members send, so a line holds only:
  * - a tag and a sentence written in the code: both take a string literal (`Fixed<…>`), so
  *   `logWarn('fs', \`refused ${absPath}\`)` does not compile — what changes goes in the fields;
- * - fields whose values are `LogSafe`: a number, a boolean, or a string made by a maker below that checked
+ * - fields whose values are `AppLogSafe`: a number, a boolean, or a string made by a maker below that checked
  *   its shape (an id, a code word, an amount with its unit, an error's name);
  * - for an error, its kind (`name`, an id-shaped `code`, git's exit code / signal) and the code locations of
  *   its stack — never the message: a git error carries its command line and stderr (folder and file paths,
@@ -15,19 +15,21 @@
  *       at …
  *
  * `console` is used nowhere else in client/electron (ESLint `no-restricted-globals`, and
- * shared/guardrails/unguarded-calls.mjs counts it at 0). A module that takes a console-shaped `log` dep
- * (`Pick<Console, 'warn'>`, the tagged `log.warn('Git sync: …')` loggers) defaults to `appLog`, which prints
- * an Error argument as its kind only. What such a caller writes into its own sentence (`${scope.path}`) is printed as
- * written: those lines are not yet typed (the next step of #1278 on the app).
+ * shared/guardrails/unguarded-calls.mjs counts it at 0). The tagged loggers sync/, agents/ and features/ are
+ * given (`log.warn('Git sync: …')`) are a `SafeLog`: a sentence written in the code and log-safe fields, the
+ * error as `logErrorKind(error)` — `log.warn('Git sync: Could not place a private folder', { error: logErrorKind(e) })`.
+ * A value written into the sentence (`${scope.path}`) does not compile, and ESLint refuses a template with a hole
+ * or a `+` there (client/eslint.config.mjs). Other modules' console-shaped `log` deps default to `appLog`, which
+ * prints a string as written and an Error as its kind.
  */
 
 declare const LOG_SAFE: unique symbol
-/** A string one of the makers below checked: never free text. */
-export type LogSafeText = string & { readonly [LOG_SAFE]: true }
+/** A string one of the makers below checked: never free text. (Named apart from the server's `LogSafeText`: a gate's type name is unique in the repository.) */
+export type AppLogSafeText = string & { readonly [LOG_SAFE]: true }
 /** A value a log line may carry. */
-export type LogSafe = LogSafeText | number | boolean
+export type AppLogSafe = AppLogSafeText | number | boolean
 /** A line's `key=value` fields (null / undefined are left out). */
-export type LogFields = Readonly<Record<string, LogSafe | null | undefined>>
+export type LogFields = Readonly<Record<string, AppLogSafe | null | undefined>>
 /**
  * A string literal (or a union of them), never a `string` built at run time — nor a template type with a hole
  * (`\`failed for ${string}\``): a record keyed by such a type has no required key.
@@ -52,32 +54,43 @@ const PRINTED_SHAPE = /^[\x21-\x7e]{1,200}$/
 // A stack frame's code location: `at [name ](file:line:col)` — never a line of a message that starts with "at".
 const FRAME_SHAPE = /^\s+at (?:[^()]{1,200} \()?(?:node:|file:\/\/|\/|[A-Za-z]:\\)[^()\s]{0,300}:\d+:\d+\)?$/
 
-// The one place the app makes a LogSafeText. The guardrail knows the name from the server's gate
-// (shared/guardrails/gates.mjs lists server/src/lib/error-log.ts), so a cast anywhere else in the app is
-// refused too; this file is to be listed there as the app's gate (left for after that file's split).
-// eslint-disable-next-line guardrails/no-cast-into-guarded-type
-const checked = (s: string) => s as LogSafeText
+// The one place the app makes an AppLogSafeText (shared/guardrails/gates/app-log.mjs: a cast anywhere else is refused).
+const checked = (s: string) => s as AppLogSafeText
 
 /** An id (a uuid, a session id, a version, a timestamp): letters, digits and `_ . : + -`, no space or slash; else `(not-an-id)`. */
-export function logId(value: string | null | undefined): LogSafeText {
+export function logId(value: string | null | undefined): AppLogSafeText {
   if (value === null || value === undefined) return checked('-')
   return checked(ID_SHAPE.test(value) ? value : '(not-an-id)')
 }
 
 /** A fixed word of the code (a refusal code, a state, a provider, a tool's name): starts with a letter, no space; else `(not-a-code)`. */
-export function logCode(value: string | null | undefined): LogSafeText {
+export function logCode(value: string | null | undefined): AppLogSafeText {
   if (value === null || value === undefined) return checked('-')
   return checked(WORD_SHAPE.test(value) ? value : '(not-a-code)')
 }
 
 /** A number with its unit written in the code: `logAmount(12.345, 'ms', 2)` → `12.35ms`. */
-export function logAmount<U extends string>(n: number, unit: Fixed<U>, digits = 0): LogSafeText {
+export function logAmount<U extends string>(n: number, unit: Fixed<U>, digits = 0): AppLogSafeText {
   return checked(`${Number.isFinite(n) ? n.toFixed(digits) : 'NaN'}${/^[A-Za-z%]{0,4}$/.test(unit) ? unit : ''}`)
 }
 
+/**
+ * A label written in the code (an operation's name handed to a shared failure path: `'watch choices'`, `'/approve'`):
+ * a literal only, like a sentence (`Fixed`); spaces become `_`.
+ */
+export function logLabel<S extends string>(label: Fixed<S>): AppLogSafeText {
+  const shown = (label as string).replace(/\s+/g, '_')
+  return checked(shown === '' ? '-' : PRINTED_SHAPE.test(shown) ? shown : '(not-a-label)')
+}
+
 /** An error's name only (`TypeError`), for a field of a line that does not print the error. */
-export function logErrorName(err: unknown): LogSafeText {
+export function logErrorName(err: unknown): AppLogSafeText {
   return checked(err instanceof Error && CODE_SHAPE.test(err.name) ? err.name : 'non-Error')
+}
+
+/** The error's kind as one field value (`Error,code=ENOENT,exit=128`), never its message: what a SafeLog line carries for an error. */
+export function logErrorKind(err: unknown): AppLogSafeText {
+  return checked(errorKind(err).replace(/ /g, ','))
 }
 
 /** The error's kind, without its message: name, id-shaped code, exit code, signal. */
@@ -175,4 +188,34 @@ export const appLog: AppLog = {
   warn: (...args) => console.warn(line(args)),
   error: (...args) => console.error(line(args)),
   debug: (...args) => console.debug(line(args)),
+}
+
+/** A sentence written in the code and log-safe fields: `log.warn('Git sync: Fetch failed', { error: logErrorKind(e) })`. */
+export type SafeLogLine = <W extends string, F extends LogFields = NoFields>(what: Fixed<W>, fields?: Fields<F>) => void
+
+/**
+ * The tagged loggers of sync/, agents/ and features/ (`log.warn('Git sync: …')`): console-shaped, but a line is a
+ * fixed sentence and log-safe fields only — a path, a folder's name, a file's contents, a prompt, an AI commit
+ * message or a token has no way in (an error goes in as `logErrorKind(error)`).
+ */
+export interface SafeLog {
+  log: SafeLogLine
+  info: SafeLogLine
+  warn: SafeLogLine
+  error: SafeLogLine
+  debug: SafeLogLine
+}
+
+/** The text of `what key=value …` (what safeLog prints; tests compare it). */
+export function safeLogText(what: string, fields: LogFields = {}): string {
+  return [what, ...fieldParts(fields)].join(' ')
+}
+
+/** The SafeLog the app gives (main.ts, the feature wires) and the default of a module's `log` dep. */
+export const safeLog: SafeLog = {
+  log: (what, fields) => console.log(safeLogText(what, fields ?? {})),
+  info: (what, fields) => console.log(safeLogText(what, fields ?? {})),
+  warn: (what, fields) => console.warn(safeLogText(what, fields ?? {})),
+  error: (what, fields) => console.error(safeLogText(what, fields ?? {})),
+  debug: (what, fields) => console.debug(safeLogText(what, fields ?? {})),
 }

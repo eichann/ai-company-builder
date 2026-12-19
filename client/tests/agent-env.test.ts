@@ -7,6 +7,7 @@ import {
   refusedPassthroughNames, resetAgentEnvForTests,
 } from '../electron/agents/agent-env'
 import { spawnAgentProcess } from '../electron/agents/process'
+import { safeLogText } from '../electron/app-log'
 import { runClaudeOneShot } from '../electron/claude-oneshot'
 import { getCodexStatus } from '../electron/agents/codex'
 import { createClaudeConnection } from '../electron/agents/claude'
@@ -99,20 +100,21 @@ test('pass-through names: exact names only, case-insensitive, secrets and patter
 
 test('agentEnv logs dropped names once per app start, never values', () => {
   const lines: string[] = []
-  configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: line => lines.push(line) })
+  configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: { log: (what, fields) => { lines.push(safeLogText(what, fields)) } } })
   const env = agentEnv({ PATH: '/bin', JAVA_HOME: '/j', ...SECRETS })
   assert.deepEqual(env, { PATH: '/bin', JAVA_HOME: '/j' })
   agentEnv({ PATH: '/bin', ...SECRETS })
   agentEnv({ PATH: '/bin', ...SECRETS, EDITOR: 'vim' })
-  assert.equal(lines.length, 2)
-  assert.match(lines[0], /^\[agent-env\] not passed to AI processes: /)
-  assert.match(lines[0], /FAKE_SECRET_TOKEN/)
-  assert.equal(lines[1], '[agent-env] not passed to AI processes: EDITOR')
+  assert.ok(lines.length > 1)
+  assert.ok(lines.every(line => /^\[agent-env\] not passed to AI processes name=\S+$/.test(line)), lines.join('\n'))
+  assert.ok(lines.includes('[agent-env] not passed to AI processes name=FAKE_SECRET_TOKEN'), lines.join('\n'))
+  assert.equal(lines.at(-1), '[agent-env] not passed to AI processes name=EDITOR')
+  assert.equal(lines.filter(line => line.endsWith('name=EDITOR')).length, 1)
   for (const value of Object.values(SECRETS)) assert.ok(!lines.join('\n').includes(value), value)
 })
 
 test('an unreadable pass-through setting means no extras', () => {
-  configureAgentEnv({ passthroughNames: () => { throw new Error('config') }, log: () => {} })
+  configureAgentEnv({ passthroughNames: () => { throw new Error('config') }, log: { log: () => {} } })
   assert.deepEqual(agentEnv({ PATH: '/bin', JAVA_HOME: '/j' }), { PATH: '/bin' })
 })
 
@@ -143,7 +145,7 @@ function withPlantedProcessEnv<T>(run: () => Promise<T>): Promise<T> {
 }
 
 test('spawnAgentProcess: the child never sees a planted secret, from the caller or from process.env', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => [], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   await withPlantedProcessEnv(async () => {
@@ -162,7 +164,7 @@ test('spawnAgentProcess: the child never sees a planted secret, from the caller 
 })
 
 test('a child\'s stderr (the Claude sign-in\'s output, a prompt) never reaches the log: quiet logs nothing, otherwise only its size', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => [], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const logged: string[] = []
   const original = { error: console.error, warn: console.warn, log: console.log }
   console.error = console.warn = console.log = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
@@ -184,7 +186,7 @@ test('a child\'s stderr (the Claude sign-in\'s output, a prompt) never reaches t
 })
 
 test('Claude Code chat through the real provider and SDK: the CLI gets no planted secret', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => [], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   const cli = fakeCli(dir, 'claude', dump)
@@ -210,7 +212,7 @@ test('Claude Code chat through the real provider and SDK: the CLI gets no plante
 })
 
 test('one-shot claude -p (commit messages, voice): no planted secret, process.env not merged back', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => [], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   const cli = fakeCli(dir, 'claude', dump, '{"result":"ok"}')
@@ -226,7 +228,7 @@ test('one-shot claude -p (commit messages, voice): no planted secret, process.en
 })
 
 test('Codex app-server: no planted secret', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   fakeCli(dir, 'codex', dump)

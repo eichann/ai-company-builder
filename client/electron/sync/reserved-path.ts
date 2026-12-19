@@ -187,7 +187,7 @@ export async function holdBackReservedPaths(options: {
     moveInto(path.join(repoPath, entry), path.join(backupPath, entry))
     pruneEmptyUp(path.dirname(path.join(repoPath, entry)), repoPath)
   }
-  log.log(`Git sync: Moved ${files.length} file(s) in a reserved folder name (${folders.join(', ')}) to ${backupPath}`)
+  log.log('Git sync: Moved files in a reserved folder name to the backups', { files: files.length, folders: folders.length })
   return { files, folders, backupPath }
 }
 

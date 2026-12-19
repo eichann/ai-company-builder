@@ -220,6 +220,6 @@ export async function holdBackOutsideCheckout(options: {
   }
   for (const dir of onDisk) pruneEmpty(path.join(repoPath, dir))
 
-  log.log(`Git sync: Held back ${files.length} file(s) created outside the checkout (${heldFolders.join(', ')}) in ${backupPath}`)
+  log.log('Git sync: Held back files created outside the checkout', { files: files.length, folders: heldFolders.length })
   return { files, folders: heldFolders, serverFiles, backupPath }
 }

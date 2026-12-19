@@ -17,6 +17,7 @@
 // (./reserved-path.ts) remain the safety net.
 
 import { pathKey } from '../../shared/sparse-paths'
+import { logErrorKind } from '../app-log'
 
 /** At most this many paths per request (server: PATHS_CHECK_MAX_PATHS). */
 export const PATH_CHECK_MAX_PATHS = 50
@@ -87,7 +88,7 @@ export function createPathChecker(check: CheckPaths, options: { now?: () => numb
           ? await check(companyId, batch.map(p => p.normalize('NFC')), batchFiles)
           : await check(companyId, batch.map(p => p.normalize('NFC')))
       } catch (error) {
-        options.log?.warn('[path-check] unavailable:', error)
+        options.log?.warn('[path-check] unavailable', { error: logErrorKind(error) })
       }
       if (!answers || answers.length !== batch.length) break
       answers.forEach((a, j) => byKey!.set(keyOf(batch[j]), { usable: a.usable !== false, at: now() }))

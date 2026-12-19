@@ -26,7 +26,7 @@
  * Dropped names (never values) are logged once each per app start.
  */
 
-import { appLog } from '../app-log'
+import { logCode, safeLog, type SafeLog } from '../app-log'
 import { brokerOrigin, isBrokerEnvName, isBrokerEnvValue } from '../../shared/broker-env'
 
 export const ALLOW_NAMES: readonly string[] = [
@@ -164,11 +164,11 @@ export function normalizePassthroughNames(names: readonly unknown[]): string[] {
 
 let passthrough: () => readonly string[] = () => []
 let serverOrigin: () => string = () => ''
-let log: (line: string) => void = line => appLog.log(line)
+let log: Pick<SafeLog, 'log'> = safeLog
 const reported = new Set<string>()
 
 /** main.ts: where the member's pass-through names come from (config.json), and the log. */
-export function configureAgentEnv(options: { passthroughNames: () => readonly string[]; serverUrl?: () => string; log?: (line: string) => void }): void {
+export function configureAgentEnv(options: { passthroughNames: () => readonly string[]; serverUrl?: () => string; log?: Pick<SafeLog, 'log'> }): void {
   passthrough = options.passthroughNames
   if (options.serverUrl) { const url = options.serverUrl; serverOrigin = () => brokerOrigin(url()) }
   if (options.log) log = options.log
@@ -188,8 +188,11 @@ export function agentEnv(source: Record<string, string | undefined>): Record<str
   const { env, dropped } = buildAgentEnv(source, extra, origin)
   const fresh = dropped.filter(name => !reported.has(name))
   if (fresh.length) {
-    for (const name of fresh) reported.add(name)
-    log(`[agent-env] not passed to AI processes: ${fresh.join(', ')}`)
+    // The variable's name only (an env name is name-shaped; one that is not prints as `(not-a-code)`), never its value.
+    for (const name of fresh) {
+      reported.add(name)
+      log.log('[agent-env] not passed to AI processes', { name: logCode(name) })
+    }
   }
   return env
 }
@@ -199,5 +202,5 @@ export function resetAgentEnvForTests(): void {
   reported.clear()
   passthrough = () => []
   serverOrigin = () => ''
-  log = line => appLog.log(line)
+  log = safeLog
 }

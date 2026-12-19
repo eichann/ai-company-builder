@@ -71,7 +71,6 @@ export async function checkoutSelectedDepartments(options: FirstSetupOptions): P
   //    so a dropped connection leaves nothing half-written: retrying setup
   //    resumes from here.
   await git.checkout(['-b', branch, `origin/${branch}`])
-  log.log(`Git setup: Partial clone — downloaded ${included.length > 0 ? included.join(', ') : '(no department)'}; ` +
-    `not downloaded: ${excluded.length > 0 ? excluded.join(', ') : '(none)'}`)
+  log.log('Git setup: Partial clone', { downloaded: included.length, notDownloaded: excluded.length })
   return { excluded, included }
 }

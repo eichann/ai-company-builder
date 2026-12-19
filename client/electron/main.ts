@@ -211,7 +211,7 @@ import { createPersonStepBinder, registerPluginStepsIpc } from './features/plugi
 import { createStepWriteAreas } from './features/plugin-steps/write-areas'
 import { registerAppCommandsIpc } from './features/app-commands/ipc'
 import { createStartupTimeline } from './services/startup-timeline'
-import { appLog, logError, logInfo, logId } from './app-log'
+import { appLog, logError, logInfo, logId, safeLog } from './app-log'
 // lane C ▲
 
 // The always-on startup timeline (services/startup-timeline.ts, shared/startup-timeline.ts): a timestamp per phase
@@ -689,7 +689,7 @@ registerAbsencesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // session — no chat-server route, AI tool or record token reaches it (jobs.md "Member proposals").
 registerJobProposalsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // 「毎週同じ時間にやりましょうか？」 (features/jobs/repeat-asks): this PC's count of the Skills a member's AI used, never sent anywhere.
-const jobRepeatAsks = createJobRepeatAsks({ file: () => path.join(userDataDir(), 'job-repeat-asks.json'), userId: session.userId, home: os.homedir(), log: appLog })
+const jobRepeatAsks = createJobRepeatAsks({ file: () => path.join(userDataDir(), 'job-repeat-asks.json'), userId: session.userId, home: os.homedir(), log: safeLog })
 registerJobRepeatAsksIpc(ipc, jobRepeatAsks)
 // Settings → 「定期の仕事」 (features/jobs): the jobs the member is responsible for, with the session.
 registerJobsIpc(ipc, {
@@ -1339,7 +1339,7 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
   // used this computer before it (services/account-folders.ts `usedBeforeUpdate`; Codex review 2026-12-13 round 2 #4).
   const sameAccount = hasGit ? legacyOwnerIsMe(recorded, signedInEmail) : accountFolders.usedBeforeUpdate(owner)
   if (hasGit) {
-    await isolateCheckoutFor({ createGit: appGit.create, log: appLog, now: () => new Date(), heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR) }, folder, owner, sameAccount)
+    await isolateCheckoutFor({ createGit: appGit.create, log: safeLog, now: () => new Date(), heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR) }, folder, owner, sameAccount)
   }
   if (companyId) chatHistory.legacyFound(companyId, sameAccount)
   return session.generation() === at
