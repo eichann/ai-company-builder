@@ -5,6 +5,7 @@ import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
 import { diskKey } from '../../../shared/core/paths'
 import { readExcludeBlock, writeExcludeBlock, type ExcludeBlock } from './local-excludes'
 import type { BackupReason } from '../../shared/backup-reasons'
+import { type SafeLog } from '../app-log'
 
 /** Paths per git call (the argument list stays far below any OS limit). */
 const GIT_PATHS_BATCH = 200
@@ -299,7 +300,7 @@ export async function backUpBeforeServerOverwrite(options: {
   /** Prefix for paths laid out and listed in the backup (a private folder's path). */
   backupPrefix?: string
   now: Date
-  log: Pick<Console, 'log' | 'warn'>
+  log: Pick<SafeLog, 'log' | 'warn'>
   /**
    * `repos` are files kept on this computer (large files), not folders.
    * Recorded with reason LARGE_FILE_OVERWRITE_REASON instead.

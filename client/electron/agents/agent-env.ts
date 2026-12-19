@@ -26,7 +26,7 @@
  * Dropped names (never values) are logged once each per app start.
  */
 
-import { logCode, safeLog, type SafeLog } from '../app-log'
+import { safeLog, type SafeLog } from '../app-log'
 import { brokerOrigin, isBrokerEnvName, isBrokerEnvValue } from '../../shared/broker-env'
 
 export const ALLOW_NAMES: readonly string[] = [
@@ -188,11 +188,9 @@ export function agentEnv(source: Record<string, string | undefined>): Record<str
   const { env, dropped } = buildAgentEnv(source, extra, origin)
   const fresh = dropped.filter(name => !reported.has(name))
   if (fresh.length) {
-    // The variable's name only (an env name is name-shaped; one that is not prints as `(not-a-code)`), never its value.
-    for (const name of fresh) {
-      reported.add(name)
-      log.log('[agent-env] not passed to AI processes', { name: logCode(name) })
-    }
+    for (const name of fresh) reported.add(name)
+    // How many only: a variable's name can itself say what it holds (a company's or a person's name, a token-like key).
+    log.log('[agent-env] variables not passed to AI processes', { variables: fresh.length })
   }
   return env
 }

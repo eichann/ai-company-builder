@@ -20,7 +20,7 @@ import { gitRunningIn } from './live-git'
 import { backupCopyName, type BackupCopies } from './backup-names'
 import type { SyncLogger } from './types'
 import type { BackupReason } from '../../shared/backup-reasons'
-import { logErrorKind, logId } from '../app-log'
+import { logErrorKind } from '../app-log'
 
 /**
  * A lock older than this with no git on the repository is a crash's leftover.
@@ -422,7 +422,7 @@ export async function pruneRecoveryRefs(git: SimpleGit, backupsDir: string, log:
     const folder = ref.split('/')[2]
     if (folder && fs.existsSync(path.join(backupsDir, folder))) continue
     await git.raw(['update-ref', '-d', ref])
-    log.log('Git sync: Deleted the recovery ref of an old backup', { backup: logId(folder) })
+    log.log('Git sync: Deleted the recovery ref of an old backup')
   }
 }
 

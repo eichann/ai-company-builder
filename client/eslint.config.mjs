@@ -149,11 +149,18 @@ export default tseslint.config(
         ...SAFE_LOG_CALLEES.flatMap(callee => [
           { selector: `${callee}[arguments.0.type='TemplateLiteral'][arguments.0.expressions.length>0]`, message: SAFE_LOG_MESSAGE },
           { selector: `${callee}[arguments.0.type='BinaryExpression']`, message: SAFE_LOG_MESSAGE },
+          // A cast is how a built sentence would get past `Fixed`.
+          { selector: `${callee}[arguments.0.type=/^(TSAsExpression|TSTypeAssertion|TSNonNullExpression)$/]`, message: SAFE_LOG_MESSAGE },
+          // The fields are written where the line is (`{ files: n, error: logErrorKind(e) }`): an object from elsewhere
+          // (a parsed answer, an `any`) would print its strings unchecked by type.
+          { selector: `${callee}[arguments.1][arguments.1.type!='ObjectExpression']`, message: SAFE_LOG_MESSAGE },
+          { selector: `${callee}[arguments.length>2]`, message: SAFE_LOG_MESSAGE },
+          { selector: `${callee} > ObjectExpression > SpreadElement`, message: SAFE_LOG_MESSAGE },
         ]),
       ],
       'no-restricted-imports': ['error', {
         paths: NO_RAW_OUTPUT_IMPORTS,
-        patterns: [{ group: ['**/app-log'], importNames: ['appLog'], message: 'Give a SafeLog (safeLog from electron/app-log.ts).' }],
+        patterns: [{ group: ['**/app-log', '**/app-log.js', '**/app-log.ts'], importNames: ['appLog'], message: 'Give a SafeLog (safeLog from electron/app-log.ts).' }],
       }],
     },
   },

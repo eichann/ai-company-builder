@@ -17,7 +17,7 @@
 // (./reserved-path.ts) remain the safety net.
 
 import { pathKey } from '../../shared/sparse-paths'
-import { logErrorKind } from '../app-log'
+import { logErrorKind, type SafeLog } from '../app-log'
 
 /** At most this many paths per request (server: PATHS_CHECK_MAX_PATHS). */
 export const PATH_CHECK_MAX_PATHS = 50
@@ -59,7 +59,7 @@ export function pathPrefixes(relPath: string): string[] {
   return segments.map((_, i) => segments.slice(0, i + 1).join('/'))
 }
 
-export function createPathChecker(check: CheckPaths, options: { now?: () => number; log?: Pick<Console, 'warn'> } = {}): PathChecker {
+export function createPathChecker(check: CheckPaths, options: { now?: () => number; log?: Pick<SafeLog, 'warn'> } = {}): PathChecker {
   const now = options.now ?? Date.now
   const cache = new Map<string, Map<string, { usable: boolean; at: number }>>()
 

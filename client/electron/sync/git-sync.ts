@@ -312,7 +312,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               const stat = await fs.promises.stat(folderPath)
               if (stat.isDirectory() && stat.mtimeMs < cutoff) {
                 await fs.promises.rm(folderPath, { recursive: true, force: true })
-                log.log('Git sync: Deleted an old backup', { backup: logId(folder) })
+                log.log('Git sync: Deleted an old backup')
               }
             } catch { /* skip inaccessible folders */ }
           }

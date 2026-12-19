@@ -53,15 +53,15 @@ test('a second opinion that fails or answers logs counts and codes, never the qu
   }
 })
 
-test('an AI process\'s environment logs the names it dropped, never their values', async () => {
+test('an AI process\'s environment logs how many variables it dropped, never their names or values', async () => {
   resetAgentEnvForTests()
   try {
     const text = await printed(() => {
       configureAgentEnv({ passthroughNames: () => [] })
       agentEnv({ PATH: '/bin', GITHUB_TOKEN: TOKEN, [`X ${PRIVATE_FOLDER}`]: CONTENTS })
     })
-    assert.match(text, /\[agent-env\] not passed to AI processes name=GITHUB_TOKEN/)
-    assert.match(text, /name=\(not-a-code\)/)
+    assert.match(text, /\[agent-env\] variables not passed to AI processes variables=2/)
+    assert.ok(!text.includes('GITHUB_TOKEN'), text)
     assertNothingPlanted(text)
   } finally {
     resetAgentEnvForTests()

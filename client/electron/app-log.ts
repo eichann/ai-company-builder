@@ -45,6 +45,9 @@ export type Fields<F> = F & (string extends keyof F ? never : unknown)
 export type LogLine = <T extends string, W extends string, F extends LogFields = NoFields>(tag: Fixed<T>, what: Fixed<W>, fields?: Fields<F>) => void
 
 const CODE_SHAPE = /^[A-Za-z0-9_.-]{1,40}$/
+// An error's code or signal, a server's answer code: upper case, digits and `_` (ENOENT, ERR_INVALID_ARG_TYPE, SIGTERM,
+// NOT_ALLOWED) — a value that came from outside the code and looks like a word or a token (`planted-session-token`) is not one.
+const UPPER_CODE_SHAPE = /^[A-Z][A-Z0-9_]{0,59}$/
 const MAX_FRAMES = 6
 const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,99}$/
 const WORD_SHAPE = /^[A-Za-z][A-Za-z0-9_.-]{0,59}$/
@@ -67,6 +70,12 @@ export function logId(value: string | null | undefined): AppLogSafeText {
 export function logCode(value: string | null | undefined): AppLogSafeText {
   if (value === null || value === undefined) return checked('-')
   return checked(WORD_SHAPE.test(value) ? value : '(not-a-code)')
+}
+
+/** A code a server answered (`NOT_ALLOWED`, `INSIGHTS_OFF`): upper case, digits and `_` only; else `(not-a-code)`. */
+export function logAnswerCode(value: string | null | undefined): AppLogSafeText {
+  if (value === null || value === undefined) return checked('-')
+  return checked(UPPER_CODE_SHAPE.test(value) ? value : '(not-a-code)')
 }
 
 /** A number with its unit written in the code: `logAmount(12.345, 'ms', 2)` → `12.35ms`. */
@@ -98,10 +107,10 @@ export function errorKind(err: unknown): string {
   if (!(err instanceof Error)) return err === null || err === undefined ? 'no error' : `non-Error ${typeof err}`
   const e = err as Error & { code?: unknown; exitCode?: unknown; signal?: unknown }
   const parts = [CODE_SHAPE.test(e.name) ? e.name : 'Error']
-  if (typeof e.code === 'string' && CODE_SHAPE.test(e.code)) parts.push(`code=${e.code}`)
+  if (typeof e.code === 'string' && UPPER_CODE_SHAPE.test(e.code)) parts.push(`code=${e.code}`)
   else if (typeof e.code === 'number') parts.push(`code=${e.code}`)
   if (typeof e.exitCode === 'number') parts.push(`exit=${e.exitCode}`)
-  if (typeof e.signal === 'string' && CODE_SHAPE.test(e.signal)) parts.push(`signal=${e.signal}`)
+  if (typeof e.signal === 'string' && UPPER_CODE_SHAPE.test(e.signal)) parts.push(`signal=${e.signal}`)
   return parts.join(' ')
 }
 

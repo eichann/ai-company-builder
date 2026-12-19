@@ -98,18 +98,17 @@ test('pass-through names: exact names only, case-insensitive, secrets and patter
   assert.equal(normalizePassthroughNames(Array.from({ length: 80 }, (_, i) => `V${i}`)).length, 50)
 })
 
-test('agentEnv logs dropped names once per app start, never values', () => {
+test('agentEnv logs how many names it dropped, once per name and app start, never the names or values', () => {
   const lines: string[] = []
   configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: { log: (what, fields) => { lines.push(safeLogText(what, fields)) } } })
   const env = agentEnv({ PATH: '/bin', JAVA_HOME: '/j', ...SECRETS })
   assert.deepEqual(env, { PATH: '/bin', JAVA_HOME: '/j' })
   agentEnv({ PATH: '/bin', ...SECRETS })
   agentEnv({ PATH: '/bin', ...SECRETS, EDITOR: 'vim' })
-  assert.ok(lines.length > 1)
-  assert.ok(lines.every(line => /^\[agent-env\] not passed to AI processes name=\S+$/.test(line)), lines.join('\n'))
-  assert.ok(lines.includes('[agent-env] not passed to AI processes name=FAKE_SECRET_TOKEN'), lines.join('\n'))
-  assert.equal(lines.at(-1), '[agent-env] not passed to AI processes name=EDITOR')
-  assert.equal(lines.filter(line => line.endsWith('name=EDITOR')).length, 1)
+  assert.equal(lines.length, 2)
+  assert.match(lines[0], /^\[agent-env\] variables not passed to AI processes variables=\d+$/)
+  assert.equal(lines[1], '[agent-env] variables not passed to AI processes variables=1')
+  assert.ok(!lines.join('\n').includes('FAKE_SECRET_TOKEN'), 'never the names either')
   for (const value of Object.values(SECRETS)) assert.ok(!lines.join('\n').includes(value), value)
 })
 

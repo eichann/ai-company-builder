@@ -87,13 +87,14 @@ test('a failed private folder download logs the error\'s kind, never the folder,
 test('a failed automatic receive and a push that landed despite an error log the error\'s kind only', async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-sync-log-'))
   try {
-    const failing = { fetch: async () => { throw plantedError(path.join(repo, PRIVATE_FOLDER)) } } as unknown as SimpleGit
+    // An error whose code is token-shaped ASCII (a code is printed only when it looks like ENOENT).
+    const failing = { fetch: async () => { throw Object.assign(new Error(TOKEN), { code: 'planted-session-token-7f3a' }) } } as unknown as SimpleGit
     const landed = { fetch: async () => '', raw: async () => '0\n' } as unknown as SimpleGit
     const text = await printed(async () => {
       await receiveIntoRepo(failing, repo, SYNC_LOG)
       await pushLandedDespiteError(landed, SYNC_LOG, plantedError(path.join(repo, PRIVATE_FOLDER)))
     })
-    assert.match(text, /Auto receive: fetch failed \(may be offline\) error=Error,code=ECLONE/)
+    assert.match(text, /Auto receive: fetch failed \(may be offline\) error=Error$/m)
     assert.match(text, /treating it as pushed error=Error,code=ECLONE/)
     assertNothingPlanted(text)
     assert.ok(!text.includes(repo), text)
