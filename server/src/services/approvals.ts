@@ -36,6 +36,7 @@ import {
   type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload, type SkillShareApprovalPayload,
 } from '../../shared/core/approvals'
 import { MEETING_TYPE } from '../../shared/core/minutes'
+import { parseYen, yenText } from '../../shared/core/money'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { externalToAcb } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
@@ -156,9 +157,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const notFound = () => refuse('not-found', APPROVAL_NOT_FOUND.error, { code: APPROVAL_NOT_FOUND.code })
 const str = (v: LedgerValue | undefined): string | null => (typeof v === 'string' ? v : null)
 
-/** A value as people read it: a choice by its label, yes / no, （空）. */
+/** A value as people read it: a choice by its label, yes / no, money in yen (「1,500,000円」), （空）. */
 export function shownValue(v: PluginFieldValue | undefined, def?: FieldDef): string {
   if (v === undefined || v === null || v === '') return '（空）'
+  const yen = def?.money ? parseYen(v) : null
+  if (yen !== null) return yenText(yen)
   if (typeof v === 'boolean') return v ? 'はい' : 'いいえ'
   if (typeof v === 'string' && def?.optionLabels && Object.prototype.hasOwnProperty.call(def.optionLabels, v)) return def.optionLabels[v]
   if (typeof v === 'number') return v.toLocaleString('ja-JP')

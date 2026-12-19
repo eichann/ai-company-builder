@@ -152,7 +152,7 @@ describe('where each old record goes', () => {
       for (const [f, v] of Object.entries(m.fields)) {
         const fd = def.fields[f]
         expect(fd?.source, `${m.groupKey} ${f}`).toBe('server')
-        expect(checkValue(fd.kind, v, fd.options, () => true), `${m.groupKey} ${f}`).toBe(v)
+        expect(checkValue(fd, v, () => true), `${m.groupKey} ${f}`).toBe(v)
       }
       for (const [name, keys] of Object.entries(m.links)) {
         expect(def.links[name], `${m.groupKey} ${name}`).toBeTruthy()

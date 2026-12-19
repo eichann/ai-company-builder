@@ -7,7 +7,7 @@
  * values (never re-translated through the mapping).
  */
 import { approvalReasonProblem, type ApprovalFieldChange, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
-import { acbToExternal, approverFor, effectiveFieldPolicy, externalToAcb, type AcbValue } from '../../shared/core/plugins'
+import { acbToExternal, approverFor, effectiveFieldPolicy, externalToAcb, moneyNotWholeYen, type AcbValue } from '../../shared/core/plugins'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
@@ -272,6 +272,10 @@ export function createOperationApprovals(
       const names = payload.changes.map(c => c.field)
       const stillWritable = (p: ActivePlugin) => names.every(f => effectiveFieldPolicy(p, p.mapping, operation, f) !== 'off')
       if (!stillWritable(plugin)) return refuse('bad-request', 'いまは書き戻さない欄が含まれています（何も変えていません）', { code: 'FIELD_NOT_WRITABLE' })
+      // A request kept from before money was checked as whole yen (#1268): a fraction is never sent.
+      if (moneyNotWholeYen(plugin.types[plugin.manifest.objects[link.object]?.recordType ?? ''], payload.changes).length > 0) {
+        return refuse('bad-request', '金額が円の整数ではないため、何も送っていません。金額を直して、もう一度お願いしてください', { code: 'BAD_VALUE' })
+      }
       const precheck = asApproved(precheckFor(member, actor, plugin, op.who, recordId, place, stillWritable))
       const externalId = link.externalId
       return serialised(`${companyId}|${plugin.connectionId}|${link.object}|${externalId}`, async () => {
