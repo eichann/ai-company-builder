@@ -329,6 +329,22 @@ describe('HubSpot changed meanwhile', () => {
     expect(patches()).toBe(n)
     expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['next_step'] })).ok).toBe(true)
   })
+  it('社員1人の AI の停止が、プラグインの操作の返事を待つあいだに押されても、送る直前に止まる（F3）', async () => {
+    const id = recordOf('1000000006')
+    const n = patches()
+    fake.faults.delayMs = 60
+    const pending = services.pluginOperations.run({ companyId: CO, userId: 'op-owner', role: 'owner' }, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', update(id, { next_step: '待っている間に止める（AI）' }))
+    await new Promise(r => setTimeout(r, 30))
+    services.agentStops.stop(owner, { userId: 'op-owner' })
+    try {
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(patches()).toBe(n)
+    } finally {
+      fake.faults.delayMs = 0
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+  })
 })
 
 describe('one write per outside object at a time', () => {
@@ -422,6 +438,38 @@ describe('every stop acts on the next call', () => {
 
     expect(patches()).toBe(n)
     expect((await attempt()).body.data.operation.state).toBe('applied')
+  })
+
+  it('社員1人の停止・外へ届く種類の停止も、その人の AI のプラグイン操作を止める。人の操作とほかの人の AI は止めない（F3）', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const asAi = () => {
+      const id = recordOf('1000000002')
+      return services.pluginOperations.run(member, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', update(id, { next_step: `AI ${Math.random()}` }))
+    }
+    const releaseAll = () => { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+    const n = patches()
+    for (const scope of [{ userId: 'op-member' }, { userId: 'op-member', tool: 'mcp-external' }, { userId: 'op-member', tool: 'web' }, { tool: 'web' }]) {
+      services.agentStops.stop(owner, { ...scope })
+      try {
+        expect(await asAi(), JSON.stringify(scope)).toMatchObject({ ok: false, body: { code: 'ACB_STOPPED', error: '管理者が AI の動きを止めています。再開されるまで使えません。' } })
+        expect(patches()).toBe(n)
+      } finally { releaseAll() }
+    }
+    // A kind stop leaves the AI's record token alone; the operation itself refuses (nothing reaches the outside system).
+    const token = await tokenFor('op-member')
+    services.agentStops.stop(owner, { userId: 'op-member', tool: 'mcp-external' })
+    try {
+      const id = recordOf('1000000002')
+      expect(await ai(token, 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: 'x' }))).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+      expect(patches()).toBe(n)
+      // The person still works, and so does another member's AI.
+      expect((await attempt()).body.data.operation.state).toBe('applied')
+    } finally { releaseAll() }
+    services.agentStops.stop(owner, { userId: 'op-other' })
+    try { expect(await asAi()).toMatchObject({ ok: true }) } finally { releaseAll() }
+    // A stop of commands or file writes does not reach the outside system's operations.
+    services.agentStops.stop(owner, { userId: 'op-member', tool: 'command' })
+    try { expect(await asAi()).toMatchObject({ ok: true }) } finally { releaseAll() }
   })
 })
 
