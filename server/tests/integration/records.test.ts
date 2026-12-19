@@ -340,6 +340,42 @@ ${labels ? `state_labels: ${labels}\n` : ''}final: [held, cancelled]
     expect(git(['-C', bare, 'log', '-1', '--format=%an'])).toContain('AI Company Builder')
   })
 
+  it('見てもらった後に全社フォルダのファイルが変わったら、OK は止まる（差し戻しはでき、もう一度見てもらえば新しい版に OK できる）', async () => {
+    // The server's own commits (a milestone line) are not in the clone yet.
+    git(['fetch', '-q', bare, 'main'], clone)
+    git(['reset', '-q', '--hard', 'FETCH_HEAD'], clone)
+    const created = await api('u-owner', 'POST', '/item', { type: 'task', title: 'メモの見直し', fields: { assignee: 'u-member' }, links: { files: ['営業部/メモ.md'] } })
+    const id = (created.body.data?.record as { id: string }).id
+    expect((await api('u-member', 'POST', `/item/${id}/actions/accept`, { expectedVersion: 1 })).status).toBe(200)
+    const handAt = async (expectedVersion: number) => {
+      const tip = git(['-C', bare, 'rev-parse', 'main']).trim()
+      const r = await api('u-member', 'POST', `/item/${id}/actions/request_review`, {
+        expectedVersion, args: { reviewer: 'u-owner' }, attachments: [{ link: 'files', path: '営業部/メモ.md', commit: tip }],
+      })
+      expect(r.status).toBe(200)
+      return { tip, blob: git(['-C', bare, 'rev-parse', `${tip}:営業部/メモ.md`]).trim(), entry: (r.body.data as { entry: { attachments: unknown[] } }).entry }
+    }
+    const first = await handAt(2)
+    // The blob is kept beside the commit (git's own id of the file's content).
+    expect(first.entry.attachments).toEqual([{ link: 'files', path: '営業部/メモ.md', commit: first.tip, blob: first.blob }])
+
+    write('営業部/メモ.md', '# ただのメモ\n\n見てもらった後に書き足した。\n')
+    commit('edit after the review was asked')
+    expect(pushAs('owner').ok).toBe(true)
+    // pushAs blocks this process; let the API's idle connection close before the next request (no stale socket).
+    await new Promise(r => setTimeout(r, 100))
+    const stopped = await api('u-owner', 'POST', `/item/${id}/actions/complete`, { expectedVersion: 3, note: '問題なし' })
+    expect(stopped).toMatchObject({ status: 409, body: { code: 'REVIEWED_FILE_CHANGED' } })
+    expect((await api('u-owner', 'POST', `/item/${id}/actions/send_back`, { expectedVersion: 3, note: '新しい版で見せてください' })).status).toBe(200)
+
+    const again = await handAt(4)
+    const done = await api('u-owner', 'POST', `/item/${id}/actions/complete`, { expectedVersion: 5, note: '問題なし' })
+    expect(done.status).toBe(200)
+    // The OK's own entry says which version it was for.
+    expect((done.body.data as { entry: { attachments: unknown[] } }).entry.attachments).toEqual([{ link: 'files', path: '営業部/メモ.md', commit: again.tip, blob: again.blob }])
+    expect(again.blob).not.toBe(first.blob)
+  })
+
   it('a decision: a server record, nothing committed; the same key records once; a decision file stays an ordinary file', async () => {
     const { db } = await import('../../src/db')
     const now = new Date().toISOString()

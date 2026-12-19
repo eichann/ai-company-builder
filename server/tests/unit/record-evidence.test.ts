@@ -27,6 +27,7 @@ import { createRecordEngine, type RecordEngine } from '../../src/services/record
 import type { Member } from '../../src/services/access'
 
 const TS = '2026-10-31T00:00:00.000Z'
+const BLOB = 'b'.repeat(40)
 const COMMIT = 'c'.repeat(40)
 const PRIVATE = '営業部/評価'
 let conn: Database.Database
@@ -90,6 +91,8 @@ beforeEach(() => {
     clock: { now: at, nowMs: () => 0 },
     ids: { newId: () => 'x', newToken: () => Math.random().toString(16).slice(2).padEnd(16, '0') },
     files: { appendHistoryLine: async () => true, fileAtCommit: async (_c, _r, _p, commit) => commit === COMMIT },
+    // Handed-over files never change here (the OK of 「見てもらう」 is record-reviewed-files.test.ts').
+    handedFiles: { blobAt: async () => BLOB, driveNow: async () => ({ kind: 'cannot-open' }) },
     managedFolders: () => [],
     isMember: (_c, userId) => PEOPLE.includes(userId),
     roleOf: (_c, userId) => (userId === 'u-owner' ? 'owner' : userId === 'u-admin' ? 'admin' : PEOPLE.includes(userId) ? 'member' : null),
@@ -213,15 +216,16 @@ describe('reading evidence (経緯)', () => {
     const { t, mine } = await writtenThenPrivate()
     const stored = JSON.stringify(ledgerOf(t.id))
     expect(evidenceOf(m('u-bob'), t.id)).toEqual([
-      { action: 'request_review', attachments: [{ link: 'files', path: '営業部/提案書.md', commit: COMMIT }], decision: null },
-      { action: 'complete', attachments: [], decision: { materials: [{ kind: 'file', path: '営業部/提案書.md', commit: COMMIT }], precedents: [], supersedes: null } },
+      { action: 'request_review', attachments: [{ link: 'files', path: '営業部/提案書.md', commit: COMMIT, blob: BLOB }], decision: null },
+      // The OK of 「見てもらう」 names the versions it was for (record-reviewed-files.test.ts): narrowed the same way.
+      { action: 'complete', attachments: [{ link: 'files', path: '営業部/提案書.md', commit: COMMIT, blob: BLOB }], decision: { materials: [{ kind: 'file', path: '営業部/提案書.md', commit: COMMIT }], precedents: [], supersedes: null } },
     ])
     expect(JSON.stringify(historyOf(m('u-bob'), t.id))).not.toMatch(/評価\/|査定|alice-メモ/)
     // Every entry is still there (only the evidence is narrowed), and nothing stands in for what was left out.
     expect(ok(historyOf(m('u-bob'), t.id)).entries.map(e => e.version)).toEqual([1, 2, 3, 4])
 
     // u-carol reads the folder, and owners / admins read every one: its file stays (alice's .personal/ file and owner-only record do not).
-    const whole = [`${PRIVATE}/査定.md`, '営業部/提案書.md', `${PRIVATE}/査定.md`, '営業部/提案書.md']
+    const whole = [`${PRIVATE}/査定.md`, '営業部/提案書.md', `${PRIVATE}/査定.md`, '営業部/提案書.md', `${PRIVATE}/査定.md`, '営業部/提案書.md']
     for (const who of [m('u-carol'), owner(), admin()]) expect(paths(who, t.id)).toEqual(whole)
     // alice wrote the entry: her own .personal/ file and her owner-only record (and its references) are hers to see.
     expect(evidenceOf(m('u-alice'), t.id)[1].decision).toEqual({

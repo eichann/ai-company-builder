@@ -231,6 +231,12 @@ function googleRefusal(r: Extract<GoogleResult, { ok: false }>, noAccess: string
   return refuse('unavailable', 'Google Drive とやりとりできませんでした。少し待ってからもう一度お試しください。', { code: 'GOOGLE_UNAVAILABLE' })
 }
 
+/** Google refused this member the file (no usable permission of theirs, not shared with them, gone): not a passing fault. */
+function driveRefusedToMember(r: Extract<GoogleResult, { ok: false }>): boolean {
+  if (r.kind === 'refused') return r.status === 401 || r.status === 403 || r.status === 404
+  return r.kind === 'not-sent' && ['no-grant', 'grant-revoked', 'grant-stopped', 'scope-not-granted', 'token-refused', 'feature-off', 'not-member'].includes(r.reason)
+}
+
 function pickView(p: DrivePickRow): DrivePick {
   return { id: p.fileId, kind: p.kind, name: p.name, mimeType: p.mimeType, pickedAt: p.pickedAt, expiresAt: p.expiresAt }
 }
@@ -744,6 +750,51 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     return h.records.byIds(ids).some(r => reader.record(r))
   }
 
+  /**
+   * Whether the member's own `drive.file` permission opens this file through ACB: a live pick of it, a file their own put
+   * made (ACB created it), or their own link of it to a record they still read. Null otherwise; the name known to ACB.
+   */
+  function ownOpening(member: Member, fileId: string): { knownName: string } | null {
+    const h = handle(member.companyId).googleDrive
+    const live = h.pick(member.userId, fileId, clock.now())
+    const pick = live?.kind === 'file' ? live : null
+    if (pick) return { knownName: pick.name }
+    const put = h.putOfFile(member.userId, fileId)
+    if (put) return { knownName: put.name }
+    return linkedReadable(member, fileId) ? { knownName: '' } : null
+  }
+
+  /**
+   * A file's version as the member's own token reads it now: Drive's `headRevisionId` (a binary file) or `version:<n>` (a
+   * Google document), and the sha256 over the bytes ACB read (Docs / Slides / Sheets exported as `read` does, others
+   * downloaded, ≤ 10 MB) — null when that failed or the type cannot be read. Nothing of the content is kept.
+   */
+  async function fixedVersion(member: Member, fileId: string): Promise<
+    | { kind: 'read'; revisionId: string | null; name: string | null; mimeType: string | null; sha256: string | null; contentRefused: boolean }
+    | { kind: 'gone' }
+    | { kind: 'failed'; failure: Extract<GoogleResult, { ok: false }> }> {
+    const m = await drive(member.companyId, member.userId, {
+      method: 'GET', path: `/drive/v3/files/${fileId}`,
+      query: { fields: 'id,name,mimeType,trashed,headRevisionId,version', supportsAllDrives: 'true' },
+      operation: 'drive.files.get',
+    })
+    if (!m.ok) return { kind: 'failed', failure: m }
+    const f = isObj(m.json) ? m.json : {}
+    if (f.trashed === true || f.id !== fileId) return { kind: 'gone' }
+    const mimeType = str(f.mimeType)
+    const how = mimeType ? DRIVE_READ_AS[mimeType] : undefined
+    let sha256: string | null = null
+    let contentRefused = false
+    if (how) {
+      const r = how.how === 'export'
+        ? await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}/export`, query: { mimeType: how.mime }, binary: true, operation: 'drive.files.export' })
+        : await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}`, query: { alt: 'media', supportsAllDrives: 'true' }, binary: true, operation: 'drive.files.download' })
+      if (r.ok && r.bytes && r.bytes.byteLength <= DRIVE_READ_PDF_MAX_BYTES) sha256 = deps.sha256(r.bytes)
+      contentRefused = !r.ok && driveRefusedToMember(r)
+    }
+    return { kind: 'read', revisionId: driveRevisionOf(f.headRevisionId, f.version), name: str(f.name), mimeType, sha256, contentRefused }
+  }
+
   /** A successful read or link of a picked file renews the member's own pick for another 7 days (never anyone else's). */
   function renewFilePick(member: Member, fileId: string): void {
     handle(member.companyId).googleDrive.renewPick(member.userId, fileId, 'file', new Date(clock.nowMs() + DRIVE_PICK_TTL_MS.file).toISOString(), clock.now())
@@ -1082,38 +1133,42 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
      */
     async linkable(member: Member, fileId: unknown): Promise<Outcome<DriveLinkableFile>> {
       if (!isDriveId(fileId)) return refuse('bad-request', 'fileId must be a Drive id')
-      const h = handle(member.companyId).googleDrive
-      const live = h.pick(member.userId, fileId, clock.now())
-      // A live pick of a file, or a file the member's own put made (ACB created it, so drive.file opens it).
-      const pick = live?.kind === 'file' ? live : null
-      const put = pick ? null : h.putOfFile(member.userId, fileId)
-      // A file the member already linked elsewhere (google-drive.md "How long a pick lasts") may be linked again.
-      const linked = !pick && !put && linkedReadable(member, fileId)
-      if (!pick && !put && !linked) {
+      const opens = ownOpening(member, fileId)
+      if (!opens) {
         return refuse('forbidden', 'Google Drive で選んだファイルだけをつなげます。もう一度選んでください。', { code: 'DRIVE_NOT_PICKED' })
       }
-      const knownName = pick?.name ?? put?.name ?? ''
       const noAccess = 'このファイルを Google Drive から開けませんでした（消されたか、見られなくなった可能性があります）。'
-      const m = await drive(member.companyId, member.userId, {
-        method: 'GET', path: `/drive/v3/files/${fileId}`,
-        query: { fields: 'id,name,mimeType,trashed,headRevisionId,version', supportsAllDrives: 'true' },
-        operation: 'drive.files.get',
-      })
-      if (!m.ok) return googleRefusal(m, noAccess)
-      const f = isObj(m.json) ? m.json : {}
-      if (f.trashed === true || f.id !== fileId) return refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
-      const mimeType = str(f.mimeType)
-      const revisionId = driveRevisionOf(f.headRevisionId, f.version)
-      const how = mimeType ? DRIVE_READ_AS[mimeType] : undefined
-      let sha256: string | null = null
-      if (how) {
-        const r = how.how === 'export'
-          ? await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}/export`, query: { mimeType: how.mime }, binary: true, operation: 'drive.files.export' })
-          : await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}`, query: { alt: 'media', supportsAllDrives: 'true' }, binary: true, operation: 'drive.files.download' })
-        if (r.ok && r.bytes && r.bytes.byteLength <= DRIVE_READ_PDF_MAX_BYTES) sha256 = deps.sha256(r.bytes)
-      }
+      const read = await fixedVersion(member, fileId)
+      if (read.kind === 'failed') return googleRefusal(read.failure, noAccess)
+      if (read.kind === 'gone') return refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
       // Not renewed here: only once the record step took the link (`linked`, from the route).
-      return ok({ fileId, revisionId, name: (str(f.name) ?? knownName).normalize('NFC').slice(0, 300), mimeType, sha256 })
+      return ok({ fileId, revisionId: read.revisionId, name: (read.name ?? opens.knownName).normalize('NFC').slice(0, 300), mimeType: read.mimeType, sha256: read.sha256 })
+    },
+
+    /**
+     * A file handed over with 「見てもらう」, opened now by the member who is giving the OK (records' reviewed-files.ts):
+     * with **their own** `drive.file` permission — their live pick of it, a file their own put made, or their own link of
+     * it to a record they still read (`linkable`'s rule) — its revision and the sha256 of its content as `linkable` reads
+     * them. `cannot-open`: none of those, no usable Google permission, or Google refusing them the file (trashed, not
+     * shared with them); `busy`: Google out of reach or stopped (nothing can be told now). Nothing is kept or renewed.
+     */
+    async versionNow(member: Member, fileId: string): Promise<{ kind: 'opened'; revisionId: string | null; sha256: string | null } | { kind: 'cannot-open' } | { kind: 'busy' }> {
+      if (!isDriveId(fileId) || !ownOpening(member, fileId)) return { kind: 'cannot-open' }
+      const read = await fixedVersion(member, fileId)
+      if (read.kind === 'gone') return { kind: 'cannot-open' }
+      if (read.kind === 'failed') return driveRefusedToMember(read.failure) ? { kind: 'cannot-open' } : { kind: 'busy' }
+      if (read.contentRefused) return { kind: 'cannot-open' }
+      // A binary file's revision read again after its bytes: a new revision in between would pair the old id with new
+      // bytes. (A Google document's `version:<n>` moves with the export itself; its content decides alone.)
+      if (read.revisionId && !read.revisionId.startsWith('version:')) {
+        const again = await drive(member.companyId, member.userId, {
+          method: 'GET', path: `/drive/v3/files/${fileId}`, query: { fields: 'id,headRevisionId,version', supportsAllDrives: 'true' }, operation: 'drive.files.get',
+        })
+        if (!again.ok) return driveRefusedToMember(again) ? { kind: 'cannot-open' } : { kind: 'busy' }
+        const g = isObj(again.json) ? again.json : {}
+        if (driveRevisionOf(g.headRevisionId, g.version) !== read.revisionId) return { kind: 'busy' }
+      }
+      return { kind: 'opened', revisionId: read.revisionId, sha256: read.sha256 }
     },
 
     /**

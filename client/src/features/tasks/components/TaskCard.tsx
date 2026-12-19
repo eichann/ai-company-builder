@@ -5,7 +5,7 @@ import { CheckCircle, CircleNotch, Plus, Robot, Sparkle, WarningOctagon } from '
 import { fileNameFromTitle } from '../../../../shared/today-folder'
 import { InputDialog } from '../../../shared/ui/InputDialog'
 import { runCommand } from '../../../shared/commands/commands'
-import { COMPANY_AND_DRIVE_FILES_NOTE, LOCAL_FILE_MISSING, TYPED_FILES_NOTE, linkedMeetingTitle, taskStillOpen, type TaskCardData } from '../../../../shared/task-card'
+import { COMPANY_AND_DRIVE_FILES_NOTE, LOCAL_FILE_MISSING, NO_FILE_HANDED_LINE, TYPED_FILES_NOTE, linkedMeetingTitle, taskStillOpen, type TaskCardData } from '../../../../shared/task-card'
 import { droppedText, mayCarryLink } from '../../../../shared/drive-links'
 import type { RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
 import { mergeActionFor, type BundleChoice, type RecordLinkInput, type SimilarItem, type TaskActInput, type TaskDriveChoice, type TaskDriveLinkOptions, type TypedFileTarget } from '../../../../shared/tasks'
@@ -526,6 +526,7 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
           )}
         </>} />}>
       {doneLine && <p className="text-small text-gray-500 dark:text-zinc-400">{doneLine}</p>}
+      {card.noFileHanded && <p data-no-file-handed className="text-small text-text-muted">{NO_FILE_HANDED_LINE}</p>}
       <WaitBand key={`${record.state}@${record.version}`} card={card} today={now.date} busy={busy} onRun={onRun} {...(onNudge ? { onNudge: () => onNudge({ id: record.id, title: record.title }) } : {})} />
       {jobPart}
       {card.okLine && <p className="flex items-center gap-1.5 rounded-md bg-success-bg px-2 py-1 text-small text-success-text"><CheckCircle size={14} weight="fill" className="text-success-icon" />{card.okLine}</p>}
