@@ -266,7 +266,7 @@ const HANDLE_FACTORIES = [
   'sqliteSkillShelfRepository',
   'sqliteGroupRepository', 'sqlitePermissionHistoryRepository',
   'sqliteHoldingTicketRepository', 'sqliteHoldingItemRepository',
-  'sqliteJobRepository',
+  'sqliteJobRepository', 'sqliteRecordLedgerReader',
   'sqliteInsightRepository',
   'sqliteTomariCountRepository',
   'sqliteRecordMigrationRepository',
