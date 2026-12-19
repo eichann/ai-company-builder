@@ -5,11 +5,29 @@
 ## はじめかた
 
 1. 本体（公開リポジトリ）を手元に置き、`pnpm install` する
-2. `node plugin-kit/bin/acb-kit.mjs create <id> --label 名前 --dir <このリポジトリ>` で、見本の法人営業から始める
+2. `node plugin-kit/bin/acb-kit.mjs create <id> --kind acb-only --label 名前 --dir <このリポジトリ>` で見本から始める
+   - `--kind acb-only`: ACB の中だけで完結する（つなぎ先なし・外の仕組みへの操作なし）。見本の社内の頼みごとから始まる
+   - `--kind connector`（既定）: つなぎ先を使う。見本の法人営業と練習用のつなぎ先から始まる（`preview --real` と `test` はいまこちらだけ）
 3. `types/`・`steps/`・`plugin.yaml`・`ui/` を書き換え、`<id>.sample.json` の見本の会社も合わせる
 4. `acb-kit check` で「直すところ 0」にし、`acb-kit preview --serve` で画面と「次に誰が動くか」を見る
 5. `acb-kit preview --real` で、本物のサーバーの上の使い捨てのテスト会社で動かす（権限・承認・送信を本体のとおりに確かめる。外へは出ず、練習用のつなぎ先にだけ届く。`acb-kit real reset` で数秒で最初の状態に戻る）
 6. PR を出す。CI（check と画面のテスト）が通らないとマージできません。マージすると版のタグが付き、運用担当に渡す plugins.lock の行が CI の要約に出ます
+
+## 手元で動かす
+
+画面のテスト（`tests/ui/*.spec.ts`）は道具箱の fixtures を `../../../core/plugin-kit/ui-test/fixtures` から読みます。
+CI と同じく、本体とこのリポジトリを **同じフォルダに `core/` と `plugin/` として並べて** ください（`core` はリンクでも可。中身は `.acb-core-ref` のコミット）。
+`package.json` の `"type": "module"` は、tests/ui を ES module として読ませるためのものです（fixtures が ES module のため。消さないでください）。
+
+```bash
+# 例: ~/work/my-plugin-ws/{core -> 本体, plugin -> このリポジトリ}
+cd plugin
+node ../core/plugin-kit/bin/acb-kit.mjs check <id>@0.1.0 --strict
+node ../core/plugin-kit/bin/acb-kit.mjs preview <id>@0.1.0 --serve
+node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --specs tests/ui
+```
+
+画面のテストは、どの画面も「null」「undefined」と出していないことを確かめます（値のない欄は null で届きます）。
 
 ## 決まりごと
 

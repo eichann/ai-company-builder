@@ -21,7 +21,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, aiTurnStates, roleOfWho, validatePluginPackage, viaOf,
+  BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, roleOfWho, validatePluginPackage, viaOf,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
@@ -70,7 +70,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   if (pkg.manifest === null) return { findings, manifest: null, types: {}, fingerprint: null, pkg }
   const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui })
   if (!parsed.ok) {
-    for (const e of parsed.errors) add('package', 'error', 'plugin.yaml', e)
+    for (const e of parsed.errors) add('package', 'error', 'plugin.yaml', e + typeNameMatch(e, pkg.manifest))
     return { findings, manifest: null, types: {}, fingerprint: fingerprintOf(pkg), pkg }
   }
   const { manifest, types } = parsed.value
@@ -84,6 +84,25 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...uiFindings(manifest, types, pkg))
   if (data) for (const p of sampleDataProblems(data, manifest, typesWithCore(types))) add('sample-data', 'error', 'sample', p)
   return { findings, manifest, types, fingerprint: fingerprintOf(pkg), pkg }
+}
+
+/**
+ * For the core's refusal of a type name (typeNameLayerProblem), which part of the name it matched: the core says
+ * only that the name carries the plugin's name or a layer word, and `cost_entry` in `fde-cost` left the FDE guessing.
+ * Mirrors the core's rule (words split on `_`, the id's words split on `-`); empty for any other message.
+ */
+export function typeNameMatch(message: string, manifestText: string): string {
+  const name = /^型の名前「([^」]+)」に(プラグインの名前|置き場所)/.exec(message)
+  if (!name) return ''
+  const words = name[1].split('_').filter(Boolean)
+  if (name[2] === 'プラグインの名前') {
+    const id = /^id:\s*([a-z0-9-]+)\s*$/m.exec(manifestText)?.[1] ?? ''
+    if (name[1] === id.replace(/-/g, '_')) return `（当たったところ: 型の名前がプラグインの id「${id}」と同じです）`
+    const hit = words.filter(w => id.split('-').includes(w))
+    return hit.length ? `（当たったところ: 「${hit.join('」「')}」がプラグインの id「${id}」の一部です）` : ''
+  }
+  const hit = words.filter(w => TYPE_LAYER_WORDS.includes(w))
+  return hit.length ? `（当たったところ: 「${hit.join('」「')}」は置き場所を表す言葉です。この言葉を外してください）` : ''
 }
 
 const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
@@ -203,8 +222,11 @@ export function uiCalls(file: string, text: string): UiCall[] {
     const start = (m.index ?? 0) + m[0].length
     const rest = text.slice(start, start + 2000)
     const q = /^(['"`])([^'"`]*)\1/.exec(rest)
-    // `fn.call(this, …)` (Function.prototype.call) is not a bridge call.
+    // `fn.call(this, …)` (Function.prototype.call) is not a bridge call; nor is `x.call(…)` on any receiver but `acb`
+    // with no quoted op (`Object.prototype.hasOwnProperty.call(TABLE, key)` in a screen that looks values up).
     if (!q && /^(this|null|undefined)\b/.test(rest)) continue
+    const receiver = /(?:([A-Za-z_$][\w$]*)|\S)\s*\.\s*$/.exec(text.slice(Math.max(0, (m.index ?? 0) - 80), m.index))
+    if (!q && receiver && receiver[1] !== 'acb') continue
     let depth = 0
     let end = rest.length
     for (let i = 0; i < rest.length; i++) {
@@ -217,6 +239,27 @@ export function uiCalls(file: string, text: string): UiCall[] {
     out.push({ file, line: text.slice(0, m.index).split('\n').length, op: q ? q[2] : null, args: rest.slice(q ? q[0].length : 0, end) })
   }
   return out
+}
+
+/**
+ * A screen that picks the op from a table (`acb.call(OPS[kind], …)`) declares the ops it may pick, in a comment
+ * anywhere in the file: `// acb-kit ops: records.query, records.act`. The declared ops are checked against the
+ * bridge instead of each call; without one, the calls the checker cannot read are mentioned once for the file.
+ */
+export const OPS_DECLARATION_RE = /acb-kit ops:\s*([a-z.]+(?:\s*,\s*[a-z.]+)*)/
+
+function unnamedOpFindings(file: string, text: string, lines: number[]): Finding[] {
+  const declared = OPS_DECLARATION_RE.exec(text)
+  if (declared) {
+    const line = text.slice(0, declared.index).split('\n').length
+    return declared[1].split(',').map(o => o.trim()).filter(o => !BRIDGE_OPS.includes(o))
+      .map(o => ({ rule: 'ui-op' as const, severity: 'error' as const, where: `${file}:${line}`, message: `宣言した「${o}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` }))
+  }
+  if (lines.length === 0) return []
+  return [{
+    rule: 'ui-op', severity: 'info', where: `${file}:${lines[0]}`,
+    message: `操作名が文字で書かれていない呼び出しが ${lines.length} か所あり（${lines.join('・')} 行目）、ここでは確かめられません（acb-kit test-ui で実際に呼んで確かめます）。表から引いているときは、ファイルに「// acb-kit ops: records.query, records.act」のように使う操作を書くと、その操作を確かめてこの案内は出なくなります`,
+  }]
 }
 
 const NETWORK_PATTERNS: Array<{ re: RegExp; what: string }> = [
@@ -273,12 +316,10 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     }
     // The kit's own bridge part defines `call`; it makes no call of its own.
     if (f.path === 'ui/acb-bridge.js') continue
+    const unnamed: number[] = []
     for (const c of uiCalls(f.path, code)) {
       const where = `${c.file}:${c.line}`
-      if (c.op === null) {
-        out.push({ rule: 'ui-op', severity: 'info', where, message: '操作名が文字で書かれていないため、ここでは確かめられません（acb-kit test-ui で実際に呼んで確かめます）' })
-        continue
-      }
+      if (c.op === null) { unnamed.push(c.line); continue }
       if (!BRIDGE_OPS.includes(c.op)) {
         out.push({ rule: 'ui-op', severity: 'error', where, message: `「${c.op}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })
         continue
@@ -308,6 +349,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         }
       }
     }
+    out.push(...unnamedOpFindings(f.path, text, unnamed))
   }
   return out
 }

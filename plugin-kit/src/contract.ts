@@ -21,6 +21,7 @@ export type { TypeDefinition, ActionDef, FieldDef, FieldKind } from '../../share
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE } from '../../shared/core/records'
 export { parseYamlLite } from '../../shared/core/yaml-lite'
+export { TYPE_LAYER_WORDS } from '../../shared/core/plugin-declaration-rules'
 export { canonicalJson } from '../../shared/core/fixed-content'
 export { pluginFingerprintV2, PLUGIN_SIGNATURE_FILE } from '../../shared/core/plugin-fingerprint'
 export { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION } from '../../shared/types/plugin-bridge'

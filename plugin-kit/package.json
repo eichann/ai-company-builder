@@ -9,7 +9,7 @@
   },
   "scripts": {
     "test": "tsx --test tests/*.test.ts",
-    "test:ui": "node bin/acb-kit.mjs test-ui sample/sample-corporate-sales@0.1.0 --data sample/sample-corporate-sales.sample.json",
+    "test:ui": "node bin/acb-kit.mjs test-ui sample/sample-corporate-sales@0.1.0 --data sample/sample-corporate-sales.sample.json && node bin/acb-kit.mjs test-ui sample/sample-team-requests@0.1.0 --data sample/sample-team-requests.sample.json",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
