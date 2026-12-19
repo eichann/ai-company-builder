@@ -8,12 +8,15 @@
  *   })
  *
  * `kit.open(label)` shows the first slot whose label contains `label` and returns the frame; `kit.calls()` is
- * every bridge call so far (op, ok, code); `kit.problems()` what the smoke test fails on.
+ * every bridge call so far (op, ok, code); `kit.problems()` what the smoke test fails on;
+ * `strayEmptyValues(await frame.locator('body').innerText())` each 「null」/「undefined」 the screen shows (the smoke
+ * test checks each screen as it first opens; call it after a click that changes what is shown).
  */
 import { test as base, expect, type FrameLocator, type Page } from '@playwright/test'
 import { loadPlugin } from '../src/load'
 import { startPreviewServer, type PreviewServer, type Slot } from '../src/preview-server'
 import type { BridgeLogEntry } from '../src/fake-bridge'
+export { strayEmptyValues } from '../src/screen-text'
 
 /** Codes that mean the screen called the bridge wrongly (never a business answer like NOT_ALLOWED). */
 export const CONTRACT_CODES = new Set(['PLUGIN_BRIDGE_REFUSED', 'UNKNOWN_OP', 'BAD_REQUEST'])

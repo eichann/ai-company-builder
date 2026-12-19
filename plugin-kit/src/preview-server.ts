@@ -32,10 +32,16 @@ export function slotsOf(loaded: Loaded): Slot[] {
   return out
 }
 
+/**
+ * The narrowest the screen's frame gets in the preview: about the app's tab area on a laptop. A narrower frame
+ * (it was ~500 px) made tables overflow in the preview that fit in the app; a wider window gives the frame the rest.
+ */
+export const FRAME_MIN_WIDTH = 800
+
 const HOST_PAGE = (title: string) => `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><title>${title} — 下見</title>
 <style>
-body{margin:0;font:14px/1.6 system-ui,sans-serif;display:grid;grid-template-columns:260px 1fr 320px;height:100vh;color:#222}
+body{margin:0;font:14px/1.6 system-ui,sans-serif;display:grid;grid-template-columns:220px minmax(${FRAME_MIN_WIDTH}px,1fr) 260px;height:100vh;color:#222;overflow-x:auto}
 nav,aside{overflow:auto;padding:12px;background:#f6f6f4;border-right:1px solid #ddd}aside{border-left:1px solid #ddd;border-right:0}
 button.slot{display:block;width:100%;text-align:left;margin:2px 0;padding:6px 8px;border:1px solid transparent;background:none;border-radius:6px;cursor:pointer}
 button.slot[aria-current=true]{background:#fff;border-color:#ccc}

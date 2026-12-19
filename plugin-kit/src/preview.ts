@@ -14,8 +14,12 @@ export function renderPreview(world: World): string {
   const { manifest, data } = world
   const lines: string[] = []
   const names = (ids: string[]) => (ids.length === 0 ? '（だれもいません）' : [...new Set(ids)].map(id => nameOf(data, id)).join('・'))
-  const whoWords = (who: string[], rec: Parameters<typeof holdersOf>[1]) =>
-    who.map(w => (w === 'ai' ? 'AI' : `${names(holdersOf(w, rec, data))}`)).join(' / ')
+  // Each person once, however many entries name them (a role holder who is also an admin is one person).
+  const whoWords = (who: string[], rec: Parameters<typeof holdersOf>[1]) => {
+    const people = who.filter(w => w !== 'ai').flatMap(w => holdersOf(w, rec, data))
+    const words = [...(people.length > 0 || !who.includes('ai') ? [names(people)] : []), ...(who.includes('ai') ? ['AI'] : [])]
+    return words.join(' / ')
+  }
 
   lines.push(`# ${manifest.label}（${manifest.id}@${manifest.version}）の下見`, '')
   lines.push(`見ている人: ${nameOf(data, data.viewer)}`)
@@ -29,7 +33,17 @@ export function renderPreview(world: World): string {
     if (!t || !manifest.types.includes(rec.type)) continue
     lines.push('', `## ${t.label}「${rec.title}」 — ${stateWord(t, rec.state)}`)
     if (Object.keys(t.actions).length === 0) { lines.push('流れのない型です（だれの番にもなりません）。'); continue }
-    if (t.final.includes(rec.state)) { lines.push('終わっています。だれの番でもありません。'); continue }
+    if (t.final.includes(rec.state)) {
+      // Done, but not frozen: what may still change it (reopen, a correction allowed in the final state) and who may.
+      const fixes = Object.values(t.actions).filter(a => (a.from ?? []).includes(rec.state) && a.who.some(w => w !== 'ai'))
+      if (fixes.length === 0) { lines.push('終わっています。だれの番でもなく、ここから動かす・直す操作もありません。'); continue }
+      lines.push('終わっています。だれの番でもありませんが、次の操作で動かす・直すことができます:')
+      for (const a of fixes) {
+        const what = a.to && a.to !== rec.state ? `→ ${stateWord(t, a.to)}` : '（状態は変わりません）'
+        lines.push(`- 「${a.label}」${what}${a.note === 'required' ? '（ひとことメモが要ります）' : ''}${a.via?.includes('plugin') ? '' : '（本体の画面から）'}: ${whoWords(a.who, rec)}`)
+      }
+      continue
+    }
     const here = Object.entries(t.actions).filter(([, a]) => fromStates(t, a.from).includes(rec.state))
     const steps = Object.values(manifest.steps).filter(s => s.for.type === rec.type && s.for.state === rec.state)
     if (aiTurnStates(t).has(rec.state)) {

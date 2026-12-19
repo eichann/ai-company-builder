@@ -12,7 +12,8 @@ async function load(notice) {
   const customer = links.find(l => l.name === 'customer' && l.record)
   const next = el('input', { 'aria-label': '次のアクション', value: record.fields.next_step || '' })
   const amount = el('input', { 'aria-label': '金額', type: 'number', value: record.fields.amount ?? '' })
-  app.replaceChildren(
+  // replaceChildren writes a null argument as the text 「null」: leave the absent parts out.
+  app.replaceChildren(...[
     notice ? el('p', { class: 'acb-muted', role: 'status' }, notice) : null,
     el('div', { class: 'acb-row' }, el('strong', {}, record.title), el('span', { class: 'acb-chip' }, stateLabel(record.state, STATE_LABELS))),
     customer ? el('p', { class: 'acb-muted' }, `顧客: ${customer.record.title}`) : null,
@@ -21,7 +22,8 @@ async function load(notice) {
       el('div', { class: 'acb-row' }, el('button', { class: 'acb-button', 'data-primary': true, onclick: () => setNext(record, next.value) }, '決める'))) : null,
     el('div', { class: 'acb-card' },
       el('label', {}, '金額（変えるときは承認のお願いになります）'), amount,
-      el('div', { class: 'acb-row' }, el('button', { class: 'acb-button', onclick: () => askAmount(record, Number(amount.value)) }, '承認を頼む'))))
+      el('div', { class: 'acb-row' }, el('button', { class: 'acb-button', onclick: () => askAmount(record, Number(amount.value)) }, '承認を頼む'))),
+  ].filter(Boolean))
 }
 
 async function setNext(record, text) {
