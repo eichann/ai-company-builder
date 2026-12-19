@@ -1,0 +1,49 @@
+# A business plugin for AI Company Builder
+
+This repository holds one business plugin: its record types, steps, roles, settings and screens.
+The core app is not changed here. The kit (`plugin-kit/` of the public core, version pinned in
+`.acb-core-ref`) checks and previews it.
+
+## Layout
+
+```
+<id>@<version>/            one folder per version; a released version (tagged) is never edited
+  plugin.yaml              id, version, contract: 2, types, uses (connector, operations), roles, settings, steps, ui
+  types/<name>.md          a record type: fields, links, states, actions (who, via, note, args)
+  steps/<name>.md          a step's procedure (what the AI does in that state)
+  ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit
+<id>.sample.json           the sample company: people, roles, settings, records (fictional names only)
+<id>@<version>.sample.json optional: a released version's own sample, kept when the current one moves on
+tests/ui/*.spec.ts         optional screen tests (Playwright, on the kit's fixtures)
+acb-kit.waivers.json       optional: warnings let through, each with its rule, location and reason
+.acb-core-ref              the core commit (40-character id) the kit is taken from
+```
+
+## Commands (from the core checkout)
+
+```bash
+node plugin-kit/bin/acb-kit.mjs check   <path>/<id>@<version> --strict   # CI: 0 errors and 0 warnings
+node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version>        # who acts next, what starts by itself
+node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version> --serve   # the screens in the app's frame
+node plugin-kit/bin/acb-kit.mjs test-ui <path>/<id>@<version> [--specs tests/ui]
+```
+
+## Rules
+
+- A screen talks only through `acb.call(op, args)`: `records.query`, `records.get`, `records.act`,
+  `approvals.request`, `ui.open`. No fetch, no outside URL, no inline script, no storage — the app's
+  frame refuses them and the checker fails on them.
+- A screen may run an action only if its type lists `plugin` in `via`; an operation only as an
+  approval request, and only if its use lists `plugin` in `via`.
+- Every state that is not final needs a way out; a state where the AI holds the turn needs an action a
+  person can take there that moves the record on (who: a person, via: screen or plugin, to: another state).
+- Every role the flow uses must have a holder in the sample company.
+- Settings are declared but the core does not read them yet: do not rely on a setting's value.
+- CI fails on warnings (「! 確かめる」) too. Fix a warning; only when it is accepted on purpose, add an entry to
+  `acb-kit.waivers.json` (`{ "<id>@<version>": [ { "rule": "…", "where": "…", "reason": "…" } ] }`, rule and where
+  exactly as the check prints `[rule] where`). The reason is required and printed on every run. An entry with no
+  reason, one that matches no warning any more, or one for an error fails the check. Never waive to get a PR green
+  without a reason the reviewer would accept.
+- To change a released version, copy the folder to a new version and change that.
+- Names in the sample company and the screens are fictional. Never put a real customer's or
+  member's name, an address or a key in this repository.
