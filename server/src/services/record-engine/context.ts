@@ -93,7 +93,8 @@ export function engineContext(deps: RecordEngineDeps) {
     if (!file) return
     // Facts by the machine, a few words by a person: no names in files (13.10) — the member's id.
     // The company's day, never the UTC day of `at` (before 9 a.m. in Japan that is yesterday, #766).
-    const day = companyDayOf(at, deps.timeZoneOf?.(member.companyId) ?? DEFAULT_COMPANY_TIME_ZONE) ?? at.slice(0, 10)
+    // A zone the runtime does not know falls back to the default zone's day, never to UTC's.
+    const day = companyDayOf(at, deps.timeZoneOf?.(member.companyId) ?? DEFAULT_COMPANY_TIME_ZONE) ?? companyDayOf(at, DEFAULT_COMPANY_TIME_ZONE) ?? at.slice(0, 10)
     const line = `${day} ${label}（${member.userId}${actor.kind === 'ai' ? '・AI 経由' : ''}）${note ? `：${note.slice(0, 200)}` : ''}`
     deps.files.appendHistoryLine(member.companyId, file.repo, file.path, line)
       .catch(err => logError('records', 'Writing the history line failed', err, { company: logId(member.companyId) }))

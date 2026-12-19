@@ -33,6 +33,14 @@ describe('出来事の日（時刻つきの記録から）', () => {
     expect(companyDateText('2026-12-19T23:30:00.000Z', TOKYO)).toBe('2026年12月20日')
   })
 
+  it('時刻帯の無い時刻は会社の時計で書いた時刻：書いたとおりの日（サーバーの時刻帯で読み直さない）', () => {
+    expect(companyDayOf('2026-12-20T08:30', TOKYO)).toBe('2026-12-20')
+    expect(companyDayOf('2026-12-19T23:30:00', TOKYO)).toBe('2026-12-19')
+    expect(companyDayOf('2026-12-20', TOKYO)).toBe('2026-12-20')
+    expect(companyDayOf('2026-02-30T10:00', TOKYO), 'a day that does not exist is not rolled over').toBeNull()
+    expect(companyDayOf('2026-02-30T10:00:00Z', TOKYO)).toBeNull()
+  })
+
   it('読めない時刻・知らない時刻帯は日付にしない（推さない）', () => {
     expect(companyDayOf('きのう', TOKYO)).toBeNull()
     expect(companyDayOf(MORNING, 'Mars/Olympus')).toBeNull()

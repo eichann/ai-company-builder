@@ -15,6 +15,10 @@ import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
 import { BasisFolds, ChangeSection, DuplicateCheck } from './ApprovalCardParts'
 import { SkillShareContent } from './ApprovalSkillParts'
+import { companyNow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../../shared/core/calendar'
+
+/** 「2026-12-20 08:30」 in the company's time (Japan, as the server: the app is not told the company's zone yet). */
+const companyTimeText = (at: string) => { const ms = Date.parse(at); return Number.isFinite(ms) ? companyNow(ms, DEFAULT_COMPANY_TIME_ZONE).replace('T', ' ') : '' }
 
 /** What the card says when a press's answer did not come (it never says 「開き直すと分かります」). */
 const PRESS_WORDS: Record<ApprovalPress, UnknownWords> = {
@@ -196,7 +200,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
           </span>
         </div>
         <p role="status" className={`mt-1 text-small ${pending ? 'text-text-muted' : 'text-text'}`}>{stateLine(view, names)}</p>
-        {!pending && view.state !== 'sent_back' && view.outcome && <p className="mt-0.5 text-caption font-normal text-text-subtle">{outcomeByText(view.outcome, names)}・{view.outcome.at.slice(0, 16).replace('T', ' ')}</p>}
+        {!pending && view.state !== 'sent_back' && view.outcome && <p className="mt-0.5 text-caption font-normal text-text-subtle">{outcomeByText(view.outcome, names)}・{companyTimeText(view.outcome.at)}</p>}
         {skillView ? <SkillShareContent view={skillView} /> : <>
           <ChangeSection view={view} />
           <BasisFolds view={view} names={names} />
