@@ -804,3 +804,94 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
     } finally { releaseBob() }
   })
 })
+
+/**
+ * The claim (実行の権利) is held only while its lease is unexpired and its generation is the run's — also when nobody
+ * claimed the run again (Codex on #1311, owner 2026-12-19). A late call of a holder whose lease ran out is refused with
+ * the plain `RUN_SUPERSEDED` (the app's "lost the claim": stop, do not finish again) and changes nothing: the run stays
+ * as an expiry leaves it, for the next claim (or a job's clock) to take over like any expired run.
+ */
+describe('実行の権利が切れた後は、だれも引き受け直していなくても受け取らない', () => {
+  const runRow = (runId: string) => db.prepare('SELECT state, generation, attempts, updated_at, closed_at FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, runId)
+
+  it('実行の権利が切れた後の完了は受け取らない', async () => {
+    const id = await preparingTask('眠っていた PC の完了')
+    const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
+    const before = runRow(run.id)
+    const entries = await ledger(id)
+    later(6 * MINUTE)
+    // Nobody claimed it again: still refused, done and failed alike, and nothing changes.
+    expect(await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    expect(await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'failed', failure: { class: 'temporary' } })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    expect(runRow(run.id)).toEqual(before)
+    expect(await ledger(id)).toEqual(entries)
+    // The run is as an expiry left it: the next claim takes it over (a new generation), and that one may finish.
+    const again = await claim('u-bob', id, 'device-aaaa')
+    expect(again).toMatchObject({ status: 200, body: { data: { run: { generation: 2 } } } })
+    expect((await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 2, outcome: 'done' })).body.data.run.state).toBe('done')
+  })
+
+  it('an operation still in flight when a late finish is refused is taken over as an expiry’s: it waits for a person', async () => {
+    const id = await preparingTask('送った答えを待つ間に切れた')
+    const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: 1 }
+    let answer!: (v: { status: number; body: unknown }) => void
+    const inFlight = services.aiRuns.keyed(caller, 'send-1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', () => new Promise(resolve => { answer = resolve }))
+    later(6 * MINUTE)
+    expect(await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    expect(await claim('u-bob', id, 'device-aaaa')).toMatchObject({ status: 409, body: { code: 'RUN_NEEDS_RECONCILE', run: { state: 'waiting_reconcile' } } })
+    answer({ status: 200, body: {} })
+    await inFlight
+  })
+
+  /**
+   * Every call of the service, sorted into the holder's (acting on the run under its claim: refused once the lease ran
+   * out) and the rest, each with why. A new call fails here until it is sorted — and a holder's gets a case below.
+   */
+  const NOT_THE_HOLDERS: Record<string, string> = {
+    claim: 'makes a claim (an expired run is taken over there)',
+    claimOccurrence: 'makes a claim',
+    claimOutsideWork: 'makes a claim',
+    retry: 'a person’s 「もう一度」 (an expired run may be given back)',
+    reconcile: 'a person says what happened outside',
+    reconcileFor: 'a person says what happened outside',
+    askedAgain: 'a person asks for the step anew',
+    list: 'reads',
+    get: 'reads',
+    claimedNow: 'asks whether a live claim holds',
+    stoppedOn: 'asks whether the run stopped',
+    runStopped: 'asks the emergency stop (the fence is asked first)',
+    routeRefusal: 'a token’s route scope (the fence is asked first)',
+  }
+  it('every call that acts under the claim refuses an expired, unreclaimed run (the list of paths)', async () => {
+    const id = await preparingTask('全部の経路で切れた権利を断る')
+    const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
+    const token = await runToken('u-bob', run)
+    const bob = { companyId: CO, userId: 'u-bob', role: 'member' as const }
+    later(6 * MINUTE)
+    const holders: Record<string, () => Promise<unknown>> = {
+      renew: async () => (await session('u-bob', 'POST', `/ai-runs/${run.id}/renew`, { generation: 1 })).body.code,
+      finish: async () => {
+        const codes = [
+          (await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })).body.code,
+          (await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'failed', failure: { class: 'permission' } })).body.code,
+        ]
+        return codes.every(c => c === 'RUN_SUPERSEDED') ? 'RUN_SUPERSEDED' : codes
+      },
+      bindable: async () => (await session('u-bob', 'POST', '/me/record-tokens', { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: run.id, generation: 1 } })).body.code,
+      fence: async () => (await ai(token, 'POST', `/item/${id}/actions/set_tags`, { expectedVersion: 1, args: { tags: ['遅い'] } })).body.code,
+      writeFence: async () => services.aiRuns.writeFence(bob, { id: run.id, generation: 1 })?.code,
+      keyed: async () => {
+        let sent = 0
+        const a = await services.aiRuns.keyed({ ...bob, runId: run.id, generation: 1 }, 'late-1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sent++; return { status: 200, body: {} } })
+        return sent === 0 ? (a.body as Json).code : 'sent'
+      },
+    }
+    expect(Object.keys(services.aiRuns).sort()).toEqual([...Object.keys(holders), ...Object.keys(NOT_THE_HOLDERS)].sort())
+    const entries = await ledger(id)
+    const before = runRow(run.id)
+    for (const [path, act] of Object.entries(holders)) expect([path, await act()]).toEqual([path, 'RUN_SUPERSEDED'])
+    expect(runRow(run.id)).toEqual(before)
+    expect(await ledger(id)).toEqual(entries)
+  })
+})
