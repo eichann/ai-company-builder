@@ -45,6 +45,8 @@ import {
   type BrokerServiceInfo,
 } from '../../shared/core/key-broker'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import type { AgentToolEvent, GuardReason, ToolDecision } from '../../shared/types/agent-events'
 import type { BrokerKeyRepository } from '../ports/key-broker'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
@@ -70,8 +72,12 @@ export interface BrokerRelayDeps {
   maxRequestBytes: number
   headersTimeoutMs: number
   log?: Pick<SafeLog, 'warn'>
-  /** The emergency stop (M2, agent-stop.md): the whole AI of this company is stopped → every call is refused. */
-  companyStopped?: (companyId: string) => boolean
+  /**
+   * The emergency stop in force for the token's member (the company's and their own, merged: `agentStops.policyFor`).
+   * Asked through the one judgement (`aiStopCovers`, path `key-broker`) right after the token, and again right before
+   * the call leaves; covered → 403 `ACB_STOPPED`, nothing forwarded.
+   */
+  aiStops: (who: { companyId: string; userId: string }) => AgentStopPolicy
   /**
    * A connection managed by a connector plugin (plugins.md "The relay and a
    * managed connection"): null = not managed. Asked on every call.
@@ -519,7 +525,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
           return tokenRefusal(held.reason, req.service, req.service)
         }
         meta.who = held.who
-        if (deps.companyStopped?.(held.who.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。')
+        if (aiStopCovers(deps.aiStops(held.who), 'key-broker')) return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS)
         const r = await person.relay({ who: held.who, method: req.method, rawPath, query, headers: req.headers, body: req.body, signal: req.signal })
         meta.host = r.host
         meta.path = r.path
@@ -545,7 +551,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       const grant = checked.grant
       meta.grant = grant
       if (!builtin && !relay) return unknownService()
-      if (deps.companyStopped?.(grant.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', grant)
+      if (aiStopCovers(deps.aiStops(grant), 'key-broker')) return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS, grant)
       if (relay) {
         // The service's own header must carry this token (in its format) or be absent: anything else may be a real key.
         const own = req.headers.filter(([n]) => n === relay.header).map(([, v]) => relayCredentialOf(relay.format, v))
@@ -715,12 +721,12 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
 
       // 4b. Decided again right before it is forwarded: reading the body and the key waited, and meanwhile the member
       // may have been taken off the key (所属, a group, by name), the token revoked, the key stopped or replaced, its
-      // limits narrowed (destinations, models, caps, read-only), or the company stopped. Only the same key, still the
+      // limits narrowed (destinations, models, caps, read-only), or the AI stopped (the company's or the member's own stop). Only the same key, still the
       // member's, within its limits now, to the same host, goes.
       const again = brokerTokens.validate(token, req.service)
       if (!again.ok) return tokenRefusal(again.reason, target.label, req.service)
       if (again.grant.keyId !== grant.keyId) return tokenRefusal('no-key', target.label, req.service)
-      if (deps.companyStopped?.(grant.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', grant)
+      if (aiStopCovers(deps.aiStops(grant), 'key-broker')) return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS, grant)
       const now = limits(again.grant, 'again', model, unreadable)
       if ('refusal' in now) return now.refusal
       if (now.host !== host) return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵の送り先が変わりました。もう一度送ってください。', grant)
@@ -739,7 +745,15 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         allowPrivateHosts: keyBroker.internalHosts(grant.companyId),
         signal: AbortSignal.any([req.signal, timeout]),
         headersTimeoutMs: deps.headersTimeoutMs,
+        // The stop once more after the host was resolved, right before the request is created.
+        beforeRequest: () => (aiStopCovers(deps.aiStops(grant), 'key-broker') ? 'ai-stopped' : null),
       })
+      if (!result.ok && result.reason === 'stopped') {
+        // Nothing left ACB: the request counted for today's caps above is given back.
+        brokerKeys.addUsage(grant.companyId, grant.keyId, grant.userId, day, -1, 0)
+        meta.forwarded = false
+        return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS, grant)
+      }
       if (!result.ok) {
         if (tooLarge) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
         log.warn('broker', 'relay: upstream failed', { service: logId(req.service), reason: logCode(result.reason) })
