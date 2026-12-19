@@ -16,8 +16,10 @@ export const STOP_TOOL_LABELS: Record<AgentStopToolKind, string> = {
 export const STOP_TOOL_HELP: Record<AgentStopToolKind, string> = {
   command: 'AI がパソコンでコマンド（プログラム）を動かすこと',
   write: 'AI がファイルを作る・書き換えること',
-  web: 'AI が Web のページを読む・検索すること',
-  'mcp-external': 'AI が外部のサービスにつながる道具を使うこと',
+  // Either kind also stops what the AI reaches outside through the server (F3, 12/18): the company's keys (AI
+  // services and other APIs), Google with the member's permission, and the connected services' operations.
+  web: 'AI が Web のページを読む・検索すること。会社の鍵や Google・つなぎ先を通して外のサービスを使うことも止まります',
+  'mcp-external': 'AI が外部のサービスにつながる道具を使うこと。会社の鍵や Google・つなぎ先を通して外のサービスを使うことも止まります',
 }
 
 /** Who a stop applies to, in a sentence part: 「全員」 / 「山田さん」. */
@@ -50,7 +52,9 @@ export function stopScopeLabel(entry: Pick<AgentStopEntry, 'userId' | 'userName'
 export function stopEffect(tool: AgentStopToolKind | null): string {
   return tool === null
     ? '動いている AI の会話はその場で止まり、新しく相談を始めることもできなくなります。'
-    : `AI が「${STOP_TOOL_LABELS[tool]}」をしようとすると断られます（Codex では会話ごと止まります）。ほかの操作はそのまま使えます。`
+    : tool === 'web' || tool === 'mcp-external'
+      ? `AI が「${STOP_TOOL_LABELS[tool]}」をしようとすると断られます（Codex では会話ごと止まります）。会社の鍵や Google・つなぎ先を通して外のサービスを使うことも止まります。`
+      : `AI が「${STOP_TOOL_LABELS[tool]}」をしようとすると断られます（Codex では会話ごと止まります）。ほかの操作はそのまま使えます。`
 }
 
 export const STOP_LIMITS =
