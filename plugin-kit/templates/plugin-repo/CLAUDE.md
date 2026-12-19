@@ -12,7 +12,9 @@ The core app is not changed here. The kit (`plugin-kit/` of the public core, ver
   types/<name>.md          a record type: fields, links, states, actions (who, via, note, args)
   steps/<name>.md          a step's procedure (what the AI does in that state)
   ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit
-<id>.sample.json           the sample company: people, roles, settings, records (fictional names only)
+<id>.sample.json           the sample company: people, roles, settings, records (fictional names only);
+                           its "real" section makes it a test company on the real server (below)
+connectors/<id>@<version>/ the connector's package the test company installs (a copy; never released from here)
 <id>@<version>.sample.json optional: a released version's own sample, kept when the current one moves on
 tests/ui/*.spec.ts         optional screen tests (Playwright, on the kit's fixtures)
 acb-kit.waivers.json       optional: warnings let through, each with its rule, location and reason
@@ -26,7 +28,16 @@ node plugin-kit/bin/acb-kit.mjs check   <path>/<id>@<version> --strict   # CI: 0
 node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version>        # who acts next, what starts by itself
 node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version> --serve   # the screens in the app's frame
 node plugin-kit/bin/acb-kit.mjs test-ui <path>/<id>@<version> [--specs tests/ui]
+node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version> --real   # a test company on the core's real server
+node plugin-kit/bin/acb-kit.mjs real call <person> <METHOD> <path> [json]  # as that person: {company}, {record:<sample id>}
+node plugin-kit/bin/acb-kit.mjs real sink POST /__fake/faults '{"dropAnswerAfterWrite":1}'  # the practice outside service
+node plugin-kit/bin/acb-kit.mjs real reset                        # back to the start (seconds)
 ```
+
+The fake bridge (`preview --serve`, `test-ui`) is for how screens look. Whether people may see, act and approve,
+and what reaches the outside service, is decided by the core: check it with `preview --real` before calling a change
+done. The test company is made from the sample (`"real": { "connector", "audience", "outsidePeople" }`); its records
+come in through the server's own import of the practice copy, and nothing leaves the machine.
 
 ## Rules
 

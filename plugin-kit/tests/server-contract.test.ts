@@ -7,7 +7,7 @@
  * Excluded from the kit's tsc (it reaches into server/src, whose types pull the server's dependencies); tsx runs it.
  */
 import { strict as assert } from 'node:assert'
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -92,4 +92,10 @@ test('the server shelf reads the kit sample as the kit does', async () => {
     assert.deepEqual(Object.keys(p.types).sort(), Object.keys(check.pkg.types).sort())
     assert.deepEqual([...p.ui].sort(), check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => f.path).sort())
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('the kit sample\'s connector is the server tests\' sample-hub, byte for byte (the test company installs it)', () => {
+  const kit = join(SAMPLE_DIR, '..', 'connectors', 'sample-hub@0.1.0', 'plugin.yaml')
+  const server = join(SAMPLE_DIR, '..', '..', '..', 'server', 'tests', 'fixtures', 'plugins', 'sample-hub', 'plugin.yaml')
+  assert.equal(readFileSync(kit, 'utf8'), readFileSync(server, 'utf8'))
 })

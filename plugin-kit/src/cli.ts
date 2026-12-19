@@ -5,19 +5,27 @@
  *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github] [--waivers f]
  *                                                    (warnings accepted in writing: acb-kit.waivers.json, waivers.ts)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
+ *   acb-kit preview <version folder> --real [--data f] [--home d]
+ *                                                    a disposable test company on the core's real server (src/real/)
+ *   acb-kit real reset [--home d]                      back to the test company's start (a few seconds)
+ *   acb-kit real call <person> <METHOD> <path> [json] [--home d]   a request as that person ({company}, {record:<id>} …)
+ *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
  *   acb-kit test-ui <version folder> --data f [--specs dir]
  *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkFolder, type Finding } from './checker'
 import { createPlugin, syncParts } from './create'
 import { loadPlugin } from './load'
 import { renderPreview } from './preview'
 import { startPreviewServer } from './preview-server'
+import { controlCall, openControl } from './real/control'
+import { startRealWorld } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -30,7 +38,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['data', 'dir', 'label', 'port', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['data', 'dir', 'home', 'label', 'port', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -73,6 +81,46 @@ function printWaived(waived: Waived[], github: boolean): void {
   }
 }
 
+/** Where a test company lives between commands (default: .acb-kit/real in the current folder). */
+const homeOf = (given: string | true | undefined) => resolve(typeof given === 'string' ? given : join('.acb-kit', 'real'))
+
+/**
+ * Empty a test company's folder before use or after: only a folder the kit made (it holds `secrets/kek`), or one that
+ * does not exist or is empty. Never the home folder, the current folder or one above it.
+ */
+function clearHome(home: string): void {
+  if (!existsSync(home)) return
+  const above = (a: string, b: string) => b === a || b.startsWith(a.endsWith(sep) ? a : a + sep)
+  if (above(home, process.cwd()) || above(home, homedir())) throw new Error(`${home} は消せません（テスト会社の置き場には新しいフォルダを選んでください）`)
+  if (readdirSync(home).length > 0 && !existsSync(join(home, 'secrets', 'kek'))) throw new Error(`${home} はテスト会社の置き場ではありません（中身を消さないため止めました）`)
+  rmSync(home, { recursive: true, force: true })
+}
+
+async function previewReal(dir: string, data: string, home: string): Promise<number> {
+  clearHome(home)
+  console.log('テスト会社を作っています（本物のサーバー・練習用のつなぎ先。外には出ません）…')
+  const w = await startRealWorld({ pluginDir: dir, fixturePath: data, home, log: l => console.log(`  ${l}`) })
+  const people = Object.keys(w.userIds)
+  const control = await openControl(w, people)
+  console.log([
+    '',
+    `テスト会社: ${w.base}  （サインインは ${join(home, 'secrets', 'accounts.json')}）`,
+    `人: ${people.join(', ')}`,
+    `記録: ${Object.keys(w.recordIds).join(', ')}`,
+    ...w.notes.map(n => `・ ${n}`),
+    '',
+    '別の端末から:',
+    `  acb-kit real call u-tamura POST /api/companies/{company}/records/query '{"type":"deal"}'`,
+    '  acb-kit real reset          （最初の状態に戻す）',
+    '止めるときは Ctrl+C（データは消します）',
+  ].join('\n'))
+  await new Promise<void>(r => { process.once('SIGINT', () => r()); process.once('SIGTERM', () => r()) })
+  await control.close()
+  await w.close()
+  clearHome(home)
+  return 0
+}
+
 async function main(): Promise<number> {
   const [cmd, ...rest] = process.argv.slice(2)
   const { pos, flags } = parseArgs(rest)
@@ -106,6 +154,7 @@ async function main(): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit preview <版のフォルダ> [--data 見本.json] [--serve]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      if (flags.real) return previewReal(pos[0], data, homeOf(flags.home))
       const loaded = loadPlugin(pos[0], data)
       console.log(renderPreview(loaded.world))
       if (!flags.serve) return 0
@@ -126,13 +175,24 @@ async function main(): Promise<number> {
       })
       return r.status ?? 1
     }
+    case 'real': {
+      const home = homeOf(flags.home)
+      const parse = (t: string | undefined) => (t === undefined ? undefined : JSON.parse(t))
+      let out: unknown
+      if (pos[0] === 'reset') out = await controlCall(home, '/reset', {})
+      else if (pos[0] === 'call' && pos[3]) out = await controlCall(home, '/call', { as: pos[1], method: pos[2], path: pos[3], body: parse(pos[4]) })
+      else if (pos[0] === 'sink' && pos[2]) out = await controlCall(home, '/sink', { method: pos[1], path: pos[2], body: parse(pos[3]) })
+      else { console.error('使い方: acb-kit real reset | call <人> <METHOD> <path> [json] | sink <METHOD> <path> [json]  [--home フォルダ]'); return 2 }
+      console.log(JSON.stringify(out, null, 2))
+      return 0
+    }
     case 'sync-parts': {
       if (!pos[0]) { console.error('使い方: acb-kit sync-parts <版のフォルダ>'); return 2 }
       console.log(syncParts(pos[0]).join('\n'))
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview | test-ui | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | test-ui | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }

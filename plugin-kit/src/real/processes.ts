@@ -1,0 +1,117 @@
+/**
+ * The two processes of a test company: the core's real server (`server/src/index.ts`, unchanged, run with tsx like
+ * `pnpm dev:server`) and the practice copy of the outside service (the sink: the core's fake HubSpot,
+ * `server/tests/fakes/hubspot/serve.ts`). Both are started as separate processes from the core checkout the kit
+ * lives in; the kit imports neither (tests/boundary.test.ts).
+ *
+ * The server is started with `outside-guard.mjs` loaded first: it can reach this machine only. Its outside service
+ * is redirected to the sink by the core's own staging switch (`ACB_ALLOW_FAKE_UPSTREAMS`, local PUBLIC_URL only).
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createServer } from 'node:net'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+export const CORE = resolve(KIT, '..')
+const SERVER_DIR = join(CORE, 'server')
+const GUARD = join(KIT, 'src', 'real', 'outside-guard.mjs')
+
+export async function freePort(): Promise<number> {
+  return new Promise((ok, fail) => {
+    const s = createServer()
+    s.once('error', fail)
+    s.listen(0, '127.0.0.1', () => {
+      const port = (s.address() as { port: number }).port
+      s.close(() => ok(port))
+    })
+  })
+}
+
+export interface Running {
+  child: ChildProcess
+  /** Lines the process wrote (stdout and stderr), kept for a failure's report. */
+  log: string[]
+  stop(): Promise<void>
+}
+
+function run(args: string[], env: NodeJS.ProcessEnv, cwd: string): Running {
+  const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const log: string[] = []
+  const take = (b: Buffer) => { for (const line of b.toString('utf8').split('\n')) if (line) log.push(line) }
+  child.stdout?.on('data', take)
+  child.stderr?.on('data', take)
+  const exited = new Promise<void>(r => child.once('exit', () => r()))
+  return {
+    child,
+    log,
+    async stop() {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      child.kill('SIGTERM')
+      const t = setTimeout(() => child.kill('SIGKILL'), 5000)
+      await exited
+      clearTimeout(t)
+    },
+  }
+}
+
+async function waitFor(what: string, p: Running, ready: () => Promise<boolean>, ms = 30_000): Promise<void> {
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    if (p.child.exitCode !== null) throw new Error(`${what}が止まりました:\n${p.log.slice(-20).join('\n')}`)
+    if (await ready().catch(() => false)) return
+    await new Promise(r => setTimeout(r, 100))
+  }
+  await p.stop()
+  throw new Error(`${what}が ${ms / 1000} 秒で起動しませんでした:\n${p.log.slice(-20).join('\n')}`)
+}
+
+/** Only what the server needs; never the caller's whole environment (a real key or a production setting). */
+function baseEnv(): NodeJS.ProcessEnv {
+  const keep = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'SystemRoot']
+  return Object.fromEntries(keep.filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]))
+}
+
+export interface ServerSettings {
+  port: number
+  dataDir: string
+  shelfDir: string
+  kekFile: string
+  authSecret: string
+  sinkUrl: string
+}
+
+export async function startServer(s: ServerSettings): Promise<Running> {
+  const base = `http://127.0.0.1:${s.port}`
+  const p = run(['--import', GUARD, '--import', 'tsx', 'src/index.ts'], {
+    ...baseEnv(),
+    NODE_ENV: 'development',
+    PORT: String(s.port),
+    PUBLIC_URL: base,
+    AUTH_SECRET: s.authSecret,
+    DATA_DIR: s.dataDir,
+    REPOS_DIR: join(s.dataDir, 'repos'),
+    PLUGINS_DIR: s.shelfDir,
+    BROKER_KEK_FILE: s.kekFile,
+    BROKER_KEY_CHECK: 'off',
+    PUSH_MIN_FREE_DISK: '1MB',
+    ACB_ALLOW_FAKE_UPSTREAMS: '1',
+    ACB_FAKE_HUBSPOT_URL: s.sinkUrl,
+  }, SERVER_DIR)
+  // Ready when it answers and its plugin shelf is read (the shelf loads after the server starts listening).
+  await waitFor('テスト会社のサーバー', p, async () => p.log.some(l => l.startsWith('Plugin shelf:')) && (await fetch(`${base}/api/config`)).ok)
+  return p
+}
+
+export async function startSink(seedFile: string, key: string): Promise<Running & { url: string }> {
+  const p = run(['--import', 'tsx', 'tests/fakes/hubspot/serve.ts'], {
+    ...baseEnv(), NODE_ENV: 'development', FAKE_HUBSPOT_PORT: '0', FAKE_HUBSPOT_KEY: key, FAKE_HUBSPOT_SEED_FILE: seedFile,
+  }, SERVER_DIR)
+  let url = ''
+  await waitFor('練習用の受け皿', p, async () => {
+    const m = p.log.map(l => /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(l)).find(Boolean)
+    if (m) url = m[1]
+    return url !== ''
+  })
+  return Object.assign(p, { url })
+}

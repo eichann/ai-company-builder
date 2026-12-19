@@ -454,12 +454,20 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
       return c.json({ ok: true })
     })
     app.post('/__fake/faults', async c => {
-      const body = await c.req.json().catch(() => ({})) as { delayMs?: number; failNext?: number; failStatus?: number; dropAnswerAfterWrite?: number; reset?: boolean }
+      const body = await c.req.json().catch(() => ({})) as { delayMs?: number; failNext?: number; failStatus?: number; failNextWrite?: number; dropAnswerAfterWrite?: number; reset?: boolean }
       if (body.reset) faults.reset()
       if (typeof body.delayMs === 'number') faults.delayMs = body.delayMs
       if (typeof body.failNext === 'number') faults.failNext(body.failNext, body.failStatus)
+      if (typeof body.failNextWrite === 'number') faults.failNextWrite(body.failNextWrite, body.failStatus)
       if (typeof body.dropAnswerAfterWrite === 'number') faults.dropAnswerAfterWrite(body.dropAnswerAfterWrite)
       return c.json({ ok: true })
+    })
+    // What arrived (method, path, status; the control routes themselves are left out) and a deal as it is now:
+    // the plugin kit's acceptance cases count the writes that reached the practice copy.
+    app.get('/__fake/requests', c => c.json({ requests: requests.filter(r => !r.path.startsWith('/__fake/')) }))
+    app.get('/__fake/deals/:id', c => {
+      const d = deals.get(c.req.param('id'))
+      return d ? c.json({ id: d.id, properties: d.properties, archived: d.archived }) : c.json({ error: 'not found' }, 404)
     })
   }
 

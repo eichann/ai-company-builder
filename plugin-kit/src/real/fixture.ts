@@ -1,0 +1,157 @@
+/**
+ * The test company's fixture: the plugin's sample company (`<id>.sample.json`: people, roles, records) plus its
+ * `real` section, what a real server needs beyond the fake bridge:
+ *
+ * ```json
+ * "real": {
+ *   "connector": "connectors/sample-hub@0.1.0",            // the connector's package folder, from the fixture's folder
+ *   "audience": ["u-tamura", "u-ogawa"],                    // 「見られる人」: who sees the plugin's records (absent: everyone)
+ *   "outsidePeople": { "owners": { "75123001": "u-tamura" } } // the mapping's people tables: outside id → person
+ * }
+ * ```
+ *
+ * The outside service starts with the sample's records written back through the plugin's recommended mapping
+ * (`mapping.yaml`), so the records are made by the server's own import, as in a company. One source of the data:
+ * the records in the sample; the outside copy is derived from them.
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { parseYamlLite } from '../contract'
+import { loadSampleData, type SampleData, type SampleRecord } from '../sample-data'
+
+export interface RealSection {
+  connector: string
+  audience?: string[]
+  outsidePeople?: Record<string, Record<string, string>>
+}
+
+export interface Fixture {
+  data: SampleData & { real: RealSection }
+  /** The connector's package folder (absolute). */
+  connectorDir: string
+}
+
+export function loadFixture(path: string): Fixture {
+  const data = loadSampleData(path) as SampleData & { real?: RealSection }
+  const real = data.real
+  const problems: string[] = []
+  if (!real || typeof real !== 'object') throw new Error(`${path}: 本物のサーバーで動かすには "real" の欄が要ります（connector）`)
+  if (typeof real.connector !== 'string' || !/^(?:[A-Za-z0-9_.-]+\/)*[a-z][a-z0-9-]*@\d+\.\d+\.\d+$/.test(real.connector) || real.connector.split('/').includes('..')) {
+    problems.push('real.connector は見本データのフォルダから見たつなぎ先の版のフォルダ（例: connectors/sample-hub@0.1.0）です')
+  }
+  const people = new Set(data.people.map(p => p.id))
+  if (real.audience !== undefined && (!Array.isArray(real.audience) || real.audience.length === 0)) problems.push('real.audience は人の id の並び（1人以上）です')
+  for (const r of real.audience ?? []) if (!people.has(r)) problems.push(`real.audience の「${r}」は people にいません`)
+  for (const [table, rows] of Object.entries(real.outsidePeople ?? {})) {
+    for (const [outside, person] of Object.entries(rows)) {
+      if (!/^\d{1,20}$/.test(outside)) problems.push(`real.outsidePeople.${table} の「${outside}」は外の id（数字）です`)
+      if (!people.has(person)) problems.push(`real.outsidePeople.${table} の「${person}」は people にいません`)
+    }
+  }
+  const connectorDir = resolve(dirname(path), real.connector ?? '')
+  if (real.connector && !existsSync(join(connectorDir, 'plugin.yaml'))) problems.push(`つなぎ先の包み ${real.connector} がありません`)
+  if (problems.length) throw new Error([`${path}:`, ...problems.map(p => `- ${p}`)].join('\n'))
+  return { data: data as Fixture['data'], connectorDir }
+}
+
+type Map = Record<string, unknown>
+const isMap = (v: unknown): v is Map => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** The practice HubSpot's starting data (its `Seed`), from the sample's records and the plugin's mapping. */
+export interface SinkSeed {
+  owners: Array<{ id: string; email: string; firstName: string; lastName: string; userId: number }>
+  companies: Array<{ id: string; properties: Record<string, string> }>
+  deals: Array<{ id: string; properties: Record<string, string>; companyIds: string[] }>
+  contacts: []
+}
+
+/** Outside id of each sample record that went out (record id → outside id), and the seed. */
+export function sinkSeed(fixture: Fixture, mappingText: string, objects: Record<string, string>): { seed: SinkSeed; outsideIds: Record<string, string> } {
+  const parsed = parseYamlLite(mappingText)
+  if (!parsed.ok) throw new Error(`mapping.yaml を読めません（${parsed.line} 行目）: ${parsed.error}`)
+  const mapping = parsed.value as Map
+  const { data } = fixture
+  const tables = fixture.data.real.outsidePeople ?? {}
+  const outsideIds: Record<string, string> = {}
+  const name = (id: string) => data.people.find(p => p.id === id)?.name ?? id
+
+  const owners: SinkSeed['owners'] = []
+  for (const rows of Object.values(tables)) {
+    for (const [outside, person] of Object.entries(rows)) {
+      if (!owners.some(o => o.id === outside)) owners.push({ id: outside, email: `${person.toLowerCase()}@example.invalid`, firstName: name(person), lastName: '', userId: 9_000_000 + owners.length })
+    }
+  }
+
+  /** ACB value → the outside property's value, through the field's rule (values, people) — the import's inverse. */
+  const outsideValue = (rule: Map, v: unknown): string | null => {
+    if (v === null || v === undefined) return null
+    if (isMap(rule.values)) {
+      const hit = Object.entries(rule.values).find(([, acb]) => acb === v)
+      return hit ? hit[0] : null
+    }
+    if (typeof rule.people === 'string') {
+      const hit = Object.entries(tables[rule.people] ?? {}).find(([, person]) => person === v)
+      return hit ? hit[0] : null
+    }
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return `${v}T00:00:00.000Z`
+    return String(v)
+  }
+  const propertiesOf = (rec: SampleRecord, section: Map): Record<string, string> => {
+    const out: Record<string, string> = {}
+    for (const [field, rule] of Object.entries(isMap(section.fields) ? section.fields : {})) {
+      if (!isMap(rule) || typeof rule.from !== 'string') continue
+      const v = field === 'title' ? rec.title : rec.fields?.[field]
+      const o = outsideValue(rule, v)
+      if (o !== null) out[rule.from] = o
+    }
+    return out
+  }
+
+  // Only the objects the practice HubSpot knows: companies first (deals link to them).
+  const recordsOf = (object: string) => {
+    const type = objects[object]
+    return type ? data.records.filter(r => r.type === type) : []
+  }
+  const companies: SinkSeed['companies'] = []
+  const companySection = isMap(mapping.company) ? mapping.company : null
+  if (companySection) {
+    recordsOf('company').forEach((rec, i) => {
+      const id = String(2_000_000_001 + i)
+      outsideIds[rec.id] = id
+      companies.push({ id, properties: propertiesOf(rec, companySection) })
+    })
+  }
+  const deals: SinkSeed['deals'] = []
+  const dealSection = isMap(mapping.deal) ? mapping.deal : null
+  if (dealSection) {
+    recordsOf('deal').forEach((rec, i) => {
+      const id = String(1_000_000_001 + i)
+      outsideIds[rec.id] = id
+      const companyIds: string[] = []
+      for (const [link, rule] of Object.entries(isMap(dealSection.links) ? dealSection.links : {})) {
+        if (!isMap(rule) || rule.from_association !== 'companies') continue
+        const target = rec.links?.[link]
+        for (const t of target === undefined ? [] : Array.isArray(target) ? target : [target]) if (outsideIds[t]) companyIds.push(outsideIds[t])
+      }
+      deals.push({ id, properties: { pipeline: 'default', dealstage: 'appointmentscheduled', ...propertiesOf(rec, dealSection) }, companyIds })
+    })
+  }
+  return { seed: { owners, companies, deals, contacts: [] }, outsideIds }
+}
+
+/** The mapping text with the fixture's people tables, people named by their member ids in this company. */
+export function mappingWithPeople(text: string, tables: Record<string, Record<string, string>>, userIdOf: (person: string) => string): string {
+  if (Object.keys(tables).length === 0) return text
+  if (/^people:/m.test(text)) throw new Error('mapping.yaml に people: があります。会社の人は見本データの real.outsidePeople に書いてください')
+  const lines = ['people:']
+  for (const [table, rows] of Object.entries(tables)) {
+    lines.push(`  ${table}:`)
+    for (const [outside, person] of Object.entries(rows)) lines.push(`    "${outside}": ${userIdOf(person)}`)
+  }
+  return `${text.replace(/\n*$/, '\n')}${lines.join('\n')}\n`
+}
+
+export const mappingOf = (pluginDir: string): string | null => {
+  const p = join(pluginDir, 'mapping.yaml')
+  return existsSync(p) ? readFileSync(p, 'utf8') : null
+}
