@@ -7,13 +7,11 @@
  * the mail. A draft's body may state only what was already said with the counterpart in the same thread and facts about
  * the counterpart itself (`sayable`); anything uncertain is 「確かめてから」 (`outside: 'confirm'`).
  */
+import type { ReplyContextKind } from '../core/reply-context'
+export { REPLY_CONTEXT_KINDS, type ReplyContextKind } from '../core/reply-context'
 
 /** Limits of one look-up: items and characters (titles and facts together). */
 export const REPLY_CONTEXT_LIMITS = { items: 20, chars: 8000 } as const
-
-/** What an item is. The order of a look-up's answer follows this list. */
-export const REPLY_CONTEXT_KINDS = ['counterpart', 'bundle', 'task', 'decision', 'meeting', 'exchange'] as const
-export type ReplyContextKind = typeof REPLY_CONTEXT_KINDS[number]
 
 /**
  * How an item may be used in a mail:
