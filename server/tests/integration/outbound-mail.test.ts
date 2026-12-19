@@ -19,6 +19,7 @@
  * - no access or refresh token in any answer, log line or table; no subject, body or address
  *   in any log line.
  */
+import { openChatReplyToSend, openMailToSend, type ChatReplyToSend, type MailToSend } from '../../src/services/approved-content'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chmodSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -805,6 +806,20 @@ describe('返事を待つ: a new mail we send first waits for their answer (outb
     expect(stateOf(d.id).state).toBe('draft')
   })
 
+  it('Gmail が送信を断っても、件名・本文・宛先は全社共通のログに出ない（#1278）— 出るのは決まった文と id とコードだけ', async () => {
+    const SUBJECT = '値上げのご相談ZQX1278'
+    const BODY = '社外秘の見積もり本文ZQX1278'
+    const d = await draft({ subject: SUBJECT, body: BODY })
+    const from = logLines.length
+    const sentBefore = sentCount()
+    google.faults.failOn('/gmail/v1/users', 1, 403, 'insufficientPermissions')
+    await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })
+    expect(sentCount()).toBe(sentBefore)
+    const lines = logLines.slice(from).join('\n')
+    expect(lines).toMatch(/\[google\] call refused: no error object .*status=403 reason=insufficientPermissions/)
+    for (const marker of [SUBJECT, BODY, GOOGLE_SEED.customerSuzuki, 'suzuki@']) expect(lines, marker).not.toContain(marker)
+  })
+
   it('nothing waits when the send fails', async () => {
     const d = await draft({ expectsReply: true })
     const before = requestCount()
@@ -1485,7 +1500,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   // The service with its awaits (the sender's account, the recipients' source, Gmail) held open on
   // purpose, on the same database as the routes: each race happens in a fixed order. Every point stops
   // before its port answers (tests/helpers/hold.ts `stopBefore` / `pass`).
-  const { held, pass, stopBefore } = holdPoints<'sender' | 'contacts' | 'send' | 'replier' | 'post' | 'posted'>()
+  const { held, pass, stopBefore } = holdPoints<'sender' | 'contacts' | 'send' | 'replier' | 'post' | 'answer' | 'posted'>()
   const posted: string[] = []
   /** How Slack answers the next posts (a lost answer posts, then says nothing; `throws` too); none left = posted, answered. */
   const chatAnswers: Array<'unknown' | 'server-error' | 'throws' | 'refused' | 'not-sent' | 'rate-limited'> = []
@@ -1501,6 +1516,8 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   /** The service's clock: the real one unless a test sets `at` (the daily send limit's days). */
   const clockAt = { ms: null as number | null }
   const clock = { nowMs: () => clockAt.ms ?? Date.now(), now: () => new Date(clockAt.ms ?? Date.now()).toISOString() }
+  /** The service's fixed content (承認した中身の版), for a test that writes a version past the service's own checks. */
+  const store = { fixed: null as Json }
 
   beforeAll(async () => {
     const { createOutboundMailService } = await import('../../src/services/outbound-mail')
@@ -1518,7 +1535,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     service = createOutboundMailService({
       dailySendLimit: 300,
       companyData, concerned: concernedOver(companyData), transactions, clock, ids: randomIds, writer, roleOf: () => world.role,
-      payloads: createFixedPayloads({ companyData, clock: systemClock }),
+      payloads: (store.fixed = createFixedPayloads({ companyData, clock: systemClock })),
       digest: text => createHash('sha256').update(text).digest('hex'),
       members: () => [
         { userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] },
@@ -1528,7 +1545,8 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       bundleContacts: stopBefore('contacts', async () => ({ ok: true, contacts: CONTACTS, still: () => contactsRight.now })),
       mail: {
         senderAccount: stopBefore('sender', async () => ({ ok: true, account: EMAILS['m-sato'] })),
-        send: async (_co: string, _user: string, raw: string, options?: { beforeSend?: () => boolean }) => {
+        send: async (co: string, _user: string, mail: MailToSend, options?: { beforeSend?: () => boolean }) => {
+          const { raw } = openMailToSend(mail, co)
           await pass('send')
           // As Gmail's adapter does: asked right before it leaves, after the token's refresh.
           if (options?.beforeSend && !options.beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
@@ -1539,8 +1557,13 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       },
       chat: {
         replierAccount: stopBefore('replier', async () => ({ ok: true, account: EMAILS['m-sato'] })),
-        reply: async (_co: string, _user: string, _ref: unknown, text: string) => {
+        reply: async (co: string, _user: string, reply: ChatReplyToSend, options?: { beforeSend?: () => boolean }) => {
+          const { text } = openChatReplyToSend(reply, co)
           await pass('post')
+          // As Slack's adapter does: asked right before it leaves, after the mentions and the token.
+          if (options?.beforeSend && !options.beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
+          // Past the last check: Slack has the request and is about to answer.
+          await pass('answer')
           const how = chatAnswers.shift()
           if (how === 'refused' || how === 'not-sent' || how === 'rate-limited') return { ok: false, kind: how, reason: how === 'not-sent' ? 'no-grant' : how }
           posted.push(text)
@@ -1834,6 +1857,48 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     expect(sendsOf(d.id)).toEqual([])
   })
 
+  describe('承認した中身（approved-content.ts）: 承認した版だけが出ていき、出ていった版は後からたどれる', () => {
+    it('承認の後に下書きを直したら、送る前に止まって承認をやり直す — 送信の行の後に別の道が新しい版を書いても、送る直前の再確認で何も出ていかない', async () => {
+      const d = await draft('承認の後の直し')
+      const before = sent.length
+      const at = held('send')
+      const sending = service.send(sato, d.id, { hash: d.hash })
+      await at.arrived
+      // A road that forgot the send row's lock writes a new version while the token refreshes (the service refuses edits;
+      // this goes past it on purpose): the approved version is no longer the newest.
+      expect(store.fixed.fix(CO, 'outbound_message', d.id, JSON.stringify({ from: EMAILS['m-sato'], to: [CONTACTS[0].email], cc: [], subject: '別の中身', body: '承認していない本文' }))).not.toBeNull()
+      at.release()
+      const r = await sending
+      expect(r.ok).toBe(false)
+      expect(r.body.code).toBe('CONTENT_CHANGED')
+      expect(sent.length).toBe(before)
+      expect(sendsOf(d.id)).toEqual([{ outcome: 'not-sent' }])
+      expect(stateOf(d.id).state).toBe('draft')
+    })
+
+    it('送った版は後からたどれる — 直してから送ると、送信の記録は送った版と指紋を指し、その版の中身が実際に出たものと同じ', async () => {
+      const d = await draft('版をたどる')
+      const edited = await service.update(sato, human, d.id, { expectedVersion: d.version, body: '直した後の本文です' })
+      expect(edited.ok, JSON.stringify(edited)).toBe(true)
+      const v2 = edited.value.draft
+      expect(v2.version).toBeGreaterThan(d.version)
+      // The old version's hash is no longer approvable…
+      expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('CONTENT_CHANGED')
+      // …the new one goes.
+      const before = sent.length
+      expect((await service.send(sato, d.id, { hash: v2.hash })).value.outcome).toBe('sent')
+      const row = db.prepare("SELECT version, hash, outcome FROM outbound_sends WHERE company_id = ? AND message_id = ? AND outcome = 'sent'").get(CO, d.id) as Json
+      expect(row).toEqual({ version: v2.version, hash: v2.hash, outcome: 'sent' })
+      const leftVersion = db.prepare("SELECT canonical, hash FROM fixed_payloads WHERE company_id = ? AND owner_kind = 'outbound_message' AND owner_id = ? AND version = ?").get(CO, d.id, row.version) as Json
+      expect(leftVersion.hash).toBe(row.hash)
+      expect(JSON.parse(leftVersion.canonical).body).toBe('直した後の本文です')
+      expect(sent.length).toBe(before + 1)
+      const message = sent[sent.length - 1]
+      const bodyPart = message.split('\r\n\r\n').slice(1).join('')
+      expect(Buffer.from(bodyPart.replace(/\r\n/g, ''), 'base64').toString('utf8')).toBe('直した後の本文です'.replace(/\n/g, '\r\n'))
+    })
+  })
+
   it('a Slack reply edited while 返事を送る is checked: CONTENT_CHANGED, nothing posted; unchanged, it posts once', async () => {
     const thread = `C0RACE:${Math.floor(Date.now() / 1000)}.000200`
     expect(services.inbox.receive(CO, 'm-sato', {
@@ -1858,6 +1923,29 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     const r = await service.send(sato, d.id, { hash: now.hash })
     expect(r.ok, JSON.stringify(r)).toBe(true)
     expect(posted).toEqual(['直した返事です。'])
+  })
+
+  it('Slack の返事も、承認の後に別の道で中身が変わったら、投稿の直前に止まって何も出ていかない', async () => {
+    const thread = `C0LATE:${Math.floor(Date.now() / 1000)}.000300`
+    expect(services.inbox.receive(CO, 'm-sato', {
+      channel: 'chat', messageId: thread, references: [], threadRef: `slack:${thread}`, sourceRef: `slack:${thread}`,
+      occurredAt: new Date().toISOString(), subject: null, from: { address: 'slack:U0ONE' }, to: [{ address: 'slack-member:m-sato', memberId: 'm-sato' }],
+    })).toBe('created')
+    const interactionId = (db.prepare('SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND message_id = ?').get(CO, thread) as Json).interaction_id
+    const made = await service.create(sato, human, { interactionId, body: '承認した返事です。' })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const d = made.value.draft
+    const before = posted.length
+    const at = held('post')
+    const pending = service.send(sato, d.id, { hash: d.hash })
+    await at.arrived
+    // Past the send row's lock on purpose (a road that forgot it), while the mentions and the token are awaited.
+    expect(store.fixed.fix(CO, 'outbound_message', d.id, JSON.stringify({ from: EMAILS['m-sato'], thread: { channel: 'C0LATE', ts: '1.000300' }, body: '承認していない返事' }))).not.toBeNull()
+    at.release()
+    const r = await pending
+    expect(r.body.code).toBe('CONTENT_CHANGED')
+    expect(posted.length).toBe(before)
+    expect(sendsOf(d.id)).toEqual([{ outcome: 'not-sent' }])
   })
 
   describe('a half-sent chat reply is never posted twice nor left stuck — the same rule as mail (outbound-mail.md "A send left half-done")', () => {
@@ -1996,7 +2084,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         const d = await slackDraft(body)
         const heard = replies.length
         // Posted, Slack's answer still on its way — or Slack about to refuse it.
-        const at = held(late === 'posted' ? 'posted' : 'post')
+        const at = held(late === 'posted' ? 'posted' : 'answer')
         if (late === 'refused') chatAnswers.push('refused')
         const pending = service.send(sato, d.id, { hash: d.hash })
         await at.arrived

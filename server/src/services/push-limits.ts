@@ -12,7 +12,7 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { NotificationRow } from '../ports/notifications'
 import { companyNow } from '../../shared/core/calendar'
 import { hasFullAccess } from './access'
-import { logError } from '../lib/error-log'
+import { logError, logId } from '../lib/error-log'
 
 export const PUSH_REFUSED_KIND = 'push_refused'
 
@@ -63,7 +63,7 @@ export function createPushLimits(deps: PushLimitsDeps) {
       if (told.length > 0) deps.noticesChanged?.(companyId, told)
     } catch (err) {
       // The refusal stands whatever happens to its notice.
-      logError('push-limits', 'could not tell the owners about a refused push', err, { company: companyId })
+      logError('push-limits', 'could not tell the owners about a refused push', err, { company: logId(companyId) })
     }
   }
 
@@ -82,7 +82,7 @@ export function createPushLimits(deps: PushLimitsDeps) {
       try {
         free = await deps.disk.freeBytes()
       } catch (err) {
-        logError('push-limits', 'cannot read the free disk space; refusing the push', err, { company: companyId })
+        logError('push-limits', 'cannot read the free disk space; refusing the push', err, { company: logId(companyId) })
         return false
       }
       if (free >= deps.limits().minFreeDiskBytes) return true

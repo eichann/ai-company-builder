@@ -41,6 +41,7 @@ import { CHAIN_STOP_REMINDED, companyNow } from './notifications'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { isSetWatchDefinition, setGuardRefusal, setOccurrenceShown, setWatchEvent, setWatchKindKnown, setWatchMarkKey, setWatchMarked, setWatchReviewKeyToo, setWatchRowsOf, type MinutesReviewId } from './job-set-watch'
+import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 
 /** Ledger rows of a watched record the scan reads per job and clock tick (the rest next tick, from the cursor). */
 export const EVENT_ROWS_PER_TICK = 500
@@ -75,7 +76,7 @@ export interface JobEventDeps {
    * theirs — unless the company marked the job as required (F20, record-switch-work.ts). Absent → yes.
    */
   meetingsRunFor?: (companyId: string, userId: string, jobId: string) => boolean
-  log?: (message: string) => void
+  log?: LogLine
 }
 
 class CursorMoved extends Error {
@@ -157,7 +158,7 @@ export function recordTriggerProblems(handle: CompanyData, aiStepStates: AiStepS
 
 export function createJobEvents(deps: JobEventDeps) {
   const { transactions, clock, ids } = deps
-  const log = deps.log ?? ((message: string) => console.log(message))
+  const log = deps.log ?? logInfo
   /** Jobs whose scan failed last time: logged once while it keeps failing. */
   const failing = new Set<string>()
   /** Jobs whose reminder check failed last time (logged once while it keeps failing). */
@@ -247,7 +248,7 @@ export function createJobEvents(deps: JobEventDeps) {
         remindFailing.delete(job.id)
       } catch (error) {
         if (failing.has(job.id)) continue
-        if (!remindFailing.has(job.id)) log(`[job-events] company ${handle.companyId} job ${job.id} reminder failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+        if (!remindFailing.has(job.id)) log('job-events', 'reminder failed', { company: logId(handle.companyId), job: logId(job.id), error: logErrorName(error) })
         remindFailing.add(job.id)
       }
     }
@@ -318,7 +319,7 @@ export function createJobEvents(deps: JobEventDeps) {
         // while it keeps failing (error name only), and the next tick tries again.
         if (!(error instanceof CursorMoved) && !failing.has(job.id)) {
           failing.add(job.id)
-          log(`[job-events] company ${companyId} job ${job.id} scan failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+          log('job-events', 'scan failed', { company: logId(companyId), job: logId(job.id), error: logErrorName(error) })
         }
       }
     }
@@ -345,7 +346,7 @@ export function createJobEvents(deps: JobEventDeps) {
         dropUntilNow(handle, job.id, 'PAUSED_EVENT', told)
         if (setWatch) handle.jobs.startSetCursor(job.id, stamp)
       })
-      log(`[job-events] company ${handle.companyId} job ${job.id}: changed by an older build; events before now are not run`)
+      log('job-events', 'changed by an older build; events before now are not run', { company: logId(handle.companyId), job: logId(job.id) })
       return false
     }
     // A stale gap this job saw lifted already (its stamps match: its cursor began after the older build lifted it — a job
@@ -393,7 +394,7 @@ export function createJobEvents(deps: JobEventDeps) {
     // line taken out above, its cursor follows now (compare-and-set), so what was completed meanwhile never runs late once the
     // kind is back (owner decision, the safe side of 4b-4 PR2's open question).
     if (!setWatchKindKnown(handle, line)) {
-      if (!failing.has(`${job.id}:kind`)) log(`[job-events] company ${handle.companyId} job ${job.id}: its record kind is no longer known; nothing is read`)
+      if (!failing.has(`${job.id}:kind`)) log('job-events', 'its record kind is no longer known; nothing is read', { company: logId(handle.companyId), job: logId(job.id) })
       failing.add(`${job.id}:kind`)
       transactions.run(() => { handle.jobs.moveEventCursor(job.id, at.seen, Math.max(at.seen, handle.jobs.ledgerSeqNow()), t.stamp) })
       return 0

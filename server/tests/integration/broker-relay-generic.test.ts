@@ -54,12 +54,15 @@ const member = { companyId: CO, userId: 'gr-member', role: 'member' }
 
 const received: Array<UpstreamRequest & { bodyText: string }> = []
 let reply: (req: UpstreamRequest) => { status: number; headers?: Array<[string, string]>; body?: string } = () => ({ status: 200, body: '{"ok":true}' })
+/** When set, the way out fails as the real one does (a DNS failure), after reading what was sent. */
+let fails: 'dns' | null = null
 
 const fakeUpstream: UpstreamClient = {
   async send(req) {
     const chunks: Uint8Array[] = []
     if (req.body) for await (const c of req.body) chunks.push(c)
     received.push({ ...req, bodyText: Buffer.concat(chunks).toString('utf8') })
+    if (fails) return { ok: false, reason: fails }
     const r = reply(req)
     return {
       ok: true,
@@ -328,6 +331,26 @@ describe('generic relay services (K9)', () => {
     expect(received.at(-1)!).toMatchObject({ host: 'api.crm.example.com', path: '/v2/me' })
     expect(received.at(-1)!.headers.authorization).toBe(`Token token=${FAKE_OWN}`)
     await adminCall('gr-owner', 'PUT', '/broker/services/crm', { category: 'tool', rule: 'company-only', ownKeyHosts: [] })
+  })
+
+  it('つなぎ先に届かなかった中継の行は、サービス名と理由のコードだけ（#1278）— 送った道のり・本文・鍵・トークンは出さない', async () => {
+    const token = tokenFor(['crm'])
+    const PATH_MARKER = 'customer-yamada-ZQX1278'
+    const BODY_MARKER = '値引きの下限ZQX1278'
+    expect((await adminCall('gr-owner', 'PUT', '/broker/services/crm/read-only', { readOnly: false })).status).toBe(200)
+    const from = logs.length
+    fails = 'dns'
+    try {
+      const r = await relay('POST', `/crm/contacts/${PATH_MARKER}?q=${PATH_MARKER}`, {
+        headers: { authorization: `Token token=${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ note: BODY_MARKER }),
+      })
+      expect(r.status).toBeGreaterThanOrEqual(500)
+    } finally {
+      fails = null
+    }
+    const lines = logs.slice(from).join('\n')
+    expect(lines).toMatch(/\[broker\] relay: upstream failed .*service=crm reason=dns/)
+    for (const marker of [PATH_MARKER, BODY_MARKER, token, FAKE_CRM]) expect(lines, marker).not.toContain(marker)
   })
 
   it('the host cannot change, and the service cannot be removed, while keys exist; then it can', async () => {
