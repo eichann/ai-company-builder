@@ -18,21 +18,17 @@ declare const companyDay: unique symbol
 /** A day in the company's time zone, `YYYY-MM-DD`. */
 export type CompanyDay = string & { readonly [companyDay]: true }
 
-const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
-/** An instant written with its zone (`Z` or `+09:00`): a time without one would be read in the host's own zone. */
-const INSTANT_RE = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/
+/**
+ * A day, or a time of it: `2026-12-20`, `2026-12-20T08:30[:00[.000]]`, with its zone (`Z`, `+09:00`) or without.
+ * Group 1 the day, group 2 the time, group 3 the zone. One pattern for every form (the app loads this at start).
+ */
+const TIME_RE = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)?(Z|[+-]\d{2}:\d{2})?$/
 
 /** A day that exists on the calendar (never 2026-02-30), as the company wrote it (a due date, a holiday), or null. */
 export function parseCompanyDay(v: unknown): CompanyDay | null {
-  if (typeof v !== 'string') return null
-  const m = DAY_RE.exec(v)
-  if (!m) return null
-  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
-  return t.getUTCFullYear() === Number(m[1]) && t.getUTCMonth() + 1 === Number(m[2]) && t.getUTCDate() === Number(m[3]) ? (v as CompanyDay) : null
+  // A real day, written as a day, prints back as itself (02-30 rolls over to 03-02; an unreadable text reads as 1970-01-01).
+  return typeof v === 'string' && new Date(Date.parse(`${v}T00:00Z`) || 0).toISOString().slice(0, 10) === v ? (v as CompanyDay) : null
 }
-
-/** A time written in the company's own clock, without a zone (`2026-12-20T08:30`, as `companyNow` and record files write it). */
-const LOCAL_TIME_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)?$/
 
 /**
  * The company's day of a moment, or null when it cannot be read:
@@ -43,13 +39,14 @@ const LOCAL_TIME_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)
  */
 export function companyDayOf(instant: number | string, timeZone: string): CompanyDay | null {
   if (typeof instant === 'string') {
-    if (LOCAL_TIME_RE.test(instant)) return parseCompanyDay(instant.slice(0, 10))
-    if (!INSTANT_RE.test(instant) || parseCompanyDay(instant.slice(0, 10)) === null) return null
+    const m = TIME_RE.exec(instant)
+    // A zone without a time is no moment; without a zone, the day as written. A day that does not exist is none (02-30).
+    if (!m || (m[3] && !m[2])) return null
+    const day = parseCompanyDay(m[1])
+    if (!day || !m[3]) return day
   }
-  const ms = typeof instant === 'number' ? instant : Date.parse(instant)
-  if (!Number.isFinite(ms)) return null
   try {
-    return parseCompanyDay(companyNow(ms, timeZone).slice(0, 10))
+    return parseCompanyDay(companyNow(typeof instant === 'number' ? instant : Date.parse(instant), timeZone).slice(0, 10))
   } catch {
     return null
   }

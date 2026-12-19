@@ -11,7 +11,7 @@ import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../../shared/core/calendar'
 import { companyDateText } from '../../../../../shared/core/company-day'
 
 /** The day of a moment, as the company counts it (the app is not told the company's zone yet: Japan, as the server). */
-const dayText = (at: string) => companyDateText(at, DEFAULT_COMPANY_TIME_ZONE)
+export const dayText = (at: string) => companyDateText(at, DEFAULT_COMPANY_TIME_ZONE)
 
 /** ① What changes, large: the value before struck through, the value after, and the change in percent. */
 export function ChangeSection({ view }: { view: ApprovalView }) {
