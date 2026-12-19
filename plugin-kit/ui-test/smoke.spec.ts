@@ -1,12 +1,14 @@
 /**
  * Every screen of the plugin, in every place the app shows it (tab, each record section on the sample's
  * records, file actions): it loads in the app's frame, gets its bridge, and runs without a console error,
- * a CSP refusal, a request leaving the machine or a call the bridge refuses as not this screen's.
+ * a CSP refusal, a request leaving the machine or a call the bridge refuses as not this screen's, and never shows
+ * 「null」 or 「undefined」 to a member (a field with no value, put on screen as it came).
  * `acb-kit test-ui` runs it for every plugin; the plugin repository's CI requires it to pass before merge.
  */
 import { expect, pluginUnderTest, test } from './fixtures'
 import { loadPlugin } from '../src/load'
-import { slotsOf } from '../src/preview-server'
+import { FRAME_MIN_WIDTH, slotsOf } from '../src/preview-server'
+import { strayEmptyValues } from '../src/screen-text'
 
 const { dir, data } = pluginUnderTest()
 const slots = slotsOf(loadPlugin(dir, data))
@@ -17,9 +19,16 @@ test('the plugin has a screen to test', () => {
 
 for (const slot of slots) {
   test(`${slot.label}: loads and calls the bridge cleanly`, async ({ kit }) => {
-    await kit.open(slot.id)
+    const frame = await kit.open(slot.id)
     await kit.settle()
     expect(kit.calls().length, '画面が橋を一度も呼びませんでした（acb-bridge.js を読み込んでいますか）').toBeGreaterThan(0)
     expect(kit.problems()).toEqual([])
+    expect(strayEmptyValues(await frame.locator('body').innerText())).toEqual([])
   })
 }
+
+test('下見の画面の枠は、表がはみ出さない幅（800px 以上）をとる', async ({ kit, page }) => {
+  await kit.open(slots[0].id)
+  const width = await page.locator('#frame').evaluate(e => e.getBoundingClientRect().width)
+  expect(width).toBeGreaterThanOrEqual(FRAME_MIN_WIDTH)
+})

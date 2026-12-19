@@ -1,4 +1,4 @@
-/** `acb-kit create` and `acb-kit sync-parts`: a new plugin from the sample, and the kit's screen parts copied in. */
+/** `acb-kit create` and `acb-kit sync-parts`: a new plugin from one of the kit's samples, and the kit's screen parts copied in. */
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +8,17 @@ const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO = resolve(KIT, '..')
 export const SAMPLE_DIR = join(KIT, 'sample', 'sample-corporate-sales@0.1.0')
 export const SAMPLE_DATA = join(KIT, 'sample', 'sample-corporate-sales.sample.json')
+/** The ACB-only sample: no connector, no operation on an outside system (`acb-kit create --kind acb-only`). */
+export const ACB_ONLY_DIR = join(KIT, 'sample', 'sample-team-requests@0.1.0')
+export const ACB_ONLY_DATA = join(KIT, 'sample', 'sample-team-requests.sample.json')
+
+/** What a new plugin starts from: one that works only inside ACB, or one bound to a connector. */
+export const PLUGIN_KINDS = ['acb-only', 'connector'] as const
+export type PluginKind = (typeof PLUGIN_KINDS)[number]
+const START: Record<PluginKind, { dir: string; data: string }> = {
+  'acb-only': { dir: ACB_ONLY_DIR, data: ACB_ONLY_DATA },
+  connector: { dir: SAMPLE_DIR, data: SAMPLE_DATA },
+}
 
 /** The kit's parts a screen loads from its own package (the frame reads nothing else). */
 export function partsFiles(): Record<string, string> {
@@ -28,25 +39,30 @@ export function syncParts(versionDir: string): string[] {
   return written
 }
 
-/** A new plugin `<id>@0.1.0` beside its sample company, from the kit's sample. */
-export function createPlugin(id: string, label: string, into: string): { dir: string; data: string } {
+/**
+ * A new plugin `<id>@0.1.0` beside its sample company, from the kit's sample of that kind: `acb-only` (見本の社内の頼みごと,
+ * records kept in ACB) or `connector` (見本の法人営業, bound to the practice connector, which is copied in too).
+ */
+export function createPlugin(id: string, label: string, into: string, kind: PluginKind = 'connector'): { dir: string; data: string } {
+  if (!PLUGIN_KINDS.includes(kind)) throw new Error(`--kind は ${PLUGIN_KINDS.join(' か ')} です`)
   const folder = `${id}@0.1.0`
   if (!PLUGIN_PACKAGE_DIR_RE.test(folder)) throw new Error('id は英小文字で始まる英小文字・数字・- にしてください（40文字まで）')
   const dir = join(into, folder)
   const data = join(into, `${id}.sample.json`)
   if (existsSync(dir) || existsSync(data)) throw new Error(`${dir} か ${data} がもうあります`)
-  cpSync(SAMPLE_DIR, dir, { recursive: true })
+  const start = START[kind]
+  cpSync(start.dir, dir, { recursive: true })
   const yamlPath = join(dir, 'plugin.yaml')
   const yaml = readFileSync(yamlPath, 'utf8')
     .replace(/^# [\s\S]*?\nid: .*$/m, `id: ${id}`)
     .replace(/^label: .*$/m, `label: ${label}`)
     .replace(/^description: .*$/m, `description: ${label}`)
   writeFileSync(yamlPath, yaml)
-  cpSync(SAMPLE_DATA, data)
+  cpSync(start.data, data)
   // The practice connector the sample's test company installs (`acb-kit preview --real`), unless one is there.
   // In connectors/ (not a version folder at the top: the plugin repository's CI checks and releases only those).
   const connector = join(into, 'connectors', 'sample-hub@0.1.0')
-  if (!existsSync(connector)) cpSync(join(SAMPLE_DIR, '..', 'connectors', 'sample-hub@0.1.0'), connector, { recursive: true })
+  if (kind === 'connector' && !existsSync(connector)) cpSync(join(SAMPLE_DIR, '..', 'connectors', 'sample-hub@0.1.0'), connector, { recursive: true })
   syncParts(dir)
   return { dir, data }
 }

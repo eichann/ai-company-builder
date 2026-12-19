@@ -1,7 +1,9 @@
 /**
  * acb-kit: the FDE's commands for a business plugin.
  *
- *   acb-kit create <id> [--label 名前] [--dir .]      a new plugin <id>@0.1.0 and <id>.sample.json from the sample
+ *   acb-kit create <id> [--kind acb-only|connector] [--label 名前] [--dir .]
+ *                                                    a new plugin <id>@0.1.0 and <id>.sample.json from a sample:
+ *                                                    acb-only (records in ACB, no connector) or connector (default)
  *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github] [--waivers f]
  *                                                    (warnings accepted in writing: acb-kit.waivers.json, waivers.ts)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
@@ -25,7 +27,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkFolder, type Finding } from './checker'
-import { createPlugin, syncParts } from './create'
+import { PLUGIN_KINDS, createPlugin, syncParts, type PluginKind } from './create'
 import { loadPlugin } from './load'
 import { renderPreview } from './preview'
 import { startPreviewServer } from './preview-server'
@@ -48,7 +50,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['as', 'base', 'cases', 'company', 'data', 'dir', 'home', 'label', 'port', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['as', 'base', 'cases', 'company', 'data', 'dir', 'home', 'kind', 'label', 'port', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -154,8 +156,12 @@ async function main(): Promise<number> {
   const { pos, flags } = parseArgs(rest)
   switch (cmd) {
     case 'create': {
-      if (!pos[0]) { console.error('使い方: acb-kit create <id> [--label 名前] [--dir .]'); return 2 }
-      const made = createPlugin(pos[0], typeof flags.label === 'string' ? flags.label : pos[0], typeof flags.dir === 'string' ? flags.dir : '.')
+      const kind = flags.kind === undefined ? 'connector' : flags.kind
+      if (!pos[0] || typeof kind !== 'string' || !(PLUGIN_KINDS as readonly string[]).includes(kind)) {
+        console.error('使い方: acb-kit create <id> [--kind acb-only|connector] [--label 名前] [--dir .]\n  acb-only: ACB の中だけ（つなぎ先なし）  connector: つなぎ先を使う（見本の法人営業。既定）')
+        return 2
+      }
+      const made = createPlugin(pos[0], typeof flags.label === 'string' ? flags.label : pos[0], typeof flags.dir === 'string' ? flags.dir : '.', kind as PluginKind)
       console.log(`作りました: ${made.dir}\n見本の会社: ${made.data}\n次は acb-kit check ${made.dir}`)
       return 0
     }

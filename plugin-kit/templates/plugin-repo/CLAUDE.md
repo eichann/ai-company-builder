@@ -16,11 +16,17 @@ The core app is not changed here. The kit (`plugin-kit/` of the public core, ver
                            its "real" section makes it a test company on the real server (below)
 connectors/<id>@<version>/ the connector's package the test company installs (a copy; never released from here)
 <id>@<version>.sample.json optional: a released version's own sample, kept when the current one moves on
-tests/ui/*.spec.ts         optional screen tests (Playwright, on the kit's fixtures)
+tests/ui/*.spec.ts         screen tests (Playwright, on the kit's fixtures, imported as ../../../core/plugin-kit/ui-test/fixtures)
+package.json               only `"type": "module"`, so tests/ui load as ES modules like the fixtures (keep it)
 acceptance/*.yaml          acceptance cases: examples and counter-examples a person approved (acb-kit test)
 acb-kit.waivers.json       optional: warnings let through, each with its rule, location and reason
 .acb-core-ref              the core commit (40-character id) the kit is taken from
 ```
+
+Locally, use CI's layout: the core and this repository side by side as `core/` and `plugin/` in one folder (`core`
+may be a link to a checkout of `.acb-core-ref`), and run the kit as `node ../core/plugin-kit/bin/acb-kit.mjs …` from
+`plugin/`. A plugin starts from `acb-kit create <id> --kind acb-only` (records kept in ACB, no connector) or
+`--kind connector` (a connector's records; the only kind `preview --real` and `test` run today).
 
 ## Commands (from the core checkout)
 
@@ -58,6 +64,8 @@ come in through the server's own import of the practice copy, and nothing leaves
 - Every state that is not final needs a way out; a state where the AI holds the turn needs an action a
   person can take there that moves the record on (who: a person, via: screen or plugin, to: another state).
 - Every role the flow uses must have a holder in the sample company.
+- A screen never shows 「null」 or 「undefined」 (a field with no value arrives as null): the kit's screen test fails on it.
+- A screen that picks the op from a table declares the ops it may pick: `// acb-kit ops: records.query, records.act`.
 - Settings are declared but the core does not read them yet: do not rely on a setting's value.
 - CI fails on warnings (「! 確かめる」) too. Fix a warning; only when it is accepted on purpose, add an entry to
   `acb-kit.waivers.json` (`{ "<id>@<version>": [ { "rule": "…", "where": "…", "reason": "…" } ] }`, rule and where

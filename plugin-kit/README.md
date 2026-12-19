@@ -1,0 +1,52 @@
+# plugin-kit — FDE の道具箱
+
+業務のプラグインを、本体を変えずに作るための道具です。宣言の確かめ（check）、偽の橋の上の下見（preview）、
+見本の会社、画面のテスト（test-ui）、本物のサーバーの上の使い捨てのテスト会社（preview --real / test）が入っています。
+コマンドの一覧は `src/cli.ts` の先頭にあります。
+
+## 始め方: 2つの見本
+
+```bash
+node plugin-kit/bin/acb-kit.mjs create <id> --kind acb-only  --label 名前 --dir <プラグインのリポジトリ>
+node plugin-kit/bin/acb-kit.mjs create <id> --kind connector --label 名前 --dir <プラグインのリポジトリ>
+```
+
+| `--kind` | 見本 | 中身 |
+|---|---|---|
+| `acb-only` | `sample/sample-team-requests@0.1.0`（見本の社内の頼みごと） | ACB の中だけで完結（つなぎ先なし・外の仕組みへの操作なし）。型1つ・役割1つ・タブ1つ |
+| `connector`（既定） | `sample/sample-corporate-sales@0.1.0`（見本の法人営業） | つなぎ先の記録を使う。手順・承認の要るお金・練習用のつなぎ先つき |
+
+`preview --real` と `test`（本物のサーバーのテスト会社）は、いまはつなぎ先のある形だけで動きます（見本データの `real.connector` が要るため）。
+
+プラグインのリポジトリの雛形は `templates/plugin-repo/`（CI・README・CLAUDE.md・package.json・tests/ui の見本）です。
+
+## 手元で動かす（CI と同じ並び）
+
+プラグインのリポジトリの CI は、本体を `core/`、プラグインを `plugin/` として同じフォルダに並べて取り出します。
+`tests/ui/*.spec.ts` は fixtures を `../../../core/plugin-kit/ui-test/fixtures` から読むので、手元でも同じ並びにします。
+
+```bash
+mkdir my-plugin-ws && cd my-plugin-ws
+ln -s <本体のチェックアウト（.acb-core-ref のコミット）> core
+git clone <プラグインのリポジトリ> plugin
+cd plugin
+node ../core/plugin-kit/bin/acb-kit.mjs check   <id>@0.1.0 --strict
+node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --specs tests/ui
+```
+
+プラグインのリポジトリには `"type": "module"` だけの `package.json` を置きます（雛形にあります）。
+fixtures が ES module なので、これがないと tests/ui を読めません。
+
+## check の案内
+
+- 型の名前が断られたときは、どの部分が当たったか（プラグインの id の一部か、置き場所を表す言葉か）を添えます。
+- 画面が操作の名前を表から引くとき（`acb.call(OPS[kind], …)`）は、ファイルに使う操作を書きます:
+  `// acb-kit ops: records.query, records.act`。書いた操作を橋の操作と照らし、案内は出ません。
+  書かないときは、確かめられない呼び出しをファイルごとに1回だけ案内します。
+  `Object.prototype.hasOwnProperty.call(…)` のような橋でない `call` は数えません。
+
+## 画面のテスト
+
+`test-ui` はどの画面も開き、橋に断られる呼び出し・外への通信・エラーのほか、画面に「null」「undefined」と
+出ていないことを確かめます（値のない欄は null で届きます）。プラグイン自身のテストでも、
+`strayEmptyValues(await frame.locator('body').innerText())` で同じことを確かめられます。
