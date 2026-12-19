@@ -1,0 +1,151 @@
+/**
+ * The fake bridge: what a plugin screen meets in the app, without a server.
+ *
+ * Three layers, each matched to the real one:
+ * 1. the frame's message — read with the app's own `parseBridgeMessage` (client/shared/plugin-bridge.ts), so a
+ *    message the app would refuse is refused here with the same code (`BAD_REQUEST`, `UNKNOWN_OP`);
+ * 2. the server's gate — the same scope as server/src/services/plugin-bridge.ts (only the plugin's types, the
+ *    same keys, an action only `via: plugin`, an operation only as an approval request, one refusal for all of
+ *    it), checked against the real gate by tests/server-contract.test.ts on a table of calls;
+ * 3. the answer — turned into what the frame receives the way the app's main process does
+ *    (client/electron/features/plugins/bridge-ipc.ts): `{ ok, data }` or `{ ok: false, error: { code, message } }`.
+ *
+ * `GATE` is keyed by every op of `PLUGIN_BRIDGE_OPS`: a new op in the contract fails the kit's typecheck until
+ * the fake answers it.
+ */
+import {
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, parseBridgeMessage, viaOf,
+  type PluginBridgeAnswer, type PluginBridgeOp,
+} from './contract'
+import type { Actor, Member, Outcome, Refusal, World } from './world'
+
+const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
+const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
+
+const refused = (): Refusal => ({ ok: false, kind: 'forbidden', body: { error: PLUGIN_BRIDGE_REFUSED.error, code: PLUGIN_BRIDGE_REFUSED.code } })
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
+
+type Answer = Outcome<{ status: 200 | 202; value: unknown }>
+interface GateContext { world: World; member: Member; actor: Actor; pluginTypes: Set<string>; pluginId: string }
+type Handler = (ctx: GateContext, a: Record<string, unknown>) => Answer | Promise<Answer>
+
+const recordOf = (ctx: GateContext, recordId: unknown) => {
+  if (typeof recordId !== 'string') return null
+  const got = ctx.world.get(ctx.member, recordId)
+  return got.ok && ctx.pluginTypes.has(got.value.record.type) ? got.value : null
+}
+
+const GATE: Record<PluginBridgeOp, Handler> = {
+  'records.query': (ctx, a) => {
+    if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => !QUERY_KEYS.has(k))) return refused()
+    const r = ctx.world.query(ctx.member, a)
+    return r.ok ? { ok: true, value: { status: 200, value: r.value } } : r
+  },
+  'records.get': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const links = detail.links.filter(l => l.record !== undefined && ctx.pluginTypes.has(l.record.type))
+    return { ok: true, value: { status: 200, value: { record: detail.record, links } } }
+  },
+  'records.act': async (ctx, a) => {
+    const { recordId, action, ...body } = a
+    if (typeof action !== 'string' || Object.keys(body).some(k => !ACT_KEYS.has(k))) return refused()
+    const detail = recordOf(ctx, recordId)
+    if (!detail) return refused()
+    const r = await ctx.world.act(ctx.member, ctx.actor, detail.record.id, action, body)
+    if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
+    const fresh = recordOf(ctx, detail.record.id)
+    if (!fresh) return refused()
+    if (!r.ok) return r
+    return { ok: true, value: { status: 200, value: { ...(r.value as object), record: fresh.record } } }
+  },
+  'approvals.request': async (ctx, a) => {
+    const { recordId, operation, input } = a
+    if (typeof operation !== 'string' || Object.keys(a).some(k => !['recordId', 'operation', 'input'].includes(k))) return refused()
+    if (input !== undefined && !isObj(input)) return refused()
+    const use = ctx.world.manifest.uses ? own(ctx.world.manifest.uses.operations, operation) : undefined
+    if (!use || !viaOf(use).includes('plugin')) return refused()
+    let target: string | null = null
+    if (recordId !== null && recordId !== undefined) {
+      const detail = recordOf(ctx, recordId)
+      if (!detail) return refused()
+      target = detail.record.id
+    }
+    const r = await ctx.world.requestApproval(ctx.member, ctx.actor, ctx.pluginId, target, operation, input ?? {})
+    if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
+    if (!r.ok) return r
+    const made = r.value as { approval?: { id?: unknown } }
+    if (!made.approval || typeof made.approval.id !== 'string') return refused()
+    const card = await ctx.world.approvalCard(ctx.member, made.approval.id)
+    if (!card.ok) return refused()
+    return { ok: true, value: { status: 202, value: { ...made, approval: card.value.approval } } }
+  },
+}
+
+const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409 }
+const NOT_AVAILABLE_TEXT = 'いまはこの画面から使えません'
+
+/** What the app hands the frame for the server's answer (bridge-ipc.ts). */
+export function frameAnswer(r: Answer): PluginBridgeAnswer {
+  if (r.ok) return { ok: true, data: r.value.value ?? null }
+  const status = STATUS[r.kind]
+  const code = typeof r.body.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(r.body.code) ? r.body.code : null
+  const message = typeof r.body.error === 'string' ? r.body.error.slice(0, 500) : NOT_AVAILABLE_TEXT
+  return { ok: false, error: { code: code ?? (status === 404 ? BRIDGE_ERROR.notAvailable : `HTTP_${status}`), message } }
+}
+
+export interface BridgeLogEntry {
+  at: string
+  op: string
+  ok: boolean
+  code?: string
+  /** `ui.open`'s target, as the core app would open it. */
+  opened?: unknown
+}
+
+export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
+  const manifest = world.manifest
+  const pluginTypes = new Set(manifest.types)
+  // The grant: a business plugin's screen with this bridge version (the app shows nothing else).
+  const granted = manifest.role === 'business' && manifest.ui !== null && manifest.ui.bridge === 1
+  const log: BridgeLogEntry[] = []
+  let viewer = opts.viewer ?? world.data.viewer
+
+  /** One server op as the gate answers it (the shape server/src/services/plugin-bridge.ts `call` returns). */
+  async function call(op: PluginBridgeOp, args: Record<string, unknown>): Promise<Answer> {
+    if (!granted) return refused()
+    const member = world.memberOf(viewer)
+    if (!member) return refused()
+    const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
+    return GATE[op]({ world, member, actor, pluginTypes, pluginId: manifest.id }, args)
+  }
+
+  /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */
+  async function onFrameMessage(data: unknown): Promise<({ id: string | number } & PluginBridgeAnswer) | null> {
+    const at = new Date().toISOString()
+    const envelope = parseBridgeMessage(data)
+    if (!envelope.ok) {
+      log.push({ at, op: String((data as { op?: unknown } | null)?.op ?? '?'), ok: false, code: envelope.code })
+      return envelope.id === null ? null : { id: envelope.id, ok: false, error: { code: envelope.code, message: envelope.message } }
+    }
+    const c = envelope.call
+    if (c.op === 'ui.open') {
+      log.push({ at, op: c.op, ok: true, opened: c.args })
+      return { id: envelope.id, ok: true, data: null }
+    }
+    const answer = frameAnswer(await call(c.op, c.args))
+    log.push({ at, op: c.op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) })
+    return { id: envelope.id, ...answer }
+  }
+
+  return {
+    call, onFrameMessage, log,
+    /** Look through another person's eyes (the preview's 「この人で見る」). */
+    viewAs(userId: string) { if (world.memberOf(userId)) viewer = userId },
+    get viewer() { return viewer },
+  }
+}
+
+export type FakeBridge = ReturnType<typeof createFakeBridge>
