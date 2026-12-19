@@ -13,7 +13,7 @@
  * deliverable files by `write`. `command` names the member's PC, which no server path sees. The record tools of a
  * consultation are ACB's own, so they stop only with the whole AI (as the app's `stoppedKind`).
  *
- * What it does not undo: a call already sent before the stop was pressed (a write that reached Google, HubSpot or
+ * What it does not undo: a call already sent before the stop was pressed (a write that reached Google, a connected service or
  * an AI provider stays done). Pure: no import.
  */
 
@@ -27,7 +27,7 @@ const OUTSIDE = ['mcp-external', 'web'] as const
 
 /** Each server path the AI reaches, with the tool kinds that stop it (besides the whole AI). */
 export const AI_STOP_PATHS = {
-  /** The key broker's relay for a keyed service (an AI provider, HubSpot, a company's own API). */
+  /** The key broker's relay for a keyed service (an AI provider, a CRM, a company's own API). */
   'key-broker': OUTSIDE,
   /** Google with the member's own permission (the key broker's person relay). */
   'google-relay': OUTSIDE,
