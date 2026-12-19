@@ -6,6 +6,7 @@
  * company, and every statement is limited to the handle's company.
  */
 
+import type { LedgerEventRow } from '../../shared/core/jobs'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 
 /** A repository the index reads: the company repository, or one private folder's (by scope id). */
@@ -443,4 +444,26 @@ export interface RecordRepository {
   problems(limit: number): RecordProblemRow[]
   /** Replace the problems of these paths in one repository (all of its problems when `paths` is null). */
   replaceProblems(repo: RecordRepoKey, paths: string[] | null, problems: RecordProblemRow[]): void
+}
+
+/**
+ * The ledger's rows by delivery number (records.md "Delivery order"), for another area that follows the ledger (a job's
+ * event scan). The one way such an area reads `record_ledger` / `record_ledger_seq`: the ledger's shape stays the records
+ * area's to change (tests/unit/layering.test.ts "areas: one way in").
+ */
+export interface RecordLedgerReader {
+  /** The company's newest delivery number given so far (0: none). */
+  seqNow(): number
+  /** One record's rows with a delivery number in (`afterSeq`, `upToSeq`], in delivery order, at most `limit` (with the record's type). */
+  eventsOf(recordId: string, afterSeq: number, upToSeq: number, limit: number): LedgerEventRow[]
+  /**
+   * The company's rows into `toState` (a real change: the state before differs) of records of `type`, with a delivery
+   * number in (`afterSeq`, `upToSeq`], in delivery order, at most `limit`.
+   */
+  eventsInto(type: string, toState: string, afterSeq: number, upToSeq: number, limit: number): LedgerEventRow[]
+  /**
+   * The delivery number of the record's first row into `state` (a real change), or of its first row when `state` is null:
+   * `{ seq }` (null when that row has none: written before delivery numbers), or null when there is no such row.
+   */
+  firstSeq(recordId: string, state: string | null): { seq: number | null } | null
 }
