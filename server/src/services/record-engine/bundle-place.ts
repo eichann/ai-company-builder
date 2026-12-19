@@ -19,6 +19,7 @@ import { implementsInterface, interfaceDef, type LinkDef, type TypeDefinition } 
 import type { RecordAccessRow, RecordLinkRow, RecordRepository } from '../../ports/records'
 import { audienceUserIds, BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
+import type { Role } from '../../../shared/core/roles'
 
 /** A record's place that is wider than its parent's (400; names no place, so no private name leaks). The task's words; `followWords` for other types. */
 export const WIDER_THAN_BUNDLE = {
@@ -56,7 +57,7 @@ type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder'
  * member (null = not a member: left out).
  */
 export function placeWithin(
-  companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => string | null, task: Place, bundle: Place,
+  companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => Role | null, task: Place, bundle: Place,
 ): boolean {
   if (task.personalOwner !== null) return true
   // By the audience itself, not by who is in it today: two that hold the same people now part when one changes
@@ -70,7 +71,7 @@ export function placeWithin(
     }
   }
   for (const id of [...listedUserIds(task), ...listedUserIds(bundle), ...audienceUserIds(task.audience), ...audienceUserIds(bundle.audience), bundle.personalOwner]) if (id) named.add(id)
-  const people: Array<{ userId: string; role: string }> = [
+  const people: Array<{ userId: string; role: Role }> = [
     { userId: NOBODY_MEMBER, role: 'member' },
     { userId: NOBODY_ADMIN, role: 'admin' },
   ]

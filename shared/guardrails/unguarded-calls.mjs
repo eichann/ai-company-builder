@@ -25,6 +25,10 @@
 //   'unknown' or 'server-error' (`r.kind === 'unknown'`, `r['kind']`, a copy `const { kind } = r`, a `case
 //   'server-error':`, `['unknown', …].includes(r.kind)`): the caller deciding by itself whether a send may have gone
 //   out. Ask `mayHaveLeft(sendOutcomeOf(r))` / `provenNotSent(…)` instead (#1279). Found through the type checker.
+// - `member-by-hand`: an object literal made into a `Member` (services/access.ts) anywhere but access.ts — someone acting
+//   in a company, put together by hand with a role nobody checked (#1218: a handler acted on a role it had not read again).
+//   A member comes from access.ts (`memberOf` / `member`), which reads the membership; what is left moves there.
+//   Found through the type checker (the literal's contextual type), so a renamed variable does not hide one.
 //
 // Counts are kept per file and kind in unguarded-calls-baseline.txt. More of a kind than went away
 // elsewhere fails; fewer fails too until the baseline is lowered in the same change (so the next
@@ -47,6 +51,7 @@ const READER_FILE = path.join(SERVER_SRC, 'services', 'record-access.ts')
 const NOT_COUNTED_FOR_CONSOLE = [/^server\/src\/lib\/error-log\.ts$/, /^server\/src\/cli\//, /^client\/electron\/app-log\.ts$/]
 const CLIENT_ELECTRON = path.join(ROOT, 'client', 'electron')
 const SEND_OUTCOME_FILE = 'shared/core/send-outcome.ts'
+const ACCESS_FILE = 'server/src/services/access.ts'
 const SEND_WORDS_MAY_HAVE_LEFT = new Set(['unknown', 'server-error'])
 
 export const KINDS = {
@@ -54,6 +59,7 @@ export const KINDS = {
   'record-read-boolean': 'RecordReader.record / .stub answers true / false: a new reader of records waits for the checked-row type (第1期), or moves a call instead of adding one',
   'send-outcome-union': "a local copy of the send outcome ('not-sent' | …): use SendFailureKind / SendState of shared/core/send-outcome.ts",
   'send-kind-judged': "a send's failure kind compared with 'unknown' / 'server-error': ask mayHaveLeft / provenNotSent of shared/core/send-outcome.ts",
+  'member-by-hand': 'a Member put together by hand: get it from services/access.ts (memberOf / member), which reads the membership and its role',
 }
 
 // Real paths: the server reaches shared/ through its `server/shared` link.
@@ -111,12 +117,22 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
     if (sym) return isSendFailureType(checker.getTypeOfSymbolAtLocation(sym, target))
     return isSendFailureType(checker.getTypeAtLocation(e))
   }
+  // The Member interface of services/access.ts (or a type made of it: `Member | null`, `Pick<Member, …>` is not one).
+  const isAccessMember = type => {
+    if (!type) return false
+    const parts = type.isUnion() ? type.types : [type]
+    return parts.some(t => {
+      const s = t.aliasSymbol ?? t.getSymbol()
+      return !!s && s.name === 'Member' && !!s.declarations?.some(d => rel(d.getSourceFile().fileName) === ACCESS_FILE)
+    })
+  }
   for (const sf of program.getSourceFiles()) {
     if (sf.isDeclarationFile || !inFile(sf.fileName)) continue
     const file = rel(sf.fileName)
     const add = (kind, node) => out.push({ file, kind, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf).split('\n')[0].slice(0, 120) })
     const consoleCounted = !NOT_COUNTED_FOR_CONSOLE.some(re => re.test(file))
     const sendCounted = file !== SEND_OUTCOME_FILE
+    const memberCounted = file !== ACCESS_FILE
     const visit = node => {
       // Every use of the global console (a call, `const { error } = console`, `console['log']`, passing it on).
       if (consoleCounted && ts.isIdentifier(node) && node.text === 'console' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
@@ -146,6 +162,8 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
         && declaredAsSendFailure(node.arguments[0])) add('send-kind-judged', node)
       if (sendCounted && ts.isCaseClause(node) && ts.isStringLiteralLike(node.expression) && SEND_WORDS_MAY_HAVE_LEFT.has(node.expression.text)
         && declaredAsSendFailure(node.parent.parent.expression)) add('send-kind-judged', node)
+      // `{ companyId, userId, role }` made into services/access.ts's Member (a literal, a spread with another role).
+      if (memberCounted && ts.isObjectLiteralExpression(node) && isAccessMember(checker.getContextualType(node))) add('member-by-hand', node)
       ts.forEachChild(node, visit)
     }
     visit(sf)

@@ -46,19 +46,20 @@ import type { Clock } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow, JobVersionRow } from '../ports/jobs'
 import type { Transactions } from '../ports/transactions'
-import { hasFullAccess, type Member } from './access'
+import { hasFullAccess, type Member, memberNow } from './access'
 import { unattendedRunStopped } from './ai-runs'
 import { EVENT_RECORDS_CHECKED, JOBS_FORBIDDEN, OCCURRENCES_LISTED, occurrenceView, type JobService } from './jobs'
 import { eventShown } from './job-events'
 import { isSetWatchOccurrence, ownSetOccurrence } from './job-set-watch'
 import { recordReader } from './record-access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import type { Role } from '../../shared/core/roles'
 
 export interface JobRetryDeps {
   companyData: CompanyDataSource
   transactions: Transactions
   clock: Clock
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   jobs: Pick<JobService, 'runnerRefusal' | 'pinnedSkillKept' | 'occurrenceShown' | 'pinnedNameOf'>
   /** The emergency stop in force for a member (agent-stops.ts `policyFor`), as a claim reads it. */
   aiStops: (member: Member) => AgentStopPolicy
@@ -189,9 +190,9 @@ export function createJobRetry(deps: JobRetryDeps) {
     if (job.acceptedConsent === null || job.acceptedConsent !== version.consentFingerprint) return 'JOB_NOT_ACCEPTED'
     if (deps.jobs.runnerRefusal(handle.companyId, version) !== null) return 'JOB_GRANT_EXCEEDS'
     if (definition.placement === 'a') {
-      const role = deps.roleOf(handle.companyId, definition.actingUser)
-      if (role === null) return 'JOB_GRANT_EXCEEDS'
-      if (unattendedRunStopped(deps.aiStops({ companyId: handle.companyId, userId: definition.actingUser, role }))) return 'AI_STOPPED'
+      const acting = memberNow(deps.roleOf, handle.companyId, definition.actingUser)
+      if (acting === null) return 'JOB_GRANT_EXCEEDS'
+      if (unattendedRunStopped(deps.aiStops(acting))) return 'AI_STOPPED'
     }
     if (!deps.jobs.pinnedSkillKept(handle.companyId, version)) return 'JOB_SKILL_MISSING'
     const wanted = definition.grant.deliverTo

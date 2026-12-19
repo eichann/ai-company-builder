@@ -56,7 +56,7 @@ export function createAgentPolicyService(deps: AgentPolicyDeps) {
 
   interface CompanyParts { plugins: DistributedPlugin[] | undefined; pluginTrust: string | null }
   function compose(member: Pick<Member, 'companyId' | 'userId'>, { plugins, pluginTrust }: CompanyParts): AgentPolicy {
-    const as = { ...member, role: 'member' }
+    const as: Member = { ...member, role: 'member' }
     const sandbox = deps.agentSandbox.policyFor(as)
     const stop = deps.agentStops.policyFor(as)
     const secondOpinion = { allowed: deps.secondOpinion.allowedFor(member.companyId) }

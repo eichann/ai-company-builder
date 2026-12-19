@@ -16,6 +16,7 @@ import { MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
 import { ASSIGNEE_CANNOT_READ } from './refusals'
 import type { RecordChange, RecordEngineDeps } from './types'
 import { checkValue } from './values'
+import type { Role } from '../../../shared/core/roles'
 
 /** Who a core service acts for (the ledger's actor): a person, their AI, or an outside system. */
 export interface ServiceActor {
@@ -206,7 +207,7 @@ export function restrictedPlaceOf(rows: readonly (PlacedRow | null | undefined)[
  * rule (`combinedRules`), so nobody reads it who does not read them all.
  */
 export function listReadsSources(
-  companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => string | null, place: ServicePlace,
+  companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => Role | null, place: ServicePlace,
   rows: readonly (RecordAccessRow | null | undefined)[],
 ): boolean {
   if (!('members' in place) || place.audience) return true

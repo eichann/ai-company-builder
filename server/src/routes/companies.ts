@@ -9,11 +9,12 @@ import { DEFAULT_COMPANY_FOLDER_KIND, parseCompanyFolderKind, storedCompanyFolde
 import { isStartingShape, STARTING_SHAPE_IDS } from '../../shared/core/record-use'
 import { refusal } from './respond'
 import { changedOwnStanding, companyAdmin, companyMember, serviceBody, signedIn } from './guards'
+import { ROLES } from '../../shared/core/roles'
 
 export const companiesRoute = new Hono()
 const { companies } = services
 
-const ROLE = z.enum(['owner', 'admin', 'member'])
+const ROLE = z.enum(ROLES)
 const CreateCompanyBody = z.object({ name: z.string().refine(v => v.trim().length > 0), slug: z.unknown().optional(), folderKind: z.unknown().optional(), startingShape: z.unknown().optional() })
 /** `folderKind` other than 'git' / 'none' (shared/core/company-folder.ts). */
 const INVALID_FOLDER_KIND = { error: 'folderKind must be git or none', code: 'INVALID_FOLDER_KIND' }

@@ -29,7 +29,7 @@ import type { JobOccurrenceRow, JobPauseSnapshot, JobProposalRow, JobRow, JobVer
 import type { MembershipRepository } from '../ports/memberships'
 import type { Transactions } from '../ports/transactions'
 import { hashCanonical } from '../lib/content-hash'
-import { hasFullAccess, type Member } from './access'
+import { hasFullAccess, memberNow, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { recordReader, type RecordReader } from './record-access'
 import { resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
@@ -198,6 +198,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 export function createJobService(deps: JobServiceDeps) {
   const { companyData, memberships, transactions, clock, ids } = deps
   const jobsOf = (companyId: string) => companyData.forCompany(companyId).jobs
+  /** The membership now: a job acts for its responsible person only as their membership says (「仕事の代理」, `memberNow`). */
+  const roleOfNow = (companyId: string, userId: string) => memberships.roleOf(companyId, userId)
 
   const known = deps.knownSchemas ?? JOB_SCHEMAS
   // Event-triggered jobs' own rules where this service moves a cursor (an acceptance): job-events.ts.
@@ -211,18 +213,18 @@ export function createJobService(deps: JobServiceDeps) {
   const shownTo = (v: JobVersionRow, reads: readonly number[]): JobDefinition | null => (reads.includes(v.schema) ? definitionOf(v) : null)
 
   /**
-   * May `userId` (role `role`) read every place the definition names, now? A Skill pinned from the shelf
+   * May `acting` read every place the definition names, now? A Skill pinned from the shelf
    * names its place too (B PR 5a): one at a place they do not read counts as a place they cannot read (a
    * Skill gone from the shelf is the Skill check's, `skillPinned`).
    */
-  function readsAll(handle: CompanyData, userId: string, role: string, definition: JobDefinition | null): boolean {
+  function readsAll(handle: CompanyData, acting: Member, definition: JobDefinition | null): boolean {
     // A shape this server does not know names places it cannot list: never "reads all" (fails closed).
     if (definition === null) return false
-    const reader = recordReader({ companyId: handle.companyId, userId, role }, handle.scopes.listWithRules())
+    const reader = recordReader(acting, handle.scopes.listWithRules())
     if (!jobDefinitionPaths(definition).every(p => reader.file(p))) return false
     const procedure = definition.run.kind === 'procedure' ? definition.run.procedure : null
     if (procedure?.source !== 'shelf_skill') return true
-    return deps.shelfSkill?.({ companyId: handle.companyId, userId, role }, procedure.item)?.readable !== false
+    return deps.shelfSkill?.(acting, procedure.item)?.readable !== false
   }
 
   /**
@@ -241,14 +243,14 @@ export function createJobService(deps: JobServiceDeps) {
    * whether a guess was the hidden sha256.
    */
   function fingerprintShown(member: Member, handle: CompanyData, definition: JobDefinition | null): boolean {
-    return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member.userId, member.role, definition)) && readsStart(handle, member, definition)
+    return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member, definition)) && readsStart(handle, member, definition)
   }
 
   /** The company's own checks of a record trigger (job-events.ts): who must read its start record — `who` and the responsible person. */
   function triggerProblems(handle: CompanyData, definition: JobDefinition, who: Member | null): string[] {
     if (!isRecordTrigger(definition.trigger)) return []
-    const role = memberships.roleOf(handle.companyId, definition.actingUser)
-    const readers: Member[] = [...(who ? [who] : []), ...(role !== null ? [{ companyId: handle.companyId, userId: definition.actingUser, role }] : [])]
+    const acting = memberNow(roleOfNow, handle.companyId, definition.actingUser)
+    const readers: Member[] = [...(who ? [who] : []), ...(acting !== null ? [acting] : [])]
     return recordTriggerProblems(handle, deps.aiStepStates, definition.trigger, readers)
   }
 
@@ -298,20 +300,20 @@ export function createJobService(deps: JobServiceDeps) {
    * Does what the version names fit the person's rights now (design memo §4-3)? They read every place
    * it names, and may write where its deliverables go (`writes.place`).
    */
-  function fitsRights(handle: CompanyData, userId: string, role: string, definition: JobDefinition | null): boolean {
-    if (definition === null || !readsAll(handle, userId, role, definition)) return false
+  function fitsRights(handle: CompanyData, acting: Member, definition: JobDefinition | null): boolean {
+    if (definition === null || !readsAll(handle, acting, definition)) return false
     if (definition.grant.writes.area !== 'deliverable') return true
     const scopes = handle.scopes.listWithRules()
-    const perms: PermissionRepository = { getMemberRole: () => role, listScopes: () => scopes }
-    return resolveAccess(handle.companyId, userId, definition.grant.writes.place, perms).write
+    const perms: PermissionRepository = { getMemberRole: () => acting.role, listScopes: () => scopes }
+    return resolveAccess(handle.companyId, acting.userId, definition.grant.writes.place, perms).write
   }
 
   /** The responsible person is a member and the version fits their rights now (design memo §4-3). */
   function withinRights(handle: CompanyData, definition: JobDefinition | null): Outcome<void> {
     if (definition === null) return SCHEMA_UNKNOWN()
-    const role = memberships.roleOf(handle.companyId, definition.actingUser)
-    if (role === null) return OWNER_NOT_MEMBER()
-    if (!fitsRights(handle, definition.actingUser, role, definition)) return GRANT_EXCEEDS()
+    const acting = memberNow(roleOfNow, handle.companyId, definition.actingUser)
+    if (acting === null) return OWNER_NOT_MEMBER()
+    if (!fitsRights(handle, acting, definition)) return GRANT_EXCEEDS()
     return ok(undefined)
   }
 
@@ -324,8 +326,8 @@ export function createJobService(deps: JobServiceDeps) {
       if (!deps.hasCompanyFolder(companyId)) return SKILL_NOT_HERE()
       // As the responsible person reads them (as for a shelf Skill): a Skill at a place they do not read is not there for
       // them — one answer whether it changed or not, so the answer never tells them about a Skill they cannot read.
-      const role = memberships.roleOf(companyId, definition.actingUser)
-      const reader = role === null ? null : recordReader({ companyId, userId: definition.actingUser, role }, companyData.forCompany(companyId).scopes.listWithRules())
+      const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+      const reader = acting === null ? null : recordReader(acting, companyData.forCompany(companyId).scopes.listWithRules())
       for (const pin of jobPinnedDepartmentSkills(definition)) {
         if (!reader?.file(departmentSkillPath(pin))) return DEPARTMENT_SKILL_MISSING()
         const found = await deps.departmentSkill?.(companyId, pin.place, pin.skill)
@@ -337,8 +339,8 @@ export function createJobService(deps: JobServiceDeps) {
     if (procedure.source === 'shelf_skill') {
       if (deps.hasCompanyFolder(companyId)) return SHELF_NOT_HERE()
       // As the responsible person reads it: a Skill at a place they do not read is not there for them.
-      const role = memberships.roleOf(companyId, definition.actingUser)
-      const found = role === null ? null : deps.shelfSkill?.({ companyId, userId: definition.actingUser, role }, procedure.item)
+      const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+      const found = acting === null ? null : deps.shelfSkill?.(acting, procedure.item)
       if (!found || !found.readable || found.current === null) return SHELF_SKILL_MISSING()
       return found.current === procedure.fingerprint ? ok(undefined) : SKILL_CHANGED()
     }
@@ -442,7 +444,7 @@ export function createJobService(deps: JobServiceDeps) {
       const definition = definitionOf(approved)
       // Never more than the job's own name shows (the newest version's places, `nameFor`): the places of both versions.
       const nameShown = hasFullAccess(member.role)
-        || (readsAll(handle, member.userId, member.role, definition) && latest !== null && readsAll(handle, member.userId, member.role, definitionOf(latest)))
+        || (readsAll(handle, member, definition) && latest !== null && readsAll(handle, member, definitionOf(latest)))
       // A shape this server does not know: its name is the job's (owners / admins), else the neutral one.
       approvedView = { responsibleUserId: approved.actingUserId, name: !nameShown ? HIDDEN_JOB_NAME : definition ? definition.name : job.name }
     }
@@ -462,7 +464,7 @@ export function createJobService(deps: JobServiceDeps) {
   function nameFor(member: Member, handle: CompanyData, job: JobRow): string {
     if (hasFullAccess(member.role)) return job.name
     const latest = handle.jobs.version(job.id, job.latestVersion)
-    return latest !== null && readsAll(handle, member.userId, member.role, definitionOf(latest)) ? job.name : HIDDEN_JOB_NAME
+    return latest !== null && readsAll(handle, member, definitionOf(latest)) ? job.name : HIDDEN_JOB_NAME
   }
 
   function view(member: Member, handle: CompanyData, job: JobRow, withVersions: boolean, reads: readonly number[] = SCHEMA_1_ONLY, reader: RecordReader = readerOf(member, handle)): JobView {
@@ -562,8 +564,8 @@ export function createJobService(deps: JobServiceDeps) {
         if (deps.hasCompanyFolder(companyId)) return SHELF_NOT_HERE()
         missing = SHELF_SKILL_MISSING
         const acting = typeof input.actingUser === 'string' ? input.actingUser : ''
-        const role = acting ? memberships.roleOf(companyId, acting) : null
-        const found = role !== null && typeof procedure.item === 'string' ? deps.shelfSkill?.({ companyId, userId: acting, role }, procedure.item) : null
+        const actingMember = acting ? memberNow(roleOfNow, companyId, acting) : null
+        const found = actingMember !== null && typeof procedure.item === 'string' ? deps.shelfSkill?.(actingMember, procedure.item) : null
         tree = found && found.readable ? found.current : null
         input.run = { ...input.run, procedure: { ...procedure, skill: found && found.readable ? found.name : procedure.skill, fingerprint: tree ?? '' } }
       } else {
@@ -948,12 +950,11 @@ export function createJobService(deps: JobServiceDeps) {
       // owner / admin demoted (or removed) meanwhile is answered as a press arriving now would be, and the answer's view
       // is built for the member as they are now.
       const result = transactions.run((): Outcome<Member> => {
-        const role = memberships.roleOf(member.companyId, member.userId)
+        const now = memberNow(roleOfNow, member.companyId, member.userId)
         const current = handle.jobs.find(jobId) as JobRow
-        if (role === null || (!hasFullAccess(role) && !isResponsible(handle, current, member.userId))) return NOT_FOUND()
-        const now: Member = { ...member, role }
+        if (now === null || (!hasFullAccess(now.role) && !isResponsible(handle, current, member.userId))) return NOT_FOUND()
         if (current.state !== 'paused') return ok(now)
-        if (!mayResume(current, role)) return PAUSED_BY_OTHER()
+        if (!mayResume(current, now.role)) return PAUSED_BY_OTHER()
         if (!samePause(current, from)) return PAUSE_CHANGED()
         if (current.approvedVersion !== null) {
           const approved = handle.jobs.version(jobId, current.approvedVersion) as JobVersionRow
@@ -1005,8 +1006,8 @@ export function createJobService(deps: JobServiceDeps) {
      */
     roleChanged(companyId: string, userId: string, actorId: string): void {
       const handle = companyData.forCompany(companyId)
-      const role = memberships.roleOf(companyId, userId)
-      if (role === null) return
+      const acting = memberNow(roleOfNow, companyId, userId)
+      if (acting === null) return
       const lost = handle.jobs.listFor(userId).filter(job => {
         if (job.approvedVersion === null) return false
         if (job.state === 'paused' && JOB_SYSTEM_PAUSE_REASONS.includes(job.pausedReason as JobPauseReason)) return false
@@ -1014,7 +1015,7 @@ export function createJobService(deps: JobServiceDeps) {
         if (!v || v.actingUserId !== userId) return false
         // A shape this server does not know never runs here anyway: not paused for a reason it cannot judge.
         const definition = definitionOf(v)
-        return definition !== null && !fitsRights(handle, userId, role, definition)
+        return definition !== null && !fitsRights(handle, acting, definition)
       })
       pauseFor(companyId, lost, 'OWNER_RIGHTS_CHANGED', actorId)
     },
@@ -1046,9 +1047,9 @@ export function createJobService(deps: JobServiceDeps) {
       const definition = definitionOf(version)
       // Every runner skips a shape it does not know before asking; here it fails closed all the same.
       if (definition === null) return 'OWNER_RIGHTS_CHANGED'
-      const role = memberships.roleOf(companyId, definition.actingUser)
-      if (role === null) return 'OWNER_LEFT'
-      return fitsRights(handle, definition.actingUser, role, definition) ? null : 'OWNER_RIGHTS_CHANGED'
+      const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+      if (acting === null) return 'OWNER_LEFT'
+      return fitsRights(handle, acting, definition) ? null : 'OWNER_RIGHTS_CHANGED'
     },
 
     /**
@@ -1060,8 +1061,8 @@ export function createJobService(deps: JobServiceDeps) {
       const definition = definitionOf(version)
       if (definition === null) return false
       if (definition.run.kind !== 'procedure' || definition.run.procedure.source !== 'shelf_skill') return true
-      const role = memberships.roleOf(companyId, definition.actingUser)
-      const found = role === null ? null : deps.shelfSkill?.({ companyId, userId: definition.actingUser, role }, definition.run.procedure.item, definition.run.procedure.fingerprint)
+      const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+      const found = acting === null ? null : deps.shelfSkill?.(acting, definition.run.procedure.item, definition.run.procedure.fingerprint)
       return !!found && found.readable && found.kept
     },
 
@@ -1072,7 +1073,7 @@ export function createJobService(deps: JobServiceDeps) {
     pinnedNameOf(member: Member, version: JobVersionRow): string {
       const handle = companyData.forCompany(member.companyId)
       const definition = definitionOf(version)
-      return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member.userId, member.role, definition)) ? definition.name : HIDDEN_JOB_NAME
+      return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member, definition)) ? definition.name : HIDDEN_JOB_NAME
     },
 
     /** The job's name for the member (`nameFor`: 「定期の仕事」 unless they read every place the newest version names), or null when they may not see the job. */
@@ -1215,8 +1216,8 @@ export function createJobService(deps: JobServiceDeps) {
      * names, writes where its deliverables go) — the approval's own check — and is its pinned Skill still as pinned?
      */
     rightsFit(companyId: string, userId: string, definition: JobDefinition): boolean {
-      const role = memberships.roleOf(companyId, userId)
-      return role !== null && fitsRights(companyData.forCompany(companyId), userId, role, definition)
+      const acting = memberNow(roleOfNow, companyId, userId)
+      return acting !== null && fitsRights(companyData.forCompany(companyId), acting, definition)
     },
     skillStillPinned: (companyId: string, definition: JobDefinition) => skillPinned(companyId, definition),
     /**
@@ -1227,8 +1228,8 @@ export function createJobService(deps: JobServiceDeps) {
     pinnedDefinition: (companyId: string, definition: Record<string, unknown>) => definitionFrom(companyId, { definition }),
     /** Does `userId` read every place a definition names now (a shelf Skill's place too)? The view's own hiding rule. */
     readsAllFor(companyId: string, userId: string, definition: JobDefinition): boolean {
-      const role = memberships.roleOf(companyId, userId)
-      return role !== null && readsAll(companyData.forCompany(companyId), userId, role, definition)
+      const acting = memberNow(roleOfNow, companyId, userId)
+      return acting !== null && readsAll(companyData.forCompany(companyId), acting, definition)
     },
 
     /** The job's name and state now for a notice the member may read now (owner/admin only), or null. */

@@ -50,6 +50,7 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { type ConcernedReading } from './record-access'
 import { RECORD_NOT_FOUND } from './records'
 import { runRefReader } from './run-refs'
+import type { Role } from '../../shared/core/roles'
 
 export interface AiRunDeps {
   companyData: CompanyDataSource
@@ -74,7 +75,7 @@ export interface RunBoundCaller {
   companyId: string
   userId: string
   /** The member's role now (the token's member): a replay is shown by what they read now. */
-  role: string
+  role: Role
   runId: string
   generation: number
   /** The record the request acts on (its URL's record), when it names one: a replay is answered only while it is readable. */

@@ -73,6 +73,7 @@ import { implementsInterface } from '../../shared/core/record-types'
 import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../shared/core/reply-schedule'
 import { parseDraftBasis, type StoredDraftBasis } from '../../shared/core/reply-context'
 import { createReplyContextService } from './reply-context'
+import type { Role } from '../../shared/core/roles'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
@@ -168,7 +169,7 @@ export interface OutboundMailDeps {
   transactions: Transactions
   writer: ServiceRecordWriter
   /** A member's role (null: not a member) — who on a draft's list reads its other sources. */
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   payloads: MailPayloadStore
   /**
    * 「使う機能」 受信の振り分け・返事のお願い is on for the company (records.md "Features on and off"):

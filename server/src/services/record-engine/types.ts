@@ -13,6 +13,7 @@ import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
 import { refuse, type Refusal } from '../outcome'
 import type { AcceptanceQuestion } from '../task-acceptance'
+import type { Role } from '../../../shared/core/roles'
 
 /**
  * After an action ran (its state and ledger written): what happened, for a lane that reacts to it
@@ -43,7 +44,7 @@ export interface RecordEngineDeps {
   managedFolders: (companyId: string, userId: string) => string[]
   isMember: (companyId: string, userId: string) => boolean
   /** The member's role in the company, or null (an assignee must be able to read the record). */
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /**
    * The notices for these members (the people named on the record whom the entry concerns).
    * `change` says which ledger entry it was (services/notifications.ts), which keep only kind,

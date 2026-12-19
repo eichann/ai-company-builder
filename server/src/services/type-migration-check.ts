@@ -12,6 +12,7 @@ import { placeWithinOld, type Place } from './record-engine/migration-writer'
 import { checkValue } from './record-engine/values'
 import { currentTypes } from './record-index'
 import { handleOf, type Live, type MigrationNote, type MigrationPlan, type MigrationPlannedRecord, type MigrationSourceRecord } from './type-migration-package'
+import type { Role } from '../../shared/core/roles'
 
 export const PAGE = 500
 
@@ -27,7 +28,7 @@ export interface PlanCheck {
   notCarried: number
 }
 
-export function createMigrationReading(deps: { companyData: CompanyDataSource; roleOf: (companyId: string, userId: string) => string | null }) {
+export function createMigrationReading(deps: { companyData: CompanyDataSource; roleOf: (companyId: string, userId: string) => Role | null }) {
   const { roleOf } = deps
   const recordsOf = (companyId: string) => deps.companyData.forCompany(companyId).records
   const bookOf = (companyId: string) => deps.companyData.forCompany(companyId).recordMigrations

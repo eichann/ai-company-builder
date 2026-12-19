@@ -30,6 +30,7 @@ import { createContactThreads } from '../services/contact-threads'
 import { createReplySchedules } from '../services/reply-schedules'
 import type { CalendarReader, CalendarWriter } from '../ports/calendar'
 import type { ConcernedReading } from '../services/record-access'
+import type { Role } from '../../shared/core/roles'
 
 /** What 「連絡」1枚 asks of the record engine (built before this lane). */
 export type ContactEngine = Pick<RecordEngine, 'actTogether' | 'undoTogether' | 'whoMay'>
@@ -48,7 +49,7 @@ export interface InboxLaneDeps {
   contactEngine: ContactEngine
   /** Who reads an approval request or a draft (services/record-access.ts `CONCERNED_TYPES`). */
   concerned: ConcernedReading
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   taskSettings: (companyId: string) => TaskSettings
   /** 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). */
   inboxOn?: InboxDeps['enabled']
