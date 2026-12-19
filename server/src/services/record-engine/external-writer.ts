@@ -76,7 +76,9 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       for (const [name, value] of Object.entries(input.fields)) {
         const f = def.fields[name]
         if (!f || f.source !== 'server') { problems.push(`欄「${name}」は型にありません`); continue }
-        const v = checkValue(f, value, id => deps.isMember(companyId, id))
+        // The outside system's own amount is mirrored as it is (it is the source of truth for money): the whole-yen check
+        // is for what ACB writes and sends (#1268), never a reason to keep a stale amount here.
+        const v = checkValue({ kind: f.kind, options: f.options }, value, id => deps.isMember(companyId, id))
         if (v !== null && typeof v === 'object') { problems.push(`欄「${name}」: ${v.error}`); continue }
         fields[name] = v
       }

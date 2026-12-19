@@ -6,7 +6,7 @@
  */
 import type { PluginManifest } from './plugin-declaration'
 import { mappableField, type PluginMapping } from './plugin-mapping'
-import type { FieldDef, TypeDefinition } from './record-types'
+import { isMoneyField, type FieldDef, type TypeDefinition } from './record-types'
 import { parseYen } from './money'
 
 export type AcbValue = string | number | boolean | null
@@ -74,6 +74,14 @@ export function externalToAcb(
     else values[field] = v
   }
   return { values, problems }
+}
+
+/**
+ * The money fields (`money: true`) of `changes` whose new value is not whole yen (#1268). An approval request made before
+ * this check, or kept from an older server, is read again with it before anything is sent.
+ */
+export function moneyNotWholeYen(type: Pick<TypeDefinition, 'fields'> | undefined, changes: ReadonlyArray<{ field: string; after: AcbValue }>): string[] {
+  return changes.filter(c => isMoneyField(type, c.field) && c.after !== null && parseYen(c.after) === null).map(c => c.field)
 }
 
 /**

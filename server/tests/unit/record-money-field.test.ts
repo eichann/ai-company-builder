@@ -18,6 +18,7 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { createExternalRecordWriter, createRecordEngine, type ExternalRecordWriter, type RecordEngine } from '../../src/services/record-engine'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import type { Member } from '../../src/services/access'
+import { checkValue } from '../../src/services/record-engine/values'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const owner: Member = { companyId: 'a', userId: 'u-owner', role: 'owner' }
@@ -102,20 +103,19 @@ describe('お金の欄は円（整数の数）だけ（#1268 H10）', () => {
     recordId: null, type: 'deal', folder: null, title: '案件B', fields: { amount: amount as number }, links: {}, action: 'sample-sales.import', source: 'sample-sales', receipt,
   })
 
-  it('文字の金額（"100000"）や端数（1000.5）は、お金の欄に入らず、欄の名前だけを挙げて知らせる', () => {
-    for (const amount of ['100000', '30万円', 1000.5]) {
-      const r = mirror(amount)
-      expect(r, String(amount)).toMatchObject({ ok: true })
-      if (!r.ok) continue
-      expect(r.problems.join(''), String(amount)).toContain('amount')
-      expect(r.entry?.changes ?? [], String(amount)).not.toContainEqual(expect.objectContaining({ field: 'amount' }))
-    }
+  it('ACB が書くお金の欄は円の整数だけ：文字の金額（"100000"）や端数（1000.5）は断る', () => {
+    const amount = { kind: 'number' as const, money: true as const }
+    for (const v of ['100000', '30万円', 1000.5, Number.NaN]) expect(checkValue(amount, v, () => true), String(v)).toHaveProperty('error')
+    for (const v of [0, 1500000, -20000, null]) expect(checkValue(amount, v, () => true), String(v)).toBe(v)
+    expect(checkValue({ kind: 'number' }, 1000.5, () => true), 'a number field without the money mark keeps any number').toBe(1000.5)
   })
 
-  it('整数の円は、そのまま入る（値引きの負の金額も）', () => {
-    for (const amount of [0, 1500000, -20000]) {
+  it('外の仕組みから写す金額は、外の値のまま（外が正しい金額を持つ。端数でも古い金額を残さない）', () => {
+    for (const amount of [1500000, -20000, 1000.5]) {
       const r = mirror(amount)
       expect(r, String(amount)).toMatchObject({ ok: true, problems: [] })
     }
+    const text = mirror('100000')
+    expect(text.ok && text.problems.join('')).toContain('amount')
   })
 })

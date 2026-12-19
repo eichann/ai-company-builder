@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import {
-  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb,
+  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen,
   mappingPlaceProblems, newMappingProblems, parsePluginManifest, parsePluginMapping, pluginAvailableTo, typeNameLayerProblem, validatePluginPackage,
   type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
@@ -426,6 +426,11 @@ describe('translating values', () => {
     expect(acbToExternal(money, p.mapping, 'deal', { next_step: 'x', amount: 1000.5 }).ok).toBe(false)
     expect(acbToExternal(money, p.mapping, 'deal', { amount: 1000 })).toEqual({ ok: true, properties: { amount: '1000' } })
     expect(acbToExternal(p, p.mapping, 'deal', { amount: 1000.5 }).ok, 'a number field without the money mark keeps any number').toBe(true)
+    // A request kept from before this check is read again with it at approval (plugin-operation-approvals.ts).
+    const kept = [{ field: 'amount', after: 3000.5 }, { field: 'next_step', after: 'x' }]
+    expect(moneyNotWholeYen(money.types[typeName], kept)).toEqual(['amount'])
+    expect(moneyNotWholeYen(money.types[typeName], [{ field: 'amount', after: 3000 }, { field: 'amount', after: null }])).toEqual([])
+    expect(moneyNotWholeYen(p.types[typeName], kept)).toEqual([])
   })
 
   it('外の仕組みの空白だけの金額は 0 円と読まない', () => {
