@@ -1,6 +1,11 @@
 /** Acceptance cases (src/real/cases.ts): their form, and the rule that an approved expectation changes only with a recorded re-approval. */
 import { strict as assert } from 'node:assert'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { checkCaseFolder } from '../src/real/case-folder'
 import { baseProblems, caseFingerprint, parseCase, type AcceptanceCase } from '../src/real/cases'
 import { parseYamlLite } from '../src/contract'
 
@@ -52,4 +57,24 @@ test('ケースの書き方の誤りは、どこが違うかを言って止ま�
   assert.match(text, /「まだない」は前の手順の save にありません/)
   assert.match(text, /read に「url」は書けません/)
   assert.match(text, /outside は人として行いません/)
+})
+
+test('PR の元と比べて、承認の書き換え・承認済みケースの削除・読めない元は止まる', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'acb-kit-cases-'))
+  const g = (...args: string[]) => execFileSync('git', ['-c', 'user.name=kit', '-c', 'user.email=kit@example.invalid', ...args], { cwd: repo, stdio: 'ignore' })
+  try {
+    const dir = join(repo, 'acceptance')
+    mkdirSync(dir)
+    const approvedText = `${head}${STEPS}approved:\n  - { by: 山田（FDE）, on: 2026-12-19, fingerprint: "${FP}" }\n`
+    writeFileSync(join(dir, 'a.yaml'), approvedText)
+    writeFileSync(join(dir, 'b.yaml'), approvedText)
+    g('init', '-q')
+    g('add', '-A')
+    g('commit', '-qm', 'base')
+    assert.deepEqual(checkCaseFolder(dir, 'HEAD').problems, [])
+    writeFileSync(join(dir, 'a.yaml'), approvedText.replace('by: 山田（FDE）', 'by: 別の人'))
+    rmSync(join(dir, 'b.yaml'))
+    assert.deepEqual(checkCaseFolder(dir, 'HEAD').problems.map(p => p.file).sort(), ['a.yaml', 'b.yaml'])
+    assert.deepEqual(checkCaseFolder(dir, 'no-such-ref').problems.map(p => p.file), ['(base)'])
+  } finally { rmSync(repo, { recursive: true, force: true }) }
 })

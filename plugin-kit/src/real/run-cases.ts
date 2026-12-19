@@ -76,7 +76,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
       case 'read': return req('GET', `${api}/records/item/${rec(s.raw.read)}`)
       case 'list':
       case 'count':
-        return req('POST', `${api}/records/query`, { type: r[s.action], ...(r.state !== undefined ? { state: r.state } : {}), ...(s.action === 'count' ? { countOnly: true } : {}) })
+        return req('POST', `${api}/records/query`, { type: r[s.action], ...(r.state !== undefined ? { state: Array.isArray(r.state) ? r.state : [r.state] } : {}), ...(s.action === 'count' ? { countOnly: true } : {}) })
       case 'screen': {
         const call = r.screen as { op: string; args?: Record<string, unknown> }
         return req('POST', `${api}/plugin-bridge`, { pluginId: w.pluginId, version: manifestVersion, op: call.op, args: call.args ?? {} })

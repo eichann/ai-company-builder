@@ -16,7 +16,7 @@
  *   acb-kit test-ui <version folder> --data f [--specs dir]
  *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -27,9 +27,10 @@ import { createPlugin, syncParts } from './create'
 import { loadPlugin } from './load'
 import { renderPreview } from './preview'
 import { startPreviewServer } from './preview-server'
-import { baseProblems, parseCase, type AcceptanceCase } from './real/cases'
+import type { AcceptanceCase } from './real/cases'
+import { checkCaseFolder } from './real/case-folder'
 import { controlCall, openControl } from './real/control'
-import { readCases, runCases } from './real/run-cases'
+import { runCases } from './real/run-cases'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
@@ -86,41 +87,11 @@ function printWaived(waived: Waived[], github: boolean): void {
   }
 }
 
-/**
- * The cases' form and approvals: each file parsed; an approved case whose steps changed since (no new approval) and,
- * against `base` (a git ref), approvals rewritten or an approved case removed are problems. Prints one line per case.
- */
+/** The cases' form and approvals (case-folder.ts), one line per stopped file. */
 function checkCases(dir: string, base: string | null): { cases: AcceptanceCase[]; failed: number } {
-  const read = readCases(dir)
-  const cases: AcceptanceCase[] = []
-  let failed = 0
-  const fromBase = (file: string): AcceptanceCase | null => {
-    if (!base) return null
-    try {
-      const text = execFileSync('git', ['show', `${base}:./${file}`], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-      const p = parseCase(file, text)
-      return p.ok ? p.value : null
-    } catch { return null }
-  }
-  for (const { file, parsed } of read) {
-    if (!parsed.ok) { failed++; console.log(`✗ ${file}: 書き方\n${parsed.problems.map(p => `    ${p}`).join('\n')}`); continue }
-    const c = parsed.value
-    const problems = baseProblems(fromBase(file), c)
-    if (c.approval === 'changed') problems.push(`承認のあとで手順か期待する結果が変わっています。承認し直した人を approved に足してください（fingerprint: "${c.fingerprint}"）`)
-    if (problems.length) { failed++; console.log(`✗ ${file}: ${c.name}\n${problems.map(p => `    ${p}`).join('\n')}`); continue }
-    cases.push(c)
-  }
-  if (base) {
-    // An approved case the base has and this branch removed.
-    let listed: string[] = []
-    try { listed = execFileSync('git', ['ls-tree', '--name-only', `${base}`, './'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(n => n.endsWith('.yaml')) } catch { listed = [] }
-    for (const f of listed.map(n => n.split('/').pop() ?? n)) {
-      if (read.some(r => r.file === f)) continue
-      const problems = baseProblems(fromBase(f), null)
-      if (problems.length) { failed++; console.log(`✗ ${f}: ${problems.join(' ')}`) }
-    }
-  }
-  return { cases, failed }
+  const r = checkCaseFolder(dir, base)
+  for (const p of r.problems) console.log(`✗ ${p.file}${p.name ? `: ${p.name}` : ''}\n${p.problems.map(x => `    ${x}`).join('\n')}`)
+  return { cases: r.cases, failed: r.problems.length }
 }
 
 const casesDirOf = (versionDir: string | undefined, given: string | true | undefined) =>
