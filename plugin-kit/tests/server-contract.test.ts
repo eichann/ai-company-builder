@@ -1,0 +1,95 @@
+/**
+ * The fake bridge against the real one: the server's gate (server/src/services/plugin-bridge.ts) and the kit's
+ * answer the same table of calls the same way, over two copies of the same sample company. If the server's gate
+ * changes what it lets through or how it refuses, this fails until the kit's fake follows. The shelf reader
+ * (server/src/adapters/plugin-shelf.ts) also reads the kit's sample the way the kit does.
+ *
+ * Excluded from the kit's tsc (it reaches into server/src, whose types pull the server's dependencies); tsx runs it.
+ */
+import { strict as assert } from 'node:assert'
+import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { createPluginBridge } from '../../server/src/services/plugin-bridge'
+import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
+import { createFakeBridge } from '../src/fake-bridge'
+import { loadPlugin } from '../src/load'
+import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import type { PluginBridgeOp } from '../src/contract'
+
+function realGate() {
+  const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const m = world.manifest
+  const fingerprint = check.fingerprint ?? ''
+  const gate = createPluginBridge({
+    listed: async () => [{ id: m.id, version: m.version, fingerprint, use: 'current' }],
+    listedNow: () => true,
+    shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types } } : null) } as never,
+    records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never },
+    memberNow: (_c, userId) => world.memberOf(userId) as never,
+    act: (mem, actor, id, action, body) => world.act(mem, actor as never, id, action, body),
+    requestApproval: (mem, actor, pluginId, id, op, body) => world.requestApproval(mem, actor as never, pluginId, id, op, body),
+    approvalCard: (mem, id) => world.approvalCard(mem, id),
+  })
+  const asked = world.memberOf(world.data.viewer)!
+  return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.call(asked as never, { pluginId: m.id, version: m.version, op, args })
+}
+
+function kitGate() {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const bridge = createFakeBridge(world)
+  return (op: PluginBridgeOp, args: Record<string, unknown>) => bridge.call(op, args)
+}
+
+/** Calls a screen might make: allowed ones, and each way the gate or the engine refuses. In order (they change the world). */
+const CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+  ['records.query', { type: 'deal' }],
+  ['records.query', { type: 'deal', state: ['open'], countOnly: true }],
+  ['records.query', { type: 'meeting' }],
+  ['records.query', { type: 'deal', implements: 'bundle' }],
+  ['records.get', { recordId: 'deal-000001' }],
+  ['records.get', { recordId: 'deal-000001', extra: 1 }],
+  ['records.get', { recordId: 'deal-999999' }],
+  ['records.act', { recordId: 'deal-000001', action: 'reopen', expectedVersion: 0 }],
+  ['records.act', { recordId: 'deal-000001', action: 'no_such_action', expectedVersion: 0 }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 0, files: [] }],
+  ['records.act', { recordId: 'deal-000001', action: 'win', expectedVersion: 0, args: { nope: 1 } }],
+  ['records.act', { recordId: 'deal-000001', action: 'lose', expectedVersion: 0 }],
+  ['records.act', { recordId: 'deal-000003', action: 'meeting_held', expectedVersion: 0 }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 5, args: { next_step: 'x' } }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 0, args: { next_step: '見積もりを送る' } }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'refresh_deal', input: {} }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'nope', input: {} }],
+  ['approvals.request', { recordId: 'customer-999999', operation: 'update_deal', input: {} }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: 'x' }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 1 } } }],
+]
+
+/** What matters to the screen: allowed or not, the status, the refusal's code; for an allowed call, its value. */
+const shape = (r: Awaited<ReturnType<ReturnType<typeof realGate>>>) =>
+  r.ok ? { ok: true, status: r.value.status, value: r.value.value } : { ok: false, kind: r.kind, code: r.body.code ?? null, error: r.body.error }
+
+test('the kit fake answers each call as the server gate does', async () => {
+  const real = realGate()
+  const kit = kitGate()
+  for (const [op, args] of CALLS) {
+    assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${op} ${JSON.stringify(args)}`)
+  }
+})
+
+test('the server shelf reads the kit sample as the kit does', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-shelf-'))
+  try {
+    cpSync(SAMPLE_DIR, join(root, 'sample-corporate-sales@0.1.0'), { recursive: true })
+    const scanned = await diskPluginShelf(root).scan()
+    const { check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+    assert.deepEqual(scanned.problems, [])
+    assert.equal(scanned.packages.length, 1)
+    const p = scanned.packages[0]
+    assert.equal(p.dir, check.pkg.folderName)
+    assert.equal(p.fingerprintV2, check.fingerprint)
+    assert.deepEqual(Object.keys(p.types).sort(), Object.keys(check.pkg.types).sort())
+    assert.deepEqual([...p.ui].sort(), check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => f.path).sort())
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

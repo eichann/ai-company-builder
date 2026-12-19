@@ -1,0 +1,162 @@
+/**
+ * The screens' preview: the plugin's pages in the frame the app gives them (sandbox `allow-scripts` only,
+ * the app's CSP from `pluginFrameCsp`, one MessagePort handed over with the app's hello), answered by the
+ * fake bridge over the sample company. Only on 127.0.0.1. Every call is logged and shown beside the frame,
+ * so a refused call is seen while the screen is written (and fails `acb-kit test-ui`).
+ */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract'
+import { createFakeBridge } from './fake-bridge'
+import type { Loaded } from './load'
+
+const TYPES: Record<string, string> = {
+  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
+  json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  woff: 'font/woff', woff2: 'font/woff2',
+}
+
+/** One place a screen is shown, as the app would show it. */
+export interface Slot { id: string; label: string; entry: string; hello: ReturnType<typeof bridgeHello> }
+
+export function slotsOf(loaded: Loaded): Slot[] {
+  const { manifest } = loaded.world
+  const ui = manifest.ui
+  if (!ui) return []
+  const out: Slot[] = []
+  const add = (label: string, entry: string, context: BridgeFrameContext) => out.push({ id: `s${out.length}`, label, entry, hello: bridgeHello(context) })
+  if (ui.tab) add(`タブ「${ui.tab.label}」`, ui.tab.entry, { slot: 'tab' })
+  for (const s of ui.recordSections) {
+    for (const r of loaded.data.records.filter(x => x.type === s.type)) add(`「${s.label}」— ${r.title}`, s.entry, { slot: 'record_section', recordId: r.id })
+  }
+  for (const f of ui.fileActions) add(`ファイルの「${f.label}」`, f.entry, { slot: 'file_action', path: '見本/提案書.pdf', isFolder: false })
+  return out
+}
+
+const HOST_PAGE = (title: string) => `<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>${title} — 下見</title>
+<style>
+body{margin:0;font:14px/1.6 system-ui,sans-serif;display:grid;grid-template-columns:260px 1fr 320px;height:100vh;color:#222}
+nav,aside{overflow:auto;padding:12px;background:#f6f6f4;border-right:1px solid #ddd}aside{border-left:1px solid #ddd;border-right:0}
+button.slot{display:block;width:100%;text-align:left;margin:2px 0;padding:6px 8px;border:1px solid transparent;background:none;border-radius:6px;cursor:pointer}
+button.slot[aria-current=true]{background:#fff;border-color:#ccc}
+iframe{width:100%;height:100%;border:0;background:#fff}
+.log div{font:12px/1.4 ui-monospace,monospace;padding:2px 0;border-bottom:1px solid #eee}.ng{color:#b00020}
+h2{font-size:13px;margin:12px 0 4px;color:#555}
+</style></head><body>
+<nav><h2>画面</h2><div id="slots"></div><h2>見ている人</h2><select id="viewer"></select></nav>
+<main><iframe id="frame" sandbox="allow-scripts" allow="" referrerpolicy="no-referrer" title="プラグインの画面"></iframe></main>
+<aside><h2>橋への呼び出し</h2><div class="log" id="log"></div></aside>
+<script src="/__kit/host.js"></script>
+</body></html>`
+
+/** The host page's script: hand the frame its one port with the app's hello, forward each message to the fake bridge. */
+const HOST_JS = `(() => {
+  const frame = document.getElementById('frame')
+  let state = null, current = null, port = null
+  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
+  async function refreshLog() {
+    const log = await fetch('/__kit/log').then(r => r.json())
+    const el = document.getElementById('log')
+    el.replaceChildren(...log.slice(-200).reverse().map(e => { const d = document.createElement('div'); d.className = e.ok ? '' : 'ng'; d.textContent = e.op + (e.ok ? ' ✓' : ' ✗ ' + e.code); return d }))
+  }
+  function show(slot) {
+    current = slot
+    if (port) port.close()
+    port = null
+    for (const b of document.querySelectorAll('button.slot')) b.setAttribute('aria-current', String(b.dataset.id === slot.id))
+    frame.src = state.base + slot.entry.replace(/^ui\\//, '')
+  }
+  frame.addEventListener('load', () => {
+    if (!current || !frame.contentWindow) return
+    const ch = new MessageChannel()
+    port = ch.port1
+    port.onmessage = async e => { const reply = await post('/__kit/bridge', { data: e.data }); if (reply) port.postMessage(reply); refreshLog() }
+    frame.contentWindow.postMessage(current.hello, '*', [ch.port2])
+  })
+  fetch('/__kit/state').then(r => r.json()).then(s => {
+    state = s
+    const list = document.getElementById('slots')
+    for (const slot of s.slots) { const b = document.createElement('button'); b.className = 'slot'; b.dataset.id = slot.id; b.textContent = slot.label; b.onclick = () => show(slot); list.append(b) }
+    const sel = document.getElementById('viewer')
+    for (const p of s.people) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; o.selected = p.id === s.viewer; sel.append(o) }
+    sel.onchange = async () => { await post('/__kit/viewer', { userId: sel.value }); if (current) show(current) }
+    const wanted = new URLSearchParams(location.search).get('slot')
+    const first = s.slots.find(x => x.id === wanted) || s.slots[0]
+    if (first) show(first)
+  })
+})()`
+
+export interface PreviewServer { server: Server; url: string; close(): Promise<void>; bridge: ReturnType<typeof createFakeBridge>; slots: Slot[] }
+
+export async function startPreviewServer(loaded: Loaded, opts: { port?: number } = {}): Promise<PreviewServer> {
+  const { manifest } = loaded.world
+  const bridge = createFakeBridge(loaded.world)
+  const slots = slotsOf(loaded)
+  const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
+  const prefix = `/__plugin/${manifest.id}/${manifest.version}/ui/`
+  let origin = ''
+
+  const body = async (req: IncomingMessage): Promise<unknown> => {
+    let text = ''
+    for await (const chunk of req) { text += chunk; if (text.length > 200_000) throw new Error('too large') }
+    return JSON.parse(text || 'null')
+  }
+  const json = (res: ServerResponse, value: unknown, status = 200) => {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(JSON.stringify(value))
+  }
+
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', origin || 'http://127.0.0.1')
+      if (req.method === 'GET' && url.pathname === '/') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        return res.end(HOST_PAGE(manifest.label))
+      }
+      if (req.method === 'GET' && url.pathname === '/__kit/host.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
+        return res.end(HOST_JS)
+      }
+      if (req.method === 'GET' && url.pathname === '/__kit/state') {
+        return json(res, { base: `${origin}${prefix}`, slots, viewer: bridge.viewer, people: loaded.data.people.map(p => ({ id: p.id, name: p.name })) })
+      }
+      if (req.method === 'GET' && url.pathname === '/__kit/log') return json(res, bridge.log)
+      if (req.method === 'POST' && url.pathname === '/__kit/bridge') {
+        const b = (await body(req)) as { data?: unknown } | null
+        return json(res, await bridge.onFrameMessage(b?.data))
+      }
+      if (req.method === 'POST' && url.pathname === '/__kit/viewer') {
+        const b = (await body(req)) as { userId?: unknown } | null
+        if (typeof b?.userId === 'string') bridge.viewAs(b.userId)
+        return json(res, { viewer: bridge.viewer })
+      }
+      if (req.method === 'GET' && url.pathname.startsWith(prefix)) {
+        const path = `ui/${decodeURIComponent(url.pathname.slice(prefix.length))}`
+        const bytes = files.get(path)
+        if (!bytes) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('not in the package') }
+        const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
+        res.writeHead(200, {
+          'content-type': TYPES[ext] ?? 'application/octet-stream',
+          // The app's frame rules (client/shared/plugin-bridge.ts): only the package's own files, nothing outside.
+          'content-security-policy': pluginFrameCsp(`${origin}${prefix}`),
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'no-referrer',
+          'cache-control': 'no-store',
+        })
+        return res.end(Buffer.from(bytes))
+      }
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('not found')
+    } catch {
+      if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('bad request')
+    }
+  })
+  await new Promise<void>(resolve => server.listen(opts.port ?? 0, '127.0.0.1', resolve))
+  const addr = server.address()
+  origin = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+  return {
+    server, url: origin, bridge, slots,
+    close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }),
+  }
+}
