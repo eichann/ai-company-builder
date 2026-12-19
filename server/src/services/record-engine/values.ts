@@ -2,7 +2,8 @@
  * Checking what a request brings: a field value by its kind, an OK statement,
  * a decision's materials, and the provenance a person's app reports.
  */
-import { isDateValue, normalizeTagsValue, type FieldKind } from '../../../shared/core/record-types'
+import { isDateValue, normalizeTagsValue, type FieldDef } from '../../../shared/core/record-types'
+import { parseYen } from '../../../shared/core/money'
 import type { DecisionMaterial, LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../shared/core/records'
 import type { ActorInput } from './types'
@@ -35,9 +36,14 @@ export const NOTE_MAX = 2000
 export const TEXT_MAX = 500
 export const LONG_TEXT_MAX = 5000
 
-/** A value for a field of `kind`, or an error text. */
-export function checkValue(kind: FieldKind, value: unknown, options: string[] | undefined, isMember: (id: string) => boolean): LedgerValue | { error: string } {
+/**
+ * A value for the field `f` (its kind, its choices, its money mark), or an error text. A money field (`money: true`) takes
+ * whole yen as a number only (`parseYen`): 「"100000"」 or 1000.5 is refused, never stored as money (#1268 H10).
+ */
+export function checkValue(f: Pick<FieldDef, 'kind' | 'options' | 'money'>, value: unknown, isMember: (id: string) => boolean): LedgerValue | { error: string } {
   if (value === null) return null
+  const { kind, options } = f
+  if (f.money) return parseYen(value) ?? { error: '円の金額（整数の数）で入れてください' }
   switch (kind) {
     case 'text':
     case 'long_text': {
