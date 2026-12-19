@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url'
 import { after, before, test } from 'node:test'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { startRealWorld, type RealWorld } from '../src/real/world'
+import { parseCase } from '../src/real/cases'
+import { runCase } from '../src/real/run-cases'
 
 const GUARD = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'src', 'real', 'outside-guard.mjs')
 
@@ -67,4 +69,17 @@ test('テスト会社のサーバーは、この PC の外へはつながらな�
   } finally { local.close() }
   // The test company's server is started with the guard, and nothing it did above tried to leave.
   assert.deepEqual(w.refusedOutside(), [])
+})
+
+test('受け入れのケースは本物のサーバーの答えで合否が決まり、違えばどの手順で何が違ったかを言う', async () => {
+  const make = (steps: string) => {
+    const r = parseCase('c.yaml', `name: 見られる人の外の人には見えない\nkind: counterexample\nsteps:\n${steps}`)
+    if (!r.ok) throw new Error(r.problems.join('\n'))
+    return r.value
+  }
+  const good = await runCase(w, make('  - { as: u-tamura, read: deal-000001 }\n  - { as: u-kato, read: deal-000001, expect: { status: 404, code: RECORD_NOT_FOUND } }\n  - { as: u-kato, count: deal, expect: { total: 0 } }\n'), '0.1.0')
+  assert.equal(good.pass, true, JSON.stringify(good.failure))
+  const wrong = await runCase(w, make('  - { as: u-tamura, read: deal-000001 }\n  - { as: u-kato, read: deal-000001, expect: { status: 200 } }\n'), '0.1.0')
+  assert.equal(wrong.pass, false)
+  assert.deepEqual(wrong.failure && { step: wrong.failure.step, expected: wrong.failure.expected, got: wrong.failure.got }, { step: 2, expected: { status: 200 }, got: { status: 404 } })
 })

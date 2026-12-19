@@ -7,13 +7,16 @@
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
  *   acb-kit preview <version folder> --real [--data f] [--home d]
  *                                                    a disposable test company on the core's real server (src/real/)
+ *   acb-kit test <version folder> [--cases dir] [--data f] [--base ref]
+ *                                                    the acceptance cases (acceptance/*.yaml) against a test company
+ *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
  *   acb-kit real reset [--home d]                      back to the test company's start (a few seconds)
  *   acb-kit real call <person> <METHOD> <path> [json] [--home d]   a request as that person ({company}, {record:<id>} …)
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
  *   acb-kit test-ui <version folder> --data f [--specs dir]
  *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
  */
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -24,7 +27,9 @@ import { createPlugin, syncParts } from './create'
 import { loadPlugin } from './load'
 import { renderPreview } from './preview'
 import { startPreviewServer } from './preview-server'
+import { baseProblems, parseCase, type AcceptanceCase } from './real/cases'
 import { controlCall, openControl } from './real/control'
+import { readCases, runCases } from './real/run-cases'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
@@ -38,7 +43,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['data', 'dir', 'home', 'label', 'port', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['base', 'cases', 'data', 'dir', 'home', 'label', 'port', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -80,6 +85,46 @@ function printWaived(waived: Waived[], github: boolean): void {
     if (github) console.log(`::notice title=acb-kit ${f.rule}（理由を書いて通す）::${f.where}: ${reason.replace(/\n/g, ' ')}`)
   }
 }
+
+/**
+ * The cases' form and approvals: each file parsed; an approved case whose steps changed since (no new approval) and,
+ * against `base` (a git ref), approvals rewritten or an approved case removed are problems. Prints one line per case.
+ */
+function checkCases(dir: string, base: string | null): { cases: AcceptanceCase[]; failed: number } {
+  const read = readCases(dir)
+  const cases: AcceptanceCase[] = []
+  let failed = 0
+  const fromBase = (file: string): AcceptanceCase | null => {
+    if (!base) return null
+    try {
+      const text = execFileSync('git', ['show', `${base}:./${file}`], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      const p = parseCase(file, text)
+      return p.ok ? p.value : null
+    } catch { return null }
+  }
+  for (const { file, parsed } of read) {
+    if (!parsed.ok) { failed++; console.log(`✗ ${file}: 書き方\n${parsed.problems.map(p => `    ${p}`).join('\n')}`); continue }
+    const c = parsed.value
+    const problems = baseProblems(fromBase(file), c)
+    if (c.approval === 'changed') problems.push(`承認のあとで手順か期待する結果が変わっています。承認し直した人を approved に足してください（fingerprint: "${c.fingerprint}"）`)
+    if (problems.length) { failed++; console.log(`✗ ${file}: ${c.name}\n${problems.map(p => `    ${p}`).join('\n')}`); continue }
+    cases.push(c)
+  }
+  if (base) {
+    // An approved case the base has and this branch removed.
+    let listed: string[] = []
+    try { listed = execFileSync('git', ['ls-tree', '--name-only', `${base}`, './'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(n => n.endsWith('.yaml')) } catch { listed = [] }
+    for (const f of listed.map(n => n.split('/').pop() ?? n)) {
+      if (read.some(r => r.file === f)) continue
+      const problems = baseProblems(fromBase(f), null)
+      if (problems.length) { failed++; console.log(`✗ ${f}: ${problems.join(' ')}`) }
+    }
+  }
+  return { cases, failed }
+}
+
+const casesDirOf = (versionDir: string | undefined, given: string | true | undefined) =>
+  typeof given === 'string' ? resolve(given) : join(dirname(resolve(versionDir ?? '.')), 'acceptance')
 
 /** Where a test company lives between commands (default: .acb-kit/real in the current folder). */
 const homeOf = (given: string | true | undefined) => resolve(typeof given === 'string' ? given : join('.acb-kit', 'real'))
@@ -126,6 +171,8 @@ async function previewReal(dir: string, data: string, home: string): Promise<num
   await clearHome(home, true)
   return 0
 }
+
+const loadVersion = (dir: string) => /@(\d+\.\d+\.\d+)\/?$/.exec(dir)?.[1] ?? ''
 
 async function main(): Promise<number> {
   const [cmd, ...rest] = process.argv.slice(2)
@@ -181,6 +228,40 @@ async function main(): Promise<number> {
       })
       return r.status ?? 1
     }
+    case 'cases': {
+      const dir = casesDirOf(undefined, flags.cases ?? 'acceptance')
+      const { cases, failed } = checkCases(dir, typeof flags.base === 'string' ? flags.base : null)
+      for (const c of cases) console.log(`${c.approval === 'approved' ? '○ 承認済み' : '・ 提案（未承認）'} ${c.file}: ${c.name}${c.approval === 'proposed' ? `\n    承認するときは approved に { by, on, fingerprint: "${c.fingerprint}" } を足す` : ''}`)
+      console.log(`\nケース ${cases.length + failed}: 承認済み ${cases.filter(c => c.approval === 'approved').length} / 提案 ${cases.filter(c => c.approval === 'proposed').length} / 直すところ ${failed}`)
+      return failed ? 1 : 0
+    }
+    case 'test': {
+      if (!pos[0]) { console.error('使い方: acb-kit test <版のフォルダ> [--cases フォルダ] [--data 見本.json] [--base ref]'); return 2 }
+      const data = dataFor(pos[0], flags.data)
+      if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      const dir = casesDirOf(pos[0], flags.cases)
+      const { cases, failed } = checkCases(dir, typeof flags.base === 'string' ? flags.base : null)
+      if (cases.length === 0) { console.log(`ケースがありません（${dir}）`); return failed ? 1 : 0 }
+      console.log(`テスト会社を作っています（本物のサーバー）… ケース ${cases.length}`)
+      const w = await startRealWorld({ pluginDir: pos[0], fixturePath: data })
+      let results
+      try {
+        results = await runCases(w, cases, loadVersion(pos[0]), r => {
+          const mark = r.pass ? '○ 合格' : '✗ 不合格'
+          const tag = r.case.approval === 'approved' ? '' : '（提案・未承認）'
+          console.log(`${mark} ${r.case.file}: ${r.case.name}${tag}`)
+          if (r.failure) {
+            console.log(`    手順 ${r.failure.step}: 期待 ${JSON.stringify(r.failure.expected)} / 実際 ${JSON.stringify(r.failure.got)}`)
+            if (r.failure.body) console.log(`    答え: ${r.failure.body}`)
+          }
+        })
+        const outside = w.refusedOutside()
+        if (outside.length) { console.log(`✗ 外へつなごうとして止められました: ${outside.join(', ')}`); return 1 }
+      } finally { await w.close() }
+      const bad = results.filter(r => !r.pass).length
+      console.log(`\n合格 ${results.length - bad} / 不合格 ${bad}${failed ? ` / ケースの直すところ ${failed}` : ''}（承認済み ${cases.filter(c => c.approval === 'approved').length}・提案 ${cases.filter(c => c.approval === 'proposed').length}）`)
+      return bad || failed ? 1 : 0
+    }
     case 'real': {
       const home = homeOf(flags.home)
       const parse = (t: string | undefined) => (t === undefined ? undefined : JSON.parse(t))
@@ -198,7 +279,7 @@ async function main(): Promise<number> {
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | test-ui | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | test | cases | test-ui | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }

@@ -1,0 +1,137 @@
+/**
+ * Acceptance cases (受け入れのケース): examples and counter-examples a person approved before the work was built,
+ * run against the test company (`acb-kit test`). One YAML file per case in the plugin repository's `acceptance/`:
+ *
+ * ```yaml
+ * name: 金額が変わったら、前の承認では送れない
+ * kind: counterexample                  # example | counterexample
+ * why: 承認した金額と違う金額が外に出ないこと   # optional, for the reader
+ * steps:
+ *   - { as: u-tamura, operation: update_deal, record: deal-000001, fields: { amount: 1500000 }, save: お願い,
+ *       expect: { status: 202, outcome: approval-requested } }
+ *   - { outside: { record: deal-000001, set: { amount: "1300000" } } }
+ *   - { as: u-ogawa, approve: お願い, expect: { status: 409, code: CHANGED_OUTSIDE } }
+ *   - { sink: writes, expect: { writes: 0 } }
+ * approved:                              # who approved these steps (newest last); written by a person
+ *   - { by: 山田（FDE）, on: 2026-12-19, fingerprint: "sha256:…" }
+ * ```
+ *
+ * The rule (owner, M2): the AI may add cases (a case without `approved` runs and is reported as 提案), but the steps
+ * of an approved case — its examples and expected results — cannot change unless a new `approved` entry records who
+ * approved the new steps: the newest entry's fingerprint must be the steps' (`caseFingerprint`), else the case fails
+ * as 「承認のあとで変わった」. Against the base branch (`--base`), approved entries are only ever added to, and an
+ * approved case is never removed.
+ */
+import { createHash } from 'node:crypto'
+import { canonicalJson, parseYamlLite } from '../contract'
+
+/** What a step does: exactly one of these keys. */
+export const STEP_ACTIONS = ['operation', 'approve', 'approval', 'read', 'list', 'count', 'screen', 'reconcile', 'outside', 'fault', 'sink'] as const
+export type StepAction = (typeof STEP_ACTIONS)[number]
+
+/** Other keys each action takes (besides `expect`, `save`). `as` is required where listed first. */
+const STEP_KEYS: Record<StepAction, { as: boolean; keys: string[] }> = {
+  operation: { as: true, keys: ['record', 'fields', 'note'] },
+  approve: { as: true, keys: ['reason'] },
+  approval: { as: true, keys: [] },
+  read: { as: true, keys: [] },
+  list: { as: true, keys: ['state'] },
+  count: { as: true, keys: ['state'] },
+  screen: { as: true, keys: [] },
+  reconcile: { as: true, keys: [] },
+  outside: { as: false, keys: [] },
+  fault: { as: false, keys: [] },
+  sink: { as: false, keys: [] },
+}
+export const EXPECT_KEYS = ['status', 'code', 'outcome', 'state', 'total', 'writes'] as const
+
+export interface Step {
+  action: StepAction
+  raw: Record<string, unknown>
+}
+export interface Approval { by: string; on: string; fingerprint: string }
+export interface AcceptanceCase {
+  file: string
+  name: string
+  kind: 'example' | 'counterexample'
+  steps: Step[]
+  approved: Approval[]
+  /** The steps' fingerprint now. */
+  fingerprint: string
+  /** approved: the newest approval is of these steps; changed: approved, but the steps differ; proposed: never approved. */
+  approval: 'approved' | 'changed' | 'proposed'
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** The steps exactly as written (sorted keys): what an approval is of. Name, kind, why and approvals are not part. */
+export function caseFingerprint(steps: unknown): string {
+  return `sha256:${createHash('sha256').update(canonicalJson(steps), 'utf8').digest('hex')}`
+}
+
+export function parseCase(file: string, text: string): { ok: true; value: AcceptanceCase } | { ok: false; problems: string[] } {
+  const y = parseYamlLite(text)
+  if (!y.ok) return { ok: false, problems: [`${y.line} 行目: ${y.error}`] }
+  const doc = y.value
+  const problems: string[] = []
+  if (!isMap(doc)) return { ok: false, problems: ['name, kind, steps を書いてください'] }
+  for (const k of Object.keys(doc)) if (!['name', 'kind', 'why', 'steps', 'approved'].includes(k)) problems.push(`知らない欄「${k}」`)
+  if (typeof doc.name !== 'string' || !doc.name.trim()) problems.push('name（何を確かめるか、一文で）が要ります')
+  if (doc.kind !== 'example' && doc.kind !== 'counterexample') problems.push('kind は example（こうなる）か counterexample（こうならない）です')
+  if (!Array.isArray(doc.steps) || doc.steps.length === 0) problems.push('steps が要ります')
+  const steps: Step[] = []
+  const saved = new Set<string>()
+  for (const [n, raw] of (Array.isArray(doc.steps) ? doc.steps : []).entries()) {
+    const at = `steps[${n + 1}]`
+    if (!isMap(raw)) { problems.push(`${at}: { … } で書いてください`); continue }
+    const actions = STEP_ACTIONS.filter(a => a in raw)
+    if (actions.length !== 1) { problems.push(`${at}: することを1つだけ書いてください（${STEP_ACTIONS.join(' / ')}）`); continue }
+    const action = actions[0]
+    const rule = STEP_KEYS[action]
+    for (const k of Object.keys(raw)) {
+      if (k !== action && k !== 'as' && k !== 'expect' && k !== 'save' && !rule.keys.includes(k)) problems.push(`${at}: ${action} に「${k}」は書けません`)
+    }
+    if (rule.as && typeof raw.as !== 'string') problems.push(`${at}: as（だれとして）が要ります`)
+    if (!rule.as && 'as' in raw) problems.push(`${at}: ${action} は人として行いません（as は書けません）`)
+    if (action === 'operation' && typeof raw.record !== 'string') problems.push(`${at}: operation には record が要ります`)
+    if ((action === 'approve' || action === 'approval' || action === 'reconcile') && !saved.has(String(raw[action]))) {
+      problems.push(`${at}: 「${String(raw[action])}」は前の手順の save にありません`)
+    }
+    if (action === 'sink' && raw.sink !== 'writes') problems.push(`${at}: sink: writes と書きます（届いた書き込みを数える）`)
+    if ('expect' in raw) {
+      if (!isMap(raw.expect)) problems.push(`${at}: expect は { … } です`)
+      else for (const k of Object.keys(raw.expect)) if (!(EXPECT_KEYS as readonly string[]).includes(k)) problems.push(`${at}: expect に「${k}」は書けません（${EXPECT_KEYS.join(' / ')}）`)
+    }
+    if (action === 'sink' && !(isMap(raw.expect) && 'writes' in raw.expect)) problems.push(`${at}: sink には expect: { writes: 数 } が要ります`)
+    if ('save' in raw) {
+      if (typeof raw.save !== 'string' || !raw.save) problems.push(`${at}: save は名前です`)
+      else saved.add(raw.save)
+    }
+    steps.push({ action, raw })
+  }
+  const approved: Approval[] = []
+  if (doc.approved !== undefined) {
+    if (!Array.isArray(doc.approved)) problems.push('approved は [{ by, on, fingerprint }, …] です')
+    else for (const [n, a] of doc.approved.entries()) {
+      if (!isMap(a) || typeof a.by !== 'string' || !a.by.trim() || typeof a.on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(a.on) || typeof a.fingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(a.fingerprint)) {
+        problems.push(`approved[${n + 1}]: { by: 承認した人, on: YYYY-MM-DD, fingerprint: "sha256:…" } で書いてください`)
+      } else approved.push({ by: a.by, on: a.on, fingerprint: a.fingerprint })
+    }
+  }
+  if (problems.length) return { ok: false, problems }
+  const fingerprint = caseFingerprint(doc.steps)
+  const newest = approved.at(-1)
+  const approval = !newest ? 'proposed' : newest.fingerprint === fingerprint ? 'approved' : 'changed'
+  return { ok: true, value: { file, name: doc.name as string, kind: doc.kind as AcceptanceCase['kind'], steps, approved, fingerprint, approval } }
+}
+
+/**
+ * What the base branch's copy says about this one: approvals are only added (the base's are the first ones, unchanged),
+ * and an approved case is not removed. `base` null: the file did not exist there.
+ */
+export function baseProblems(base: AcceptanceCase | null, now: AcceptanceCase | null): string[] {
+  if (!base || base.approved.length === 0) return []
+  if (!now) return ['承認済みのケースが消えています（消すのも承認した人の判断です。残してください）']
+  const kept = base.approved.every((a, i) => now.approved[i] && a.by === now.approved[i].by && a.on === now.approved[i].on && a.fingerprint === now.approved[i].fingerprint)
+  return kept ? [] : ['これまでの承認（approved）が書き換えられています。承認は足すだけです']
+}
