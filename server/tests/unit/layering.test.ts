@@ -116,6 +116,24 @@ describe('server layering', () => {
       .toEqual(Object.keys(DB_INDEX_ADAPTERS).sort())
   })
 
+  // An area's tables are defined in its own schema file (structure scan 2026-12-18 §1): the meetings' tables sat in the
+  // company map's (db/schema/records.ts), so their owner was hard to see. Table prefix → the one file that creates them.
+  it('an area\'s tables are created only in its own schema file', () => {
+    const AREA_SCHEMA: Record<string, string> = { meeting_: 'db/schema/meetings.ts' }
+    let seen = 0
+    for (const file of tsFiles(SRC)) {
+      const rel = relative(SRC, file)
+      for (const m of readFileSync(file, 'utf8').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)) {
+        for (const [prefix, owner] of Object.entries(AREA_SCHEMA)) {
+          if (!m[1].startsWith(prefix)) continue
+          seen++
+          expect(rel, `${m[1]} is created in ${rel}: define it in ${owner}`).toBe(owner)
+        }
+      }
+    }
+    expect(seen, 'the check finds the tables (self-test)').toBeGreaterThan(3)
+  })
+
   // Test-only code (the fake HubSpot and Google in tests/fakes/, fixtures, helpers) is not in the production
   // image (server/Dockerfile copies src/ and shared/ only): src importing it would break the image
   // or, worse, ship a fake upstream.
