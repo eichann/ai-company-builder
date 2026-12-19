@@ -19,6 +19,7 @@ import { sqliteNotificationRepository } from './notifications'
 import { sqliteOutboundMailRepository } from './outbound-mail'
 import { sqlitePluginRepository } from './plugins'
 import { sqliteRecordRepository } from './records'
+import { sqliteRecordMigrationRepository } from './record-migrations'
 import { sqliteScopeRepository } from './scopes'
 import { sqliteSecondOpinionSettingRepository } from './second-opinion'
 import { sqliteMailVisibilityRepository } from './mail-visibility'
@@ -90,6 +91,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         holdingItems: sqliteHoldingItemRepository(conn, companyId),
         orphanedScopes: gitOrphanedScopeReader(conn, companyId),
         records: sqliteRecordRepository(conn, companyId),
+        recordMigrations: sqliteRecordMigrationRepository(conn, companyId),
         plugins: sqlitePluginRepository(conn, companyId),
         connectors: sqliteConnectorRepository(conn, companyId),
         googleDrive: sqliteGoogleDriveRepository(conn, companyId),

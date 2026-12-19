@@ -6,6 +6,8 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
+import { ClosedAtWrite } from './services/record-engine/refusals'
+import { refusal } from './routes/respond'
 import { auth, authDb } from './lib/auth'
 import { crossSiteRefused, serverAuthSettings } from './lib/auth-settings'
 import { meRoute } from './routes/me'
@@ -141,6 +143,9 @@ export const NOT_FOUND = { error: 'Not found', code: 'NOT_FOUND' } as const
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse()
+  // The closed-type gate refused a write inside its transaction (records.md "Retired types"): nothing was written;
+  // the answer is the refusal it carries (409 TYPE_RETIRED / TYPE_MIGRATING / TYPE_MIGRATION_WITHDRAWN).
+  if (err instanceof ClosedAtWrite) return refusal(c, err.refusal)
   logError('http', 'Unhandled error in a request', err)
   return c.json(INTERNAL_ERROR, 500)
 })

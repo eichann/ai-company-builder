@@ -1,9 +1,10 @@
 // Over ~300 lines on purpose: the card's presses and a 案件's やること shown beside it share the card's read and reload.
 import { FEATURE_OFF_DETAIL, FEATURE_OFF_NOTE } from '../../../../../shared/core/features'
+import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../../../../shared/core/type-retirement'
 import { useState, type ReactNode } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
 import type { MakePrivateOffer, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
-import { CALM, ONLY_YOU } from '../../../../shared/thing-words'
+import { CALM, ONLY_YOU, SET_ASIDE_WORDS } from '../../../../shared/thing-words'
 import { bundleDoneWords, incomingNeedsReply, meetingSeenWords, type BundleAction } from '../../../../shared/record-details'
 import { consultationLinks, type ConsultPress, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
 import { LinkedColumn, type LinkedDrop } from '../../../shared/ui/LinkedColumn'
@@ -156,7 +157,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   }
   // A 来た連絡's ［済んだ］ / ［取り込まない］ / ［対応済みにする］, a 返事のお願い's ［終わりにする］ / ［もう返した］, at the version
   // shown (a run of the AI that wrote meanwhile makes it refused: the card reads again); 取り消す undoes that one entry.
-  const DONE_WORDS = { settle: '済んだにしました', handle: '対応済みにしました', drop: 'やることにしなかった一覧に移しました', close: '終わりにしました', replied_elsewhere: '「もう返した」で終わりにしました' } as const
+  const DONE_WORDS = { settle: '済んだにしました', handle: '対応済みにしました', drop: SET_ASIDE_WORDS.done, close: '終わりにしました', replied_elsewhere: '「もう返した」で終わりにしました' } as const
   // The ones that end it (its tab and automatic consultations close); 取り込まない only moves it aside.
   const ENDING_ACTIONS = new Set<keyof typeof DONE_WORDS>(['settle', 'handle', 'close', 'replied_elsewhere'])
   const act = async (action: keyof typeof DONE_WORDS) => {
@@ -406,7 +407,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   return (
     <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions || shareOwn || ask ? <>{actions}{shareOwn}{ask}</> : null}
       seenBy={seenByOwn ?? (card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null)}
-      top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
+      top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand retired={card.retired ?? null} />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
       bottomLast={detail?.kind === 'meeting'}
       bottom={<><HistoryFold lines={card.history} open={historyOpen} onToggle={setHistoryOpen} /><FieldsFold fields={card.fields} /></>}
       links={<LinkedColumn rows={rows} notice={notes} drop={drop} extras={[...(driveExtra ? [driveExtra] : []), ...(consult.extra ? [consult.extra] : [])]} first={record.thing === 'bundle' ? 'task' : undefined} />}>
@@ -418,11 +419,13 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   )
 }
 
-function FeatureOffBand() {
+/** 「見るだけ」: a feature that is off, or a type a migration keeps so (records.md "Retired types"), each in its own words. */
+function FeatureOffBand({ retired }: { retired: TypeRetirementReason | null }) {
+  const words = retired ? TYPE_RETIREMENT_WORDS[retired] : { note: FEATURE_OFF_NOTE, detail: FEATURE_OFF_DETAIL }
   return (
     <p data-testid="feature-off" role="note" className="mb-3 rounded-md bg-gray-100 px-3 py-2 text-small leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-zinc-300">
-      <span className="font-medium">{FEATURE_OFF_NOTE}</span>
-      <span className="block text-small text-gray-500 dark:text-zinc-400">{FEATURE_OFF_DETAIL}</span>
+      <span className="font-medium">{words.note}</span>
+      <span className="block text-small text-gray-500 dark:text-zinc-400">{words.detail}</span>
     </p>
   )
 }

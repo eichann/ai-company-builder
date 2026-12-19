@@ -27,9 +27,16 @@ export type FixedPayloadMatch =
   | { ok: true; row: FixedPayloadRow & { canonical: string } }
   | { ok: false; reason: 'none' | 'bad-hash' | 'changed' | 'body-deleted' }
 
+/** Every service made by `createFixedPayloads`: the approved-content gate reads versions only through one of them. */
+const made = new WeakSet<object>()
+/** Was `x` made by `createFixedPayloads` (not a stand-in that answers whatever it likes)? */
+export function isFixedPayloadService(x: unknown): boolean {
+  return typeof x === 'object' && x !== null && made.has(x)
+}
+
 export function createFixedPayloads(deps: FixedPayloadDeps) {
   const repo = (companyId: string) => deps.companyData.forCompany(companyId).fixedPayloads
-  return {
+  const service = {
     /**
      * Store `canonical` as the owner's next version. Null when another writer
      * stored that version at the same moment (nothing written; ask again).
@@ -64,6 +71,10 @@ export function createFixedPayloads(deps: FixedPayloadDeps) {
       return repo(companyId).clearBodies(ownerKind, ownerIds, deps.clock.now())
     },
   }
+  // Frozen: a registered service cannot have its answers swapped afterwards.
+  Object.freeze(service)
+  made.add(service)
+  return service
 }
 
 export type FixedPayloadService = ReturnType<typeof createFixedPayloads>

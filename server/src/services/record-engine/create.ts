@@ -17,6 +17,7 @@ import { applyAcceptance } from './acceptance'
 import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
 import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
+import { placeFromMessageForAi, writtenPlaceOf, type AiPlacementFromMessage } from './ai-placement'
 import type { ActorInput } from './types'
 import { checkValue, provenance } from './values'
 import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
@@ -286,7 +287,7 @@ export function creating(ctx: EngineContext) {
       if (!def) return bad('Unknown type', 'TYPE_UNKNOWN')
       if (SERVICE_OWNED_TYPES.includes(def.name)) return bad(TYPE_CREATED_BY_SERVICE.error, TYPE_CREATED_BY_SERVICE.code)
       // A feature turned off makes nothing new (「使う機能」: a `project` while プロジェクト is off).
-      const off = featureOffRefusal(deps.featureOff, member.companyId, def.name)
+      const off = featureOffRefusal(deps, member.companyId, def.name)
       if (off) return off
       if (def.storage === 'file') return bad('Records of this type are files: create the file', 'FILE_RECORD')
       // One rule for a title, here and in 「件名を直す」 (task version 16): NFC, trimmed, 1–200 characters, one line.
@@ -431,11 +432,15 @@ export function creating(ctx: EngineContext) {
       // Made by the AI from a message that came in (records.md "What the AI makes from a message", owner decisions #712
       // 2026-11-20 and 2026-12-13): the member's own (本人だけ), whatever the AI said or its parent's place would give —
       // received mail is the recipient's alone, and only the member widens it afterwards (「部署に出す」). One check, on
-      // what it links: a record of the message's kinds (`MESSAGE_SOURCE_TYPES`), however the link is named or typed.
+      // what it links: a record of the message's kinds (`MESSAGE_SOURCE_TYPES`), however the link is named or typed. The
+      // place is `placeFromMessageForAi`'s alone (ai-placement.ts), and it is what is written below, whatever came between.
+      let fromMessage: AiPlacementFromMessage | null = null
       if (actor.kind === 'ai' && links.some(l => l.targetId !== null) && records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : [])))
         .some(r => MESSAGE_SOURCE_TYPES.includes(r.type))) {
-        if (isPluginType || members !== null || folder !== null || companySaid) return bad(AI_FROM_MESSAGE_OWN_ONLY.error, AI_FROM_MESSAGE_OWN_ONLY.code)
-        personalOwner = member.userId
+        fromMessage = placeFromMessageForAi(member, { pluginType: isPluginType, members, folder, companySaid })
+        if (fromMessage === null) return bad(AI_FROM_MESSAGE_OWN_ONLY.error, AI_FROM_MESSAGE_OWN_ONLY.code)
+        // So that nothing below gives it a parent's, a meeting's or a default place; the place written is decided once, below.
+        personalOwner = fromMessage.owner
       }
       // Made from a members-only meeting: members-only too — the meeting's list and the people named
       // here (records.md "Members-only records"); never placed wider by the system.
@@ -518,6 +523,11 @@ export function creating(ctx: EngineContext) {
           const r = isPluginType ? AI_PLUGIN_PLACE_REQUIRED : AI_PLACE_REQUIRED
           return bad(r.error, r.code)
         }
+      }
+      // Made from a received message: written exactly where `placeFromMessageForAi` decided, nothing above can widen it.
+      if (fromMessage !== null) {
+        ({ folder, personalOwner, members } = writtenPlaceOf(fromMessage, member))
+        memberSets = []
       }
       // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
       const audience = personalOwner === null ? ruled : null

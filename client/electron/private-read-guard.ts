@@ -1,3 +1,4 @@
+// これを外すと起きる事故：非公開フォルダを読んだ相談の言葉が、尋ねられずに会社の公開の場所や外へ出る（#1271・#1285）
 /**
  * Private content → public places (permission plan §1.3 D5).
  *

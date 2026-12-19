@@ -514,7 +514,7 @@ registerMinutesIpc(ipc, minutes, createMeetingsApi({
 // 気づき (features/insights, notifications.md "気づき in the app"): read with the session here for the company the
 // title bar watches — when it comes on screen, the window's focus, the 30-minute review window and when the title
 // bar's look found a change — never on every look; nothing while the member's switch is off.
-// 気づき's Mac notification (features/insights/desktop.ts): ≤ 2 a day, once per insight on this PC, no title or name
+// 気づき's Mac notification (features/insights/desktop.ts): the member's day limit (default 2), once per insight on this PC, no title or name
 // (the lock screen shows it); a click opens 受け箱, whose top is 「気づき」.
 // The member's own tuning of 気づき per company, kept on this PC only (features/insights/tuning.ts): sent with each read.
 const insightTuning = createInsightTuning({ config, userId: session.userId })

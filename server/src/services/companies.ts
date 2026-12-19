@@ -28,7 +28,7 @@ import { clientBuildOf, parseClientVersion, supportsAgentEvents } from '../lib/c
 import { isOwner, type Member } from './access'
 import type { CompanyCreationPolicy } from './company-creation-policy'
 import { ok, refuse, type Outcome } from './outcome'
-import { logError } from '../lib/error-log'
+import { logError, logId } from '../lib/error-log'
 
 // Default departments for new companies
 // Folder names are intentionally the same as the Japanese department names —
@@ -228,11 +228,11 @@ export function createCompanyService(deps: CompanyServiceDeps) {
         if (startingShape) companyData.forCompany(id).tasks.saveCompanyRecordSwitches(JSON.stringify(STARTING_SHAPES[startingShape].defaults), ownerId, timestamp)
       })
     } catch (e) {
-      logError('companies', 'failed to create the company; nothing was kept', e, { company: id })
+      logError('companies', 'failed to create the company; nothing was kept', e, { company: logId(id) })
       try {
         if (withFolder) await repoStore.removeCompanyRepo(id)
       } catch (removeError) {
-        logError('companies', 'failed to remove the repository of a company that was not created', removeError, { company: id })
+        logError('companies', 'failed to remove the repository of a company that was not created', removeError, { company: logId(id) })
       }
       return refuse('unavailable', COMPANY_CREATION_FAILED.error, { code: COMPANY_CREATION_FAILED.code })
     }

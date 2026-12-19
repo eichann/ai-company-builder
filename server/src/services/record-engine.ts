@@ -31,6 +31,7 @@
  *                       the member-facing operations
  *   external-writer.ts  results of a connector plugin's exchange (no route reaches it)
  *   service-writer.ts   service-owned types of the core services (no route reaches it)
+ *   migration-writer.ts records of new types made from an old type's (the operator's move only)
  */
 import { acting } from './record-engine/act'
 import { engineContext } from './record-engine/context'
@@ -56,6 +57,9 @@ export { MAKE_PRIVATE_ACTION, type MakePrivatePlan } from './record-engine/make-
 export {
   createExternalRecordWriter, type ExternalRecordInput, type ExternalRecordResult, type ExternalRecordWriter,
 } from './record-engine/external-writer'
+export {
+  createMigrationRecordWriter, MIGRATION_CREATE_ACTION, type MigrationMakeInput, type MigrationRecordWriter, type MigrationStartInput,
+} from './record-engine/migration-writer'
 export { audienceOfSources, recordsMadeFrom } from './record-engine/audience'
 export {
   createServiceRecordWriter, listReadsSources, placeOfRow, restrictedPlaceOf, type ServiceActor, type ServicePlace, type ServiceCreateInput, type ServiceRecordWriter, type ServiceTransitionInput,

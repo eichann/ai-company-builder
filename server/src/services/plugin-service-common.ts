@@ -6,12 +6,14 @@
  */
 import { companyExtensionConflicts, type PluginManifest, type PluginMapping } from '../../shared/core/plugins'
 import { canonicalTypeJson, compareTypeDefinitions, storedTypeDefinition, type TypeDefinition } from '../../shared/core/record-types'
+import { retiredTypeWords, reusedRetiredNames } from '../../shared/core/record-type-retired'
 import type { PluginProblem } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import type { PluginShelf } from './plugin-shelf'
+import { typeHistory } from './record-index'
 
 export const PLUGINS_FORBIDDEN = 'つなぎ先のプラグインを設定できるのは、オーナーと管理者だけです'
 
@@ -46,8 +48,11 @@ export const CONNECTOR_PROBLEMS: readonly PluginProblem[] = ['connector-missing'
  * stored over: with a conflict it is reported, without one the company's
  * definition already holds everything.
  */
-export function businessTypePlan(companyData: CompanyDataSource, companyId: string, types: Record<string, TypeDefinition>): { store: TypeDefinition[]; conflicts: string[]; breakingUpgrade: boolean } {
+export function businessTypePlan(
+  companyData: CompanyDataSource, companyId: string, types: Record<string, TypeDefinition>, retiredType?: (name: string) => boolean,
+): { store: TypeDefinition[]; conflicts: string[]; breakingUpgrade: boolean } {
   const records = companyData.forCompany(companyId).records
+  const history = typeHistory(records)
   const current = new Map<string, { version: number; definition: string; source: string }>()
   for (const row of records.typeVersions()) {
     const prev = current.get(row.name)
@@ -58,6 +63,14 @@ export function businessTypePlan(companyData: CompanyDataSource, companyId: stri
   let breakingUpgrade = false
   for (const def of Object.values(types)) {
     const cur = current.get(def.name)
+    // A type a migration retired takes no new definition, the company's or a plugin's
+    // (records.md "Kinds of type change"); a retired field, link, state or action name never
+    // comes back in a newer version either (below).
+    if (retiredType?.(def.name)) {
+      breakingUpgrade = true
+      conflicts.push(retiredTypeWords(def.name))
+      continue
+    }
     if (cur?.source === 'file') {
       conflicts.push(...companyExtensionConflicts(storedTypeDefinition(cur.definition), def))
       continue
@@ -73,6 +86,12 @@ export function businessTypePlan(companyData: CompanyDataSource, companyId: stri
       if (change.breaking.length > 0) {
         breakingUpgrade = true
         for (const b of change.breaking) conflicts.push(`型「${def.name}」: この版（版 ${def.version}）は、いまの版（版 ${cur.version}）から「${b}」変更です。消す・名前を変える変更はまだできません`)
+        continue
+      }
+      const reused = reusedRetiredNames(history.get(def.name) ?? [], def)
+      if (reused.length > 0) {
+        breakingUpgrade = true
+        for (const r of reused) conflicts.push(`型「${def.name}」: ${r}`)
         continue
       }
       if (cur.version === def.version) {
@@ -95,9 +114,11 @@ export function businessTypePlan(companyData: CompanyDataSource, companyId: stri
  * version chosen meanwhile). A type the company extended is never stored over
  * (`businessTypePlan`): its conflicts are returned, the company's fields stay.
  */
-export function storeBusinessTypes(companyData: CompanyDataSource, companyId: string, types: Record<string, TypeDefinition>, at: string): string[] {
+export function storeBusinessTypes(
+  companyData: CompanyDataSource, companyId: string, types: Record<string, TypeDefinition>, at: string, retiredType?: (name: string) => boolean,
+): string[] {
   const records = companyData.forCompany(companyId).records
-  const plan = businessTypePlan(companyData, companyId, types)
+  const plan = businessTypePlan(companyData, companyId, types, retiredType)
   for (const def of plan.store) {
     records.insertTypeVersion({ name: def.name, version: def.version, definition: canonicalTypeJson(def), source: 'plugin', commitSha: null, createdAt: at })
   }
@@ -149,6 +170,11 @@ export interface PluginServiceDeps {
   recordsOn?: (member: Member) => void
   /** Does the member use this business plugin (`plugin-users.ts`)? Optional: absent = yes. */
   usesPlugin?: (member: Member, pluginId: string) => boolean
+  /**
+   * Is the type one a migration retired in the company (records.md "Retired names are never used again")? A plugin
+   * version naming it is a conflict and is not stored. composition.ts passes the run table's answer; absent = none.
+   */
+  retiredType?: (companyId: string, type: string) => boolean
 }
 
 /**
