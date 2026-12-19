@@ -38,15 +38,29 @@ export interface Running {
 function run(args: string[], env: NodeJS.ProcessEnv, cwd: string): Running {
   const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
   const log: string[] = []
-  const take = (b: Buffer) => { for (const line of b.toString('utf8').split('\n')) if (line) log.push(line) }
-  child.stdout?.on('data', take)
-  child.stderr?.on('data', take)
-  const exited = new Promise<void>(r => child.once('exit', () => r()))
+  // Whole lines only: a chunk may end inside one (a refusal line must never be read in halves).
+  const reader = () => {
+    let rest = ''
+    return {
+      take: (b: Buffer) => {
+        const parts = (rest + b.toString('utf8')).split('\n')
+        rest = parts.pop() ?? ''
+        for (const line of parts) if (line) log.push(line)
+      },
+      end: () => { if (rest) log.push(rest); rest = '' },
+    }
+  }
+  const out = reader()
+  const err = reader()
+  child.stdout?.on('data', out.take)
+  child.stderr?.on('data', err.take)
+  // 'close': the process is gone and its output read to the end.
+  const exited = new Promise<void>(r => child.once('close', () => { out.end(); err.end(); r() }))
   return {
     child,
     log,
     async stop() {
-      if (child.exitCode !== null || child.signalCode !== null) return
+      if (child.exitCode !== null || child.signalCode !== null) { await exited; return }
       child.kill('SIGTERM')
       const t = setTimeout(() => child.kill('SIGKILL'), 5000)
       await exited

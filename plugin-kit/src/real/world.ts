@@ -77,23 +77,31 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   if (manifest.uses && !mappingText) throw new Error('つなぎ先を使うプラグインには mapping.yaml（勧める読み替え表）が要ります')
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
-  mkdirSync(home, { recursive: true, mode: 0o700 })
-  chmodSync(home, 0o700)
-  // The kit's mark: only a folder holding it is ever emptied by the kit (cli.ts clearHome).
-  writeFileSync(join(home, WORLD_MARK), 'acb-kit test company\n', { mode: 0o600 })
   const dirs = { data: join(home, 'data'), saved: join(home, 'data-start'), shelf: join(home, 'shelf'), secrets: join(home, 'secrets') }
-  for (const d of [dirs.data, dirs.shelf, dirs.secrets]) mkdirSync(d, { recursive: true, mode: 0o700 })
-  mkdirSync(join(dirs.data, 'repos'), { recursive: true })
-  cpSync(opts.pluginDir, join(dirs.shelf, basename(resolve(opts.pluginDir))), { recursive: true })
-  cpSync(fixture.connectorDir, join(dirs.shelf, basename(fixture.connectorDir)), { recursive: true })
   const kekFile = join(dirs.secrets, 'kek')
-  writeFileSync(kekFile, randomBytes(32).toString('base64'), { mode: 0o600 })
-  const authSecret = randomBytes(32).toString('base64')
-
-  const objects = Object.fromEntries(Object.entries(manifest.uses?.objects ?? {}).flatMap(([o, v]) => (v.recordType ? [[o, v.recordType]] : [])))
-  const { seed, outsideIds } = sinkSeed(fixture, mappingText ?? '', objects)
   const seedFile = join(dirs.secrets, 'sink-seed.json')
-  writeFileSync(seedFile, JSON.stringify(seed), { mode: 0o600 })
+  const authSecret = randomBytes(32).toString('base64')
+  let outsideIds: Record<string, string>
+  try {
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+    chmodSync(home, 0o700)
+    // The kit's mark: only a folder holding it is ever emptied by the kit, and never while the process it names runs
+    // (cli.ts clearHome).
+    writeFileSync(join(home, WORLD_MARK), `${process.pid}\n`, { mode: 0o600 })
+    for (const d of [dirs.data, dirs.shelf, dirs.secrets]) mkdirSync(d, { recursive: true, mode: 0o700 })
+    mkdirSync(join(dirs.data, 'repos'), { recursive: true })
+    cpSync(opts.pluginDir, join(dirs.shelf, basename(resolve(opts.pluginDir))), { recursive: true })
+    cpSync(fixture.connectorDir, join(dirs.shelf, basename(fixture.connectorDir)), { recursive: true })
+    writeFileSync(kekFile, randomBytes(32).toString('base64'), { mode: 0o600 })
+
+    const objects = Object.fromEntries(Object.entries(manifest.uses?.objects ?? {}).flatMap(([o, v]) => (v.recordType ? [[o, v.recordType]] : [])))
+    const derived = sinkSeed(fixture, mappingText ?? '', objects)
+    outsideIds = derived.outsideIds
+    writeFileSync(seedFile, JSON.stringify(derived.seed), { mode: 0o600 })
+  } catch (err) {
+    if (!opts.home) rmSync(home, { recursive: true, force: true })
+    throw err
+  }
 
   const port = await freePort()
   const base = `http://127.0.0.1:${port}`
@@ -117,14 +125,20 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   }
   // The start, put aside: both processes stopped, the data folder copied (fromCopy: put back).
   const restart = async (fromCopy: boolean) => {
-    await stopAll()
-    if (fromCopy) {
-      rmSync(dirs.data, { recursive: true, force: true })
-      cpSync(dirs.saved, dirs.data, { recursive: true })
-    } else {
-      cpSync(dirs.data, dirs.saved, { recursive: true })
+    try {
+      await stopAll()
+      if (fromCopy) {
+        rmSync(dirs.data, { recursive: true, force: true })
+        cpSync(dirs.saved, dirs.data, { recursive: true })
+      } else {
+        cpSync(dirs.data, dirs.saved, { recursive: true })
+      }
+      await startAll()
+    } catch (err) {
+      // Half started is not left running: whatever came up goes.
+      await stopAll().catch(() => {})
+      throw err
     }
-    await startAll()
   }
   /** One change of the processes at a time: a reset, a close, a request through the door (control.ts). */
   let queue: Promise<unknown> = Promise.resolve()

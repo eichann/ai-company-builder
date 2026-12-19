@@ -14,7 +14,7 @@
  *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
@@ -94,7 +94,10 @@ async function clearHome(home: string, own = false): Promise<void> {
   const above = (a: string, b: string) => b === a || b.startsWith(a.endsWith(sep) ? a : a + sep)
   if (above(home, process.cwd()) || above(home, homedir())) throw new Error(`${home} は消せません（テスト会社の置き場には新しいフォルダを選んでください）`)
   if (readdirSync(home).length > 0 && !existsSync(join(home, WORLD_MARK))) throw new Error(`${home} はテスト会社の置き場ではありません（中身を消さないため止めました）`)
-  if (!own && await controlCall(home, '/ping', {}).then(() => true, () => false)) throw new Error(`${home} のテスト会社は動いています（止めてから、または --home で別のフォルダを選んでください）`)
+  // The mark names the process that made the folder: while it runs (starting, or serving), the folder is its.
+  const pid = Number(existsSync(join(home, WORLD_MARK)) ? readFileSync(join(home, WORLD_MARK), 'utf8').trim() : NaN)
+  const alive = Number.isInteger(pid) && pid > 0 && pid !== process.pid && (() => { try { process.kill(pid, 0); return true } catch { return false } })()
+  if (!own && alive) throw new Error(`${home} のテスト会社は動いています（止めてから、または --home で別のフォルダを選んでください）`)
   rmSync(home, { recursive: true, force: true })
 }
 
@@ -103,7 +106,8 @@ async function previewReal(dir: string, data: string, home: string): Promise<num
   console.log('テスト会社を作っています（本物のサーバー・練習用のつなぎ先。外には出ません）…')
   const w = await startRealWorld({ pluginDir: dir, fixturePath: data, home, log: l => console.log(`  ${l}`) })
   const people = Object.keys(w.userIds)
-  const control = await openControl(w, people)
+  let control: Awaited<ReturnType<typeof openControl>>
+  try { control = await openControl(w, people) } catch (err) { await w.close(); await clearHome(home, true); throw err }
   console.log([
     '',
     `テスト会社: ${w.base}  （サインインは ${join(home, 'secrets', 'accounts.json')}）`,
