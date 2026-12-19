@@ -4,6 +4,7 @@
  * versions and history. Owner/admin only (the admin page 「つなぎ先」, P8).
  * No answer ever holds a key value: an install names the key by id.
  */
+import type { SendFailureKind } from '../core/send-outcome'
 import type { FieldPolicy, OperationKind, OperationReach, PluginKind, PluginRole, PluginStepProcedurePin, PluginStepStart, UndoKind } from '../core/plugins'
 
 /** Why a company's plugin cannot run now (each kill switch and each missing piece). */
@@ -326,7 +327,7 @@ export interface PluginCallAnswer {
  */
 export interface PluginCallFailureDetails {
   reason: 'account-check' | 'call'
-  kind: 'not-sent' | 'unknown' | 'refused' | 'rate-limited' | 'server-error' | 'unreadable'
+  kind: SendFailureKind | 'unreadable'
   status?: number
   cause: string
 }

@@ -22,6 +22,7 @@
  *
  * Also the admin's settings (owner/admin) and the member's own view (records of their own calls).
  */
+import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
 import { DRIVE_OWNER_FIELDS, GOOGLE_API_HOSTS, GOOGLE_SCOPE, googleCompanyFeatureOn, googleCompanySwitched } from '../../shared/core/google'
 import {
@@ -445,7 +446,9 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
           : status === 404 ? `Google が断りました（${w.thing}が見つかりません）。` : 'Google が断りました。'
         return { status, body: googleError(status, result.googleReason ?? 'FAILED_PRECONDITION', message), bytesIn, ...meta }
       }
-      if (result.kind === 'unknown') {
+      // A write Google may have applied (its answer lost, or a 5xx) is never answered "try again": a script that does
+      // writes twice (#1279). A read that failed changed nothing, and asking again later is right.
+      if (parsed.call.write && mayHaveLeft(sendOutcomeOf(result))) {
         return { status: 504, body: googleError(504, 'DEADLINE_EXCEEDED', `Google に届いたか分かりません。${w.thing}を確かめてから、必要ならもう一度お試しください。`), bytesIn, ...meta }
       }
       const status = result.kind === 'rate-limited' ? 429 : 502

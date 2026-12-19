@@ -38,6 +38,7 @@ import type { Clock } from '../ports/clock'
 import type { HmacSigner, SlackDataSource } from '../ports/slack'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import { grantSealContext, slackAppSealContext, type BrokerVault } from './broker-vault'
+import type { SendFailureKind } from '../../shared/core/send-outcome'
 import { isPracticeSlackSecret, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
 import { readLimited } from '../lib/read-limited'
 
@@ -132,7 +133,7 @@ export type SlackResult =
      * (`slackError`); rate-limited / server-error: 429 / 5xx; unknown: a write
      * whose answer was lost or was not Slack's own — it may have been applied (never re-send blindly).
      */
-    kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'
+    kind: SendFailureKind
     reason: SlackStopReason | UpstreamFailure | 'answer-too-large' | 'unreadable-answer' | 'refused' | 'rate-limited' | 'server-error'
     status?: number
     /** Slack's short error code (`channel_not_found`, `invalid_auth`), never more. */

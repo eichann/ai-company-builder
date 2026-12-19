@@ -127,7 +127,7 @@ test('the app holds new files (LINT_NEW_FILES) to the typed rules, and only them
   }
 })
 
-test('the counter finds raw console calls, record reads through any name, and local send outcomes (self-test)', () => {
+test('the counter finds raw console calls, record reads through any name, local send outcomes and send kinds judged by hand (self-test)', () => {
   const fake = path.join(ROOT, 'server', 'src', 'services', '__guardrails_fixture__.ts')
   const source = [
     "import { recordReader, type RecordReader } from './record-access'",
@@ -142,6 +142,11 @@ test('the counter finds raw console calls, record reads through any name, and lo
     '  console["warn"](o)',
     '  return [read, notAReader.record(row), recordReader, [row].filter(r.record), r["stub"](row), record(row), error]',
     '}',
+    "import type { SendFailureKind } from '../../shared/core/send-outcome'",
+    'export function g(r: { ok: false; kind: SendFailureKind }, k: Exclude<SendFailureKind, "refused">, plain: "unknown" | "x") {',
+    "  if (r.kind === 'unknown' || 'server-error' === r.kind || plain === 'unknown') return 1",
+    "  switch (k) { case 'unknown': return 2; default: return r.kind === 'refused' ? 3 : 4 }",
+    '}',
   ].join('\n')
   const configPath = path.join(ROOT, 'server', 'tsconfig.json')
   const config = ts.getParsedCommandLineOfConfigFile(configPath, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })
@@ -153,7 +158,8 @@ test('the counter finds raw console calls, record reads through any name, and lo
   const program = ts.createProgram({ rootNames: [fake], options: config.options, host })
   const found = findUnguarded(program, { inFile: f => path.resolve(f) === fake })
   assert.deepEqual(found.map(x => `${x.line} ${x.kind}`).sort(), [
-    '10 console', '11 record-read-boolean', '11 record-read-boolean', '2 send-outcome-union',
+    '10 console', '11 record-read-boolean', '11 record-read-boolean',
+    '15 send-kind-judged', '15 send-kind-judged', '16 send-kind-judged', '2 send-outcome-union',
     '4 console', '6 record-read-boolean', '6 record-read-boolean', '8 record-read-boolean', '9 console',
   ])
 })

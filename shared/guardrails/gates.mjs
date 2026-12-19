@@ -25,6 +25,8 @@ export const GATES = [
   { file: 'server/src/services/mail-reading.ts', types: [] },
   { file: 'server/src/services/readable-row.ts', types: ['ReadableRow', 'WhoAndWhenOnlyRow', 'RowRead'] },
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
+  // What happened to something sent outside: 送れた / 送れていない / 分からない and who said so (#1279).
+  { file: 'shared/core/send-outcome.ts', types: ['SendOutcome'] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */

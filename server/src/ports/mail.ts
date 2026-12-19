@@ -9,6 +9,7 @@
  * Reading stores nothing and logs no content (no subject, address or body):
  * the caller gets the message now and keeps only what its own rules allow.
  */
+import type { SendFailureKind } from '../../shared/core/send-outcome'
 
 export interface MailAddress {
   /** Lower case. */
@@ -108,7 +109,7 @@ export interface MailReader {
 /** A send's outcome (never retried by the provider: `unknown` may have been sent). */
 export type MailSendResult =
   | { ok: true; status: number; json: unknown }
-  | { ok: false; kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'; reason: string; status?: number; googleReason?: string }
+  | { ok: false; kind: SendFailureKind; reason: string; status?: number; googleReason?: string }
 
 /** Whether the member can send now, and from which account. */
 export type MailSenderAccount =

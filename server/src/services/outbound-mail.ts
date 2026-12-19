@@ -44,6 +44,7 @@ import {
 } from '../../shared/core/mail'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../shared/core/minutes'
+import { provenNotSent, sendOutcomeOf } from '../../shared/core/send-outcome'
 import { OUTBOUND_CHANNEL_WORDS } from '../../shared/core/outbound-words'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -998,8 +999,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const threadId = isObj(result.json) && typeof result.json.threadId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(result.json.threadId) ? result.json.threadId : null
       return finishSent(member, d.mail, recordVersion, at, gmailId, content.to.concat(content.cc), actor, sendId, { threadId, waitDay }, resendNote(gate.reason))
     }
-    if (result.kind === 'not-sent' || result.kind === 'refused' || result.kind === 'rate-limited') {
-      if (!handle.outbound.finishSend(sendId, result.kind === 'not-sent' ? 'not-sent' : 'refused', result.googleReason ?? result.reason, null, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
+    // Only a send known not to have left stays a draft; anything else may have reached them (#1279).
+    const outcome = sendOutcomeOf(result)
+    if (provenNotSent(outcome)) {
+      if (!handle.outbound.finishSend(sendId, outcome.confirmedBy === 'acb' ? 'not-sent' : 'refused', result.googleReason ?? result.reason, null, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
       if (result.kind === 'not-sent' && recipientsLost) return refuse('conflict', recipientGoneText(contactSources), { code: 'RECIPIENT_GONE', goneRefs: [] })
       if (result.kind === 'not-sent' && ['no-grant', 'grant-revoked', 'grant-stopped', 'scope-not-granted'].includes(result.reason)) {
         return refuse('conflict', 'メールを送るには、Google で「メールを送る許可」が要ります。', { code: 'GOOGLE_CONSENT_NEEDED', needsGoogleConsent: 'mail' })
@@ -1111,8 +1114,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!handle.outbound.finishSend(sendId, 'sent', null, result.ts, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
       return finishChatSent(member, d.mail, recordVersion, at, result.ts, ref, actor, resendNote(gate.reason))
     }
-    if (result.kind === 'not-sent' || result.kind === 'refused' || result.kind === 'rate-limited') {
-      if (!handle.outbound.finishSend(sendId, result.kind === 'not-sent' ? 'not-sent' : 'refused', result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
+    // Only a reply known not to have been posted stays a draft; anything else may be in the thread (#1279).
+    const outcome = sendOutcomeOf(result)
+    if (provenNotSent(outcome)) {
+      if (!handle.outbound.finishSend(sendId, outcome.confirmedBy === 'acb' ? 'not-sent' : 'refused', result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
       if (result.kind === 'not-sent' && ['no-grant', 'grant-revoked', 'grant-stopped', 'scope-not-granted'].includes(result.reason)) {
         return refuse('conflict', SLACK_CONSENT, { code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' })
       }

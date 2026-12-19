@@ -36,6 +36,7 @@
  * headers, and the pace of its `limits`; an error answer gives only its top-level
  * `code`, the rest is dropped as above.
  */
+import type { SendFailureKind } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
 import { EXTERNAL_ID_RE, type PluginEndpoint, type PluginEndpointName } from '../../shared/core/plugins'
 import type { PluginInstallRow } from '../ports/plugins'
@@ -126,7 +127,7 @@ export type ConnectorResult =
      * rate-limited: 429 (reads: after the retries);
      * server-error: 5xx (reads: after the retries).
      */
-    kind: 'not-sent' | 'unknown' | 'refused' | 'rate-limited' | 'server-error'
+    kind: SendFailureKind
     status?: number
     /** A fixed word for logs and answers (never a value, key or body). */
     reason: string

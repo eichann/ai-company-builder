@@ -5,6 +5,7 @@
  * in `fixed_payloads` (owner kind `outbound_message`); the state lives in the
  * company map (record type `outbound_message`).
  */
+import type { SendState } from '../../shared/core/send-outcome'
 import type { MailAttachment, RecipientSource } from '../../shared/core/mail'
 
 export interface OutboundRecipientRow {
@@ -55,7 +56,7 @@ export interface OutboundAttachmentRow {
   bytesDeletedAt: string | null
 }
 
-export type OutboundSendOutcome = 'sending' | 'sent' | 'unknown' | 'not-sent' | 'refused'
+export type OutboundSendOutcome = 'sending' | SendState | 'refused'
 
 /** One send attempt: written BEFORE Gmail is called (the operation record). */
 export interface OutboundSendRow {
@@ -132,7 +133,7 @@ export interface OutboundMailRepository {
   /** A send left `sending` → `unknown` (reason `interrupted`); false when it is no longer `sending`. Never re-sent. */
   interruptSend(id: string, at: string): boolean
   /** Settles an `unknown` send (the person said whether it was sent). */
-  resolveSend(id: string, outcome: 'sent' | 'not-sent', at: string): void
+  resolveSend(id: string, outcome: Exclude<SendState, 'unknown'>, at: string): void
   /**
    * Sends on a source that went out, are going out now or may have gone out (`sent`, `sending`,
    * `unknown`), oldest first: what 「もう送りました」 / 「送ろうとしました」 is judged from (the caller
