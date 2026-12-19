@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import { INSIGHT_LIMITS, inWorkingHours, parseInsightKey } from '../../../../shared/core/insights'
 import { insightsDesktopNotice } from '../../../../shared/core/insight-words'
 import type { InsightsState } from '../../../shared/insights'
-import { appLog } from '../../app-log'
+import { safeLog, type SafeLog } from '../../app-log'
 
 /** What a review answered, as main parsed it (watch.ts `onReviewed`). */
 export interface InsightsReviewed {
@@ -97,9 +97,9 @@ export function createInsightsDesktop(deps: {
   store: InsightsNotifiedStore
   /** The member's own day limit for this company (`tuning.ts`); left out = `INSIGHTS_DESKTOP_PER_DAY`. */
   perDay?: (companyId: string) => number | undefined
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }) {
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
   let record: InsightsNotified | null = null
   const current = (): InsightsNotified => {
     if (record === null) {

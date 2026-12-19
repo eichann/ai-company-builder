@@ -37,6 +37,7 @@ import { moveInto, pruneEmptyUp } from './private-folders'
 import { pathPrefixes } from './path-check'
 import { pathKey } from '../../shared/sparse-paths'
 import type { BackupReason } from '../../shared/backup-reasons'
+import { type SafeLog } from '../app-log'
 
 export const RESERVED_PATH_MARKER = '[RESERVED_PATH]'
 export const RESERVED_PATH_REASON = 'reserved_path' satisfies BackupReason
@@ -135,7 +136,7 @@ export async function holdBackReservedPaths(options: {
   backupPath: string
   now: Date
   checkUsable: (paths: string[]) => Promise<Map<string, boolean>>
-  log: Pick<Console, 'log' | 'warn'>
+  log: Pick<SafeLog, 'log' | 'warn'>
 }): Promise<ReservedHoldBack | null> {
   const { git, repoPath, backupPath, checkUsable, log } = options
   const raw = await git.raw(['ls-files', '-z', '--others', '--exclude-standard'])
@@ -187,7 +188,7 @@ export async function holdBackReservedPaths(options: {
     moveInto(path.join(repoPath, entry), path.join(backupPath, entry))
     pruneEmptyUp(path.dirname(path.join(repoPath, entry)), repoPath)
   }
-  log.log(`Git sync: Moved ${files.length} file(s) in a reserved folder name (${folders.join(', ')}) to ${backupPath}`)
+  log.log('Git sync: Moved files in a reserved folder name to the backups', { files: files.length, folders: folders.length })
   return { files, folders, backupPath }
 }
 

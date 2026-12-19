@@ -22,13 +22,13 @@ import {
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { JobSetReportView, JobView } from '../../../../shared/types/jobs'
 import type { IpcRegistrar } from '../../ipc/registrar'
-import { appLog } from '../../app-log'
+import { safeLog, logLabel, type SafeLog, type Fixed, logAnswerCode } from '../../app-log'
 
 export interface JobsDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
   /**
    * The member chooses the exact place of this connector and kind (their own pick, e.g. a Drive folder in Google
@@ -130,7 +130,7 @@ export function parseSetReport(v: unknown): JobSetReportView | null {
 
 export function createJobsApi(deps: JobsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
 
   async function call(path: string, method: 'GET' | 'POST', body?: unknown, root = ''): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '') + root
@@ -154,13 +154,13 @@ export function createJobsApi(deps: JobsDeps) {
     }
   }
 
-  function failure(what: string, r: Answer | null): JobsFailure {
+  function failure<W extends string>(what: Fixed<W>, r: Answer | null): JobsFailure {
     if (!r) {
-      log.warn(`[jobs] ${what}: the server could not be reached`)
+      log.warn('[jobs] the server could not be reached', { op: logLabel(what) })
       return OFFLINE
     }
     const code = typeof r.json?.code === 'string' ? r.json.code : null
-    log.warn(`[jobs] ${what}: answered ${r.status}${code ? ` ${code}` : ''}`)
+    log.warn('[jobs] answered', { op: logLabel(what), status: r.status, code: logAnswerCode(code) })
     return {
       success: false, offline: r.status >= 500, code,
       error: typeof r.json?.error === 'string' && r.status < 500 ? r.json.error : `サーバーでエラーが起きました（HTTP ${r.status}）。`,
@@ -196,7 +196,7 @@ export function createJobsApi(deps: JobsDeps) {
     return v ? { version: v.version, fingerprint: v.fingerprint, definition: appReadsJobDefinition(v.definition), why } : null
   }
 
-  async function act(what: string, companyId: unknown, jobId: unknown, path: (id: string) => string, body?: unknown): Promise<JobActionResult> {
+  async function act<W extends string>(what: Fixed<W>, companyId: unknown, jobId: unknown, path: (id: string) => string, body?: unknown): Promise<JobActionResult> {
     if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || !isJobId(jobId)) return BAD_INPUT
     const r = await call(`${company(companyId)}${path(jobId)}`, 'POST', body)
     if (!ok(r)) return failure(what, r)

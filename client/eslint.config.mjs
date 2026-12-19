@@ -23,6 +23,18 @@ const NO_RAW_OUTPUT_IMPORTS = [
   ...['process', 'node:process'].map(name => ({ name, importNames: ['stdout', 'stderr'] })),
 ].map(p => ({ ...p, message: 'Log through electron/app-log.ts (logInfo / logWarn / logError, or appLog as a log dep).' }));
 
+// The folders whose tagged loggers are a SafeLog (electron/app-log.ts), and the calls that are such a line:
+// `log.warn(…)`, `deps.log.warn(…)`, `options.log?.warn(…)`, `safeLog.warn(…)`, `(deps.log ?? safeLog).warn(…)`.
+const SAFE_LOG_FOLDERS = ['electron/sync/**/*.ts', 'electron/agents/**/*.ts', 'electron/features/**/*.ts'];
+const SAFE_LOG_CALLEES = [
+  "CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.name=/^(log|logger|safeLog)$/]",
+  "CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.property.name=/^(log|logger)$/]",
+  "CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.type='LogicalExpression'][callee.object.right.name='safeLog']",
+];
+const NO_APP_LOG = [{ group: ['**/app-log', '**/app-log.js', '**/app-log.ts'], importNames: ['appLog'], message: 'Give a SafeLog (safeLog from electron/app-log.ts).' }];
+const NO_ELECTRON = { name: 'electron', message: 'Feature modules take what they need from the shell through deps (electron/features/ports.ts).' };
+const SAFE_LOG_MESSAGE = 'A log line\'s sentence is written in the code: put what changes in the fields (logId / logCode / logAmount / logErrorKind), never a path, a name, a prompt or an error\'s text.';
+
 export default tseslint.config(
   // Build output / vendored artifacts are never linted.
   {
@@ -101,7 +113,7 @@ export default tseslint.config(
     files: ['electron/features/**/*.ts', 'electron/services/**/*.ts', 'electron/ipc/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', {
-        paths: [...NO_RAW_OUTPUT_IMPORTS, { name: 'electron', message: 'Feature modules take what they need from the shell through deps (electron/features/ports.ts).' }],
+        paths: [...NO_RAW_OUTPUT_IMPORTS, NO_ELECTRON],
       }],
     },
   },
@@ -126,6 +138,35 @@ export default tseslint.config(
     files: ['electron/**/*.ts'],
     ignores: ['electron/app-log.ts', 'electron/features/**/*.ts', 'electron/services/**/*.ts', 'electron/ipc/**/*.ts'],
     rules: { 'no-restricted-imports': ['error', { paths: NO_RAW_OUTPUT_IMPORTS }] },
+  },
+
+  // The tagged loggers (`log.warn('Git sync: …')`) of the folders converted to SafeLog (electron/app-log.ts): the
+  // sentence is written in the code, what changes goes in the fields. A value spliced into the sentence (a template
+  // with a hole, a `+`) is how a private folder's name, a path or git's words reached the log; the types refuse it
+  // too (`Fixed`), this names it where it is written. Their logs are a SafeLog, never appLog (it prints strings as written).
+  {
+    files: SAFE_LOG_FOLDERS,
+    rules: {
+      'no-restricted-syntax': ['error',
+        ...SAFE_LOG_CALLEES.flatMap(callee => [
+          { selector: `${callee}[arguments.0.type='TemplateLiteral'][arguments.0.expressions.length>0]`, message: SAFE_LOG_MESSAGE },
+          { selector: `${callee}[arguments.0.type='BinaryExpression']`, message: SAFE_LOG_MESSAGE },
+          // A cast is how a built sentence would get past `Fixed`.
+          { selector: `${callee}[arguments.0.type=/^(TSAsExpression|TSTypeAssertion|TSNonNullExpression)$/]`, message: SAFE_LOG_MESSAGE },
+          // The fields are written where the line is (`{ files: n, error: logErrorKind(e) }`): an object from elsewhere
+          // (a parsed answer, an `any`) would print its strings unchecked by type.
+          { selector: `${callee}[arguments.1][arguments.1.type!='ObjectExpression']`, message: SAFE_LOG_MESSAGE },
+          { selector: `${callee}[arguments.length>2]`, message: SAFE_LOG_MESSAGE },
+          { selector: `${callee} > ObjectExpression > SpreadElement`, message: SAFE_LOG_MESSAGE },
+        ]),
+      ],
+      'no-restricted-imports': ['error', { paths: NO_RAW_OUTPUT_IMPORTS, patterns: NO_APP_LOG }],
+    },
+  },
+  // (features/ keeps its shell rule above: one `no-restricted-imports` per file, the last block's.)
+  {
+    files: ['electron/features/**/*.ts'],
+    rules: { 'no-restricted-imports': ['error', { paths: [...NO_RAW_OUTPUT_IMPORTS, NO_ELECTRON], patterns: NO_APP_LOG }] },
   },
 
   // Checked values (shared/guardrails/gates.mjs): only a type's gate file may make one.

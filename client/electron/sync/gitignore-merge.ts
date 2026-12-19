@@ -144,7 +144,7 @@ export async function tidyMergedGitignores(opts: {
   if (tidied.length > 0) {
     await git.raw(['add', '--sparse', '--', ...literalPathspecs(tidied)])
     await git.commit(`Remove duplicate lines from ${tidied.join(', ')} after merging`)
-    log.log('Git sync: Removed duplicate .gitignore lines left by merging:', tidied)
+    log.log('Git sync: Removed duplicate .gitignore lines left by merging', { files: tidied.length })
   }
   return tidied
 }

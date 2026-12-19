@@ -36,13 +36,13 @@ import { originLineage, type RecordLineage } from '../../../shared/record-lineag
 import { APP_UPDATE_REQUIRED_STATUS } from '../../../../shared/core/client-version'
 import { consultationTopicFrom, consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
 import { implementsInterface } from '../../../../shared/core/record-types'
-import { appLog } from '../../app-log'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export interface RecordViewsDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
   /** The clock of the workspace ids kept for app links (tests move it). */
   now?: () => number
@@ -64,7 +64,7 @@ type Answer = { status: number; json: { data?: unknown; error?: unknown; code?: 
 
 export function createRecordViewsApi(deps: RecordViewsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
   let me: { cookies: string; id: string } | null = null
   // The workspace ids read for app links: one server and session at a time (another sign-in clears them), per
   // company and declared place; only a 200 answer is kept, and an older read never replaces a newer one.
@@ -84,7 +84,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       })
       return { status: res.status, json: await res.json().catch(() => null) as NonNullable<Answer>['json'] }
     } catch {
-      log.warn(`[record-views] ${path.split('/').slice(0, 3).join('/')}: the server could not be reached`)
+      log.warn('[record-views] the server could not be reached')
       return null
     }
   }

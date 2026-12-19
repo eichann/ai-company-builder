@@ -13,7 +13,7 @@ import {
   type MeetingArrivalsResult, type MeetingArrivalView, type MeetingCardStateResult, type InviteSet, type MeetingInviteChoicesResult, type MeetingInviteResult, type MeetingPressResult, type MinutesActionResult,
 } from '../../../shared/minutes-app'
 import { reviewOf } from '../../../shared/task-card'
-import { appLog } from '../../app-log'
+import { safeLog, logLabel, type SafeLog } from '../../app-log'
 
 export interface MeetingsDeps {
   baseUrl: () => string
@@ -21,7 +21,7 @@ export interface MeetingsDeps {
   /** ［AI に読ませる］ was accepted: the received minutes (the AI turn runner's queue) are read again now. */
   onReadRequested?: (companyId: string) => void
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
 }
 
@@ -82,7 +82,7 @@ export function madeOf(detail: RecordDetail): { decisions: number; proposals: nu
 
 export function createMeetingsApi(deps: MeetingsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
   /** `<company>:<meeting>@<version>` → what its reading made: a meeting's links change only with its version… */
   const madeCache = new Map<string, { decisions: number; proposals: number }>()
   let me: { cookies: string; id: string } | null = null
@@ -168,7 +168,7 @@ export function createMeetingsApi(deps: MeetingsDeps) {
       if (what === 'read-request') deps.onReadRequested?.(companyId)
       return { success: true, version }
     }
-    log.warn(`[minutes] ${what}: answered ${a.status}`)
+    log.warn('[minutes] answered', { op: logLabel(what), status: a.status })
     if (a.json?.code === 'MINUTES_NO_ACCESS') return { success: false, error: MEETING_NO_ACCESS_TEXT, noAccess: true }
     return { success: false, error: memberText(a, `できませんでした（サーバーの応答 ${a.status}）。`) }
   }
@@ -225,7 +225,7 @@ export function createMeetingsApi(deps: MeetingsDeps) {
       const a = await call(companyId, 'PUT', `${meetingPath(id)}/auto-series`, { auto })
       if (!a) return { success: false, error: MINUTES_OFFLINE_TEXT }
       if (a.status === 200) return { success: true }
-      log.warn(`[minutes] auto-series: answered ${a.status}`)
+      log.warn('[minutes] auto-series: answered', { status: a.status })
       return { success: false, error: memberText(a, `できませんでした（サーバーの応答 ${a.status}）。`) }
     },
 
@@ -242,7 +242,7 @@ export function createMeetingsApi(deps: MeetingsDeps) {
       if (!a) return { success: false, error: MINUTES_OFFLINE_TEXT }
       const r = autoReadOf(a)
       if (r.success) return r
-      log.warn(`[minutes] auto-read: answered ${a.status}`)
+      log.warn('[minutes] auto-read: answered', { status: a.status })
       return { success: false, error: memberText(a, `変えられませんでした（サーバーの応答 ${a.status}）。`) }
     },
 
@@ -268,7 +268,7 @@ export function createMeetingsApi(deps: MeetingsDeps) {
           : []
         return { success: true, added, addedSets }
       }
-      log.warn(`[minutes] invite: answered ${a.status}`)
+      log.warn('[minutes] invite: answered', { status: a.status })
       return { success: false, error: memberText(a, `招待できませんでした（サーバーの応答 ${a.status}）。`) }
     },
 
@@ -278,7 +278,7 @@ export function createMeetingsApi(deps: MeetingsDeps) {
       const a = await call(companyId, 'GET', `/records/item/${encodeURIComponent(recordId)}/members/choices`)
       if (!a) return { success: false, error: MINUTES_OFFLINE_TEXT }
       if (a.status !== 200) {
-        log.warn(`[minutes] invite choices: answered ${a.status}`)
+        log.warn('[minutes] invite choices: answered', { status: a.status })
         return { success: false, error: memberText(a, `読み込めませんでした（サーバーの応答 ${a.status}）。`) }
       }
       const d = (a.json?.data ?? {}) as Record<string, unknown>

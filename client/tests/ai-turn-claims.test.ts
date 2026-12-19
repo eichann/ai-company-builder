@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { createAiTurnClaims, type AiTurnClaimsDeps } from '../electron/features/ai-turns/claims'
 import { createRecordsApi, operationKeyOf } from '../electron/records/api'
 import { createRunRegistry } from '../electron/records/runs'
+import { safeLogText, type LogFields } from '../electron/app-log'
 
 const COMPANY = 'acme'
 const RECORD = 'minutes-0a1b2c3d4e5f6071'
@@ -189,7 +190,7 @@ test('a finish refused because the claim was lost (the PC slept past its lease):
       }
       return server.fetch(input, init)
     }) as typeof globalThis.fetch
-    const pc = claimsFor(server, { fetch, log: { warn: (m: string) => { warned.push(m) } } })
+    const pc = claimsFor(server, { fetch, log: { warn: (m: string, fields?: object) => { warned.push(safeLogText(m, fields as LogFields)) } } })
     assert.deepEqual(await pc.claim(COMPANY, RECORD, 3, 'conversation-aaaa'), { claimed: true, version: 4 })
     Object.assign(server.record, after)
     // A done record is done. One still reading is not put back by this PC (another PC may hold it by now; the server's
@@ -197,7 +198,7 @@ test('a finish refused because the claim was lost (the PC slept past its lease):
     assert.deepEqual((await pc.settle(COMPANY, RECORD)).outcome, outcome)
     assert.ok(!server.calls.some(c => c.endsWith('/actions/retry')))
     assert.deepEqual(server.record, after)
-    assert.deepEqual(warned, ['[ai-turns] finish run: answered 409'])
+    assert.deepEqual(warned, ['[ai-turns] finish run: answered status=409'])
     await pc.settle(COMPANY, RECORD)
     assert.equal(server.calls.filter(c => c === 'POST finish').length, 1)
   }
