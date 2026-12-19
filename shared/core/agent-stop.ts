@@ -10,7 +10,8 @@
  *
  * Which kinds stop a path: the whole AI stops every path. A kind stops the paths that reach what it names — a
  * service outside ACB is reached by `web` (Web へのアクセス) and `mcp-external` (外部の MCP); an unattended run's
- * deliverable files by `write`. `command` names the member's PC, which no server path sees. The record tools of a
+ * deliverable files, and every file or document the AI creates or changes in a connected service (a Drive put, a relayed
+ * write into a Sheet or Doc), by `write` (書き込み; owner, 12/19: stopping a member's writes left their Drive writes going). `command` names the member's PC, which no server path sees. The record tools of a
  * consultation are ACB's own, so they stop only with the whole AI (as the app's `stoppedKind`).
  *
  * What it does not undo: a call already sent before the stop was pressed (a write that reached Google, a connected service or
@@ -29,8 +30,12 @@ const OUTSIDE = ['mcp-external', 'web'] as const
 export const AI_STOP_PATHS = {
   /** The key broker's relay for a keyed service (an AI provider, a CRM, a company's own API). */
   'key-broker': OUTSIDE,
-  /** Google with the member's own permission (the key broker's person relay). */
+  /** Google with the member's own permission (the key broker's person relay): a read. */
   'google-relay': OUTSIDE,
+  /** The same relay's write into a Sheet or a Doc (anything but a read): a file changed outside, so `write` stops it too. */
+  'google-relay-write': [...OUTSIDE, 'write'],
+  /** The AI's Drive put (a new file or a new revision; its record token, a consultation's or a run's). */
+  'drive-put': ['write'],
   /** A consultation's record token (the AI's record tools). */
   'consultation-token': [],
   /** A running run's record token and its writes (`aiRuns.runStopped`, `writeFence`): ACB's own tools, as a consultation's. */

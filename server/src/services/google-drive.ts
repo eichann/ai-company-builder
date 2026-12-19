@@ -38,8 +38,10 @@ import {
   DRIVE_READ_PDF_MAX_BYTES, DRIVE_READ_TEXT_MAX, DRIVE_TEXT_FOOTER, DRIVE_TEXT_HEADER, driveAudience, driveAudienceUnion, type DriveAudience, driveDocFetchesOutside, driveFolderReachesOutside, drivePutForm, driveRevisionOf, isDriveId, isDrivePickMode,
   type DrivePermissionLike,
 } from '../../shared/core/google-drive'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import { INSTRUCTION_LIKE_WORDS } from '../../shared/core/instruction-like'
 import { neutralizeOutsideText, outsideTextFlags } from '../../shared/core/outside-text'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import type { DriveAiStatus, DriveOverwriteConfirmation, DriveOverwriteDecision, DriveTrustedFolder, DriveOwnFile, DriveOwnFiles, DrivePick, DrivePickerPageConfig, DrivePickTicketStarted, DrivePickTicketState, DrivePicksResult, DrivePutAnswer, DrivePutView, DriveReadAnswer, DriveUpdatableFile } from '../../shared/types/google-drive'
 import type { Clock, IdGenerator, MonotonicWait } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -80,6 +82,12 @@ export interface GoogleDriveDeps {
    * lookups sends nothing. Absent → not asked.
    */
   runFence?: (member: Member, run: { id: string; generation: number }) => Refusal | null
+  /**
+   * The emergency stop in force for the member (the company's and their own, merged: `agentStops.policyFor`), judged by
+   * `aiStopCovers` (path `drive-put`: the whole AI or 書き込み): asked for the AI's put before anything and again right
+   * before each write leaves (`beforeSend`), a consultation's and a run's alike.
+   */
+  aiStops(who: { companyId: string; userId: string }): AgentStopPolicy
 }
 
 /**
@@ -335,7 +343,8 @@ const DOC_NEEDS_READ = 'このファイルは、前に置いたあとに Google 
 const DOC_NO_BASELINE_NEEDS_READ = 'このファイルは前に置いたときの控えがなく、Google Drive で直されていないか確かめられないため、このままでは上書きしません。drive_read で今の中身を読み、直しがあれば取り込んでから、もう一度 updateFileId で上書きしてください（新しいファイルにはしないでください）。'
 const DOC_READ_AGAIN = '読んだあとにも Google Drive で直されています。もう一度 drive_read で今の中身を読み、直しを取り込んでから上書きしてください。'
 /** A press refused for one of these may be pressed again; any other refusal closes the confirmation. */
-const PRESS_AGAIN = new Set(['GOOGLE_UNAVAILABLE', 'GOOGLE_CONSENT_NEEDED', 'GOOGLE_STOPPED', 'GOOGLE_FEATURE_OFF', 'DRIVE_PUT_IN_PROGRESS', 'DRIVE_FOLDER_SHARING_BUSY', 'DRIVE_FILE_SHARING_BUSY', 'DRIVE_GOOGLE_BUSY'])
+// `ACB_STOPPED`: the member's AI stopped (the whole AI or 書き込み) — the card waits for the stop to be released.
+const PRESS_AGAIN = new Set(['ACB_STOPPED', 'GOOGLE_UNAVAILABLE', 'GOOGLE_CONSENT_NEEDED', 'GOOGLE_STOPPED', 'GOOGLE_FEATURE_OFF', 'DRIVE_PUT_IN_PROGRESS', 'DRIVE_FOLDER_SHARING_BUSY', 'DRIVE_FILE_SHARING_BUSY', 'DRIVE_GOOGLE_BUSY'])
 /** An expired confirmation's content goes at once; its row stays this long (so a late press hears 「時間がたった」). */
 const CONFIRMATIONS_KEPT_AFTER_MS = 7 * 24 * 60 * 60 * 1000
 /**
@@ -367,6 +376,9 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
   const { companyData, google, clock, ids } = deps
   const log = deps.log ?? safeLog
   const handle = (companyId: string) => companyData.forCompany(companyId)
+  /** The AI's put stopped now for this member (`shared/core/agent-stop.ts`: the whole AI, or 書き込み). */
+  const aiStopped = (member: Member) => aiStopCovers(deps.aiStops(member), 'drive-put')
+  const AI_STOPPED = refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' })
   const drive = (companyId: string, userId: string, req: Omit<GoogleRequest, 'api' | 'scope'>) =>
     google.request(companyId, userId, { api: 'drive', scope: GOOGLE_SCOPE.driveFile, ...req })
 
@@ -1269,6 +1281,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
      * job's run, jobs.md "A deliverable place outside"): only into that one folder — checked here at every call.
      */
     async put(member: Member, actor: DriveActor, body: unknown, scope?: DriveJobScope, confirmed?: DriveOverwriteConfirmationRow): Promise<Outcome<DrivePutAnswer>> {
+      // A file put into Drive is a write: the member's AI stopped for writes (or as a whole) puts nothing (12/19).
+      if (actor.kind === 'ai' && aiStopped(member)) return AI_STOPPED
       if (!isObj(body)) return refuse('bad-request', 'Body must be a JSON object')
       if (!isDriveId(body.folderId)) return refuse('bad-request', 'folderId must be a Drive id')
       const form = drivePutForm(body.kind, body.as)
@@ -1404,6 +1418,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
           if (fence.refused) return false
         }
         if (actorGone(actor)) { fence.refused = credentialGone(); return false }
+        // A stop of the member's writes pressed while the folder, the file or the sharing was looked up.
+        if (actor.kind === 'ai' && aiStopped(member)) { fence.refused = AI_STOPPED; return false }
         return true
       }
 
