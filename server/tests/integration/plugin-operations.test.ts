@@ -329,6 +329,22 @@ describe('HubSpot changed meanwhile', () => {
     expect(patches()).toBe(n)
     expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['next_step'] })).ok).toBe(true)
   })
+  it('社員1人の AI の停止が、プラグインの操作の返事を待つあいだに押されても、送る直前に止まる（F3）', async () => {
+    const id = recordOf('1000000006')
+    const n = patches()
+    fake.faults.delayMs = 60
+    const pending = services.pluginOperations.run({ companyId: CO, userId: 'op-owner', role: 'owner' }, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', update(id, { next_step: '待っている間に止める（AI）' }))
+    await new Promise(r => setTimeout(r, 30))
+    services.agentStops.stop(owner, { userId: 'op-owner' })
+    try {
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(patches()).toBe(n)
+    } finally {
+      fake.faults.delayMs = 0
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+  })
 })
 
 describe('one write per outside object at a time', () => {

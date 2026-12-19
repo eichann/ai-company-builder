@@ -229,6 +229,21 @@ describe('making a request', () => {
       expect(r).toMatchObject({ ok: false, body: { code: 'ACB_STOPPED' } })
     } finally { stopped.mockRestore() }
   })
+  it('社員1人の AI を止めているあいだは、その人の AI が出したお願いを承認しても送らず、お願いは残る（F3）', async () => {
+    const { approval } = await aiAsksAmount('1000000002', 2400000)
+    const n = patches()
+    services.agentStops.stop(owner, { userId: 'ap-member', tool: 'mcp-external' })
+    try {
+      expect(await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '前例どおり' }))
+        .toMatchObject({ status: 403, body: { code: 'ACB_STOPPED', error: '管理者が AI の動きを止めています。再開されるまで使えません。' } })
+      expect(stateOf(approval.id).state).toBe('pending')
+      expect(patches()).toBe(n)
+    } finally {
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+    // Released: the request is still the requester's to withdraw (not approved here, so no other test's precedents change).
+    expect((await person('ap-member', 'POST', `/${approval.id}/withdraw`)).status).toBe(200)
+  })
 })
 
 describe('who reads and who approves', () => {
