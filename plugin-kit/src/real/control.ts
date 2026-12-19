@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
+import { inspectCompany } from '../inspect'
 import type { RealWorld } from './world'
 
 export function fill<T>(value: T, w: Pick<RealWorld, 'companyId' | 'pluginId' | 'recordIds' | 'outsideIds' | 'userIds'>): T {
@@ -48,6 +49,10 @@ export async function openControl(w: RealWorld, people: string[]): Promise<{ fil
           const r = await w.serial(() => w.as(c.as)(c.method, c.path, c.body))
           return answer(200, { status: r.status, body: r.body })
         }
+        if (req.url === '/inspect') {
+          const as = String((body as { as?: unknown }).as ?? '')
+          return answer(200, await w.serial(() => inspectCompany(w.as(as), w.companyId)))
+        }
         if (req.url === '/sink') {
           const c = fill(body as { method: string; path: string; body?: unknown }, w)
           const r = await w.serial(() => w.sink(c.method, c.path, c.body))
@@ -68,7 +73,7 @@ export async function openControl(w: RealWorld, people: string[]): Promise<{ fil
 }
 
 /** One request to a running world's door. */
-export async function controlCall(home: string, path: '/ping' | '/reset' | '/call' | '/sink', body: unknown): Promise<unknown> {
+export async function controlCall(home: string, path: '/ping' | '/reset' | '/call' | '/sink' | '/inspect', body: unknown): Promise<unknown> {
   let world: WorldFile
   try { world = JSON.parse(readFileSync(join(home, 'world.json'), 'utf8')) } catch { throw new Error(`${home} に動いているテスト会社がありません（acb-kit preview <版のフォルダ> --real で起動します）`) }
   const res = await fetch(world.control + path, { method: 'POST', headers: { authorization: `Bearer ${world.token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })

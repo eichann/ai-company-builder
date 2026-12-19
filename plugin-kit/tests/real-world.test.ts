@@ -13,6 +13,7 @@ import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { startRealWorld, type RealWorld } from '../src/real/world'
 import { parseCase } from '../src/real/cases'
 import { runCase } from '../src/real/run-cases'
+import { inspectCompany } from '../src/inspect'
 
 const GUARD = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'src', 'real', 'outside-guard.mjs')
 
@@ -85,4 +86,32 @@ test('受け入れのケースは本物のサーバーの答えで合否が決�
   // An expect that names no status still needs a success: a refusal never passes by saying nothing about it.
   const silent = await runCase(w, make('  - { as: u-kato, read: deal-000001, expect: { writes: 0 } }\n'), '0.1.0')
   assert.deepEqual(silent.failure && silent.failure.got, { status: 404 })
+})
+
+test('inspect は、その人に見えるものだけで、入っている版・型・操作・AI の制限を出す（会社の入れ物はオーナー・管理者だけ）', async () => {
+  const member = await inspectCompany(w.as('u-tamura'), w.companyId)
+  const plugin = member.plugins.find(p => p.id === 'sample-corporate-sales')
+  assert.equal(plugin?.version, '0.1.0')
+  assert.deepEqual(plugin?.types?.deal.money, ['amount'])
+  assert.deepEqual(plugin?.operations?.update_deal.who, ['assignee', 'role:sales_manager', 'ai'])
+  assert.deepEqual(member.aiLimits?.find(l => l.operation === 'update_deal')?.fields, { confidence: 'auto', next_step: 'auto', close_date: 'prior', amount: 'prior' })
+  assert.equal(member.installs, null, 'a member is not shown the company\'s installs')
+
+  const owner = await inspectCompany(w.as('kit-owner'), w.companyId)
+  assert.deepEqual(owner.installs?.map(i => `${i.id}@${i.version}`).sort(), ['sample-corporate-sales@0.1.0', 'sample-hub@0.1.0'])
+  assert.equal(owner.installs?.find(i => i.id === 'sample-corporate-sales')?.policies?.['update_deal.amount'], 'prior')
+})
+
+test('inspect が AI の制限を見るために作った鍵は、見終わると使えない', async () => {
+  let token: string | null = null
+  const watching = w.as('u-tamura')
+  const spy: typeof watching = async (method, path, body, headers) => {
+    const a = await watching(method, path, body, headers)
+    if (path.endsWith('/me/record-tokens') && typeof a.data?.token === 'string') token = a.data.token
+    return a
+  }
+  await inspectCompany(spy, w.companyId)
+  assert.ok(token, 'a token was made for the listing')
+  const after = await fetch(`${w.base}/api/records-ai/plugins`, { headers: { authorization: `Bearer ${token}` } })
+  assert.equal(after.status, 401)
 })

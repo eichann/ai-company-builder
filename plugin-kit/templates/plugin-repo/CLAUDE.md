@@ -33,9 +33,15 @@ node plugin-kit/bin/acb-kit.mjs preview <path>/<id>@<version> --real   # a test 
 node plugin-kit/bin/acb-kit.mjs real call <person> <METHOD> <path> [json]  # as that person: {company}, {record:<sample id>}
 node plugin-kit/bin/acb-kit.mjs real sink POST /__fake/faults '{"dropAnswerAfterWrite":1}'  # the practice outside service
 node plugin-kit/bin/acb-kit.mjs real reset                        # back to the start (seconds)
+node plugin-kit/bin/acb-kit.mjs inspect --as <person>             # what the test company runs, as that person sees it
+ACB_KIT_COOKIE=… node plugin-kit/bin/acb-kit.mjs inspect --server <url> --company <id>   # the same on a real server
 node plugin-kit/bin/acb-kit.mjs test <path>/<id>@<version>        # the acceptance cases on a fresh test company
 node plugin-kit/bin/acb-kit.mjs cases --cases <path>/acceptance   # only their form and approvals
 ```
+
+Before changing a plugin a company uses, run `inspect` as the person whose work changes: the versions it runs, its
+types and operations, what their AI may write with or without approval, and (as an owner / admin) every install and the
+field policies in force. It shows only what the server shows that person.
 
 The fake bridge (`preview --serve`, `test-ui`) is for how screens look. Whether people may see, act and approve,
 and what reaches the outside service, is decided by the core: check it with `preview --real` before calling a change

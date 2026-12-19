@@ -10,6 +10,8 @@
  *   acb-kit test <version folder> [--cases dir] [--data f] [--base ref]
  *                                                    the acceptance cases (acceptance/*.yaml) against a test company
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
+ *   acb-kit inspect --as <person> [--home d] [--json]   what the running test company runs, as that person sees it
+ *   acb-kit inspect --server <url> --company <id> [--json]   the same on another server; session cookie in ACB_KIT_COOKIE
  *   acb-kit real reset [--home d]                      back to the test company's start (a few seconds)
  *   acb-kit real call <person> <METHOD> <path> [json] [--home d]   a request as that person ({company}, {record:<id>} …)
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
@@ -30,6 +32,8 @@ import { startPreviewServer } from './preview-server'
 import type { AcceptanceCase } from './real/cases'
 import { checkCaseFolder } from './real/case-folder'
 import { controlCall, openControl } from './real/control'
+import { client } from './real/api'
+import { inspectCompany, renderInspect, type InspectReport } from './inspect'
 import { runCases } from './real/run-cases'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
@@ -44,7 +48,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['base', 'cases', 'data', 'dir', 'home', 'label', 'port', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['as', 'base', 'cases', 'company', 'data', 'dir', 'home', 'label', 'port', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -234,6 +238,20 @@ async function main(): Promise<number> {
       console.log(`\n合格 ${results.length - bad} / 不合格 ${bad}${failed ? ` / ケースの直すところ ${failed}` : ''}（承認済み ${cases.filter(c => c.approval === 'approved').length}・提案 ${cases.filter(c => c.approval === 'proposed').length}）`)
       return bad || failed ? 1 : 0
     }
+    case 'inspect': {
+      let report: InspectReport
+      if (typeof flags.server === 'string') {
+        const cookie = process.env.ACB_KIT_COOKIE
+        if (typeof flags.company !== 'string' || !cookie) { console.error('使い方: ACB_KIT_COOKIE=<サインインの cookie> acb-kit inspect --server <URL> --company <会社の id>'); return 2 }
+        report = await inspectCompany(client(flags.server.replace(/\/+$/, ''), { cookie, token: '', userId: '' }), flags.company)
+      } else {
+        if (typeof flags.as !== 'string') { console.error('使い方: acb-kit inspect --as <人> [--home フォルダ]（preview --real で動いているテスト会社）'); return 2 }
+        report = await controlCall(homeOf(flags.home), '/inspect', { as: flags.as }) as InspectReport
+        if ((report as unknown as { error?: string }).error) { console.error((report as unknown as { error: string }).error); return 1 }
+      }
+      console.log(flags.json ? JSON.stringify(report, null, 2) : renderInspect(report))
+      return 0
+    }
     case 'real': {
       const home = homeOf(flags.home)
       const parse = (t: string | undefined) => (t === undefined ? undefined : JSON.parse(t))
@@ -251,7 +269,7 @@ async function main(): Promise<number> {
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | test | cases | test-ui | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | test | cases | test-ui | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
