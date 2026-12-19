@@ -15,7 +15,7 @@ import { carryFromConsultation, createPrivateReadState, forgetPrivateReads, hasR
 import { emptyTomariState, type TomariRequestEntry } from '../shared/tomari-file'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
-test('the rule: a consultation that read a private folder carries; any other carries only for a member who may read one (an unmarked one is never known clean)', () => {
+test('非公開を読んだ相談の言葉を運ぶと、印も一緒に運ぶ。印の無い相談を「読んでいない」とは扱わない（#1271）— the rule: a consultation that read a private folder carries; any other carries only for a member who may read one (an unmarked one is never known clean)', () => {
   const reading = privateReadStateFor('f17-reading')
   reading.seeded = true
   reading.folders.add('経理/給与')

@@ -119,9 +119,13 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     await sinkProc?.stop()
     takeRefused()
   }
+  /** The shelf's packages (`<id>@<version>`): the plugin and its connector. */
+  const shelf = [basename(resolve(opts.pluginDir)), basename(fixture.connectorDir)]
   const startAll = async () => {
     sinkProc = await startSink(seedFile, PRACTICE_KEY)
     serverProc = await startServer({ port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc.url })
+    // A restart: the company is there; its plugins are usable once the shelf is read again.
+    if (ids) await shelfReady(client(base, sessions.get(KIT_OWNER.id)!), `/api/companies/${ids.companyId}`, shelf)
   }
   // The start, put aside: both processes stopped, the data folder copied (fromCopy: put back).
   const restart = async (fromCopy: boolean) => {
@@ -151,10 +155,10 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const sessions = new Map<string, Session>()
   const notes: string[] = []
   const accounts: SeedInput['accounts'] = []
-  let ids: Awaited<ReturnType<typeof seedCompany>>
+  let ids: Awaited<ReturnType<typeof seedCompany>> | undefined
   try {
     await startAll()
-    ids = await seedCompany({ base, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
+    ids = await seedCompany({ base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
     await restart(false)
     writeFileSync(join(dirs.secrets, 'accounts.json'), JSON.stringify(accounts, null, 2), { mode: 0o600 })
   } catch (err) {
@@ -202,6 +206,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
 
 interface SeedInput {
   base: string
+  /** The shelf's packages (`<id>@<version>`), waited for before the first install. */
+  shelf: string[]
   fixture: Fixture
   mappingText: string | null
   manifest: NonNullable<ReturnType<typeof checkFolder>['manifest']>
@@ -215,6 +221,23 @@ interface SeedInput {
 }
 
 /** The company through the API, as people would make it (no SQL). */
+/**
+ * The server reads its plugin shelf after it starts answering: wait until the company sees every package put there
+ * (through the API, never the server's log wording).
+ */
+async function shelfReady(owner: Req, api: string, packages: string[], ms = 30_000): Promise<void> {
+  const until = Date.now() + ms
+  let seen: string[] = []
+  while (Date.now() < until) {
+    const r = await owner('GET', `${api}/plugins`)
+    const list: Array<{ versions?: Array<{ id: string; version: string }> }> = r.status === 200 ? (r.data?.plugins ?? []) : []
+    seen = list.flatMap(p => (p.versions ?? []).map(v => `${v.id}@${v.version}`))
+    if (packages.every(p => seen.includes(p))) return
+    await new Promise(res => setTimeout(res, 100))
+  }
+  throw new Error(`プラグインの棚が ${ms / 1000} 秒で読まれませんでした（待った: ${packages.join(', ')} / 見えた: ${seen.join(', ') || 'なし'}）`)
+}
+
 async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: Record<string, string>; recordIds: Record<string, string> }> {
   const { base, fixture, manifest, sessions, say, check } = i
   const data = fixture.data
@@ -231,6 +254,7 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
   const company = must(await owner('POST', '/api/companies', { name: COMPANY }), 'テスト会社を作る')
   const companyId: string = company.id
   const api = `/api/companies/${companyId}`
+  await shelfReady(owner, api, i.shelf)
   const userIds: Record<string, string> = { [KIT_OWNER.id]: ownerSession.userId }
 
   for (const p of data.people) {

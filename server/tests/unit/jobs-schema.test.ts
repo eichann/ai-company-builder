@@ -131,6 +131,10 @@ const LATER_TABLES = [
   'member_record_switches',
   // plugins.md "Who uses it".
   'plugin_users',
+  // records.md "Moving records to new types": a move's runs, the records made per group, where each old record went.
+  'record_migration_runs',
+  'record_migration_made',
+  'record_migration_destinations',
   // outbound-mail.md "Who reads a sent mail".
   'mail_visibility_settings',
   // outbound-mail.md "Who reads a sent mail": who a received message on a sent mail's 「やりとり」 reached.

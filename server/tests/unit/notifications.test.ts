@@ -550,7 +550,7 @@ describe('a task from a message (owner FB #13)', () => {
     expect(ofKind('u-alice', 'from_message').map(i => i.recordId)).toEqual([p.id])
   })
 
-  it('a department’s message: only the assignee is told; her AI’s task from it is hers alone', async () => {
+  it('部署に来た連絡でも、AI が作るやることは担当の人だけの物（#1270 F02）— a department’s message: only the assignee is told; her AI’s task from it is hers alone', async () => {
     const msg = message({ folder: '経理' })
     // Made for bob by alice (he is `asked`; her AI cannot name him, U4); her AI later giving it to her is not a task made from a message for her.
     const forBob = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '請求を確かめる', folder: '経理', fields: { assignee: 'u-bob' }, links: { interaction: [msg] } })).record

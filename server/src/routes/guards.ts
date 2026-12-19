@@ -123,7 +123,10 @@ const isEventStream = (r: Response) => (r.headers.get('Content-Type') ?? '').sta
 function cutWhenLost(answer: Response, heldNow: () => boolean): Response {
   const body = answer.body!.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, out) {
-      if (heldNow()) out.enqueue(chunk)
+      // A check that throws ends the stream as a lost hold does: its error would reach the HTTP adapter, which prints it.
+      let held = false
+      try { held = heldNow() } catch { held = false }
+      if (held) out.enqueue(chunk)
       else out.terminate()
     },
   }))
