@@ -1,8 +1,10 @@
 # A business plugin repository's CI (copy to .github/workflows/ of the plugin repository).
 #
 # On a pull request: every version folder not yet released (`<id>@<version>/` without its tag) is checked by
-# the kit (acb-kit check --strict) and its screens are tested in the app's frame on the fake bridge
-# (acb-kit test-ui). Make "plugin" a required check in the branch protection: a PR that fails cannot merge.
+# the kit (acb-kit check --strict), its screens are tested in the app's frame on the fake bridge
+# (acb-kit test-ui), and its acceptance cases (acceptance/*.yaml) run against a test company on the core's real
+# server (acb-kit test). An approved case whose steps changed without a new approval entry, an approval rewritten
+# or an approved case removed (compared with the PR's base) fails the run; a case without approval runs as a proposal. Make "plugin" a required check in the branch protection: a PR that fails cannot merge.
 # --strict: a warning (「! 確かめる」) fails too. A warning accepted on purpose is let through only by an entry in
 # acb-kit.waivers.json (rule + location + reason), printed with the check; an entry without a reason or one that no
 # longer matches a warning fails the run.
@@ -60,7 +62,7 @@ jobs:
           node-version: 20
       - name: Install the kit
         working-directory: core
-        run: pnpm install --frozen-lockfile --filter @ai-company-builder/plugin-kit...
+        run: pnpm install --frozen-lockfile --filter @ai-company-builder/plugin-kit... --filter @ai-company-builder/server...
       - name: Install the browser for the screen tests
         working-directory: core/plugin-kit
         run: npx playwright install --with-deps chromium
@@ -112,6 +114,28 @@ jobs:
             echo "::endgroup::"
           done
           if [ "$found" = 0 ]; then echo "新しい版はありません（出した版は直していません）"; fi
+
+      # Always on a PR: removing every case is checked against the base too (an approved case may not go).
+      - name: Acceptance cases (approved examples and counter-examples) on a test company
+        working-directory: plugin
+        env:
+          KIT: ${{ github.workspace }}/core/plugin-kit/bin/acb-kit.mjs
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -e
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then base="--base $BASE"; fi
+          node "$KIT" cases --cases acceptance $base
+          if [ ! -d acceptance ]; then exit 0; fi
+          for path in */; do
+            dir="${path%/}"
+            case "$dir" in *@*) ;; *) continue ;; esac
+            if git rev-parse -q --verify "refs/tags/$dir" >/dev/null; then continue; fi
+            echo "::group::$dir"
+            node "$KIT" test "$dir" --cases acceptance $base
+            echo "::endgroup::"
+          done
 
   release:
     needs: plugin

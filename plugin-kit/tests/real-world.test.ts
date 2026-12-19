@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url'
 import { after, before, test } from 'node:test'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { startRealWorld, type RealWorld } from '../src/real/world'
+import { parseCase } from '../src/real/cases'
+import { runCase } from '../src/real/run-cases'
+import { inspectCompany } from '../src/inspect'
 
 const GUARD = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'src', 'real', 'outside-guard.mjs')
 
@@ -67,4 +70,70 @@ test('テスト会社のサーバーは、この PC の外へはつながらな�
   } finally { local.close() }
   // The test company's server is started with the guard, and nothing it did above tried to leave.
   assert.deepEqual(w.refusedOutside(), [])
+})
+
+test('受け入れのケースは本物のサーバーの答えで合否が決まり、違えばどの手順で何が違ったかを言う', async () => {
+  const make = (steps: string) => {
+    const r = parseCase('c.yaml', `name: 見られる人の外の人には見えない\nkind: counterexample\nsteps:\n${steps}`)
+    if (!r.ok) throw new Error(r.problems.join('\n'))
+    return r.value
+  }
+  const good = await runCase(w, make('  - { as: u-tamura, read: deal-000001 }\n  - { as: u-kato, read: deal-000001, expect: { status: 404, code: RECORD_NOT_FOUND } }\n  - { as: u-kato, count: deal, expect: { total: 0 } }\n'), '0.1.0')
+  assert.equal(good.pass, true, JSON.stringify(good.failure))
+  const wrong = await runCase(w, make('  - { as: u-tamura, read: deal-000001 }\n  - { as: u-kato, read: deal-000001, expect: { status: 200 } }\n'), '0.1.0')
+  assert.equal(wrong.pass, false)
+  assert.deepEqual(wrong.failure && { step: wrong.failure.step, expected: wrong.failure.expected, got: wrong.failure.got }, { step: 2, expected: { status: 200 }, got: { status: 404 } })
+  // An expect that names no status still needs a success: a refusal never passes by saying nothing about it.
+  const silent = await runCase(w, make('  - { as: u-kato, read: deal-000001, expect: { writes: 0 } }\n'), '0.1.0')
+  assert.deepEqual(silent.failure && silent.failure.got, { status: 404 })
+})
+
+test('inspect は、その人に見えるものだけで、入っている版・型・操作・AI の制限を出す（会社の入れ物はオーナー・管理者だけ）', async () => {
+  const member = await inspectCompany(w.as('u-tamura'), w.companyId)
+  const plugin = member.plugins.find(p => p.id === 'sample-corporate-sales')
+  assert.equal(plugin?.version, '0.1.0')
+  assert.deepEqual(plugin?.types?.deal.money, ['amount'])
+  assert.deepEqual(plugin?.operations?.update_deal.who, ['assignee', 'role:sales_manager', 'ai'])
+  assert.deepEqual(member.aiLimits?.find(l => l.operation === 'update_deal')?.fields, { confidence: 'auto', next_step: 'auto', close_date: 'prior', amount: 'prior' })
+  assert.equal(member.installs, null, 'a member is not shown the company\'s installs')
+
+  const owner = await inspectCompany(w.as('kit-owner'), w.companyId)
+  assert.deepEqual(owner.installs?.map(i => `${i.id}@${i.version}`).sort(), ['sample-corporate-sales@0.1.0', 'sample-hub@0.1.0'])
+  assert.equal(owner.installs?.find(i => i.id === 'sample-corporate-sales')?.policies?.['update_deal.amount'], 'prior')
+})
+
+test('inspect が AI の制限を見るために作った鍵は、見終わると使えない', async () => {
+  let token: string | null = null
+  const watching = w.as('u-tamura')
+  const spy: typeof watching = async (method, path, body, headers) => {
+    const a = await watching(method, path, body, headers)
+    if (path.endsWith('/me/record-tokens') && typeof a.data?.token === 'string') token = a.data.token
+    return a
+  }
+  await inspectCompany(spy, w.companyId)
+  assert.ok(token, 'a token was made for the listing')
+  const after = await fetch(`${w.base}/api/records-ai/plugins`, { headers: { authorization: `Bearer ${token}` } })
+  assert.equal(after.status, 401)
+})
+
+test('inspect は鍵を取り消せなかったとき、何もなかったように答えず止まる', async () => {
+  const as = w.as('u-tamura')
+  let tokenId: string | null = null
+  const failingDelete: typeof as = async (method, path, body, headers) => {
+    if (method === 'DELETE') return { status: 500, data: null, body: null }
+    const a = await as(method, path, body, headers)
+    if (path.endsWith('/me/record-tokens') && typeof a.data?.tokenId === 'string') tokenId = a.data.tokenId
+    return a
+  }
+  await assert.rejects(inspectCompany(failingDelete, w.companyId), /鍵を取り消せませんでした/)
+  assert.ok((await as('DELETE', `/api/companies/${w.companyId}/me/record-tokens/${tokenId}`)).status < 300)
+  // A connection lost on the way is no revocation either.
+  const throwingDelete: typeof as = async (method, path, body, headers) => {
+    if (method === 'DELETE') throw new Error('connection lost')
+    const a = await as(method, path, body, headers)
+    if (path.endsWith('/me/record-tokens') && typeof a.data?.tokenId === 'string') tokenId = a.data.tokenId
+    return a
+  }
+  await assert.rejects(inspectCompany(throwingDelete, w.companyId), /鍵を取り消せませんでした/)
+  assert.ok((await as('DELETE', `/api/companies/${w.companyId}/me/record-tokens/${tokenId}`)).status < 300)
 })
