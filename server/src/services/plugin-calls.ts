@@ -17,7 +17,8 @@ import { CALL_CURSOR_RE, CALL_TEXT_INPUT_MAX, keepDeclared, citeLink, pointersOf
 import type { PluginDataField, PluginReturn } from '../../shared/core/plugin-declaration'
 import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
 import type { AiRunFailureClass } from '../../shared/core/ai-runs'
-import type { AgentStopPolicy, AgentStopToolKind } from '../../shared/types/agent-stop'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
+import { aiStopCovers } from '../../shared/core/agent-stop'
 import type { PluginAccessLogEntry, PluginCallAnswer, PluginCallFailureDetails, PluginPacedCount } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -47,8 +48,6 @@ const ACTOR_PREFIX = 'acb_member_'
 const MEMBER_SHARE = 4
 /** The same pace when the declaration names none. */
 const DEFAULT_PER_MINUTE = 60
-/** The tool kinds whose stop ends a read: this is the AI reaching a service outside, over the web. */
-const STOPPED_BY: readonly AgentStopToolKind[] = ['mcp-external', 'web']
 
 type Part = 'page' | 'list' | 'search' | null
 export type CallActor = OperationActor
@@ -206,8 +205,7 @@ export function createPluginCalls(deps: PluginCallDeps) {
   /** The AI's stops, as a reason: the whole AI (company or member) or a tool kind that covers this read. */
   function aiStop(member: Member, actor: CallActor): string | null {
     if (actor.kind !== 'ai') return null
-    const stops = deps.aiStops(member)
-    return stops.all || stops.tools.some(t => STOPPED_BY.includes(t)) ? 'ai-stopped' : null
+    return aiStopCovers(deps.aiStops(member), 'connector-read') ? 'ai-stopped' : null
   }
 
   /**

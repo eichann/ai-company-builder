@@ -29,6 +29,9 @@ export const GATES = [
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
   // What happened to something sent outside: 送れた / 送れていない / 分からない and who said so (#1279).
   { file: 'shared/core/send-outcome.ts', types: ['SendOutcome'] },
+  // The emergency stop: which stop in force (the company's or one member's, the whole AI or one kind) stops which
+  // server path. Every path asks it (server/tests/unit/ai-stop-paths.test.ts finds the paths).
+  { file: 'shared/core/agent-stop.ts', types: [] },
   // What a person approved (the sender's 「確かめて送る」, an approver's 「承認」) and what leaves because of it: the senders'
   // ports take only a mail / reply built from approved content (design 「成果物の版と承認」 2026-12-18).
   { file: 'server/src/services/approved-content.ts', types: ['ApprovedContent', 'MailToSend', 'ChatReplyToSend'] },
