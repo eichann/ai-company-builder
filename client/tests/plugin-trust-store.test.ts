@@ -95,7 +95,7 @@ describe('P2 the app keeps its trust record on disk', () => {
     const damaged = app({ answers: { c1: v5 }, warnings })
     assert.match(damaged.health().problem ?? '', /could not be read/)
     assert.equal(fs.readFileSync(file(TRUST_UNUSABLE_FILE), 'utf8'), good.slice(0, good.length / 2))
-    assert.ok(warnings.some(w => /could not be read/.test(w)))
+    assert.ok(warnings.some(w => /the stored trust record is not usable/.test(w)))
     assert.equal(runsUntil(damaged), 'list-not-current')
   })
 
