@@ -42,7 +42,7 @@ import type { BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSk
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
-import { logError } from '../lib/error-log'
+import { logError, logId, type Fixed } from '../lib/error-log'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 
@@ -202,7 +202,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       })))
       if (written.length > 0) deps.noticesChanged?.(companyId, admins)
     } catch (err) {
-      logError('browser-skills', 'Telling owners and admins failed', err, { company: companyId })
+      logError('browser-skills', 'Telling owners and admins failed', err, { company: logId(companyId) })
     }
   }
   const short = (s: string) => deps.sha256(s).slice(0, 16)
@@ -276,9 +276,9 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     tell(companyId, `${BROWSER_SKILL_NOTICE_PREFIX}waiting:${keyName(j.place)}:${keyPart(j.place, j.hash)}`, except)
   }
 
-  const later = (what: string, companyId: string, work: () => Promise<void>) => {
+  const later = <W extends string>(what: Fixed<W>, companyId: string, work: () => Promise<void>) => {
     setImmediate(() => {
-      work().catch(err => logError('browser-skills', what, err, { company: companyId }))
+      work().catch(err => logError('browser-skills', what, err, { company: logId(companyId) }))
     })
   }
 

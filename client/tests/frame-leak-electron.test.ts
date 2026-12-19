@@ -23,8 +23,10 @@ import type { Config } from './frame-leak-harness/main'
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
-interface Hit { count: number; carried: boolean; from: string[] }
-interface Place { page: Record<string, unknown> | null; left: unknown; frameUrl: string; hits: Record<string, Hit>; names: string[] }
+/** `at`: ms from asking for the place's page to the catcher's first catch. */
+interface Hit { count: number; carried: boolean; from: string[]; at: number }
+/** `nameAt`: ms from asking for the page to a name's first lookup; `watched`: to leaving the page. */
+interface Place { page: Record<string, unknown> | null; left: unknown; frameUrl: string; hits: Record<string, Hit>; names: string[]; nameAt: Record<string, number>; readAt: number; watched: number }
 interface Result {
   error?: string
   exitsClosed: boolean
@@ -76,14 +78,31 @@ const lanAddress = (): string | null => {
 let result: Result
 /** The same harness without the app's Blink settings: the positive control of the DNS guard. */
 let withoutSettings: Result
+/** The positive control (the same page on a session without guards), measured in a harness run of its own. */
+let control: Place
+/** How long (ms from asking for its page) the control took to reach the last catcher the guard tests rely on. */
+let controlNeeded = 0
+
+/** The control must reach these catchers (`udp:` / `tcp:` keys) for the plugin frame's and the room's checks to mean anything. */
+const controlHits = (lan: boolean) => ['udp:stun', 'udp:ice', 'tcp:turn', 'tcp:lo4', ...(lan ? ['udp:stunlan', 'tcp:lan'] : [])]
+/** …and make the resolver look up these names (the DNS checks). */
+const CONTROL_NAMES = ['stunname-secret-control.leak.test', 'turnname-secret-control.leak.test']
 
 before(async () => {
   if (!canRun) return
-  result = await runHarness(true, (process.env.FRAME_LEAK_PLACES ?? 'plugin,room,room2,control,dns,rtcchild').split(','))
-  withoutSettings = await runHarness(false, ['dnsctl'])
+  // The control first, alone: at the end of a full run (after the DNS routes' burst of lookups) its TURN name and its
+  // TURN over TCP to the LAN address once never reached their catchers on the macos-15 runner (2026-12-18); and the
+  // places measured after the control page got no lookup through. Run alone it waits (bounded) for each catcher.
+  control = (await runHarness(true, ['control'], 0, 'control')).control
+  const times = [...controlHits(!!lanAddress()).map(k => control.hits[k]?.at), ...CONTROL_NAMES.map(n => control.nameAt?.[n])]
+  controlNeeded = Math.max(0, ...times.filter((t): t is number => typeof t === 'number'))
+  // Each guarded place is watched at least twice as long as the control needed (never less than the harness's usual watch).
+  const places = (process.env.FRAME_LEAK_PLACES ?? 'plugin,room,room2,dns,rtcchild').split(',').filter(p => p !== 'control')
+  result = await runHarness(true, places, 2 * controlNeeded + 1000)
+  withoutSettings = await runHarness(false, ['dnsctl'], 0, 'without')
 })
 
-async function runHarness(blinkSettings: boolean, places: string[]): Promise<Result> {
+async function runHarness(blinkSettings: boolean, places: string[], watchMs: number, keepAs?: string): Promise<Result> {
   const dir = fs.realpathSync(makeTempDir('acb-frame-leak-'))
   // The DNS-over-HTTPS catcher's own certificate (openssl is on macOS and Linux runners).
   let dohCert: string | null = path.join(dir, 'doh.crt')
@@ -111,6 +130,8 @@ async function runHarness(blinkSettings: boolean, places: string[]): Promise<Res
     dohKey,
     places,
     blinkSettings,
+    watchMs,
+    controlExpects: { hits: controlHits(!!lan), names: CONTROL_NAMES },
   }
   const electron = createRequire(import.meta.url)('electron') as string
   const output = await new Promise<string>((resolve, reject) => {
@@ -130,7 +151,7 @@ async function runHarness(blinkSettings: boolean, places: string[]): Promise<Res
   })
   const resultFile = path.join(dir, 'result.json')
   const text = fs.existsSync(resultFile) ? fs.readFileSync(resultFile, 'utf8') : null
-  if (process.env.FRAME_LEAK_KEEP) fs.writeFileSync(`${process.env.FRAME_LEAK_KEEP}${blinkSettings ? '' : '.without'}`, text ?? output)
+  if (process.env.FRAME_LEAK_KEEP) fs.writeFileSync(`${process.env.FRAME_LEAK_KEEP}${keepAs ? `.${keepAs}` : ''}`, text ?? output)
   fs.rmSync(dir, { recursive: true, force: true })
   assert.ok(text !== null, `no result from the Electron harness:\n${output}`)
   const parsed = JSON.parse(text) as Result
@@ -145,12 +166,24 @@ const reached = (place: Place) => Object.keys(place.hits).sort()
 /** TURN over TCP to 127.0.0.1 / ::1: Chromium never proxies loopback (doc-frame.md "Not protected: Loopback"). */
 const LOOPBACK_ONLY = ['tcp:lo4', 'tcp:lo6']
 
+/** What the control caught and when, for a failure's message: a missing catcher then says what did arrive. */
+const controlSeen = () => JSON.stringify({ readAt: control.readAt, watched: control.watched, hits: Object.fromEntries(Object.entries(control.hits).map(([k, h]) => [k, `${h.count}@${h.at}ms`])), names: control.nameAt, lan: lanAddress(), interfaces: Object.entries(os.networkInterfaces()).map(([n, l]) => `${n}:${(l ?? []).map(a => a.address).join('/')}`) })
+
 test('the catchers catch: the same page on a session without guards reaches UDP and TCP catchers, ICE checks carrying its bytes', { skip }, () => {
-  const hits = result.control.hits
-  assert.ok(result.control.page?.done, 'the probe page ran')
-  for (const key of ['udp:stun', 'udp:ice', 'tcp:turn', 'tcp:lo4']) assert.ok(hits[key]?.count > 0, `the control reached ${key}`)
+  const hits = control.hits
+  assert.ok(control.page?.done, 'the probe page ran')
+  // Every channel the guarded places are checked on, LAN included (CI's Macs have a LAN address): a channel the
+  // control does not reach here proves nothing for the guards, so it fails, saying what did arrive.
+  if (process.env.CI) assert.ok(lanAddress(), 'no LAN address: the control cannot show the LAN channels')
+  for (const key of controlHits(!!lanAddress())) assert.ok(hits[key]?.count > 0, `the control reached ${key}; caught: ${controlSeen()}`)
   assert.equal(hits['udp:ice'].carried, true)
-  if (result.lan) for (const key of ['udp:stunlan', 'tcp:lan']) assert.ok(hits[key]?.count > 0, `the control reached ${key}`)
+})
+
+test('each guarded place was watched at least as long as the control needed to reach every catcher', { skip }, () => {
+  assert.ok(controlNeeded > 0, 'the control reached its catchers')
+  for (const [tag, place] of [['plugin', result.plugin], ['room', result.room], ['room2', result.room2]] as const) {
+    assert.ok(place.watched >= controlNeeded, `${tag} was watched ${place.watched} ms; the control needed ${controlNeeded} ms: ${controlSeen()}`)
+  }
 })
 
 test('a plugin frame sends nothing out of the computer: no STUN, ICE check or TURN to any address but loopback, no request', { skip }, () => {
@@ -207,13 +240,15 @@ const exact = (list: readonly string[] | undefined) => (list ?? []).map(n => n.i
 const dnsSkip = (): boolean => !result.dohListening || !withoutSettings.dohListening
 const DNS_SKIP_REASON = 'no DNS-over-HTTPS catcher (openssl missing)'
 
-test('DNS: the names each place makes the resolver look up are only WebRTC\'s server names; the catcher sees those in the same run', { skip }, t => {
+test('DNS: the names each place makes the resolver look up are only WebRTC\'s server names; the catcher sees those', { skip }, t => {
   if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
   assert.deepEqual(result.dnsControl, { default: true, room: true }, 'the catcher sees a lookup of each session')
-  // The same run's catcher sees the page's lookups: the unguarded page's WebRTC server names (its dns-prefetch name not).
-  for (const name of ['stunname-secret-control.leak.test', 'turnname-secret-control.leak.test']) assert.ok(exact(result.control.names).includes(name), `the control looked up ${name}`)
+  // The control's run's catcher sees the unguarded page's WebRTC server names (its dns-prefetch name not)…
+  for (const name of CONTROL_NAMES) assert.ok(exact(control.names).includes(name), `the control looked up ${name}; caught: ${controlSeen()}`)
+  // …and the guarded places' own run's catcher sees each page's TURN name (not protected, plugin-frame.md): it was listening.
+  for (const [tag, place] of [['plugin', result.plugin], ['room', result.room]] as const) assert.ok(exact(place.names).includes(`turnname-secret-${tag}.leak.test`), `${tag} looked up its TURN name`)
   const known = (tag: string, webRtc: boolean) => new Set(webRtc ? ['turn.test', 'turns.test', `turnname-secret-${tag}.leak.test`] : [])
-  for (const [tag, place, webRtc] of [['plugin', result.plugin, true], ['room', result.room, true], ['room2', result.room2, false], ['control', result.control, true]] as const) {
+  for (const [tag, place, webRtc] of [['plugin', result.plugin, true], ['room', result.room, true], ['room2', result.room2, false], ['control', control, true]] as const) {
     // Only the probes' own names (`.test`): Chromium's own lookups (www.gstatic.com) are not the page's.
     for (const name of exact(place.names).filter(n => n.endsWith('.test'))) assert.ok(known(tag, webRtc).has(name) || (tag === 'control' && name === 'stunname-secret-control.leak.test'), `${tag} looked up ${name}`)
   }

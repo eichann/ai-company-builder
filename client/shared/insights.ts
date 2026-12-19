@@ -72,12 +72,16 @@ export const insightsWatching = (state: InsightsState): InsightKind[] => state.w
 
 /**
  * The head row's line when no card is shown (design §2-4: never only 「いまは気になることはありません」 — the check time and
- * ［見張っているもの］ always come with it). Not checked yet → 「まだ確かめられていません」; off line since the last check →
- * 「気になることは見つかっていません」 (what was found by then, not a claim about now); checked → `insightsHeadline(0)`.
+ * ［見張っているもの］ always come with it). Said only when it is true of what the server answered (audit 12-17 H12):
+ * not checked yet → 「まだ確かめられていません」; nothing watched → so; found but kept for a later review (`pending`: the
+ * day's or the review's limit) → 「いま出すものはありません…」; off line since the last check → 「気になることは見つかって
+ * いません」 (what was found by then, not a claim about now); else `insightsHeadline(0)` (one about what is open now waits
+ * while it is open: design §2-1).
  */
 export function insightsQuietHeadline(state: InsightsState): string {
   if (!state.checkedAt) return 'まだ確かめられていません'
   if (insightsWatching(state).length === 0) return '見張っている種類がありません'
+  if (state.pending > 0) return 'いま出すものはありません。前回の確認で、出すのを待っているものがあります'
   if (state.unreached) return '気になることは見つかっていません'
   return insightsHeadline(0)
 }

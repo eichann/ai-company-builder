@@ -2,6 +2,7 @@
 // hits, the one read-only card a record opens in, and the records linked to a file.
 // Main builds these from the server's answers (the server already left out what the
 // member may not read); the renderer only draws them. Pure: types and wording.
+import type { TypeRetirementReason } from '../../shared/core/type-retirement'
 import type { LinkedDriveFile } from './drive-links'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { fieldLabel, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
@@ -157,6 +158,11 @@ export interface RecordCardView {
    * the card says `FEATURE_OFF_NOTE` and offers nothing to press (the server refuses any change).
    */
   featureOff?: true
+  /**
+   * With `featureOff`: a migration keeps the record's type 「見るだけ」, and why (records.md "Retired types") — the
+   * card says `TYPE_RETIREMENT_WORDS[retired]` instead of the feature's words.
+   */
+  retired?: TypeRetirementReason
   /** The record's version now (what a link change sends as `expectedVersion`). */
   version?: number
   /** A meeting's, a 来た連絡's or a bundle's own parts (`record-details.ts`); absent for other kinds. */

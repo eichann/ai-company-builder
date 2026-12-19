@@ -4,7 +4,7 @@
  *
  *   POST /api/companies/:id/me/tomari-counts   { day, counts } → TomariCountReportAnswer
  *       Session only, the member's own. 400 `BAD_TOMARI_COUNTS` a body that is not exactly a day and fixed codes with
- *       whole numbers (nothing written); 409 `TOMARI_OFF` while the member's 「気づき」 is off; 409
+ *       whole numbers (nothing written); 409 `TOMARI_COUNTS_NOT_TAKEN` while the member's 「気づき」 is off (the report's own condition: とまり itself has its own switch on the PC); 409
  *       `TOMARI_COUNT_DAY_CLOSED` a day outside the report window (today, the future, or more than 3 days ago).
  *   GET  /api/companies/:id/tomari-counts                    → TomariCountsAnswer (owners and admins; 403 otherwise)
  *

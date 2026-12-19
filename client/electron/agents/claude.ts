@@ -67,7 +67,7 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
-import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, readOnlySubagentRefusal, subagentLaunchInput } from './claude-subagents'
+import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, CONSULTATION_SUBAGENTS, readOnlySubagentRefusal, SUBAGENT_CAP_REFUSAL, subagentLaunchInput, toolResultIds } from './claude-subagents'
 import { READER_SUBAGENT } from '../../shared/agents/subagents'
 import { BLOCKED_READ_MESSAGE, CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, deniedFileToolPlace, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
 
@@ -357,6 +357,16 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         const reason = stopReason(toolName)
         return reason ? verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }, 'stopped') : undefined
       }
+      // This consultation's running sub-agents (claude-subagents.ts `CONSULTATION_SUBAGENTS`, one for the app: a
+      // connection is made per request); a launch's slot is freed when its call ends (the hooks below, or its result
+      // in the messages), and whatever this turn held when its query ends.
+      const subagents = CONSULTATION_SUBAGENTS.forTurn(appSessionId)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const subagentEndHook = async (input: any) => {
+        subagents.release(input.tool_use_id)
+        return { continue: true }
+      }
+      const subagentEnds = [{ matcher: CLAUDE_SUBAGENT_TOOLS.join('|'), hooks: [subagentEndHook] }]
       // PreToolUse decision: request UI approval for dangerous patterns (works even in
       // bypassPermissions). Each answer carries the decision it stands for (the action log).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -380,6 +390,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // synchronously instead, here and never isolated (claude-subagents.ts
         // `subagentLaunchInput`). (Bash's own run_in_background is unaffected.)
         if (CLAUDE_SUBAGENT_TOOLS.includes(String(input.tool_name))) {
+          // At most SUBAGENTS_AT_ONCE at once in this consultation (claude-subagents.ts `subagentSlots`); taken here,
+          // with no await before it, so launches asked together are counted one by one.
+          if (!subagents.take(input.tool_use_id)) {
+            console.log('[hooks] Refused a sub-agent launch: the most at once are running')
+            return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: SUBAGENT_CAP_REFUSAL } }, 'guard-denied')
+          }
           return verdict({
             continue: true,
             hookSpecificOutput: {
@@ -767,19 +783,19 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           ...(onEvent ? { agentProgressSummaries: true } : {}),
           // Both observers watch the same Query: usage/progress events, and
           // steering + prompt suggestions (each wraps the iterator the provider reads);
-          // the action log closes this query's open calls when it ends.
-          ...(onEvent || onQueryCreated || toolEvents || (compaction && compactionWindow) ? {
-            onQueryCreated: (query: unknown) => {
-              if (compaction && compactionWindow) watchClaudeCompaction(query, compactionWindow, compaction)
-              if (onEvent) tapSdkMessages(query, message => {
-                const event = claudeAgentEvent(message)
-                if (event) onEvent(event)
-              })
-              onQueryCreated?.(query as object)
-              // Refusals by permission rules run no hook: read them from the messages.
-              if (toolEvents) tapQuery(query as object, createDeniedCallWatcher(toolEvents), () => toolEvents.close())
-            },
-          } : {}),
+          // the action log closes this query's open calls when it ends; the sub-agent slots free a launch at its
+          // result and this turn's launches when the query ends.
+          onQueryCreated: (query: unknown) => {
+            tapQuery(query as object, message => { for (const id of toolResultIds(message)) subagents.release(id) }, () => subagents.end())
+            if (compaction && compactionWindow) watchClaudeCompaction(query, compactionWindow, compaction)
+            if (onEvent) tapSdkMessages(query, message => {
+              const event = claudeAgentEvent(message)
+              if (event) onEvent(event)
+            })
+            onQueryCreated?.(query as object)
+            // Refusals by permission rules run no hook: read them from the messages.
+            if (toolEvents) tapQuery(query as object, createDeniedCallWatcher(toolEvents), () => toolEvents.close())
+          },
           // Off unless the renderer can show it; the member's own
           // `promptSuggestionEnabled: false` (user settings) still wins in the CLI.
           ...(onPromptSuggestion ? { promptSuggestions: true, onPromptSuggestion: (suggestion: string) => onPromptSuggestion(suggestion) } : {}),
@@ -815,9 +831,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           },
           hooks: {
             PreToolUse: [{ hooks: [preToolUseHook] }],
-            ...(privateReads || toolEvents ? { PostToolUse: [{ hooks: [postToolUseHook] }] } : {}),
-            ...(toolEvents || sandboxed ? { PostToolUseFailure: [{ hooks: [postToolUseHook] }] } : {}),
-            ...(toolEvents ? { PermissionDenied: [{ hooks: [postToolUseHook] }] } : {}),
+            PostToolUse: [...(privateReads || toolEvents ? [{ hooks: [postToolUseHook] }] : []), ...subagentEnds],
+            PostToolUseFailure: [...(toolEvents || sandboxed ? [{ hooks: [postToolUseHook] }] : []), ...subagentEnds],
+            PermissionDenied: [...(toolEvents ? [{ hooks: [postToolUseHook] }] : []), ...subagentEnds],
           },
           ...(canUseToolFn ? { canUseTool: canUseToolFn } : {}),
         })

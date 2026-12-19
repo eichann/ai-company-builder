@@ -50,7 +50,7 @@ export interface ExternalRecordInput {
 
 export type ExternalRecordResult =
   | { ok: true; recordId: string; version: number; created: boolean; changed: boolean; entry: LedgerEntry | null; problems: string[] }
-  | { ok: false; reason: 'records-off' | 'type-unknown' | 'stale' | 'not-found' }
+  | { ok: false; reason: 'records-off' | 'type-unknown' | 'type-retired' | 'type-mismatch' | 'stale' | 'not-found' }
 
 /**
  * The engine's one entry for results of an exchange with an outside system
@@ -60,13 +60,17 @@ export type ExternalRecordResult =
  * compare-and-set on the version, tell whom the record names — and nothing
  * else: it sends nothing outside, computes nothing, writes no file.
  */
-export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged'>) {
+export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'typeRetirement'>) {
   return {
     apply(companyId: string, input: ExternalRecordInput): ExternalRecordResult {
       const records = deps.companyData.forCompany(companyId).records
       if (!records.settings().enabled) return { ok: false, reason: 'records-off' }
       const def = currentTypes(records).get(input.type)?.definition
       if (!def) return { ok: false, reason: 'type-unknown' }
+      // A type a migration keeps 「見るだけ」 (records.md "Retired types": the old one from 切替中 on, the new ones until
+      // done or after a rollback) takes nothing from outside: no new record, no change of an old one. A feature that is
+      // off does not stop an import (records.md "Features on and off").
+      if (deps.typeRetirement?.(companyId, def.name)) return { ok: false, reason: 'type-retired' }
       const problems: string[] = []
       const fields: Record<string, LedgerValue> = {}
       for (const [name, value] of Object.entries(input.fields)) {
@@ -122,7 +126,9 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
         }
         const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience })
-        deps.transactions.run(() => {
+        const made = deps.transactions.run(() => {
+          // Again inside the write: a migration started in another process since the check closes the type.
+          if (deps.typeRetirement?.(companyId, def.name)) return false
           records.upsert({
             id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience,
             title: title || def.label, summary: '', createdAt: at, updatedAt: at, removedAt: null,
@@ -130,13 +136,18 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           records.replaceLinks(id, newLinks)
           if (!records.writeState({ recordId: id, state: def.initial, fields: JSON.stringify(fields), version: 1, updatedAt: at }, 0)) throw new Error('record id taken')
           records.appendLedger(entry)
+          return true
         })
+        if (!made) return { ok: false, reason: 'type-retired' }
         tellAbout(fields, entry)
         return { ok: true, recordId: id, version: 1, created: true, changed: true, entry, problems }
       }
 
       const stored = records.byIds([input.recordId])[0]
       if (!stored || stored.removedAt !== null) return { ok: false, reason: 'not-found' }
+      // The record is changed only as what it is: a mapping naming another type (a plugin version that moved an object
+      // to another record type, keeping its links) never reaches it — nor a retired record through an open type.
+      if (stored.type !== def.name) return { ok: false, reason: 'type-mismatch' }
       if (input.audience && !stored.audience) records.giveAudience(stored.id, input.audience.id, null)
       const row = { ...stored, audience: stored.audience ?? input.audience }
       const s = records.states([row.id])[0]
@@ -158,8 +169,9 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         if (titleChanged) records.upsert({ ...row, title: title as string, updatedAt: at })
         if (linksChanged) records.replaceLinks(row.id, [...records.linksFrom([row.id]).filter(l => !(l.name in input.links)), ...wanted])
       }
+      const closedNow = () => deps.typeRetirement?.(companyId, def.name) ?? null
       if (changes.length === 0 && !input.entryWithoutChanges) {
-        if (titleChanged || linksChanged) deps.transactions.run(sideEffects)
+        if ((titleChanged || linksChanged) && !deps.transactions.run(() => { if (closedNow()) return false; sideEffects(); return true })) return { ok: false, reason: 'type-retired' }
         return { ok: true, recordId: row.id, version, created: false, changed: false, entry: null, problems }
       }
       const next = { ...now, ...fields }
@@ -172,12 +184,14 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           proposedBy: 'proposedBy' in actor && actor.kind === 'human' && actor.proposedBy === 'ai' ? 'ai' : null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
       }
-      const written = deps.transactions.run(() => {
+      const written = deps.transactions.run((): boolean | 'type-retired' => {
+        if (closedNow()) return 'type-retired'
         if (!records.writeState({ recordId: row.id, state, fields: JSON.stringify(next), version: entry.version, updatedAt: at }, version)) return false
         records.appendLedger(entry)
         sideEffects()
         return true
       })
+      if (written === 'type-retired') return { ok: false, reason: 'type-retired' }
       if (!written) return { ok: false, reason: 'stale' }
       tellAbout(next, entry)
       return { ok: true, recordId: row.id, version: entry.version, created: false, changed: true, entry, problems }

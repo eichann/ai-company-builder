@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { logId, logInfo, logWarn } from '../../lib/error-log'
 
 /**
  * Rebuild one table whose CHECK must widen (SQLite cannot alter a CHECK), keeping every row and its rowid, when its stored
@@ -36,7 +37,7 @@ export function rebuildTableFor(conn: Database.Database, o: {
     if (keys) conn.pragma('foreign_keys = ON')
   }
   const orphans = (conn.pragma(`foreign_key_check(${o.table})`) as unknown[]).length
-  console.log(`[db] ${o.table} rebuilt (${o.marker})`)
-  if (orphans > 0) console.warn(`[db] ${o.table}: ${orphans} row(s) without their parent kept as they were`)
+  logInfo('db', 'table rebuilt', { table: logId(o.table), marker: logId(o.marker) })
+  if (orphans > 0) logWarn('db', 'rows without their parent kept as they were', { table: logId(o.table), rows: orphans })
   return true
 }

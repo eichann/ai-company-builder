@@ -760,6 +760,10 @@ if (params.get('decide')) {
     getDecideState: async () => { if (holding) await new Promise<void>(r => held.push(r)); return state },
     onDecideChanged: changed.subscribe,
     getDecideAiDone: async (companyId: string) => { record('getDecideAiDone', [companyId]); return aiDoneRead() },
+    // 「自動で進める」 as main reads it (`autorun=off`: off), for what 「やることに戻す」 says.
+    getAutoTurnSettings: async () => ({ enabled: params.get('autorun') !== 'off', dailyLimit: 20, stopAfterFailures: 3 }),
+    // 「連絡」1枚 asked for by id (decide-inbox.spec.ts: ［連絡を開く］ opens that contact).
+    getContact: async (_companyId: string, id: string) => { record('getContact', [id]); return { success: false as const, gone: true as const } },
     markNeedsReply: async (companyId: string, recordId: string, expectedVersion: number) => {
       record('markNeedsReply', [companyId, recordId, expectedVersion])
       const i = aiDoneItems.findIndex(x => x.recordId === recordId)

@@ -182,7 +182,7 @@ test('an existing 案件 chosen: the ask names its id and has the AI propose the
   assert.match(applyAsk({ pressId: 'a-0123456789abcdef', folder: 'a/.personal/b/c', meetingId: 'meeting-abc123', minutesDocVersion: null, items: drafts, deals: [{ 取引: deal, deal: null }] }), /「新しく作る」を選びました/)
 })
 
-test('H10 金額 and 計上月: digits made a number where the card receives them; anything else says why, is shown as it is and is never applied', () => {
+test('H10 金額は数だけを反映し、数でない文字は理由を言って反映しない（#1268）— 金額 and 計上月: digits made a number where the card receives them; anything else says why, is shown as it is and is never applied', () => {
   const file = (値: unknown, 項目 = '金額', 書き先 = 'hubspot') => JSON.stringify({ 版: 1, 会議: 'meeting-abc123', 更新案: [{ 書き先, 取引: '123', 項目, 値 }] })
   const received = (text: string) => { const r = readProposalFile(text); assert.ok('items' in r); return draftsFrom(r.items) }
   for (const [written, number] of [['100000', 100000], ['100,000', 100000], ['１００，０００円', 100000], [' 300000 ', 300000]] as const) {
@@ -220,7 +220,7 @@ test('H10 金額 and 計上月: digits made a number where the card receives the
   assert.equal(edited(again), false)
 })
 
-test('H11 every place that shows a month shows its year and every digit, as it will be written', () => {
+test('H11 月を出す所はどこも年まで出す：2027年12月と2028年1月を見分けられる（#1268）— every place that shows a month shows its year and every digit, as it will be written', () => {
   // The card, the AI's value beside an edit, the last check before an apply and the coefficient sheet's undo read this one line.
   assert.equal(valueText([{ 月: '2027-12', 金額: 300000 }, { 月: '2028-01', 金額: 1200 }]), '2027年12月 300,000・2028年1月 1,200')
   assert.equal(valueText([{ 月: '2027-12', 金額: 0.0001 }]), '2027年12月 0.0001')

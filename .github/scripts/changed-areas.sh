@@ -45,7 +45,7 @@ SYNC=(
   client/tests/sync/ client/tests/sync-harness/
   client/package.json ':(glob)client/tsconfig*.json'
   server/src/lib/push-check/ server/src/lib/git-exec.ts server/src/lib/git-server/
-  server/src/lib/error-log.ts server/src/lib/request-log.ts
+  server/src/lib/error-log.ts server/src/lib/request-context.ts server/src/lib/request-log.ts
   server/src/templates/ server/package.json server/tsconfig.json
   shared/core/agent-config.ts shared/core/instruction-files.ts shared/core/paths.ts shared/core/permissions.ts
   shared/core/record-types.ts shared/core/records.ts shared/core/reserved-paths.ts shared/core/skill-files.ts

@@ -42,6 +42,7 @@ import { restingTask, turnTiming } from '../../shared/core/turn-timing'
 import { MEETING_ARRIVED_STATE, MEETING_ATTENDEES_ACTION, MEETING_TYPE } from '../../shared/core/minutes'
 import { noticeSettled, type NoticeSubjectNow } from '../../shared/core/notification-settle'
 import { FEATURE_OFF } from '../../shared/core/features'
+import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../shared/core/type-retirement'
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
@@ -156,6 +157,11 @@ export interface NotificationServiceDeps {
    * feature is off (「見るだけ」)? Such a notice is never written. Absent → every notice is written.
    */
   noticeOff?: (companyId: string, kind: string, recordType: string | null) => boolean
+  /**
+   * Why a migration keeps a type 「見るだけ」 now, or null (records.md "Retired types"): a nudge about such a record is
+   * refused in the migration's words. Absent → never.
+   */
+  typeRetirement?: (companyId: string, type: string) => TypeRetirementReason | null
   /**
    * The recipient's own 「使う記録」 (tasks.md "Each member's record switches"; services/record-switch-notices.ts): is this
    * notice about a record of a kind they do not have shown? Asked once per set of notices; its answer for each recipient, so nobody else's notice changes.
@@ -1252,6 +1258,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const scopes = handle.scopes.listWithRules()
       const rec = handle.records.byIds([recordId])[0]
       if (!rec || rec.removedAt !== null || !recordReader(member, scopes, deps.concerned).record(rec)) return notFound
+      const retired = deps.typeRetirement?.(member.companyId, rec.type) ?? null
+      if (retired) return refuse('conflict', TYPE_RETIREMENT_WORDS[retired].nudge, { code: TYPE_RETIREMENT_WORDS[retired].refusal.code })
       if (deps.noticeOff?.(member.companyId, 'nudged', rec.type)) return refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
       const st = handle.records.states([rec.id])[0]
       const def = currentTypes(handle.records).get(rec.type)?.definition

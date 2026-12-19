@@ -19,6 +19,8 @@
  *   never touch each other's records: the import skips an outside object
  *   another business plugin brought in, and refresh / operations through the
  *   other plugin are refused with nothing asked outside.
+ * - A type a migration keeps 「見るだけ」 (records.md "Retired types") takes nothing from the import, through
+ *   the writer composition.ts builds.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chmodSync, cpSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -54,6 +56,8 @@ let owner: Json, member: Json, reader: Json
 let fake: FakeHubSpot
 let way: ReturnType<typeof fakeUpstream>
 const logged: string[] = []
+/** The company's type migration runs (records.md "Retired types"): none but in its own test. */
+let migrationRuns: Array<{ oldType: string; newTypes: string[]; state: 'switching' | 'done' | 'rolled_back'; startedAt: string }> = []
 
 const MAPPING = `
 deal:
@@ -106,7 +110,7 @@ beforeAll(async () => {
   dbModule.initDatabase()
   db = dbModule.db
   const { createServices } = await import('../../src/composition')
-  services = createServices(db, undefined, { pluginsDir: shelfDir, upstream: way })
+  services = createServices(db, undefined, { pluginsDir: shelfDir, upstream: way, typeMigrationRuns: () => migrationRuns })
   await services.pluginShelf.load()
   const company = await services.companies.create('im-owner', 'Import', 'import')
   CO = company.id
@@ -384,6 +388,22 @@ describe('runs, stops and connections', () => {
     const tools = (await services.plugins.aiTools(owner, 'act')).value.plugins
     expect(tools.map((p: Json) => p.id)).toEqual(['sample-sales'])
     expect((await services.plugins.setEnabled(owner, 'sample-leads', { enabled: false })).ok).toBe(true)
+  })
+
+  it('a type a migration retired takes nothing from the import; done with it, the next import brings the change', async () => {
+    const id = recordOf('1000000002')
+    const versionOf = () => services.recordEngine.history(owner, id).value.entries.at(-1).version
+    const before = versionOf()
+    fake.changeDealOutside('1000000002', { hs_next_step: '移行中の変更' })
+    migrationRuns = [{ oldType: 'deal', newTypes: ['edu_person'], state: 'switching', startedAt: ts() }]
+    try {
+      await services.pluginImport.run(owner, 'sample-sales')
+      expect(versionOf()).toBe(before)
+    } finally {
+      migrationRuns = []
+    }
+    await services.pluginImport.run(owner, 'sample-sales')
+    expect(versionOf()).toBe(before + 1)
   })
 
   it('the plugin turned off while a new connection\'s account is read: the account is not bound (stillWrites)', async () => {
