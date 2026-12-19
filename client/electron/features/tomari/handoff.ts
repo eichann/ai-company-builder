@@ -90,7 +90,7 @@ export interface TomariHandoffsDeps {
    */
   handedTo?: (companyId: string, conversationId: string) => void
   /** A consultation read a private folder in this run (private-read-guard's mark; I16c). A throw counts as read. */
-  readPrivate?: (conversationId: string) => boolean
+  readPrivate?: (companyId: string, conversationId: string) => boolean
   /**
    * The member's agent can be held to a folder without a shell (`dropsOwnTools`): only then does a finishing start
    * without a press (D-N5). Absent or a throw: it cannot.
@@ -253,9 +253,9 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     return added
   }
 
-  const readsPrivate = (sessionId: string | null): boolean => {
+  const readsPrivate = (companyId: string, sessionId: string | null): boolean => {
     if (!sessionId || !deps.readPrivate) return false
-    try { return deps.readPrivate(sessionId) } catch { return true }
+    try { return deps.readPrivate(companyId, sessionId) } catch { return true }
   }
 
   /**
@@ -263,7 +263,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
    * while this run still knows it (its tab may close before the finishing is decided; I16c).
    */
   function notePrivate(handle: TomariMemberStore, requestId: string, sessionId: string | null): void {
-    if (!readsPrivate(sessionId)) return
+    if (!readsPrivate(handle.companyId, sessionId)) return
     const view = handle.read()
     const groupId = view?.state.requests.find(r => r.id === requestId)?.messageId
     const group = groupId ? view?.state.groups.find(g => g.id === groupId) : undefined
@@ -502,7 +502,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     const read = materialsOf(handle, finished, requests)
     if (!requestId || !read || read.materials.length === 0) return false
     const f = group.finish
-    const readPrivate = f.readPrivate || read.sessions.some(readsPrivate)
+    const readPrivate = f.readPrivate || read.sessions.some(id => readsPrivate(handle.companyId, id))
     const message = tomariFinishMessage({
       text: f.text, words: f.words, folder: f.folder, enforced, materials: read.materials, missing: f.members.length - finished.length,
     })

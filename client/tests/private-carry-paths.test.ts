@@ -1,5 +1,5 @@
 // The holes #1271 left (owner decision 2026-12-17): every path that moves words from one consultation into another
-// carries the source's private-read mark through the one rule (`carryFromConsultation`, private-read-guard.ts), and a
+// carries the source's private-read mark through the one rule (`moveWords`, private-mark.ts), and a
 // marked conversation asks before it writes to a public place or sends anything out whatever agent runs it.
 //
 // Two lists, both typed so a new member fails the typecheck or the run:
