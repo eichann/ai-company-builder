@@ -7,6 +7,11 @@ import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf, percentText } from '../../../../shared/approvals'
 import type { ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
 import { basisSummary } from '../approvalCard'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../../shared/core/calendar'
+import { companyDateText } from '../../../../../shared/core/company-day'
+
+/** The day of a moment, as the company counts it (the app is not told the company's zone yet: Japan, as the server). */
+const dayText = (at: string) => companyDateText(at, DEFAULT_COMPANY_TIME_ZONE)
 
 /** ① What changes, large: the value before struck through, the value after, and the change in percent. */
 export function ChangeSection({ view }: { view: ApprovalView }) {
@@ -67,7 +72,7 @@ export function BasisFolds({ view, names }: { view: ApprovalView; names: Record<
       {view.precedents.total > 0 ? <Fold summary={`前例（同じ部署・同じ欄の承認）：${view.precedents.total} 件`}>
         {view.precedents.items.length === 0 ? <p className="text-text-muted">見られる前例はありません</p> : <ul aria-label="前例" className="space-y-1">
           {view.precedents.items.map(p => <li key={p.approvalId}>
-            <span className="text-text-muted">{p.at.slice(0, 10)}</span>{' '}
+            <span className="text-text-muted">{dayText(p.at)}</span>{' '}
             {p.fields.map(f => `${f.label} ${f.beforeShown} → ${f.afterShown}`).join('、')}{' '}
             <StatusBadge variant={p.state === 'approved' ? 'success' : 'warning'} icon={null}>{p.state === 'approved' ? '承認' : '差し戻し'}</StatusBadge>
             {p.reason && <span className="block text-text-muted">{p.reason}</span>}
@@ -78,7 +83,7 @@ export function BasisFolds({ view, names }: { view: ApprovalView; names: Record<
       {requests.length > 0 && <Fold summary={`似ているお願い（まだ承認待ちのもの）：${requests.length} 件`}>
         <ul aria-label="似ているお願い" className="space-y-0.5">{requests.map(x => <li key={x.approvalId}>
           <span className="font-strong">{x.title || '（名前なし）'}</span>
-          <span className="text-text-muted">{`・${nameOf(names, x.requestedBy)}さんのお願い・${x.createdAt.slice(0, 10)}${x.sameSource ? '・同じ会議から' : ''}`}</span>
+          <span className="text-text-muted">{`・${nameOf(names, x.requestedBy)}さんのお願い・${dayText(x.createdAt)}${x.sameSource ? '・同じ会議から' : ''}`}</span>
         </li>)}</ul>
       </Fold>}
     </div>
@@ -119,7 +124,7 @@ export function DuplicateCheck({ view, names, chosen, actable, locked, linkMeeti
       <li key={x.recordId} className="flex flex-wrap items-center gap-2 rounded-control border border-[color:var(--color-border)] bg-surface-raised px-2 py-1.5">
         <div className="min-w-0 flex-1">
           <p className="text-small font-strong text-text">{x.title || '（件名なし）'}</p>
-          <p className="text-caption text-text-muted">{[x.status, x.assignee ? `担当 ${nameOf(names, x.assignee)}さん` : null, `更新 ${x.updatedAt.slice(0, 10)}`, matchedText(x, view.systemLabel)].filter(Boolean).join('・')}</p>
+          <p className="text-caption text-text-muted">{[x.status, x.assignee ? `担当 ${nameOf(names, x.assignee)}さん` : null, `更新 ${dayText(x.updatedAt)}`, matchedText(x, view.systemLabel)].filter(Boolean).join('・')}</p>
         </div>
         {actable && !chosen && <Button size="sm" variant="secondary" disabled={locked} onClick={() => onSame(x.recordId)}>これと同じ{similar.typeLabel}です（作らない）</Button>}
       </li>

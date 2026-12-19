@@ -25,6 +25,10 @@
 //   'unknown' or 'server-error' (`r.kind === 'unknown'`, `r['kind']`, a copy `const { kind } = r`, a `case
 //   'server-error':`, `['unknown', …].includes(r.kind)`): the caller deciding by itself whether a send may have gone
 //   out. Ask `mayHaveLeft(sendOutcomeOf(r))` / `provenNotSent(…)` instead (#1279). Found through the type checker.
+// - `utc-day`: the UTC day of a moment, `x.toISOString().slice(0, 10)` (or `.substring` / `.substr`): from midnight to
+//   9 a.m. in Japan it is yesterday (#766: today's task showed as past due). A day people see or a day a limit counts
+//   is the company's: `companyToday` / `companyDayOf` of shared/core/company-day.ts. Day arithmetic on a day string and a
+//   bound nobody sees (Slack's search window) are what is left.
 //
 // Counts are kept per file and kind in unguarded-calls-baseline.txt. More of a kind than went away
 // elsewhere fails; fewer fails too until the baseline is lowered in the same change (so the next
@@ -54,6 +58,7 @@ export const KINDS = {
   'record-read-boolean': 'RecordReader.record / .stub answers true / false: a new reader of records waits for the checked-row type (第1期), or moves a call instead of adding one',
   'send-outcome-union': "a local copy of the send outcome ('not-sent' | …): use SendFailureKind / SendState of shared/core/send-outcome.ts",
   'send-kind-judged': "a send's failure kind compared with 'unknown' / 'server-error': ask mayHaveLeft / provenNotSent of shared/core/send-outcome.ts",
+  'utc-day': "the UTC day of a moment (toISOString().slice(0, 10)): use companyToday / companyDayOf of shared/core/company-day.ts",
 }
 
 // Real paths: the server reaches shared/ through its `server/shared` link.
@@ -146,6 +151,11 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
         && declaredAsSendFailure(node.arguments[0])) add('send-kind-judged', node)
       if (sendCounted && ts.isCaseClause(node) && ts.isStringLiteralLike(node.expression) && SEND_WORDS_MAY_HAVE_LEFT.has(node.expression.text)
         && declaredAsSendFailure(node.parent.parent.expression)) add('send-kind-judged', node)
+      // `x.toISOString().slice(0, 10)`: the day in UTC.
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['slice', 'substring', 'substr'].includes(node.expression.name.text)
+        && node.arguments.length === 2 && node.arguments.every((a, i) => ts.isNumericLiteral(a) && Number(a.text) === [0, 10][i])
+        && ts.isCallExpression(node.expression.expression) && ts.isPropertyAccessExpression(node.expression.expression.expression)
+        && node.expression.expression.expression.name.text === 'toISOString') add('utc-day', node)
       ts.forEachChild(node, visit)
     }
     visit(sf)

@@ -39,6 +39,8 @@ let service: RecordService
 let notified: Array<[string, string[]]>
 let lines: Array<{ companyId: string; path: string; line: string }>
 let tick = 0
+/** The company's time zone the engine is told (a test may move it). */
+let zone = 'Asia/Tokyo'
 const at = () => `2026-11-01T00:${String(Math.floor(tick / 60)).padStart(2, '0')}:${String(tick++ % 60).padStart(2, '0')}.000Z`
 
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob', 'u-carol', 'u-mallory']
@@ -109,6 +111,7 @@ function newTask(co = 'a', extra: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   tick = 0
+  zone = 'Asia/Tokyo'
   notified = []
   lines = []
   conn = new Database(':memory:')
@@ -128,6 +131,7 @@ beforeEach(() => {
     isMember: (_c, userId) => PEOPLE.includes(userId),
     roleOf: (_c, userId) => (userId === 'u-owner' ? 'owner' : PEOPLE.includes(userId) ? 'member' : null),
     notify: (companyId, userIds) => notified.push([companyId, userIds]),
+    timeZoneOf: () => zone,
   })
   service = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} } })
   company('a')
@@ -266,6 +270,14 @@ describe('duties 4 and 5: whom to tell, the milestone line', () => {
     ok(await act(m('u-alice'), 'memo-memo0001', 'reopen', { expectedVersion: 1 }))
     // reopen is not a milestone
     expect(lines).toEqual([{ companyId: 'a', path: '営業部/メモ/提案書.md', line: expect.stringMatching(/^2026-11-01 閉じる（u-alice）：不要になった$/) }])
+  })
+
+  it('履歴の行の日付は会社の日付（UTC の日付ではない、#766）', async () => {
+    // 2026-11-01T00:00Z is still 10月31日 in Los Angeles: a company there files it under its own day.
+    zone = 'America/Los_Angeles'
+    index('a', { '.acb/types/memo.md': MEMO_TYPE, '営業部/メモ/提案書.md': '---\nid: memo-memo0001\ntype: memo\n---\n# 提案書のメモ\n' })
+    ok(await act(m('u-alice'), 'memo-memo0001', 'close', { expectedVersion: 0, note: '不要になった' }))
+    expect(lines.map(l => l.line)).toEqual([expect.stringMatching(/^2026-10-31 閉じる/)])
   })
 })
 

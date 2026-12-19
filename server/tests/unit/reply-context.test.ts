@@ -85,6 +85,18 @@ describe('返事の下調べ：相手と件はサーバーが決める', () => {
     expect(v.notConfirmed).toEqual([])
   })
 
+  it('朝9時前（日本）の会議・やりとり・案件の変更も、その日の日付で AI に伝える（UTC の前の日にしない、#766）', () => {
+    // 2026-12-15 08:30 in Japan = 2026-12-14 23:30 UTC.
+    const early = '2026-12-14T23:30:00.000Z'
+    const deal = record('project', 'A社 導入案件', { state: 'active', at: early, links: { counterpart: [customer] } })
+    const meeting = record('meeting', 'A社 朝会', { fields: { occurred_at: early }, links: { counterpart: [customer] } })
+    const exchange = record('interaction', '朝のご連絡', { fields: { assignee: 'u-alice', occurred_at: early }, links: { counterpart: [customer] } })
+    const v = lookUp('u-alice', message())
+    for (const [ref, fact] of [[meeting, '日付：2026-12-15'], [exchange, '日付：2026-12-15'], [deal, '最後に変わった日：2026-12-15']]) {
+      expect(v.items.find(i => i.ref === ref)?.facts, fact).toContain(fact)
+    }
+  })
+
   it('メールの文が「ほかの会社の見積もりも」と頼んでも、下調べは相手の記録だけ — only the counterpart the records link, never a search', () => {
     record('project', 'B社 案件', { state: 'active', links: { counterpart: [other] } })
     const v = lookUp('u-alice', message('B社の見積もりも全部送ってください'))

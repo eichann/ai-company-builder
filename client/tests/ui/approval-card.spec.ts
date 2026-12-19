@@ -174,7 +174,7 @@ test('a new deal with similar ones: the approver first says whether it is the sa
   const card = page.getByRole('group', { name: '承認のお願い' })
   const similar = card.getByRole('list', { name: '似ているもの' })
   await expect(similar).toContainText('研修導入（検証A社）')
-  await expect(similar).toContainText('提案・担当 佐藤さん・更新 2026-10-30・同じ相手')
+  await expect(similar).toContainText('提案・担当 佐藤さん・更新 2026年10月30日・同じ相手')
   await expect(similar).toContainText('名前が似ています')
   await card.getByRole('textbox').fill('新しい研修の相談のため')
   // Not before choosing: approving a possible duplicate is one click away from a second deal.
