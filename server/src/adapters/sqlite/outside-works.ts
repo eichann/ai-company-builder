@@ -121,10 +121,6 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
           AND event_id IS NOT NULL AND state = 'open' ORDER BY created_at DESC LIMIT 1`).get(companyId, pluginId, work, subject, connectionId) as WorkDbRow | undefined
       return r ? workOf(r) : null
     },
-    markRouted(eventId, workId) {
-      return conn.prepare(`UPDATE outside_events SET state = 'routed', routed_work_id = ? WHERE company_id = ? AND id = ? AND state = 'received'`)
-        .run(workId, companyId, eventId).changes === 1
-    },
     eventWorksSince(pluginId, work, since) {
       return (conn.prepare(`SELECT COUNT(*) AS n FROM outside_works WHERE company_id = ? AND plugin_id = ? AND work = ? AND event_id IS NOT NULL AND created_at >= ?`)
         .get(companyId, pluginId, work, since) as { n: number }).n
@@ -152,15 +148,6 @@ export function sqliteOutsideWorkRepository(conn: Database.Database, companyId: 
           FROM outside_works w WHERE w.company_id = ? AND w.event_id IS NOT NULL AND w.created_at >= ?
         ) WHERE n <= ? ORDER BY created_at`).all(companyId, companyId, createdSince, perKind) as Array<Omit<OutsideWorkOutcomeRow, 'claimed'> & { claimed: number }>
       return rows.map(r => ({ ...r, claimed: r.claimed === 1 }))
-    },
-    markBeforeStart(connectorId, types, enabledAt) {
-      if (types.length === 0) return 0
-      return conn.prepare(`UPDATE outside_events SET state = 'before-start' WHERE company_id = ? AND plugin_id = ? AND state = 'received'
-          AND received_at > ? AND occurred_at < ? AND type IN (SELECT value FROM json_each(?))`)
-        .run(companyId, connectorId, enabledAt, enabledAt, JSON.stringify(types)).changes
-    },
-    markUnroutable(eventId) {
-      conn.prepare(`UPDATE outside_events SET state = 'unroutable' WHERE company_id = ? AND id = ? AND state = 'received'`).run(companyId, eventId)
     },
     works(filter, limit) {
       const states = filter.states ? JSON.stringify(filter.states) : null

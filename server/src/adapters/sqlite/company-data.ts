@@ -15,6 +15,7 @@ import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './grou
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
 import { sqliteInvitationRepository } from './invitations'
 import { sqliteJobRepository } from './jobs'
+import { sqliteRecordLedgerReader } from './record-ledger-read'
 import { sqliteNotificationRepository } from './notifications'
 import { sqliteOutboundMailRepository } from './outbound-mail'
 import { sqlitePluginRepository } from './plugins'
@@ -100,7 +101,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         notifications: sqliteNotificationRepository(conn, companyId),
         tasks: sqliteTaskSettingsRepository(conn, companyId),
         aiRuns: sqliteAiRunRepository(conn, companyId),
-        jobs: sqliteJobRepository(conn, companyId),
+        jobs: sqliteJobRepository(conn, companyId, sqliteRecordLedgerReader(conn, companyId)),
         skillUses: sqliteSkillUseRepository(conn, companyId),
         insights: sqliteInsightRepository(conn, companyId),
         tomariCounts: sqliteTomariCountRepository(conn, companyId),
