@@ -164,6 +164,10 @@ test('the counter finds raw console calls, record reads through any name, local 
     "export const notAMember = { companyId: 'a', userId: 'u', role: 'owner' }",
     "export const inferred = (r: 'owner' | 'admin' | 'member') => [{ companyId: 'a', userId: 'u', role: r }, { companyId: 'a', userId: 'u', role: 'manager' }]",
     "export const inferredSpread = (m: { companyId: string; userId: string }, role: 'admin') => [{ ...m, role }, { ...m }]",
+    'export const d1 = new Date(0).toISOString().slice(0, 10)',
+    'export const d2 = new Date(0).toISOString().substring(0, 10)',
+    'export const d3 = new Date(0).toISOString().substr(0, 10)',
+    "export const notCounted = ['2026-12-20T08:00'.slice(0, 10), new Date(0).toISOString().slice(0, 7), new Date(0).toISOString().slice(1, 10)]",
   ].join('\n')
   const configPath = path.join(ROOT, 'server', 'tsconfig.json')
   const config = ts.getParsedCommandLineOfConfigFile(configPath, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })
@@ -179,6 +183,7 @@ test('the counter finds raw console calls, record reads through any name, local 
     '15 send-kind-judged', '15 send-kind-judged', '16 send-kind-judged', '2 send-outcome-union',
     '20 send-kind-judged', '20 send-kind-judged', '20 send-kind-judged', '20 send-kind-judged',
     '23 member-by-hand', '24 member-by-hand', '26 member-by-hand', '27 member-by-hand',
+    '28 utc-day', '29 utc-day', '30 utc-day',
     '4 console', '6 record-read-boolean', '6 record-read-boolean', '8 record-read-boolean', '9 console',
   ])
 })

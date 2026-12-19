@@ -56,7 +56,7 @@ import {
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { AiTurnReads, MyTurnReads } from '../../services/turn-reads'
 import { createTagSuggester, type TagSuggestDeps } from './tag-suggest'
-import { appLog } from '../../app-log'
+import { safeLog, logLabel, type SafeLog, type Fixed, logAnswerCode } from '../../app-log'
 
 /** Only a working-folder path or a well-formed Drive id ever reaches the server. */
 function typedTarget(t: unknown): TypedFileTarget | null {
@@ -89,7 +89,7 @@ export interface TasksDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   now?: () => number
   timeoutMs?: number
   /** Tag suggestions through the company's key; absent → the app's own matching only. */
@@ -149,7 +149,7 @@ function withSimilar<T extends { success: true }>(result: T, answer: Answer): T 
 
 export function createTasksApi(deps: TasksDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
   const now = deps.now ?? Date.now
   /** `<company>:<record>@<version>` → its まとまり and (a 「議事録を確認する」) its meeting's id: a record's links change only with its version. */
   const linkCache = new Map<string, { bundle: { id: string; title: string } | null; meetingId: string | null; readAt: number }>()
@@ -278,9 +278,10 @@ export function createTasksApi(deps: TasksDeps) {
     return times
   }
 
-  function failure(what: string, a: Answer): { success: false; offline: boolean; code: string | null; error: string } {
+  function failure<W extends string>(what: Fixed<W>, a: Answer): { success: false; offline: boolean; code: string | null; error: string } {
     const code = typeof a?.json?.code === 'string' ? a.json.code : null
-    log.warn(`[tasks] ${what}: ${a ? `answered ${a.status}${code ? ` ${code}` : ''}` : 'the server could not be reached'}`)
+    if (a) log.warn('[tasks] answered', { op: logLabel(what), status: a.status, code: logAnswerCode(code) })
+    else log.warn('[tasks] the server could not be reached', { op: logLabel(what) })
     if (!a || a.status >= 500) return { success: false, offline: !a, code, error: TASKS_OFFLINE_TEXT }
     // The engine's refusals are written for members (「ほかの人が先に変えました…」).
     return { success: false, offline: false, code, error: typeof a.json?.error === 'string' ? a.json.error : 'できませんでした。' }
@@ -612,9 +613,9 @@ export function createTasksApi(deps: TasksDeps) {
         call(companyId, 'GET', `/records/item/${encodeURIComponent(targetId)}`),
         otherId ? call(companyId, 'GET', `/records/item/${encodeURIComponent(otherId)}`) : Promise.resolve(null),
       ])
-      const read = (a: Answer, what: string) => {
+      const read = (a: Answer, what: 'target' | 'dropped') => {
         if (a?.status === 200) return (a.json?.data as RecordDetail).record
-        const f = failure(`drop link: ${what}`, a)
+        const f = failure(what === 'target' ? 'drop link: target' : 'drop link: dropped', a)
         return { success: false as const, offline: f.offline, error: a?.status === 404 ? '見つかりません。消されたか、見られないものです。' : f.error }
       }
       const target = read(targetAnswer, 'target')
@@ -844,7 +845,7 @@ export function createTasksApi(deps: TasksDeps) {
         ...(input.ok ? { ok: input.ok } : {}),
       }
       const a = await call(companyId, 'POST', `/records/item/${encodeURIComponent(recordId)}/actions/${input.action}`, body)
-      if (a?.status !== 200) return failure(`act ${input.action}`, a)
+      if (a?.status !== 200) return failure('act', a)
       // The entry it made: what a card's ［取り消す］ undoes (「まとめて片づける案」, settle-proposals.ts).
       const entry = (a.json?.data as { entry?: { version?: unknown } | null } | undefined)?.entry
       return { success: true, recordId, ...(typeof entry?.version === 'number' ? { entryVersion: entry.version } : {}) }

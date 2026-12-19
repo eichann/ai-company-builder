@@ -11,6 +11,8 @@
  * what the caller could not open.
  */
 import { foldAsciiCase } from '../../shared/core/paths'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
+import { companyDayOf } from '../../shared/core/company-day'
 import { fileLinkKind, fileLinkShown } from '../../shared/core/records'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import type { RecordFindHit, RecordFindHome, RecordFindHub, RecordFindResult, RecordSummary } from '../../shared/types/records'
@@ -132,7 +134,8 @@ export function createRecordFind(deps: RecordFindDeps) {
     const list = linked.flatMap(r => { const s = sums.get(r.id); return s ? [s] : [] })
     const finalOf = (s: RecordSummary) => (s.state !== null && defs.get(s.type)?.definition.final.includes(s.state)) ?? false
     const meetings = list.filter(s => s.type === 'meeting')
-    const next = meetings.map(meetingAt).filter((at): at is string => !!at && at.slice(0, 10) >= today).sort()[0] ?? null
+    // The meeting's day as the company counts it (an 08:30 meeting in Japan is today's, not yesterday's: #766).
+    const next = meetings.map(meetingAt).filter((at): at is string => !!at && (companyDayOf(at, DEFAULT_COMPANY_TIME_ZONE) ?? '') >= today).sort()[0] ?? null
     const sources = new Map([...starts, ...bundles].map(r => [r.id, r]))
     const fileLinks = records.linksFrom([...sources.keys()])
       // A company path the caller reads; a Drive file for every reader; a PC file for its owner only.

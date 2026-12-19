@@ -43,6 +43,7 @@ import type { BrowserInspectionSite } from './inspect'
 import type { ChatWindows, ConsultationSenderEvent } from '../chat-windows/ipc'
 import type { BrowserRunRecords } from './runner'
 import { createBrowserWriteRunner, type BrowserWritePrepared, type BrowserWriteRunResult, type BrowserWriteRunSite } from './write-line-runner'
+import { type SafeLog } from '../../app-log'
 
 /** One site's map with its writers (client/connector-maps/<site>/, handed in by main.ts only). */
 /** A stopped card that may ask to decide: a write run's (`bf_`) or a stopped preview's (`bo_`). */
@@ -87,7 +88,7 @@ export interface BrowserWriteLinesDeps {
   carriedFile?: unknown
   fetch?: typeof fetch
   now?: () => number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /**
    * A write run's card (`bf_…`, step ⑤b: features/browser/work.ts), shown through the same IPC: read it, ［任せる］ (the
    * one-time approval value stays in that wiring), ［やめる］. Null: no such card for the signed-in member.

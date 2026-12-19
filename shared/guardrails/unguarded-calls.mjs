@@ -29,6 +29,10 @@
 //   in a company, put together by hand with a role nobody checked (#1218: a handler acted on a role it had not read again).
 //   A member comes from access.ts (`memberOf` / `member`), which reads the membership; what is left moves there.
 //   Found through the type checker (the literal's contextual type), so a renamed variable does not hide one.
+// - `utc-day`: the UTC day of a moment, `x.toISOString().slice(0, 10)` (or `.substring` / `.substr`): from midnight to
+//   9 a.m. in Japan it is yesterday (#766: today's task showed as past due). A day people see or a day a limit counts
+//   is the company's: `companyToday` / `companyDayOf` of shared/core/company-day.ts. Day arithmetic on a day string and a
+//   bound nobody sees (Slack's search window) are what is left.
 //
 // Counts are kept per file and kind in unguarded-calls-baseline.txt. More of a kind than went away
 // elsewhere fails; fewer fails too until the baseline is lowered in the same change (so the next
@@ -60,6 +64,7 @@ export const KINDS = {
   'send-outcome-union': "a local copy of the send outcome ('not-sent' | …): use SendFailureKind / SendState of shared/core/send-outcome.ts",
   'send-kind-judged': "a send's failure kind compared with 'unknown' / 'server-error': ask mayHaveLeft / provenNotSent of shared/core/send-outcome.ts",
   'member-by-hand': 'a Member put together by hand: get it from services/access.ts (memberOf / member), which reads the membership and its role',
+  'utc-day': "the UTC day of a moment (toISOString().slice(0, 10)): use companyToday / companyDayOf of shared/core/company-day.ts",
 }
 
 // Real paths: the server reaches shared/ through its `server/shared` link.
@@ -144,6 +149,8 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
     const consoleCounted = !NOT_COUNTED_FOR_CONSOLE.some(re => re.test(file))
     const sendCounted = file !== SEND_OUTCOME_FILE
     const memberCounted = file !== ACCESS_FILE
+    // company-day.ts checks a written day by printing it back in UTC (calendar arithmetic, not a moment's day).
+    const dayCounted = file !== 'shared/core/company-day.ts'
     const visit = node => {
       // Every use of the global console (a call, `const { error } = console`, `console['log']`, passing it on).
       if (consoleCounted && ts.isIdentifier(node) && node.text === 'console' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
@@ -175,6 +182,11 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
         && declaredAsSendFailure(node.parent.parent.expression)) add('send-kind-judged', node)
       // `{ companyId, userId, role }` made into services/access.ts's Member (a literal, a spread with another role).
       if (memberCounted && ts.isObjectLiteralExpression(node) && (isAccessMember(checker.getContextualType(node)) || looksLikeMember(node))) add('member-by-hand', node)
+      // `x.toISOString().slice(0, 10)`: the day in UTC.
+      if (dayCounted && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['slice', 'substring', 'substr'].includes(node.expression.name.text)
+        && node.arguments.length === 2 && node.arguments.every((a, i) => ts.isNumericLiteral(a) && Number(a.text) === [0, 10][i])
+        && ts.isCallExpression(node.expression.expression) && ts.isPropertyAccessExpression(node.expression.expression.expression)
+        && node.expression.expression.expression.name.text === 'toISOString') add('utc-day', node)
       ts.forEachChild(node, visit)
     }
     visit(sf)

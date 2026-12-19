@@ -262,7 +262,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     for (const [name, value] of Object.entries(raw ?? {})) {
       const f = Object.prototype.hasOwnProperty.call(def.fields, name) ? def.fields[name] : undefined
       if (!f || f.source !== 'server') return fail('bad-value', `${name} is not a server field of ${def.name}`)
-      const v = checkValue(f.kind, value, f.options, id => deps.isMember(companyId, id))
+      const v = checkValue(f, value, id => deps.isMember(companyId, id))
       if (v !== null && typeof v === 'object') return fail('bad-value', `${name}: ${v.error}`)
       values[name] = v
     }

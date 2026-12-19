@@ -9,7 +9,7 @@ import { createPluginTrust, createTrustFetcher } from './trust'
 import { nodePluginTrustCrypto } from './trust-crypto'
 import { carriedTrustRoot } from './trust-roots'
 import { createTrustFiles } from './trust-store'
-import { appLog } from '../../app-log'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export function wirePluginTrust(deps: {
   userDataDir: () => string
@@ -17,13 +17,13 @@ export function wirePluginTrust(deps: {
   session: Pick<Session, 'cookies'>
   /** `app.isPackaged`. */
   packaged: boolean
-  log?: Pick<Console, 'warn' | 'info'>
+  log?: Pick<SafeLog, 'warn' | 'info'>
   /** Tests: the server. */
   fetch?: typeof fetch
 }) {
   const carried = carriedTrustRoot(deps.packaged, nodePluginTrustCrypto, Date.now())
   // The warning's text names the carried root's files: a fixed sentence only.
-  if (carried.warning) (deps.log ?? appLog).warn('[plugin-trust] the carried trust root was not used as is')
+  if (carried.warning) (deps.log ?? safeLog).warn('[plugin-trust] the carried trust root was not used as is')
   return createPluginTrust({
     files: createTrustFiles(() => path.join(deps.userDataDir(), 'trust', carried.kind)),
     bakedRoot: carried.envelope,

@@ -32,7 +32,7 @@ import {
 import type { BrowserPreviewSurface, BrowserRunSurface } from '../../../shared/browser-runner'
 import type { BrowserBrowseSurface } from '../../../shared/browser-browse'
 import type { BrowserRecordSurface } from '../../../shared/browser-recorder'
-import { appLog } from '../../app-log'
+import { safeLog, logErrorKind, logId, type SafeLog } from '../../app-log'
 
 export interface BrowserWindowSpec {
   partition: string
@@ -111,7 +111,7 @@ export interface BrowserControllerDeps {
    * partitions folder and the turn's company folder)? Main composes it; absent = no turn does.
    */
   turnEnclosesKept?: (turn: AiTurnFacts) => boolean
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 interface OpenWindow {
@@ -123,7 +123,7 @@ interface OpenWindow {
 }
 
 export function createBrowserController(deps: BrowserControllerDeps) {
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
   /** `${user}\0${company}` → the sites from the last valid answer; absent = unknown = off. */
   const known = new Map<string, BrowserSiteSetting[]>()
   const windows = new Map<string, OpenWindow>()
@@ -147,7 +147,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       await deps.shell.clearPartition(partition)
       return true
     } catch (error) {
-      log.warn(`[browser] a login could not be cleared (${error instanceof Error ? error.message : 'unknown'})`)
+      log.warn('[browser] a login could not be cleared', { error: logErrorKind(error) })
       return false
     }
   }
@@ -223,7 +223,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
         const said = `${user}\0${companyId}\0${s.host}`
         if (sourceSaid.get(said) !== from) {
           sourceSaid.set(said, from)
-          if (from === 'bundled') log.warn(`[browser] ${s.host}: parts and login helpers from the app's bundled declaration (the company set none)`)
+          if (from === 'bundled') log.warn('[browser] parts and login helpers from the app\'s bundled declaration (the company set none)', { host: logId(s.host) })
         }
         return site
       })
@@ -340,7 +340,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
           || (keepsNow(user, companyId, host) && !!deps.kept?.held(user, companyId, host))
         if (!held) return { kind: 'none', loginRemoved: loginRemoved.has(siteKey(user, companyId, host)) }
         if (!openWindow(companyId, host, { focus: false })) return { kind: 'none', loginRemoved: false }
-        log.warn(`[browser] ${host}: the window a run needs was opened again (its login is still held)`)
+        log.warn('[browser] the window a run needs was opened again (its login is still held)', { host: logId(host) })
         win = find()
         kind = 'opened'
       }

@@ -20,7 +20,7 @@ import type { MyTurnReads } from '../../services/turn-reads'
 import type { NudgeOutcome } from '../../../shared/nudge-proposals'
 import { nudgeOutcomeOf } from '../../../shared/nudge-proposal-press'
 import { MEMBER_ID_RE } from '../../../shared/ask-proposals'
-import { appLog } from '../../app-log'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export interface NotificationsWatcherDeps {
   baseUrl: () => string
@@ -56,7 +56,7 @@ export interface NotificationsWatcherDeps {
   fetch?: typeof fetch
   /** The clock (tests): the company's today decides which of the turn is this week's. */
   now?: () => number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   setInterval?: (fn: () => void, ms: number) => unknown
   clearInterval?: (handle: unknown) => void
 }
@@ -118,7 +118,7 @@ function noticeListOf(data: unknown): NotificationList | null {
 
 export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
   const every = deps.setInterval ?? ((fn: () => void, ms: number) => { const t = setInterval(fn, ms); t.unref?.(); return t })
   const stopEvery = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>))
 
@@ -224,7 +224,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
             publish({ available: true, bellOnly: true, myTurn: { total: 0, items: [] }, notices: list })
             return
           }
-          if (notices.status !== 404) log.warn(`[notifications] answered ${turn.status} / ${notices.status}`)
+          if (notices.status !== 404) log.warn('[notifications] answered', { turn: turn.status, notices: notices.status })
           return
         }
         const data = turn.body?.data as { total?: unknown; records?: unknown[] } | undefined

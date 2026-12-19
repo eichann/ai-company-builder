@@ -56,7 +56,7 @@ test('a sync failure (the promisor repair of origin) logs the error\'s kind, nev
       },
     } as unknown as SimpleGit
     const text = await printed(() => configureOrigin(git, url))
-    assert.match(text, /Git setup: promisor config check failed: Error code=ELOCKED/)
+    assert.match(text, /Git setup: promisor config check failed error=Error,code=ELOCKED/)
     assertNothingPlanted(text)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -81,8 +81,8 @@ test('a plugin frame\'s failed call logs the op and status, never its arguments,
     await call(async () => { throw plantedError() })
     await call(async () => new Response(JSON.stringify({ error: `${CONTENTS} in ${PRIVATE_FOLDER}`, code: 'NOT_ALLOWED' }), { status: 500 }))
   })
-  assert.match(text, /\[plugins\] bridge records\.act: the server could not be reached/)
-  assert.match(text, /\[plugins\] bridge records\.act: answered 500 NOT_ALLOWED/)
+  assert.match(text, /\[plugins\] bridge: the server could not be reached op=records\.act/)
+  assert.match(text, /\[plugins\] bridge: answered op=records\.act status=500 code=NOT_ALLOWED/)
   assertNothingPlanted(text)
 })
 

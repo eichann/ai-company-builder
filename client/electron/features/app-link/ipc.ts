@@ -17,6 +17,7 @@
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { serverFromAppLink } from './link'
 import { checkServerAddress, type ConfirmServerChange } from '../../services/server-address'
+import type { SafeLog } from '../../app-log'
 
 export interface AppLinkDeps {
   /** The configured server ('' when none). */
@@ -27,7 +28,7 @@ export interface AppLinkDeps {
   checkServer?: (origin: string) => Promise<boolean>
   /** The member's answer in main's own dialog naming the address (services/server-address.ts). */
   confirm: ConfirmServerChange
-  log?: (message: string) => void
+  log?: Pick<SafeLog, 'warn'>
 }
 
 export interface AppLinks {
@@ -46,7 +47,7 @@ async function answersAsAcb(origin: string): Promise<boolean> {
 }
 
 export function registerAppLinkIpc(ipc: IpcRegistrar, deps: AppLinkDeps): AppLinks {
-  const { currentServer, saveServer, checkServer = answersAsAcb, confirm, log = () => {} } = deps
+  const { currentServer, saveServer, checkServer = answersAsAcb, confirm, log = { warn: () => {} } } = deps
   let pending: string | null = null
 
   ipc.handle('appLink:serverOffer', () => {
@@ -80,12 +81,12 @@ export function registerAppLinkIpc(ipc: IpcRegistrar, deps: AppLinkDeps): AppLin
     offer(raw) {
       const server = serverFromAppLink(raw)
       if (!server) {
-        log('App link: refused (not an https server address)')
+        log.warn('App link: refused (not an https server address)')
         return
       }
       const current = currentServer()
       if (current) {
-        if (current.replace(/\/+$/, '') !== server) log('App link: a server is already set; the link was ignored')
+        if (current.replace(/\/+$/, '') !== server) log.warn('App link: a server is already set; the link was ignored')
         return
       }
       pending = server

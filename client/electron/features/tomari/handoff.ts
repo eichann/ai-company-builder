@@ -55,7 +55,7 @@ import type { ChatSessionSummary } from '../../../shared/chat-history'
 import type { HiddenStartOwner, HiddenStarts } from '../chat/hidden-starts'
 import { consultationsOfMatter } from './consultations-tool'
 import type { TomariMemberStore, TomariStore } from './store'
-import { appLog } from '../../app-log'
+import { safeLog, logErrorKind, type SafeLog } from '../../app-log'
 
 export interface TomariHandoffsDeps {
   store: Pick<TomariStore, 'read'>
@@ -64,7 +64,7 @@ export interface TomariHandoffsDeps {
   changed?: (companyId: string) => void
   now?: () => number
   newId?: () => string
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** A handed consultation finished (T12's memo is made again then: design §4-4). */
   finished?: (handle: TomariMemberStore) => void
   /** Runs `tick` every `ms` while anything is followed (a timer); returns its stop. Absent = the owner calls `tick`. */
@@ -194,7 +194,7 @@ const personOf = (handle: TomariMemberStore) => `${handle.userId}\u0000${handle.
 export function createTomariHandoffs(deps: TomariHandoffsDeps) {
   const now = deps.now ?? (() => Date.now())
   const newId = deps.newId ?? randomUUID
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
   /** This run's requests being followed, by person × company × request. */
   const jobs = new Map<string, Job>()
   const keyOf = (handle: TomariMemberStore, requestId: string) => `${personOf(handle)}\u0000${requestId}`
@@ -322,7 +322,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
         // Where the words come from is kept first: not kept, not started.
         if (deps.handedTo) {
           try { deps.handedTo(job.handle.companyId, conversationId) } catch (e) {
-            log.warn('[tomari] Hand-off not started: its source could not be kept:', e instanceof Error ? e.message : String(e))
+            log.warn('[tomari] Hand-off not started: its source could not be kept', { error: logErrorKind(e) })
             return null
           }
         }

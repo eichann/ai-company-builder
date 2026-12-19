@@ -103,6 +103,8 @@ export interface RecordEngineDeps {
    * the default zone's now and no company holidays.
    */
   companyDay?: (companyId: string) => { now: string; holidays: string[] }
+  /** The company's time zone (the day a history line is filed under); absent → `DEFAULT_COMPANY_TIME_ZONE` (Japan). */
+  timeZoneOf?: (companyId: string) => string
   /**
    * The company's reply 目安 (`YYYY-MM-DD`) for a message received at `receivedAt` (task settings:
    * 翌営業日 / 当日中 + cutoff, the company's holidays; `replyTarget`): the due of a request the AI

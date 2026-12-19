@@ -21,13 +21,13 @@ import { JOB_SCHEMAS_HEADER } from '../../../../shared/core/jobs'
 import { isJobCandidateId, isJobProposalId, parseJobCandidateInput } from '../../../../shared/core/job-proposals'
 import type { JobProposalView } from '../../../../shared/types/job-proposals'
 import type { IpcRegistrar } from '../../ipc/registrar'
-import { appLog } from '../../app-log'
+import { safeLog, logLabel, type SafeLog, type Fixed, logAnswerCode } from '../../app-log'
 
 export interface JobProposalsDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
 }
 
@@ -41,7 +41,7 @@ type Answer = { status: number; json: Record<string, unknown> | null }
 
 export function createJobProposalsApi(deps: JobProposalsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
 
   async function call(companyId: string, path: string, method: 'GET' | 'POST', body?: unknown): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -60,13 +60,13 @@ export function createJobProposalsApi(deps: JobProposalsDeps) {
   }
 
   /** A refusal in the app's fixed words (never the server's text, a place or a fingerprint). */
-  function failure(what: string, r: Answer | null, words: (code: string | null) => string = jobProposalRefusalText): JobProposalsFailure {
+  function failure<W extends string>(what: Fixed<W>, r: Answer | null, words: (code: string | null) => string = jobProposalRefusalText): JobProposalsFailure {
     if (!r) {
-      log.warn(`[job-proposals] ${what}: the server could not be reached`)
+      log.warn('[job-proposals] the server could not be reached', { op: logLabel(what) })
       return OFFLINE
     }
     const code = typeof r.json?.code === 'string' && /^[A-Z_]{1,60}$/.test(r.json.code) ? r.json.code : null
-    log.warn(`[job-proposals] ${what}: answered ${r.status}${code ? ` ${code}` : ''}`)
+    log.warn('[job-proposals] answered', { op: logLabel(what), status: r.status, code: logAnswerCode(code) })
     if (r.status >= 500) return { success: false, offline: true, code, error: `サーバーでエラーが起きました（HTTP ${r.status}）。` }
     return { success: false, offline: false, code, error: words(code) }
   }

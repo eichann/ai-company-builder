@@ -98,6 +98,7 @@ import { receiveIntoRepo, type RepoReceiveOutcome } from './receive'
 import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
 import { stagedAutoCommitMessage } from './auto-message'
 import { clearStaleLocks, isDiskFull, lockFailureMessage, pruneRecoveryRefs, recoverInterruptedState, recoveryNote, REPOSITORY_BUSY_MESSAGE, type KeptBeforeRecovery } from './interrupted'
+import { logErrorKind, logId, logCode } from '../app-log'
 
 const PULL_FAILED_MESSAGE = 'サーバーの最新の内容を受け取れなかったため、同期を完了できませんでした。このPCの変更はそのまま残っています。もう一度同期しても直らないときは、管理者に連絡してください。'
 
@@ -243,7 +244,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         if (sharing) writeExcludeLines(repoPath, SKILL_LEFTOVER_EXCLUDES, skillExcludeLines(sharing, opts.backupPrefix ?? ''))
         else if (readExcludeLines(repoPath, SKILL_LEFTOVER_EXCLUDES).length === 0) writeExcludeLines(repoPath, SKILL_LEFTOVER_EXCLUDES, SKILL_LEFTOVER_PATTERNS)
       } catch (excludeError) {
-        log.warn('Git sync: Could not write .git/info/exclude (temporary save files):', excludeError)
+        log.warn('Git sync: Could not write .git/info/exclude (temporary save files)', { error: logErrorKind(excludeError) })
       }
       await git.raw(['add', '--sparse', '.'])
       const staged = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '-z', '--diff-filter=AMT']).catch(() => ''))
@@ -257,7 +258,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         : new Set<string>()
       const stray = staged.filter(f => isUnderAny(localOnly, f) || isLocalOnlyPath(f) || isTempSaveFile(f) || (added.has(f) && (isSkillLeftover(f) || isOfficeLockFile(f))))
       if (stray.length > 0) {
-        log.warn('Git sync: Unstaging local-only paths that reached the index:', stray.length)
+        log.warn('Git sync: Unstaging local-only paths that reached the index', { paths: stray.length })
         for (let i = 0; i < stray.length; i += 200) {
           await git.raw(['rm', '-r', '--cached', '-f', '--quiet', '--ignore-unmatch', '--sparse', '--', ...literalPathspecs(stray.slice(i, i + 200))])
         }
@@ -275,7 +276,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     try {
       await ensurePromisorConfig(git, log)
     } catch (promisorError) {
-      log.warn('Git sync: Could not check the partial clone config:', promisorError)
+      log.warn('Git sync: Could not check the partial clone config', { error: logErrorKind(promisorError) })
     }
 
     // A link in place of .backups / .workspace is never followed (audit #8): sync's copies and the
@@ -288,7 +289,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         const at = path.join(repoPath, name)
         if (fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
           fs.unlinkSync(at)
-          log.warn(`Git sync: Removed a link in place of ${name} (never followed)`)
+          log.warn('Git sync: Removed a link in place of a local-only folder (never followed)')
         }
       }
     }
@@ -311,17 +312,17 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               const stat = await fs.promises.stat(folderPath)
               if (stat.isDirectory() && stat.mtimeMs < cutoff) {
                 await fs.promises.rm(folderPath, { recursive: true, force: true })
-                log.log(`Git sync: Deleted old backup: ${folder}`)
+                log.log('Git sync: Deleted an old backup')
               }
             } catch { /* skip inaccessible folders */ }
           }
         } catch (cleanupError) {
-          log.warn('Git sync: Backup cleanup failed:', cleanupError)
+          log.warn('Git sync: Backup cleanup failed', { error: logErrorKind(cleanupError) })
         }
       }
     }
 
-    await pruneRecoveryRefs(git, backupsDir, log).catch((pruneError: unknown) => log.warn('Git sync: Could not prune recovery refs:', pruneError))
+    await pruneRecoveryRefs(git, backupsDir, log).catch((pruneError: unknown) => log.warn('Git sync: Could not prune recovery refs', { error: logErrorKind(pruneError) }))
 
     // Recover from a rebase / merge an earlier run left half-way (the app quit
     // or crashed, git was killed): files edited since then are kept first
@@ -354,7 +355,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     try {
       if (ensureGitignoreUnionMerge(gitDir)) log.log('Git sync: Declared .gitignore merge=union in .git/info/attributes')
     } catch (attributesError) {
-      log.warn('Git sync: Could not declare .gitignore merge=union:', attributesError)
+      log.warn('Git sync: Could not declare .gitignore merge=union', { error: logErrorKind(attributesError) })
     }
 
     // Retry pending push from previous failed sync
@@ -380,7 +381,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           fs.writeFileSync(tooLargeFile, deps.now().toISOString())
           return { success: false, error: PUSH_TOO_LARGE_MESSAGE, errorType: 'push_too_large' as const, pushFailed: true }
         }
-        log.warn('Git sync: Pending push retry failed, will try again later:', retryError)
+        log.warn('Git sync: Pending push retry failed, will try again later', { error: logErrorKind(retryError) })
         // Continue with normal sync flow — push will be attempted again at the end
       }
     }
@@ -397,11 +398,11 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         if (httpsUrl) {
           // set-url, never remove + add (keeps a partial clone's promisor config, ./remote.ts)
           await setRemoteUrl(git, httpsUrl)
-          log.log(`Git sync: Migrated remote URL to ${httpsUrl}`)
+          log.log('Git sync: Migrated the remote URL to HTTPS')
         }
       }
     } catch (migrationError) {
-      log.warn('Git sync: Remote URL migration check failed:', migrationError)
+      log.warn('Git sync: Remote URL migration check failed', { error: logErrorKind(migrationError) })
     }
     }
 
@@ -415,7 +416,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         await git.addConfig('user.email', userEmail, false, 'local')
       }
     } catch (e) {
-      log.warn('Git sync: Could not set git user identity:', e)
+      log.warn('Git sync: Could not set git user identity', { error: logErrorKind(e) })
     }
 
     // Ensure essential patterns are in .gitignore
@@ -528,7 +529,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             }
             if (choice === 'keep-sharing') {
               fs.rmSync(path.join(repoPath, repo, '.git'), { recursive: true, force: true })
-              log.log(`Git sync: Removed inner .git of "${repo}" (user chose to share its files)`)
+              log.log('Git sync: Removed the inner .git of a nested repository (the member chose to share its files)')
               continue // stays shared — no exclusion
             }
             // 'exclude' → excluded on this computer below
@@ -551,14 +552,14 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           if (gitlinks.length === 0) continue
           await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...literalPathspecs(gitlinks)])
           untrackedGitlinks.push(...gitlinks)
-          log.log(`Git sync: Removed gitlink for nested repo "${repo}"`)
+          log.log('Git sync: Removed the gitlink of a nested repository')
         }
       }
       if (writeNestedRepoExcludes(repoPath, [...localExcluded, ...newlyExcludedNestedRepos]) && newlyExcludedNestedRepos.length > 0) {
-        log.log(`Git sync: Excluded ${newlyExcludedNestedRepos.length} nested repo(s) on this computer (.git/info/exclude):`, newlyExcludedNestedRepos)
+        log.log('Git sync: Excluded nested repositories on this computer (.git/info/exclude)', { repositories: newlyExcludedNestedRepos.length })
       }
     } catch (nestedRepoError) {
-      log.warn('Git sync: Nested repo detection failed:', nestedRepoError)
+      log.warn('Git sync: Nested repo detection failed', { error: logErrorKind(nestedRepoError) })
     }
 
     // Lines older apps wrote into the shared .gitignore for this member (their
@@ -570,10 +571,10 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         skills: !isScope,
       })
       if (moved.largeFiles.length + moved.skills.length > 0) {
-        log.log(`Git sync: Moved ${moved.largeFiles.length} large-file and ${moved.skills.length} private-skill line(s) from .gitignore to .git/info/exclude`)
+        log.log('Git sync: Moved own .gitignore lines to .git/info/exclude', { largeFiles: moved.largeFiles.length, skills: moved.skills.length })
       }
     } catch (moveError) {
-      log.warn('Git sync: Could not move own .gitignore lines to .git/info/exclude:', moveError)
+      log.warn('Git sync: Could not move own .gitignore lines to .git/info/exclude', { error: logErrorKind(moveError) })
     }
 
     // Detect large files (>100MB) and keep them on this computer: only the
@@ -592,18 +593,18 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         skip: rel => isUnderAny(localOnly, rel),
       })
     } catch (scanError) {
-      log.warn('Git sync: Large file scan failed:', scanError)
+      log.warn('Git sync: Large file scan failed', { error: logErrorKind(scanError) })
     }
 
     // Keep large files ignored on this computer; lines of files that are gone are dropped.
     try {
       const kept = readLocalLargeFiles(repoPath).filter(rel => { try { fs.lstatSync(path.join(repoPath, rel)); return true } catch { return false } })
       writeLocalLargeFiles(repoPath, [...kept, ...ignoredLargeFiles])
-      if (ignoredLargeFiles.length > 0) log.log(`Git sync: Ignored ${ignoredLargeFiles.length} large file(s) on this computer:`, ignoredLargeFiles)
+      if (ignoredLargeFiles.length > 0) log.log('Git sync: Ignored large files on this computer', { files: ignoredLargeFiles.length })
     } catch (excludeError) {
       // Not ignored after all: the untracked ones are unstaged after the add
       // like .backups/ (a tracked one stays tracked, as it always did).
-      log.warn('Git sync: Could not write .git/info/exclude (large files):', excludeError)
+      log.warn('Git sync: Could not write .git/info/exclude (large files)', { error: logErrorKind(excludeError) })
       for (const rel of ignoredLargeFiles) {
         const tracked = (await git.raw(['ls-files', '--', literalPathspec(rel)]).catch(() => 'unknown')).trim() !== ''
         if (!tracked) localOnly.push(rel)
@@ -620,7 +621,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       await git.fetch(['--progress', 'origin'])
     } catch (fetchError) {
       fetchFailure = fetchError instanceof Error ? fetchError.message : String(fetchError)
-      log.warn('Git sync: Fetch failed (may be offline):', fetchError)
+      log.warn('Git sync: Fetch failed (may be offline)', { error: logErrorKind(fetchError) })
     }
 
     // 1.3. A private folder's clone lives inside the company tree. If the
@@ -637,7 +638,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         if (!entry) break
         const type = entry.slice(0, entry.indexOf('\t')).split(' ')[1]
         if (type !== 'tree') {
-          log.error(`Git sync: "${prefix}" became a ${type} on the server; it holds private folder "${privatePath}"`)
+          log.error('Git sync: A folder holding a private folder became something else on the server', { kind: logCode(type) })
           return {
             success: false,
             errorType: 'conflict' as const,
@@ -665,11 +666,11 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         if (open.length > 0) {
           const choice = deps.dialog.canAsk() ? await deps.dialog.confirmOpenFiles(open) : 'wait'
           if (choice !== 'continue') {
-            log.log(`Git sync: ${open.length} file(s) a teammate changed are open in another app; stopped`)
+            log.log('Git sync: Files a teammate changed are open in another app; stopped', { files: open.length })
             return { success: false, errorType: 'file_open' as const, error: openFilesStoppedMessage(open.map(shownPath)), openFiles: open.map(shownPath) }
           }
           // Left by a crash: gone, so the question does not come back at every sync.
-          log.log(`Git sync: ${open.length} open file(s) a teammate changed; the member says they are closed`)
+          log.log('Git sync: Open files a teammate changed; the member says they are closed', { files: open.length })
           removeLockFiles(repoPath, found, log)
         }
       }
@@ -690,7 +691,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     } catch (holdBackError) {
       // Staging such a file is exactly what this step prevents: stop here,
       // with every file still where the member left it.
-      log.error('Git sync: Could not set aside files created outside the checkout:', holdBackError)
+      log.error('Git sync: Could not set aside files created outside the checkout', { error: logErrorKind(holdBackError) })
       const msg = holdBackError instanceof Error ? holdBackError.message : String(holdBackError)
       return {
         success: false,
@@ -710,7 +711,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           git, repoPath, backupPath: `${backupPath}_reserved_path`, now: deps.now(), checkUsable: opts.checkUsable, log,
         })
       } catch (holdBackError) {
-        log.error('Git sync: Could not set aside files in a reserved folder name:', holdBackError)
+        log.error('Git sync: Could not set aside files in a reserved folder name', { error: logErrorKind(holdBackError) })
         const msg = holdBackError instanceof Error ? holdBackError.message : String(holdBackError)
         return {
           success: false,
@@ -749,13 +750,13 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         const excluded = stale && stale.length > 0
           ? sparseConfig.excluded.filter(e => !stale.includes(e))
           : sparseConfig.excluded
-        if (stale && stale.length > 0) log.log('Git sync: Dropping exclusions of folders that no longer exist:', stale)
+        if (stale && stale.length > 0) log.log('Git sync: Dropping exclusions of folders that no longer exist', { folders: stale.length })
         // Patterns `/*` + `!/<folder>/` (non-cone): a repository still on
         // the old cone mode switches here without downloading anything.
         await applySparseSelection(git, repoPath, excluded)
       }
     } catch (sparseUpdateError) {
-      log.warn('Git sync: Sparse checkout reconcile failed:', sparseUpdateError)
+      log.warn('Git sync: Sparse checkout reconcile failed', { error: logErrorKind(sparseUpdateError) })
     }
 
     const restoredFolders: string[] = []
@@ -777,7 +778,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
 
       if (choice === 'restore') {
         // Restore deleted files from HEAD
-        log.log(`Git sync: Restoring ${deletedFiles.length} deleted files`)
+        log.log('Git sync: Restoring deleted files', { files: deletedFiles.length })
         await git.checkout(['HEAD', '--', ...literalPathspecs(deletedFiles)])
       }
     }
@@ -801,7 +802,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
 
     // Record local commit hash before rebase attempt
     const localHash = (await git.revparse(['HEAD'])).trim()
-    log.log(`Git sync: Local commit hash: ${localHash}`)
+    log.log('Git sync: Local commit', { commit: logId(localHash) })
 
     // 3.9. A folder excluded on this computer only may be shared by a
     //      teammate at the same path: the pull would silently overwrite this
@@ -820,7 +821,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         })
       } catch (backupError) {
         // git's own (English) words stay in the log; the member reads one sentence.
-        log.error('Git sync: Could not back up files of excluded nested repositories:', backupError)
+        log.error('Git sync: Could not back up files of excluded nested repositories', { error: logErrorKind(backupError) })
         return {
           success: false,
           error: '共有していないフォルダのファイルを確認できなかったため、同期を中止しました。変更はこのPCに保存されています。もう一度同期しても直らないときは、管理者に連絡してください。',
@@ -840,7 +841,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         })
       }
     } catch (backupError) {
-      log.error('Git sync: Could not back up large files kept on this computer:', backupError)
+      log.error('Git sync: Could not back up large files kept on this computer', { error: logErrorKind(backupError) })
       return {
         success: false,
         error: 'このPCだけに置いている大きなファイルを確認できなかったため、同期を中止しました。変更はこのPCに保存されています。もう一度同期しても直らないときは、管理者に連絡してください。',
@@ -874,7 +875,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         if (!isWindowsLockError(firstPullError)) throw firstPullError
         const maxRetries = 2
         for (let attempt = 1; ; attempt++) {
-          log.warn(`Git sync: Pull hit a file lock, retrying (${attempt}/${maxRetries})...`)
+          log.warn('Git sync: Pull hit a file lock, retrying', { attempt, maxRetries })
           await git.rebase(['--abort']).catch(() => { /* no rebase in progress */ })
           await new Promise((resolve) => setTimeout(resolve, 800))
           try {
@@ -888,7 +889,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     } catch (pullError) {
       if (!rebaseInProgress()) {
         // Not a conflict — e.g. network error or no remote tracking branch
-        log.warn('Git sync: Pull failed but no rebase in progress:', pullError)
+        log.warn('Git sync: Pull failed but no rebase in progress', { error: logErrorKind(pullError) })
         pullFailed = true
         // The fetch saw server changes this pull did not bring in: going on
         // would report a finished sync while the member misses them. (A push
@@ -999,7 +1000,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               ...(Object.keys(copies).length > 0 ? { copies } : {}),
             }, null, 2)
           )
-          log.log(`Git sync: Backed up ${replaced.length} earlier local version(s) to ${roundPath}`)
+          log.log('Git sync: Backed up earlier local versions', { files: replaced.length })
         }
 
         // A rebase replays commits one by one and pauses on every pick that
@@ -1022,7 +1023,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           const statusNow = await git.status()
           if (statusNow.conflicted.length > 0) {
             hadConflicts = true
-            log.log(`Git sync: Conflict detected in ${statusNow.conflicted.length} files (round ${round})`)
+            log.log('Git sync: Conflict detected', { files: statusNow.conflicted.length, round })
             const newConflicts = statusNow.conflicted.filter(f => !conflictFiles.includes(f))
             conflictFiles.push(...newConflicts)
 
@@ -1035,7 +1036,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             } catch (backupError) {
               // Nothing may be replaced without its copy. The local work is
               // committed, so undoing this sync's own rebase keeps all of it.
-              log.error('Git sync: Could not back up conflicted files, aborting rebase:', backupError)
+              log.error('Git sync: Could not back up conflicted files, aborting rebase', { error: logErrorKind(backupError) })
               await git.rebase(['--abort']).catch(() => { /* best effort: the next sync cleans up */ })
               return { success: false, errorType: 'conflict', error: conflictBackupFailedMessage(backupError) }
             }
@@ -1047,7 +1048,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               if (take.length > 0) {
                 // --ours during a rebase means upstream / server, the inverse
                 // of its meaning during a merge. Do not "fix" this to --theirs.
-                log.log(`Git sync: Taking the server version of ${take.length} file(s)...`)
+                log.log('Git sync: Taking the server version', { files: take.length })
                 await git.checkout(['--ours', '--', ...literalPathspecs(take)])
                 // -f: the member's side may have just excluded the folder
                 // (a shared folder with a stray .git, answered "exclude"), and
@@ -1064,7 +1065,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               if (drop.length > 0) {
                 // The server deleted these; following the deletion is the same
                 // "server wins" policy applied to a file that no longer exists.
-                log.log(`Git sync: Following the server deletion of ${drop.length} file(s)...`)
+                log.log('Git sync: Following the server deletion', { files: drop.length })
                 await git.raw(['rm', '--force', '--quiet', '--sparse', '--', ...literalPathspecs(drop)])
                 for (const file of drop) {
                   if (!deletedConflictFiles.includes(file)) deletedConflictFiles.push(file)
@@ -1077,7 +1078,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               // errorType 'unknown'. Stop safely instead: the local work is
               // committed and the local versions are already in .backups/.
               const msg = resolveError instanceof Error ? resolveError.message : String(resolveError)
-              log.error('Git sync: Failed to resolve conflicts, aborting rebase:', msg)
+              log.error('Git sync: Failed to resolve conflicts, aborting rebase', { error: logErrorKind(resolveError) })
               await git.rebase(['--abort']).catch(() => { /* best effort */ })
               return {
                 success: false,
@@ -1103,7 +1104,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             } else if ((await git.status()).conflicted.length === 0) {
               // Stuck for an unknown reason. Never guess with --skip (it
               // drops a commit) — abort and surface the error instead.
-              log.error('Git sync: Cannot continue rebase, aborting:', msg)
+              log.error('Git sync: Cannot continue rebase, aborting', { error: logErrorKind(continueError) })
               await git.rebase(['--abort']).catch(() => { /* best effort */ })
               return {
                 success: false,
@@ -1123,7 +1124,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     try {
       await tidyMergedGitignores({ git, repoPath, localHash, log })
     } catch (tidyError) {
-      log.warn('Git sync: Could not tidy merged .gitignore files:', tidyError)
+      log.warn('Git sync: Could not tidy merged .gitignore files', { error: logErrorKind(tidyError) })
     }
 
     // 4.42. A line this member moved to .git/info/exclude can come back with
@@ -1135,10 +1136,10 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       if (again.largeFiles.length + again.skills.length > 0) {
         await git.raw(['add', '--sparse', '--', '.gitignore'])
         await git.commit('Move ignore lines kept on this computer out of .gitignore after merging')
-        log.log('Git sync: Moved own .gitignore lines again after merging:', again.largeFiles.length + again.skills.length)
+        log.log('Git sync: Moved own .gitignore lines again after merging', { lines: again.largeFiles.length + again.skills.length })
       }
     } catch (moveError) {
-      log.warn('Git sync: Could not move own .gitignore lines after merging:', moveError)
+      log.warn('Git sync: Could not move own .gitignore lines after merging', { error: logErrorKind(moveError) })
     }
 
     // 4.45. Never let a gitlink of an excluded nested repository through
@@ -1151,10 +1152,10 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         if (retracked.length > 0) {
           await git.raw(['rm', '--cached', '-q', '--sparse', '--', ...literalPathspecs(retracked)])
           await git.commit(`Stop sharing nested Git repositories: ${retracked.join(', ')}`)
-          log.log('Git sync: Untracked excluded nested repos again after merging:', retracked)
+          log.log('Git sync: Untracked excluded nested repos again after merging', { repositories: retracked.length })
         }
       } catch (untrackError) {
-        log.warn('Git sync: Could not untrack excluded nested repos after merging:', untrackError)
+        log.warn('Git sync: Could not untrack excluded nested repos after merging', { error: logErrorKind(untrackError) })
       }
     }
 
@@ -1170,7 +1171,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         if (departments) {
           for (const dept of departments) {
             if (!dept.folder || dept.folder.includes('..') || path.isAbsolute(dept.folder)) {
-              log.warn(`Git sync: Skipping invalid department folder: ${dept.folder}`)
+              log.warn('Git sync: Skipping an invalid department folder')
               continue
             }
             if (isNotDownloaded(notDownloaded, dept.folder)) {
@@ -1183,12 +1184,12 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
               // folder is legitimately absent (a deletion the member made
               // was already confirmed by the deleted-files warning).
               if (exclusionsInside(notDownloaded, dept.folder).length > 0) continue
-              log.log(`Git sync: Restoring deleted department folder: ${dept.folder}`)
+              log.log('Git sync: Restoring a deleted department folder')
               try {
                 await git.checkout(['origin/main', '--', literalPathspec(dept.folder)])
                 restoredFolders.push(dept.folder)
               } catch (restoreError) {
-                log.warn(`Git sync: Could not restore ${dept.folder}, creating empty:`, restoreError)
+                log.warn('Git sync: Could not restore a department folder, creating it empty', { error: logErrorKind(restoreError) })
                 fs.mkdirSync(deptPath, { recursive: true })
                 fs.writeFileSync(path.join(deptPath, '.gitkeep'), '')
                 restoredFolders.push(dept.folder)
@@ -1206,7 +1207,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           }
         }
       } catch (apiError) {
-        log.warn('Git sync: Could not fetch departments for folder protection:', apiError)
+        log.warn('Git sync: Could not fetch departments for folder protection', { error: logErrorKind(apiError) })
       }
     }
 
@@ -1278,8 +1279,8 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           const squash = await squashUnpushedCommits({ git })
           if (squash.squashed) log.log('Git sync: Unpushed commits combined after a push too large')
         } catch (squashError) {
-          log.warn('Git sync: Could not combine the unpushed commits after a push too large:', squashError)
-          await git.raw(['reset', '--soft', before]).catch(resetError => log.error('Git sync: Could not put the unpushed commits back:', resetError))
+          log.warn('Git sync: Could not combine the unpushed commits after a push too large', { error: logErrorKind(squashError) })
+          await git.raw(['reset', '--soft', before]).catch(resetError => log.error('Git sync: Could not put the unpushed commits back', { error: logErrorKind(resetError) }))
           return { success: false, error: PUSH_FAILED_MESSAGE, errorType: 'push_failed' as const, pushFailed: true }
         }
       }
@@ -1304,7 +1305,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         let localOnlyCommitted = false
         if (localOnlyRejected) {
           const localOnlyFiles = parseLocalOnlyPaths(firstMsg)
-          log.warn('Git sync: Push rejected — .backups/.workspace content:', localOnlyFiles.length)
+          log.warn('Git sync: Push rejected — .backups/.workspace content', { files: localOnlyFiles.length })
           try {
             const r = await untrackLocalOnlyPaths({ git, repoPath, paths: localOnlyFiles })
             localOnlyCommitted = r.committed
@@ -1321,7 +1322,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         }
         if (personalRejected) {
           const personalFiles = parsePersonalPaths(firstMsg)
-          log.warn('Git sync: Push rejected — .personal/ content:', personalFiles)
+          log.warn('Git sync: Push rejected — .personal/ content', { files: personalFiles.length })
           try {
             personalUntrack = await untrackPersonalPaths({ git, repoPath, paths: personalFiles })
           } catch (untrackError) {
@@ -1344,7 +1345,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         let reservedCommitted = false
         if (reservedRejected) {
           const rejection = parseReservedPathRejection(firstMsg)
-          log.warn('Git sync: Push rejected — reserved folder name:', rejection.paths)
+          log.warn('Git sync: Push rejected — reserved folder name', { paths: rejection.paths.length })
           const reservedError = (detail: string) => ({
             success: false,
             errorType: 'reserved_path' as const,
@@ -1396,8 +1397,8 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         const writeDeniedListed = hasWriteDenied ? parseWriteDeniedPaths(pushErrorMsg) : []
         // A path in both lists is handled once, as protected config.
         const writeDeniedFiles = writeDeniedListed.filter(p => !protectedFiles.includes(p))
-        if (hasProtected) log.warn('Git sync: Push rejected — protected config changed by a non-admin:', protectedFiles)
-        if (hasWriteDenied) log.warn('Git sync: Push rejected — no write permission:', writeDeniedListed)
+        if (hasProtected) log.warn('Git sync: Push rejected — protected config changed by a non-admin', { files: protectedFiles.length })
+        if (hasWriteDenied) log.warn('Git sync: Push rejected — no write permission', { files: writeDeniedListed.length })
         const protectedError = `${protectedConfigMessage(protectedFiles)}\n\nもう一度同期ボタンを押すと、これらのファイルをサーバーの状態に戻して同期できます。配布が必要な場合は管理者に依頼してください。`
         const writeDeniedError = `${writeDeniedMessage(writeDeniedListed)}\n\nもう一度同期ボタンを押すと、これらのファイルを元に戻して残りの変更を同期できます。編集が必要な場合は、そのフォルダの管理者に権限を依頼してください。`
         const rejectionError = (p: boolean, w: boolean, pFiles: string[], wFiles: string[]) => [
@@ -1497,7 +1498,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           } else {
             // Ordinary push failure (network, a teammate pushed in between):
             // the squashed commit stays local and the next sync retries it.
-            log.error('Git sync: Push after squashing unpushed commits failed:', squashMsg)
+            log.error('Git sync: Push after squashing unpushed commits failed', { error: logErrorKind(squashError) })
             fs.writeFileSync(pendingPushFile, deps.now().toISOString())
             return {
               success: false,
@@ -1526,7 +1527,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           }
         } catch (recoveryError) {
           const msg = recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
-          log.error(hasProtected ? 'Git sync: Protected config recovery failed:' : 'Git sync: Write-denied recovery failed:', msg)
+          log.error(hasProtected ? 'Git sync: Protected config recovery failed' : 'Git sync: Write-denied recovery failed', { error: logErrorKind(recoveryError) })
           return {
             ...rejected,
             error: recoveryError instanceof ProtectedConfigRecoveryError
@@ -1570,7 +1571,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             if (retryMsg.includes('SECRET_DETECTED')) return secretDetectedResult(retryMsg)
             // The local history is clean now; an ordinary push failure (network,
             // a teammate pushed in between) is retried by the next sync.
-            log.error(hasProtected ? 'Git sync: Push after protected config recovery failed:' : 'Git sync: Push after write-denied recovery failed:', retryMsg)
+            log.error(hasProtected ? 'Git sync: Push after protected config recovery failed' : 'Git sync: Push after write-denied recovery failed', { error: logErrorKind(retryError) })
             fs.writeFileSync(pendingPushFile, deps.now().toISOString())
             return {
               success: false,
@@ -1667,7 +1668,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           if (squashError instanceof ProtectedConfigRecoveryError) return secretDetectedResult(pushErrorMsg)
           // Ordinary push failure (network, a teammate pushed in between):
           // the squashed commit holds no secret, the next sync retries it.
-          log.error('Git sync: Push after squashing unpushed commits failed:', squashMsg)
+          log.error('Git sync: Push after squashing unpushed commits failed', { error: logErrorKind(squashError) })
           fs.writeFileSync(pendingPushFile, deps.now().toISOString())
           return {
             success: false,
@@ -1694,7 +1695,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         // Too large: sending it again changes nothing, so no PENDING_PUSH and automatic sync waits for the member.
         // Disk low: the next sync tries again (PENDING_PUSH), once the server has room.
         const tooLarge = pushRefusalOf(pushErrorMsg) === 'push_too_large'
-        log.warn(`Git sync: Push refused by the server's limits (${tooLarge ? 'too large' : 'server disk low'})`)
+        log.warn(tooLarge ? 'Git sync: Push refused by the server\'s limits (too large)' : 'Git sync: Push refused by the server\'s limits (server disk low)')
         if (tooLarge) {
           if (fs.existsSync(pendingPushFile)) fs.unlinkSync(pendingPushFile)
           fs.writeFileSync(tooLargeFile, deps.now().toISOString())
@@ -1715,7 +1716,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           excludedNestedRepos: newlyExcludedNestedRepos
         }
       } else {
-        log.error('Git sync: Push to main failed:', pushErrorMsg)
+        log.error('Git sync: Push to main failed', { error: logErrorKind(pushError) })
         // Try master branch if main fails
         try {
           await pushToServer('master')
@@ -1723,7 +1724,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           // Check secret detection on master push too
           const masterErrorMsg = masterPushError instanceof Error ? masterPushError.message : String(masterPushError)
           if (masterErrorMsg.includes('SECRET_DETECTED')) return secretDetectedResult(masterErrorMsg)
-          log.error('Git sync: Push to master also failed:', masterErrorMsg)
+          log.error('Git sync: Push to master also failed', { error: logErrorKind(masterPushError) })
           // Record pending push for retry on next sync
           const pendingPushFile = path.join(repoPath, '.git', 'PENDING_PUSH')
           fs.writeFileSync(pendingPushFile, deps.now().toISOString())
@@ -1782,7 +1783,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       excludedNestedRepos: newlyExcludedNestedRepos
     }
   } catch (error) {
-    log.error('Git sync error:', error)
+    log.error('Git sync error', { error: logErrorKind(error) })
     const errorMsg = error instanceof Error ? error.message : 'Unknown error'
     // Classify error type for UI
     // Another git appeared mid-run (the check before the run found nothing).
@@ -2050,7 +2051,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
         // backups first; if they cannot, the clone stays and the member is told.
         const removal: ExcludedCloneRemoval = r.success
           ? await locked(placement.dir, () => removeExcludedClone(d, repoPath, placement.dir, scope.path)).catch((error: unknown) => {
-              d.log.warn('Git sync: Could not remove a left-out private folder; it stays:', error)
+              d.log.warn('Git sync: Could not remove a left-out private folder; it stays', { error: logErrorKind(error) })
               return { removed: false, failure: 'failed' as const }
             })
           : { removed: false }
@@ -2197,7 +2198,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
     }
     const received = outcomes.reduce((n, o) => n + (o.kind === 'received' ? o.files : 0), 0)
     const heldBack = outcomes.filter(o => o.kind === 'held-back').length
-    if (received > 0 || heldBack > 0) deps.log.log(`Auto receive: ${received} file(s) received, ${heldBack} repository(ies) held back`)
+    if (received > 0 || heldBack > 0) deps.log.log('Auto receive: received', { files: received, heldBack })
     return { success: true, received, heldBack, ...(openFiles.length > 0 ? { openFiles } : {}) }
   }
 

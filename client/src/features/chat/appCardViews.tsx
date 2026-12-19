@@ -4,13 +4,13 @@ import { appCardKindOf } from '../../../shared/app-card-kinds'
 import { PLUGIN_OPERATION_CARD } from '../../../shared/plugin-operations'
 import { APPROVAL_CARD } from '../../../shared/approvals'
 import { SHARE_PROPOSAL_CARD } from '../../../shared/share-proposals'
-import { SETTLE_PROPOSAL_CARD } from '../../../shared/settle-proposals'
+import { SETTLE_PROPOSAL_CARD, type SettleProposalCardRef } from '../../../shared/settle-proposals'
 import { RELAY_CARD } from '../../../shared/relay-card'
 import { JOB_PROPOSAL_CARD } from '../../../shared/job-proposals'
 import { AI_ASKED_CARD } from '../../../shared/ai-asked'
 import { BROWSER_PLAN_CARD } from '../../../shared/browser-plans'
 import { BROWSER_INSPECTION_CARD } from '../../../shared/browser-inspection'
-import { MINUTES_BUNDLE_CHOICE_CARD } from '../../../shared/minutes-app'
+import { MINUTES_BUNDLE_CHOICE_CARD, type MinutesBundleChoiceCard as MinutesBundleChoiceCardRef } from '../../../shared/minutes-app'
 import { MAIL_DRAFT_CARD } from '../../../shared/outbound-mail'
 import { DRIVE_OVERWRITE_CARD } from '../../../shared/drive-overwrite'
 import { ASK_PROPOSAL_CARD, type AskProposalCardRef } from '../../../shared/ask-proposals'
@@ -19,10 +19,8 @@ import { NUDGE_PROPOSAL_CARD, type NudgeProposalCardRef } from '../../../shared/
 import { HAND_PROPOSAL_CARD, type HandProposalCardRef } from '../../../shared/hand-proposals'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
-import { SettleProposalCard } from './components/SettleProposalCard'
 import { RelayCard } from './components/RelayCard'
 import { AiAskedCardView } from './components/AiAskedCard'
-import { MinutesBundleChoiceCard } from './components/MinutesBundleChoiceCard'
 import { MailDraftCard } from './components/MailDraftCard'
 import { MirroredMailDraftCard } from './components/PreparedMailCard'
 import { DriveOverwriteCard } from './components/DriveOverwriteCard'
@@ -39,7 +37,7 @@ import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobPr
 interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }>; Mirrored?: ComponentType<{ card: AppCard }> }
 
 /**
- * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」 and 「渡す案」: drawn only by the turns that make them) loads with its first card, keeping
+ * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」, 「渡す案」, 「まとめて片づける案」 and the minutes' bundle choice: drawn only by the turns that make them) loads with its first card, keeping
  * the renderer's start-up JavaScript within its budget (scripts/check-bundle-size.mjs).
  */
 function lazyCard<Card extends AppCard>(load: () => Promise<ComponentType<{ card: Card }>>): ComponentType<{ card: Card }> {
@@ -53,6 +51,8 @@ const AskProposalCard = lazyCard<AskProposalCardRef>(() => import('./components/
 const NudgeTextCard = lazyCard<NudgeTextCardRef>(() => import('./components/NudgeTextCard').then(m => m.NudgeTextCard))
 const NudgeProposalCard = lazyCard<NudgeProposalCardRef>(() => import('./components/NudgeProposalCard').then(m => m.NudgeProposalCard))
 const HandProposalCard = lazyCard<HandProposalCardRef>(() => import('./components/HandProposalCard').then(m => m.HandProposalCard))
+const SettleProposalCard = lazyCard<SettleProposalCardRef>(() => import('./components/SettleProposalCard').then(m => m.SettleProposalCard))
+const MinutesBundleChoiceCard = lazyCard<MinutesBundleChoiceCardRef>(() => import('./components/MinutesBundleChoiceCard').then(m => m.MinutesBundleChoiceCard))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
   return {

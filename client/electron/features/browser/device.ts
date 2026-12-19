@@ -19,6 +19,7 @@ import { BROWSER_DEVICE_HEADER, BROWSER_DEVICE_STATES, normalizeBrowserDeviceLab
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { BROWSER_PC_WORDS, type BrowserPcResult, type BrowserPcView } from '../../../shared/browser-device'
 import type { SecretBox } from '../../services/api-key-store'
+import type { SafeLog } from '../../app-log'
 
 export const BROWSER_DEVICE_KEY_FILE = 'browser-device-key'
 /** The sealed key is small; anything larger is not ours. */
@@ -57,9 +58,9 @@ const originOf = (base: string): string | null => {
  * is not one. A file that exists but cannot be opened (a denied or reset keychain) is never overwritten: registering again
  * moves it aside (`.unreadable-<time>`) before making a new key (review M1).
  */
-export function createBrowserDeviceKey(deps: { box: SecretBox; dir: () => string; server: () => string; random?: (n: number) => Buffer; log?: (message: string) => void }): BrowserDeviceKey {
+export function createBrowserDeviceKey(deps: { box: SecretBox; dir: () => string; server: () => string; random?: (n: number) => Buffer; log?: Pick<SafeLog, 'log'> }): BrowserDeviceKey {
   const held = new Map<string, string>()
-  const log = deps.log ?? (() => {})
+  const log = deps.log ?? { log: () => {} }
 
   function read(origin: string): { key: string | null; present: boolean } {
     const kept = held.get(origin)
@@ -106,7 +107,7 @@ export function createBrowserDeviceKey(deps: { box: SecretBox; dir: () => string
         fs.mkdirSync(path.dirname(file), { recursive: true })
         if (existing.present) {
           fs.renameSync(file, `${file}.unreadable-${Date.now()}`)
-          log('[browser-device] a PC key that could not be read was kept aside; a new one is made')
+          log.log('[browser-device] a PC key that could not be read was kept aside; a new one is made')
         }
         // A fresh temporary name, never an existing file or a link (O_EXCL), synced before it replaces the key.
         const tmp = `${file}.${crypto.randomBytes(8).toString('hex')}.tmp`
@@ -117,7 +118,7 @@ export function createBrowserDeviceKey(deps: { box: SecretBox; dir: () => string
         } finally { fs.closeSync(fd) }
         fs.renameSync(tmp, file)
       } catch {
-        log('[browser-device] the PC key could not be saved')
+        log.log('[browser-device] the PC key could not be saved')
         return null
       }
       held.set(origin, key)
