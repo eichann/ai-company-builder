@@ -57,7 +57,7 @@ export interface GoogleWiringDeps {
   brokerKeys: Pick<BrokerKeyRepository, 'usage' | 'addUsage'>
   agentEventRows: Pick<AgentEventRepository, 'page'>
   agentEvents: Pick<AgentEventService, 'recordServerEvent'>
-  agentStops: Pick<AgentStopService, 'companyStopped'>
+  agentStops: Pick<AgentStopService, 'policyFor'>
   pluginShelf: Pick<PluginShelf, 'isStopped'>
   memberOf(companyId: string, userId: string): Member | null
   readIncoming: GoogleClientDeps['readIncoming']
@@ -143,12 +143,13 @@ export function wireGoogle(deps: GoogleWiringDeps) {
     usage: {
       count: (companyId, userId, day) => repos.brokerKeys.usage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day).memberRequests,
       add: (companyId, userId, day) => repos.brokerKeys.addUsage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day, 1, 0),
+      release: (companyId, userId, day) => repos.brokerKeys.addUsage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day, -1, 0),
     },
     refusals: {
       count: (companyId, userId, day) => repos.brokerKeys.usage(companyId, GOOGLE_RELAY_REFUSED_KEY, userId, day).memberRequests,
       add: (companyId, userId, day) => repos.brokerKeys.addUsage(companyId, GOOGLE_RELAY_REFUSED_KEY, userId, day, 1, 0),
     },
-    companyStopped: companyId => agentStops.companyStopped(companyId),
+    aiStops: who => agentStops.policyFor(who),
     dayOf: deps.dayOf,
     records: (companyId, userId, limit) => repos.agentEvents.page(companyId, { category: 'broker', tool: GOOGLE_RELAY_TOOL, ...(userId ? { userId } : {}) }, null, limit),
   })
