@@ -178,8 +178,8 @@ function updateValue(v: unknown): v is SetUpdateValue {
 /** What the AI is told when a value is not of its item's kind (words it can act on). */
 const VALUE_KIND_ASK: Record<Exclude<SetItemValueKind, 'any'>, string> = {
   day: `「${SET_WATCH_CLOSE_DATE}」の「値」は日付 "YYYY-MM-DD"（例："2026-12-15"）にしてください。`,
-  money: '「{項目}」の「値」は数（例：300000）にしてください。文や単位は書けません。',
-  months: '「{項目}」の「値」は [{ "月": "YYYY-MM", "金額": 数 }] にしてください。',
+  money: '「{項目}」の「値」は円の整数（例：300000）にしてください。文・単位・小数は書けません。',
+  months: '「{項目}」の「値」は [{ "月": "YYYY-MM", "金額": 円の整数 }] にしてください。',
   text: '「{項目}」の「値」は文（"…"）にしてください。',
 }
 

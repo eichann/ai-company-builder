@@ -131,8 +131,8 @@ export function valueProblem(v: SetUpdateValue, of?: Pick<DraftItem, '書き先'
   if (typeof v === 'string') return v.trim().length === 0 ? '値を入れてください。' : v.length > 2000 ? '2000字までにしてください。' : null
   if (v.length === 0) return '計上月を1つ以上入れてください。'
   // 計上月 of the outside system: whole yen each; a coefficient sheet line keeps any number.
-  const amountOk = (n: number) => (kind === 'months' ? parseYen(n) !== null : Number.isFinite(n))
-  return v.every(x => parseYearMonth(x.月) !== null && amountOk(x.金額)) ? null : kind === 'months' && v.every(x => Number.isFinite(x.金額)) ? '金額は円の整数で入れてください。' : '月と金額を入れてください。'
+  if (!v.every(x => parseYearMonth(x.月) !== null && Number.isFinite(x.金額))) return '月と金額を入れてください。'
+  return kind === 'months' && !v.every(x => parseYen(x.金額) !== null) ? '金額は円の整数で入れてください。' : null
 }
 
 function isCloseDate(d: Pick<DraftItem, '書き先' | '項目'>): boolean {
@@ -156,7 +156,10 @@ export function addedItem(items: readonly DraftItem[], target: UpdateTarget, dea
   if (target === SET_WATCH_OUTSIDE_TARGET && !(SET_WATCH_OUTSIDE_ITEMS as readonly string[]).includes(項目)) return { problem: `${SET_WATCH_OUTSIDE_LABEL} の項目から選んでください。` }
   const key = itemKey({ 書き先: target, 取引, 項目 })
   if (items.some(i => i.key === key)) return { problem: '同じ取引の同じ項目が、もうあります。' }
-  const kind = setItemValueKind(target, 項目)
+  // The outside system's item starts from its definition's kind; a coefficient sheet line is the company's own name, and
+  // only its first value (never a check) follows the familiar names (a number for 金額, this month for 計上月).
+  const defined = setItemValueKind(target, 項目)
+  const kind = defined !== 'any' ? defined : 項目 === '金額' ? 'money' : 項目 === '計上月' ? 'months' : 'text'
   const 値: SetUpdateValue = kind === 'money' ? 0 : kind === 'months' ? [{ 月: thisMonth(), 金額: 0 }] : ''
   return { key, 書き先: target, 取引, 項目, 値, proposed: null, on: true, shareReason: false, shareQuote: false }
 }

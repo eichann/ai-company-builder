@@ -232,6 +232,13 @@ test('外の仕組みの金額と計上月の金額は円（整数）だけを�
   assert.ok(!('problem' in money) && money.値 === 0)
   const months = addedItem([], 'hubspot', '123', '計上月')
   assert.ok(!('problem' in months) && Array.isArray(months.値) && /^\d{4}-(0[1-9]|1[0-2])$/.test(months.値[0].月) && months.値[0].金額 === 0)
+  // A coefficient sheet line keeps the familiar first value of its name (a number for 金額, this month for 計上月).
+  const sheetMoney = addedItem([], '係数表', '123', '金額')
+  assert.ok(!('problem' in sheetMoney) && editorOf(sheetMoney) === 'number')
+  const sheetMonths = addedItem([], '係数表', '123', '計上月')
+  assert.ok(!('problem' in sheetMonths) && editorOf(sheetMonths) === 'months')
+  // A row without its month says the month is missing (not the amount).
+  assert.equal(valueProblem([{ 月: '', 金額: 0 }], at('計上月', [])), '月と金額を入れてください。')
   // A month with no year is never shown as if it had one.
   assert.equal(valueText([{ 月: '12', 金額: 1 }]), '12 1')
 })

@@ -418,6 +418,22 @@ describe('translating values', () => {
     expect(acbToExternal(p, p.mapping, 'deal', { amount: '100' }).ok).toBe(false)
   })
 
+  it('お金の欄は円の整数だけを外へ書く：端数の金額は何も送らずに断る（#1268）', () => {
+    const typeName = p.manifest.objects.deal.recordType
+    const deal = p.types[typeName]
+    const money = { ...p, types: { ...p.types, [typeName]: { ...deal, fields: { ...deal.fields, amount: { ...deal.fields.amount, money: true as const } } } } }
+    expect(acbToExternal(money, p.mapping, 'deal', { amount: 1000.5 }).ok).toBe(false)
+    expect(acbToExternal(money, p.mapping, 'deal', { next_step: 'x', amount: 1000.5 }).ok).toBe(false)
+    expect(acbToExternal(money, p.mapping, 'deal', { amount: 1000 })).toEqual({ ok: true, properties: { amount: '1000' } })
+    expect(acbToExternal(p, p.mapping, 'deal', { amount: 1000.5 }).ok, 'a number field without the money mark keeps any number').toBe(true)
+  })
+
+  it('外の仕組みの空白だけの金額は 0 円と読まない', () => {
+    const r = externalToAcb(p, p.mapping, 'deal', { amount: '   ' })
+    expect(r.values.amount).toBeUndefined()
+    expect(r.problems.join()).toContain('amount')
+  })
+
   it('an outside value the mapping does not know is left out and reported without the value', () => {
     const r = externalToAcb(p, p.mapping, 'deal', { kakudo: 'secret-tier-xyz', owner_id: '999' })
     expect(r.values).toEqual({})

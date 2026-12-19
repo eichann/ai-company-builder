@@ -7,6 +7,7 @@
 import type { PluginManifest } from './plugin-declaration'
 import { mappableField, type PluginMapping } from './plugin-mapping'
 import type { FieldDef, TypeDefinition } from './record-types'
+import { parseYen } from './money'
 
 export type AcbValue = string | number | boolean | null
 
@@ -18,7 +19,8 @@ function toAcb(kind: FieldDef['kind'], raw: unknown): AcbValue | undefined {
   const s = typeof raw === 'string' ? raw : typeof raw === 'number' || typeof raw === 'boolean' ? String(raw) : undefined
   if (s === undefined) return undefined
   switch (kind) {
-    case 'number': { const n = Number(s); return Number.isFinite(n) ? n : undefined }
+    // Blank is not 0 (`Number('  ')` is 0: a blank outside amount would read as 0 yen).
+    case 'number': { const n = s.trim() === '' ? NaN : Number(s); return Number.isFinite(n) ? n : undefined }
     case 'boolean': return s === 'true' ? true : s === 'false' ? false : undefined
     case 'date': {
       if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
@@ -106,7 +108,8 @@ export function acbToExternal(
       continue
     }
     const kindOk = value === null
-      || (def.kind === 'number' ? typeof value === 'number' && Number.isFinite(value)
+      // A money field (`money: true`) leaves ACB as whole yen only (#1268): a fraction is refused before anything is sent.
+      || (def.kind === 'number' ? (def.money ? parseYen(value) !== null : typeof value === 'number' && Number.isFinite(value))
         : def.kind === 'boolean' ? typeof value === 'boolean'
           : def.kind === 'date' ? typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
             : typeof value === 'string')
