@@ -92,7 +92,7 @@ export interface MinutesText {
 export interface MinutesLinkBundleResult {
   recordId: string
   bundleId: string
-  /** The まとまり's 相手 (a record implementing `counterpart` it links to), linked to the meeting too; null if none. */
+  /** The まとまり's 相手 (a record implementing `actor` it links to), linked to the meeting too; null if none. */
   counterpartId: string | null
   version: number
 }

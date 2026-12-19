@@ -5,7 +5,7 @@
  * `core`) when the company map is turned on; a company may extend one with
  * its own `.acb/types/<name>.md` (a higher version that only adds).
  *
- * task (タスク): the first type implementing `request` (依頼). Server only
+ * task (タスク): the first type implementing `work` (仕事). Server only
  * (owner decision 2026-11-01: record data lives only on the server; what
  * people write — a quote, a plan — stays an ordinary file the task links to).
  * Version 1 was storage `either` (a file once it had content, 0.6-1).
@@ -181,7 +181,7 @@
  *
  * **The core never names a business plugin's type** (owner decision
  * 2026-11-01 night): what work belongs to links to the `bundle` interface
- * (まとまり: a 案件, a 企画, a 取り組み), whom it is with to the `counterpart`
+ * (まとまり: a 案件, a 企画, a 取り組み), whom it is with to the `actor`
  * interface (相手: a 顧客, a guest, an applicant). A link target that is a type
  * is always a core type (`server/tests/unit/core-types-interfaces.test.ts`).
  */
@@ -192,7 +192,7 @@ export const CORE_TYPE_FILES: Record<string, string> = {
   task: `---
 label: タスク
 version: 18
-implements: [request]
+implements: [work]
 storage: server
 fields:
   title:        { label: 件名, kind: text, source: file }
@@ -218,8 +218,8 @@ links:
   files:        { label: 関係するファイル, target: file, cardinality: many }
   related:      { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: tasks }
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: tasks }
-  prepared:     { label: AIが用意したもの, interface: prepared, cardinality: many, inverse: tasks, origin: true }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: tasks }
+  prepared:     { label: AIが用意したもの, interface: artifact, cardinality: many, inverse: tasks, origin: true }
   meeting:      { label: もとの会議, target: meeting, cardinality: one, inverse: tasks, origin: true }
   interaction:  { label: もとの連絡, target: interaction, cardinality: one, inverse: tasks, origin: true }
 states: [todo, in_progress, review, waiting, done, cancelled, preparing, declined, awaiting_acceptance, proposed, dismissed]
@@ -269,7 +269,7 @@ ACB に最初からある「依頼」の形。記録はサーバーだけが持�
   interaction: `---
 label: やりとり
 version: 9
-implements: [outside_event, request]
+implements: [outside_event, work]
 storage: server
 fields:
   occurred_at:  { label: いつ, kind: datetime, source: server }
@@ -290,7 +290,7 @@ fields:
   intake_reason: { label: 受け取ったわけ, kind: choice, options: [to, multiple_to, shared, cc, bulk, automated], option_labels: { to: 宛先（To）があなた, multiple_to: 宛先（To）が何人も, shared: 共有の受付アドレス, cc: CC だけ, bulk: メルマガ・一斉送信, automated: 自動で送られたもの }, source: server }
   settled_by:   { label: 済んだとした人, kind: person, source: server }
 links:
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: interactions }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: interactions }
   tasks:        { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: interactions }
 states: [received, handled, unsure, unclaimed, excluded, replied]
@@ -331,7 +331,7 @@ fields:
   summary_text:   { label: 要約, kind: long_text, source: server }
 links:
   bundle:         { label: まとまり, interface: bundle, cardinality: one, inverse: meetings }
-  counterpart:    { label: 相手, interface: counterpart, cardinality: one, inverse: meetings }
+  counterpart:    { label: 相手, interface: actor, cardinality: one, inverse: meetings }
 states: [arrived, received, reading, read, skipped, failed]
 initial: arrived
 final: [read, skipped]
@@ -352,7 +352,7 @@ actions:
   approval: `---
 label: 承認のお願い
 version: 6
-implements: [request, prepared]
+implements: [work, artifact]
 storage: server
 fields:
   requested_by:        { label: 頼んだ人, kind: person, source: server }
@@ -382,7 +382,7 @@ final: [approved, stale, withdrawn, failed]
   outbound_message: `---
 label: 送るもの
 version: 5
-implements: [prepared]
+implements: [artifact]
 storage: server
 fields:
   requested_by:        { label: 作った人, kind: person, source: server }
@@ -449,7 +449,7 @@ AI が残したものは「決めたことの案」です。決める立場の�
   reply_request: `---
 label: 返事のお願い
 version: 6
-implements: [request, prepared, outside_event]
+implements: [work, artifact, outside_event]
 storage: server
 fields:
   requested_by:  { label: 作った人, kind: person, source: server }
@@ -470,8 +470,8 @@ fields:
 links:
   interaction:   { label: もとの連絡, target: interaction, cardinality: one, inverse: reply_requests, origin: true }
   bundle:        { label: まとまり, interface: bundle, cardinality: one, inverse: reply_requests }
-  counterpart:   { label: 相手, interface: counterpart, cardinality: one, inverse: reply_requests }
-  prepared:      { label: AIが用意したもの, interface: prepared, cardinality: many, inverse: reply_requests, origin: true }
+  counterpart:   { label: 相手, interface: actor, cardinality: one, inverse: reply_requests }
+  prepared:      { label: AIが用意したもの, interface: artifact, cardinality: many, inverse: reply_requests, origin: true }
   task:          { label: もとのタスク, target: task, cardinality: one, inverse: reply_requests, origin: true }
 states: [preparing, open, waiting_reply, checking, closed, dropped]
 initial: preparing
@@ -509,7 +509,7 @@ fields:
   purpose:      { label: なんのため, kind: text, source: server }
   due:          { label: 期限, kind: date, source: server }
 links:
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: projects }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: projects }
   files:        { label: 関係するファイル, target: file, cardinality: many }
 states: [active, done, cancelled]
 initial: active

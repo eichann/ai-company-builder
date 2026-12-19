@@ -1,8 +1,6 @@
 *	code	client/shared/link-drop.ts	linkTakes	# a record dropped on a link fits an interface link when its type claims the link's interface
 *	code	client/src/features/plugins/model.ts	peekItems	# a plugin tab's peek lists the member's items whose type claims the interface its ui.peek names
-*	code	server/src/cli/interface-usage.ts	interfaceUsageReport	# lists installed peeks under the interface they name, written old or new (canonicalInterface)
-*	code	server/src/cli/interface-usage.ts	readProposal	# a proposal keyed by the canonical name (an old name read as its new one); one interface written twice refused
-*	code	server/src/services/minutes.ts	typesImplementing	# the types in force claiming bundle / counterpart: the まとまり kinds a meeting may be filed under
+*	code	server/src/services/minutes.ts	typesImplementing	# the types in force claiming bundle / actor: the まとまり kinds a meeting may be filed under
 *	code	server/src/services/record-engine/act.ts	prepare	# an action's record links: a target fits an interface link when its type claims the interface
 *	code	server/src/services/record-engine/bundle-place.ts	followLinkRefusal	# a parent link's refusal names the interface by its label (interfaceDef)
 *	code	server/src/services/record-engine/bundle-place.ts	parentFits	# a place_follows parent fits its link when its type claims the link's interface
@@ -10,21 +8,17 @@
 *	code	server/src/services/record-engine/links.ts	interfaceLinkRefusal	# an interface link's BAD_LINK refusal names the interface by its label (interfaceDef)
 *	code	server/src/services/record-engine/migration-writer.ts	linkRows	# a migrated record's interface link takes only live records whose type claims the interface (else bad-link)
 *	code	server/src/services/record-engine/record-links.ts	recordLink	# linking a record later: the target fits an interface link when its type claims the interface
+*	code	server/src/services/records.ts	parseQuery	# a query's implements naming a retired interface is refused with the new name (interfaceNameProblem)
 *	code	server/src/services/records.ts	query	# POST /records/query { implements }: the types claiming the asked interface
-*	code	shared/core/interface-usage.ts	has	# a proposal keeps an interface when it has the canonical name
-*	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names made canonical
-*	code	shared/core/interface-usage.ts	interfaceInventoryLines	# code places listed under the interface's canonical name
-*	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under the canonical name
-*	code	shared/core/interface-usage.ts	interfaceWho	# a who-entry's interface named canonically
+*	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names as written
+*	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under their name
 *	code	shared/core/plugin-flow-declaration.ts	parseUi	# a plugin's ui.peek.implements must be an interface (isInterfaceName; the message lists interfaceNames)
 *	code	shared/core/record-types.ts	compareTypeDefinitions	# a new version that stops claiming an interface is a breaking change
-*	code	shared/core/record-types.ts	implementsInterface	# the accessor: a claim matches under its canonical name (old names read as new)
-*	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise under its canonical name
+*	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise by its name
+*	code	shared/core/record-types.ts	interfaceNameProblem	# the parser's refusal: a retired name (RETIRED_INTERFACE_NAMES) is answered with the name to write instead, anything else with the list
 *	code	shared/core/record-types.ts	interfaceProblems	# a definition keeps an interface's promise (fields, options, final states); against a proposal for interfaceImpact
-*	code	shared/core/record-types.ts	isInterfaceName	# the accessor: a name (or an old name) is an interface
 *	code	shared/core/record-types.ts	linkPersonOk	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
-*	code	shared/core/record-types.ts	misnamedFieldHint	# a field kept under the interface's old name written with its new one (actor_kind for counterpart_kind) is pointed out
-*	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a request
+*	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a work
 actor	code	client/shared/record-drop.ts	droppedRecordSummary	# a dropped record's summary lists its linked counterparts
 actor	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is called 相手 in the app's words
 actor	code	server/src/services/identities.ts	actorTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups), and which of them carry the mark 「自動でまとめる」
@@ -33,6 +27,8 @@ actor	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# simi
 actor	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
 actor	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
 actor	code	server/src/services/record-find.ts	sameActor	# a counterpart hub in 探す goes on from the other readable counterpart records of its identity
+actor	code	server/src/services/records.ts	liveActors	# POST /records/query { actor }: the start and its 名寄せ must be live, readable records of a type claiming actor
+actor	code	server/src/services/reply-context.ts	isCounterpart	# 返事の下調べ: the counterpart of a reply is a record the 連絡 links whose type claims actor (any link name)
 actor	code	shared/core/record-types.ts	autoMatchesIdentity	# whether a counterpart type's records are matched automatically (auto_match, else yes for the old spelling)
 actor	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: auto_match only on a type claiming counterpart
 actor	field	counterpart_kind	choice
@@ -86,6 +82,8 @@ bundle	code	server/src/services/record-find.ts	home	# 探す with nothing typed 
 bundle	code	server/src/services/record-find.ts	hubOf	# a 探す hub's summary counts the bundles one hop away and lists tasks / bundles as members
 bundle	code	server/src/services/record-find.ts	isHubType	# a bundle is a hub in 探す (its linked records summed up)
 bundle	code	server/src/services/records.ts	detailOf	# a 非公開 bundle's card names the private folder that is its 見える範囲
+bundle	code	server/src/services/reply-context.ts	gather	# 返事の下調べ: the counterpart's まとまり are the records of types claiming bundle that link it
+bundle	code	server/src/services/reply-context.ts	isBundle	# 返事の下調べ: the まとまり a 連絡 is filed under is a record it links whose type claims bundle
 bundle	code	server/src/services/viewers.ts	labels	# 見られる人 says 「『<案件>』の参加者」 for a private bundle
 bundle	field	owner	person
 bundle	field	purpose	text

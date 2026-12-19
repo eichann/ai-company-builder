@@ -160,7 +160,7 @@ describe("the company's grant", () => {
 describe("the operation's scope", () => {
   it("only the plugin's own types: another type's record is the same answer as a missing one", async () => {
     expect(await bridge(member, 'records.query', { type: 'task' })).toEqual(REFUSED)
-    expect(await bridge(member, 'records.query', { type: 'deal', implements: 'request' })).toEqual(REFUSED)
+    expect(await bridge(member, 'records.query', { type: 'deal', implements: 'work' })).toEqual(REFUSED)
     expect(await bridge(member, 'records.get', { recordId: task })).toEqual(REFUSED)
     expect(await bridge(member, 'records.get', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
     expect(await bridge(member, 'records.act', { recordId: task, action: 'complete', expectedVersion: 1 })).toEqual(REFUSED)

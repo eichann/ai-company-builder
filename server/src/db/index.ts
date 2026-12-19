@@ -2,7 +2,7 @@ import Database from 'better-sqlite3'
 import fs from 'fs'
 import { seedPermissionScopes } from '../adapters/sqlite/permission-store'
 import { migrateCompanyContents } from '../adapters/sqlite/record-contents'
-import { migrateCompanyBundleParts, migrateCompanyCoreInterfaceLinks, migrateCompanyDecisionVersion, migrateCompanyInteractionVersion, migrateCompanyOutsideTimes, migrateCompanyProjectVersion, migrateCompanyReplyRequestVersion, migrateCompanyTaskVersion } from '../adapters/sqlite/records'
+import { migrateCompanyBundleParts, migrateCompanyCoreInterfaceLinks, migrateCompanyDecisionVersion, migrateCompanyInteractionVersion, migrateCompanyOutsideTimes, migrateCompanyProjectVersion, migrateCompanyReplyRequestVersion, migrateCompanyRetiredInterfaceNames, migrateCompanyTaskVersion } from '../adapters/sqlite/records'
 import { DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../shared/core/core-types'
 import { APP_DB_PATH, DATA_DIR } from '../lib/config'
 import { agentSchema, migrateAgentEventSandbox, migrateSecondOpinionSetting } from './schema/agents'
@@ -14,7 +14,7 @@ import { connectorSchema, migrateConnectorProviders, migrateGooglePicker } from 
 import { contentStoreSchema } from './schema/content-store'
 import { fixedPayloadSchema, migrateFixedPayloads } from './schema/fixed-payloads'
 import { migrateNotificationsForUser, notificationSchema } from './schema/notifications'
-import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
+import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
 import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
 import { migrateAiAskedColumns, migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
@@ -58,7 +58,7 @@ export { migratePluginInstallKeyReference, migratePluginOperationCreates, migrat
 export { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
 export { migrateConnectorProviders } from './schema/connectors'
 export { migrateFixedPayloads } from './schema/fixed-payloads'
-export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundSendSources } from './schema/outbound-mail'
+export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources } from './schema/outbound-mail'
 export { migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
 export { migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
 export { migrateMemberAbsenceHistory, migrateMemberWorkSwitches } from './schema/tasks'
@@ -189,6 +189,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // Which Skill a consultation used, copied onto the AI's ledger entries and Drive puts (records.md "Which Skill").
   migrateSkillUseColumns(conn)
   migrateRecordTypeSources(conn)
+  // Stored definitions say the interfaces' current names (owner decision 2026-12-18: work / actor / artifact).
+  migrateRetiredInterfaceNames(conn)
   // Core types link to interfaces, `minutes` became `meeting` (records.md "Core interfaces").
   migrateCoreInterfaceLinks(conn)
   // Meeting version 2: the common outside time (records.md "Outside time").
@@ -207,6 +209,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // PDFs attached to outbound mail, per version (outbound-mail.md "Attachments").
   migrateOutboundAttachments(conn)
   migrateOutboundSendSources(conn)
+  // What the AI looked up for a draft (「返事の下調べ」), per version; never sent.
+  migrateOutboundBasis(conn)
   // Who reads a sent mail: the company's setting and each mail's 「やりとり」 (outbound-mail.md "Who reads a sent mail").
   migrateMailVisibility(conn)
   migrateRecordContents(conn)
@@ -320,6 +324,15 @@ export function migrateRecordContents(conn: Database.Database): void {
     const { moved } = migrateCompanyContents(conn, id, at)
     if (moved > 0 && conn === sqlite) logInfo('records', 'content store: texts moved', { moved, company: logId(id) })
   }
+}
+
+/**
+ * Every company's stored type definitions say the interfaces' current names (adapters/sqlite/records.ts
+ * `migrateCompanyRetiredInterfaceNames`): forward only, idempotent. Here because it runs an adapter (layering test).
+ */
+export function migrateRetiredInterfaceNames(conn: Database.Database): void {
+  // No log line of its own (the console ratchet): the rewrite is idempotent and its test says what it changes.
+  for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) migrateCompanyRetiredInterfaceNames(conn, id)
 }
 
 /**

@@ -206,6 +206,18 @@ describe('until someone chooses', () => {
     expect(asked.status).toBe(202)
     expect(audienceOf(asked.body.data.approval.id)).toBeNull()
   })
+
+  it('a first choice while the package is off the shelf is refused (its types are not known); nothing is stored', () => {
+    const find = services.pluginShelf.find
+    try {
+      services.pluginShelf.find = (co: string, plugin: string, v: string) => (plugin === P ? null : find(co, plugin, v))
+      expect(save(people('pa-member'))).toMatchObject({ ok: false, body: { code: 'PLUGIN_PACKAGE_NOT_ON_SHELF' } })
+      expect(chosenId()).toBeNull()
+      expect(linked().every(l => l.audience_id === null)).toBe(true)
+    } finally {
+      services.pluginShelf.find = find
+    }
+  })
 })
 
 describe('choosing', () => {

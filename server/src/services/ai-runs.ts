@@ -37,7 +37,8 @@ import type { PluginStepProcedurePin } from '../../shared/core/plugins'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { JOB_PC_STEP, isOccurrenceId, parseJobOccurrenceKinds } from '../../shared/core/jobs'
 import type { AiRunView } from '../../shared/types/ai-runs'
-import type { AgentStopPolicy, AgentStopToolKind } from '../../shared/types/agent-stop'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
+import { aiStopCovers } from '../../shared/core/agent-stop'
 import type { AiRunEventRow, AiRunOperationRow, AiRunRepository, AiRunRow } from '../ports/ai-runs'
 import type { RunSubject, RunSubjects } from '../ports/run-subjects'
 import type { Clock, IdGenerator } from '../ports/clock'
@@ -103,11 +104,10 @@ const RUN_WAITING = { error: '人の確認を待っています。「もう一�
  * (ai-turns.md). A running run's token is refused by the whole AI only (`runStopped`).
  * 503: a released app reads a claim's 5xx as 「今は無理」 (claims.ts → `unavailable`, tried again
  * later), where a 4xx would mark the record taken at that version; a record call's 5xx is a tool failure.
+ * The kinds are the one judgement's path `unattended-run` (shared/core/agent-stop.ts); a job's 「もう一度」 asks it too.
  */
-const STOPS_UNATTENDED_RUN: readonly AgentStopToolKind[] = ['write', 'web', 'mcp-external']
-/** The emergency stop in force covers a run with nobody present (the claim's check; a job's 「もう一度」 asks it too). */
 export function unattendedRunStopped(stop: AgentStopPolicy): boolean {
-  return stop.all || stop.tools.some(kind => STOPS_UNATTENDED_RUN.includes(kind))
+  return aiStopCovers(stop, 'unattended-run')
 }
 export const AI_RUN_STOPPED = {
   error: '管理者が AI の利用を一時停止しています。再開されるまで AI の番は進みません。', code: 'AI_STOPPED',
@@ -286,7 +286,7 @@ export function createAiRunService(deps: AiRunDeps) {
   /**
    * The claim of one subject's step (a record's, or a job occurrence's): one app instance wins; a re-claim
    * raises the generation. Refused (503 `AI_STOPPED`) while the emergency stop covers the member
-   * (`STOPS_UNATTENDED_RUN`), before anything is read; whose turn it is and what it is pinned to is the
+   * (`aiStopCovers` path `unattended-run`), before anything is read; whose turn it is and what it is pinned to is the
    * subject's (`subjects.resolve`), and the subject takes the run in the same transaction (`claimed`).
    */
   async function claimSubject(
@@ -398,7 +398,7 @@ export function createAiRunService(deps: AiRunDeps) {
      * Whether the step is the member's 「AI の番」 and what it is pinned to is the subject's
      * (`subjects.resolve`: a core step, or a business plugin's step `<pluginId>__<step>` at its
      * state, running the procedure its work is pinned to).
-     * Refused (503 `AI_STOPPED`) while the emergency stop covers the member (`STOPS_UNATTENDED_RUN`).
+     * Refused (503 `AI_STOPPED`) while the emergency stop covers the member (`aiStopCovers` path `unattended-run`).
      */
     async claim(member: Member, body: unknown, appBuild?: string | null): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
       if (!isObj(body)) return refuse('bad-request', 'Body must be a JSON object')
@@ -661,7 +661,7 @@ export function createAiRunService(deps: AiRunDeps) {
     writeFence(member: Member, run: { id: string; generation: number }): Refusal | null {
       const row = repo(member.companyId).byId(run.id)
       if (!row || row.userId !== member.userId || !held(row, run.generation, clock.nowMs())) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
-      if (deps.aiStops(member).all) return refuse('forbidden', AI_RUN_STOPPED.error, { code: AI_RUN_STOPPED.code })
+      if (aiStopCovers(deps.aiStops(member), 'run-token')) return refuse('forbidden', AI_RUN_STOPPED.error, { code: AI_RUN_STOPPED.code })
       return null
     },
 
@@ -670,7 +670,7 @@ export function createAiRunService(deps: AiRunDeps) {
      * (record-ai-tokens). The run keeps that it was refused, once per generation (not once per call).
      */
     runStopped(member: Member, run?: { id: string; generation: number }): boolean {
-      if (!deps.aiStops(member).all) return false
+      if (!aiStopCovers(deps.aiStops(member), 'run-token')) return false
       if (run) {
         const r = repo(member.companyId)
         const row = r.byId(run.id)
@@ -695,7 +695,7 @@ export function createAiRunService(deps: AiRunDeps) {
         return subjects.routeRefusal ? subjects.routeRefusal(member, liveRun(run), route, params) : notInStep()
       }
       if (!run || run.userId !== member.userId) return null
-      return aiTurnRouteAllowed(run.step, route, params) ? null : notInStep()
+      return aiTurnRouteAllowed(run.step, route, params, run.subject.id) ? null : notInStep()
     },
 
     /**

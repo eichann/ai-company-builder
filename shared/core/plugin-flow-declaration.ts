@@ -22,7 +22,7 @@
  * ui:
  *   bridge: 1
  *   tab: { label: 番組, icon: FilmSlate, entry: ui/index.html }
- *   peek: { implements: request, state_group: mine }
+ *   peek: { implements: work, state_group: mine }
  *   record_sections:
  *     - { type: program_plan, label: 構成, entry: ui/plan.html }
  *   file_actions:                     # the file list's right-click menu (stage 4b A6)
@@ -47,7 +47,7 @@ import {
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { PLUGIN_FILE_KINDS } from './plugin-file-kinds'
 import { parseSettings } from './plugin-settings'
-import { interfaceNames, isInterfaceName, ONTOLOGY_NAME_RE } from './record-types'
+import { interfaceNameProblem, isInterfaceName, ONTOLOGY_NAME_RE } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** Top-level keys only a contract-2 business plugin may write. */
@@ -193,7 +193,7 @@ function parseUi(v: YamlValue | undefined, err: (m: string) => void): PluginUi |
     if (!isYamlMap(v.peek)) err('ui の peek は { implements, state_group } の形で書いてください')
     else {
       unknownKeys('ui の peek: ', v.peek, ['implements', 'state_group'], err, { entry: 'のぞき見は本体が描きます。出すものだけを書きます' })
-      if (typeof v.peek.implements !== 'string' || !isInterfaceName(v.peek.implements)) err(`ui の peek の implements は共通の型の名前です（${interfaceNames().join(' / ')}）`)
+      if (typeof v.peek.implements !== 'string' || !isInterfaceName(v.peek.implements)) err(`ui の peek の implements: ${interfaceNameProblem(v.peek.implements) ?? ''}`)
       if (typeof v.peek.state_group !== 'string' || !PLUGIN_PEEK_STATE_GROUPS.includes(v.peek.state_group)) err(`ui の peek の state_group は ${PLUGIN_PEEK_STATE_GROUPS.join(' / ')} です`)
       peek = { implements: String(v.peek.implements), stateGroup: String(v.peek.state_group) }
     }

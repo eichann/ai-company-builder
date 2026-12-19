@@ -179,7 +179,7 @@ describe('index: type definitions', () => {
     expect(kinds).toContain('type_version')
   })
 
-  it('an interface’s new name (work / actor / artifact) is taken like its old one, and both come back as written', () => {
+  it('an interface link takes the current name; a file still written with an old one is reported naming the new one, the last version stays', () => {
     const withLink = (version: number, iface: string) => DEAL_TYPE(version, '[open, won, lost, paused]').replace('links:\n', `links:\n  maker: { label: 作った人, interface: ${iface}, cardinality: one }\n`)
     const deal = () => {
       const types = service.types(owner('a'))
@@ -190,9 +190,11 @@ describe('index: type definitions', () => {
     expect(deal().versions).toEqual([1, 2])
     expect(deal().definition.links.maker).toMatchObject({ target: 'actor', targetIsInterface: true })
     push('a', { '.acb/types/deal.md': withLink(3, 'counterpart') })
-    expect(deal().versions).toEqual([1, 2, 3])
-    expect(deal().definition.links.maker).toMatchObject({ target: 'counterpart', targetIsInterface: true })
-    expect(source.forCompany('a').records.problems(50).filter(p => p.kind === 'invalid_type')).toEqual([])
+    expect(deal().versions).toEqual([1, 2])
+    expect(deal().definition.links.maker).toMatchObject({ target: 'actor', targetIsInterface: true })
+    const problems = source.forCompany('a').records.problems(50).filter(p => p.kind === 'invalid_type')
+    expect(problems.map(p => p.path)).toEqual(['.acb/types/deal.md'])
+    expect(problems[0].detail).toContain('「counterpart」は名前が「actor」に変わりました')
   })
 
   it('an additive change with a higher version is the new version; records keep theirs', () => {

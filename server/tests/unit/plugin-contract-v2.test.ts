@@ -90,7 +90,7 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     // A step may follow a core type (the meeting's minutes arriving).
     expect(m.steps.read_minutes).toMatchObject({ for: { type: 'meeting', state: 'received' }, start: 'ai_turn', procedure: { overridable: false } })
     expect(m.ui).toEqual({
-      bridge: 1, tab: { label: '案件', icon: 'Briefcase', entry: 'ui/index.html' }, peek: { implements: 'request', stateGroup: 'mine' },
+      bridge: 1, tab: { label: '案件', icon: 'Briefcase', entry: 'ui/index.html' }, peek: { implements: 'work', stateGroup: 'mine' },
       recordSections: [{ type: 'deal', label: '提案の材料', entry: 'ui/deal.html' }], fileActions: [],
     })
     expect(m.upgrade).toEqual({ from: '0.1.0', at: [{ type: 'deal', state: 'open' }] })

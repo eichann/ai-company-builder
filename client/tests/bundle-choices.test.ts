@@ -8,7 +8,7 @@ import { createTasksApi } from '../electron/features/tasks/ipc'
 const TYPES = [
   { name: 'project', label: 'プロジェクト', implements: ['bundle'], states: ['active', 'done'], final: ['done'], fields: { owner: { kind: 'person', source: 'server' } } },
   { name: 'deal', label: '案件', implements: ['bundle'], states: ['open', 'won'], final: ['won'], fields: { owner: { kind: 'person', source: 'server' } } },
-  { name: 'task', label: 'タスク', implements: ['request'], states: ['todo'], final: [], fields: {} },
+  { name: 'task', label: 'タスク', implements: ['work'], states: ['todo'], final: [], fields: {} },
 ]
 interface Row { id: string; type: string; title: string; state: string; fields: { owner?: string } }
 const row = (type: string, n: number, title: string, owner?: string, state = type === 'deal' ? 'open' : 'active'): Row => ({ id: `${type}-${String(n).padStart(6, '0')}`, type, title, state, fields: owner ? { owner } : {} })

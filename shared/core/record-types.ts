@@ -198,7 +198,7 @@ export interface ActionDef {
   /** Arguments; each names a server field of the same kind, which the action sets. */
   args: Record<string, FieldKind>
   /**
-   * For a type implementing `request`: the person field or argument whose
+   * For a type implementing `work`: the person field or argument whose
    * value becomes `next_actor` (whose turn it is next). A copy, not an expression.
    */
   handTo: string | null
@@ -508,9 +508,10 @@ export interface InterfaceDef {
  * 2026-11-01 night). Core types link to an interface, never to a business
  * plugin's type by name (`shared/core/core-types.ts`).
  *
- * Three were renamed on 2026-12-13 (design 「型の型の入れ替え：Work・Actor・Artifact」 §9): the old
- * names stay readable for good through `INTERFACE_ALIASES` — stored definitions, plugin files and
- * the wire keep the name they were written with, and the core types still say the old ones.
+ * Three were renamed on 2026-12-13 (design 「型の型の入れ替え：Work・Actor・Artifact」 §9) and the old names
+ * retired on 2026-12-18 (owner decision 「全部最新の型の型にする」): nothing reads `request` / `counterpart` /
+ * `prepared` as an interface any more — the parser refuses them naming the new one (`RETIRED_INTERFACE_NAMES`), and
+ * the server rewrote every stored definition once (`migrateRetiredInterfaceNames`).
  *
  * - `work` (was `request`) = 「仕事」, what 「あなたの番」 collects regardless of the type. Its
  *   `requested_by` stays in the promise; it is shown as 「始めた人」 (`fieldLabel`): work may be
@@ -522,7 +523,7 @@ export interface InterfaceDef {
  *   (`purpose`) and whether it is finished (final states).
  * - `actor` (was `counterpart`) = 「相手（人・法人）」: who the company deals with outside — a 顧客,
  *   a guest, a 受講企業, an applicant. Its display name is the record's title;
- *   `counterpart_kind` (the field keeps its name) says company or person; `domain` / `email` are
+ *   `counterpart_kind` (the field keeps its name: design §5-2) says company or person; `domain` / `email` are
  *   the keys later matching (名寄せ) uses (either may be empty).
  * - `outside_event` = 「外で起きたこと」 (owner decision 2026-11-01 「流れを測れる
  *   記録」): a record of something that happened outside ACB — a mail or call
@@ -562,44 +563,41 @@ export const INTERFACES: Record<string, InterfaceDef> = {
 }
 
 /**
- * Old interface names read as the new ones (design 2026-12-13 §9-2, Work / Actor / Artifact). Stored
- * definitions, plugin files and the wire keep the name they were written with; every question about an
- * interface goes through `canonicalInterface`, so this table and the keys of `INTERFACES` are the whole
- * rename — no caller changes. Both names work everywhere, in any file and on the wire (an app older than
- * this table is refused by the server's minimum app version, not served a translation). Never remove an
- * entry: an old name may come back in an old file at any time.
+ * The interface names retired on 2026-12-18 (owner decision 「全部最新の型の型にする」) and the name to write instead.
+ * **Nothing reads a definition through this table**: the parser refuses an old name with a sentence naming the new
+ * one (`interfaceNameProblem`), and the server's one-time migration of stored definitions
+ * (`migrateRetiredInterfaceNames`) rewrote them. An old name never means the new one anywhere.
  */
-export const INTERFACE_ALIASES: Record<string, string> = { request: 'work', counterpart: 'actor', prepared: 'artifact' }
+export const RETIRED_INTERFACE_NAMES: Readonly<Record<string, string>> = Object.freeze({ request: 'work', counterpart: 'actor', prepared: 'artifact' })
 
-/** The name interface `name` is kept under in `INTERFACES` (itself unless it is an old name). */
-export function canonicalInterface(name: string): string {
-  return Object.prototype.hasOwnProperty.call(INTERFACE_ALIASES, name) ? INTERFACE_ALIASES[name] : name
-}
-
-/** The old name interface `name` had before the rename (itself when it was not renamed): the alias table read backwards. */
-export function legacyInterfaceName(name: string): string {
-  const old = Object.keys(INTERFACE_ALIASES).find(k => INTERFACE_ALIASES[k] === name)
-  return old ?? name
+/**
+ * Why `name` is not an interface a definition may name, or null when it is one: a retired name says what to write
+ * instead; anything else lists the interfaces there are. `where` is how the sentence starts.
+ */
+export function interfaceNameProblem(name: unknown, where = '共通の型'): string | null {
+  if (isInterfaceName(name)) return null
+  const now = typeof name === 'string' && Object.prototype.hasOwnProperty.call(RETIRED_INTERFACE_NAMES, name) ? RETIRED_INTERFACE_NAMES[name] : null
+  if (now !== null) return `${where}「${String(name)}」は名前が「${now}」に変わりました。「${now}」と書いてください`
+  return `${where}「${String(name)}」はありません（${interfaceNames().join(' / ')}）`
 }
 
 /**
  * Whether a type claims interface `name` — **the one place code asks it** (records.md "Interface
  * inventory"). Every question about an interface goes through here, `interfaceDef`, `isInterfaceName`
- * and `interfaceNames` — never through an `implements` list or `INTERFACES` itself — so an old name read
- * as a new one (`INTERFACE_ALIASES`) works everywhere at once. The places that call them are listed in
+ * and `interfaceNames` — never through an `implements` list or `INTERFACES` itself — so a change of the
+ * set is a change in one place. The places that call them are listed in
  * `shared/core/interface-inventory.txt` (`server/tests/unit/interface-inventory.test.ts` fails on an
  * unlisted one and on any other read).
  */
 export function implementsInterface(def: { readonly implements?: readonly string[] } | null | undefined, name: string): boolean {
   const claimed = def?.implements
   if (claimed === undefined) return false
-  const wanted = canonicalInterface(name)
-  return claimed.some(i => canonicalInterface(i) === wanted)
+  return claimed.includes(name)
 }
 
 /**
  * Whether records of this type are matched automatically (名寄せ, design 2026-12-13 §9-5): its `auto_match` as
- * written, else true — a type claiming `actor` (or its old name `counterpart`) is matched unless it says
+ * written, else true — a type claiming `actor` is matched unless it says
  * `auto_match: false` (owner decision 2026-12-14). A type that is no `actor` never is. Whether two records are put
  * together is then `identity.ts` `autoMatchAllowed` — both sides marked.
  */
@@ -608,14 +606,14 @@ export function autoMatchesIdentity(def: Pick<TypeDefinition, 'implements' | 'au
   return def.autoMatch ?? true
 }
 
-/** Whether `name` is an interface of `INTERFACES`, under its name or an old one (the parser's and the plugin declarations' check). */
+/** Whether `name` is an interface of `INTERFACES` (the parser's and the plugin declarations' check; a retired name is none). */
 export function isInterfaceName(name: unknown): name is string {
-  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, canonicalInterface(name))
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, name)
 }
 
 /** Interface `name`'s promise (its label, fields…), or undefined for a name that is none. */
 export function interfaceDef(name: string): InterfaceDef | undefined {
-  return isInterfaceName(name) ? INTERFACES[canonicalInterface(name)] : undefined
+  return isInterfaceName(name) ? INTERFACES[name] : undefined
 }
 
 /** Every interface's name (the parser's messages). */
@@ -639,31 +637,31 @@ export function fieldLabel(def: Pick<TypeDefinition, 'implements' | 'fields'> | 
 }
 
 /**
- * A field kept under the interface's old name (`counterpart_kind`) written with its new one (`actor_kind`) by
- * mistake (agy review 2026-12-13 6-4): the hint, or ''. The fields keep their names; only the interface was renamed.
+ * A promised field written with the interface's own name in front of what follows the field's first word
+ * (`actor_kind` for actor's `counterpart_kind`, agy review 2026-12-13 6-4): the hint, or ''. The fields kept their
+ * names when the interfaces were renamed (design §5-2).
  */
-function misnamedFieldHint(key: string, fname: string, def: Pick<TypeDefinition, 'fields'>): string {
-  const old = legacyInterfaceName(key)
-  if (old === key || !fname.startsWith(`${old}_`)) return ''
-  const guessed = `${key}_${fname.slice(old.length + 1)}`
-  return Object.prototype.hasOwnProperty.call(def.fields, guessed) ? `（「${guessed}」ではなく「${fname}」です。共通の型の名前が変わっても、欄の名前は前のままです）` : ''
+function misnamedFieldHint(name: string, fname: string, def: Pick<TypeDefinition, 'fields'>): string {
+  const cut = fname.indexOf('_')
+  if (cut < 0) return ''
+  const guessed = `${name}_${fname.slice(cut + 1)}`
+  return guessed !== fname && Object.prototype.hasOwnProperty.call(def.fields, guessed) ? `（「${guessed}」ではなく「${fname}」です。共通の型の名前が変わっても、欄の名前は前のままです）` : ''
 }
 
 /**
  * Why a definition does not keep the promise of interface `name` (empty =
  * it does): the parser's check of `implements`. `interfaces`: the set to check
- * against — `INTERFACES` (through `interfaceDef`, old names included) unless a
+ * against — `INTERFACES` (through `interfaceDef`) unless a
  * proposed change is being weighed (`interfaceImpact`, `shared/core/interface-usage.ts`).
  */
 export function interfaceProblems(name: string, def: Pick<TypeDefinition, 'fields' | 'final'>, interfaces?: Readonly<Record<string, InterfaceDef>>): string[] {
-  const key = canonicalInterface(name)
-  const i = interfaces === undefined ? interfaceDef(name) : Object.prototype.hasOwnProperty.call(interfaces, key) ? interfaces[key] : undefined
+  const i = interfaces === undefined ? interfaceDef(name) : Object.prototype.hasOwnProperty.call(interfaces, name) ? interfaces[name] : undefined
   if (!i) return [`共通の型「${name}」はありません`]
   const out: string[] = []
   for (const [fname, kind] of Object.entries(i.fields)) {
     const f = def.fields[fname]
     if (!f || f.kind !== kind || f.source !== 'server') {
-      out.push(`共通の型「${name}」には欄「${fname}」（kind: ${kind}, source: server）が要ります${f ? '' : misnamedFieldHint(key, fname, def)}`)
+      out.push(`共通の型「${name}」には欄「${fname}」（kind: ${kind}, source: server）が要ります${f ? '' : misnamedFieldHint(name, fname, def)}`)
       continue
     }
     const need = i.options?.[fname]
@@ -787,7 +785,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       if (l.interface !== undefined) {
         // An interface target: any type implementing it. Named explicitly, so an unknown one is an error (a type target is only a label).
         if (l.target !== undefined) { err(`つながり「${lname}」には target か interface のどちらか一方を書いてください`); continue }
-        if (!isInterfaceName(l.interface)) { err(`つながり「${lname}」の interface「${String(l.interface)}」という共通の型はありません（${interfaceNames().join(' / ')}）`); continue }
+        if (!isInterfaceName(l.interface)) { err(interfaceNameProblem(l.interface, `つながり「${lname}」の interface の共通の型`) ?? ''); continue }
         target = l.interface
         toInterface = true
       } else {
@@ -877,20 +875,17 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
   if (!implementsRaw) err('implements は共通の型の名前の並びで書いてください')
   else {
     for (const i of implementsRaw) {
-      if (!isInterfaceName(i)) { err(`共通の型「${String(i)}」はありません（${interfaceNames().join(' / ')}）`); continue }
-      // One interface under its old and its new name (records.md "Interface names") would be claimed twice.
-      const twice = implementsList.find(j => j !== i && canonicalInterface(j) === canonicalInterface(i))
-      if (twice !== undefined) { err(`共通の型「${twice}」と「${String(i)}」は同じものです。どちらか1つにしてください`); continue }
+      if (!isInterfaceName(i)) { err(interfaceNameProblem(i) ?? ''); continue }
       implementsList.push(i)
       for (const problem of interfaceProblems(i, { fields, final })) err(problem)
     }
   }
 
   let autoMatch: boolean | undefined
-  // Present means said: an empty `auto_match:` is no answer (it would read as the old name's default).
+  // Present means said: an empty `auto_match:` is no answer (it would read as the default).
   if (raw.auto_match !== undefined) {
     if (typeof raw.auto_match !== 'boolean') err('auto_match は true か false で書いてください')
-    else if (!implementsInterface({ implements: implementsList }, 'actor')) err('auto_match（自動でまとめる印）は、共通の型 actor（もとの名前 counterpart）を持つ型だけに書けます')
+    else if (!implementsInterface({ implements: implementsList }, 'actor')) err('auto_match（自動でまとめる印）は、共通の型 actor を持つ型だけに書けます')
     else autoMatch = raw.auto_match
   }
 
@@ -975,7 +970,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       }
       let handTo: string | null = null
       if (a.hand_to !== undefined && a.hand_to !== null) {
-        if (!implementsInterface({ implements: implementsList }, 'work')) err(`操作「${aname}」の hand_to は共通の型 work（もとの名前 request）を持つ型だけに書けます`)
+        if (!implementsInterface({ implements: implementsList }, 'work')) err(`操作「${aname}」の hand_to は共通の型 work を持つ型だけに書けます`)
         else if (typeof a.hand_to !== 'string' || !(personFields.has(a.hand_to) || args[a.hand_to] === 'person')) err(`操作「${aname}」の hand_to は人の欄か人の引数の名前で書いてください`)
         else handTo = a.hand_to
       }
@@ -1112,7 +1107,7 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
   for (const [n, l] of Object.entries(prev.links)) {
     const m = next.links[n]
     if (!m) breaking.push(`つながり「${n}」を消す（名前を変える）`)
-    else if ((m.targetIsInterface ? canonicalInterface(m.target) !== canonicalInterface(l.target) : m.target !== l.target) || !!m.targetIsInterface !== !!l.targetIsInterface || m.cardinality !== l.cardinality) breaking.push(`つながり「${n}」の相手・数を変える`)
+    else if (m.target !== l.target || !!m.targetIsInterface !== !!l.targetIsInterface || m.cardinality !== l.cardinality) breaking.push(`つながり「${n}」の相手・数を変える`)
   }
   for (const s of prev.states) if (!next.states.includes(s)) breaking.push(`状態「${s}」を消す（名前を変える）`)
   for (const a of Object.keys(prev.actions)) if (!(a in next.actions)) breaking.push(`操作「${a}」を消す（名前を変える）`)

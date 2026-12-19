@@ -729,7 +729,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, importer: pluginImport, wire: connectorWire,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
-    aiStopped: companyId => agentStops.companyStopped(companyId),
+    aiStops: member => agentStops.policyFor(member),
     sameActor: (member, ids) => inboxLane.identities.sameActor(member, ids),
   })
 
@@ -863,6 +863,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
+    // A 相手 across 案件 (query `actor`): its 名寄せ as the caller sees it (the lane is built below, called only after construction).
+    sameActor: (member, ids, leaveOut) => inboxLane.identities.sameActor(member, ids, leaveOut),
   })
   // Execution runs of 「AI の番」 (S10b, records.md "Execution runs"): the server stores and checks; the AI runs on the PC.
   // What a run works on (ports/run-subjects.ts): records only today — a core step by aiTurnOf, a
@@ -1221,7 +1223,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       nowMs: () => shared.clock.nowMs(),
       maxRequestBytes: BROKER_MAX_REQUEST_MB * 1024 * 1024,
       headersTimeoutMs: BROKER_UPSTREAM_TIMEOUT_SECONDS * 1000,
-      companyStopped: agentStops.companyStopped,
+      aiStops: who => agentStops.policyFor(who),
       managedConnection: (companyId, userId, service, host) => plugins.relayPolicy(companyId, userId, service, host),
       personRelays: service => (service === 'google' ? googleRelay.relay : null),
     }),
@@ -1290,7 +1292,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     decisions,
     meetingOutputs,
     recordAiTokens: createRecordAiTokenService({
-      ...shared, tokenDigest: sha256TokenDigest, memberOf: access.memberOf, companyStopped: agentStops.companyStopped, runs: aiRuns,
+      ...shared, tokenDigest: sha256TokenDigest, memberOf: access.memberOf, aiStops: member => agentStops.policyFor(member), runs: aiRuns,
     }),
     accounts: shared.accounts,
     repoStore,

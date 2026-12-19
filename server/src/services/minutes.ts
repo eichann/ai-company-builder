@@ -23,7 +23,7 @@
  *   of theirs that their own discovery finds (the series' choice first).
  * - **まとまり** (`bundle`): candidates are found mechanically, whatever their
  *   type — outside attendees' email domains ↔ the `domain` of 相手 records
- *   (types implementing `counterpart`) that a まとまり links to; the meeting
+ *   (types implementing `actor`) that a まとまり links to; the meeting
  *   title ↔ まとまり titles. Linking one is an attendee's choice (it shows part of the
  *   meeting to the まとまり's department): never automatic (`linkBundle`). Nothing
  *   is written to the outside system here.
@@ -415,7 +415,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     // An attendee's domain stands for a 相手 only as automatic matching would take it (`autoMatchAllowed`, the address
     // being the marked side): a 相手 of a type without the mark 「自動でまとめる」 is never found by its domain alone
     // (design 2026-12-13 §9-5; identity.md "The mark").
-    const counterparts = [...typesImplementing(handle, 'counterpart')]
+    const counterparts = [...typesImplementing(handle, 'actor')]
       .filter(([, def]) => autoMatchAllowed({ marked: true }, { marked: autoMatchesIdentity(def) })).map(([name]) => name)
     if (externalDomains.length > 0 && counterparts.length > 0) {
       // The first 200 the member reads (cut after the read check: records.md "No leaks"; Codex review 2026-12-14).
@@ -438,12 +438,12 @@ export function createMinutesService(deps: MinutesServiceDeps) {
   }
 
   /**
-   * The まとまり's 相手: the first record it links to whose type implements `counterpart` and that
+   * The まとまり's 相手: the first record it links to whose type implements `actor` and that
    * the member reads, if any — one they cannot read does not exist for them (its id is never
    * answered nor linked by them; records.md "No leaks").
    */
   function counterpartOf(handle: CompanyData, reader: RecordReader, bundleId: string): string | null {
-    const counterparts = typesImplementing(handle, 'counterpart')
+    const counterparts = typesImplementing(handle, 'actor')
     const targets = handle.records.linksFrom([bundleId]).map(l => l.targetId).filter((t): t is string => !!t)
     const live = new Map(handle.records.byIds(targets).filter(r => r.removedAt === null && counterparts.has(r.type) && reader.record(r)).map(r => [r.id, r]))
     return targets.find(t => live.has(t)) ?? null

@@ -160,17 +160,15 @@ export function createAgentStopService(deps: AgentStopDeps) {
       return ok(view(member.companyId))
     },
 
-    /** The stop part of this member's policy: everyone's stops and their own, merged. */
-    policyFor(member: Member): AgentStopPolicy {
+    /**
+     * The stop part of this member's policy: everyone's stops and their own, merged. Every server path judges it with
+     * the one judgement (`shared/core/agent-stop.ts` `aiStopCovers`); nothing reads the stops another way.
+     */
+    policyFor(member: Pick<Member, 'companyId' | 'userId'>): AgentStopPolicy {
       const rows = agentStops.activeFor(member.companyId, member.userId)
       const all = rows.some(r => r.tool === null)
       const tools = AGENT_STOP_TOOL_KINDS.filter(kind => rows.some(r => r.tool === kind))
       return { all, tools }
-    },
-
-    /** A company-wide stop of the whole AI is in force (the key broker's relay refuses every call). */
-    companyStopped(companyId: string): boolean {
-      return agentStops.active(companyId).some(r => r.userId === null && r.tool === null)
     },
 
     /** The member's app said it follows the stop (X-ACB-Agent-Stop), with its build. */

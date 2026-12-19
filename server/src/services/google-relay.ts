@@ -23,6 +23,8 @@
  * Also the admin's settings (owner/admin) and the member's own view (records of their own calls).
  */
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { DRIVE_OWNER_FIELDS, GOOGLE_API_HOSTS, GOOGLE_SCOPE, googleCompanyFeatureOn, googleCompanySwitched } from '../../shared/core/google'
 import {
   GOOGLE_RELAY_CAP, GOOGLE_RELAY_OPERATIONS, GOOGLE_RELAY_REFUSALS_PER_DAY, GOOGLE_RELAY_SERVICES, GOOGLE_RELAY_SERVICE_FEATURE, RELAY_SHARED_DRIVES_MAX, RELAY_SHARED_DRIVE_NAME_MAX,
@@ -76,11 +78,20 @@ export interface GoogleRelayDeps {
   unavailable(companyId: string): Promise<GoogleUnavailableReason | null>
   isMember(companyId: string, userId: string): boolean
   /** The member's relayed calls counted for a day (the key broker's daily use, its own row per member). */
-  usage: { count(companyId: string, userId: string, day: string): number; add(companyId: string, userId: string, day: string): void }
+  usage: {
+    count(companyId: string, userId: string, day: string): number
+    add(companyId: string, userId: string, day: string): void
+    /** Give back one call counted for the day that never left (refused by the stop right before it was sent). */
+    release(companyId: string, userId: string, day: string): void
+  }
   /** The member's refused calls counted for a day (only for how many are recorded). */
   refusals: { count(companyId: string, userId: string, day: string): number; add(companyId: string, userId: string, day: string): void }
-  /** The company's AI emergency stop (M2, agent-stop.md); asked again right before the call leaves. */
-  companyStopped(companyId: string): boolean
+  /**
+   * The emergency stop in force for the member (the company's and their own, merged: `agentStops.policyFor`), judged
+   * by `aiStopCovers` (path `google-relay`, a write `google-relay-write`, which 書き込み stops too); asked before the body
+   * and again right before the call leaves.
+   */
+  aiStops(who: { companyId: string; userId: string }): AgentStopPolicy
   /** The caps' day of a moment (the key broker's: Japan by default). */
   dayOf(ms: number): string
   /** The relay's lines in the AI action log, newest first (one member, or everyone with null). */
@@ -272,9 +283,11 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       feature: GOOGLE_RELAY_SERVICE_FEATURE[service],
       operation: `${service}.owner`,
       recordedByCaller: true,
+      beforeSend: () => !aiStopped(who, true),
     })
     if (!looked.ok) {
       if (looked.kind === 'not-sent') {
+        if (aiStopped(who, true)) return out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, meta)
         if (looked.reason === 'scope-not-granted') {
           const r = notAllowed(service, `${w.thing}に書き込む前に、その${w.thing}が会社のものか確かめる許可が必要になりました。アプリの「設定 → Google」で「${w.feature}」の［許可する］を押してください（読むことはいまのままできます）。`)
           return out(r.status, r.code, r.message, meta)
@@ -298,6 +311,14 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
     return null
   }
 
+  /**
+   * The member's AI is stopped for this path now (asked again inside the Google client right before each request leaves).
+   * A write into a Sheet or Doc changes a file outside: its own path, which a stop of 書き込み covers too.
+   */
+  const aiStopped = (who: PersonRelayCall['who'], write: boolean) => write
+    ? aiStopCovers(deps.aiStops(who), 'google-relay-write')
+    : aiStopCovers(deps.aiStops(who), 'google-relay')
+
   type Out = (status: number, code: RelayErrorCode, message: string, extra?: Partial<PersonRelayResult>) => PersonRelayResult
   const out: Out = (status, code, message, extra = {}) => ({ status, body: new Uint8Array(0), refusal: { code, message }, bytesIn: 0, ...extra })
 
@@ -305,8 +326,8 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
    * The stops and the company's service switch, read fresh: asked before the body is read and
    * again right before the call leaves (a stop pressed while a large body arrives applies).
    */
-  function stopNow(who: PersonRelayCall['who'], service: GoogleRelayService, meta: Partial<PersonRelayResult>): { settings: GoogleRelaySettingsRow } | { refused: PersonRelayResult } {
-    if (deps.companyStopped(who.companyId)) return { refused: out(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', meta) }
+  function stopNow(who: PersonRelayCall['who'], service: GoogleRelayService, write: boolean, meta: Partial<PersonRelayResult>): { settings: GoogleRelaySettingsRow } | { refused: PersonRelayResult } {
+    if (aiStopped(who, write)) return { refused: out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, meta) }
     const connectors = connectorsOf(who.companyId)
     const settings = connectors.relaySettings()
     if (!settings) return { refused: out(403, 'ACB_GOOGLE_OFF', 'この会社では Google がつながっていません。管理者に確かめてください。', meta) }
@@ -354,9 +375,10 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       if (service === 'docs' && apiPath !== apiDecoded) return out(400, 'ACB_BAD_PATH', '宛先のパスの書き方が正しくありません。')
       const parsed = parseCall(service, call.method, apiDecoded)
       const meta = { host: GOOGLE_API_HOSTS[w.api], path: apiDecoded.slice(0, 200), ...(parsed.ok ? { operation: parsed.call.operation } : {}) }
+      const write = parsed.ok && parsed.call.write
 
       // 2. The admin's stops, the AI emergency stop and the company's service switch.
-      const first = stopNow(who, service, meta)
+      const first = stopNow(who, service, write, meta)
       if ('refused' in first) return first.refused
 
       // 3. What: a listed call, never a deletion; listed query parameters only.
@@ -412,7 +434,7 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       // 6. The stops again (the body may have taken a while), then the member's daily cap — one
       // count for every relay service together (counted before the call leaves, like the key
       // broker's caps).
-      const again = stopNow(who, service, { ...meta, bytesIn })
+      const again = stopNow(who, service, write, { ...meta, bytesIn })
       if ('refused' in again) return again.refused
       const day = deps.dayOf(clock.nowMs())
       const cap = capOf(again.settings)
@@ -421,7 +443,9 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       }
       deps.usage.add(who.companyId, who.userId, day)
 
-      // 7. Google, with this member's own permission (every Google switch is checked there first).
+      // 7. Google, with this member's own permission (every Google switch is checked there first). A stop seen right
+      // before the call leaves is remembered: released a moment later, the refusal still says so and gives the count back.
+      let stoppedAtSend = false
       const result = await google.request(who.companyId, who.userId, {
         api: w.api,
         method: call.method as 'GET' | 'POST' | 'PUT',
@@ -432,9 +456,18 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
         feature: GOOGLE_RELAY_SERVICE_FEATURE[service],
         operation: `${service}.${parsed.call.operation}`,
         recordedByCaller: true,
+        // A stop pressed while the member's access token is refreshed (or a retry waits) stops the call too.
+        beforeSend: () => {
+          stoppedAtSend = aiStopped(who, write)
+          return !stoppedAtSend
+        },
       })
       if (result.ok) return { status: result.status, body: resultBody(result), bytesIn, ...meta }
       if (result.kind === 'not-sent') {
+        if (stoppedAtSend || aiStopped(who, write)) {
+          deps.usage.release(who.companyId, who.userId, day)
+          return out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, { ...meta, bytesIn })
+        }
         const r = notSentRefusal(result.reason, service)
         return out(r.status, r.code, r.message, { ...meta, bytesIn })
       }
