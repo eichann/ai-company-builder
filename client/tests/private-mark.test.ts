@@ -40,6 +40,8 @@ test('印の無い相談を「読んでいない」とは言わない：非公�
 test('とまりの記録が読めない時は「分からない」（読んだのと同じに扱う）。PC の印が読めない時は、その人が読める非公開で決める', () => {
   const book = createPrivateMarkBook({ kept: broken, finishing: () => { throw new Error('x') } })
   assert.equal(book.markOf('co', 'pm-x', no), 'unknown')
+  assert.equal(createPrivateMarkBook({ kept: kept(['pm-x']), finishing: () => { throw new Error('x') } }).markOf('co', 'pm-x', no), 'read', 'the kept mark is read first')
+  assert.equal(book.saysRead('co', 'pm-x'), false, 'とまり\'s group keeps only what a source said')
   const keptOnly = createPrivateMarkBook({ kept: broken })
   assert.equal(keptOnly.markOf('co', 'pm-x', yes), 'unknown')
   assert.equal(keptOnly.markOf('co', 'pm-x', no), 'not-read')
@@ -59,8 +61,9 @@ test('言葉を相談から相談へ運ぶ道は1つ（moveWords）：運ぶ元�
 })
 
 /**
- * Where the mark may be set by hand, and where another consultation's memory is read — every other path that brings
- * words in goes through `moveWords` (a new one fails here). Each with its reason; the counts only go down.
+ * Where the mark may be set by hand, and where another consultation's memory is read: a new place that does either fails
+ * here. (It cannot see a path that moves words without saying so at all; those report to `moveWords` through
+ * `onConsultationRead`, private-carry-paths.test.ts.) Each with its reason; the counts only go down.
  */
 const MARKS_BY_HAND: Record<string, { carry: number; readOther: number }> = {
   // moveWords itself.

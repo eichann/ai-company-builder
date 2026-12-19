@@ -36,9 +36,9 @@ export interface PrivateMarkSources {
 
 export interface PrivateMarkBook {
   /**
-   * Whether a source says `conversationId` read a private folder (読んだ), for a record that keeps only what is known —
-   * とまり's group of a finishing. Its 分からない is decided where the words arrive: the finishing's own turn gets them
-   * from とまり through `moveWords`.
+   * Whether a source says `conversationId` read a private folder (読んだ; a source that cannot be read says nothing), for
+   * a record that keeps only what is known — とまり's group of a finishing. Its 分からない is decided where the words
+   * arrive: the finishing's own turn gets them from とまり through `moveWords`.
    */
   saysRead(companyId: string, conversationId: string): boolean
   /**
@@ -60,13 +60,13 @@ export function createPrivateMarkBook(sources: PrivateMarkSources = {}): Private
   function said(companyId: string | null, conversationId: string): 'read' | 'unsure' | null {
     const seen = inMemory(conversationId)
     if (seen && hasReadPrivate(seen)) return 'read'
-    if (companyId !== null && sources.finishing) {
-      // とまり's file did not read: as if it said so (asking costs a confirmation; not asking could copy private words out).
-      try { if (sources.finishing(companyId, conversationId)) return 'read' } catch { return 'unsure' }
-    }
     if (companyId !== null && sources.kept) {
       // A kept mark that cannot be read: not known — the member's own reach decides (markOf).
       try { if (sources.kept.read(companyId, conversationId).marked) return 'read' } catch { /* not known */ }
+    }
+    if (companyId !== null && sources.finishing) {
+      // とまり's file did not read: as if it said so (asking costs a confirmation; not asking could copy private words out).
+      try { if (sources.finishing(companyId, conversationId)) return 'read' } catch { return 'unsure' }
     }
     return null
   }
@@ -83,15 +83,12 @@ export function createPrivateMarkBook(sources: PrivateMarkSources = {}): Private
   }
 
   return {
-    saysRead: (companyId, conversationId) => said(companyId, conversationId) !== null,
+    saysRead: (companyId, conversationId) => said(companyId, conversationId) === 'read',
     markOf,
     moveWords(companyId, from, to, mayReadPrivate) {
-      const m = markOf(companyId, from, mayReadPrivate)
-      switch (m) {
-        case 'read':
-        case 'unknown': carryPrivateReads(to); return
-        case 'not-read': return
-      }
+      // Only 読んでいない keeps the mark back; anything else (a state added later too) carries it.
+      if (markOf(companyId, from, mayReadPrivate) === 'not-read') return
+      carryPrivateReads(to)
     },
   }
 }
