@@ -9,6 +9,7 @@ server/src/services/approval-access.ts record-read-boolean=2
 server/src/services/approvals.ts member-by-hand=2 record-read-boolean=13
 server/src/services/browser-frames.ts send-kind-judged=6
 server/src/services/bundle-kinds.ts record-read-boolean=1
+server/src/services/companies.ts member-by-hand=1
 server/src/services/decide-list.ts record-read-boolean=1
 server/src/services/decisions.ts record-read-boolean=4
 server/src/services/google-calendar.ts send-kind-judged=1
@@ -26,7 +27,7 @@ server/src/services/message-work.ts record-read-boolean=1
 server/src/services/minutes.ts member-by-hand=4 record-read-boolean=14
 server/src/services/notifications.ts member-by-hand=4 record-read-boolean=9
 server/src/services/outbound-mail.ts member-by-hand=4 record-read-boolean=7 send-kind-judged=5
-server/src/services/outside-works.ts member-by-hand=1 send-kind-judged=1
+server/src/services/outside-works.ts member-by-hand=2 send-kind-judged=1
 server/src/services/plugin-audience.ts member-by-hand=1 record-read-boolean=2
 server/src/services/plugin-calls.ts send-kind-judged=2
 server/src/services/plugin-import.ts record-read-boolean=2

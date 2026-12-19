@@ -8,6 +8,10 @@ import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { createAccessPolicy } from '../../src/services/access'
+import { createInvitationService } from '../../src/services/invitations'
+import { sqliteInvitationTokens } from '../../src/adapters/sqlite/invitations'
+import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import { sqliteCompanyRepository } from '../../src/adapters/sqlite/companies'
 import { parseRole, ROLES } from '../../shared/core/roles'
 
 const TS = '2026-12-19T00:00:00.000Z'
@@ -58,5 +62,19 @@ describe('前から保存されていた知らない役割', () => {
     expect(memberships.roleOf('a', 'u-old')).toBeNull()
     expect(memberships.listByCompany('a').map(m => m.user_id)).toEqual(['u-alice'])
     expect(createAccessPolicy(memberships).member('a', 'u-old')).toMatchObject({ ok: false, kind: 'not-found' })
+  })
+
+  it('知らない役割の招待では入れない（「メンバー」として読み替えない・招待は使わずに残す）', () => {
+    conn.exec('DROP TRIGGER invitations_role_known_insert')
+    addInvitation('i-old', 'guest')
+    const memberships = sqliteMembershipRepository(conn)
+    const service = createInvitationService({
+      invitationTokens: sqliteInvitationTokens(conn), companyData: sqliteCompanyData(conn), companies: sqliteCompanyRepository(conn), memberships,
+      accounts: {} as never, clock: { now: () => TS, nowMs: () => 0 }, ids: { newId: () => 'm-new', newToken: () => 't' },
+      trackReaderChange: (_c, _change, mutate) => mutate(),
+    })
+    expect(service.accept('u-new', 't-i-old')).toMatchObject({ ok: false, kind: 'bad-request' })
+    expect(memberships.roleOf('a', 'u-new')).toBeNull()
+    expect(conn.prepare("SELECT used_by FROM invitations WHERE id = 'i-old'").get()).toEqual({ used_by: null })
   })
 })

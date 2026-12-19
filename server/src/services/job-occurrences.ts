@@ -598,10 +598,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
   }
 
   /** The responsible person as a member now, or null (left the company). */
-  const memberOf = (companyId: string, userId: string) => {
-    const role = deps.roleOf(companyId, userId)
-    return role === null ? null : { companyId, userId, role }
-  }
+  const memberOf = (companyId: string, userId: string) => memberNow(deps.roleOf, companyId, userId)
 
   /**
    * Why an event occurrence run by the PC must not run (go on running) now, or null — its conditions (owner memo

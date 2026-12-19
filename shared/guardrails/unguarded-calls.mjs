@@ -126,6 +126,14 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
       return !!s && s.name === 'Member' && !!s.declarations?.some(d => rel(d.getSourceFile().fileName) === ACCESS_FILE)
     })
   }
+  // `{ companyId, userId, role }` whose type is inferred (handed to a Member later): exactly those three, the role a Role.
+  const looksLikeMember = node => {
+    const names = node.properties.map(p => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null))
+    if (names.length !== 3 || !['companyId', 'userId', 'role'].every(n => names.includes(n))) return false
+    const role = checker.getTypeAtLocation(node).getProperty('role')
+    const t = role && checker.getTypeOfSymbolAtLocation(role, node)
+    return !!t && (t.isUnion() ? t.types : [t]).every(x => x.isStringLiteral() && ['owner', 'admin', 'member'].includes(x.value))
+  }
   for (const sf of program.getSourceFiles()) {
     if (sf.isDeclarationFile || !inFile(sf.fileName)) continue
     const file = rel(sf.fileName)
@@ -163,7 +171,7 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
       if (sendCounted && ts.isCaseClause(node) && ts.isStringLiteralLike(node.expression) && SEND_WORDS_MAY_HAVE_LEFT.has(node.expression.text)
         && declaredAsSendFailure(node.parent.parent.expression)) add('send-kind-judged', node)
       // `{ companyId, userId, role }` made into services/access.ts's Member (a literal, a spread with another role).
-      if (memberCounted && ts.isObjectLiteralExpression(node) && isAccessMember(checker.getContextualType(node))) add('member-by-hand', node)
+      if (memberCounted && ts.isObjectLiteralExpression(node) && (isAccessMember(checker.getContextualType(node)) || looksLikeMember(node))) add('member-by-hand', node)
       ts.forEachChild(node, visit)
     }
     visit(sf)
