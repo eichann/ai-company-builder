@@ -123,7 +123,7 @@ const BEFORE_SENDING: readonly UpstreamFailure[] = ['private-address', 'dns', 't
 
 export type SlackStopReason =
   | 'operator-stopped' | 'not-configured' | 'off' | 'vault-off' | 'not-member'
-  | 'no-grant' | 'grant-revoked' | 'grant-stopped' | 'scope-not-granted' | 'feature-off' | 'no-bot' | 'bad-method' | 'bad-search'
+  | 'no-grant' | 'grant-revoked' | 'grant-stopped' | 'scope-not-granted' | 'feature-off' | 'no-bot' | 'bad-method' | 'bad-search' | 'call-not-allowed'
 
 export type SlackResult =
   | { ok: true; json: Record<string, unknown> }
@@ -151,6 +151,11 @@ export interface SlackCallRequest {
   write: boolean
   /** A short name for the record; never content. */
   operation: string
+  /**
+   * A write's last check, asked right before it leaves (after the token is opened, nothing awaited in between); false →
+   * nothing is sent (`not-sent`, `call-not-allowed`). outbound-mail.md "A send left half-done", approved-content.ts.
+   */
+  beforeSend?: () => boolean
 }
 
 export interface SlackClientDeps {
@@ -372,6 +377,7 @@ export function createSlackClient(deps: SlackClientDeps) {
         return result
       }
       const token = await deps.brokerVault.openConnector(grantSealContext('slack', companyId, stored.grantId), stored.sealed)
+      if (req.beforeSend && !req.beforeSend()) return notSent('call-not-allowed')
       const result = await call(companyId, userId, token, req)
       connectors.touchGrant('slack', userId, deps.clock.now())
       return result

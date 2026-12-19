@@ -51,6 +51,7 @@ import { cleanExportText } from './google-meetings'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { recordReader } from './record-access'
 import { actorGone, credentialGone } from './record-engine/types'
+import { logCode, safeLog, type SafeLog, logId, type LogSafeText } from '../lib/error-log'
 
 export interface GoogleDriveDeps {
   companyData: CompanyDataSource
@@ -67,7 +68,7 @@ export interface GoogleDriveDeps {
   /** The clock those waits run on (monotonic: never the server clock port, which a setting of the system's time moves). */
   wait: MonotonicWait
   /** Where the document checks' diagnostics go (default: console); never a file id, name, text or token. */
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** sha256 of bytes, lower-case hex (composition: node's crypto). */
   sha256(bytes: Uint8Array): string
   /** The membership now (a pick ticket's member must still be one when the page uses it). */
@@ -248,9 +249,9 @@ function multipart(boundaryId: string, metadata: unknown, mimeType: string, byte
 }
 
 /** A time Google answered, as it may appear in a log line: only an RFC 3339 UTC timestamp, else a fixed word. */
-function logStamp(v: string | null): string {
-  if (v === null) return 'unread'
-  return isLogStamp(v) ? v : 'unusual'
+function logStamp(v: string | null): LogSafeText {
+  if (v === null) return logCode('unread')
+  return isLogStamp(v) ? logId(v) : logCode('unusual')
 }
 const isLogStamp = (v: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/.test(v)
 
@@ -365,7 +366,7 @@ const DOC_CHANGED_WHILE_ASKING = '確かめてもらっている間に、Google 
 
 export function createGoogleDriveService(deps: GoogleDriveDeps) {
   const { companyData, google, clock, ids } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const handle = (companyId: string) => companyData.forCompany(companyId)
   const drive = (companyId: string, userId: string, req: Omit<GoogleRequest, 'api' | 'scope'>) =>
     google.request(companyId, userId, { api: 'drive', scope: GOOGLE_SCOPE.driveFile, ...req })
@@ -563,7 +564,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     if (row.mimeType !== DRIVE_DOC_MIME || row.state !== 'done' || !row.fileId) return
     type Step = 'no-upload-time' | 'export-failed' | 'export-differs' | 'no-revision' | 'still-settling' | 'not-me'
       | 'base-revision-gone' | 'revision-count' | 'file-unread' | 'file-not-me' | 'outside-window'
-    const drop = (step: Step, detail = '') => log.warn(`[google-drive] document baseline not kept: ${step}${detail}`)
+    type Detail = { reads?: number; revisions?: number; notTheMembers?: number; newestTheMembers?: boolean; new?: number; upload?: LogSafeText; file?: LogSafeText; newestRevision?: LogSafeText }
+    const drop = (step: Step, detail: Detail = {}) => log.warn('google-drive', 'document baseline not kept', { step: logCode(step), ...detail })
     const fileId = row.fileId
     const uploadMs = uploadedAt ? Date.parse(uploadedAt) : NaN
     if (!uploadedAt || Number.isNaN(uploadMs)) return drop('no-upload-time')
@@ -593,7 +595,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     let reads = 1
     for (;;) {
       if (reads >= DOC_BASELINE_MAX_READS || monoMs() + timing.gapMs - answeredAtMs > timing.budgetMs) {
-        return drop('still-settling', ` (reads: ${reads})`)
+        return drop('still-settling', { reads })
       }
       await sleepUntil(monoMs() + timing.gapMs)
       const again = await snapshot()
@@ -612,18 +614,18 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     // an update refuses any new revision), or, for a document continued after people's edits, read by the AI (and
     // confirmed by the member when someone else's). So an accepted colleague's revision stays accepted for later updates.
     const startAt = previousRevision !== null ? revisions.findIndex(r => r.id === previousRevision) : -1
-    if (previousRevision !== null && startAt < 0) return drop('base-revision-gone', ` (revisions: ${revisions.length})`)
+    if (previousRevision !== null && startAt < 0) return drop('base-revision-gone', { revisions: revisions.length })
     const foreign = revisions.slice(startAt + 1).filter(r => !r.me).length
-    if (foreign > 0) return drop('not-me', ` (revisions: ${revisions.length}, not the member's: ${foreign}, the newest the member's: ${revisions[revisions.length - 1].me})`)
+    if (foreign > 0) return drop('not-me', { revisions: revisions.length, notTheMembers: foreign, newestTheMembers: revisions[revisions.length - 1].me })
     const newest = revisions[revisions.length - 1]
     // (d) Exactly one new revision: ACB's upload. Post-import processing moves a time, it adds no revision (real Google).
     let fresh = revisions.length
     if (previousRevision !== null) {
       const at = revisions.findIndex(r => r.id === previousRevision)
-      if (at < 0) return drop('base-revision-gone', ` (revisions: ${revisions.length})`)
+      if (at < 0) return drop('base-revision-gone', { revisions: revisions.length })
       fresh = revisions.length - 1 - at
     }
-    if (fresh !== 1) return drop('revision-count', ` (revisions: ${revisions.length}, new: ${fresh})`)
+    if (fresh !== 1) return drop('revision-count', { revisions: revisions.length, new: fresh })
     if (!file.me) return drop('file-not-me')
     // (e) Both times after the upload answer and within the window (a time not in RFC 3339 UTC form is outside).
     const inWindow = (t: string | null) => {
@@ -631,7 +633,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       return !Number.isNaN(ms) && ms >= uploadMs && ms - uploadMs <= DOC_BASELINE_WINDOW_MS
     }
     if (!inWindow(file.at) || !inWindow(newest.at)) {
-      return drop('outside-window', ` upload=${logStamp(uploadedAt)} file=${logStamp(file.at)} newest-revision=${logStamp(newest.at)} revisions=${revisions.length}`)
+      return drop('outside-window', { upload: logStamp(uploadedAt), file: logStamp(file.at), newestRevision: logStamp(newest.at), revisions: revisions.length })
     }
     const baseline: DriveDocBaseline = { fingerprint: first, revision: newest.id as string, revisionAt: newest.at as string, at: uploadedAt }
     handle(companyId).googleDrive.setDocBaseline(row.id, baseline)
@@ -1505,7 +1507,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
             continued = 'confirmed'
           } else if (part !== 'none') {
             // Which part differed is logged (never the file, its text or names): what real Google does is still to confirm.
-            if (part !== null) log.warn(`[google-drive] document update refused: changed since the baseline (${part})`)
+            if (part !== null) log.warn('google-drive', 'document update refused: changed since the baseline', { part: logCode(part) })
             // Continuing a document people changed (owner decision 2026-11-14, option ア) is a consultation's: the AI read
             // it there, and a person can be asked there. A scheduled job's run (nobody reads for it, nobody to ask) and
             // anything else keep the refusal.

@@ -24,6 +24,7 @@ import type { Clock } from '../ports/clock'
 import type { PluginTrustFiles } from '../ports/plugin-trust'
 import type { Member } from './access'
 import { ok, type Outcome } from './outcome'
+import { logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface PluginTrustDeps {
   files: PluginTrustFiles
@@ -31,7 +32,7 @@ export interface PluginTrustDeps {
   clock: Pick<Clock, 'nowMs'>
   /** This server's public URL (lib/config.ts `publicUrl`), as the signed documents name it. */
   publicUrl: () => string
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const CACHE_MS = 5 * 60_000
@@ -40,7 +41,7 @@ const NOTE_EVERY_MS = 3_600_000
 interface Cached { key: string; served: ServedCompanyTrust; until: number }
 
 export function createPluginTrustService(deps: PluginTrustDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const cache = new Map<string, Cached>()
   const stamped = new Map<string, { stamp: string; served: ServedCompanyTrust | null; until: number }>()
   const noted = new Map<string, number>()
@@ -50,7 +51,9 @@ export function createPluginTrustService(deps: PluginTrustDeps) {
     const key = `${companyId}\0${text.replace(/\d+ h/, 'N h')}`
     if ((noted.get(key) ?? -Infinity) > now - NOTE_EVERY_MS) return
     noted.set(key, now)
-    log.warn(`[plugin-trust] company=${companyId}: ${text}`)
+    // The note's words are not printed (a file name under trust/ may be in it): GET /plugin-trust shows them.
+    const hours = /runs out in (\d+) h/.exec(text)
+    log.warn('plugin-trust', 'a note on the trust documents (GET /plugin-trust shows it)', { company: logId(companyId), hours: hours ? Number(hours[1]) : null })
   }
 
   /** What this company's members are handed now, or null when no `trust/` folder is set up. */

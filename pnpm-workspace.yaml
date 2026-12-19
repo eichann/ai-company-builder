@@ -3,6 +3,7 @@ packages:
   - 'server'
   - 'shared'
   - 'admin'
+  - 'plugin-kit'
 allowBuilds:
   better-sqlite3: true
   dugite: true

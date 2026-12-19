@@ -10,6 +10,7 @@ import { describe, expect, it, beforeAll } from 'vitest'
 import Database from 'better-sqlite3'
 import { Hono } from 'hono'
 import { requestLog, requestOperations, takeServerLoadCounters } from '../../src/lib/request-log'
+import { logLineText } from '../../src/lib/error-log'
 import { timeSqliteCalls } from '../../src/adapters/sqlite/timing'
 import { gitAsync } from '../../src/lib/git-exec'
 
@@ -38,7 +39,7 @@ async function call(path: string, headers: Record<string, string> = {}): Promise
 beforeAll(() => {
   timeSqliteCalls(requestOperations)
   db = new Database(':memory:')
-  app.use('*', requestLog(line => lines.push(line)))
+  app.use('*', requestLog((tag, head, fields) => lines.push(logLineText(tag, head, fields))))
   app.get('/slow-query', (c) => {
     const t0 = performance.now()
     db.prepare(SLOW_SQL).get()

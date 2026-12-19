@@ -10,6 +10,7 @@
  * gets the thread now and keeps nothing of it.
  */
 import type { SendFailureKind } from '../../shared/core/send-outcome'
+import type { ChatReplyToSend } from './approved-content'
 
 /** Where a thread is: the chat service's channel id and the thread's root message (opaque). */
 export interface ChatThreadRef {
@@ -67,6 +68,7 @@ export type ChatReplierAccount =
 
 export interface ChatSender {
   replierAccount(companyId: string, userId: string): Promise<ChatReplierAccount>
-  /** Posts `text` into the thread as the member, once; never retried. */
-  reply(companyId: string, userId: string, ref: ChatThreadRef, text: string): Promise<ChatSendResult>
+  /** Posts a reply built from approved content only (`approved-content.ts` `chatReplyToSend`: its thread and text) as the member, once; never retried. */
+  /** `beforeSend` (required): asked right before it leaves; false → nothing is posted (`not-sent`, `call-not-allowed`). */
+  reply(companyId: string, userId: string, reply: ChatReplyToSend, options: { beforeSend: () => boolean }): Promise<ChatSendResult>
 }

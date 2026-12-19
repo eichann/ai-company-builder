@@ -31,6 +31,7 @@ import type { ActivePlugin, PluginService } from './plugins'
 import { PLUGINS_FORBIDDEN, PLUGIN_NOT_FOUND } from './plugin-service-common'
 import { PROCEDURE_UNAVAILABLE } from './procedure-refusals'
 import { RECORDS_DISABLED } from './records'
+import { logCode, logId, logWarn } from '../lib/error-log'
 
 export const ACCESS_LOG_RETENTION_DAYS = 365
 const ACCESS_LOG_LIMIT = 200
@@ -161,7 +162,7 @@ function accountUnreadableText(d: PluginCallFailureDetails): string {
 
 /** One line for a failed call: ids and fixed words only (the details above), never what was read or sent. */
 function logFailure(companyId: string, pluginId: string, d: PluginCallFailureDetails) {
-  console.warn(`[plugins] ${d.reason} failed: company=${companyId} plugin=${pluginId} kind=${d.kind} status=${d.status ?? '-'} cause=${d.cause}`)
+  logWarn('plugins', 'a call failed', { stage: logCode(d.reason), company: logId(companyId), plugin: logId(pluginId), kind: logCode(d.kind), status: d.status ?? null, cause: logCode(d.cause) })
 }
 
 /** An entry without the fields its rules declare sensitive, lists' entries too (a work's reads: owner decision D3). */

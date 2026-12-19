@@ -43,7 +43,7 @@ import type { Clock } from '../ports/clock'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import { googleClientSealContext, grantSealContext, type BrokerVault } from './broker-vault'
 import { formWithSecrets, isPracticeKeyOf, secretNotYetSealed, withSecretHeader, type OpenedSecret } from '../ports/opened-secret'
-import { logError } from '../lib/error-log'
+import { logError, logId, logCode } from '../lib/error-log'
 import { readLimited } from '../lib/read-limited'
 
 const HEADERS_TIMEOUT_MS = 30_000
@@ -620,7 +620,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           continue
         }
         const googleReason = googleReasonOf(parseJson(bytes))
-        logError('google', 'call refused', undefined, { companyId, operation: req.operation, status, reason: googleReason ?? 'none' })
+        logError('google', 'call refused', undefined, { companyId: logId(companyId), operation: logCode(req.operation), status, reason: logCode(googleReason ?? 'none') })
         const why = googleReason ? { googleReason } : {}
         if (isRateLimited(status, googleReason)) return { ok: false, kind: 'rate-limited', reason: 'rate-limited', status, ...why }
         if (status >= 500) return { ok: false, kind: 'server-error', reason: 'server-error', status, ...why }
@@ -712,7 +712,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           const googleReason = googleReasonOf(json)
           // Google's short code is the only way to see in production why a call was refused: the action
           // log keeps the operation and status, the message is never kept (it can quote a file's name).
-          logError('google', 'call refused', undefined, { companyId, operation: req.operation, status, reason: googleReason ?? 'none' })
+          logError('google', 'call refused', undefined, { companyId: logId(companyId), operation: logCode(req.operation), status, reason: logCode(googleReason ?? 'none') })
           if (isRateLimited(status, googleReason)) {
             failure = { ok: false, kind: 'rate-limited', reason: 'rate-limited', status, ...(googleReason ? { googleReason } : {}) }
             const ra = Number(sent.response.headers.find(([n]) => n === 'retry-after')?.[1])
