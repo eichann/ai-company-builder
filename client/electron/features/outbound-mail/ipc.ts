@@ -30,6 +30,7 @@ import {
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
+import { appLog } from '../../app-log'
 
 export interface OutboundMailDeps {
   baseUrl: () => string
@@ -58,7 +59,7 @@ type Data = { draft?: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: 
 
 export function createOutboundMailApi(deps: OutboundMailDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   /**
    * 「開いて確かめる」: the bytes the server will send, fetched with the session, checked (a PDF whose

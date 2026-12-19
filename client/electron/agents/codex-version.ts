@@ -4,6 +4,7 @@
  * CLI is remembered per path for the app run; a failing one is asked again
  * next time (the member may have updated it meanwhile).
  */
+import { logId, logWarn } from '../app-log'
 import { AGENTS } from '../../shared/agents/registry'
 import { checkCodexVersion, type CliVersionCheck } from '../../shared/agents/cli-version'
 import { findCodex } from './codex-rpc'
@@ -38,6 +39,6 @@ export const checkInstalledCodex: CodexVersionCheck = async env => {
   if (passed.has(cli)) return { ok: true }
   const result = checkCodexVersion(await readCliVersionOutput(cli, env), floor)
   if (result.ok) passed.add(cli)
-  else console.warn(`[codex] CLI below the version floor ${floor}: ${result.version ? result.version.join('.') : 'unknown'}`)
+  else logWarn('codex', 'CLI below the version floor', { floor: logId(String(floor)), version: logId(result.version ? result.version.join('.') : 'unknown') })
   return result
 }

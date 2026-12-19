@@ -5,6 +5,7 @@
 // content). Sending to the server (batched, kept on disk while offline) is
 // a `sink`: services/agent-event-sender.ts.
 
+import { appLog, logErrorName, logWarn } from '../app-log'
 import type { AgentToolEvent, ToolTarget } from '../../shared/agent-events'
 
 export interface AgentEventSink {
@@ -59,7 +60,7 @@ export function formatAgentEvent(event: AgentToolEvent): string {
 
 export function createAgentEventRecorder(options: AgentEventRecorderOptions = {}): AgentEventRecorder {
   const capacity = options.capacity ?? 500
-  const log = options.log ?? (line => console.log(line))
+  const log = options.log ?? (line => appLog.log(line))
   const sinks = options.sinks ?? []
   const ring: AgentToolEvent[] = []
   const paths = { home: options.home, appDataDirs: options.appDataDirs }
@@ -72,13 +73,13 @@ export function createAgentEventRecorder(options: AgentEventRecorderOptions = {}
         log(formatAgentEvent(event))
         for (const sink of sinks) sink.add(event)
       } catch (error) {
-        if (!warned) { warned = true; console.warn('[agent-events] recording failed:', error instanceof Error ? error.message : 'unknown') }
+        if (!warned) { warned = true; logWarn('agent-events', 'recording failed', { error: logErrorName(error) }) }
       }
     },
     turnEnded() {
       for (const sink of sinks) {
         try { sink.turnEnded?.() } catch (error) {
-          if (!warned) { warned = true; console.warn('[agent-events] turn end failed:', error instanceof Error ? error.message : 'unknown') }
+          if (!warned) { warned = true; logWarn('agent-events', 'turn end failed', { error: logErrorName(error) }) }
         }
       }
     },

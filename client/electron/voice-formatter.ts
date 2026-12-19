@@ -2,6 +2,7 @@ import type { AuthMode } from '../shared/agent'
 import { isAgentId, type AgentId } from '../shared/agents/registry'
 import { oneShotUnavailable, runOneShotText, type OneShotTextRequest } from './agents/registry'
 import { VOICE_MESSAGES, VOICE_SYSTEM_PROMPT } from './voice-polisher'
+import { logCode, logId, logInfo } from './app-log'
 
 export type VoiceFormatter = (text: string, signal: AbortSignal) => Promise<string>
 export interface VoiceFormatterConfig {
@@ -24,7 +25,7 @@ export function createVoiceFormatter(config: VoiceFormatterConfig, adapter: Voic
   return async (text, signal) => {
     if (signal.aborted) throw new Error('キャンセルしました')
     if (snapshot.aiAllowed && !snapshot.aiAllowed()) {
-      console.info('[voice] the AI is stopped by an administrator; using the transcript as is')
+      logInfo('voice', 'the AI is stopped by an administrator; using the transcript as is')
       return text
     }
     const controller = new AbortController()
@@ -45,7 +46,7 @@ export function createVoiceFormatter(config: VoiceFormatterConfig, adapter: Voic
         job: 'voice', system: snapshot.systemPrompt, input: { transcript: text }, signal: controller.signal, host,
         timeoutMs: 60_000, maxOutputTokens: 4096, cliMessages: VOICE_MESSAGES,
         truncatedMessage: '整形結果が長すぎます。原文をご確認ください',
-        onMetrics: metrics => console.info(`[voice] ${agent} formatting`, metrics),
+        onMetrics: metrics => logInfo('voice', 'formatting', { agent: logCode(agent), model: logId(metrics.model), setupMs: metrics.setupMs, generationMs: metrics.generationMs, inputTokens: metrics.inputTokens, outputTokens: metrics.outputTokens }),
       })
       if (controller.signal.aborted) throw new Error('キャンセルしました')
       if (!result.trim() || result.length > 100_000) throw new Error('有効な整形結果を取得できませんでした。原文をご確認ください')
@@ -58,7 +59,7 @@ export function createVoiceFormatter(config: VoiceFormatterConfig, adapter: Voic
       clearTimeout(timer)
       signal.removeEventListener('abort', cancel)
       // Never log dictation content, results or credentials.
-      console.info('[voice] formatting finished', { provider: snapshot.authMode, durationMs: Date.now() - startedAt, success })
+      logInfo('voice', 'formatting finished', { provider: logCode(snapshot.authMode), durationMs: Date.now() - startedAt, success })
     }
   }
 }

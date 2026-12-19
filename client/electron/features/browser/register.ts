@@ -15,6 +15,7 @@ import { buildAiSwitch, type BrowserAiSwitch } from './ai-switch'
 import type { CarriedCombination } from './combination'
 import type { BrowserPreviewRequest, BrowserPreviewResult } from './preview'
 import type { BrowserApiAnswer } from './runner'
+import { appLog } from '../../app-log'
 
 export interface BrowserRegistrationRequest {
   companyId: string
@@ -116,7 +117,7 @@ export async function registerBrowserPlan(request: BrowserRegistrationRequest, d
     ...(request.conversationId ? { conversationId: request.conversationId } : {}),
   }).catch((): BrowserApiAnswer => ({ kind: 'no-answer' }))
   if (answer.kind === 'refused') {
-    (deps.log ?? console).warn(`[browser] the server did not take a plan (${answer.code ?? 'no code'})`)
+    (deps.log ?? appLog).warn(`[browser] the server did not take a plan (${answer.code ?? 'no code'})`)
     return notMade('refused')
   }
   if (answer.kind !== 'ok') return notMade('failed')

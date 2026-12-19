@@ -7,6 +7,7 @@ import { isWorkSwitch } from '../../../../shared/core/work-switches'
 import type { MyWorkSwitches } from '../../../../shared/types/work-switches'
 import { WORK_SWITCHES_OFFLINE_TEXT, type WorkSwitchesFailure, type WorkSwitchesResult } from '../../../shared/work-switches'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface WorkSwitchesDeps {
   baseUrl: () => string
@@ -27,7 +28,7 @@ type Answer = { status: number; json: Record<string, unknown> | null }
 
 export function createWorkSwitchesApi(deps: WorkSwitchesDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function call(companyId: string, method: 'GET' | 'PUT', body?: unknown): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')

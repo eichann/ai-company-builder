@@ -28,6 +28,7 @@
  * started under (its cookies); an answer that arrives after a sign-out or another sign-in changes nothing kept and
  * tells no listener, and a refresh joins only a request of the same sign-in.
  */
+import { appLog } from '../app-log'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseAgentSandboxSettings } from '../../../shared/core/agent-sandbox'
@@ -171,7 +172,7 @@ export function createAgentPolicyStore(deps: AgentPolicyStoreDeps): AgentPolicyS
   const inflight = new Map<string, Promise<AgentPolicy | undefined>>()
   /** `${user}\0${company}` → the last stop received (undefined: an answer without one). */
   const stops = new Map<string, AgentStopPolicy | undefined>()
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const doFetch = deps.fetch ?? fetch
   const listeners: Array<(companyId: string, stop: AgentStopPolicy | undefined) => void> = []
   const policyListeners: Array<(companyId: string, policy: AgentPolicy) => void> = []

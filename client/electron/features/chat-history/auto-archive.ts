@@ -16,6 +16,7 @@
 import type { ChatSession } from '../../../shared/chat-history'
 import { isAppStarted } from '../../../shared/chat-history-summary'
 import { keepsItselfLive } from '../../chat-history-archive'
+import { appLog } from '../../app-log'
 
 export const APP_STARTED_AFTER_MS = 10_000
 export const MEMBER_UNTOUCHED_MS = 14 * 24 * 60 * 60_000
@@ -83,7 +84,7 @@ const realTimers: Timers = {
 export function createAutoArchive(deps: AutoArchiveDeps) {
   const now = deps.now ?? Date.now
   const timers = deps.timers ?? realTimers
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   // `<sender>:<pane>` → what that pane's tabs hold; `<sender>` → its page (a reload makes a new page: its old panes go).
   const holders = new Map<string, Holder>()
   const pages = new Map<string, string>()

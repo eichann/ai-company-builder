@@ -24,6 +24,7 @@ import { driveAddressVideoId, driveVideoViewUrl } from '../../../shared/doc-driv
 import type { DocViewBounds, DocViewEvent } from '../../../shared/doc-frame'
 import type { KeyInput } from '../../../shared/commands/define'
 import { drivePlayerPage, PLAYER_BAR, PLAYER_PAGE_CSP } from './player-page'
+import { appLog } from '../../app-log'
 
 /**
  * Where the document lays out its first element embedding a Drive id main asked about (the view's own DIP).
@@ -148,7 +149,7 @@ interface ViewPlayers {
 export function createDrivePlayers(deps: DrivePlayersDeps) {
   const newToken = deps.newToken ?? (() => randomBytes(16).toString('hex'))
   const later = deps.later ?? ((fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer) })
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const now = deps.now ?? Date.now
   const views = new Map<number, ViewPlayers>()
   /** Token → its player (the scheme's requests). */

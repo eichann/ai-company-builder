@@ -8,6 +8,7 @@ import { isRecordSwitch, isRecordSwitchValue } from '../../../../shared/core/rec
 import type { MyRecordSwitches } from '../../../../shared/types/record-switches'
 import { RECORD_SWITCHES_OFFLINE_TEXT, RECORD_SWITCHES_UNSUPPORTED_TEXT, type RecordSwitchesFailure, type RecordSwitchesResult } from '../../../shared/record-switches'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface RecordSwitchesDeps {
   baseUrl: () => string
@@ -39,7 +40,7 @@ const isSwitches = (data: unknown): data is MyRecordSwitches => {
 
 export function createRecordSwitchesApi(deps: RecordSwitchesDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function call(companyId: string, method: 'GET' | 'PUT', body?: unknown): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')

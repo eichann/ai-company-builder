@@ -6,6 +6,7 @@ import { SUGGESTION_WAIT_MS, normalizeSuggestion } from '../shared/prompt-sugges
 import { TURN_STOPPED_PART_TYPE, type TurnStopReason } from '../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../shared/agent-stop'
 import { relayMessageId, relaySteerPartId, type RelayMark, type RelaySteerStatus } from '../shared/relay'
+import { logError, logInfo } from './app-log'
 
 interface Turn {
   steering: ReturnType<typeof createTurnSteering>
@@ -83,7 +84,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       turn.inject?.push({ type: TURN_STOPPED_PART_TYPE, data: { reason }, transient: true })
     } catch { /* stream already over */ }
     if (turn.info.appSessionId) {
-      try { hooks.cancelInteractions?.(turn.info.appSessionId) } catch (error) { console.warn('[chat-server] cancelling pending questions failed:', error instanceof Error ? error.message : 'unknown') }
+      try { hooks.cancelInteractions?.(turn.info.appSessionId) } catch (error) { logError('chat-server', 'cancelling pending questions failed', error) }
     }
     turn.controller.abort(reason)
   }
@@ -123,7 +124,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
         steering: turn.steering as TurnSteering,
         onPromptSuggestion: suggestion ? (value: string | null) => {
           // Content stays out of the log; whether one came is what we need.
-          console.log(`[chat-server] Prompt suggestion: ${normalizeSuggestion(value) ? 'received' : 'none from the CLI'}`)
+          logInfo('chat-server', 'prompt suggestion', { received: normalizeSuggestion(value) !== null })
           suggestion.settle(normalizeSuggestion(value))
           clearTimeout(timer)
         } : undefined,
@@ -135,7 +136,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
           if (outcome === 'failed') { suggestion.settle(null); return }
           clearTimeout(timer)
           timer = setTimeout(() => {
-            console.log('[chat-server] Prompt suggestion: none (timed out)')
+            logInfo('chat-server', 'prompt suggestion: none (timed out)')
             suggestion.settle(null)
           }, waitMs)
           timer.unref?.()
@@ -161,7 +162,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
           requestSignal.removeEventListener('abort', follow)
           const id = info.appSessionId
           if (id && hooks.responseEnded && !isRunning(id)) {
-            try { hooks.responseEnded(id) } catch (error) { console.warn('[chat-server] a turn\'s end listener failed:', error instanceof Error ? error.message : 'unknown') }
+            try { hooks.responseEnded(id) } catch (error) { logError('chat-server', 'a turn\'s end listener failed', error) }
           }
         },
       }

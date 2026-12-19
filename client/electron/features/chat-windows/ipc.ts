@@ -19,6 +19,7 @@ import {
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard, WindowPort } from '../ports'
 import { createChatWindowRegistry } from './registry'
+import { appLog } from '../../app-log'
 
 /** What the shell does with windows (electron-adapter.ts `createChatWindowHost`). */
 export interface ChatWindowHost {
@@ -96,7 +97,7 @@ export interface ChatWindows {
 
 const MAIN_ONLY = 'この操作はメインの画面からだけできます。'
 
-export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainWindow, mainWindow, focusMainWindow, files, log = console, onWindowStatus, onWindowClosed }: ChatWindowsDeps): ChatWindows {
+export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainWindow, mainWindow, focusMainWindow, files, log = appLog, onWindowStatus, onWindowClosed }: ChatWindowsDeps): ChatWindows {
   const registry = createChatWindowRegistry()
   const broadcast = (closed?: { companyId: string; sessionId: string }) =>
     mainWindow.send('chatWindow:changed', { windows: registry.list(), ...(closed ? { closed } : {}) })

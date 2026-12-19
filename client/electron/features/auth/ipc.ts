@@ -10,6 +10,7 @@
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { Session } from '../../services/session'
 import { pinAccount, stillCurrent, type AccountPin } from '../../account-scope'
+import { logError, logWarn } from '../../app-log'
 
 export interface AuthDeps {
   session: Session
@@ -107,7 +108,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
       // token, and the renderer learns who is signed in from auth:getSession.
       return { success: true }
     } catch (error) {
-      console.error('Sign up error:', error)
+      logError('auth', 'sign-up failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -118,7 +119,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
     const asked = pinAccount(source)
     // The screen names the server it showed: none, anything saved since, or not a string sends nothing.
     if (!sameServer(server, target)) {
-      console.warn('[auth] sign-in refused: the server on screen is not this computer\'s server')
+      logWarn('auth', 'sign-in refused: the server on screen is not this computer\'s server')
       return { success: false, error: AUTH_SERVER_CHANGED }
     }
     try {
@@ -147,7 +148,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
       // token (`token`), which stays in main with the cookies.
       return { success: true }
     } catch (error) {
-      console.error('Sign in error:', error)
+      logError('auth', 'sign-in failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -167,7 +168,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
       })
       return { success: true }
     } catch (error) {
-      console.error('Sign out error:', error)
+      logError('auth', 'sign-out failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     } finally {
       session.clear()
@@ -199,13 +200,13 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
         // Only for the cookies this request carried (a sign-in meanwhile replaced them).
         if (typeof data.data.id === 'string' && session.cookies() === cookies) {
           session.setUserId(data.data.id)
-          try { onSignedIn?.(data.data.id, typeof data.data.email === 'string' ? data.data.email : null) } catch (error) { console.warn('[auth] after sign-in:', error instanceof Error ? error.message : 'unknown') }
+          try { onSignedIn?.(data.data.id, typeof data.data.email === 'string' ? data.data.email : null) } catch (error) { logError('auth', 'after sign-in failed', error) }
         }
         return { success: true, user: data.data }
       }
       return { success: false, user: null }
     } catch (error) {
-      console.error('Get session error:', error)
+      logError('auth', 'reading the session failed', error)
       return { success: false, user: null }
     }
   })
@@ -225,7 +226,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
       }
       return data
     } catch (error) {
-      console.error('Get companies error:', error)
+      logError('auth', 'listing companies failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -247,7 +248,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
       }
       return data
     } catch (error) {
-      console.error('Create company error:', error)
+      logError('auth', 'creating a company failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -266,7 +267,7 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
       }
       return data
     } catch (error) {
-      console.error('Get departments error:', error)
+      logError('auth', 'listing departments failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })

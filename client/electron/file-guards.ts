@@ -10,6 +10,7 @@ import path from 'path'
 import { notDownloadedUserMessage } from '../shared/sparse-paths'
 import { isTempSaveFile } from '../shared/temp-save-file'
 import { notDownloadedFolderFor } from './sync/not-downloaded'
+import { logWarn } from './app-log'
 
 /**
  * Refuse an app file operation that would create or change something inside
@@ -20,7 +21,7 @@ import { notDownloadedFolderFor } from './sync/not-downloaded'
 export function notDownloadedRefusal(absPath: string): string | null {
   const folder = notDownloadedFolderFor(absPath)
   if (folder !== null) {
-    console.warn(`[fs] Refused a write into a folder that is not downloaded: ${absPath}`)
+    logWarn('fs', 'refused a write into a folder that is not downloaded')
     return notDownloadedUserMessage(folder.normalize('NFC'))
   }
   return null

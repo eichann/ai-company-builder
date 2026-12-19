@@ -1,3 +1,4 @@
+import { logErrorName, logWarn } from '../app-log'
 import crypto from 'node:crypto'
 import type { SteerStatus } from '../../shared/steer'
 
@@ -123,7 +124,7 @@ export function createClaudeSteer(query: SteerableQuery) {
       // input, so it runs only once something was sent, and ends with the query.
       if (!streaming) {
         streaming = true
-        query.streamInput(messages()).catch(error => console.warn('[steer] streamInput failed:', error instanceof Error ? error.message : 'unknown'))
+        query.streamInput(messages()).catch(error => logWarn('steer', 'streamInput failed', { error: logErrorName(error) }))
       }
       accepted()
       return result

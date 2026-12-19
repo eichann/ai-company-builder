@@ -17,6 +17,7 @@ import {
 } from '../../../shared/contact-card'
 import { needsReplyResultOf, type NeedsReplyAnswer } from '../../../shared/decide-inbox'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface ContactDeps {
   baseUrl: () => string
@@ -61,7 +62,7 @@ function undoBody(v: unknown): ContactUndoRequest | null {
 
 export function createContactApi(deps: ContactDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function call(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer> {
     const base = deps.baseUrl().replace(/\/+$/, '')

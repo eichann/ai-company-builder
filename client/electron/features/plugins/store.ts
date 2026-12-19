@@ -24,6 +24,7 @@ import { PLUGIN_PACKAGE_DIR_RE } from '../../../../shared/core/plugin-package-pa
 import type { DistributedPlugin } from '../../../../shared/types/plugins'
 import { pluginPackageName } from '../../../shared/plugin-packages'
 import type { FetchPluginPackage, PackageFile } from './fetch'
+import { appLog } from '../../app-log'
 
 export interface PluginStoreDeps {
   /** `<userData>/plugins`. */
@@ -47,7 +48,7 @@ const INDEX_FILE = 'index.json'
 const INCOMING_PREFIX = '.incoming-'
 
 export function createPluginPackageStore(deps: PluginStoreDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   let chain: Promise<void> = Promise.resolve()
 
   const indexPath = () => path.join(deps.dir(), INDEX_FILE)

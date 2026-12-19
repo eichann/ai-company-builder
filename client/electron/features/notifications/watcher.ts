@@ -20,6 +20,7 @@ import type { MyTurnReads } from '../../services/turn-reads'
 import type { NudgeOutcome } from '../../../shared/nudge-proposals'
 import { nudgeOutcomeOf } from '../../../shared/nudge-proposal-press'
 import { MEMBER_ID_RE } from '../../../shared/ask-proposals'
+import { appLog } from '../../app-log'
 
 export interface NotificationsWatcherDeps {
   baseUrl: () => string
@@ -117,7 +118,7 @@ function noticeListOf(data: unknown): NotificationList | null {
 
 export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const every = deps.setInterval ?? ((fn: () => void, ms: number) => { const t = setInterval(fn, ms); t.unref?.(); return t })
   const stopEvery = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>))
 

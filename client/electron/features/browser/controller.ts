@@ -32,6 +32,7 @@ import {
 import type { BrowserPreviewSurface, BrowserRunSurface } from '../../../shared/browser-runner'
 import type { BrowserBrowseSurface } from '../../../shared/browser-browse'
 import type { BrowserRecordSurface } from '../../../shared/browser-recorder'
+import { appLog } from '../../app-log'
 
 export interface BrowserWindowSpec {
   partition: string
@@ -122,7 +123,7 @@ interface OpenWindow {
 }
 
 export function createBrowserController(deps: BrowserControllerDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   /** `${user}\0${company}` → the sites from the last valid answer; absent = unknown = off. */
   const known = new Map<string, BrowserSiteSetting[]>()
   const windows = new Map<string, OpenWindow>()

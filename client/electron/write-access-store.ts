@@ -9,6 +9,7 @@
  * guard blocks nothing (the push check and the WRITE_DENIED recovery remain).
  */
 import { isWriteAccess, type WriteAccess } from '../shared/write-access'
+import { appLog } from './app-log'
 
 export interface WriteAccessStoreDeps {
   baseUrl: () => string
@@ -28,7 +29,7 @@ export interface WriteAccessStore {
 export function createWriteAccessStore(deps: WriteAccessStoreDeps): WriteAccessStore {
   const cache = new Map<string, WriteAccess>()
   const inflight = new Map<string, Promise<WriteAccess | undefined>>()
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const doFetch = deps.fetch ?? fetch
 
   async function load(companyId: string): Promise<WriteAccess | undefined> {

@@ -87,7 +87,7 @@ export function createPathChecker(check: CheckPaths, options: { now?: () => numb
           ? await check(companyId, batch.map(p => p.normalize('NFC')), batchFiles)
           : await check(companyId, batch.map(p => p.normalize('NFC')))
       } catch (error) {
-        options.log?.warn('[path-check] unavailable:', error instanceof Error ? error.message : error)
+        options.log?.warn('[path-check] unavailable:', error)
       }
       if (!answers || answers.length !== batch.length) break
       answers.forEach((a, j) => byKey!.set(keyOf(batch[j]), { usable: a.usable !== false, at: now() }))

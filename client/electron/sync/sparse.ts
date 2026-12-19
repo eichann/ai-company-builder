@@ -1,6 +1,7 @@
 // Sparse checkout exclusions, shared by git:sync's reconcile step, first
 // setup and the git:sparse* IPC handlers in main.ts.
 
+import { logError, logWarn } from '../app-log'
 import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
@@ -158,7 +159,7 @@ export function isDownloadFailure(message: string): boolean {
 export async function applySparseSelection(git: SimpleGit, repoPath: string, excluded: string[]): Promise<void> {
   // Downloading a folder in a partial clone needs origin to be a promisor
   // remote: repair a clone that lost the config (./remote.ts).
-  await ensurePromisorConfig(git).catch(e => console.warn('Git sparse: promisor config check failed:', e))
+  await ensurePromisorConfig(git).catch(e => logError('git-sparse', 'promisor config check failed', e))
   const cleanExcluded = normalizeExclusions(excluded)
   const configExisted = fs.existsSync(sparseConfigPath(repoPath))
   const previous = readSparseConfig(repoPath)
@@ -287,7 +288,7 @@ function restoreKept(repoPath: string): void {
       const dest = path.join(repoPath, entry)
       if (!exists(src)) continue
       if (exists(dest)) {
-        console.warn(`Git sparse: ${entry} exists again; the kept copy stays in ${path.relative(repoPath, run.files)}`)
+        logWarn('git-sparse', 'a kept-aside entry exists again; the kept copy stays in the run folder')
         leftOver.push(entry)
         continue
       }
@@ -300,7 +301,7 @@ function restoreKept(repoPath: string): void {
     }
     fs.rmSync(run.manifest, { force: true })
     if (!removeIfEmpty(run.root)) {
-      console.warn(`Git sparse: files not in the manifest stay in ${path.relative(repoPath, run.root)}`)
+      logWarn('git-sparse', 'files not in the manifest stay in the run folder')
     }
   }
   removeIfEmpty(path.join(repoPath, '.git', KEEP_DIR))
@@ -326,7 +327,7 @@ async function keepIgnoredInExcluded<T>(git: SimpleGit, repoPath: string, exclud
     // the files one by one instead, and if even that fails go on without —
     // non-cone patterns do not delete ignored files.
     raw = await git.raw(args).catch(() => {
-      console.warn('Git sparse: could not list ignored files in excluded folders:', error)
+      logError('git-sparse', 'could not list ignored files in excluded folders', error)
       return ''
     })
   }

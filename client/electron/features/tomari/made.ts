@@ -24,6 +24,7 @@ import {
 } from '../../../shared/tomari-made'
 import type { TomariMadeCloud } from '../../../shared/tomari-file'
 import type { TomariStore } from './store'
+import { appLog } from '../../app-log'
 
 export interface TomariMadeDeps {
   store: Pick<TomariStore, 'forSignedIn' | 'read'>
@@ -49,7 +50,7 @@ export interface TomariMadeDeps {
 type Placed = { ok: true; abs: string } | { ok: false; why: 'gone' | 'not-here' }
 
 export function createTomariMade(deps: TomariMadeDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   /** The handed request a consultation belongs to, for the member signed in now (null: not one とまり handed on). */
   function requestOf(companyId: string, conversationId: string): { handle: NonNullable<ReturnType<TomariStore['forSignedIn']>>; requestId: string } | null {

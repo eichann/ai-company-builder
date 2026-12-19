@@ -11,6 +11,7 @@ import {
   phrasesSeenTwice, readWritingStyleAnswer, WRITING_STYLE_DEVELOPER_INSTRUCTIONS, WRITING_STYLE_SYSTEM_PROMPT, writingStyleInput,
 } from '../../../shared/writing-style'
 import type { WritingFacts, WritingSample, WritingStyle } from '../../../../shared/core/writing-style'
+import { appLog } from '../../app-log'
 
 export const WRITING_STYLE_TIMEOUT_MS = 120_000
 
@@ -32,7 +33,7 @@ const CLI_MESSAGES = {
 
 export function createWritingSummarizer(deps: WritingSummarizerDeps) {
   const adapter = deps.adapter ?? runOneShotText
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   return async (samples: readonly WritingSample[], signal: AbortSignal, facts?: WritingFacts): Promise<WritingStyle | null> => {
     const { authMode, apiKey } = deps.settings()
     // A stored value the app does not know runs Claude Code, as it always did.

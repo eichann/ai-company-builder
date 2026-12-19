@@ -1,3 +1,4 @@
+import { logCode, logId, logInfo, logWarn } from '../app-log'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { referenceSchemas, referenceDescriptions, type ReferenceToolName } from '../consultations/tools'
 import { COMPANY_FILES_SERVER, COMPANY_FILE_TOOL_NAMES, companyFileDescriptions, companyFileSchemas, companyFileToolId } from '../company-files/tools'
@@ -350,7 +351,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const stopReason = (toolName: string): string | undefined => {
         const kind = toolStop?.(categorizeTool(toolName))
         if (!kind) return undefined
-        console.log(`[hooks] Refused, stopped by an administrator: ${toolName}`)
+        logInfo('hooks', 'refused, stopped by an administrator', { tool: logCode(toolName) })
         return AGENT_STOP_MESSAGES.toolRefused(kind === 'all' ? null : kind)
       }
       const stoppedVerdict = (toolName: string): ToolVerdict<object> | undefined => {
@@ -380,7 +381,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // A read-only turn's sub-agents: only its read-only helper, and only read tools inside it (claude-subagents.ts).
         const subagentRefused = readerTools ? readOnlySubagentRefusal(input, readerTools) : undefined
         if (subagentRefused) {
-          console.log(`[hooks] Refused a sub-agent call in a read-only turn: ${input.tool_name}`)
+          logInfo('hooks', 'refused a sub-agent call in a read-only turn', { tool: logCode(String(input.tool_name)) })
           return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: subagentRefused } }, 'guard-denied')
         }
         // Background subagents outlive the turn, but the SDK closes the hook
@@ -393,7 +394,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // At most SUBAGENTS_AT_ONCE at once in this consultation (claude-subagents.ts `subagentSlots`); taken here,
           // with no await before it, so launches asked together are counted one by one.
           if (!subagents.take(input.tool_use_id)) {
-            console.log('[hooks] Refused a sub-agent launch: the most at once are running')
+            logInfo('hooks', 'refused a sub-agent launch: the most at once are running')
             return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: SUBAGENT_CAP_REFUSAL } }, 'guard-denied')
           }
           return verdict({
@@ -410,7 +411,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // match the spelling only — a secret place reached through another case, a link, `..` or a
         // search root is refused here, where the path really lands (audit #6, agent-sandbox.md).
         if (enforced && sandbox && deniedFileToolPlace(sandbox.resolved, String(input.tool_name), input.tool_input, { home: sandbox.home, cwd: toolCwd, realPath: osRealPath })) {
-          console.log(`[hooks] Blocked a file tool in a place the company sandbox keeps unread: ${input.tool_name}`)
+          logInfo('hooks', 'blocked a file tool in a place the company sandbox keeps unread', { tool: logCode(String(input.tool_name)) })
           return verdict({
             continue: true,
             hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: BLOCKED_READ_MESSAGE },
@@ -422,7 +423,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         let guarded = decideToolWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
         if (!guarded.deny) guarded = await decideReservedWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
         if (guarded.deny) {
-          console.log(`[hooks] Blocked write to read-only folder: ${input.tool_name} ${guarded.path}`)
+          logInfo('hooks', 'blocked a write to a read-only folder', { tool: logCode(String(input.tool_name)) })
           return verdict({
             continue: true,
             hookSpecificOutput: {
@@ -446,7 +447,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
               ? await config.requestToolApproval(String(input.tool_name), input.tool_input ?? {}, input.tool_use_id || crypto.randomUUID(), appSessionId, privateConfirmMessage(decision))
               : { approved: false }
             if (!answer.approved) {
-              console.log(`[hooks] Member declined a write after private reads: ${input.tool_name}`)
+              logInfo('hooks', 'member declined a write after private reads', { tool: logCode(String(input.tool_name)) })
               return verdict({
                 continue: true,
                 hookSpecificOutput: {
@@ -464,7 +465,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           const cmd = String(input.tool_input?.command || '')
           for (const pattern of DANGEROUS_PATTERNS) {
             if (pattern.test(cmd)) {
-              console.log(`[hooks] Dangerous pattern detected: ${cmd}`)
+              logInfo('hooks', 'dangerous command pattern detected')
 
               // If UI approval is available, ask the user
               if (config.requestToolApproval) {
@@ -478,7 +479,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
                   appSessionId,
                 )
                 if (result.approved) {
-                  console.log(`[hooks] User approved dangerous command: ${cmd}`)
+                  logInfo('hooks', 'member approved a dangerous command')
                   // Stopped while the member was deciding.
                   const stoppedMeanwhile = stoppedVerdict(input.tool_name)
                   if (stoppedMeanwhile) return stoppedMeanwhile
@@ -493,7 +494,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
               }
 
               // Auto-deny if no UI approval available or user denied
-              console.log(`[hooks] Blocked dangerous command: ${cmd}`)
+              logInfo('hooks', 'blocked a dangerous command')
               return verdict({
                 continue: true,
                 hookSpecificOutput: {
@@ -604,7 +605,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         : undefined
 
       if (existingCliSessionId) {
-        console.log(`[chat-server] Resuming Claude CLI session: ${existingCliSessionId} (app session: ${appSessionId})`)
+        logInfo('chat-server', 'resuming Claude CLI session', { cliSession: logId(existingCliSessionId), appSession: logId(appSessionId) })
       }
 
       const resolvedModel = claudeCliModel(modelId)
@@ -881,7 +882,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       // onUnavailable decides — stop with a plain sentence, or run this turn without it.
       const sandboxStartFailed = (error: unknown) => primary.state.sandboxUnavailable || CLAUDE_SANDBOX_UNAVAILABLE_RE.test(error instanceof Error ? error.message : String(error ?? ''))
       const sandboxFallback = async (params: Parameters<ReturnType<typeof claudeCode>['doStream']>[0]) => {
-        console.warn('[agent-sandbox] Claude Code could not start the sandbox; following the company setting:', sandbox?.onUnavailable)
+        logWarn('agent-sandbox', 'Claude Code could not start the sandbox; following the company setting', { onUnavailable: logCode(sandbox?.onUnavailable) })
         if (sandbox?.onUnavailable !== 'record-only') {
           return { stream: new ReadableStream<StreamPart>({ start(c) { c.enqueue({ type: 'stream-start', warnings: [] }); c.enqueue({ type: 'error', error: new Error(SANDBOX_MESSAGES.startFailedStop) }); c.close() } }) }
         }
@@ -907,7 +908,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // turn in 'default' (nothing has reached the user yet).
           const fallback = async () => {
             autoUnsupportedClis.add(claudePath)
-            console.warn(`[chat-server] ${claudePath} does not support --permission-mode auto; falling back to default`)
+            logWarn('chat-server', 'the Claude CLI does not support --permission-mode auto; falling back to default')
             const retry = createNative('default')
             const result = await retry.model.doStream(params)
             return { ...result, stream: relay(result.stream, retry.state, cliNotice) }

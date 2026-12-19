@@ -26,6 +26,7 @@
  * Dropped names (never values) are logged once each per app start.
  */
 
+import { appLog } from '../app-log'
 import { brokerOrigin, isBrokerEnvName, isBrokerEnvValue } from '../../shared/broker-env'
 
 export const ALLOW_NAMES: readonly string[] = [
@@ -163,7 +164,7 @@ export function normalizePassthroughNames(names: readonly unknown[]): string[] {
 
 let passthrough: () => readonly string[] = () => []
 let serverOrigin: () => string = () => ''
-let log: (line: string) => void = line => console.log(line)
+let log: (line: string) => void = line => appLog.log(line)
 const reported = new Set<string>()
 
 /** main.ts: where the member's pass-through names come from (config.json), and the log. */
@@ -198,5 +199,5 @@ export function resetAgentEnvForTests(): void {
   reported.clear()
   passthrough = () => []
   serverOrigin = () => ''
-  log = line => console.log(line)
+  log = line => appLog.log(line)
 }

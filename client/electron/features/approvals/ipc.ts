@@ -13,6 +13,7 @@ import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { ApprovalView } from '../../../../shared/types/approvals'
 import { APPROVAL_KINDS_HEADER, APPROVAL_KIND_SKILL_SHARE } from '../../../../shared/types/approvals'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface ApprovalsDeps {
   baseUrl: () => string
@@ -29,7 +30,7 @@ const HASH = /^sha256:[0-9a-f]{64}$/
 
 export function createApprovalsApi(deps: ApprovalsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function call(companyId: string, path: string, method: 'GET' | 'POST', body?: unknown): Promise<{ status: number; json: Record<string, unknown> | null } | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')

@@ -55,6 +55,7 @@ import type { ChatSessionSummary } from '../../../shared/chat-history'
 import type { HiddenStartOwner, HiddenStarts } from '../chat/hidden-starts'
 import { consultationsOfMatter } from './consultations-tool'
 import type { TomariMemberStore, TomariStore } from './store'
+import { appLog } from '../../app-log'
 
 export interface TomariHandoffsDeps {
   store: Pick<TomariStore, 'read'>
@@ -193,7 +194,7 @@ const personOf = (handle: TomariMemberStore) => `${handle.userId}\u0000${handle.
 export function createTomariHandoffs(deps: TomariHandoffsDeps) {
   const now = deps.now ?? (() => Date.now())
   const newId = deps.newId ?? randomUUID
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   /** This run's requests being followed, by person × company × request. */
   const jobs = new Map<string, Job>()
   const keyOf = (handle: TomariMemberStore, requestId: string) => `${personOf(handle)}\u0000${requestId}`

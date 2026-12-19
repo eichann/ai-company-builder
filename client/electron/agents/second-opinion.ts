@@ -21,6 +21,7 @@
  * calls are limited per turn and per conversation and stop with the turn (the member's stop,
  * an administrator's stop).
  */
+import { appLog } from '../app-log'
 import { lstat, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
@@ -168,7 +169,7 @@ const failure = (message: string) => JSON.stringify({ error: message })
 
 export function createSecondOpinionTools(options: SecondOpinionToolsOptions): SecondOpinionTools | undefined {
   if (options.targets.length === 0) return undefined
-  const log = options.log ?? (line => console.log(line))
+  const log = options.log ?? (line => appLog.log(line))
   const tools = options.targets.map(target => ({
     target, name: secondOpinionToolName(target), id: secondOpinionToolId(target), description: secondOpinionDescription(target),
   }))

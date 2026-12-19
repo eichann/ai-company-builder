@@ -19,6 +19,7 @@ import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell, PathGuard } from '../ports'
 import type { ShelfClient } from './client'
 import { readSkillFolder, type SkillShelfStore } from './store'
+import { logError } from '../../app-log'
 
 export interface SkillShelfIpcDeps {
   paths: PathGuard
@@ -72,7 +73,7 @@ export function registerSkillShelfIpc(ipc: IpcRegistrar, { paths, isWorkingFolde
     try {
       return { keptAside: await store.keepAside(at.root, at.rel, at.leftOut) }
     } catch (error) {
-      console.error('Skill shelf keep-aside error:', (error as NodeJS.ErrnoException).code ?? 'unknown')
+      logError('skill-shelf', 'keep-aside failed', error)
       return { keptAside: 'none' }
     }
   }
@@ -91,7 +92,7 @@ export function registerSkillShelfIpc(ipc: IpcRegistrar, { paths, isWorkingFolde
       await store.syncNow(at.root)
       return { success: true, ...kept }
     } catch (error) {
-      console.error('Skill shelf publish error:', error instanceof Error ? error.message : 'unknown')
+      logError('skill-shelf', 'publish failed', error)
       return { success: false, error: error instanceof Error ? error.message : SHELF_NOT_READABLE_MESSAGE }
     }
   })
@@ -108,7 +109,7 @@ export function registerSkillShelfIpc(ipc: IpcRegistrar, { paths, isWorkingFolde
       await store.syncNow(at.root)
       return { success: true, ...kept }
     } catch (error) {
-      console.error('Skill shelf request error:', error instanceof Error ? error.message : 'unknown')
+      logError('skill-shelf', 'request failed', error)
       return { success: false, error: SHELF_NOT_READABLE_MESSAGE }
     }
   })
@@ -123,7 +124,7 @@ export function registerSkillShelfIpc(ipc: IpcRegistrar, { paths, isWorkingFolde
       const opened = await shell.openPath(copy)
       return opened ? { success: false, error: SHELF_BACKUP_OPEN_FAILED_MESSAGE } : { success: true }
     } catch (error) {
-      console.error('Skill shelf backup error:', error instanceof Error ? error.message : 'unknown')
+      logError('skill-shelf', 'backup failed', error)
       return { success: false, error: SHELF_BACKUP_OPEN_FAILED_MESSAGE }
     }
   })
@@ -148,7 +149,7 @@ export function registerSkillShelfIpc(ipc: IpcRegistrar, { paths, isWorkingFolde
       await store.syncNow(at.root)
       return { success: true, companyVersion: store.restoredOutcome(at.root, at.rel, done.id) }
     } catch (error) {
-      console.error('Skill shelf restore error:', error instanceof Error ? error.message : 'unknown')
+      logError('skill-shelf', 'restore failed', error)
       return { success: false, error: SHELF_RESTORE_FAILED_MESSAGE }
     }
   })

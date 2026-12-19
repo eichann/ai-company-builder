@@ -22,6 +22,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { MANUAL_MANIFEST, parseManualManifest, type ManualManifest } from '../../../../shared/core/manual'
+import { appLog } from '../../app-log'
 
 export interface ManualSiteDeps {
   /** The server's address (config.json); its origin is used. */
@@ -74,7 +75,7 @@ async function readManifest(dir: string): Promise<ManualManifest | null> {
 
 export function createManualSite(deps: ManualSiteDeps) {
   const fetchImpl = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const timeoutMs = deps.timeoutMs ?? 8_000
   let queue: Promise<unknown> = Promise.resolve()
 

@@ -21,6 +21,7 @@ import type { AppLifecycle, WindowPort } from '../ports'
 import { registerChatHistoryIpc } from './ipc'
 import { createAutoArchive, type AutoArchive, type ConsultationUse } from './auto-archive'
 import { forwardToCurrent } from '../../account-scope'
+import { logError, logInfo, logWarn } from '../../app-log'
 
 export interface ChatHistoryWiring {
   userDataDir: string
@@ -88,10 +89,10 @@ export function setAsideUnowned(userDataDir: string, companyId: string, now: Dat
       fs.mkdirSync(path.join(target, area), { recursive: true, mode: 0o700 })
       fs.renameSync(path.join(userDataDir, area, name), path.join(target, area, name))
     } catch (error) {
-      console.warn('[chat-history] Could not set aside a history file without an owner:', error instanceof Error ? error.message : 'unknown')
+      logError('chat-history', 'could not set aside a history file without an owner', error)
     }
   }
-  console.log('[chat-history] History without an owner set aside; no account reads it')
+  logInfo('chat-history', 'history without an owner set aside; no account reads it')
   return target
 }
 
@@ -110,7 +111,7 @@ export function handOverUnowned(userDataDir: string, companyId: string, owner: s
     fs.mkdirSync(into(area), { recursive: true, mode: 0o700 })
     fs.renameSync(path.join(userDataDir, area, name), path.join(into(area), name))
   }
-  console.log('[chat-history] History from before the update handed to the account that used it')
+  logInfo('chat-history', 'history from before the update handed to the account that used it')
   return true
 }
 
@@ -135,9 +136,9 @@ const AFTER_STARTUP_MS = 60_000
 
 async function tidyAfterStartup(history: ChatHistoryStore, handoffStore: HandoffStore): Promise<void> {
   for (const companyId of history.archivedCompanies()) {
-    try { await history.reconcileArchive(companyId) } catch (error) { console.warn('[chat-history] Archive check deferred:', error instanceof Error ? error.message : error) }
+    try { await history.reconcileArchive(companyId) } catch (error) { logError('chat-history', 'archive check deferred', error) }
   }
-  try { await handoffStore.cleanupDeleted() } catch { console.warn('[handoff] Cleanup deferred: history unavailable') }
+  try { await handoffStore.cleanupDeleted() } catch { logWarn('handoff', 'cleanup deferred: history unavailable') }
 }
 
 export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, claudeCli, aiAllowed, windows, onHandoffChanged, lifecycle, onHistoryLoaded, consultationUse, quiet, now, mayOpen, mayOpenNow, generation }: ChatHistoryWiring) {
@@ -261,7 +262,7 @@ export function wireChatHistory(ipc: IpcRegistrar, { userDataDir, shellEnv, clau
       try {
         if (sameAccount && owner && handOverUnowned(userDataDir, companyId, owner)) return
       } catch (error) {
-        console.warn('[chat-history] Could not hand over history from before the update:', error instanceof Error ? error.message : 'unknown')
+        logError('chat-history', 'could not hand over history from before the update', error)
       }
       setAsideUnowned(userDataDir, companyId, clock())
     },

@@ -17,6 +17,11 @@ const NEW_FILES = (process.env.LINT_NEW_FILES ?? '').split('\n').map(f => f.trim
 // it: new files, and all app code once a checked type exists (shared/guardrails/gates.mjs).
 const TYPED_EVERYWHERE = Object.keys(GUARDED_TYPES).length > 0;
 const APP_FILES = '{src,electron,shared,connectors,connector-maps,browser-lines}/**/*.{ts,tsx}';
+// The main process's other doors to stdout / stderr (#1278, the app's half): the console module and process's streams.
+const NO_RAW_OUTPUT_IMPORTS = [
+  ...['console', 'node:console'].map(name => ({ name })),
+  ...['process', 'node:process'].map(name => ({ name, importNames: ['stdout', 'stderr'] })),
+].map(p => ({ ...p, message: 'Log through electron/app-log.ts (logInfo / logWarn / logError, or appLog as a log dep).' }));
 
 export default tseslint.config(
   // Build output / vendored artifacts are never linted.
@@ -96,9 +101,31 @@ export default tseslint.config(
     files: ['electron/features/**/*.ts', 'electron/services/**/*.ts', 'electron/ipc/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', {
-        paths: [{ name: 'electron', message: 'Feature modules take what they need from the shell through deps (electron/features/ports.ts).' }],
+        paths: [...NO_RAW_OUTPUT_IMPORTS, { name: 'electron', message: 'Feature modules take what they need from the shell through deps (electron/features/ports.ts).' }],
       }],
     },
+  },
+
+  // The main process's log (#1278, the app's half): a line is written only through electron/app-log.ts
+  // (a fixed tag and sentence and log-safe values, never an error's text, a path, a prompt or a token),
+  // or a console-shaped `log` dep that defaults to its appLog.
+  {
+    files: ['electron/**/*.ts'],
+    ignores: ['electron/app-log.ts'],
+    rules: {
+      'no-restricted-globals': ['error', { name: 'console', message: 'Log through electron/app-log.ts (logInfo / logWarn / logError, or appLog as a log dep).' }],
+      'no-restricted-properties': ['error',
+        { object: 'globalThis', property: 'console', message: 'Log through electron/app-log.ts.' },
+        { object: 'global', property: 'console', message: 'Log through electron/app-log.ts.' },
+        { object: 'process', property: 'stdout', message: 'Log through electron/app-log.ts.' },
+        { object: 'process', property: 'stderr', message: 'Log through electron/app-log.ts.' },
+      ],
+    },
+  },
+  {
+    files: ['electron/**/*.ts'],
+    ignores: ['electron/app-log.ts', 'electron/features/**/*.ts', 'electron/services/**/*.ts', 'electron/ipc/**/*.ts'],
+    rules: { 'no-restricted-imports': ['error', { paths: NO_RAW_OUTPUT_IMPORTS }] },
   },
 
   // Checked values (shared/guardrails/gates.mjs): only a type's gate file may make one.

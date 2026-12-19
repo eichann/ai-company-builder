@@ -12,6 +12,7 @@
 import type { MeetingBundleQuestionResult, MinutesActionResult, MinutesNotice, MinutesNoticesResult } from '../../../shared/minutes-app'
 import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_OFFLINE_TEXT, type LinkBundleOptions } from '../../../shared/minutes-app'
 import type { AiTurnReads } from '../../services/turn-reads'
+import { appLog } from '../../app-log'
 
 export interface MinutesCheckerDeps {
   baseUrl: () => string
@@ -66,7 +67,7 @@ function noticeOf(r: unknown): MinutesNotice | null {
 
 export function createMinutesChecker(deps: MinutesCheckerDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const every = deps.setInterval ?? ((fn: () => void, ms: number) => { const t = setInterval(fn, ms); t.unref?.(); return t })
   const stopEvery = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>))
 

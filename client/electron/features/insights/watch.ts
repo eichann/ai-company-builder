@@ -28,6 +28,7 @@ import {
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { InsightCoverage, InsightItem, InsightKind } from '../../../../shared/types/insights'
 import { INSIGHTS_OFFLINE_TEXT, NO_INSIGHTS, type InsightMarkResult, type InsightsState } from '../../../shared/insights'
+import { appLog } from '../../app-log'
 
 export interface InsightsWatchDeps {
   baseUrl: () => string
@@ -164,7 +165,7 @@ function markRequest(input: unknown): { segment: 'snooze' | 'dismiss' | 'checked
 
 export function createInsightsWatch(deps: InsightsWatchDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const now = deps.now ?? Date.now
   const random = deps.random ?? Math.random
   const later = deps.setTimeout ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return t })

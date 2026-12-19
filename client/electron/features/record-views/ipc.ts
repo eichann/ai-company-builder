@@ -36,6 +36,7 @@ import { originLineage, type RecordLineage } from '../../../shared/record-lineag
 import { APP_UPDATE_REQUIRED_STATUS } from '../../../../shared/core/client-version'
 import { consultationTopicFrom, consultationTopicOf, MAX_TOPIC_IDS, type ConsultationTopic, type ConsultationTopicsResult } from '../../../shared/consultation-topics'
 import { implementsInterface } from '../../../../shared/core/record-types'
+import { appLog } from '../../app-log'
 
 export interface RecordViewsDeps {
   baseUrl: () => string
@@ -63,7 +64,7 @@ type Answer = { status: number; json: { data?: unknown; error?: unknown; code?: 
 
 export function createRecordViewsApi(deps: RecordViewsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   let me: { cookies: string; id: string } | null = null
   // The workspace ids read for app links: one server and session at a time (another sign-in clears them), per
   // company and declared place; only a 200 answer is kept, and an older read never replaces a newer one.

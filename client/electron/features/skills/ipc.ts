@@ -14,6 +14,7 @@ import type { IpcRegistrar } from '../../ipc/registrar'
 import type { SkillShelfMark, SkillShelfRequestInfo } from '../../../shared/skill-shelf'
 import type { PathGuard } from '../ports'
 import { readLocalPrivateSkills, removeSharedLines, setLocalPrivateSkill } from '../../sync/local-ignores'
+import { logError } from '../../app-log'
 
 // Skills listing handler
 interface SkillInfo {
@@ -243,7 +244,7 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
           files,
         })
       } catch (err) {
-        console.error(`Failed to parse skill ${entry.name}:`, err)
+        logError('skills', 'a skill could not be parsed', err)
       }
     }
 
@@ -320,7 +321,7 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
 
       return { success: true, skills, ...notes }
     } catch (error) {
-      console.error('Skills list error:', error)
+      logError('skills', 'listing skills failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error', skills: [] }
     }
   })
@@ -356,7 +357,7 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
       invalidateSkillsCache(rootPath)
       return { success: true }
     } catch (error) {
-      console.error('Publish skill error:', error)
+      logError('skills', 'publishing a skill failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -377,7 +378,7 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
       if (setLocalPrivateSkill(rootPath, skillRelativePath, true)) invalidateSkillsCache(rootPath)
       return { success: true }
     } catch (error) {
-      console.error('Make private error:', error)
+      logError('skills', 'making a skill private failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -422,7 +423,7 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
       fs.writeFileSync(skillMdPath, content)
       return { success: true }
     } catch (error) {
-      console.error('Toggle nurturing error:', error)
+      logError('skills', 'toggling nurturing failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })

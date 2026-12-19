@@ -9,6 +9,7 @@ import type { CanOpenAnswer, ViewersAnswer } from '../../../../shared/types/view
 import { fileLinkPath } from '../../../../shared/core/records'
 import { VIEWERS_OFFLINE_TEXT, type CanOpenResult, type ViewersResult } from '../../../shared/viewers'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { appLog } from '../../app-log'
 
 export interface ViewersDeps {
   baseUrl: () => string
@@ -29,7 +30,7 @@ const list = (v: unknown, max: number): string[] | null => {
 
 export function createViewersApi(deps: ViewersDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   /** One POST with the session: the answer's `data`, or the failure the screens show. */
   async function post<T>(what: string, companyId: string, route: string, body: unknown): Promise<{ success: true; data: T } | { success: false; offline: boolean; code: string | null; error: string }> {

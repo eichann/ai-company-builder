@@ -161,23 +161,25 @@ test('spawnAgentProcess: the child never sees a planted secret, from the caller 
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('spawnAgentProcess quiet: a child\'s stderr (the Claude sign-in\'s output) never reaches the log', { skip: !posix }, async () => {
+test('a child\'s stderr (the Claude sign-in\'s output, a prompt) never reaches the log: quiet logs nothing, otherwise only its size', { skip: !posix }, async () => {
   configureAgentEnv({ passthroughNames: () => [], log: () => {} })
   const logged: string[] = []
-  const original = console.error
-  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
+  const original = { error: console.error, warn: console.warn, log: console.log }
+  console.error = console.warn = console.log = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
   try {
     const run = async (quiet: boolean) => {
       const child = spawnAgentProcess({ command: '/bin/sh', args: ['-c', 'echo planted-sign-in-output >&2'], quiet })
       await new Promise(resolve => child.on('close', resolve))
     }
     await run(true)
-    assert.ok(!logged.some(line => line.includes('planted-sign-in-output')))
-    // The same child without quiet is logged: the check above can see a leak.
+    assert.deepEqual(logged.filter(line => line.includes('stderr')), [])
+    // Without quiet the child's stderr is noticed (the capture above can see a line), but only its size is logged:
+    // it can carry the prompt, a file's text or the sign-in's output.
     await run(false)
-    assert.ok(logged.some(line => line.includes('planted-sign-in-output')))
+    assert.ok(logged.some(line => /^\[agent-process\] child wrote to stderr bytes=\d+$/.test(line)), logged.join('\n'))
+    assert.ok(!logged.some(line => line.includes('planted-sign-in-output')))
   } finally {
-    console.error = original
+    Object.assign(console, original)
   }
 })
 

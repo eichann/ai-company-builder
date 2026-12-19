@@ -12,6 +12,7 @@ import {
   localTagSuggestions, parseTagSuggestions, TAG_SUGGEST_SYSTEM, tagSuggestInput, tagSuggestMessage,
   type TagSuggestions,
 } from '../../../shared/tag-suggest'
+import { appLog } from '../../app-log'
 
 /** The one text call: the relay's base URL (`…/api/broker/anthropic`) and the token stand in for the key. */
 export interface TagSuggestCall {
@@ -50,7 +51,7 @@ async function generateWithAiSdk(call: TagSuggestCall): Promise<string> {
 
 export function createTagSuggester(deps: TagSuggestDeps) {
   const generate = deps.generate ?? generateWithAiSdk
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   return {
     async suggest(companyId: string, title: unknown, tags: unknown): Promise<TagSuggestions> {
       const input = tagSuggestInput(title, tags)

@@ -9,6 +9,7 @@ import { createPluginTrust, createTrustFetcher } from './trust'
 import { nodePluginTrustCrypto } from './trust-crypto'
 import { carriedTrustRoot } from './trust-roots'
 import { createTrustFiles } from './trust-store'
+import { appLog } from '../../app-log'
 
 export function wirePluginTrust(deps: {
   userDataDir: () => string
@@ -21,7 +22,8 @@ export function wirePluginTrust(deps: {
   fetch?: typeof fetch
 }) {
   const carried = carriedTrustRoot(deps.packaged, nodePluginTrustCrypto, Date.now())
-  if (carried.warning) (deps.log ?? console).warn(`[plugin-trust] ${carried.warning}`)
+  // The warning's text names the carried root's files: a fixed sentence only.
+  if (carried.warning) (deps.log ?? appLog).warn('[plugin-trust] the carried trust root was not used as is')
   return createPluginTrust({
     files: createTrustFiles(() => path.join(deps.userDataDir(), 'trust', carried.kind)),
     bakedRoot: carried.envelope,

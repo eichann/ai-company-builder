@@ -14,6 +14,7 @@
  * sign-in it was asked under, kept under that sign-in's key, and an answer that arrives after a sign-out or another
  * sign-in is used by nobody (that turn gets no broker variables).
  */
+import { appLog } from '../app-log'
 import type { BrokerTokenIssued } from '../../../shared/types/key-broker'
 import { brokerEnv } from '../../shared/broker-env'
 import { accountKey, pinAccount, stillCurrent, type AccountPin, type AccountSource } from '../account-scope'
@@ -54,7 +55,7 @@ export interface BrokerTokenStore {
 export function createBrokerTokenStore(deps: BrokerTokenStoreDeps): BrokerTokenStore {
   const doFetch = deps.fetch ?? fetch
   const now = deps.nowMs ?? Date.now
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const cache = new Map<string, { issued: BrokerTokenIssued; expiresMs: number; server: string }>()
   const source: AccountSource = { serverUrl: deps.baseUrl, cookies: deps.cookies, userId: deps.userId, generation: deps.generation }
 

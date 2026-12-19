@@ -32,6 +32,7 @@ import {
   isPluginRunStep, parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess,
   type PluginStepProcedurePin, type PluginStepToolAccess, type QueuedPluginStep,
 } from '../../../shared/ai-turn-steps/plugin'
+import { appLog } from '../../app-log'
 // lane C ▲
 
 export interface AiTurnClaimsDeps {
@@ -117,7 +118,7 @@ export const JOB_WATCH_TICK_MS = 15_000
 
 export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const mono = deps.monotonicNow ?? (() => performance.now())
   const wall = deps.wallNow ?? Date.now
   const stamp = (): ClockStamp => ({ mono: mono(), wall: wall() })

@@ -11,6 +11,7 @@ import { SLACK_OFFLINE_TEXT, isSlackSignInUrl, slackErrorText, type MySlack, typ
 import { SLACK_FEATURES } from '../../../../shared/core/slack'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
+import { appLog } from '../../app-log'
 
 export interface SlackDeps {
   baseUrl: () => string
@@ -29,7 +30,7 @@ const isMySlack = (v: unknown): v is MySlack =>
 
 export function createSlackApi(deps: SlackDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
 
   async function send(companyId: string, method: string, rest: string, body?: unknown): Promise<{ res: Response; json: unknown } | null> {
     const base = deps.baseUrl()

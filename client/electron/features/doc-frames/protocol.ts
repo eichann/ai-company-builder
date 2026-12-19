@@ -38,6 +38,7 @@ import {
   parseDocFrameUrl, type DocFrameRefusal, type DocFrameRefused,
 } from '../../../shared/doc-frame'
 import { lookalikeKey } from '../../../../shared/core/paths'
+import { appLog } from '../../app-log'
 
 export interface DocFramePaths {
   /** The path inside a company folder by name and by real location (`AllowedRoots.validate`); throws otherwise. */
@@ -110,7 +111,7 @@ async function exists(p: string): Promise<boolean> {
 const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino
 
 export function createDocFrames(deps: DocFrameDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const newToken = deps.newToken ?? (() => randomBytes(16).toString('hex'))
   /** Token → grant. */
   const grants = new Map<string, Grant>()

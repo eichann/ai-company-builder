@@ -7,6 +7,7 @@
 // nothing (its log is written once). Any answer of the server settles the end — only "no answer" is retried. No
 // Electron; the timers are injected for the tests.
 import type { BrowserLinesAnswer } from './lines-api'
+import { appLog } from '../../app-log'
 
 export interface PendingEnd {
   /** One end per run (`bf_…` / `bo_…`): a second `keep` of the same run replaces the first. */
@@ -39,7 +40,7 @@ export function createPendingEnds(deps: PendingEndsDeps = {}) {
   })
   const clearTimer = deps.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
   const delays = deps.delaysMs && deps.delaysMs.length > 0 ? deps.delaysMs : PENDING_END_DELAYS_MS
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   interface Kept { end: PendingEnd; tries: number; timer: unknown; sending: Promise<void> | null }
   const kept = new Map<string, Kept>()
   /** Moves on every sign-out: an end whose first try began before it is never kept after it (Codex review). */
