@@ -26,7 +26,7 @@ server/src/services/approval-access.ts record-read-boolean=2
 server/src/services/approvals.ts record-read-boolean=13
 server/src/services/broker-key-check.ts console=1
 server/src/services/broker-relay.ts console=1
-server/src/services/browser-frames.ts console=1
+server/src/services/browser-frames.ts console=1 send-kind-judged=6
 server/src/services/browser-lines.ts console=1
 server/src/services/browser-plans.ts console=1
 server/src/services/bundle-kinds.ts record-read-boolean=1
@@ -48,9 +48,10 @@ server/src/services/member-oauth.ts console=1
 server/src/services/message-work.ts record-read-boolean=1
 server/src/services/minutes.ts record-read-boolean=14
 server/src/services/notifications.ts record-read-boolean=9
-server/src/services/outbound-mail.ts record-read-boolean=7
+server/src/services/outbound-mail.ts record-read-boolean=7 send-kind-judged=5
+server/src/services/outside-works.ts send-kind-judged=1
 server/src/services/plugin-audience.ts record-read-boolean=2
-server/src/services/plugin-calls.ts console=1 send-kind-judged=1
+server/src/services/plugin-calls.ts console=1 send-kind-judged=2
 server/src/services/plugin-import.ts record-read-boolean=2
 server/src/services/plugin-operation-checks.ts record-read-boolean=2
 server/src/services/plugin-operation-similar.ts record-read-boolean=6

@@ -3,6 +3,7 @@
  * company: every statement binds `company_id = ?` with the handle's id.
  */
 import type Database from 'better-sqlite3'
+import type { SendOutcome } from '../../../shared/core/send-outcome'
 import { RECIPIENT_SOURCES, SHA256_HEX_RE, type MailAttachment, type RecipientSource } from '../../../shared/core/mail'
 import type {
   OutboundAttachmentRow, OutboundMailRepository, OutboundMailRow, OutboundRecipientRow, OutboundSendOutcome, OutboundSendRow,
@@ -64,6 +65,12 @@ const toSend = (r: SendRow): OutboundSendRow => ({
   sourceKey: r.source_key, resendReason: r.resend_reason,
 })
 
+
+/** A send's outcome as `outbound_sends.outcome` spells it: 送れていない is `refused` when the provider said so. */
+function storedOutcome(o: SendOutcome): Exclude<OutboundSendOutcome, 'sending'> {
+  if (o.state !== 'not-sent') return o.state
+  return o.confirmedBy === 'outside' ? 'refused' : 'not-sent'
+}
 export function sqliteOutboundMailRepository(conn: Database.Database, companyId: string): OutboundMailRepository {
   return {
     insertMail(row) {
@@ -161,7 +168,7 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
     },
     finishSend(id, outcome, reason, providerMessageId, at) {
       return conn.prepare("UPDATE outbound_sends SET outcome = ?, reason = ?, provider_message_id = ?, finished_at = ? WHERE company_id = ? AND id = ? AND outcome = 'sending'")
-        .run(outcome, reason, providerMessageId, at, companyId, id).changes > 0
+        .run(storedOutcome(outcome), reason, providerMessageId, at, companyId, id).changes > 0
     },
     lastSend(messageId) {
       const r = conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND message_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`)
@@ -178,7 +185,7 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
     },
     resolveSend(id, outcome, at) {
       conn.prepare("UPDATE outbound_sends SET outcome = ?, reason = 'resolved-by-person', finished_at = ? WHERE company_id = ? AND id = ? AND outcome = 'unknown'")
-        .run(outcome, at, companyId, id)
+        .run(storedOutcome(outcome), at, companyId, id)
     },
     sendsForSource(sourceKey) {
       return (conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND source_key = ? AND outcome IN ('sending', 'sent', 'unknown')

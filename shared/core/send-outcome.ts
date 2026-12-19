@@ -24,43 +24,57 @@ export type SendFailureKind = 'not-sent' | 'refused' | 'rate-limited' | 'server-
 /** 送れた / 送れていない / 分からない (also the stored words of a send attempt: outbound_sends.outcome). */
 export type SendState = 'sent' | 'not-sent' | 'unknown'
 
-/** Who knows the state: the outside service's answer, ACB itself (nothing left), or the member who looked. */
+/**
+ * Who knows the state: `outside` — the service answered (it took it, refused it, or said "not now": a 429, or the pace
+ * ACB keeps in front of a service, which also holds the request back); `acb` — nothing left ACB; `member` — the member
+ * looked and said. `null` while it is 分からない.
+ */
 export type SendConfirmedBy = 'outside' | 'acb' | 'member'
 
-declare const checkedSend: unique symbol
+/**
+ * A checked outcome. A class with a private constructor and a private member: no other code can make one — not with a
+ * cast (the lint rule), an object literal, or a spread of a real one with another state (the compiler refuses both).
+ */
+export class SendOutcome {
+  /** Never set: its being private is what makes an object literal or a spread not a SendOutcome. */
+  private declare readonly checked: true
+  private constructor(readonly state: SendState, readonly confirmedBy: SendConfirmedBy | null) {}
 
-export type SendOutcome =
-  | { readonly state: 'sent'; readonly confirmedBy: 'outside' | 'member'; readonly [checkedSend]: true }
-  | { readonly state: 'not-sent'; readonly confirmedBy: SendConfirmedBy; readonly [checkedSend]: true }
-  | { readonly state: 'unknown'; readonly [checkedSend]: true }
-
-const make = (o: { state: 'sent'; confirmedBy: 'outside' | 'member' } | { state: 'not-sent'; confirmedBy: SendConfirmedBy } | { state: 'unknown' }): SendOutcome =>
-  Object.freeze(o) as SendOutcome
-
-/** What an outside service's answer to a send says happened. */
-export function sendOutcomeOf(answer: { ok: true } | { ok: false; kind: SendFailureKind }): SendOutcome {
-  if (answer.ok) return make({ state: 'sent', confirmedBy: 'outside' })
-  switch (answer.kind) {
-    case 'not-sent': return make({ state: 'not-sent', confirmedBy: 'acb' })
-    case 'refused':
-    case 'rate-limited': return make({ state: 'not-sent', confirmedBy: 'outside' })
-    case 'server-error':
-    case 'unknown': return make({ state: 'unknown' })
-    default: return make({ state: 'unknown' })
+  /** `sendOutcomeOf`. */
+  static fromAnswer(answer: { ok: true } | { ok: false; kind: SendFailureKind }): SendOutcome {
+    if (answer.ok) return new SendOutcome('sent', 'outside')
+    switch (answer.kind) {
+      case 'not-sent': return new SendOutcome('not-sent', 'acb')
+      case 'refused':
+      case 'rate-limited': return new SendOutcome('not-sent', 'outside')
+      case 'server-error':
+      case 'unknown': return new SendOutcome('unknown', null)
+      default: return new SendOutcome('unknown', null)
+    }
   }
+
+  /** `memberSaid`. */
+  static fromMember(sent: boolean): SendOutcome {
+    return sent ? new SendOutcome('sent', 'member') : new SendOutcome('not-sent', 'member')
+  }
+}
+
+/** What an outside service's answer to a send says happened. A failure word not known here is 分からない. */
+export function sendOutcomeOf(answer: { ok: true } | { ok: false; kind: SendFailureKind }): SendOutcome {
+  return SendOutcome.fromAnswer(answer)
 }
 
 /** The member looked (in Gmail's sent mail, in the Slack thread) and said whether it went out. */
 export function memberSaid(sent: boolean): SendOutcome {
-  return make(sent ? { state: 'sent', confirmedBy: 'member' } : { state: 'not-sent', confirmedBy: 'member' })
+  return SendOutcome.fromMember(sent)
 }
 
 /** It went out or may have: never send it again without a person deciding. */
-export function mayHaveLeft(o: SendOutcome): o is Exclude<SendOutcome, { state: 'not-sent' }> {
+export function mayHaveLeft(o: SendOutcome): boolean {
   return o.state !== 'not-sent'
 }
 
 /** Known not to have gone out: the only state in which sending again is safe. */
-export function provenNotSent(o: SendOutcome): o is Extract<SendOutcome, { state: 'not-sent' }> {
+export function provenNotSent(o: SendOutcome): boolean {
   return o.state === 'not-sent'
 }

@@ -147,6 +147,10 @@ test('the counter finds raw console calls, record reads through any name, local 
     "  if (r.kind === 'unknown' || 'server-error' === r.kind || plain === 'unknown') return 1",
     "  switch (k) { case 'unknown': return 2; default: return r.kind === 'refused' ? 3 : 4 }",
     '}',
+    'export function h(r: { ok: false; kind: SendFailureKind }) {',
+    "  const k = r.kind; const { kind } = r",
+    "  return [k === 'unknown', kind === 'server-error', r['kind'] === 'unknown', ['unknown', 'server-error'].includes(r.kind), ['refused'].includes(r.kind)]",
+    '}',
   ].join('\n')
   const configPath = path.join(ROOT, 'server', 'tsconfig.json')
   const config = ts.getParsedCommandLineOfConfigFile(configPath, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })
@@ -160,6 +164,7 @@ test('the counter finds raw console calls, record reads through any name, local 
   assert.deepEqual(found.map(x => `${x.line} ${x.kind}`).sort(), [
     '10 console', '11 record-read-boolean', '11 record-read-boolean',
     '15 send-kind-judged', '15 send-kind-judged', '16 send-kind-judged', '2 send-outcome-union',
+    '20 send-kind-judged', '20 send-kind-judged', '20 send-kind-judged', '20 send-kind-judged',
     '4 console', '6 record-read-boolean', '6 record-read-boolean', '8 record-read-boolean', '9 console',
   ])
 })

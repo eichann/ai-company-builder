@@ -31,6 +31,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { holdPoints } from '../helpers/hold'
+import { sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { ALREADY_SENT_OLD_APP_TEXT, awaitReplyDefault } from '../../../shared/core/mail'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -1161,8 +1162,8 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
         if (kind !== 'discardedAfter') {
           expect(outbound.startSend({ id: `send-${kind}-${d.id}`, messageId: d.id, version: v.version, hash: v.hash, by: 'm-sato', startedAt: new Date(now - 91 * DAY).toISOString() })).toBe(true)
           if (kind === 'unknown') expect(outbound.interruptSend(`send-${kind}-${d.id}`, new Date(now - 90 * DAY).toISOString())).toBe(true)
-          if (kind === 'sentUnfinished') expect(outbound.finishSend(`send-${kind}-${d.id}`, 'sent', null, 'gm-x', new Date(now - DAY).toISOString())).toBe(true)
-          if (kind === 'notSent') expect(outbound.finishSend(`send-${kind}-${d.id}`, 'not-sent', 'x', null, new Date(now - 91 * DAY).toISOString())).toBe(true)
+          if (kind === 'sentUnfinished') expect(outbound.finishSend(`send-${kind}-${d.id}`, sendOutcomeOf({ ok: true }), null, 'gm-x', new Date(now - DAY).toISOString())).toBe(true)
+          if (kind === 'notSent') expect(outbound.finishSend(`send-${kind}-${d.id}`, sendOutcomeOf({ ok: false, kind: 'not-sent' }), 'x', null, new Date(now - 91 * DAY).toISOString())).toBe(true)
         }
         sendFixtures[kind] = { id: d.id, file }
       }
@@ -2034,8 +2035,8 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         const id = `outbound_message-seed${String(seeded++).padStart(10, '0')}`
         outbound.insertMail({ messageId: id, authorId: user, fromEmail: 'seed@a-corp.example', meetingId: null, bundleId: null, createdAt: at, finishedAt: at, bodyDeletedAt: null })
         expect(outbound.startSend({ id: `seed-${id}`, messageId: id, version: 1, hash: `sha256:${'0'.repeat(64)}`, by: user, startedAt: at })).toBe(true)
-        if (i % 3 === 1) outbound.finishSend(`seed-${id}`, 'not-sent', 'x', null, at)
-        if (i % 3 === 2) outbound.finishSend(`seed-${id}`, 'sent', null, `gseed${i}`, at)
+        if (i % 3 === 1) outbound.finishSend(`seed-${id}`, sendOutcomeOf({ ok: false, kind: 'not-sent' }), 'x', null, at)
+        if (i % 3 === 2) outbound.finishSend(`seed-${id}`, sendOutcomeOf({ ok: true }), null, `gseed${i}`, at)
       }
     }
     let refusedDraft: Json

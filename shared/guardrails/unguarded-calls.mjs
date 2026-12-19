@@ -19,10 +19,10 @@
 // - `send-outcome-union`: a type written as a union that spells the send outcome 'not-sent' itself:
 //   one more local copy of "what happened to what we sent" (#1279: one copy read 'unknown' as
 //   "nothing went out" and Slack posted twice). The one copy, shared/core/send-outcome.ts, is not counted.
-// - `send-kind-judged`: a failure kind declared as that file's `SendFailureKind` compared with 'unknown' or
-//   'server-error' (`r.kind === 'unknown'`, a `case 'server-error':`): the caller deciding by itself whether a send
-//   may have gone out. Ask `mayHaveLeft(sendOutcomeOf(r))` / `provenNotSent(…)` instead (#1279). Found through the
-//   type checker, so a renamed variable or an `Exclude<SendFailureKind, …>` does not hide one.
+// - `send-kind-judged`: a send's failure kind (`SendFailureKind`, a part of it, or a union of its words) compared with
+//   'unknown' or 'server-error' (`r.kind === 'unknown'`, `r['kind']`, a copy `const { kind } = r`, a `case
+//   'server-error':`, `['unknown', …].includes(r.kind)`): the caller deciding by itself whether a send may have gone
+//   out. Ask `mayHaveLeft(sendOutcomeOf(r))` / `provenNotSent(…)` instead (#1279). Found through the type checker.
 //
 // Counts are kept per file and kind in unguarded-calls-baseline.txt. More of a kind than went away
 // elsewhere fails; fewer fails too until the baseline is lowered in the same change (so the next
@@ -86,12 +86,27 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
     }
     return typeNode.getChildren().some(c => namesSendFailure(c, seen))
   }
+  // A type that is SendFailureKind, a part of it, or a copy of its words: an alias of it, or a union of string words
+  // holding 'server-error', or 'unknown' beside another failure word.
+  const FAILURE_WORDS = ['not-sent', 'refused', 'rate-limited']
+  const isSendFailureType = type => {
+    if (!type) return false
+    const alias = type.aliasSymbol
+    if (alias && alias.name === 'SendFailureKind' && alias.declarations?.some(d => rel(d.getSourceFile().fileName) === SEND_OUTCOME_FILE)) return true
+    const parts = type.isUnion() ? type.types : [type]
+    const words = new Set(parts.filter(t => t.isStringLiteral()).map(t => t.value))
+    return words.has('server-error') || (words.has('unknown') && FAILURE_WORDS.some(w => words.has(w)))
+  }
+  // Whether an expression holds a send's failure kind — `r.kind`, `r?.kind`, `r['kind']`, a variable it was copied
+  // into (`const k = r.kind`, `const { kind } = r`) — read from its declared type (before any narrowing), else its type.
   const declaredAsSendFailure = expr => {
     let e = expr
-    while (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e)) e = e.expression
+    while (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) e = e.expression
     const target = ts.isPropertyAccessExpression(e) ? e.name : ts.isIdentifier(e) ? e : null
     const sym = target && checker.getSymbolAtLocation(target)
-    return !!sym?.declarations?.some(d => 'type' in d && d.type && namesSendFailure(d.type))
+    if (sym?.declarations?.some(d => 'type' in d && d.type && namesSendFailure(d.type))) return true
+    if (sym) return isSendFailureType(checker.getTypeOfSymbolAtLocation(sym, target))
+    return isSendFailureType(checker.getTypeAtLocation(e))
   }
   for (const sf of program.getSourceFiles()) {
     if (sf.isDeclarationFile || !inFile(sf.fileName)) continue
@@ -121,6 +136,11 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
         const [word, other] = ts.isStringLiteralLike(node.right) ? [node.right, node.left] : [node.left, node.right]
         if (ts.isStringLiteralLike(word) && SEND_WORDS_MAY_HAVE_LEFT.has(word.text) && declaredAsSendFailure(other)) add('send-kind-judged', node)
       }
+      // `['unknown', 'server-error'].includes(r.kind)`
+      if (sendCounted && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'includes'
+        && ts.isArrayLiteralExpression(node.expression.expression) && node.arguments.length > 0
+        && node.expression.expression.elements.some(el => ts.isStringLiteralLike(el) && SEND_WORDS_MAY_HAVE_LEFT.has(el.text))
+        && declaredAsSendFailure(node.arguments[0])) add('send-kind-judged', node)
       if (sendCounted && ts.isCaseClause(node) && ts.isStringLiteralLike(node.expression) && SEND_WORDS_MAY_HAVE_LEFT.has(node.expression.text)
         && declaredAsSendFailure(node.parent.parent.expression)) add('send-kind-judged', node)
       ts.forEachChild(node, visit)
