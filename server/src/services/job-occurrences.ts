@@ -49,6 +49,7 @@ import type { ServiceCreateInput, ServiceRecordWriter } from './record-engine'
 import { aiTurnState, createJobEvents, eventShown, type AiStepStates, type JobEventDeps } from './job-events'
 import { isSetWatchOccurrence, setWatchCondition, type MinutesReviewId } from './job-set-watch'
 import { madeBefore } from './job-retry'
+import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 
 /** Per company and run: occurrences the runner takes at most. */
 export const JOB_RUNNER_LIMIT = 50
@@ -71,7 +72,7 @@ export interface JobOccurrenceDeps {
   writer: Pick<ServiceRecordWriter, 'check' | 'create'>
   /** Tell these members their notices changed (push signal; never fails the change). */
   noticesChanged?: (companyId: string, userIds: string[]) => void
-  log?: (message: string) => void
+  log?: LogLine
   /**
    * A deliverable place outside (jobs.md "A deliverable place outside"): the responsible person's chosen place is
    * usable now (a Drive folder pick within its 90 days), answered by its connector. Absent → never usable.
@@ -168,7 +169,7 @@ function eventEndState(code: JobOutcomeCode): { to: JobOccurrenceState; notice: 
 
 export function createJobOccurrences(deps: JobOccurrenceDeps) {
   const { companyData, transactions, clock, ids } = deps
-  const log = deps.log ?? ((message: string) => console.log(message))
+  const log = deps.log ?? logInfo
   // Event-triggered jobs (stage 4a, services/job-events.ts): the scan the clock runs, the checks before acting.
   const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, meetingsRunFor: deps.meetingsRunFor, log })
 
@@ -485,7 +486,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     } catch (error) {
       if (!(error instanceof TaskNotCreated)) {
         // Left `due`: the next run tries again until it expires (then it is told). No content in the log.
-        log(`[job-runner] company ${companyId} occurrence failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+        log('job-runner', 'occurrence failed', { company: logId(companyId), error: logErrorName(error) })
         return null
       }
       outcome = transactions.run(() => {
@@ -768,7 +769,7 @@ export interface JobRunnerDeps {
   occurrences: Pick<JobOccurrences, 'dueIds' | 'runOccurrence'>
   /** Let the event loop serve requests between occurrences and companies. */
   yieldNow: () => Promise<void>
-  log?: (message: string) => void
+  log?: LogLine
 }
 
 /**
@@ -777,7 +778,7 @@ export interface JobRunnerDeps {
  * nothing). Started by the server clock without being awaited.
  */
 export function createJobRunner(deps: JobRunnerDeps) {
-  const log = deps.log ?? ((message: string) => console.log(message))
+  const log = deps.log ?? logInfo
   let running: Promise<number> | null = null
   async function pass(): Promise<number> {
     let ran = 0
@@ -789,11 +790,11 @@ export function createJobRunner(deps: JobRunnerDeps) {
           await deps.yieldNow()
         }
       } catch (error) {
-        log(`[job-runner] company ${companyId} failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+        log('job-runner', 'company failed', { company: logId(companyId), error: logErrorName(error) })
       }
       await deps.yieldNow()
     }
-    if (ran > 0) log(`[job-runner] ran ${ran}`)
+    if (ran > 0) log('job-runner', 'ran', { ran })
     return ran
   }
   return {

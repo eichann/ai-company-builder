@@ -16,10 +16,12 @@
 // Paths are from the repository root.
 export const GATES = [
   { file: 'client/electron/private-read-guard.ts', types: [] },
-  { file: 'server/src/lib/error-log.ts', types: [] },
+  { file: 'server/src/lib/error-log.ts', types: ['LogSafe', 'LogSafeText'] },
   { file: 'shared/core/mail-visibility.ts', types: [] },
   { file: 'server/src/services/google-client.ts', types: [] },
   { file: 'server/src/adapters/upstream-practice.ts', types: [] },
+  // An opened key, and where it was put into a request (#1280).
+  { file: 'server/src/ports/opened-secret.ts', types: ['OpenedSecret', 'SecretsPlaced'] },
   // A mail read: who may read a mail (the judgement), the checked rows a read returns, and where what the AI makes from
   // a received message goes (#1270 F01, F02).
   { file: 'server/src/services/mail-reading.ts', types: [] },
@@ -28,6 +30,9 @@ export const GATES = [
   // 「返事の下調べ」: what the AI reads before it drafts a reply — only rows the member reads in full (#1293's checked rows) —
   // and the texts a draft of it must not copy (the draft check's input, made only here).
   { file: 'server/src/services/reply-context.ts', types: ['ReplyContextChecked'] },
+  // What a person approved (the sender's 「確かめて送る」, an approver's 「承認」) and what leaves because of it: the senders'
+  // ports take only a mail / reply built from approved content (design 「成果物の版と承認」 2026-12-18).
+  { file: 'server/src/services/approved-content.ts', types: ['ApprovedContent', 'MailToSend', 'ChatReplyToSend'] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */

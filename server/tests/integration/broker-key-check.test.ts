@@ -18,6 +18,7 @@ import { join } from 'path'
 import { randomBytes } from 'crypto'
 import type { UpstreamClient, UpstreamFailure, UpstreamRequest } from '../../src/ports/upstream'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { textOf } from '../helpers/opened-secret'
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -116,7 +117,7 @@ describe('checking a key when it is saved', () => {
     const id = db.prepare("SELECT id FROM broker_keys WHERE display_name = 'G'").get().id
     const historyBefore = db.prepare('SELECT COUNT(*) AS n FROM broker_history').get().n
     expect(await keep(services.keyBroker.replaceSecret(owner, id, { secret: FAKE_BAD }))).toMatchObject({ ok: false, body: { code: 'KEY_REJECTED' } })
-    expect(await services.brokerVault.reveal(CO, id)).toBe(FAKE_GOOD)
+    expect(textOf(await services.brokerVault.reveal(CO, id))).toBe(FAKE_GOOD)
     expect(db.prepare('SELECT COUNT(*) AS n FROM broker_history').get().n).toBe(historyBefore)
   })
 
@@ -125,7 +126,7 @@ describe('checking a key when it is saved', () => {
     reply = () => 'timeout'
     const r = await keep(services.keyBroker.replaceSecret(owner, id, { secret: FAKE_NEW }))
     expect(r.value.check).toEqual({ service: 'gemini', result: 'unreachable' })
-    expect(await services.brokerVault.reveal(CO, id)).toBe(FAKE_NEW)
+    expect(textOf(await services.brokerVault.reveal(CO, id))).toBe(FAKE_NEW)
     // OpenAI 403 (a restricted key may not list models): saved, "could not tell".
     reply = () => 403
     const o = await keep(services.keyBroker.create(owner, { service: 'openai', displayName: 'O', secret: FAKE_GOOD, audience: everyone }))
@@ -217,7 +218,7 @@ describe('checking a key when it is saved', () => {
     expect(leaks(logs)).toEqual([])
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(t => t.name)
     expect(leaks(tables.map(t => JSON.stringify(db.prepare(`SELECT * FROM "${t}"`).all())))).toEqual([])
-    expect(logs.some(l => l.includes('[broker] key check gemini: timeout'))).toBe(true)
+    expect(logs.some(l => /\[broker\] key check: unreachable .*service=gemini reason=timeout/.test(l))).toBe(true)
   })
 })
 

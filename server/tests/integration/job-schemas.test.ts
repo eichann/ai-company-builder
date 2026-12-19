@@ -45,6 +45,7 @@ import { randomIds } from '../../src/adapters/system'
 import { hashCanonical } from '../../src/lib/content-hash'
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import { isEventOccurrenceSlot, JOB_PC_STEP, jobConsentCanonical, parseJobOccurrenceKinds, parseJobSchemasHeader, storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
+import { collectLines } from '../helpers/log-output'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -147,7 +148,7 @@ function publishSkill(): string {
 function occurrences(logged: string[] = []) {
   return createJobOccurrences({
     companyData, transactions: sqliteTransactions(db), clock, ids: randomIds, timeZoneOf: () => 'Asia/Tokyo', holidaysOf: () => [], roleOf,
-    jobs: services.jobs, writer: { check: () => null, create: () => { throw new Error('must not make a やること') } }, log: (line) => logged.push(line),
+    jobs: services.jobs, writer: { check: () => null, create: () => { throw new Error('must not make a やること') } }, log: collectLines(logged),
   })
 }
 

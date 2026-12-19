@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const ANY = 1 // ts.TypeFlags.Any
+const NEVER = 131072 // ts.TypeFlags.Never: `x as never` fits anywhere, as `as any` does
 
 /** Guarded names a type mentions (a union, an intersection, an alias or an interface), searched a few levels deep. */
 function guardedNamesOfType(type, names, depth = 0, found = new Set()) {
@@ -101,8 +102,8 @@ export const noCastIntoGuardedType = {
       const asserted = typeOf(node)
       for (const n of guardedNamesOfType(asserted, names)) found.add(n)
       if (found.size) return report(node, found, 'as')
-      // `x as any` / `x as unknown as …` handed where a guarded type is expected.
-      if (asserted.flags & ANY) report(node, guardedNamesOfType(contextual(node), names), 'as any')
+      // `x as any` / `x as never` / `x as unknown as …` handed where a guarded type is expected.
+      if (asserted.flags & (ANY | NEVER)) report(node, guardedNamesOfType(contextual(node), names), asserted.flags & ANY ? 'as any' : 'as never')
     }
     // An `any` value (JSON.parse, an untyped library) landing where a guarded type is expected:
     // an argument, a return, an arrow's body, an array element, a variable's or a property's value.
