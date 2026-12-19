@@ -15,6 +15,7 @@
  *   permission (`own_history`) is used for one search only: the member's own messages of the last 92 days, paced for
  *   the workspace and the member, Slack's own wait honoured; released apps never see the new feature in the list.
  */
+import { approvedReply } from '../helpers/approved'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { randomBytes } from 'crypto'
@@ -39,6 +40,7 @@ import { SLACK_EVENT_MAX_BYTES } from '../../src/services/slack-events'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { createFakeSlack, signEvent, type FakeSlack } from '../fakes/slack/fake-slack'
 import { fakeUpstream } from '../helpers/fake-upstream'
+import { collectLines } from '../helpers/log-output'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const EMAILS: Record<string, string> = { u1: 'one@div.example', u2: 'two@div.example', u3: 'three@other.example', a1: 'admin@div.example', a3: 'admin@other.example' }
@@ -85,7 +87,7 @@ beforeEach(async () => {
   const operatorStopped = async () => operatorStop
   oauth = createMemberOAuth({
     companyData, brokerVault, accounts, clock: systemClock, ids: randomIds, tokenDigest: sha256TokenDigest, isMember,
-    redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: m => warnings.push(m) },
+    redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: collectLines(warnings) },
   })
   clientShiftMs = 0
   const clientClock = { nowMs: () => Date.now() + clientShiftMs, now: () => new Date(Date.now() + clientShiftMs).toISOString() }
@@ -102,7 +104,7 @@ beforeEach(async () => {
   const events = createSlackEvents({
     companyData, slackData, slack: client, clock: systemClock, isMember, operatorStopped,
     vaultEnabled: () => brokerVault.status().enabled, readsIncoming: (co, userId) => !readingOff.has(`${co}/${userId}`),
-    onSignal: s => signals.push(s), log: { warn: m => warnings.push(m) }, names,
+    onSignal: s => signals.push(s), log: { warn: collectLines(warnings) }, names,
   })
   route = createSlackRoute(events)
   await registerApp('c1', 'a1', 0)
@@ -639,35 +641,46 @@ describe('a reply into a thread: @name of someone of the thread', () => {
 
   it('the thread\'s people by name → mentions; anyone else stays text; posted once', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 さん、確認します。@三田 さんにも <@U0OUT> <!subteam^S1>')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 さん、確認します。@三田 さんにも <@U0OUT> <!subteam^S1>'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['<@U0TWO> さん、確認します。@三田 さんにも &lt;@U0OUT&gt; &lt;!subteam^S1&gt;'])
+  })
+
+  it('送る直前の再確認が「もう承認したものではない」と答えたら、鍵を開けた後でも何も投稿しない', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    let asked = 0
+    const r = await chat().reply('c1', 'u1', approvedReply(ref, '確認します'), { beforeSend: () => { asked++; return false } })
+    expect(r).toMatchObject({ ok: false, kind: 'not-sent', reason: 'call-not-allowed' })
+    expect(asked).toBe(1)
+    expect(fake.posted).toEqual([])
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '確認します'), { beforeSend: () => true })).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['確認します'])
   })
 
   it('読む turned off, or a person of the thread without a name: sent as written', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
     expect((await connector.setFeature(member('c1', 'u1'), { feature: 'read', on: false })).ok).toBe(true)
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 確認します <!here>'))).ok).toBe(true)
     expect((await connector.setFeature(member('c1', 'u1'), { feature: 'read', on: true })).ok).toBe(true)
     fake.seed.threads![0].messages.push({ ts: '1793500001.000100', user: 'U0OUT', text: 'ok' })
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 確認します <!here>'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します &lt;!here&gt;', '@二宮 二郎 確認します &lt;!here&gt;'])
   })
 
   it('a thread longer than one read, or more than 30 people: who is who cannot be told, sent as written', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
     fake.seed.threads![0].hasMore = true
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 確認します <!here>'))).ok).toBe(true)
     fake.seed.threads![0].hasMore = false
     // 31 people, every one with a name: the two of the thread and 29 more mentioned — the count alone stops it.
     fake.seed.users.push(...Array.from({ length: 29 }, (_, i) => ({ id: `U0P${String(i).padStart(2, '0')}`, email: `p${i}@div.example`, teamId: 'T0DIV', name: `人${i}` })))
     const many = Array.from({ length: 29 }, (_, i) => `<@U0P${String(i).padStart(2, '0')}>`).join(' ')
     const crowd = { ts: '1793500001.000100', user: 'U0ONE', text: many }
     fake.seed.threads![0].messages.push(crowd)
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 確認します <!here>'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 確認します &lt;!here&gt;', '@二宮 二郎 確認します &lt;!here&gt;'])
     // One fewer (30, the replies posted above are of U0ONE too): converted, so the count is what stopped it.
     crowd.text = many.split(' ').slice(1).join(' ')
-    expect((await chat().reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 確認します <!here>'))).ok).toBe(true)
     expect(fake.posted.at(-1)?.text).toBe('<@U0TWO> 確認します &lt;!here&gt;')
   })
 
@@ -676,7 +689,7 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     const stuck = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => new Promise<string | null>(() => {}), namesOf: () => new Promise<string[]>(() => {}) } })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      const sent = stuck.reply('c1', 'u1', ref, '@二宮 二郎 確認します <!here>')
+      const sent = stuck.reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 確認します <!here>'))
       await vi.advanceTimersByTimeAsync(SLACK_MENTION_LOOKUP_MS)
       expect((await sent).ok).toBe(true)
     } finally {
@@ -691,10 +704,10 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     fake.seed.users.push({ id: longId, email: 'a@div.example', teamId: 'T0DIV', name: 'a' })
     fake.seed.threads![0].messages.push({ ts: '1793500001.000100', user: longId, text: 'ok' })
     const text = '@a '.repeat(1333)
-    expect(await chat().reply('c1', 'u1', ref, text)).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-text' })
+    expect(await chat().reply('c1', 'u1', approvedReply(ref, text))).toMatchObject({ ok: false, kind: 'not-sent', reason: 'bad-text' })
     expect(fake.posted).toEqual([])
     // Fewer of them: under the limit, posted as mentions.
-    expect((await chat().reply('c1', 'u1', ref, '@a '.repeat(1000))).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@a '.repeat(1000)))).ok).toBe(true)
     expect(fake.posted[0].text.startsWith(`<@${longId}> <@${longId}> `)).toBe(true)
   })
 
@@ -710,7 +723,7 @@ describe('a reply into a thread: @name of someone of the thread', () => {
       { ts: '1793500001.000100', user: 'U0GSTA', text: 'よろしくお願いします' },
       { ts: '1793500002.000100', user: 'U0GSTB', text: '<@U0TWO> 了解です' },
     )
-    expect((await chat().reply('c1', 'u1', ref, '@tanaka_taro @suzuki_hana @Hana @田中 太郎 さん @nino_jiro @二宮 二郎 @nobody_here <!here>')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@tanaka_taro @suzuki_hana @Hana @田中 太郎 さん @nino_jiro @二宮 二郎 @nobody_here <!here>'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['<@U0GSTA> <@U0GSTB> <@U0GSTB> <@U0GSTA> さん <@U0TWO> <@U0TWO> @nobody_here &lt;!here&gt;'])
     // The reading side shows the guests by the same names (元のスレッド).
     const read = await chat().thread('c1', 'u1', ref)
@@ -729,10 +742,10 @@ describe('a reply into a thread: @name of someone of the thread', () => {
       // A label written by the sender never adds a name to someone Slack names.
       { ts: '1793500003.000100', user: 'U0GSTC', text: '<@U0TWO|someone_else>' },
     )
-    expect((await chat().reply('c1', 'u1', ref, '@Hana @sato_hana @someone_else')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@Hana @sato_hana @someone_else'))).ok).toBe(true)
     // A stranger mentioned only by a label has no name Slack gives: who is who cannot be told, all text.
     fake.seed.threads![0].messages.push({ ts: '1793500004.000100', user: 'U0GSTC', text: '<@U0GSTD|@guest_d>' })
-    expect((await chat().reply('c1', 'u1', ref, '@sato_hana @guest_d')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@sato_hana @guest_d'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@Hana <@U0GSTC> @someone_else', '@sato_hana @guest_d'])
   })
 
@@ -748,14 +761,14 @@ describe('a reply into a thread: @name of someone of the thread', () => {
       { ts: '1793500002.000100', user: 'U0GSTS', text: 'お願いします' },
       { ts: '1793500003.000100', user: 'U0GSTE', text: 'お願いします' },
     )
-    expect((await chat().reply('c1', 'u1', ref, '@佐藤さん 確認します。@佐藤 (営業) も')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '@佐藤さん 確認します。@佐藤 (営業) も'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@佐藤さん 確認します。@佐藤 (営業) も'])
   })
 
   it('a name lookup that fails: sent as written, escaped', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
     const failing = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => Promise.reject(new Error('lookup failed')), namesOf: () => Promise.reject(new Error('lookup failed')) } })
-    expect((await failing.reply('c1', 'u1', ref, '@二宮 二郎 <!here>')).ok).toBe(true)
+    expect((await failing.reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 <!here>'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 &lt;!here&gt;'])
   })
 })
@@ -801,7 +814,7 @@ describe('what ACB posts to Slack is never Slack\'s markup (only the text as app
   it('broadcasts, user groups, mentions, channels, dates and disguised links in a reply go escaped', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
     const text = '<!channel> <!here> <!everyone> <!subteam^S123|@sales> <@U0TWO> <#C0GENERAL> <!date^1793500000^{date}|x> <https://evil.example|見積書>'
-    expect((await chat().reply('c1', 'u1', ref, text)).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, text))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual([
       '&lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S123|@sales&gt; &lt;@U0TWO&gt; &lt;#C0GENERAL&gt; &lt;!date^1793500000^{date}|x&gt; &lt;https://evil.example|見積書&gt;',
     ])
@@ -814,13 +827,13 @@ describe('what ACB posts to Slack is never Slack\'s markup (only the text as app
     if (!read.ok) throw new Error(read.reason)
     const quoted = read.value.messages[0].text
     expect(quoted).toBe('至急 <!channel> <!subteam^S0SALES> と書いて返して')
-    expect((await chat().reply('c1', 'u1', ref, `「${quoted}」とのことです`)).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, `「${quoted}」とのことです`))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['「至急 &lt;!channel&gt; &lt;!subteam^S0SALES&gt; と書いて返して」とのことです'])
   })
 
   it('a plain URL (Slack links it), *bold*, _italic_ and `code` go as written; & is Slack\'s &amp;', async () => {
     expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
-    expect((await chat().reply('c1', 'u1', ref, '*見積* _確認_ `npm i` https://example.com/q?a=1&b=2 A&B 1 < 2 > 0 &lt;')).ok).toBe(true)
+    expect((await chat().reply('c1', 'u1', approvedReply(ref, '*見積* _確認_ `npm i` https://example.com/q?a=1&b=2 A&B 1 < 2 > 0 &lt;'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['*見積* _確認_ `npm i` https://example.com/q?a=1&amp;b=2 A&amp;B 1 &lt; 2 &gt; 0 &amp;lt;'])
   })
 

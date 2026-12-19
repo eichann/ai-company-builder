@@ -131,7 +131,7 @@ import { createReaderChangeGate } from './lib/reader-change-gate'
 import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
-import { logError } from './lib/error-log'
+import { logError, logId, logWarn } from './lib/error-log'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginShelf } from './services/plugin-shelf'
 import { createPluginService } from './services/plugins'
@@ -158,7 +158,7 @@ import { createApprovalService } from './services/approvals'
 import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
 
-import { builtinBrokerService, relayCredentialValue } from '../shared/core/key-broker'
+import { builtinBrokerService } from '../shared/core/key-broker'
 import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
 import { googleCalendarWritable } from './services/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
@@ -587,7 +587,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   /** The engine's notify: the notices of the people an entry concerns (the push signal is `recordChanged`'s). */
   const notifyRecords = (companyId: string, userIds: string[], change?: RecordChange) => {
     if (!change) return
-    try { notifications.recordChange(companyId, userIds, change) } catch (err) { logError('notifications', 'Writing notices failed', err, { company: companyId }) }
+    try { notifications.recordChange(companyId, userIds, change) } catch (err) { logError('notifications', 'Writing notices failed', err, { company: logId(companyId) }) }
   }
   // The `records` push signal: every connected member who reads the changed record now (records.md, notifications.md).
   const recordChanged = createRecordSignal({ ...shared, concerned, memberships: repos.memberships, push })
@@ -700,9 +700,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     reveal: (companyId, keyId) => brokerVault.reveal(companyId, keyId),
     credential: (companyId, service) => {
       const builtin = builtinBrokerService(service)
-      if (builtin) return { header: builtin.credential, value: key => builtin.credential === 'authorization' ? `Bearer ${key}` : key }
+      if (builtin) return { header: builtin.credential, format: builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}' }
       const relay = keyBroker.relayService(companyId, service)
-      return relay ? { header: relay.header, value: key => relayCredentialValue(relay.format, key) } : null
+      return relay ? { header: relay.header, format: relay.format } : null
     },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     nowMs: () => shared.clock.nowMs(),
@@ -750,7 +750,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
           decision: 'auto-allowed', outcome: e.ok ? 'ok' : 'error',
         })
       } catch {
-        console.warn('[plugin-calls] a read could not be recorded')
+        logWarn('plugin-calls', 'a read could not be recorded')
       }
     },
   })
@@ -760,7 +760,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const outsideWorks = createOutsideWorks({
     ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    log: (message, err, context) => logError('outside-works', message, err, context),
+    log: (what, err, fields) => logError('outside-works', what, err, fields),
     claimRun: (member, body, appBuild) => aiRuns.claimOutsideWork(member, body, appBuild),
     // The run's fence at each send of its reads and after their answers (built below, called only after construction).
     runFence: (member, run) => aiRuns.writeFence(member, run),
@@ -876,7 +876,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // gone"; the lane is built below and called only after construction).
     afterFailedRun: (member, run) => {
       if (run.step === 'minutes-reading') minutes.putBackAfterRun(member, run.recordId, run.id)
-      void inboxLane.inbox.afterFailedTriage(member, run).catch(() => console.warn('[inbox] source gone: check failed'))
+      void inboxLane.inbox.afterFailedTriage(member, run).catch(() => logWarn('inbox', 'source gone: check failed'))
     },
   })
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
@@ -942,7 +942,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
           outcome: e.ok ? 'ok' : 'error',
         })
       } catch {
-        console.warn('[slack] a call could not be recorded')
+        logWarn('slack', 'a call could not be recorded')
       }
     },
     publicUrl,
@@ -1137,9 +1137,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // 来た連絡 (inbox.md): connect members who can be read now, then read each one's new mail.
       // First the messages already stuck with their original gone (inbox.md "When the original is gone"): needs no mailbox.
       pollInbox: async (companyId, between) => {
-        await inboxLane.inbox.settleStuck(companyId, between).catch(() => console.warn('[inbox] stuck messages: check failed'))
+        await inboxLane.inbox.settleStuck(companyId, between).catch(() => logWarn('inbox', 'stuck messages: check failed'))
         // Meeting times her reply settled: retries and the watch for the counterpart's invitation (a few per company).
-        await inboxLane.replySchedules?.sweep(companyId).catch(() => console.warn('[inbox] reply schedules: sweep failed'))
+        await inboxLane.replySchedules?.sweep(companyId).catch(() => logWarn('inbox', 'reply schedules: sweep failed'))
         return inboxLane.inbox.pollCompany(companyId, between)
       },
       // Meetings found on the members' calendars, seen by their attendees (minutes.md).

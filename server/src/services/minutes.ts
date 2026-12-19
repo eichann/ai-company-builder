@@ -54,7 +54,7 @@ import type {
   MeetingReadRequestResult, MeetingSkipResult, MinutesBundleSummary, MinutesCheckResult, MinutesFolderSetting,
   MinutesLinkBundleResult, MinutesNoBundleResult, MinutesText,
 } from '../../shared/types/minutes'
-import { logError } from '../lib/error-log'
+import { logError, logId } from '../lib/error-log'
 import type { Clock } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { TokenDigest } from '../ports/key-broker'
@@ -1162,7 +1162,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
           const r = await eventsOf(companyId, m.userId)
           if (r.ok) { markPrivate(companyId, r.value); found.push({ userId: m.userId, events: r.value }) }
         } catch (e) {
-          logError('minutes', 'discovery failed', e, { companyId })
+          logError('minutes', 'discovery failed', e, { companyId: logId(companyId) })
         }
         await between()
       }
@@ -1174,7 +1174,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
           if (r.ok) created += r.value.created.length
         } catch (e) {
           // One member's failure never stops the others (no meeting, address or text in the log).
-          logError('minutes', 'discovery failed', e, { companyId })
+          logError('minutes', 'discovery failed', e, { companyId: logId(companyId) })
         }
         await between()
       }

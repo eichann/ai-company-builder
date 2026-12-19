@@ -28,7 +28,7 @@ import type { RecordFileRepo, RecordFileSource } from '../ports/record-files'
 import type { RecordAccessRow, RecordCandidateFilter, RecordLinkRow, RecordRepository, RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { requireFullAccess } from './access'
-import { logError } from '../lib/error-log'
+import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
@@ -130,7 +130,7 @@ async function missingPaths(files: Pick<RecordFileSource, 'existing'>, companyId
     try {
       found = await files.existing(companyId, g.repo, g.paths.filter(p => p !== g.prefix).map(inside))
     } catch (err) {
-      logError('records', 'Checking linked files failed', err, { company: companyId })
+      logError('records', 'Checking linked files failed', err, { company: logId(companyId) })
     }
     if (found === null) continue
     for (const p of g.paths) {

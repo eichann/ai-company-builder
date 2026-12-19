@@ -15,6 +15,7 @@
  */
 import type { BrokerCipherState, BrokerKeyRepository, BrokerStatusReason } from '../ports/key-broker'
 import type { SealedSecret, SecretContext } from '../ports/secret-cipher'
+import { openSealed, sealOpened, type OpenedSecret } from '../ports/opened-secret'
 import type { ConnectorProvider, ConnectorSecretRewrap } from '../ports/connectors'
 import type { SlackAppSecret, SlackSecretRewrap } from '../ports/slack'
 import type { WebhookSecretRewrap } from '../ports/webhooks'
@@ -66,13 +67,23 @@ export function slackAppSealContext(companyId: string, which: SlackAppSecret): C
 }
 
 /** Where a webhook endpoint's signing secret is sealed (webhooks.md): bound to the company and the endpoint. */
-export function webhookSealContext(companyId: string, endpointId: string): ConnectorSecretContext {
+export function webhookSealContext(companyId: string, endpointId: string): ConnectorSecretContext & SigningKeyContext {
   return { purpose: 'acb-webhook-endpoint', companyId, id: endpointId }
 }
 
 /** Where the company's Google client secret is sealed. */
 export function googleClientSealContext(companyId: string): ConnectorSecretContext {
   return { purpose: 'acb-google-client', companyId, id: 'google-client' }
+}
+
+/** Keys that never leave the server (signatures checked here; a PKCE verifier, ACB's own random value). */
+export type SigningKeyContext =
+  | { purpose: 'acb-webhook-endpoint'; companyId: string; id: string }
+  | { purpose: 'acb-oauth-pending'; companyId: string; id: string }
+  | { purpose: 'acb-slack-app'; companyId: string; id: 'signing-secret' }
+
+function isSigningKey(c: ConnectorSecretContext): boolean {
+  return c.purpose === 'acb-webhook-endpoint' || c.purpose === 'acb-oauth-pending' || (c.purpose === 'acb-slack-app' && c.id === 'signing-secret')
 }
 
 function connectorSecretContext(c: ConnectorSecretContext): SecretContext {
@@ -105,10 +116,10 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
      * upstream request. null when the key no longer exists. Callers must have
      * validated a token and the key's status; never return or log the result.
      */
-    async reveal(companyId: string, keyId: string): Promise<string | null> {
+    async reveal(companyId: string, keyId: string): Promise<OpenedSecret | null> {
       const sealed = brokerKeys.sealed(companyId, keyId)
       if (!sealed) return null
-      return cipher().open(sealed, brokerSecretContext(companyId, keyId))
+      return openSealed(cipher(), sealed, brokerSecretContext(companyId, keyId))
     },
 
     /**
@@ -116,12 +127,25 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
      * member's refresh token, a pending PKCE verifier — sealed under their own
      * purpose and bound to the company and the row, like a key.
      */
-    async sealConnector(context: ConnectorSecretContext, secret: string): Promise<SealedSecret> {
-      return cipher().seal(secret, connectorSecretContext(context))
+    async sealConnector(context: ConnectorSecretContext, secret: OpenedSecret | string): Promise<SealedSecret> {
+      return sealOpened(cipher(), secret, connectorSecretContext(context))
     },
 
-    /** Opens a connector secret (the Google client only); never return or log the result. */
-    async openConnector(context: ConnectorSecretContext, sealed: SealedSecret): Promise<string> {
+    /**
+     * Opens a connector credential that is sent to the service (a client secret, a refresh token, the Slack bot
+     * token): it goes into a request only through ports/opened-secret.ts, which writes down where.
+     */
+    async openConnector(context: ConnectorSecretContext, sealed: SealedSecret): Promise<OpenedSecret> {
+      if (isSigningKey(context)) throw new TypeError('a signing key is opened with openSigningKey')
+      return openSealed(cipher(), sealed, connectorSecretContext(context))
+    },
+
+    /**
+     * Opens a key that is never sent anywhere — a webhook endpoint's signing secret, the Slack app's signing
+     * secret, a pending sign-in's PKCE verifier — as text, for an HMAC or the verifier. Any other purpose is refused.
+     */
+    async openSigningKey(context: SigningKeyContext, sealed: SealedSecret): Promise<string> {
+      if (!isSigningKey(context)) throw new TypeError('only a signing key or a PKCE verifier is opened as text')
       return cipher().open(sealed, connectorSecretContext(context))
     },
 

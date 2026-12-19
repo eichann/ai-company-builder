@@ -85,6 +85,7 @@ import type { BrowserSiteGrants } from './browser-site-grants'
 import { BROWSER_SKILL_REF_MAX, type BrowserSkillApproved, type BrowserSkillService } from './browser-skills'
 import type { BrowserSkillStepsSeal } from '../../shared/core/browser-skill-steps'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface BrowserFrameDeps {
   companyData: CompanyDataSource
@@ -115,7 +116,7 @@ export interface BrowserFrameDeps {
    */
   workRunOver?: (companyId: string, frameRunId: string) => boolean
   /** Where a report that contradicts the person's answer is noted (ids and fixed words only; default console). */
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 export const BROWSER_FRAME_TIMES = {
@@ -703,7 +704,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (answered) {
           const contradicts = answered.answer === 'not_done' ? result === 'done' : result === 'refused' || result === 'not_sent'
           if (!contradicts) return answer('recorded')
-          ;(deps.log ?? console).warn(`[browser-frames] run ${run.id} write ${seq}: a report "${result}" contradicts the person's answer "${answered.answer}"; kept as answered`)
+          ;(deps.log ?? safeLog).warn('browser-frames', 'a write\'s report contradicts the person\'s answer; kept as answered', { run: logId(run.id), write: seq, report: logCode(result), answer: logCode(answered.answer) })
           return refuse('conflict', W.reportConflict, { code: 'BROWSER_REPORT_CONFLICT' })
         }
         if (w.state === 'unknown' && (result === 'done' || result === 'refused')) {

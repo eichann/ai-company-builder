@@ -41,7 +41,6 @@ import {
   looksLikeBrokerToken,
   normalizeBrokerModel,
   relayCredentialOf,
-  relayCredentialValue,
   type BrokerRelayDefinition,
   type BrokerServiceInfo,
 } from '../../shared/core/key-broker'
@@ -51,8 +50,10 @@ import type { BrokerKeyRepository } from '../ports/key-broker'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { BrokerGrant, BrokerTokenHolder, BrokerTokenRefusal, BrokerTokenService } from './broker-tokens'
 import type { BrokerVault } from './broker-vault'
+import { hideSecret, holdsSecret, noSecrets, withSecretHeader } from '../ports/opened-secret'
 import type { KeyBrokerService } from './key-broker'
 import { readLimited } from '../lib/read-limited'
+import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface BrokerRelayDeps {
   brokerTokens: BrokerTokenService
@@ -68,7 +69,7 @@ export interface BrokerRelayDeps {
   nowMs: () => number
   maxRequestBytes: number
   headersTimeoutMs: number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** The emergency stop (M2, agent-stop.md): the whole AI of this company is stopped → every call is refused. */
   companyStopped?: (companyId: string) => boolean
   /**
@@ -380,7 +381,7 @@ const UPLOAD_SESSIONS_MAX = 10_000
 
 export function createBrokerRelay(deps: BrokerRelayDeps) {
   const { brokerTokens, brokerVault, keyBroker, upstream, brokerKeys } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   /**
    * Gemini's resumable upload answers an `x-goog-upload-url` with an
    * `upload_id`; some SDK versions send the chunks there without the API key
@@ -444,7 +445,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
             outcome,
           })
         } catch {
-          log.warn(`[broker] relay ${req.service}: the call could not be recorded`)
+          log.warn('broker', 'relay: the call could not be recorded', { service: logId(req.service) })
         }
       }
       const failed = answer.status >= 400 ? 'error' : 'ok'
@@ -470,11 +471,11 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
               yield chunk
             }
             outcome = failed
-          } catch (error) {
+          } catch {
             outcome = 'error'
-            throw error
+            throw new Error('the answer stopped partway') // the HTTP adapter prints a stream's error (and its cause): never the upstream's text
           } finally {
-            finish(bytes, usage, outcome)
+            try { finish(bytes, usage, outcome) } catch { log.warn('broker', 'relay: the call could not be recorded', { service: logId(req.service) }) } // never into the stream: the HTTP adapter prints its error
           }
         })(),
       }
@@ -704,9 +705,10 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       }
       headers['accept-encoding'] = 'identity'
       if (rewrittenLength !== null) headers['content-length'] = String(rewrittenLength)
-      if (relay) headers[relay.header] = relayCredentialValue(relay.format, secret)
-      else if (builtin?.credential === 'authorization') headers.authorization = `Bearer ${secret}`
-      else if (builtin) headers[builtin.credential] = secret
+      // The key goes in through the one function that writes down where (ports/opened-secret.ts, #1280).
+      const placed = relay ? withSecretHeader(headers, relay.header, secret, relay.format)
+        : builtin ? withSecretHeader(headers, builtin.credential, secret, builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}')
+          : { headers, secrets: noSecrets }
       query.delete('key')
       for (const [name, value] of [...query]) if (value.includes(token) || name.includes(token)) query.delete(name)
       const search = query.toString()
@@ -731,8 +733,8 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         host,
         method: req.method,
         path: `${basePath}${path.path}${search ? `?${search}` : ''}`,
-        headers,
-        credentialHeaders: relay ? [relay.header] : builtin ? [builtin.credential] : [],
+        headers: placed.headers,
+        secrets: placed.secrets,
         body: counted,
         allowPrivateHosts: keyBroker.internalHosts(grant.companyId),
         signal: AbortSignal.any([req.signal, timeout]),
@@ -740,11 +742,11 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       })
       if (!result.ok) {
         if (tooLarge) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
-        log.warn(`[broker] relay ${req.service}: upstream ${result.reason}`)
+        log.warn('broker', 'relay: upstream failed', { service: logId(req.service), reason: logCode(result.reason) })
         return upstreamFailure(result.reason, grant)
       }
       const res = result.response
-      if (res.viaPrivateAddress) log.warn(`[broker] relay ${req.service}: sent to an internal address (allowed by the company's exception for ${host})`)
+      if (res.viaPrivateAddress) log.warn('broker', 'relay: sent to an internal address (allowed by the company\'s exception for the host)', { service: logId(req.service), host: logId(host) })
 
       // 5. The answer: our own URLs for uploads / redirects to allowed hosts, nothing that holds the key.
       const relayUrl = (value: string): string | null => {
@@ -763,18 +765,18 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         if (name === 'location' || name === 'x-goog-upload-url' || name === 'content-location') {
           const rewritten = relayUrl(value)
           if (rewritten && name === 'x-goog-upload-url') rememberUpload(rewritten, token)
-          if (rewritten && !rewritten.includes(secret)) out.push([name, rewritten])
+          if (rewritten && !holdsSecret(rewritten, secret)) out.push([name, rewritten])
           else if (name === 'location' && res.status >= 300 && res.status < 400) redirectRefused = true
           continue
         }
-        if (value.includes(secret) || value.includes(token)) continue
+        if (holdsSecret(value, secret) || value.includes(token)) continue
         out.push([name, value])
       }
       if (redirectRefused) return jsonError(502, 'ACB_REDIRECT_REFUSED', '送り先が、許可されていない場所への転送を返したため止めました。', grant)
 
       if (res.status >= 400) {
         const bytes = await readLimited(res.body, ERROR_BODY_LIMIT).catch(() => null)
-        const text = replaceAll(bytes ? new TextDecoder().decode(bytes) : '', [secret, token])
+        const text = replaceAll(hideSecret(bytes ? new TextDecoder().decode(bytes) : '', secret), [token])
         return { status: res.status, headers: out.filter(([n]) => n !== 'content-length'), body: new TextEncoder().encode(text), grant }
       }
       return { status: res.status, headers: out, body: res.body, grant }
