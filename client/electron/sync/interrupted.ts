@@ -20,6 +20,7 @@ import { gitRunningIn } from './live-git'
 import { backupCopyName, type BackupCopies } from './backup-names'
 import type { SyncLogger } from './types'
 import type { BackupReason } from '../../shared/backup-reasons'
+import { logErrorKind } from '../app-log'
 
 /**
  * A lock older than this with no git on the repository is a crash's leftover.
@@ -107,10 +108,10 @@ export async function clearStaleLocks(repoPath: string, options: { otherGitRunni
   try {
     for (const { file } of found) fs.rmSync(file)
   } catch (error) {
-    options.log.warn('Git sync: Could not remove a leftover lock:', error)
+    options.log.warn('Git sync: Could not remove a leftover lock', { error: logErrorKind(error) })
     return 'busy'
   }
-  options.log.warn(`Git sync: Removed ${found.length} leftover lock(s)`)
+  options.log.warn('Git sync: Removed leftover locks', { locks: found.length })
   return 'removed'
 }
 
@@ -421,7 +422,7 @@ export async function pruneRecoveryRefs(git: SimpleGit, backupsDir: string, log:
     const folder = ref.split('/')[2]
     if (folder && fs.existsSync(path.join(backupsDir, folder))) continue
     await git.raw(['update-ref', '-d', ref])
-    log.log(`Git sync: Deleted recovery ref of an old backup: ${folder}`)
+    log.log('Git sync: Deleted the recovery ref of an old backup')
   }
 }
 
@@ -462,30 +463,30 @@ export async function recoverInterruptedState(options: RecoveryOptions): Promise
     if (kept) {
       pending.push(kept)
       await pinTips(git, kept.backupPath, tips)
-      log.warn(`Git sync: Kept ${kept.files.length} file(s) before cleaning up a stopped operation`)
+      log.warn('Git sync: Kept files before cleaning up a stopped operation', { files: kept.files.length })
       // Without this record a failure below only costs the note, never the copy.
       try { fs.writeFileSync(record, JSON.stringify(pending)) } catch { /* see above */ }
     }
   } catch (backupError) {
     if (backupError instanceof NestedRepoInTheWay) return stop('conflict', nestedRepoInTheWayMessage(backupError.folder))
-    log.error('Git sync: Could not back up files before cleaning up a stopped operation:', backupError instanceof CopyFailed ? backupError.reason : backupError)
+    log.error('Git sync: Could not back up files before cleaning up a stopped operation', { error: logErrorKind(backupError instanceof CopyFailed ? backupError.reason : backupError) })
     return stop('conflict', backupError instanceof CopyFailed ? recoveryBackupFailedMessage(backupError.file, backupError.reason) : RECOVERY_UNREADABLE_MESSAGE)
   }
 
   if (wasRebasing) {
     log.log('Git sync: Detected stale rebase, aborting...')
-    await git.rebase(['--abort']).catch((abortError: unknown) => log.warn('Git sync: Failed to abort rebase:', abortError))
+    await git.rebase(['--abort']).catch((abortError: unknown) => log.warn('Git sync: Failed to abort rebase', { error: logErrorKind(abortError) }))
   }
   if (present('MERGE_HEAD')) {
     log.log('Git sync: Detected stale MERGE_HEAD, aborting...')
-    await git.merge(['--abort']).catch((abortError: unknown) => log.warn('Git sync: Failed to abort MERGE_HEAD:', abortError))
+    await git.merge(['--abort']).catch((abortError: unknown) => log.warn('Git sync: Failed to abort MERGE_HEAD', { error: logErrorKind(abortError) }))
   }
   if (present('CHERRY_PICK_HEAD')) {
     log.log('Git sync: Detected stale CHERRY_PICK_HEAD, aborting...')
-    await git.raw(['cherry-pick', '--abort']).catch((abortError: unknown) => log.warn('Git sync: Failed to abort CHERRY_PICK_HEAD:', abortError))
+    await git.raw(['cherry-pick', '--abort']).catch((abortError: unknown) => log.warn('Git sync: Failed to abort CHERRY_PICK_HEAD', { error: logErrorKind(abortError) }))
   }
   if (stopped()) {
-    await forceCleanUp(git, gitDir, wasRebasing, log).catch((resetError: unknown) => log.error('Git sync: Could not reset a stopped operation:', resetError))
+    await forceCleanUp(git, gitDir, wasRebasing, log).catch((resetError: unknown) => log.error('Git sync: Could not reset a stopped operation', { error: logErrorKind(resetError) }))
   }
   if (stopped()) return stop('conflict', RECOVERY_FAILED_MESSAGE)
   fs.rmSync(record, { force: true })

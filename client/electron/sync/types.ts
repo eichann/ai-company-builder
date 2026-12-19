@@ -7,6 +7,7 @@ import type { MyScopesResponse } from '../../../shared/types/private-folders'
 import type { PathCheckResult } from './path-check'
 import type { SkillSharing } from '../../shared/skill-leftovers'
 import type { OfficeLockProbe } from './open-files'
+import type { SafeLog } from '../app-log'
 
 /** The questions sync asks the member. */
 export interface SyncDialog {
@@ -64,7 +65,7 @@ export interface SyncServerApi {
   getSkillSharing(companyId: string): Promise<SkillSharing | null>
 }
 
-export type SyncLogger = Pick<Console, 'log' | 'warn' | 'error'>
+export type SyncLogger = Pick<SafeLog, 'log' | 'warn' | 'error'>
 
 export interface SyncDeps {
   /** SimpleGit configured like the app's createGit (sync/git-factory.ts). */

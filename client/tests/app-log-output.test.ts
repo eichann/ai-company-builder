@@ -56,7 +56,7 @@ test('a sync failure (the promisor repair of origin) logs the error\'s kind, nev
       },
     } as unknown as SimpleGit
     const text = await printed(() => configureOrigin(git, url))
-    assert.match(text, /Git setup: promisor config check failed: Error code=ELOCKED/)
+    assert.match(text, /Git setup: promisor config check failed error=Error,code=ELOCKED/)
     assertNothingPlanted(text)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
