@@ -24,6 +24,7 @@ export function readCases(dir: string): Array<{ file: string; parsed: ReturnType
   return names.map(n => ({ file: n, parsed: parseCase(n, readFileSync(join(dir, n), 'utf8')) }))
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isWrite = (q: { method: string; path: string }) => q.method !== 'GET' && q.method !== 'HEAD' && !q.path.endsWith('/search')
 
 /** The values a step's answer is judged on (only those its `expect` names are compared). */
@@ -41,7 +42,14 @@ function observed(a: Answer, writes: number): Record<string, unknown> {
 
 export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: string): Promise<CaseResult> {
   const api = `/api/companies/${w.companyId}`
-  const saved = new Map<string, string>()
+  /** What a step saved: the approval request and the operation its answer named (either may be absent). */
+  const saved = new Map<string, { approval?: string; operation?: string }>()
+  const savedId = (name: unknown, kind: 'approval' | 'operation') => {
+    const id = saved.get(String(name))?.[kind]
+    if (!id) throw new Error(`「${String(name)}」に${kind === 'approval' ? '承認のお願い' : '操作'}は保存されていません`)
+    return id
+  }
+  const refusedBefore = w.refusedOutside().length
   const writesFrom = (await w.sink('GET', '/__fake/requests')).body.requests.filter(isWrite).length
   const writes = async () => (await w.sink('GET', '/__fake/requests')).body.requests.filter(isWrite).length - writesFrom
   const rec = (id: unknown) => {
@@ -67,12 +75,12 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
         })
       }
       case 'approve': {
-        const id = saved.get(String(r.approve)) ?? ''
+        const id = savedId(r.approve, 'approval')
         // The card the approver opens holds the content's hash; what they approve is what they were shown.
         const card = await req('GET', `${api}/approvals/${id}`)
         return req('POST', `${api}/approvals/${id}/approve`, { hash: card.data?.approval?.hash ?? card.data?.hash ?? '', reason: r.reason ?? '受け入れのケースで承認' })
       }
-      case 'approval': return req('GET', `${api}/approvals/${saved.get(String(r.approval)) ?? ''}`)
+      case 'approval': return req('GET', `${api}/approvals/${savedId(r.approval, 'approval')}`)
       case 'read': return req('GET', `${api}/records/item/${rec(s.raw.read)}`)
       case 'list':
       case 'count':
@@ -81,7 +89,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
         const call = r.screen as { op: string; args?: Record<string, unknown> }
         return req('POST', `${api}/plugin-bridge`, { pluginId: w.pluginId, version: manifestVersion, op: call.op, args: call.args ?? {} })
       }
-      case 'reconcile': return req('POST', `${api}/plugins/${w.pluginId}/operations/${saved.get(String(r.reconcile)) ?? ''}/reconcile`)
+      case 'reconcile': return req('POST', `${api}/plugins/${w.pluginId}/operations/${savedId(r.reconcile, 'operation')}/reconcile`)
       case 'outside': {
         const o = s.raw.outside as { record: string; set: Record<string, unknown> }
         const id = w.outsideIds[o.record]
@@ -98,11 +106,12 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     try { a = await act(s) } catch (err) {
       return { case: c, pass: false, failure: { step: n + 1, expected: {}, got: { error: err instanceof Error ? err.message : String(err) }, body: '' } }
     }
-    const expected = (s.raw.expect ?? (a ? { status: '2xx' } : {})) as Record<string, unknown>
+    // A request that names no status must succeed (2xx), whatever else its expect says.
+    const expected = { ...(a && !(isObj(s.raw.expect) && 'status' in s.raw.expect) ? { status: '2xx' } : {}), ...(isObj(s.raw.expect) ? s.raw.expect : {}) } as Record<string, unknown>
     const got = observed(a ?? { status: 0, data: null, body: null }, 'writes' in expected ? await writes() : 0)
     const bad = Object.entries(expected).filter(([k, want]) => {
       const v = got[k]
-      if (want === '2xx') return !(typeof v === 'number' && v >= 200 && v < 300)
+      if (k === 'status' && want === '2xx') return !(typeof v === 'number' && v >= 200 && v < 300)
       return Array.isArray(want) ? !want.includes(v) : v !== want
     })
     if (bad.length) {
@@ -112,11 +121,15 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
       }
     }
     if (typeof s.raw.save === 'string' && a) {
-      const id = a.data?.approval?.id ?? a.data?.operation?.id
-      if (typeof id === 'string') saved.set(s.raw.save, id)
+      const approval = typeof a.data?.approval?.id === 'string' ? a.data.approval.id : undefined
+      const operation = typeof a.data?.operation?.id === 'string' ? a.data.operation.id : undefined
+      if (approval || operation) saved.set(s.raw.save, { ...saved.get(s.raw.save), ...(approval ? { approval } : {}), ...(operation ? { operation } : {}) })
       else return { case: c, pass: false, failure: { step: n + 1, expected: { save: s.raw.save }, got: { save: '承認のお願いも操作も返ってきませんでした' }, body: JSON.stringify(a.body).slice(0, 300) } }
     }
   }
+  // Nothing this case did may have tried to leave the machine.
+  const outside = w.refusedOutside().slice(refusedBefore)
+  if (outside.length) return { case: c, pass: false, failure: { step: c.steps.length, expected: { outside: [] }, got: { outside }, body: '' } }
   return { case: c, pass: true }
 }
 

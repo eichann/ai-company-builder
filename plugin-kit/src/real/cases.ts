@@ -103,6 +103,7 @@ export function parseCase(file: string, text: string): { ok: true; value: Accept
       else for (const k of Object.keys(raw.expect)) if (!(EXPECT_KEYS as readonly string[]).includes(k)) problems.push(`${at}: expect に「${k}」は書けません（${EXPECT_KEYS.join(' / ')}）`)
     }
     if (action === 'sink' && !(isMap(raw.expect) && 'writes' in raw.expect)) problems.push(`${at}: sink には expect: { writes: 数 } が要ります`)
+    if ('save' in raw && (action === 'outside' || action === 'fault' || action === 'sink')) problems.push(`${at}: ${action} の答えは save できません`)
     if ('save' in raw) {
       if (typeof raw.save !== 'string' || !raw.save) problems.push(`${at}: save は名前です`)
       else saved.add(raw.save)

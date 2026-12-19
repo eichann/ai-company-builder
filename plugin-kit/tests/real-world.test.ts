@@ -82,4 +82,7 @@ test('受け入れのケースは本物のサーバーの答えで合否が決�
   const wrong = await runCase(w, make('  - { as: u-tamura, read: deal-000001 }\n  - { as: u-kato, read: deal-000001, expect: { status: 200 } }\n'), '0.1.0')
   assert.equal(wrong.pass, false)
   assert.deepEqual(wrong.failure && { step: wrong.failure.step, expected: wrong.failure.expected, got: wrong.failure.got }, { step: 2, expected: { status: 200 }, got: { status: 404 } })
+  // An expect that names no status still needs a success: a refusal never passes by saying nothing about it.
+  const silent = await runCase(w, make('  - { as: u-kato, read: deal-000001, expect: { writes: 0 } }\n'), '0.1.0')
+  assert.deepEqual(silent.failure && silent.failure.got, { status: 404 })
 })
