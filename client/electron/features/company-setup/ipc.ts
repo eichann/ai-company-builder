@@ -25,7 +25,7 @@ import type { WorkingFolders } from '../../services/working-folders'
 import { isValidFolderName } from '../../../../shared/core/names'
 import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
 import type { MyAffiliationReader } from '../../services/my-affiliation'
-import { appLog, logCode, logError, logInfo, logWarn } from '../../app-log'
+import { safeLog, logCode, logError, logInfo, logWarn } from '../../app-log'
 
 export interface CompanySetupDeps {
   paths: PathGuard
@@ -369,7 +369,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       // again whenever a company is reopened, and `remote remove` deleted a
       // partial clone's promisor config, so downloading a department later
       // failed (./sync/remote.ts). Repair a clone that already lost it.
-      await configureOrigin(git, remoteUrl, appLog)
+      await configureOrigin(git, remoteUrl, safeLog)
 
       if (remoteHasCommits) {
         // Check if we have local commits
@@ -403,7 +403,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
               branch: headMatch ? headMatch[1] : 'main',
               departments,
               selected: selectedPaths.filter((p): p is string => typeof p === 'string'),
-              log: appLog,
+              log: safeLog,
             })
             return {
               success: true,

@@ -15,7 +15,7 @@ import type { PluginBridgeRequest } from '../../../../shared/types/plugin-bridge
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { BRIDGE_ERROR, parseBridgeCall, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import type { IpcRegistrar } from '../../ipc/registrar'
-import { appLog } from '../../app-log'
+import { safeLog, logCode, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface PluginBridgeDeps {
   baseUrl: () => string
@@ -25,7 +25,7 @@ export interface PluginBridgeDeps {
   /** Only the main window shows plugin screens. */
   isMainWindow: (senderId: number) => boolean
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
 }
 
@@ -36,7 +36,7 @@ const refuse = (code: string, message: string): PluginBridgeAnswer => ({ ok: fal
 
 export function createPluginBridgeApi(deps: PluginBridgeDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
 
   return {
     async call(companyId: unknown, plugin: unknown, op: unknown, args: unknown): Promise<PluginBridgeAnswer> {
@@ -62,13 +62,13 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
           body: JSON.stringify(body),
         })
       } catch {
-        log.warn(`[plugins] bridge ${body.op}: the server could not be reached`)
+        log.warn('[plugins] bridge: the server could not be reached', { op: logCode(body.op) })
         return refuse(BRIDGE_ERROR.offline, OFFLINE_TEXT)
       }
       const json = (await res.json().catch(() => null)) as { data?: unknown; error?: unknown; code?: unknown } | null
       if (res.ok) return { ok: true, data: json?.data ?? null }
       const code = typeof json?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(json.code) ? json.code : null
-      log.warn(`[plugins] bridge ${body.op}: answered ${res.status}${code ? ` ${code}` : ''}`)
+      log.warn('[plugins] bridge: answered', { op: logCode(body.op), status: res.status, code: logAnswerCode(code) })
       if (res.status >= 500) return refuse(BRIDGE_ERROR.failed, `サーバーでエラーが起きました（HTTP ${res.status}）。`)
       const message = typeof json?.error === 'string' ? json.error.slice(0, 500) : NOT_AVAILABLE_TEXT
       return refuse(code ?? (res.status === 404 ? BRIDGE_ERROR.notAvailable : `HTTP_${res.status}`), message)

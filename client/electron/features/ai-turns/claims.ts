@@ -32,7 +32,7 @@ import {
   isPluginRunStep, parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess,
   type PluginStepProcedurePin, type PluginStepToolAccess, type QueuedPluginStep,
 } from '../../../shared/ai-turn-steps/plugin'
-import { appLog } from '../../app-log'
+import { safeLog, type SafeLog } from '../../app-log'
 // lane C ▲
 
 export interface AiTurnClaimsDeps {
@@ -79,7 +79,7 @@ export interface AiTurnClaimsDeps {
   monotonicNow?: () => number
   wallNow?: () => number
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   // lane C ▼
   /**
    * A business plugin's step's procedure (plugin-steps.md): the text of the pinned plugin
@@ -118,7 +118,7 @@ export const JOB_WATCH_TICK_MS = 15_000
 
 export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? appLog
+  const log = deps.log ?? safeLog
   const mono = deps.monotonicNow ?? (() => performance.now())
   const wall = deps.wallNow ?? Date.now
   const stamp = (): ClockStamp => ({ mono: mono(), wall: wall() })
@@ -160,7 +160,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     if (!h) return null
     const r = await session(companyId, 'POST', `/ai-runs/${encodeURIComponent(h.runId)}/finish`,
       { generation: h.generation, outcome: failure ? 'failed' : 'done', ...(failure ? { failure } : {}), ...(!failure && extra ? extra : {}) })
-    if (!r || r.status >= 300) log.warn(`[ai-turns] finish run: answered ${r?.status ?? 'nothing'}`)
+    if (!r || r.status >= 300) log.warn('[ai-turns] finish run: answered', { status: r?.status })
     return r
   }
 
@@ -624,7 +624,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       if (!after || after.state !== settle.working || settle.putBack === null) return settled('unknown', after ?? record)
       // An older server leaves it reading: put it back with the member's session, as before.
       const r = await session(companyId, 'POST', `/records/item/${encodeURIComponent(recordId)}/actions/${encodeURIComponent(settle.putBack)}`, { expectedVersion: after.version })
-      if (!r || r.status >= 300) log.warn(`[ai-turns] retry: answered ${r?.status ?? 'nothing'}`)
+      if (!r || r.status >= 300) log.warn('[ai-turns] retry: answered', { status: r?.status })
       return settled(r && r.status < 300 ? 'put-back' : 'unknown', after)
     },
   }
