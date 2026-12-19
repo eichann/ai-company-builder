@@ -11,6 +11,7 @@ import { GATES, GUARDED_TYPES } from './gates.mjs'
 import guardrails from './eslint-rule.mjs'
 import { findUnguarded, countsOf, serverProgram, consoleUsesIn } from './unguarded-calls.mjs'
 import { compareToBaseline } from '../design-tokens/design-lint.mjs'
+import { findExceptions, noteProblem } from './rule-map.mjs'
 
 const DIR = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(DIR, '..', '..')
@@ -203,6 +204,7 @@ const MAIL_READ_FILES = {
   'server/src/services/mail-reading.ts': 0,
   // continueThread's `mayName` and receive's `reporterReads`: whether someone else's 返事のお願い / やりとり may be moved by
   // a message they reported — a decision of the intake, nothing of it is shown or returned.
+  // 理由: the intake's own decision, not a read shown to anyone 期限: 2027-03-19 承認: 未
   'server/src/services/inbox.ts': 2,
 }
 
@@ -210,6 +212,25 @@ test('メールの読み出しのファイルに true/false の読み方を足�
   const found = findUnguarded(serverProgram(), { inFile: f => Object.keys(MAIL_READ_FILES).some(m => path.resolve(f) === path.join(ROOT, m) || f.endsWith(m)) })
   const counts = Object.fromEntries(Object.keys(MAIL_READ_FILES).map(f => [f, found.filter(x => x.file === f && x.kind === 'record-read-boolean').length]))
   assert.deepEqual(counts, MAIL_READ_FILES, found.filter(x => x.kind === 'record-read-boolean').map(x => `${x.file}:${x.line} ${x.text}`).join('\n'))
+})
+
+test('守りの例外には「理由・期限・承認」がいる。ないもの・期限切れは落ち、守りでない lint の例外は数えない（self-test）', () => {
+  const note = '理由: x 期限: 2027-03-19 承認: 未'
+  const texts = {
+    'a.ts': [
+      `// eslint-disable-next-line guardrails/no-cast-into-guarded-type -- ${note}`,
+      '// 理由: the note may sit on the line above 期限: 2027-03-19 承認: オーナー',
+      '// eslint-disable-next-line no-restricted-syntax',
+      '/* eslint-disable */',
+      '// eslint-disable-next-line no-control-regex',
+      '// eslint-disable-next-line @typescript-eslint/no-floating-promises -- 理由: x 期限: 2026-01-01 承認: オーナー',
+    ].join('\n'),
+    'gate.ts': '// eslint-disable-next-line no-control-regex',
+    'shared/guardrails/unguarded-calls-baseline.txt': '# counts\na.ts console=1\n',
+  }
+  const found = findExceptions(texts, new Set(['gate.ts']), '2026-12-19').map(e => `${e.file}:${e.line} ${e.problem ? 'bad' : 'ok'}`)
+  assert.deepEqual(found, ['a.ts:1 ok', 'a.ts:3 ok', 'a.ts:4 bad', 'a.ts:6 bad', 'gate.ts:1 bad', 'shared/guardrails/unguarded-calls-baseline.txt:1 bad'])
+  assert.equal(noteProblem([`// ${note.replace('2027-03-19', '2026-12-19')}`], '2026-12-19'), null, 'the last day still counts')
 })
 
 test('a count that grows fails; one that only moves between files does not (the design lint\'s comparison)', () => {

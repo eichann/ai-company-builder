@@ -203,11 +203,15 @@ export function countsOf(found) {
   return counts
 }
 
-export function formatBaseline(counts) {
+/** The baseline's exception note (checked by rule-map.mjs): kept as it is when the counts are rewritten. */
+export const noteOf = text => text.split('\n').find(l => l.startsWith('# 理由:'))
+
+export function formatBaseline(counts, note) {
   const header = [
     '# Unguarded ways in (shared/guardrails/unguarded-calls.mjs): counts per file and kind. They only go down:',
     '# remove a call, then run `node shared/guardrails/unguarded-calls.mjs --update` and commit the lower counts.',
     '# Never raise a count to get a change through.',
+    ...(note ? [note] : []),
   ]
   const lines = Object.keys(counts).sort().map(f => [f, ...Object.keys(counts[f]).sort().map(k => `${k}=${counts[f][k]}`)].join(' '))
   return [...header, ...lines].join('\n') + '\n'
@@ -249,7 +253,7 @@ function main(argv) {
       console.error('The counts only go down: remove the new calls (`--list` shows where).')
       return 1
     }
-    fs.writeFileSync(BASELINE_FILE, formatBaseline(current))
+    fs.writeFileSync(BASELINE_FILE, formatBaseline(current, hasBaseline ? noteOf(fs.readFileSync(BASELINE_FILE, 'utf8')) : undefined))
     console.log(`unguarded calls: baseline written (${found.length} in ${Object.keys(current).length} files)`)
     return 0
   }
