@@ -20,6 +20,8 @@ export const GATES = [
   { file: 'shared/core/mail-visibility.ts', types: [] },
   { file: 'server/src/services/google-client.ts', types: [] },
   { file: 'server/src/adapters/upstream-practice.ts', types: [] },
+  // An opened key, and where it was put into a request (#1280).
+  { file: 'server/src/ports/opened-secret.ts', types: ['OpenedSecret', 'SecretsPlaced'] },
   // A mail read: who may read a mail (the judgement), the checked rows a read returns, and where what the AI makes from
   // a received message goes (#1270 F01, F02).
   { file: 'server/src/services/mail-reading.ts', types: [] },
