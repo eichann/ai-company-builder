@@ -743,7 +743,13 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         allowPrivateHosts: keyBroker.internalHosts(grant.companyId),
         signal: AbortSignal.any([req.signal, timeout]),
         headersTimeoutMs: deps.headersTimeoutMs,
+        // The stop once more after the host was resolved, right before the request is created.
+        beforeRequest: () => (aiStopCovers(deps.aiStops(grant), 'key-broker') ? 'ai-stopped' : null),
       })
+      if (!result.ok && result.reason === 'stopped') {
+        meta.forwarded = false
+        return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS, grant)
+      }
       if (!result.ok) {
         if (tooLarge) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
         log.warn(`[broker] relay ${req.service}: upstream ${result.reason}`)

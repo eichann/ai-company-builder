@@ -1,4 +1,4 @@
-// これを外すと起きる事故：社員1人・操作の種類だけを止めても、その人の AI が鍵の代理人・Google 中継・相談の記録の道具・プラグインの操作から動き続ける（#0）
+// これを外すと起きる事故：社員1人・操作の種類だけを止めても、その人の AI が鍵の代理人・Google 中継・相談の記録の道具・プラグインの操作から動き続ける（#1301）
 /**
  * The emergency stop's one judgement on the server (「AI の緊急停止」, F3 of the AI governance list, 12/18):
  * does the stop in force for a member — merged from the company's stops and their own (`agentStops.policyFor`),
@@ -31,8 +31,10 @@ export const AI_STOP_PATHS = {
   'key-broker': OUTSIDE,
   /** Google with the member's own permission (the key broker's person relay). */
   'google-relay': OUTSIDE,
-  /** A consultation's record token (the AI's record tools; a run's token is the run's: `unattended-run`). */
+  /** A consultation's record token (the AI's record tools). */
   'consultation-token': [],
+  /** A running run's record token and its writes (`aiRuns.runStopped`, `writeFence`): ACB's own tools, as a consultation's. */
+  'run-token': [],
   /** A connector plugin's operation done by the AI (an outside system's write). */
   'plugin-operation': OUTSIDE,
   /** A connector's declared read done by the AI. */

@@ -102,6 +102,14 @@ describe('AI の緊急停止', () => {
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ userId: null, tool: null, reason: '' })
   })
 
+  it('Web へのアクセス・外部の MCP を止めると、会社の鍵や Google・つなぎ先を通した外のサービスも止まると書いてある（F3）', async () => {
+    stubApi(ownerCapabilities, {})
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'AI を止める' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getAllByText(/会社の鍵や Google・つなぎ先を通して外のサービスを使うことも止まります/)).toHaveLength(2)
+  })
+
   it('a release asks first and sends that stop\'s id', async () => {
     const calls = stubApi(ownerCapabilities, {
       [`GET ${base}/agent-stops`]: { body: ok({ ...empty, active: [stopOf({ id: 'stop-9' })] }) },

@@ -277,9 +277,11 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       feature: GOOGLE_RELAY_SERVICE_FEATURE[service],
       operation: `${service}.owner`,
       recordedByCaller: true,
+      beforeSend: () => !aiStopped(who),
     })
     if (!looked.ok) {
       if (looked.kind === 'not-sent') {
+        if (aiStopped(who)) return out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, meta)
         if (looked.reason === 'scope-not-granted') {
           const r = notAllowed(service, `${w.thing}に書き込む前に、その${w.thing}が会社のものか確かめる許可が必要になりました。アプリの「設定 → Google」で「${w.feature}」の［許可する］を押してください（読むことはいまのままできます）。`)
           return out(r.status, r.code, r.message, meta)
@@ -303,6 +305,9 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
     return null
   }
 
+  /** The member's AI is stopped for this path now (asked again inside the Google client right before each request leaves). */
+  const aiStopped = (who: PersonRelayCall['who']) => aiStopCovers(deps.aiStops(who), 'google-relay')
+
   type Out = (status: number, code: RelayErrorCode, message: string, extra?: Partial<PersonRelayResult>) => PersonRelayResult
   const out: Out = (status, code, message, extra = {}) => ({ status, body: new Uint8Array(0), refusal: { code, message }, bytesIn: 0, ...extra })
 
@@ -311,7 +316,7 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
    * again right before the call leaves (a stop pressed while a large body arrives applies).
    */
   function stopNow(who: PersonRelayCall['who'], service: GoogleRelayService, meta: Partial<PersonRelayResult>): { settings: GoogleRelaySettingsRow } | { refused: PersonRelayResult } {
-    if (aiStopCovers(deps.aiStops(who), 'google-relay')) return { refused: out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, meta) }
+    if (aiStopped(who)) return { refused: out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, meta) }
     const connectors = connectorsOf(who.companyId)
     const settings = connectors.relaySettings()
     if (!settings) return { refused: out(403, 'ACB_GOOGLE_OFF', 'この会社では Google がつながっていません。管理者に確かめてください。', meta) }
@@ -437,9 +442,12 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
         feature: GOOGLE_RELAY_SERVICE_FEATURE[service],
         operation: `${service}.${parsed.call.operation}`,
         recordedByCaller: true,
+        // A stop pressed while the member's access token is refreshed (or a retry waits) stops the call too.
+        beforeSend: () => !aiStopped(who),
       })
       if (result.ok) return { status: result.status, body: resultBody(result), bytesIn, ...meta }
       if (result.kind === 'not-sent') {
+        if (aiStopped(who)) return out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, { ...meta, bytesIn })
         const r = notSentRefusal(result.reason, service)
         return out(r.status, r.code, r.message, { ...meta, bytesIn })
       }

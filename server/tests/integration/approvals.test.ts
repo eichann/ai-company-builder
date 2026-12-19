@@ -229,6 +229,24 @@ describe('making a request', () => {
       expect(r).toMatchObject({ ok: false, body: { code: 'ACB_STOPPED' } })
     } finally { stopped.mockRestore() }
   })
+  it('承認して送る途中（つなぎ先の口座を確かめているあいだ）に社員1人の AI を止めても、送らず、お願いは失敗や古いにならず残る（Codex 1回目）', async () => {
+    const { approval } = await aiAsksAmount('1000000002', 3100000)
+    const n = patches()
+    arrival.on = (method, path) => {
+      if (method === 'GET' && path.startsWith('/account-info/')) { arrival.on = null; services.agentStops.stop(owner, { userId: 'ap-member' }) }
+    }
+    try {
+      expect(await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '前例どおり' }))
+        .toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+      expect(stateOf(approval.id).state).toBe('pending')
+      expect(patches()).toBe(n)
+    } finally {
+      arrival.on = null
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+    expect((await person('ap-member', 'POST', `/${approval.id}/withdraw`)).status).toBe(200)
+  })
+
   it('社員1人の AI を止めているあいだは、その人の AI が出したお願いを承認しても送らず、お願いは残る（F3）', async () => {
     const { approval } = await aiAsksAmount('1000000002', 2400000)
     const n = patches()

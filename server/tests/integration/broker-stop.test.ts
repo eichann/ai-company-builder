@@ -30,12 +30,16 @@ type Json = any
 let app: any, db: any, services: any
 let kekDir: string
 let forwarded = 0
+/** Called by the fake way out where the real one resolves the host (before the caller's `beforeRequest`). */
+let whileResolving: (() => void) | null = null
 const owner = { companyId: CO, userId: 'bs-owner', role: 'owner' }
 const member = { companyId: CO, userId: 'bs-member', role: 'member' }
 const other = { companyId: CO, userId: 'bs-other', role: 'member' }
 
 const fakeUpstream: UpstreamClient = {
   async send(req) {
+    whileResolving?.()
+    if (req.beforeRequest?.()) return { ok: false, reason: 'stopped' }
     forwarded++
     if (req.body) for await (const chunk of req.body) void chunk
     return { ok: true, response: { status: 200, headers: [['content-type', 'application/json']], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
@@ -119,6 +123,18 @@ describe('社員1人・操作の種類の停止も、鍵の代理人で効く（
       expect(forwarded).toBe(before + 1)
     } finally { releaseAll() }
     expect((await call(member)).status).toBe(200)
+  })
+
+  it('送り先の住所を調べているあいだに止めても、その呼び出しは送られない（Codex 1回目）', async () => {
+    const before = forwarded
+    whileResolving = () => { whileResolving = null; services.agentStops.stop(owner, { userId: 'bs-member' }) }
+    try {
+      const refused = await call(member)
+      expect(refused.status).toBe(403)
+      expect(refused.json.error.code).toBe('ACB_STOPPED')
+      expect(forwarded).toBe(before)
+      expect(lastEvent()).toMatchObject({ decision: 'stopped', user_id: 'bs-member' })
+    } finally { whileResolving = null; releaseAll() }
   })
 
   it('外へ届く種類（Web へのアクセス・外部の MCP）を止めると断られ、コマンドやファイルの書き込みだけなら断られない', async () => {

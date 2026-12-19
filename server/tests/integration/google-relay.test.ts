@@ -125,12 +125,14 @@ async function allow(user: string, features: string[], email: string, co = CO) {
 
 const sent = () => fake.requests.length
 const rows = (id = PRACTICE, sheet = 0) => fake.spreadsheet(id)!.sheets[sheet].rows
+const arrival: { on: ((method: string, path: string) => void) | null } = { on: null }
 
 beforeAll(async () => {
   fake = createFakeGoogle()
   fake.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
   fake.addClient({ clientId: OTHER_CLIENT_ID, clientSecret: OTHER_SECRET, redirectUris: [REDIRECT] })
-  server = serve({ fetch: fake.app.fetch, port: 0, hostname: '127.0.0.1' })
+  // Each request as it arrives, before the fake answers it (a race test acts there: arrival.on).
+  server = serve({ fetch: (req: Request, ...rest: unknown[]) => { arrival.on?.(req.method, new URL(req.url).pathname); return (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest) }, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
   const port = (server.address() as AddressInfo).port
   kekDir = makeTempDir('acb-gr-kek-')
@@ -542,6 +544,30 @@ describe('Google relay: the request itself', () => {
       expect(rows()[0][0]).not.toBe('late-after-member-stop')
     } finally { releaseAll() }
     expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).status).toBe(200)
+  })
+
+  it('社員1人の AI の停止が、Google の鍵を取り直しているあいだに押されても、その書き込みは送られない（Codex 1回目）', async () => {
+    const { token } = await tokenFor('r-sato')
+    const owner = { companyId: CO, userId: 'r-owner', role: 'owner' }
+    currentUser.id = null
+    // Google refuses the first try with 401: the client takes a new access token and tries once more.
+    fake.faults.failOn('/v4/spreadsheets/', 1, 401)
+    arrival.on = (method, path) => {
+      if (method === 'POST' && path === '/token') { arrival.on = null; services.agentStops.stop(owner, { userId: 'r-sato' }) }
+    }
+    const writes = () => fake.requests.filter(r => r.method === 'PUT' && r.path.startsWith('/v4/spreadsheets/')).length
+    const before = writes()
+    try {
+      const r = await script(token!, 'PUT', `${values(PRACTICE, '案件!A1')}?valueInputOption=RAW`, { values: [['after-refresh-stop']] })
+      expect(r.status).toBe(403)
+      expect(r.body.error.code).toBe('ACB_STOPPED')
+      expect(writes()).toBe(before + 1) // only the refused first try
+      expect(rows()[0][0]).not.toBe('after-refresh-stop')
+    } finally {
+      arrival.on = null
+      fake.faults.reset()
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
   })
 
   it('the broker token never reaches Google (also when sent as ?key=)', async () => {

@@ -675,7 +675,11 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           host, method: req.method, path, headers, credentialHeaders: ['authorization'],
           body: body ? (async function* () { yield body })() : null,
           allowPrivateHosts: [], signal: req.signal ?? new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
+          // The caller's last check once more after the host was resolved (no await between it and the request).
+          ...(req.beforeSend ? { beforeRequest: () => (req.beforeSend!() ? null : 'call-not-allowed') } : {}),
         })
+        // Refused by that check: nothing left ACB, the same answer as the check before (not recorded, not touched).
+        if (!sent.ok && sent.reason === 'stopped') return notSent('call-not-allowed')
         connectors.touchGrant('google', userId, deps.clock.now())
         let failure: GoogleResult
         let retryAfterMs: number | null = null

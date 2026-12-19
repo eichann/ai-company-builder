@@ -661,7 +661,7 @@ export function createAiRunService(deps: AiRunDeps) {
     writeFence(member: Member, run: { id: string; generation: number }): Refusal | null {
       const row = repo(member.companyId).byId(run.id)
       if (!row || row.userId !== member.userId || !held(row, run.generation, clock.nowMs())) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
-      if (deps.aiStops(member).all) return refuse('forbidden', AI_RUN_STOPPED.error, { code: AI_RUN_STOPPED.code })
+      if (aiStopCovers(deps.aiStops(member), 'run-token')) return refuse('forbidden', AI_RUN_STOPPED.error, { code: AI_RUN_STOPPED.code })
       return null
     },
 
@@ -670,7 +670,7 @@ export function createAiRunService(deps: AiRunDeps) {
      * (record-ai-tokens). The run keeps that it was refused, once per generation (not once per call).
      */
     runStopped(member: Member, run?: { id: string; generation: number }): boolean {
-      if (!deps.aiStops(member).all) return false
+      if (!aiStopCovers(deps.aiStops(member), 'run-token')) return false
       if (run) {
         const r = repo(member.companyId)
         const row = r.byId(run.id)
