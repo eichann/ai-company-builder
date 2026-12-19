@@ -9,6 +9,7 @@
  * Nothing read is stored or logged by the provider: the caller keeps opaque
  * ids only.
  */
+import type { SendFailureKind } from '../../shared/core/send-outcome'
 
 export interface MeetingAttendee {
   /** Lower-case address as the provider gave it (never logged). */
@@ -50,7 +51,7 @@ export interface MeetArtifactDoc {
 export interface MeetingReadFailure {
   ok: false
   /** not-sent: nothing left ACB (a switch, no permission, no connector); refused: 4xx; unreadable: an answer of the wrong shape. */
-  kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown' | 'unreadable'
+  kind: SendFailureKind | 'unreadable'
   reason: string
   status?: number
   googleReason?: string

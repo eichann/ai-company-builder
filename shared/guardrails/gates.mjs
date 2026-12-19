@@ -16,6 +16,9 @@
 // Paths are from the repository root.
 export const GATES = [
   { file: 'client/electron/private-read-guard.ts', types: [] },
+  // Whether another consultation read a private folder (読んだ / 読んでいない / 分からない) and the one way its words move
+  // into a conversation (#1271, #1285, audit F17).
+  { file: 'client/electron/private-mark.ts', types: ['PrivateMark'] },
   { file: 'server/src/lib/error-log.ts', types: ['LogSafe', 'LogSafeText'] },
   { file: 'shared/core/mail-visibility.ts', types: [] },
   { file: 'server/src/services/google-client.ts', types: [] },
@@ -29,6 +32,8 @@ export const GATES = [
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
   // The OK of 「見てもらう」: bound to the versions of the files handed over (design 12-18 §2-5).
   { file: 'server/src/services/record-engine/reviewed-files.ts', types: ['ReviewedAttachments'] },
+  // What happened to something sent outside: 送れた / 送れていない / 分からない and who said so (#1279).
+  { file: 'shared/core/send-outcome.ts', types: ['SendOutcome'] },
   // 「返事の下調べ」: what the AI reads before it drafts a reply — only rows the member reads in full (#1293's checked rows) —
   // and the texts a draft of it must not copy (the draft check's input, made only here).
   { file: 'server/src/services/reply-context.ts', types: ['ReplyContextChecked'] },

@@ -43,6 +43,10 @@ export function createPlugin(id: string, label: string, into: string): { dir: st
     .replace(/^description: .*$/m, `description: ${label}`)
   writeFileSync(yamlPath, yaml)
   cpSync(SAMPLE_DATA, data)
+  // The practice connector the sample's test company installs (`acb-kit preview --real`), unless one is there.
+  // In connectors/ (not a version folder at the top: the plugin repository's CI checks and releases only those).
+  const connector = join(into, 'connectors', 'sample-hub@0.1.0')
+  if (!existsSync(connector)) cpSync(join(SAMPLE_DIR, '..', 'connectors', 'sample-hub@0.1.0'), connector, { recursive: true })
   syncParts(dir)
   return { dir, data }
 }

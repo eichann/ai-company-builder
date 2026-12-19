@@ -15,6 +15,7 @@
  */
 import { CALL_CURSOR_RE, CALL_TEXT_INPUT_MAX, keepDeclared, citeLink, pointersOf, type CallResultState, type KeptEntry, type PluginCall, type PluginCallRequest, type PluginCallListing, type PluginCalling } from '../../shared/core/plugins'
 import type { PluginDataField, PluginReturn } from '../../shared/core/plugin-declaration'
+import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
 import type { AiRunFailureClass } from '../../shared/core/ai-runs'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { aiStopCovers } from '../../shared/core/agent-stop'
@@ -419,7 +420,7 @@ export function createPluginCalls(deps: PluginCallDeps) {
         answer = { outcome: 'applied', data: kept.data as KeptEntry | null }
       } else if (r.kind === 'not-sent') {
         answer = { outcome: 'not-sent', reason: r.reason }
-      } else if (r.kind === 'unknown' || r.kind === 'server-error') {
+      } else if (mayHaveLeft(sendOutcomeOf(r))) {
         // A write whose answer did not arrive, or a 5xx: it may have been applied. Never re-sent here.
         answer = { outcome: 'unknown' }
       } else {

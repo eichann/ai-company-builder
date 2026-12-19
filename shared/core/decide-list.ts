@@ -239,7 +239,7 @@ export function needsOlderRows(f: DecideFacts): boolean {
  * ⑦ 「戻ってきた仕事」 (design B-1, B-2): only from the same record's ledger and its run.
  *
  * - `stopped`: an open run of the viewer's on the record waits for a person (`AI_RUN_PERSON_STATES`) while the record,
- *   of a type implementing `request`, is still in the AI's turn. Pressing anything on the record does not clear it;
+ *   of a type implementing `work`, is still in the AI's turn. Pressing anything on the record does not clear it;
  *   leaving the waiting state (「もう一度」, a reconcile) or the AI's turn (「自分で進める」, 「中止する」) does. Its key
  *   names the run and its claim generation: claimed again after 「もう一度」 and stopped again is a new key.
  * - `draft_ready`: the turn became `me`'s from nobody's, out of an AI-turn state, written by the AI.

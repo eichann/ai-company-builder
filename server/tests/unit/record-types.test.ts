@@ -50,7 +50,7 @@ import { CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VE
 const TASK = `---
 label: タスク
 version: 1
-implements: [request]
+implements: [work]
 fields:
   title:        { label: 件名, kind: text, source: file }
   requested_by: { label: 依頼した人, kind: person, source: server }
@@ -158,7 +158,9 @@ describe('type versions', () => {
       return r.definition
     }
     expect(compareTypeDefinitions(prev, next(y => y.replace('states: [todo, in_progress, review, done]', 'states: [todo, in_progress, review, done, waiting]'))).breaking).toEqual([])
-    expect(compareTypeDefinitions(prev, next(y => y.replace(/ {2}waiting_on: .*\n/, '').replace('implements: [request]', 'implements: []'))).breaking.length).toBeGreaterThan(0)
+    expect(compareTypeDefinitions(prev, next(y => y.replace(/ {2}waiting_on: .*\n/, '').replace('implements: [work]', 'implements: []'))).breaking.length).toBeGreaterThan(0)
+    // Dropping the interface alone (every field kept) is breaking on its own.
+    expect(compareTypeDefinitions(prev, next(y => y.replace('implements: [work]', 'implements: []'))).breaking).toEqual(['共通の型「work」をやめる'])
     expect(compareTypeDefinitions(prev, next(y => y.replace(/ {2}customer: .*\n/, ''))).breaking.length).toBeGreaterThan(0)
     expect(compareTypeDefinitions(prev, next(y => y.replace(/ {2}send_back: .*\n/, ''))).breaking.length).toBeGreaterThan(0)
     expect(compareTypeDefinitions(prev, next(y => y.replace('kind: text, source: file', 'kind: long_text, source: file'))).breaking.length).toBeGreaterThan(0)
@@ -258,7 +260,7 @@ describe('tags and links to an interface (stage 2 S1)', () => {
   })
 
   it('the counterpart interface needs its kind (company / person) and the matching keys on the server', () => {
-    const counterpart = (fields: string) => parseTypeFile('guest', `---\nlabel: ゲスト\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n${fields}states: [active]\n---\n`)
+    const counterpart = (fields: string) => parseTypeFile('guest', `---\nlabel: ゲスト\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n${fields}states: [active]\n---\n`)
     const kind = '  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person, group], source: server }\n'
     const domain = '  domain: { label: ドメイン, kind: text, source: server }\n'
     const email = '  email: { label: メール, kind: text, source: server }\n'
@@ -626,8 +628,8 @@ describe('the mark 「自動でまとめる」 (auto_match, design 2026-12-13 §
 
   it('is a boolean on an actor only, and absent from the definition when not written', () => {
     expect(def('implements: [actor]\nauto_match: true').autoMatch).toBe(true)
-    expect(def('implements: [counterpart]\nauto_match: false').autoMatch).toBe(false)
-    expect('autoMatch' in def('implements: [counterpart]')).toBe(false)
+    expect(def('implements: [actor]\nauto_match: false').autoMatch).toBe(false)
+    expect('autoMatch' in def('implements: [actor]')).toBe(false)
     expect(actor('implements: [actor]\nauto_match: yes').ok).toBe(false)
     expect(actor('implements: [actor]\nauto_match: 1').ok).toBe(false)
     // Present means said: an empty value is no answer.
@@ -635,20 +637,13 @@ describe('the mark 「自動でまとめる」 (auto_match, design 2026-12-13 §
     expect(actor('implements: [actor]\nauto_match:').ok).toBe(false)
     const notActor = actor('implements: []\nauto_match: true')
     expect(notActor.ok).toBe(false)
-    if (!notActor.ok) expect(notActor.errors.join()).toContain('actor（もとの名前 counterpart）')
+    if (!notActor.ok) expect(notActor.errors.join()).toContain('共通の型 actor を持つ型だけ')
   })
 
-  it('an actor is marked under either name unless it says auto_match: false (owner 2026-12-14)', () => {
-    expect(autoMatchesIdentity(def('implements: [counterpart]'))).toBe(true)
+  it('an actor is marked unless it says auto_match: false (owner 2026-12-14)', () => {
     expect(autoMatchesIdentity(def('implements: [actor]'))).toBe(true)
     expect(autoMatchesIdentity(def('implements: [actor]\nauto_match: false'))).toBe(false)
-    expect(autoMatchesIdentity(def('implements: [counterpart]\nauto_match: false'))).toBe(false)
     expect(autoMatchesIdentity(task())).toBe(false)
-  })
-
-  it('renaming counterpart to actor is an ordinary change: the mark carries over', () => {
-    const r = compareTypeDefinitions(def('implements: [counterpart]'), def('implements: [actor]', 2))
-    expect(r).toMatchObject({ changed: true, breaking: [], versionProblem: null })
   })
 
   it('points out a field written with the new name where it keeps its old one (actor_kind)', () => {

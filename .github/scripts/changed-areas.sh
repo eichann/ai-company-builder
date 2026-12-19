@@ -149,11 +149,13 @@ MODEL=(
 # the core trees its boundary test reads from disk (no core file may import the kit) — a Linux job of ~2 minutes.
 # "Plugin kit" is a required check, so every plugin contract / bridge file (server/src/services/plugin-bridge.ts,
 # the app's bridge helpers, host and frame, shared/core/plugin*, shared/types/plugin-bridge.ts) must stay in this
-# list: check-areas.mjs fails when one is not, even if no kit test imports it.
+# list: check-areas.mjs fails when one is not, even if no kit test imports it. The test company (src/real/) runs the
+# server, the practice HubSpot and the sample connector as they are on disk, so those are listed too.
 KIT=(
   plugin-kit/ shared/
   client/shared/ client/electron/ client/src/
   server/src/ admin/src/ admin/app/
+  server/tests/fakes/hubspot/ server/tests/fixtures/plugins/sample-hub/
 )
 
 pathspecs() {

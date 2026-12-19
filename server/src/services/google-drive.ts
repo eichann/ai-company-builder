@@ -38,6 +38,7 @@ import {
   DRIVE_READ_PDF_MAX_BYTES, DRIVE_READ_TEXT_MAX, DRIVE_TEXT_FOOTER, DRIVE_TEXT_HEADER, driveAudience, driveAudienceUnion, type DriveAudience, driveDocFetchesOutside, driveFolderReachesOutside, drivePutForm, driveRevisionOf, isDriveId, isDrivePickMode,
   type DrivePermissionLike,
 } from '../../shared/core/google-drive'
+import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import { INSTRUCTION_LIKE_WORDS } from '../../shared/core/instruction-like'
 import { neutralizeOutsideText, outsideTextFlags } from '../../shared/core/outside-text'
@@ -1722,7 +1723,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
           ...(targetId !== null && hasComments ? { commentsMayMove: true } : {}), ...(continued ? { continued } : {}),
         })
       }
-      if (r.kind === 'unknown' || r.kind === 'server-error') {
+      if (mayHaveLeft(sendOutcomeOf(r))) {
         // It may be in Drive: never sent again; looked up by the put's id now and on every later read.
         h.googleDrive.settlePut(id, { state: 'unknown', fileId: null, revisionId: null, link: null, reason: 'answer-lost', finishedAt: null })
         if (targetId !== null) h.googleDrive.declineOpenOverwriteConfirmations(targetId)

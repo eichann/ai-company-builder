@@ -7,6 +7,7 @@
  * update is read back (`observed` when the intended values are there), a lost
  * create is looked up by its correlation value, a lost archive by its `get`.
  */
+import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
 import { externalToAcb, type AcbValue, type PluginOperation } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { PluginOperationRow } from '../ports/plugins'
@@ -57,7 +58,7 @@ export function createOperationSending(
     const at = () => clock.now()
     if (!r.ok) {
       // A 5xx may have been applied: as unknown as a lost answer. A 429 / 4xx / nothing sent: known not applied.
-      if (r.kind === 'unknown' || r.kind === 'server-error') {
+      if (mayHaveLeft(sendOutcomeOf(r))) {
         repo.updateOperation(op.id, { state: 'sent-unknown', reason: r.reason }, at())
         return reconcileUpdate(member.companyId, plugin, repo.operation(op.id)!)
       }
@@ -172,7 +173,7 @@ export function createOperationSending(
       attachTo && declared?.associationType ? { id: attachTo, associationType: declared.associationType } : null)
     const r = await connector.call(companyId, plugin, { endpoint: 'create', object: op.object, body }, precheck)
     if (!r.ok) {
-      if (r.kind === 'unknown' || r.kind === 'server-error') {
+      if (mayHaveLeft(sendOutcomeOf(r))) {
         repo.updateOperation(op.id, { state: 'sent-unknown', reason: r.reason }, clock.now())
         return reconcileCreate(companyId, plugin, repo.operation(op.id)!)
       }

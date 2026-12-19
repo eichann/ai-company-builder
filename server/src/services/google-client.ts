@@ -33,6 +33,7 @@
  * (adapters/upstream-practice.ts); a client secret or token that is not a
  * practice value is never sent (`practice-real-secret`).
  */
+import type { SendFailureKind } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
 import { GOOGLE_API_HOSTS, GOOGLE_AUTHORIZE_PATH, GOOGLE_SCOPE, calendarCallAllowed, docsCallAllowed, driveMetadataCallAllowed, gmailCallAllowed, googleCallFeature, googleCompanyFeatureOn, isPracticeGoogleSecret, type GoogleApi, type GoogleFeature } from '../../shared/core/google'
 import { isDriveId, isDrivePickerTokenScope } from '../../shared/core/google-drive'
@@ -150,7 +151,7 @@ export type GoogleResult =
      * rate-limited / server-error: 429 (or a 403 usage limit, `GOOGLE_RATE_LIMIT_REASONS`) / 5xx after the retries a read gets;
      * unknown: a write whose answer was lost — it may have been applied (never re-send blindly).
      */
-    kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'
+    kind: SendFailureKind
     reason: GoogleStopReason | UpstreamFailure | 'answer-too-large' | 'refused' | 'rate-limited' | 'server-error'
     status?: number
     /** Google's short error code (`insufficientPermissions`, `notFound`, `PERMISSION_DENIED`), never its message. */
@@ -190,7 +191,7 @@ export type GoogleMediaResult =
   }
   | {
     ok: false
-    kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error'
+    kind: Exclude<SendFailureKind, 'unknown'>
     reason: GoogleStopReason | UpstreamFailure | 'refused' | 'rate-limited' | 'server-error'
     status?: number
     googleReason?: string

@@ -59,7 +59,7 @@ import { createServerClock } from '../../src/services/server-clock'
 import { createDecideListService } from '../../src/services/decide-list'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 
-const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
+const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { noticeKind, repliedDoneOf } from '../../src/services/notifications'
 import { recordReader } from '../../src/services/record-access'

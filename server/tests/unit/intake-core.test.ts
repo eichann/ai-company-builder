@@ -119,7 +119,7 @@ describe('the core types the inbox writes', () => {
     expect(change.breaking).toEqual([])
     expect(change.versionProblem).toBeNull()
     expect(rr.actions.replied_elsewhere).toMatchObject({ to: 'closed', who: ['assignee'] })
-    expect([...rr.implements].sort()).toEqual(['outside_event', 'prepared', 'request'])
+    expect([...rr.implements].sort()).toEqual(['artifact', 'outside_event', 'work'])
     expect(SERVICE_OWNED_TYPES).toContain('reply_request')
     expect(SERVICE_STATE_TYPES).not.toContain('reply_request')
     expect(rr.fields.end_condition.kind).toBe('long_text')

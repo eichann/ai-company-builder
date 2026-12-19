@@ -107,10 +107,10 @@ test('「いつごろ来そうか」 chips: 明日 (the next business day), 3日
 
 test('each item carries the interfaces its type implements (a plugin\'s peek lists by them, A6)', () => {
   const items = classifyTasks(src({
-    typeImplements: { task: ['request'] },
+    typeImplements: { task: ['work'] },
     myTurn: [rec('task-req001', 'todo'), rec('meeting-ab1234', 'read', {}, { type: 'meeting' })],
   }))
-  assert.deepEqual(items.find(i => i.id === 'task-req001')?.implements, ['request'])
+  assert.deepEqual(items.find(i => i.id === 'task-req001')?.implements, ['work'])
   assert.equal(items.find(i => i.id === 'meeting-ab1234')?.implements, undefined)
 })
 

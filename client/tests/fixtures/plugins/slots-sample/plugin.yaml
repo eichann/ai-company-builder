@@ -12,7 +12,7 @@ types: [program_plan]
 ui:
   bridge: 1
   tab: { label: 番組, icon: FilmSlate, entry: ui/index.html }
-  peek: { implements: request, state_group: mine }
+  peek: { implements: work, state_group: mine }
   record_sections:
     - { type: program_plan, label: 構成, entry: ui/plan.html }
     - { type: task, label: 番組のメモ, entry: ui/plan.html }
