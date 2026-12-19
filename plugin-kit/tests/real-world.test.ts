@@ -127,4 +127,13 @@ test('inspect は鍵を取り消せなかったとき、何もなかったよう
   }
   await assert.rejects(inspectCompany(failingDelete, w.companyId), /鍵を取り消せませんでした/)
   assert.ok((await as('DELETE', `/api/companies/${w.companyId}/me/record-tokens/${tokenId}`)).status < 300)
+  // A connection lost on the way is no revocation either.
+  const throwingDelete: typeof as = async (method, path, body, headers) => {
+    if (method === 'DELETE') throw new Error('connection lost')
+    const a = await as(method, path, body, headers)
+    if (path.endsWith('/me/record-tokens') && typeof a.data?.tokenId === 'string') tokenId = a.data.tokenId
+    return a
+  }
+  await assert.rejects(inspectCompany(throwingDelete, w.companyId), /鍵を取り消せませんでした/)
+  assert.ok((await as('DELETE', `/api/companies/${w.companyId}/me/record-tokens/${tokenId}`)).status < 300)
 })

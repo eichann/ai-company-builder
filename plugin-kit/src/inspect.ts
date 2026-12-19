@@ -105,7 +105,10 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
     } finally {
       // The token must not outlive the listing: tried twice, and a token left behind stops the command.
       let revoked = false
-      for (let i = 0; i < 2 && !revoked; i++) revoked = (await req('DELETE', `${api}/me/record-tokens/${token.data.tokenId}`).catch(() => ({ status: 0 }))).status < 300
+      for (let i = 0; i < 2 && !revoked; i++) {
+        const st = (await req('DELETE', `${api}/me/record-tokens/${token.data.tokenId}`).catch(() => ({ status: 0 }))).status
+        revoked = st >= 200 && st < 300
+      }
       if (!revoked) throw new Error(`AI の制限を見るために作った鍵を取り消せませんでした（鍵の id ${token.data.tokenId}）。この id を管理者に伝えてください`)
     }
   }
@@ -136,7 +139,7 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
 export function renderInspect(r: InspectReport): string {
   const out = [`会社 ${r.company.name ?? r.company.id}（あなたの役割: ${r.company.role ?? '不明'}）`]
   for (const u of r.unavailable) out.push(`✗ ${u}`)
-  if (r.plugins.length === 0) out.push('あなたのアプリに配られている業務のプラグインはありません')
+  if (r.plugins.length === 0 && !r.unavailable.some(u => u.startsWith('配られているプラグイン'))) out.push('あなたのアプリに配られている業務のプラグインはありません')
   for (const p of r.plugins) {
     out.push('', `■ ${p.label ?? p.id} ${p.id}@${p.version}（${p.use === 'pinned' ? '進行中の仕事が使う前の版' : '使っている版'}）${p.connector ? ` つなぎ先 ${p.connector}` : ''}`)
     for (const e of p.problems ?? []) out.push(`  ✗ ${e}`)
