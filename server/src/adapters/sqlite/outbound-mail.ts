@@ -167,6 +167,8 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
       })()
     },
     finishSend(id, outcome, reason, providerMessageId, at) {
+      // The provider's answer settles a send; only the person settles one that is 分からない (resolveSend).
+      if (outcome.confirmedBy === 'member') throw new Error('outbound sends: a send is finished by the provider\'s answer, not by the person')
       return conn.prepare("UPDATE outbound_sends SET outcome = ?, reason = ?, provider_message_id = ?, finished_at = ? WHERE company_id = ? AND id = ? AND outcome = 'sending'")
         .run(storedOutcome(outcome), reason, providerMessageId, at, companyId, id).changes > 0
     },
@@ -184,6 +186,7 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         .run(at, companyId, id).changes > 0
     },
     resolveSend(id, outcome, at) {
+      if (outcome.confirmedBy !== 'member') throw new Error('outbound sends: only what the person said settles an unknown send')
       conn.prepare("UPDATE outbound_sends SET outcome = ?, reason = 'resolved-by-person', finished_at = ? WHERE company_id = ? AND id = ? AND outcome = 'unknown'")
         .run(storedOutcome(outcome), at, companyId, id)
     },

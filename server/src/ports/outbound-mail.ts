@@ -121,7 +121,7 @@ export interface OutboundMailRepository {
   /**
    * Settles a send still `sending` with what the provider's answer says (`sendOutcomeOf`: stored `sent`, `unknown`,
    * `not-sent` when nothing left ACB, `refused` when the provider said no); false when it no longer is (the clock made it
-   * `unknown` meanwhile: a late answer changes nothing — outbound-mail.md "A send left half-done").
+   * `unknown` meanwhile: a late answer changes nothing — outbound-mail.md "A send left half-done"). Throws for `memberSaid`.
    */
   finishSend(id: string, outcome: SendOutcome, reason: string | null, providerMessageId: string | null, at: string): boolean
   /** The latest send of a draft. */
@@ -133,7 +133,7 @@ export interface OutboundMailRepository {
   sendingBefore(before: string, limit: number): OutboundSendRow[]
   /** A send left `sending` → `unknown` (reason `interrupted`); false when it is no longer `sending`. Never re-sent. */
   interruptSend(id: string, at: string): boolean
-  /** Settles an `unknown` send with what the person said (`memberSaid`): stored `sent` or `not-sent`. */
+  /** Settles an `unknown` send with what the person said (`memberSaid`): stored `sent` or `not-sent`. Throws for any other outcome. */
   resolveSend(id: string, outcome: SendOutcome, at: string): void
   /**
    * Sends on a source that went out, are going out now or may have gone out (`sent`, `sending`,

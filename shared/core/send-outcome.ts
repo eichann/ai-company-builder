@@ -38,7 +38,10 @@ export type SendConfirmedBy = 'outside' | 'acb' | 'member'
 export class SendOutcome {
   /** Never set: its being private is what makes an object literal or a spread not a SendOutcome. */
   private declare readonly checked: true
-  private constructor(readonly state: SendState, readonly confirmedBy: SendConfirmedBy | null) {}
+  private constructor(readonly state: SendState, readonly confirmedBy: SendConfirmedBy | null) {
+    // Not changed later either (`Object.assign(outcome, { state: 'not-sent' })` throws in strict code).
+    Object.freeze(this)
+  }
 
   /** `sendOutcomeOf`. */
   static fromAnswer(answer: { ok: true } | { ok: false; kind: SendFailureKind }): SendOutcome {
