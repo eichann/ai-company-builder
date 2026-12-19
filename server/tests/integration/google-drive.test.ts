@@ -2287,3 +2287,71 @@ describe('the Picker in the member\'s browser: a one-time pick ticket', () => {
     }
   })
 })
+
+describe('「見てもらう」の OK は、OK する人が自分で開ける今の版で確かめる (records\' reviewed-files.ts)', () => {
+  // A PDF Sato's AI put into the 提案書 folder, which Tanaka may read in Drive (his own pick is still needed for ACB).
+  let PDF_ID = ''
+  // The consultations of the tests above are over: their tokens end here, so Sato's live tokens stay under the limit
+  // (RECORD_TOKENS_PER_MEMBER) however many tests above minted one.
+  beforeAll(() => {
+    db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND user_id = ? AND revoked_at IS NULL').run(new Date().toISOString(), CO, 'm-sato')
+  })
+  const act = (user: string, id: string, action: string, body: Record<string, unknown>) => person(user, 'POST', `/records/item/${id}/actions/${action}`, body)
+  const versionOf = async (id: string) => (await person('m-sato', 'GET', `/records/item/${id}`)).body.data.record.version as number
+  /** Tanaka asks Sato; Sato links the PDF (his own pick) and hands it to Tanaka with it attached. */
+  async function handedToTanaka(title: string): Promise<string> {
+    const made = await person('m-tanaka', 'POST', '/records/item', { type: 'task', title, fields: { assignee: 'm-sato' } })
+    expect(made.status, made.text).toBe(201)
+    const id = made.body.data.record.id as string
+    const linked = await person('m-sato', 'POST', `/records/item/${id}/file-links`, { target: { kind: 'drive', fileId: PDF_ID }, expectedVersion: await versionOf(id) })
+    expect(linked.status, linked.text).toBe(200)
+    const review = await act('m-sato', id, 'request_review', {
+      expectedVersion: await versionOf(id), args: { reviewer: 'm-tanaka' }, attachments: [{ link: 'files', target: { kind: 'drive', fileId: PDF_ID } }],
+    })
+    expect(review.status, review.text).toBe(200)
+    return id
+  }
+
+  it('開けないファイルには OK できない。自分で選んで開けるようになれば確かめられ、見てもらった後に変わっていれば OK は止まる（差し戻しはできる）', async () => {
+    const put = await ai(await tokenFor('m-sato', 'act'), 'POST', '/put', putBody({ name: '見てもらう提案書.pdf' }))
+    expect(put.body.data?.drivePut?.state, put.text).toBe('done')
+    PDF_ID = put.body.data.drivePut.fileId as string
+    const id = await handedToTanaka('手書きメモを清書する')
+
+    // Tanaka never chose the file through ACB (no Google permission of his opens it): no OK, and Google is not asked.
+    const calls = google.requests.length
+    const refused = await act('m-tanaka', id, 'complete', { expectedVersion: await versionOf(id), note: '見ました' })
+    expect([refused.status, refused.body.code, refused.body.error]).toEqual([403, 'REVIEWED_FILE_CANNOT_OPEN', 'ファイルを開けないので、共有を頼んでください'])
+    expect(google.requests.length).toBe(calls)
+
+    // He allows Drive and chooses the file himself: now his own permission opens it. Meanwhile someone edited it in Drive.
+    await allow('m-tanaka', ['drive'])
+    google.pick(CLIENT_ID, GOOGLE_SEED.colleague, [PDF_ID])
+    // Only a file he chose through ACB (or put, or linked himself) is his to open here: until then Google is not asked.
+    const before = google.requests.length
+    const notChosen = await act('m-tanaka', id, 'complete', { expectedVersion: await versionOf(id), note: '見ました' })
+    expect([notChosen.status, notChosen.body.code]).toEqual([403, 'REVIEWED_FILE_CANNOT_OPEN'])
+    expect(google.requests.length).toBe(before)
+    expect((await keepDrivePicks(call, CO, 'm-tanaka', { mode: 'files', ids: [PDF_ID] })).status).toBe(200)
+    google.editDriveFile(PDF_ID, '%PDF-1.7\n% 見てもらった後に直した\n%%EOF\n')
+    const changed = await act('m-tanaka', id, 'complete', { expectedVersion: await versionOf(id), note: '見ました' })
+    expect([changed.status, changed.body.code]).toEqual([409, 'REVIEWED_FILE_CHANGED'])
+    const back = await act('m-tanaka', id, 'send_back', { expectedVersion: await versionOf(id), note: '新しい版で見せてください' })
+    expect(back.status, back.text).toBe(200)
+  })
+
+  it('変わっていなければ、OK する人の許可で開けたその版に OK でき、OK の行にその版が残る', async () => {
+    const id = await handedToTanaka('手書きメモの清書（直した版）')
+    const done = await act('m-tanaka', id, 'complete', { expectedVersion: await versionOf(id), note: '見ました' })
+    expect(done.status, done.text).toBe(200)
+    const kept = google.driveFile(PDF_ID)!
+    expect(done.body.data.entry.attachments).toEqual([{ link: 'files', kind: 'drive', fileId: PDF_ID, revisionId: kept.headRevisionId, sha256: sha(Buffer.from(kept.content)) }])
+  })
+
+  it('Google がそのファイルを開かせない（消された・共有を外された）なら、開けないファイルとして OK できない', async () => {
+    const id = await handedToTanaka('手書きメモの清書（消された版）')
+    google.deleteDriveFile(PDF_ID)
+    const refused = await act('m-tanaka', id, 'complete', { expectedVersion: await versionOf(id), note: '見ました' })
+    expect([refused.status, refused.body.code]).toEqual([403, 'REVIEWED_FILE_CANNOT_OPEN'])
+  })
+})

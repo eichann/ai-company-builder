@@ -173,7 +173,7 @@ import { registerTomariHandoffIpc } from './features/tomari/handoff-ipc'
 import { insightsListProvider } from './features/insights/tool'
 import { tomariAgentRefusal } from '../shared/tomari-tools'
 import { AGENTS } from '../shared/agents/registry'
-import { hasReadPrivate, privateReadStateIfAny } from './private-read-guard'
+import { createPrivateMarkBook } from './private-mark'
 import { lastAnswerOf } from './features/tomari/handed-results-tool'
 // lane B ▲
 // lane C ▼
@@ -1039,6 +1039,12 @@ registerRelayCardIpc(ipc, {
 // とまり's hand-offs to consultations started behind the shown one (T7), only where とまり is shown (the gate).
 // The private-read mark kept with each consultation (restart, closed tab; とまり's hand-offs named after 「全部忘れる」).
 const privateMarks = createPrivateMarksStore({ dir: () => path.join(userDataDir(), 'private-marks'), userId: session.userId })
+// とまり's group of a finishing keeps whether a member consultation read a private folder: this run's memory, the mark
+// kept on this PC (an earlier run's too) and とまり's own finishing, asked in one place (private-mark.ts).
+const tomariPrivateMarks = createPrivateMarkBook({
+  kept: privateMarks,
+  finishing: (_companyId, conversationId) => tomariStore.finishingAnywhere(conversationId)?.readPrivate ?? false,
+})
 const tomariHandoffs = createTomariHandoffs({
   store: tomariStore,
   starts: hiddenStarts,
@@ -1060,7 +1066,7 @@ const tomariHandoffs = createTomariHandoffs({
     const consultation = chatHistory.history.get(companyId, sessionId)
     return consultation ? { title: consultation.title ?? null, answer: lastAnswerOf(consultation)?.text ?? null } : null
   },
-  readPrivate: conversationId => hasReadPrivate(privateReadStateIfAny(conversationId)),
+  readPrivate: (companyId, conversationId) => tomariPrivateMarks.saysRead(companyId, conversationId),
   enforceable: () => AGENTS[config.authMode()].capabilities.dropsOwnTools,
 })
 tomariGroupsDue = handle => { tomariHandoffs.groupsDue(handle) }

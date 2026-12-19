@@ -33,7 +33,7 @@ export interface NarrowedTurnContext {
   readOnly: boolean
   /** Puts one of the app's cards into this turn's reply (app-card.ts); absent = the turn cannot show one. */
   onAppCard?: AppCardSink
-  /** A tool of this turn read another consultation's words: its private-read mark comes along (private-read-guard.ts `carryFromConsultation`). */
+  /** A tool of this turn read another consultation's words: its private-read mark comes along (private-mark.ts `moveWords`). */
   onConsultationRead?: (consultationId: string) => void
 }
 

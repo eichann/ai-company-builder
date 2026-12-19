@@ -8,6 +8,7 @@ import type { CompanyDataSource } from '../../ports/company-data'
 import type { TokenDigest } from '../../ports/key-broker'
 import type { RecordAudience } from '../../ports/records'
 import type { RecordFileWriter } from '../../ports/record-files'
+import type { HandedFileVersions } from './reviewed-files'
 import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
 import { refuse, type Refusal } from '../outcome'
@@ -33,6 +34,11 @@ export interface RecordEngineDeps {
   clock: Clock
   ids: IdGenerator
   files: RecordFileWriter
+  /**
+   * A handed-over file's version now (reviewed-files.ts): the OK of 「見てもらう」 is checked against it. Absent → an OK of
+   * a hand-over that attached files is refused (`REVIEWED_FILE_UNCHECKED`), never written on a guess.
+   */
+  handedFiles?: HandedFileVersions
   /** Department folders the member manages (`dept_manager` in `who`). */
   managedFolders: (companyId: string, userId: string) => string[]
   isMember: (companyId: string, userId: string) => boolean
