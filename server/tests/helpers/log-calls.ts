@@ -36,6 +36,8 @@ export interface LogCall {
 }
 
 const SINK_NAMES = new Set(['log', 'print'])
+/** lib/error-log.ts's own printers. */
+const SAFE_LOGGER = new Set(['logError', 'logInfo', 'logWarn', 'logLine'])
 
 function calleeName(e: ts.Expression): string | null {
   if (ts.isIdentifier(e)) return e.text
@@ -50,10 +52,12 @@ function isLogCall(call: ts.CallExpression): boolean {
     if (ts.isIdentifier(obj) && obj.text === 'console') return true
     if (ts.isPropertyAccessExpression(obj) && ts.isIdentifier(obj.expression) && obj.expression.text === 'process'
       && (obj.name.text === 'stdout' || obj.name.text === 'stderr') && c.name.text === 'write') return true
+    // log.warn(…), deps.log.info(…), (deps.log ?? safeLog).warn(…): an injected SafeLog
+    if ((c.name.text === 'warn' || c.name.text === 'info') && calleeName(ts.isParenthesizedExpression(obj) ? (ts.isBinaryExpression(obj.expression) ? obj.expression.left : obj.expression) : obj) === 'log') return true
     // deps.log(…), options.log(…) — not Math.log
     return SINK_NAMES.has(c.name.text) && !(ts.isIdentifier(obj) && obj.text === 'Math')
   }
-  if (ts.isIdentifier(c)) return c.text === 'logError' || SINK_NAMES.has(c.text)
+  if (ts.isIdentifier(c)) return SAFE_LOGGER.has(c.text) || SINK_NAMES.has(c.text)
   return false
 }
 

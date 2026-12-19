@@ -46,6 +46,7 @@ import { sqliteMembershipRepository } from '../../src/adapters/sqlite/membership
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 import { JOB_ACTOR } from '../../../shared/core/jobs'
+import { collectLines } from '../helpers/log-output'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', aiRunsRoute)
@@ -92,7 +93,7 @@ function occurrencesService(): JobOccurrences {
   return createJobOccurrences({
     companyData, transactions, clock, ids: randomIds, timeZoneOf: () => 'Asia/Tokyo', holidaysOf: () => [], roleOf, jobs: jobService,
     writer: { check: (co, input) => writer.check(co, input), create: (co, input) => writer.create(co, input) },
-    noticesChanged: (_, users) => pushed.push(users), log: line => logged.push(line),
+    noticesChanged: (_, users) => pushed.push(users), log: collectLines(logged),
   })
 }
 const logged: string[] = []

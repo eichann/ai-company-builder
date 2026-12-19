@@ -19,7 +19,7 @@ export const GATES = [
   // Whether another consultation read a private folder (読んだ / 読んでいない / 分からない) and the one way its words move
   // into a conversation (#1271, #1285, audit F17).
   { file: 'client/electron/private-mark.ts', types: ['PrivateMark'] },
-  { file: 'server/src/lib/error-log.ts', types: [] },
+  { file: 'server/src/lib/error-log.ts', types: ['LogSafe', 'LogSafeText'] },
   { file: 'shared/core/mail-visibility.ts', types: [] },
   { file: 'server/src/services/google-client.ts', types: [] },
   { file: 'server/src/adapters/upstream-practice.ts', types: [] },
@@ -30,6 +30,9 @@ export const GATES = [
   { file: 'server/src/services/mail-reading.ts', types: [] },
   { file: 'server/src/services/readable-row.ts', types: ['ReadableRow', 'WhoAndWhenOnlyRow', 'RowRead'] },
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
+  // What a person approved (the sender's 「確かめて送る」, an approver's 「承認」) and what leaves because of it: the senders'
+  // ports take only a mail / reply built from approved content (design 「成果物の版と承認」 2026-12-18).
+  { file: 'server/src/services/approved-content.ts', types: ['ApprovedContent', 'MailToSend', 'ChatReplyToSend'] },
 ]
 
 /** Guarded type name → the gate file that alone may make it (the ESLint rule's option). */

@@ -53,6 +53,7 @@ import type { BrokerVault } from './broker-vault'
 import { hideSecret, holdsSecret, noSecrets, withSecretHeader } from '../ports/opened-secret'
 import type { KeyBrokerService } from './key-broker'
 import { readLimited } from '../lib/read-limited'
+import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface BrokerRelayDeps {
   brokerTokens: BrokerTokenService
@@ -68,7 +69,7 @@ export interface BrokerRelayDeps {
   nowMs: () => number
   maxRequestBytes: number
   headersTimeoutMs: number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** The emergency stop (M2, agent-stop.md): the whole AI of this company is stopped → every call is refused. */
   companyStopped?: (companyId: string) => boolean
   /**
@@ -380,7 +381,7 @@ const UPLOAD_SESSIONS_MAX = 10_000
 
 export function createBrokerRelay(deps: BrokerRelayDeps) {
   const { brokerTokens, brokerVault, keyBroker, upstream, brokerKeys } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   /**
    * Gemini's resumable upload answers an `x-goog-upload-url` with an
    * `upload_id`; some SDK versions send the chunks there without the API key
@@ -444,7 +445,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
             outcome,
           })
         } catch {
-          log.warn(`[broker] relay ${req.service}: the call could not be recorded`)
+          log.warn('broker', 'relay: the call could not be recorded', { service: logId(req.service) })
         }
       }
       const failed = answer.status >= 400 ? 'error' : 'ok'
@@ -470,11 +471,11 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
               yield chunk
             }
             outcome = failed
-          } catch (error) {
+          } catch {
             outcome = 'error'
-            throw error
+            throw new Error('the answer stopped partway') // the HTTP adapter prints a stream's error (and its cause): never the upstream's text
           } finally {
-            finish(bytes, usage, outcome)
+            try { finish(bytes, usage, outcome) } catch { log.warn('broker', 'relay: the call could not be recorded', { service: logId(req.service) }) } // never into the stream: the HTTP adapter prints its error
           }
         })(),
       }
@@ -741,11 +742,11 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       })
       if (!result.ok) {
         if (tooLarge) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
-        log.warn(`[broker] relay ${req.service}: upstream ${result.reason}`)
+        log.warn('broker', 'relay: upstream failed', { service: logId(req.service), reason: logCode(result.reason) })
         return upstreamFailure(result.reason, grant)
       }
       const res = result.response
-      if (res.viaPrivateAddress) log.warn(`[broker] relay ${req.service}: sent to an internal address (allowed by the company's exception for ${host})`)
+      if (res.viaPrivateAddress) log.warn('broker', 'relay: sent to an internal address (allowed by the company\'s exception for the host)', { service: logId(req.service), host: logId(host) })
 
       // 5. The answer: our own URLs for uploads / redirects to allowed hosts, nothing that holds the key.
       const relayUrl = (value: string): string | null => {
