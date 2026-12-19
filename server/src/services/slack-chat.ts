@@ -23,6 +23,7 @@
  *   `<!subteam^…>`, `<@U…>`, `<url|label>`); the mentions are the only
  *   markup of a reply, and ACB's own.
  */
+import { openChatReplyToSend } from './approved-content'
 import type { ChatMessage, ChatReader, ChatReplierAccount, ChatSender, ChatSendResult, ChatThreadRef } from '../ports/chat'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { SlackDataSource } from '../ports/slack'
@@ -364,7 +365,8 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       return featureState(companyId, userId, 'reply')
     },
 
-    async reply(companyId, userId, ref, text): Promise<ChatSendResult> {
+    async reply(companyId, userId, approved, options): Promise<ChatSendResult> {
+      const { ref, text } = openChatReplyToSend(approved, companyId)
       if (!isSlackThreadRef(ref)) return { ok: false, kind: 'not-sent', reason: 'bad-thread' }
       const allowed = featureState(companyId, userId, 'reply')
       if (!allowed.ok) return { ok: false, kind: 'not-sent', reason: allowed.reason === 'turned-off' ? 'feature-off' : 'no-grant' }
@@ -377,6 +379,7 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       const r = await deps.slack.userCall(companyId, userId, {
         method: 'chat.postMessage', params: { channel: ref.channelId, thread_ts: ref.threadTs, text: posted },
         write: true, operation: 'chat.postMessage.reply', scope: SLACK_FEATURE_SCOPES.reply[0],
+        ...(options?.beforeSend ? { beforeSend: options.beforeSend } : {}),
       })
       if (r.ok) return { ok: true, ts: typeof r.json.ts === 'string' && SLACK_TS_RE.test(r.json.ts) ? r.json.ts : null }
       return { ok: false, kind: r.kind, reason: r.reason, ...(r.status !== undefined ? { status: r.status } : {}) }

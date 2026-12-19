@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { loadLine, startLoadLog } from '../../src/lib/load-log'
+import { logLineText } from '../../src/lib/error-log'
 
 const base = {
   elapsedMs: 60_000,
@@ -27,7 +28,7 @@ describe('load line', () => {
 
   it('writes one line per period and stops when told', async () => {
     const printed: string[] = []
-    const stop = startLoadLog(line => printed.push(line), 50)
+    const stop = startLoadLog((tag, head, fields) => printed.push(logLineText(tag, head, fields)), 50)
     await new Promise(resolve => setTimeout(resolve, 180))
     stop()
     const count = printed.length

@@ -4,7 +4,8 @@
 // read), its action checked against the type, and the card drawn with the version read; the member's press decides.
 // General: it names no special conversation — `records/tools.ts` offers it from the turn's tools.
 import { z } from 'zod'
-import { typeIsViewOnly, type CompanyFeatures } from '../../../shared/core/features'
+import type { CompanyFeatures } from '../../../shared/core/features'
+import { recordTypeViewOnly, type TypeRetirements } from '../../../shared/core/type-retirement'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { aiOnRequestField, type TypeDefinition } from '../../../shared/core/record-types'
 import { ASKED_AFTER_RENEWAL } from '../../shared/record-tools-missing'
@@ -38,6 +39,8 @@ export interface SettleProposalContext {
   signal?: AbortSignal
   types: readonly TypeDefinition[]
   features: CompanyFeatures
+  /** The types a migration keeps 「見るだけ」 (the types' answer; none from an older server), like a feature that is off. */
+  retired: TypeRetirements
   companyId: string
   conversationId: string | null
   /** The member the turn is for: only records where they hold the action's `ai_on_request` field go on the card. */
@@ -63,7 +66,7 @@ export async function proposeSettle(input: z.infer<typeof SETTLE_PROPOSAL_SCHEMA
     const r = reads[i]
     if (!r || r.id !== it.id || typeof r.type !== 'string') { left.push({ id: it.id, reason: '見つからないか、読めません' }); return }
     const def = ctx.types.find(t => t.name === r.type)
-    if (!def || typeIsViewOnly(def.name, ctx.features)) { left.push({ id: it.id, reason: 'この種類の記録は、ここでは片づけられません' }); return }
+    if (!def || recordTypeViewOnly(def.name, ctx.features, ctx.retired)) { left.push({ id: it.id, reason: 'この種類の記録は、ここでは片づけられません' }); return }
     const settle = settleActionOf(def, it.action)
     if (!settle) { left.push({ id: it.id, reason: `「${it.action}」はカードで片づける操作ではありません` }); return }
     // Only the member's own records, as for the AI's at-request path (records.md "Outside text in a member's turn"):

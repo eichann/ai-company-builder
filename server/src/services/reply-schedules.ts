@@ -23,6 +23,7 @@ import type { Clock } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { InboxScheduleRow } from '../ports/inbox'
 import type { ServiceRecordWriter, ServiceWriteResult } from './record-engine'
+import { logCode, logErrorName, logId, logWarn, type Fixed } from '../lib/error-log'
 
 export interface ReplySchedulesDeps {
   companyData: CompanyDataSource
@@ -82,8 +83,8 @@ export function createReplySchedules(deps: ReplySchedulesDeps) {
     void p.finally(() => pending.delete(p))
   }
 
-  const log = (what: string, r: ServiceWriteResult) => {
-    if (!r.ok) console.warn(`[reply-schedules] ${what} not written: ${r.reason}`)
+  const log = <W extends string>(what: Fixed<W>, r: ServiceWriteResult) => {
+    if (!r.ok) logWarn('reply-schedules', what, { written: false, reason: logCode(r.reason) })
   }
   /** A history line; `told` = she hears it too (a notice), else a quiet one. */
   const note = (companyId: string, handle: CompanyData, interactionId: string, text: string, told = false) => {
@@ -105,7 +106,7 @@ export function createReplySchedules(deps: ReplySchedulesDeps) {
     if (attempts >= REPLY_SCHEDULE_LIMITS.maxAttempts) {
       // A `creating` row given up: an event made by a try whose answer was lost may be there (Google unreachable six times
       // in a row, so it could not be taken away either). Logged without content; left to the member.
-      if (row.state === 'creating') console.warn(`[reply-schedules] gave up creating after ${attempts} tries (${reason}) company=${companyId}`)
+      if (row.state === 'creating') logWarn('reply-schedules', 'gave up creating', { tries: attempts, reason: logCode(reason), company: logId(companyId) })
       move(handle, row, [row.state], { state: 'skipped', attempts })
       return
     }
@@ -231,7 +232,7 @@ export function createReplySchedules(deps: ReplySchedulesDeps) {
     const lane = `${companyId}:${deps.companyData.forCompany(companyId).inbox.schedule(interactionId)?.userId ?? ''}`
     const p = (lanes.get(lane) ?? Promise.resolve())
       .then(() => step(companyId, interactionId))
-      .catch(err => console.warn(`[reply-schedules] step failed: ${err instanceof Error ? err.name : 'error'}`))
+      .catch(err => logWarn('reply-schedules', 'step failed', { error: logErrorName(err) }))
       .finally(() => inFlight.delete(key))
     lanes.set(lane, p)
     void p.finally(() => { if (lanes.get(lane) === p) lanes.delete(lane) })
@@ -269,7 +270,7 @@ export function createReplySchedules(deps: ReplySchedulesDeps) {
         const removed = await deps.calendar.remove(companyId, row.userId, row.eventId)
         if (removed.ok) move(handle, row, ['created'], { state: 'undone' })
         else note(companyId, handle, row.interactionId, SCHEDULE_WORDS.undoFailed)
-      })().catch(err => console.warn(`[reply-schedules] undo failed: ${err instanceof Error ? err.name : 'error'}`)))
+      })().catch(err => logWarn('reply-schedules', 'undo failed', { error: logErrorName(err) })))
     },
 
     /** Tests: every call started has finished. */

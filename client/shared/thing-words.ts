@@ -149,6 +149,13 @@ export function stateWord(state: string | null | undefined, type?: string, label
 
 // --- Next steps and turns ---------------------------------------------------------------
 
+/**
+ * A 来た連絡 the member set aside themselves (`drop`): what its button's hint and the line after it say. The app has no
+ * list of such messages (「AI が済ませたもの」 shows only what the AI or intake closed), so the words never point to one;
+ * the line after the press offers ［取り消す］.
+ */
+export const SET_ASIDE_WORDS = Object.freeze({ hint: 'やることから外します。消しません', done: 'やることから外しました' })
+
 /** The one main button of a row or a record (5.). */
 export const NEXT_STEP = {
   complete: '完了にする',
@@ -163,7 +170,7 @@ export const NEXT_STEP = {
   settle: '済んだ',
   /** Taking 「済んだ」 back (the generic undo). */
   unsettle: '元に戻す',
-  /** A 来た連絡 not taken in (やることにしなかった一覧). */
+  /** A 来た連絡 not taken in (`drop`: SET_ASIDE_WORDS). */
   dropMessage: '取り込まない',
   /** A 来た連絡 the AI could not judge, ended by its person (interaction `handle`). */
   handleMessage: '対応済みにする',

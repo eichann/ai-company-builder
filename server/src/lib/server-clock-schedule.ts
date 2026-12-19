@@ -6,14 +6,14 @@
  * logged (its name only) and the next one tries again. Timers are unref'd.
  */
 import type { RetentionSchedule } from './agent-event-retention'
+import { logError } from './error-log'
 
 export function scheduleServerClock(
   runOnce: () => Promise<unknown>,
-  options: { initialDelayMs?: number; intervalMs: number; log?: (message: string) => void },
+  options: { initialDelayMs?: number; intervalMs: number },
 ): RetentionSchedule {
-  const log = options.log ?? ((message: string) => console.log(message))
   const run = () => {
-    runOnce().catch((error: unknown) => log(`[server-clock] run failed: ${error instanceof Error ? error.name : 'unknown error'}`))
+    runOnce().catch((error: unknown) => logError('server-clock', 'run failed', error))
   }
   const first = setTimeout(run, options.initialDelayMs ?? 30_000)
   const every = setInterval(run, options.intervalMs)

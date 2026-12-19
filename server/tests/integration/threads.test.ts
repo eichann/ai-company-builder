@@ -505,7 +505,7 @@ describe('a Slack reply into the thread', () => {
   })
 
   for (const [n, after] of [[1, '500'], [2, 'dropped'], [3, 'garbled']] as const) {
-    it(`Slack took the reply but its answer was lost (${after}): 「届いたか分かりません」, posted once — never posted again — and the person settles it`, async () => {
+    it(`Slack が受け取った後に答えが消えても、二度と送らない（#1279）— Slack took the reply but its answer was lost (${after}): 「届いたか分かりません」, posted once — never posted again — and the person settles it`, async () => {
       const root = `179340090${n}.000100`
       expect(services.inbox.receive(CO, 'th-sato', {
         channel: 'chat', messageId: `${SLACK_CHANNEL}:${root}`, references: [], threadRef: `slack:${SLACK_CHANNEL}:${root}`, sourceRef: `slack:${SLACK_CHANNEL}:${root}`,

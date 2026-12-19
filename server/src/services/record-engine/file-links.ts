@@ -48,7 +48,7 @@ export function fileLinking(ctx: EngineContext) {
     const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
     if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
     if (serviceStateOnly(row.type)) return refuse('forbidden', STATE_CHANGED_BY_SERVICE.error, { code: STATE_CHANGED_BY_SERVICE.code })
-    const off = featureOffRefusal(ctx.deps.featureOff, member.companyId, row.type)
+    const off = featureOffRefusal(ctx.deps, member.companyId, row.type)
     if (off) return off
     const def = currentTypes(records).get(row.type)?.definition
     if (!def) return conflict('この記録の型の定義がありません', 'TYPE_UNKNOWN')

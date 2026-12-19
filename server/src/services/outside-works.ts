@@ -52,6 +52,7 @@ const KEY_PREFIX = 'acbw_'
 /** What a person or the AI sees of a work. Never a body. */
 export type { OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteShape } from '../../shared/types/outside-works'
 import type { OutsideWorkContextShape, OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteInput, OutsideWorkWriteShape } from '../../shared/types/outside-works'
+import { logId, type Fields, type Fixed, type LogFields, type NoFields } from '../lib/error-log'
 
 export type OutsideWriteAnswer =
   | { outcome: 'drafted'; work: OutsideWorkView }
@@ -80,7 +81,7 @@ export interface OutsideWorkDeps {
    */
   autoRunOf?: (companyId: string, userId: string) => 'on' | 'company-off' | 'member-off'
   /** Logs an event the routing could not take (ids only). */
-  log?: (message: string, err: unknown, context: Record<string, string>) => void
+  log?: <W extends string, F extends LogFields = NoFields>(what: Fixed<W>, err: unknown, fields?: Fields<F>) => void
   /** The run core's claim of a work (`aiRuns.claimOutsideWork`; built after this service, so a closure called later). */
   claimRun: (member: Member, body: unknown, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /**
@@ -1080,7 +1081,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         const active = await plugins.active(companyId, w.pluginId)
         if (!active.ok) continue
         if (active.plugin.connectionId !== w.connectionId) { settleAsUnknown(companyId, w, last.id, 'connection-changed'); continue }
-        try { await settleUnknown(companyId, w, last.id) } catch (err) { log?.('Outside work: a late pending write could not be looked up', err, { company: companyId, work: w.id }) }
+        try { await settleUnknown(companyId, w, last.id) } catch (err) { log?.('Outside work: a late pending write could not be looked up', err, { company: logId(companyId), work: logId(w.id) }) }
       }
       // Ids remembered for works no longer open or of an older generation (a second layer: the triggers remove them).
       store.pruneContextIds()
@@ -1133,7 +1134,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
             if (err instanceof CapReached) break
             if (err instanceof RouteRaced) continue
             // One event that cannot be taken never holds up the rest of the company's clock: set aside, never retried.
-            log?.('Outside work routing: an event could not be taken', err, { company: companyId, event: e.id })
+            log?.('Outside work routing: an event could not be taken', err, { company: logId(companyId), event: logId(e.id) })
             store.markUnroutable(e.id)
           }
         }
