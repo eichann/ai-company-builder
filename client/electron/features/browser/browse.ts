@@ -24,7 +24,7 @@ import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
-import { appLog } from '../../app-log'
+import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 
 export interface BrowserBrowseDeps {
   aiSwitch: BrowserAiSwitch
@@ -50,7 +50,7 @@ export interface BrowserBrowseDeps {
   /** One window serves one run at a time, on every path (the plans' runner shares the set). */
   busyWindows?: Set<string>
   now?: () => number
-  log?: Pick<Console, 'warn' | 'info'>
+  log?: Pick<SafeLog, 'warn' | 'info'>
   /** Ends the server did not hear (a lost `finish`): retried, and flushed before this member's next task. */
   pendingEnds?: PendingEnds
   /** This PC's tool set for the operator (agent-browser.md "The operator's tool sets"), read once per run; absent: `current`. */
@@ -232,7 +232,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // over (agent-browser.md "Letting a domain go"; a run past its lease counts as ended on the server anyway).
       const body = { outcome, ...(reason ? { reason } : {}), steps }
       // This PC's own record of which tool set the run used (agent-browser.md "The operator's tool sets"); never the server's.
-      ;(deps.log ?? appLog).info(`[browser] operator run ${runId} (read): tool set ${toolset}, ${outcome}${reason ? ` (${reason})` : ''}`)
+      ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(runId), phase: logCode('read'), toolset: logCode(toolset), outcome: logCode(outcome), reason: logCode(reason) })
       void sendEnd(deps.pendingEnds, { runId, userId, companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, () => deps.api.runFinish(companyId, runId, body))
     }
   }

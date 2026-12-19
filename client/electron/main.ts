@@ -311,7 +311,7 @@ const appLinks = registerAppLinkIpc(ipc, {
   currentServer: () => config.serverUrl(),
   saveServer: saveServerUrl,
   confirm: confirmServerChange,
-  log: message => appLog.warn(message),
+  log: safeLog,
 })
 receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.focus() }, appLinkInArgs)
 
@@ -1165,7 +1165,7 @@ registerBrowserIpc(ipc, {
 // ［任せる］ and the request tool's factory. Reading a site, the operator and sending ask the switch (below).
 // This PC's registration (agent-browser.md "This PC's registration", D4): the PC's key only in the OS keychain
 // (safeStorage through `secretBox`), sent only in the header of the PC routes and the plans' gated steps.
-const browserDeviceKey = createBrowserDeviceKey({ box: secretBox, dir: userDataDir, server: getServerApiUrl, log: message => appLog.log(message) })
+const browserDeviceKey = createBrowserDeviceKey({ box: secretBox, dir: userDataDir, server: getServerApiUrl, log: safeLog })
 const browserDevice = createBrowserDevice({ key: browserDeviceKey, baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, computerName: () => os.hostname() })
 registerBrowserDeviceIpc(ipc, { device: browserDevice, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 agentControl.policy.onPolicy(companyId => browserDevice.refresh(companyId))

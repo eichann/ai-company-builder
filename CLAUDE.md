@@ -195,7 +195,7 @@ that is correct, easy to follow and easy to change. Before and while writing cod
   `toLowerCase()`. Where a spelling would land on a Mac is `diskKey`; a protected name is tested
   with `lookalikeKey`.
 - Log through the existing tagged loggers (`log.warn('Git sync: …')`, `[chat-server] …`), not
-  bare `console.log`. In the app's sync/ and agents/ the sentence is a literal and what changes
+  bare `console.log`. In the app's sync/, agents/ and features/ the sentence is a literal and what changes
   goes in log-safe fields (`{ scope: logId(id), error: logErrorKind(e) }`, `client/electron/app-log.ts`). Never log session tokens, file contents, the AI-generated commit message, a
   prompt suggestion's text, or (on the server) the paths a member sends to `paths/check`.
 - Prefer dependency injection over module state (sync's `SyncDeps`, the features' ports): it is
