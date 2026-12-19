@@ -42,7 +42,7 @@ export function createSlackRoute(events: Pick<SlackEvents, 'receive'>): Hono {
     if (declared > SLACK_EVENT_MAX_BYTES) return c.body(null, 413)
     const raw = await c.req.text()
     // The company in the URL only picks which signing secret checks the signature; unsigned → empty 401.
-    // eslint-disable-next-line no-restricted-syntax
+    // eslint-disable-next-line no-restricted-syntax -- 理由: Slack calls with no member; the URL's company only picks the signing secret 期限: 2027-03-19 承認: 未
     const answer = await events.receive(c.req.param('companyId'), {
       timestamp: c.req.header('x-slack-request-timestamp'),
       signature: c.req.header('x-slack-signature'),
