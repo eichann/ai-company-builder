@@ -33,6 +33,7 @@ actor	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# simi
 actor	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
 actor	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
 actor	code	server/src/services/record-find.ts	sameActor	# a counterpart hub in 探す goes on from the other readable counterpart records of its identity
+actor	code	server/src/services/reply-context.ts	isCounterpart	# 返事の下調べ: the counterpart of a reply is a record the 連絡 links whose type claims counterpart (any link name)
 actor	code	shared/core/record-types.ts	autoMatchesIdentity	# whether a counterpart type's records are matched automatically (auto_match, else yes for the old spelling)
 actor	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: auto_match only on a type claiming counterpart
 actor	field	counterpart_kind	choice
@@ -86,6 +87,8 @@ bundle	code	server/src/services/record-find.ts	home	# 探す with nothing typed 
 bundle	code	server/src/services/record-find.ts	hubOf	# a 探す hub's summary counts the bundles one hop away and lists tasks / bundles as members
 bundle	code	server/src/services/record-find.ts	isHubType	# a bundle is a hub in 探す (its linked records summed up)
 bundle	code	server/src/services/records.ts	detailOf	# a 非公開 bundle's card names the private folder that is its 見える範囲
+bundle	code	server/src/services/reply-context.ts	gather	# 返事の下調べ: the counterpart's まとまり are the records of types claiming bundle that link it
+bundle	code	server/src/services/reply-context.ts	isBundle	# 返事の下調べ: the まとまり a 連絡 is filed under is a record it links whose type claims bundle
 bundle	code	server/src/services/viewers.ts	labels	# 見られる人 says 「『<案件>』の参加者」 for a private bundle
 bundle	field	owner	person
 bundle	field	purpose	text
