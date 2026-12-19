@@ -21,6 +21,7 @@ import type { AgentStopService } from './agent-stops'
 import type { Member } from './access'
 import type { PushChannel } from './push-channel'
 import type { SecondOpinionSettingService } from './second-opinion-setting'
+import { logErrorName, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface AgentPolicyDeps {
   agentSandbox: Pick<AgentSandboxService, 'policyFor'>
@@ -35,7 +36,7 @@ export interface AgentPolicyDeps {
   browserLevels?: (member: Pick<Member, 'companyId' | 'userId'>) => BrowserSiteLevel[]
   digest: TokenDigest
   push: Pick<PushChannel, 'announce'>
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** The packages a company's apps keep (services/plugin-distribution.ts). */
@@ -51,7 +52,7 @@ export interface PolicyTrustSource {
 export function createAgentPolicyService(deps: AgentPolicyDeps) {
   let pluginSource: PolicyPluginSource | null = null
   let trustSource: PolicyTrustSource | null = null
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   interface CompanyParts { plugins: DistributedPlugin[] | undefined; pluginTrust: string | null }
   function compose(member: Pick<Member, 'companyId' | 'userId'>, { plugins, pluginTrust }: CompanyParts): AgentPolicy {
@@ -94,7 +95,7 @@ export function createAgentPolicyService(deps: AgentPolicyDeps) {
     announce(companyId: string): void {
       companyParts(companyId)
         .then(parts => deps.push.announce(companyId, userId => compose({ companyId, userId }, parts).version))
-        .catch((error: unknown) => log.warn(`[agent-policy] ${companyId}: announcing failed (${error instanceof Error ? error.message : 'unknown'})`))
+        .catch((error: unknown) => log.warn('agent-policy', 'announcing failed', { company: logId(companyId), error: logErrorName(error) }))
     },
     /** Bound once by the plugins lane's wiring (composition/plugins.ts). */
     usePlugins(source: PolicyPluginSource): void {

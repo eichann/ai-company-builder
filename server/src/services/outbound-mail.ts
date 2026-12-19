@@ -57,7 +57,7 @@ import type { RecordRow } from '../ports/records'
 import type { NotPromise, Transactions } from '../ports/transactions'
 import type { FixedPayloadService } from './fixed-payloads'
 import { approvedText, approveShown, chatReplyToSend, mailToSend, stillApproved, type ApprovedContent } from './approved-content'
-import { logError } from '../lib/error-log'
+import { logError, logId, logCode } from '../lib/error-log'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { primed, recordReader, type ConcernedReading } from './record-access'
@@ -960,7 +960,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       // Deleted by retention (an idle draft's files): said so, not as a changed file.
       if (row && !bytes) return refuse('conflict', `${fileGoneText(endedAt(member.companyId, d.mail, d.state), d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
       if (!bytes || !deps.digestBytes || bytes.byteLength !== f.size || deps.digestBytes(bytes) !== f.sha256 || !looksLikePdf(bytes)) {
-        logError('outbound-mail', 'attachment does not match its version', undefined, { message: d.mail.messageId })
+        logError('outbound-mail', 'attachment does not match its version', undefined, { message: logId(d.mail.messageId) })
         return refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
       }
     }
@@ -979,14 +979,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         fileBytes: sha256 => handle.outbound.attachment(d.mail.messageId, sha256)?.bytes ?? null,
       })
     } catch (err) {
-      logError('outbound-mail', 'approved mail could not be built', err, { message: d.mail.messageId })
+      logError('outbound-mail', 'approved mail could not be built', err, { message: logId(d.mail.messageId) })
       built = { ok: false, reason: 'not-a-mail' }
     }
     if (!built.ok) {
       // Files changed between the check above and the claim (nothing reads them in between today), or a stored version
       // that is no mail: nothing leaves.
       const fileChanged = built.reason === 'file-changed'
-      logError('outbound-mail', fileChanged ? 'approved mail not built: a file changed' : 'approved mail not built: not a mail', undefined, { message: d.mail.messageId })
+      logError('outbound-mail', fileChanged ? 'approved mail not built: a file changed' : 'approved mail not built: not a mail', undefined, { message: logId(d.mail.messageId) })
       if (!handle.outbound.finishSend(sendId, 'not-sent', built.reason, null, deps.clock.now())) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
       return fileChanged
         ? refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
@@ -1016,7 +1016,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       result = await deps.mail.send(member.companyId, member.userId, mail, options)
     } catch (err) {
       // Whether it left is not known (the build cannot fail for a stored version; a throw in the call can be after sending).
-      logError('outbound-mail', 'send threw', err, { message: d.mail.messageId })
+      logError('outbound-mail', 'send threw', err, { message: logId(d.mail.messageId) })
       result = { ok: false, kind: 'unknown', reason: 'error' }
     }
     const at = deps.clock.now()
@@ -1048,7 +1048,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       recordId: d.mail.messageId, action: 'send_unknown', expectedVersion: recordVersion, to: 'unknown', actor, ...(waitDay ? { fields: { reply_wait_until: waitDay } } : {}),
       ...(gate.reason ? { note: resendNote(gate.reason)! } : {}),
     })
-    if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: d.mail.messageId, reason: moved.reason })
+    if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: logId(d.mail.messageId), reason: logCode(moved.reason) })
     const view = viewOf(member, d.mail, d.mail.messageId)
     return view ? ok({ outcome: 'unknown', draft: view, message: MAIL_UNKNOWN_TEXT }) : notFound()
   }
@@ -1063,7 +1063,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       recordId: mail.messageId, action: 'send', expectedVersion: recordVersion, to: 'sent', actor, ...(note ? { note } : {}),
       fields: { sent_at: at, ...(gmailId ? { provider_message_id: gmailId } : {}), ...(awaiting.waitDay ? { reply_wait_until: awaiting.waitDay } : {}) },
     })
-    if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: mail.messageId, reason: moved.reason })
+    if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
@@ -1146,7 +1146,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       }
       result = await deps.chat.reply(member.companyId, member.userId, built.reply, { beforeSend: stillPosting })
     } catch (err) {
-      logError('outbound-mail', 'chat reply threw', err, { message: d.mail.messageId })
+      logError('outbound-mail', 'chat reply threw', err, { message: logId(d.mail.messageId) })
       result = { ok: false, kind: 'unknown', reason: 'error' }
     }
     const at = deps.clock.now()
@@ -1171,7 +1171,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     // A lost answer or a 5xx: it may have been posted. Never re-sent; the person looks at the thread.
     if (!handle.outbound.finishSend(sendId, 'unknown', result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
     const moved = writer.transition(member.companyId, { recordId: d.mail.messageId, action: 'send_unknown', expectedVersion: recordVersion, to: 'unknown', actor, ...(gate.reason ? { note: resendNote(gate.reason)! } : {}) })
-    if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: d.mail.messageId, reason: moved.reason })
+    if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: logId(d.mail.messageId), reason: logCode(moved.reason) })
     const view = viewOf(member, d.mail, d.mail.messageId)
     return view ? ok({ outcome: 'unknown', draft: view, message: CHAT_UNKNOWN_TEXT }) : notFound()
   }
@@ -1181,7 +1181,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * more is done — no state, no receipt, no waiting; the person decides with 送られていた／送られていなかった.
    */
   function lateAnswer(member: Member, mail: OutboundMailRow, message: string): Outcome<MailSendAnswer> {
-    logError('outbound-mail', 'answer came after the send was made unknown', undefined, { message: mail.messageId })
+    logError('outbound-mail', 'answer came after the send was made unknown', undefined, { message: logId(mail.messageId) })
     const view = viewOf(member, mail, mail.messageId)
     return view ? ok({ outcome: 'unknown', draft: view, message }) : notFound()
   }
@@ -1191,7 +1191,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       recordId: mail.messageId, action: 'send', expectedVersion: recordVersion, to: 'sent', actor, ...(note ? { note } : {}),
       fields: { sent_at: at, ...(ts ? { provider_message_id: ts } : {}) },
     })
-    if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: mail.messageId, reason: moved.reason })
+    if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
     companyData.forCompany(member.companyId).outbound.setFinished(mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
     if (interactionId && ts) tellReplySent(member, interactionId, mail.messageId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)
@@ -1235,7 +1235,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const domains = [...new Set(recipients.map(emailDomain))].join(', ').slice(0, 500)
     const own = handle.records.byIds([mail.messageId])[0]
     // Without its own record the mail's place is not known: no receipt rather than a guessed one.
-    if (!own) { logError('outbound-mail', 'interaction not recorded', undefined, { message: mail.messageId, reason: 'no-record' }); return null }
+    if (!own) { logError('outbound-mail', 'interaction not recorded', undefined, { message: logId(mail.messageId), reason: logCode('no-record') }); return null }
     // Always where the mail itself is (its まとまり's, else its meeting's, 連絡's or やること's place):
     // never wider than the mail — a department task's mail outside any まとまり is not company-wide (audit B-M2).
     const place = placeOfRow(own)
@@ -1261,10 +1261,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       })
     } catch (err) {
       // The mail went out: its send is not undone by a receipt that could not be written (neither half was).
-      logError('outbound-mail', 'interaction not recorded', err, { message: mail.messageId, reason: 'tie-failed' })
+      logError('outbound-mail', 'interaction not recorded', err, { message: logId(mail.messageId), reason: logCode('tie-failed') })
       return null
     }
-    if (!made.ok) { logError('outbound-mail', 'interaction not recorded', undefined, { message: mail.messageId, reason: made.reason }); return null }
+    if (!made.ok) { logError('outbound-mail', 'interaction not recorded', undefined, { message: logId(mail.messageId), reason: logCode(made.reason) }); return null }
     return made.record.id
   }
 
@@ -1798,7 +1798,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         // leaves `sending` either way, so it is never looked at again and newer ones are always reached.
         if (handle.outbound.interruptSend(send.id, deps.clock.now())) settled++
       }
-      for (const [reason, count] of waiting) logError('outbound-mail', 'interrupted sends not moved to unknown yet', undefined, { companyId, reason, count })
+      for (const [reason, count] of waiting) logError('outbound-mail', 'interrupted sends not moved to unknown yet', undefined, { companyId: logId(companyId), reason: logCode(reason), count })
       return settled
     },
 

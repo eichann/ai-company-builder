@@ -16,7 +16,7 @@
 // Paths are from the repository root.
 export const GATES = [
   { file: 'client/electron/private-read-guard.ts', types: [] },
-  { file: 'server/src/lib/error-log.ts', types: [] },
+  { file: 'server/src/lib/error-log.ts', types: ['LogSafe', 'LogSafeText'] },
   { file: 'shared/core/mail-visibility.ts', types: [] },
   { file: 'server/src/services/google-client.ts', types: [] },
   { file: 'server/src/adapters/upstream-practice.ts', types: [] },

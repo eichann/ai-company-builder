@@ -40,6 +40,7 @@ import { SLACK_EVENT_MAX_BYTES } from '../../src/services/slack-events'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { createFakeSlack, signEvent, type FakeSlack } from '../fakes/slack/fake-slack'
 import { fakeUpstream } from '../helpers/fake-upstream'
+import { collectLines } from '../helpers/log-output'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const EMAILS: Record<string, string> = { u1: 'one@div.example', u2: 'two@div.example', u3: 'three@other.example', a1: 'admin@div.example', a3: 'admin@other.example' }
@@ -86,7 +87,7 @@ beforeEach(async () => {
   const operatorStopped = async () => operatorStop
   oauth = createMemberOAuth({
     companyData, brokerVault, accounts, clock: systemClock, ids: randomIds, tokenDigest: sha256TokenDigest, isMember,
-    redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: m => warnings.push(m) },
+    redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: collectLines(warnings) },
   })
   clientShiftMs = 0
   const clientClock = { nowMs: () => Date.now() + clientShiftMs, now: () => new Date(Date.now() + clientShiftMs).toISOString() }
@@ -103,7 +104,7 @@ beforeEach(async () => {
   const events = createSlackEvents({
     companyData, slackData, slack: client, clock: systemClock, isMember, operatorStopped,
     vaultEnabled: () => brokerVault.status().enabled, readsIncoming: (co, userId) => !readingOff.has(`${co}/${userId}`),
-    onSignal: s => signals.push(s), log: { warn: m => warnings.push(m) }, names,
+    onSignal: s => signals.push(s), log: { warn: collectLines(warnings) }, names,
   })
   route = createSlackRoute(events)
   await registerApp('c1', 'a1', 0)

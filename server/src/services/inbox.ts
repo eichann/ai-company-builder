@@ -67,6 +67,7 @@ import { openReadable, readableRows, readRow } from './readable-row'
 import { memberReads, seenWorkFrom } from './message-work'
 import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWriteResult } from './record-engine'
 import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+import { logCode, logErrorName, logId, logInfo, logWarn, type Fixed } from '../lib/error-log'
 
 /** How far before its window each poll also lists (mail that shows up late keeps its earlier time). */
 export const INBOX_POLL_OVERLAP_MS = 10 * 60_000
@@ -357,7 +358,7 @@ export function createInboxService(deps: InboxDeps) {
     try { raw = JSON.parse(stored.settings) } catch { raw = null }
     const r = parseIntakeSettings(raw)
     if ('error' in r) {
-      console.warn(`[inbox] stored intake settings of company ${companyId} are invalid; using the defaults`)
+      logWarn('inbox', 'stored intake settings are invalid; using the defaults', { company: logId(companyId) })
       return defaultIntakeSettings()
     }
     return r.value
@@ -731,8 +732,8 @@ export function createInboxService(deps: InboxDeps) {
     return id ? rows.find(r => r.id === id) ?? null : null
   }
 
-  function logFailure(what: string, r: ServiceWriteResult) {
-    if (!r.ok) console.warn(`[inbox] ${what} not written: ${r.reason}`)
+  function logFailure<W extends string>(what: Fixed<W>, r: ServiceWriteResult) {
+    if (!r.ok) logWarn('inbox', what, { written: false, reason: logCode(r.reason) })
   }
 
   /**
@@ -938,7 +939,7 @@ export function createInboxService(deps: InboxDeps) {
   /** One message (inbox.md "Receiving"): never throws; the outcome is a word, nothing of the message. */
   function receive(companyId: string, reporterId: string, raw: unknown, departmentOnly = false): IntakeOutcome {
     const msg = readMessage(raw)
-    if (!msg) { console.warn('[inbox] a message without the required pointers was skipped'); return 'skipped' }
+    if (!msg) { logWarn('inbox', 'a message without the required pointers was skipped'); return 'skipped' }
     const handle = handleOf(companyId)
     if (!handle.records.settings().enabled) return 'skipped'
     // The inbox turned off: nothing comes in (Slack's signals, our own replies) until it is on again.
@@ -1156,7 +1157,7 @@ export function createInboxService(deps: InboxDeps) {
   /** Archive calls still running (afterAct cannot wait for Google): tests and shutdown wait on them. */
   const running = new Set<Promise<void>>()
   const track = (p: Promise<void>) => {
-    const done = p.catch(e => { console.warn(`[inbox] mailbox follow-up failed: ${e instanceof Error ? e.name : 'error'}`) }).finally(() => { running.delete(done) })
+    const done = p.catch(e => { logWarn('inbox', 'mailbox follow-up failed', { error: logErrorName(e) }) }).finally(() => { running.delete(done) })
     running.add(done)
   }
 
@@ -1289,7 +1290,7 @@ export function createInboxService(deps: InboxDeps) {
     if (!finished) {
       for (const c of checked) seen.add(c.row.id)
       checkedAt.set(key, seen)
-      console.info(`[inbox] mail left the inbox: ${pending.length - checked.length} left for the next look`)
+      logInfo('inbox', 'mail left the inbox: some left for the next look', { left: pending.length - checked.length })
       return changed
     }
     checkedAt.delete(key)
@@ -1344,7 +1345,7 @@ export function createInboxService(deps: InboxDeps) {
     const { refs, left } = archivable(handle, interactionId, mine.owner)
     if (refs.length === 0) return
     const r = await source.archive(companyId, mine.owner, refs, false)
-    if (r.stop === 'failed') console.warn(`[inbox] archiving in the mailbox stopped partway: ${r.changed.length} of ${refs.length} done`)
+    if (r.stop === 'failed') logWarn('inbox', 'archiving in the mailbox stopped partway', { done: r.changed.length, of: refs.length })
     // Nothing changed (not allowed, nothing in the inbox, or the first call failed): nothing to tell.
     if (r.changed.length === 0) return
     const label = source.label ?? DEFAULT_MAILBOX_LABEL
@@ -1370,7 +1371,7 @@ export function createInboxService(deps: InboxDeps) {
     if (written) logFailure('archived there', written)
     // No entry to undo it by: what was taken out goes back (never archived without a notice and an undo).
     const back = await source.archive(companyId, mine.owner, r.changed, true)
-    if (back.changed.length < r.changed.length) console.warn(`[inbox] putting back an archive with no entry stopped: ${back.changed.length} of ${r.changed.length}`)
+    if (back.changed.length < r.changed.length) logWarn('inbox', 'putting back an archive with no entry stopped', { done: back.changed.length, of: r.changed.length })
   }
 
   /** ［元に戻す］ of 「Gmail でもアーカイブしました」: exactly the messages that entry took out go back in the inbox. */
@@ -1383,7 +1384,7 @@ export function createInboxService(deps: InboxDeps) {
     if (!mine || !source?.archive) return
     const r = await source.archive(companyId, mine.owner, refs, true)
     if (r.stop === null) return
-    console.warn(`[inbox] putting the mail back in the mailbox stopped: ${r.changed.length} of ${refs.length}`)
+    logWarn('inbox', 'putting the mail back in the mailbox stopped', { done: r.changed.length, of: refs.length })
     const now = fieldsOf(handle, interactionId)
     logFailure('unarchive failed', deps.writer.transition(companyId, {
       recordId: interactionId, action: INBOX_ACTIONS.unarchiveFailed, expectedVersion: now.version, to: null, actor: INBOX_ACTOR,
@@ -1491,7 +1492,7 @@ export function createInboxService(deps: InboxDeps) {
       if (service) { left.set(service, (left.get(service) ?? 0) + 1); continue }
       receive(companyId, userId, m, reads !== 'all')
     }
-    if (left.size > 0) console.info(`[inbox] notification mails of connected services left out: ${[...left].map(([k, n]) => `${k}=${n}`).join(' ')}`)
+    for (const [service, count] of left) logInfo('inbox', 'notification mails of a connected service left out', { service: logId(service), count })
     handle.inbox.setCheckedUntil(userId, 'email', new Date(startedMs).toISOString())
     // What left the mailbox inbox since the last look (owner decision 2026-11-05): closed or noted here.
     if (reads === 'all') await syncLeft(companyId, userId, source).catch(() => 0)
@@ -1846,7 +1847,7 @@ export function createInboxService(deps: InboxDeps) {
         recordId, action: INBOX_ACTIONS.judged, expectedVersion: before.version, actor: INBOX_ACTOR,
         ...(putBack ? { to: 'unsure', note: SOURCE_GONE_NOTE } : { to: 'excluded', note: SOURCE_GONE_CLOSED_NOTE, quiet: true }),
       })
-      if (!moved.ok && moved.reason !== 'stale') console.warn(`[inbox] source gone: not moved: ${moved.reason}`)
+      if (!moved.ok && moved.reason !== 'stale') logWarn('inbox', 'source gone: not moved', { reason: logCode(moved.reason) })
       return moved.ok
     },
 
