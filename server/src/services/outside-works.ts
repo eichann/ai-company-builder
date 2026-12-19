@@ -1065,7 +1065,10 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
      * responsible member may not read (the events wait, the route shows why).
      */
     async routeEvents(companyId: string): Promise<number> {
-      const store = companyData.forCompany(companyId).outsideWorks
+      const handle = companyData.forCompany(companyId)
+      const store = handle.outsideWorks
+      // An event's state is the webhooks area's: marked through its port.
+      const events = handle.webhooks
       // A run past its time limit that nobody ended (its app gone): its work waits for a person.
       // Asked of the runs themselves (never the oldest open works first: unclaimed ones would hide a later overdue run).
       for (const w of store.overdueRunWorks(new Date(clock.nowMs() - OUTSIDE_WORK_RUN_LIMIT_MS).toISOString(), LIST_LIMIT)) endForTime(companyId, w.id)
@@ -1096,7 +1099,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         // however many pages of them a poll brings in later (owner decision 2026-12-03: 途中から).
         const route = store.route(listed.pluginId, listed.work)
         if (!route?.enabled) continue
-        store.markBeforeStart(route.connectorId, route.startOn, route.enabledAt)
+        events.markBeforeStart(route.connectorId, route.startOn, route.enabledAt)
         const kind = own(active.plugin.manifest.works, route.work)
         if (!kind || kind.startOn.length === 0 || !responsibleAllowed(companyId, route.pluginId, active.plugin.manifest, kind, route.responsibleUserId)) continue
         const plugin = active.plugin
@@ -1104,7 +1107,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
           let fields: unknown
           try { fields = JSON.parse(e.fields) } catch { fields = null }
           const subject = isObj(fields) ? fields[kind.subject] : undefined
-          if (typeof subject !== 'string' || !EXTERNAL_ID_RE.test(subject)) { store.markUnroutable(e.id); continue }
+          if (typeof subject !== 'string' || !EXTERNAL_ID_RE.test(subject)) { events.markUnroutable(e.id); continue }
           const at = clock.now()
           try {
             transactions.run(() => {
@@ -1128,7 +1131,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
                 })
               }
               // Another tick took it first: roll the work back with it.
-              if (!store.markRouted(e.id, workId)) throw new RouteRaced()
+              if (!events.markRouted(e.id, workId)) throw new RouteRaced()
               if (!open) made++
             })
           } catch (err) {
@@ -1136,7 +1139,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
             if (err instanceof RouteRaced) continue
             // One event that cannot be taken never holds up the rest of the company's clock: set aside, never retried.
             log?.('Outside work routing: an event could not be taken', err, { company: logId(companyId), event: logId(e.id) })
-            store.markUnroutable(e.id)
+            events.markUnroutable(e.id)
           }
         }
       }
