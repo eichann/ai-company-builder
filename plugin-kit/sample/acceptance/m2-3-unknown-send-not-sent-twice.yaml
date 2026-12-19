@@ -18,5 +18,5 @@ steps:
   - { as: u-ogawa, approve: 金額, save: 金額, expect: { status: 200 } }
   - { sink: writes, expect: { writes: 3 } }
   - { as: u-ogawa, approve: 金額, expect: { status: 409, code: NOT_PENDING } }
-  - { as: u-tamura, reconcile: 金額 }
+  - { as: u-tamura, reconcile: 金額, expect: { status: 200, state: observed } }
   - { sink: writes, expect: { writes: 3 } }
