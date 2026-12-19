@@ -29,6 +29,8 @@ export const GATES = [
   { file: 'server/src/services/record-engine/ai-placement.ts', types: ['AiPlacementFromMessage'] },
   // What happened to something sent outside: 送れた / 送れていない / 分からない and who said so (#1279).
   { file: 'shared/core/send-outcome.ts', types: ['SendOutcome'] },
+  // 「返事の下調べ」: what the AI reads before it drafts a reply — only rows the member reads in full (#1293's checked rows).
+  { file: 'server/src/services/reply-context.ts', types: [] },
   // The emergency stop: which stop in force (the company's or one member's, the whole AI or one kind) stops which
   // server path. Every path asks it (server/tests/unit/ai-stop-paths.test.ts finds the paths).
   { file: 'shared/core/agent-stop.ts', types: [] },
