@@ -1,3 +1,4 @@
+import { AI_STOPPED_WORDS } from '../../shared/core/agent-stop'
 import { appCardKind } from './app-card'
 import type { DriveOverwriteConfirmation, DriveTrustedFolder } from '../../shared/types/google-drive'
 
@@ -149,6 +150,8 @@ export const DRIVE_OVERWRITE_REFUSALS: Record<string, string> = {
   GOOGLE_UNAVAILABLE: 'Google Drive とやりとりできませんでした。少し待ってからもう一度お試しください。',
   GOOGLE_CONSENT_NEEDED: 'Google Drive を使う許可が切れています。「設定」→「Google」から許可し直してください。',
   GOOGLE_STOPPED: 'この会社では、いま Google につなげません。',
+  // The member's AI stopped (the whole AI or its writes): the one sentence the server says (shared/core/agent-stop.ts).
+  ACB_STOPPED: AI_STOPPED_WORDS,
 }
 
 /** The answer of `google:decideDriveOverwrite` (made with the member's session in main). */

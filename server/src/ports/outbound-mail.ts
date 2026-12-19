@@ -5,6 +5,7 @@
  * in `fixed_payloads` (owner kind `outbound_message`); the state lives in the
  * company map (record type `outbound_message`).
  */
+import type { StoredDraftBasis } from '../../shared/core/reply-context'
 import type { MailAttachment, RecipientSource } from '../../shared/core/mail'
 
 export interface OutboundRecipientRow {
@@ -39,6 +40,8 @@ export interface OutboundVersionRow {
   cc: OutboundRecipientRow[]
   /** The PDFs of this version, in order (none for versions made before attachments). */
   attachments?: MailAttachment[]
+  /** What the AI looked up for this version (「返事の下調べ」; carried over by an edit that gives none); never sent. */
+  basis?: StoredDraftBasis | null
   actorKind: 'human' | 'ai'
   createdAt: string
 }

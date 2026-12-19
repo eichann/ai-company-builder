@@ -209,6 +209,26 @@ describe('a folder people outside the company see (google-drive.md "Asking befor
     } finally { spy.mockRestore() }
   })
 
+  it('the member\'s writes stopped while the card waits: the press writes nothing (the one sentence), the card stays, and it writes once released (12/19)', async () => {
+    google.setDrivePermissions(GOOGLE_SEED.sharedOutsideFolder, [owner(GOOGLE_SEED.member), { type: 'user', role: 'writer', emailAddress: OUTSIDE }])
+    const { services } = await import('../../src/composition')
+    const admin = { companyId: CO, userId: 'm-owner', role: 'owner' as const }
+    const token = await tokenFor('m-sato')
+    const c = (await ai(token, 'POST', '/put', pdfBody('止めている間の確かめ.pdf'))).body.confirmation
+    const before = uploads()
+    services.agentStops.stop(admin, { userId: 'm-sato', tool: 'write' })
+    try {
+      const r = await press('m-sato', c.id, 'confirm')
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ code: 'ACB_STOPPED', error: '管理者が AI の動きを止めています。再開されるまで使えません。' })
+      expect(uploads()).toBe(before)
+      expect(ROW(c.id).state).toBe('open')
+    } finally { for (const s of services.agentStops.get(admin).value.active) services.agentStops.release(admin, s.id) }
+    const done = await press('m-sato', c.id, 'confirm')
+    expect(done.body.data, done.text).toMatchObject({ state: 'written' })
+    expect(uploads()).toBe(before + 1)
+  })
+
   it('someone else outside can see it while the member looks: the press writes nothing (DRIVE_SHARING_CHANGED)', async () => {
     google.setDrivePermissions(GOOGLE_SEED.sharedOutsideFolder, [owner(GOOGLE_SEED.member), { type: 'user', role: 'writer', emailAddress: OUTSIDE }])
     const token = await tokenFor('m-sato')

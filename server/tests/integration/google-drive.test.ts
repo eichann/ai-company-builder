@@ -509,6 +509,69 @@ describe('the AI puts a PDF / HTML into a picked folder', () => {
     } finally { spy.mockRestore() }
   })
 
+  it('社員1人の「書き込み」だけを止めると、その人の AI は Google Drive に置けない（止めたのが置く途中でも）。止めを解くと置ける（12/19）', async () => {
+    const { services } = await import('../../src/composition')
+    const owner = { companyId: CO, userId: 'm-owner', role: 'owner' as const }
+    const releaseAll = () => { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+    const before = google.uploads().length
+    // One consultation's token throughout: a stop of writes does not end it (only the whole AI does), the put is refused.
+    const token = await tokenFor('m-sato', 'act')
+    // Stopped before the put: refused in the one plain sentence, nothing reaches Drive.
+    services.agentStops.stop(owner, { userId: 'm-sato', tool: 'write' })
+    try {
+      const r = await ai(token, 'POST', '/put', putBody({ name: '書き込み停止.pdf' }))
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ code: 'ACB_STOPPED', error: '管理者が AI の動きを止めています。再開されるまで使えません。' })
+      expect(google.uploads()).toHaveLength(before)
+    } finally { releaseAll() }
+    // Pressed while the folder's people are looked up: the check right before the upload leaves catches it.
+    const real = services.googleClient.request.bind(services.googleClient)
+    let seen = false
+    const spy = vi.spyOn(services.googleClient, 'request').mockImplementation(async (companyId, userId, req) => {
+      if (req.operation === 'drive.permissions.list' && !seen) { seen = true; services.agentStops.stop(owner, { userId: 'm-sato', tool: 'write' }) }
+      return real(companyId, userId, req)
+    })
+    try {
+      const r = await ai(token, 'POST', '/put', putBody({ name: '置く途中で停止.pdf' }))
+      expect(seen).toBe(true)
+      expect(r.status).toBe(403)
+      expect(r.body.code).toBe('ACB_STOPPED')
+      expect(google.uploads()).toHaveLength(before)
+    } finally { spy.mockRestore(); releaseAll() }
+    // Released: the same member's AI puts again.
+    const ok = await ai(token, 'POST', '/put', putBody({ name: '再開後.pdf' }))
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(google.uploads()).toHaveLength(before + 1)
+  })
+
+  it('社員1人の「Web」か「外部の MCP」を止めると、その人の AI は Google Drive を読むことも置くこともできない。止めを解くと使える（12/19）', async () => {
+    const { services } = await import('../../src/composition')
+    const owner = { companyId: CO, userId: 'm-owner', role: 'owner' as const }
+    const releaseAll = () => { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+    const token = await tokenFor('m-sato', 'act')
+    const made = await ai(token, 'POST', '/put', putBody({ name: 'Web停止の前.pdf' }))
+    expect(made.status, made.text).toBe(200)
+    const fileId = made.body.data.drivePut.fileId
+    const putId = made.body.data.drivePut.id
+    const before = google.uploads().length
+    for (const tool of ['web', 'mcp-external']) {
+      services.agentStops.stop(owner, { userId: 'm-sato', tool })
+      const calls = google.requests.length
+      try {
+        const put = await ai(token, 'POST', '/put', putBody({ name: `${tool}停止中.pdf` }))
+        expect([put.status, put.body.code, put.body.error], tool).toEqual([403, 'ACB_STOPPED', '管理者が AI の動きを止めています。再開されるまで使えません。'])
+        const read = await ai(token, 'POST', '/read', { fileId })
+        expect([read.status, read.body.code], tool).toEqual([403, 'ACB_STOPPED'])
+        const looked = await ai(token, 'GET', `/puts/${putId}`)
+        expect([looked.status, looked.body.code], tool).toEqual([403, 'ACB_STOPPED'])
+        expect(google.requests.length, tool).toBe(calls)
+        expect(google.uploads()).toHaveLength(before)
+      } finally { releaseAll() }
+    }
+    expect((await ai(token, 'POST', '/read', { fileId })).status).toBe(200)
+    expect((await ai(token, 'GET', `/puts/${putId}`)).status).toBe(200)
+  })
+
   it('inside an execution run: a re-claim, a lease run out or a stop while the folder was looked up sends nothing (records.md "Execution runs")', async () => {
     const { services } = await import('../../src/composition')
     const member = { companyId: CO, userId: 'm-sato', role: 'member' as const }
@@ -2228,6 +2291,11 @@ describe('the Picker in the member\'s browser: a one-time pick ticket', () => {
 describe('「見てもらう」の OK は、OK する人が自分で開ける今の版で確かめる (records\' reviewed-files.ts)', () => {
   // A PDF Sato's AI put into the 提案書 folder, which Tanaka may read in Drive (his own pick is still needed for ACB).
   let PDF_ID = ''
+  // The consultations of the tests above are over: their tokens end here, so Sato's live tokens stay under the limit
+  // (RECORD_TOKENS_PER_MEMBER) however many tests above minted one.
+  beforeAll(() => {
+    db.prepare('UPDATE record_ai_tokens SET revoked_at = ? WHERE company_id = ? AND user_id = ? AND revoked_at IS NULL').run(new Date().toISOString(), CO, 'm-sato')
+  })
   const act = (user: string, id: string, action: string, body: Record<string, unknown>) => person(user, 'POST', `/records/item/${id}/actions/${action}`, body)
   const versionOf = async (id: string) => (await person('m-sato', 'GET', `/records/item/${id}`)).body.data.record.version as number
   /** Tanaka asks Sato; Sato links the PDF (his own pick) and hands it to Tanaka with it attached. */
