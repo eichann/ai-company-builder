@@ -38,7 +38,7 @@ COMMON=(
 # for types are not followed: they cannot change what the tests run, and
 # Typecheck covers them.)
 SYNC=(
-  client/electron/sync/ client/electron/protected-config.ts client/electron/write-guard.ts
+  client/electron/sync/ client/electron/app-log.ts client/electron/protected-config.ts client/electron/write-guard.ts
   client/shared/auto-sync.ts client/shared/sparse-paths.ts client/shared/temp-save-file.ts client/shared/office-lock-files.ts
   client/shared/skill-leftovers.ts client/shared/skill-shelf.ts client/shared/write-access.ts client/shared/sync-notice-text.ts
   client/shared/large-file-limit.ts client/shared/git-pathspec.ts
@@ -108,7 +108,7 @@ UI=(
 # (the watcher, git search, the chat history store, the file tree, the chat
 # window).
 PERF=(
-  client/tests/perf/ client/electron/company-watcher.ts client/electron/git-search.ts
+  client/tests/perf/ client/electron/app-log.ts client/electron/company-watcher.ts client/electron/git-search.ts
   client/electron/chat-history-store.ts client/electron/chat-history-archive.ts client/electron/features/chat-history/auto-archive.ts client/electron/sync/
   client/shared/agents/ client/shared/chat-history-summary.ts client/shared/consultation-links.ts client/shared/sparse-paths.ts client/shared/git-pathspec.ts client/shared/task-consult.ts
   client/shared/own-words.ts client/shared/relay.ts client/shared/automatic-start.ts
