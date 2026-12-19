@@ -226,9 +226,10 @@ async function main(): Promise<number> {
             if (r.failure.body) console.log(`    答え: ${r.failure.body}`)
           }
         })
-        const outside = w.refusedOutside()
-        if (outside.length) { console.log(`✗ 外へつなごうとして止められました: ${outside.join(', ')}`); return 1 }
       } finally { await w.close() }
+      // After the close: every line the server wrote, to its end, is read.
+      const outside = w.refusedOutside()
+      if (outside.length) { console.log(`✗ 外へつなごうとして止められました: ${outside.join(', ')}`); return 1 }
       const bad = results.filter(r => !r.pass).length
       console.log(`\n合格 ${results.length - bad} / 不合格 ${bad}${failed ? ` / ケースの直すところ ${failed}` : ''}（承認済み ${cases.filter(c => c.approval === 'approved').length}・提案 ${cases.filter(c => c.approval === 'proposed').length}）`)
       return bad || failed ? 1 : 0

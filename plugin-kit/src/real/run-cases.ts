@@ -123,7 +123,10 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     if (typeof s.raw.save === 'string' && a) {
       const approval = typeof a.data?.approval?.id === 'string' ? a.data.approval.id : undefined
       const operation = typeof a.data?.operation?.id === 'string' ? a.data.operation.id : undefined
-      if (approval || operation) saved.set(s.raw.save, { ...saved.get(s.raw.save), ...(approval ? { approval } : {}), ...(operation ? { operation } : {}) })
+      // A name holds one thing: a new answer replaces it, except the approval's own answer, which adds its operation.
+      const before = saved.get(s.raw.save)
+      const same = before?.approval !== undefined && before.approval === approval
+      if (approval || operation) saved.set(s.raw.save, { ...(same ? before : {}), ...(approval ? { approval } : {}), ...(operation ? { operation } : {}) })
       else return { case: c, pass: false, failure: { step: n + 1, expected: { save: s.raw.save }, got: { save: '承認のお願いも操作も返ってきませんでした' }, body: JSON.stringify(a.body).slice(0, 300) } }
     }
   }

@@ -115,8 +115,8 @@ jobs:
           done
           if [ "$found" = 0 ]; then echo "新しい版はありません（出した版は直していません）"; fi
 
+      # Always on a PR: removing every case is checked against the base too (an approved case may not go).
       - name: Acceptance cases (approved examples and counter-examples) on a test company
-        if: ${{ hashFiles('plugin/acceptance/*.yaml') != '' }}
         working-directory: plugin
         env:
           KIT: ${{ github.workspace }}/core/plugin-kit/bin/acb-kit.mjs
@@ -127,6 +127,7 @@ jobs:
           base=""
           if [ "$EVENT" = "pull_request" ]; then base="--base $BASE"; fi
           node "$KIT" cases --cases acceptance $base
+          if [ ! -d acceptance ]; then exit 0; fi
           for path in */; do
             dir="${path%/}"
             case "$dir" in *@*) ;; *) continue ;; esac

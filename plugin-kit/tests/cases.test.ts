@@ -76,5 +76,8 @@ test('PR の元と比べて、承認の書き換え・承認済みケースの�
     rmSync(join(dir, 'b.yaml'))
     assert.deepEqual(checkCaseFolder(dir, 'HEAD').problems.map(p => p.file).sort(), ['a.yaml', 'b.yaml'])
     assert.deepEqual(checkCaseFolder(dir, 'no-such-ref').problems.map(p => p.file), ['(base)'])
+    // Every case removed, the folder with them: still compared with the base.
+    rmSync(dir, { recursive: true, force: true })
+    assert.deepEqual(checkCaseFolder(dir, 'HEAD').problems.map(p => p.file).sort(), ['a.yaml', 'b.yaml'])
   } finally { rmSync(repo, { recursive: true, force: true }) }
 })

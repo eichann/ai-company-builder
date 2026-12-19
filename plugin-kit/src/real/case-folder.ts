@@ -5,6 +5,7 @@
  * problem, never a silent pass.
  */
 import { execFileSync } from 'node:child_process'
+import { basename, dirname } from 'node:path'
 import { baseProblems, parseCase, type AcceptanceCase } from './cases'
 import { readCases } from './run-cases'
 
@@ -19,37 +20,40 @@ const git = (dir: string, args: string[]) => execFileSync('git', args, { cwd: di
 
 export function checkCaseFolder(dir: string, base: string | null): FolderCheck {
   const out: FolderCheck = { cases: [], problems: [] }
+  // git runs in the folder above: the cases' folder may be gone on this branch (every case removed).
+  const parent = dirname(dir)
+  const rel = `./${basename(dir)}/`
+  const stop = (problem: string) => { out.problems.push({ file: '(base)', name: null, problems: [problem] }); return out }
+  const atBase = new Map<string, AcceptanceCase | null>()
   if (base) {
-    try { git(dir, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]) } catch {
-      out.problems.push({ file: '(base)', name: null, problems: [`比べる元（${base}）を読めません。取ってきてからもう一度（fetch-depth: 0）`] })
-      return out
+    try { git(parent, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]) } catch {
+      return stop(`比べる元（${base}）を読めません。取ってきてからもう一度（fetch-depth: 0）`)
     }
-  }
-  // At the base: the folder's files there (a folder that did not exist there has none).
-  const atBase = (file: string): AcceptanceCase | null => {
-    if (!base) return null
-    let text: string
-    try { text = git(dir, ['show', `${base}:./${file}`]) } catch { return null }
-    const p = parseCase(file, text)
-    return p.ok ? p.value : null
+    // The base's case files (none when the folder did not exist there); a git failure is a problem, never "none".
+    let names: string[]
+    try { names = git(parent, ['ls-tree', '-z', '--name-only', base, '--', rel]).split('\0').filter(n => n.endsWith('.yaml')).map(n => n.split('/').pop() ?? n) } catch {
+      return stop(`比べる元（${base}）のケースの一覧を読めません`)
+    }
+    for (const name of names) {
+      let text: string
+      try { text = git(parent, ['show', `${base}:${rel}${name}`]) } catch { return stop(`比べる元（${base}）の ${name} を読めません`) }
+      const p = parseCase(name, text)
+      atBase.set(name, p.ok ? p.value : null)
+    }
   }
   const read = readCases(dir)
   for (const { file, parsed } of read) {
     if (!parsed.ok) { out.problems.push({ file, name: null, problems: parsed.problems }); continue }
     const c = parsed.value
-    const problems = baseProblems(atBase(file), c)
+    const problems = baseProblems(atBase.get(file) ?? null, c)
     if (c.approval === 'changed') problems.push(`承認のあとで手順か期待する結果が変わっています。承認し直した人を approved に足してください（fingerprint: "${c.fingerprint}"）`)
     if (problems.length) out.problems.push({ file, name: c.name, problems })
     else out.cases.push(c)
   }
-  if (base) {
-    let listed: string[] = []
-    try { listed = git(dir, ['ls-tree', '--name-only', base, './']).split('\n').map(n => n.split('/').pop() ?? n).filter(n => n.endsWith('.yaml')) } catch { listed = [] }
-    for (const f of listed) {
-      if (read.some(r => r.file === f)) continue
-      const problems = baseProblems(atBase(f), null)
-      if (problems.length) out.problems.push({ file: f, name: null, problems })
-    }
+  for (const [name, was] of atBase) {
+    if (read.some(r => r.file === name)) continue
+    const problems = baseProblems(was, null)
+    if (problems.length) out.problems.push({ file: name, name: was?.name ?? null, problems })
   }
   return out
 }
