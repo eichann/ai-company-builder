@@ -112,8 +112,9 @@ export async function startServer(s: ServerSettings): Promise<Running> {
     ACB_ALLOW_FAKE_UPSTREAMS: '1',
     ACB_FAKE_HUBSPOT_URL: s.sinkUrl,
   }, SERVER_DIR)
-  // Ready when it answers and its plugin shelf is read (the shelf loads after the server starts listening).
-  await waitFor('テスト会社のサーバー', p, async () => p.log.some(l => l.startsWith('Plugin shelf:')) && (await fetch(`${base}/api/config`)).ok)
+  // Ready when it answers (never by its log's wording, which is the server's to change). The plugin shelf is read
+  // after it starts listening: world.ts waits for the shelf through the API (shelfReady).
+  await waitFor('テスト会社のサーバー', p, async () => (await fetch(`${base}/api/config`)).ok)
   return p
 }
 
