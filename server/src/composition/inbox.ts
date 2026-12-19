@@ -9,6 +9,7 @@
  * line in composition.ts.
  */
 import type Database from 'better-sqlite3'
+import { createReplyContextService } from '../services/reply-context'
 import type { ConnectedNotifier } from '../../shared/core/notification-senders'
 import type { TaskSettings } from '../../shared/core/task-settings'
 import type { AccountDirectory } from '../ports/accounts'
@@ -196,5 +197,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
   const pluginBridge = createPluginBridge(deps.bridge)
   // 「連絡」1枚 (inbox.md "One contact"): the contact and its 返事のお願い read, finished and taken back together.
   const contactThreads = createContactThreads({ companyData: deps.companyData, engine: deps.contactEngine, concerned: deps.concerned })
-  return { identities, inbox, pluginBridge, contactThreads, replySchedules }
+  // 「返事の下調べ」 (owner decision 2026-12-18): what the AI reads about the counterpart before it drafts a reply.
+  const replyContext = createReplyContextService({ companyData: deps.companyData, concerned: deps.concerned, clock: deps.clock })
+  return { identities, inbox, pluginBridge, contactThreads, replySchedules, replyContext }
 }

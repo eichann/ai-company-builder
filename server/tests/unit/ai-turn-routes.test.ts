@@ -65,5 +65,18 @@ describe('a step\'s routes', () => {
     expect(action('minutes-reading', '/item/minutes-abcdef12/actions/finish_reading')).toBe(true)
     expect(action('minutes-reading', '/item/meeting-abcdef12/actions/skip')).toBe(false)
   })
-})
 
+  it('返事の下調べは、その番の記録についてだけ（ほかの記録の id を渡しても断る）— a run looks up only its own record', () => {
+    const lookUp = (step: string, id: string, runRecord: string | null) => {
+      const m = matchAiRoute('GET', `/inbox/reply-context/${id}`)!
+      return aiTurnRouteAllowed(step, m.route, m.params, runRecord)
+    }
+    for (const [step, own] of [['inbox-triage', 'interaction-abcdef12'], ['follow-up', 'reply_request-abcdef12'], ['task-wait-over', 'task-abcdef12'], ['minutes-reading', 'meeting-abcdef12']] as const) {
+      expect(lookUp(step, own, own), step).toBe(true)
+      expect(lookUp(step, 'interaction-other001', own), step).toBe(false)
+      expect(lookUp(step, own, null), step).toBe(false)
+    }
+    // A step that drafts nothing has no look-up.
+    expect(lookUp('reply-check', 'interaction-abcdef12', 'interaction-abcdef12')).toBe(false)
+  })
+})
