@@ -37,8 +37,8 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 
 const CO = 'restored-co'
-/** A company-wide stop of the whole AI is in force (the stop table read directly: the service keeps one judgement, per member). */
-const companyWideStop = (co: string) => db.prepare('SELECT 1 FROM agent_stops WHERE company_id = ? AND user_id IS NULL AND tool IS NULL AND released_at IS NULL').get(co) !== undefined
+/** Every member's AI is stopped: the policy a member gets (the company's stop of the whole AI). */
+const companyWideStop = (co: string) => services.agentStops.policyFor({ companyId: co, userId: 'any-member' }).all
 // The company has no connector: the notice names 「つなぎ先」 (restore-notice-names.test.ts names them).
 const COMPANY_RESTORED_TEXT = companyRestoredText([])
 const TS = '2026-11-01T00:00:00.000Z'

@@ -63,8 +63,8 @@ app.route('/api/records-ai', recordsAiRoute)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const MINUTE = 60_000
-/** A company-wide stop of the whole AI is in force (the stop table read directly: the service keeps one judgement, per member). */
-const companyWideStop = (co: string) => db.prepare('SELECT 1 FROM agent_stops WHERE company_id = ? AND user_id IS NULL AND tool IS NULL AND released_at IS NULL').get(co) !== undefined
+/** Every member's AI is stopped: the policy a member gets (the company's stop of the whole AI). */
+const companyWideStop = (co: string) => services.agentStops.policyFor({ companyId: co, userId: 'any-member' }).all
 let CO = ''
 let OTHER = ''
 

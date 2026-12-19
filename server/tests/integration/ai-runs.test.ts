@@ -769,6 +769,13 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
       expect(await ai(consult, 'GET', `/item/${id}`)).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
     } finally { release() }
 
+    // The company's stop of the whole AI: the run's token gets the run's answer (503 AI_STOPPED), as for the member's own.
+    const releaseAll = stop({})
+    try {
+      expect(await ai(token, 'GET', `/item/${id}`)).toMatchObject(STOPPED)
+      expect(await ai(consult, 'GET', `/item/${id}`)).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+    } finally { releaseAll() }
+
     // A kind stop refuses new claims only; the run's record calls are the AI's own tools, not that kind.
     const releaseWeb = stop({ tool: 'web' })
     try {

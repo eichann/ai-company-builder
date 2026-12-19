@@ -222,6 +222,9 @@ export function createOperationApprovals(
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId }, payload.accountId)
         if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
+        // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
+        if (!sent.ok && aiStopped()) return aiStoppedRefusal()
+        if (sent.ok && sent.value.operation && stoppedForAi(sent.value.operation)) return aiStoppedRefusal()
         return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', words(companyId, payload.plugin.id).notSent, { code: 'WRITE_FAILED' })) : sent
       }
 

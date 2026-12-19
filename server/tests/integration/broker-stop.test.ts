@@ -127,6 +127,8 @@ describe('社員1人・操作の種類の停止も、鍵の代理人で効く（
 
   it('送り先の住所を調べているあいだに止めても、その呼び出しは送られない（Codex 1回目）', async () => {
     const before = forwarded
+    const usage = () => (db.prepare("SELECT COALESCE(SUM(requests), 0) AS n FROM broker_usage WHERE company_id = ? AND user_id = 'bs-member'").get(CO) as { n: number }).n
+    const used = usage()
     whileResolving = () => { whileResolving = null; services.agentStops.stop(owner, { userId: 'bs-member' }) }
     try {
       const refused = await call(member)
@@ -134,6 +136,8 @@ describe('社員1人・操作の種類の停止も、鍵の代理人で効く（
       expect(refused.json.error.code).toBe('ACB_STOPPED')
       expect(forwarded).toBe(before)
       expect(lastEvent()).toMatchObject({ decision: 'stopped', user_id: 'bs-member' })
+      // Nothing left ACB: today's count is given back (a cap is never used up by a refused call; Codex round 2).
+      expect(usage()).toBe(used)
     } finally { whileResolving = null; releaseAll() }
   })
 

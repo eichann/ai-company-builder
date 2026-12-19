@@ -105,7 +105,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
 
   /**
    * Every place that asks, counted per file — the judgement itself or a file's own one-line wrapper of it
-   * (`aiStopped(…)`). One taken away fails here even where another check of the same file still stops the
+   * (`aiStopped(…)`, `aiStop(…)`, `stoppedForAi(…)`). One taken away fails here even where another check of the same file still stops the
    * call (the broker asks after the token, before the body and right before the call leaves); one added is
    * written here with the path it guards.
    */
@@ -113,13 +113,13 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/ai-runs.ts': 3,              // unattended-run (claim), run-token (token, write fence)
     'services/broker-relay.ts': 4,         // key-broker: person relay hand-over, after the token, before the call, while the host resolves
     'services/google-relay.ts': 6,         // google-relay: the wrapper, both stops, the owner lookup and the call (before and inside the client)
-    'services/plugin-calls.ts': 1,         // connector-read
-    'services/plugin-operation-approvals.ts': 6, // plugin-operation: the wrapper, at the start, after the account, after the read, after each send
+    'services/plugin-calls.ts': 8,         // connector-read: the judgement in `aiStop`, asked by each read before every attempt
+    'services/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)
     'services/plugin-operation-checks.ts': 3,    // plugin-operation: precheck before every send, both entrances
     'services/record-ai-tokens.ts': 1,     // consultation-token
   }
   it('判定を聞く所は、ファイルごとに数えて決めたとおり（1つでも外すと落ちる）', () => {
-    const asks = /aiStopCovers\(|\baiStopped\(/
+    const asks = /aiStopCovers\(|\baiStopped\(|\bstoppedForAi\(|\baiStop\(/
     const found = Object.fromEntries(sources.filter(s => asks.test(s.text)).map(s => [s.file, count(s.text, asks)]))
     expect(found).toEqual(ASK_SITES)
   })

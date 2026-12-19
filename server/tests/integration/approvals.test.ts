@@ -957,6 +957,24 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect((await person('ap-member', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '別の取引' })).body.code).toBe('NOT_PENDING')
   })
 
+  it('新しい案件を作るお願いも、承認して送る途中に社員1人の AI を止めたら送らず、お願いのまま残る（Codex 2回目）', async () => {
+    const approval = await aiAsksNewDeal(meetingWith(customerOf('2000000001')), '止めている間の新規案件')
+    const n = dealPosts()
+    arrival.on = (method, path) => {
+      if (method === 'GET' && path.startsWith('/account-info/')) { arrival.on = null; services.agentStops.stop(owner, { userId: 'ap-member' }) }
+    }
+    try {
+      expect(await person('ap-member', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '新しい取引のため' }))
+        .toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+      expect(stateOf(approval.id).state).toBe('pending')
+      expect(dealPosts()).toBe(n)
+    } finally {
+      arrival.on = null
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+    expect((await person('ap-member', 'POST', `/${approval.id}/withdraw`)).status).toBe(200)
+  })
+
   /** `user`'s AI asks for a new deal from the meeting (approvals.md "One pending create per source"). */
   async function asks(user: string, meetingId: string, title: string) {
     const r = await call({

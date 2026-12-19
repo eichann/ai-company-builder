@@ -747,6 +747,8 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         beforeRequest: () => (aiStopCovers(deps.aiStops(grant), 'key-broker') ? 'ai-stopped' : null),
       })
       if (!result.ok && result.reason === 'stopped') {
+        // Nothing left ACB: the request counted for today's caps above is given back.
+        brokerKeys.addUsage(grant.companyId, grant.keyId, grant.userId, day, -1, 0)
         meta.forwarded = false
         return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS, grant)
       }

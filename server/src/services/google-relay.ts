@@ -78,7 +78,12 @@ export interface GoogleRelayDeps {
   unavailable(companyId: string): Promise<GoogleUnavailableReason | null>
   isMember(companyId: string, userId: string): boolean
   /** The member's relayed calls counted for a day (the key broker's daily use, its own row per member). */
-  usage: { count(companyId: string, userId: string, day: string): number; add(companyId: string, userId: string, day: string): void }
+  usage: {
+    count(companyId: string, userId: string, day: string): number
+    add(companyId: string, userId: string, day: string): void
+    /** Give back one call counted for the day that never left (refused by the stop right before it was sent). */
+    release(companyId: string, userId: string, day: string): void
+  }
   /** The member's refused calls counted for a day (only for how many are recorded). */
   refusals: { count(companyId: string, userId: string, day: string): number; add(companyId: string, userId: string, day: string): void }
   /**
@@ -447,7 +452,10 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       })
       if (result.ok) return { status: result.status, body: resultBody(result), bytesIn, ...meta }
       if (result.kind === 'not-sent') {
-        if (aiStopped(who)) return out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, { ...meta, bytesIn })
+        if (aiStopped(who)) {
+          deps.usage.release(who.companyId, who.userId, day)
+          return out(403, 'ACB_STOPPED', AI_STOPPED_WORDS, { ...meta, bytesIn })
+        }
         const r = notSentRefusal(result.reason, service)
         return out(r.status, r.code, r.message, { ...meta, bytesIn })
       }

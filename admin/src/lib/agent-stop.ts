@@ -52,7 +52,9 @@ export function stopScopeLabel(entry: Pick<AgentStopEntry, 'userId' | 'userName'
 export function stopEffect(tool: AgentStopToolKind | null): string {
   return tool === null
     ? '動いている AI の会話はその場で止まり、新しく相談を始めることもできなくなります。'
-    : `AI が「${STOP_TOOL_LABELS[tool]}」をしようとすると断られます（Codex では会話ごと止まります）。ほかの操作はそのまま使えます。`
+    : tool === 'web' || tool === 'mcp-external'
+      ? `AI が「${STOP_TOOL_LABELS[tool]}」をしようとすると断られます（Codex では会話ごと止まります）。会社の鍵や Google・つなぎ先を通して外のサービスを使うことも止まります。`
+      : `AI が「${STOP_TOOL_LABELS[tool]}」をしようとすると断られます（Codex では会話ごと止まります）。ほかの操作はそのまま使えます。`
 }
 
 export const STOP_LIMITS =

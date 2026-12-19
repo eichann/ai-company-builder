@@ -557,12 +557,15 @@ describe('Google relay: the request itself', () => {
     }
     const writes = () => fake.requests.filter(r => r.method === 'PUT' && r.path.startsWith('/v4/spreadsheets/')).length
     const before = writes()
+    const usage = () => (db.prepare("SELECT COALESCE(SUM(requests), 0) AS n FROM broker_usage WHERE company_id = ? AND user_id = 'r-sato' AND key_id = 'person-relay:google'").get(CO) as { n: number }).n
+    const used = usage()
     try {
       const r = await script(token!, 'PUT', `${values(PRACTICE, '案件!A1')}?valueInputOption=RAW`, { values: [['after-refresh-stop']] })
       expect(r.status).toBe(403)
       expect(r.body.error.code).toBe('ACB_STOPPED')
       expect(writes()).toBe(before + 1) // only the refused first try
       expect(rows()[0][0]).not.toBe('after-refresh-stop')
+      expect(usage()).toBe(used) // not counted for the day (Codex round 2)
     } finally {
       arrival.on = null
       fake.faults.reset()
