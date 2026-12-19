@@ -812,7 +812,12 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
  * as an expiry leaves it, for the next claim (or a job's clock) to take over like any expired run.
  */
 describe('実行の権利が切れた後は、だれも引き受け直していなくても受け取らない', () => {
-  const runRow = (runId: string) => db.prepare('SELECT state, generation, attempts, updated_at, closed_at FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, runId)
+  /** The run as stored: its row, its operations and its events (what a late call must leave alone). */
+  const runRow = (runId: string) => ({
+    run: db.prepare('SELECT * FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, runId),
+    operations: db.prepare('SELECT * FROM ai_run_operations WHERE company_id = ? AND run_id = ? ORDER BY key').all(CO, runId),
+    events: db.prepare('SELECT * FROM ai_run_events WHERE company_id = ? AND run_id = ? ORDER BY rowid').all(CO, runId),
+  })
 
   it('実行の権利が切れた後の完了は受け取らない', async () => {
     const id = await preparingTask('眠っていた PC の完了')
@@ -838,7 +843,10 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
     let answer!: (v: { status: number; body: unknown }) => void
     const inFlight = services.aiRuns.keyed(caller, 'send-1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', () => new Promise(resolve => { answer = resolve }))
     later(6 * MINUTE)
+    const before = runRow(run.id)
     expect(await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    // The refused finish touched nothing (the send is still in flight); the takeover is what makes it unknown.
+    expect(runRow(run.id)).toEqual(before)
     expect(await claim('u-bob', id, 'device-aaaa')).toMatchObject({ status: 409, body: { code: 'RUN_NEEDS_RECONCILE', run: { state: 'waiting_reconcile' } } })
     answer({ status: 200, body: {} })
     await inFlight
@@ -880,7 +888,7 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
       },
       bindable: async () => (await session('u-bob', 'POST', '/me/record-tokens', { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: run.id, generation: 1 } })).body.code,
       fence: async () => (await ai(token, 'POST', `/item/${id}/actions/set_tags`, { expectedVersion: 1, args: { tags: ['遅い'] } })).body.code,
-      writeFence: async () => services.aiRuns.writeFence(bob, { id: run.id, generation: 1 })?.code,
+      writeFence: async () => services.aiRuns.writeFence(bob, { id: run.id, generation: 1 })?.body.code,
       keyed: async () => {
         let sent = 0
         const a = await services.aiRuns.keyed({ ...bob, runId: run.id, generation: 1 }, 'late-1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sent++; return { status: 200, body: {} } })
@@ -893,5 +901,16 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
     for (const [path, act] of Object.entries(holders)) expect([path, await act()]).toEqual([path, 'RUN_SUPERSEDED'])
     expect(runRow(run.id)).toEqual(before)
     expect(await ledger(id)).toEqual(entries)
+  })
+
+  it('the lease ends at its expiry to the millisecond: a finish one before it is taken, one at it is refused', async () => {
+    const at = async (offsetMs: number) => {
+      const id = await preparingTask(`期限ちょうどの完了 ${offsetMs}`)
+      const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
+      vi.setSystemTime(Date.parse(run.claimExpiresAt) + offsetMs)
+      return session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })
+    }
+    expect((await at(-1)).body.data.run.state).toBe('done')
+    expect(await at(0)).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
   })
 })

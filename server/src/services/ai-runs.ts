@@ -496,7 +496,9 @@ export function createAiRunService(deps: AiRunDeps) {
       const { r, run } = own
       // What a PC job's run hands back (B PR 5a) is for that kind of run only.
       if (b.jobResult !== undefined && run.subject.kind === 'record') return refuse('bad-request', 'jobResult is for a job’s run only')
-      if (run.state !== 'running' || run.generation !== generation) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
+      // Only while the claim is held — its lease too, even when nobody claimed the run again (Codex on #1311): a late
+      // finish changes nothing and the run stays as its expiry left it, for the next claim (or a job's clock) to take over.
+      if (!held(run, generation, clock.nowMs())) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
       // The subject may refuse it first (a PC job's run past its approved minutes: it ends the run itself).
       const before = subjects.beforeFinish?.(member, liveRun(run), b) ?? null
       if (before) return before

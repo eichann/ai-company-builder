@@ -178,6 +178,31 @@ test('after the turn the run is finished with its class: done, the AI could not 
   }
 })
 
+test('a finish refused because the claim was lost (the PC slept past its lease): sent once, never again, and nothing put back', async () => {
+  for (const [after, outcome] of [[{ state: 'read', version: 5 }, 'done'], [{ state: 'reading', version: 4 }, 'unknown']] as const) {
+    const server = fakeServer()
+    const warned: string[] = []
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/ai-runs/${server.run.id}/finish`)) {
+        server.calls.push(`${init?.method} finish`)
+        return new Response(JSON.stringify({ error: 'x', code: 'RUN_SUPERSEDED' }), { status: 409, headers: { 'content-type': 'application/json' } })
+      }
+      return server.fetch(input, init)
+    }) as typeof globalThis.fetch
+    const pc = claimsFor(server, { fetch, log: { warn: (m: string) => { warned.push(m) } } })
+    assert.deepEqual(await pc.claim(COMPANY, RECORD, 3, 'conversation-aaaa'), { claimed: true, version: 4 })
+    Object.assign(server.record, after)
+    // A done record is done. One still reading is not put back by this PC (another PC may hold it by now; the server's
+    // clock puts a stale reading back). Never a second finish.
+    assert.deepEqual((await pc.settle(COMPANY, RECORD)).outcome, outcome)
+    assert.ok(!server.calls.some(c => c.endsWith('/actions/retry')))
+    assert.deepEqual(server.record, after)
+    assert.deepEqual(warned, ['[ai-turns] finish run: answered 409'])
+    await pc.settle(COMPANY, RECORD)
+    assert.equal(server.calls.filter(c => c === 'POST finish').length, 1)
+  }
+})
+
 test('Codex, a closed main window or the emergency stop: nothing is claimed and the server is not asked', async () => {
   for (const over of [{ agent: () => 'codex' as const }, { agent: () => 'api-key' as const }, { windowOpen: () => false }, { aiAllowed: () => false }]) {
     const server = fakeServer()
