@@ -36,6 +36,7 @@ import { citeLink } from '../../../shared/core/plugins'
 import { createPluginConnector } from '../../src/services/plugin-connector'
 import { ACB_USER_AGENT } from '../../src/adapters/upstream-https'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { testSecret } from '../helpers/opened-secret'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -554,7 +555,7 @@ describe('the connector\'s own checks, whatever its caller did', () => {
     let now = 1_000_000
     const connector = createPluginConnector({
       upstream: { send: async (r: Json) => { sent.push(r); return { ok: true, response: { status: 200, headers: [], viaPrivateAddress: false, body: (async function* () { yield new TextEncoder().encode('{}') })() } } } } as Json,
-      reveal: async () => KEY, credential: () => null, sleep: async (ms: number) => { now += ms }, nowMs: () => now,
+      reveal: async () => testSecret(KEY), credential: () => null, sleep: async (ms: number) => { now += ms }, nowMs: () => now,
     })
     return { connector, sent }
   }
