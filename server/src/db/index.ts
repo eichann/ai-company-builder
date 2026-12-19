@@ -69,6 +69,7 @@ export { migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './s
 export { migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 export { migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 export { migrateInsightCheckedEvent } from './schema/insights'
+import { logId, logInfo } from '../lib/error-log'
 
 // Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
@@ -291,7 +292,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // department. Idempotent; repairs drift left by older server builds.
   seedPermissionScopes(conn)
 
-  if (conn === sqlite) console.log('Application database initialized at:', dbPath)
+  if (conn === sqlite) logInfo('db', 'application database initialized')
 }
 
 /**
@@ -317,7 +318,7 @@ export function migrateRecordContents(conn: Database.Database): void {
     const done = conn.prepare('SELECT content_store FROM record_settings WHERE company_id = ?').get(id) as { content_store: number | null } | undefined
     if (!done || done.content_store === 1) continue
     const { moved } = migrateCompanyContents(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] content store: moved ${moved} text(s) of company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'content store: texts moved', { moved, company: logId(id) })
   }
 }
 
@@ -330,7 +331,7 @@ export function migrateRecordContents(conn: Database.Database): void {
 export function migrateCoreInterfaceLinks(conn: Database.Database): void {
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const { records, links } = migrateCompanyCoreInterfaceLinks(conn, id)
-    if ((records > 0 || links > 0) && conn === sqlite) console.log(`[records] core interfaces: ${records} meeting(s), ${links} link(s) carried over in company ${id}`)
+    if ((records > 0 || links > 0) && conn === sqlite) logInfo('records', 'core interfaces: meetings and links carried over', { meetings: records, links, company: logId(id) })
   }
 }
 
@@ -346,7 +347,7 @@ export function migrateBundleParts(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyBundleParts(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] meeting version 4: ${moved} meeting(s) back to read in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'meeting version 4: meetings back to read', { moved, company: logId(id) })
   }
 }
 
@@ -355,7 +356,7 @@ export function migrateTaskVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyTaskVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] task version ${TASK_VERSION}: ${moved} task(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'task version: tasks moved', { version: TASK_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -364,7 +365,7 @@ export function migrateReplyRequestVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyReplyRequestVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] reply_request version ${REPLY_REQUEST_VERSION}: ${moved} record(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'reply_request version: records moved', { version: REPLY_REQUEST_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -373,7 +374,7 @@ export function migrateInteractionVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyInteractionVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] interaction version ${INTERACTION_VERSION}: ${moved} record(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'interaction version: records moved', { version: INTERACTION_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -382,7 +383,7 @@ export function migrateProjectVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyProjectVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] project version ${PROJECT_VERSION}: ${moved} record(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'project version: records moved', { version: PROJECT_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -391,7 +392,7 @@ export function migrateDecisionVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyDecisionVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] decision version ${DECISION_VERSION}: ${moved} decision(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'decision version: decisions moved', { version: DECISION_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -399,6 +400,6 @@ export function migrateOutsideTimes(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyOutsideTimes(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] outside time: ${moved} meeting(s) carried over in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'outside time: meetings carried over', { moved, company: logId(id) })
   }
 }

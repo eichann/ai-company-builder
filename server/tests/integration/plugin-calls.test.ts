@@ -36,6 +36,7 @@ import { citeLink } from '../../../shared/core/plugins'
 import { createPluginConnector } from '../../src/services/plugin-connector'
 import { ACB_USER_AGENT } from '../../src/adapters/upstream-https'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { testSecret } from '../helpers/opened-secret'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -177,7 +178,7 @@ describe('what comes back', () => {
       expect(r.value.failure).toBe('permission')
       expect(r.value.details).toEqual({ reason: 'call', kind: 'refused', status: 403, cause: 'not-permitted' })
       const lines = warn.mock.calls.map(a => a.map(String).join(' ')).join('\n')
-      expect(lines).toContain('[plugins] call failed')
+      expect(lines).toContain('[plugins] a call failed stage=call')
       expect(lines).toContain('status=403')
       for (const secret of [KEY, '<html', 'Forbidden']) expect(lines).not.toContain(secret)
     } finally { fake.clearFaults() }
@@ -554,7 +555,7 @@ describe('the connector\'s own checks, whatever its caller did', () => {
     let now = 1_000_000
     const connector = createPluginConnector({
       upstream: { send: async (r: Json) => { sent.push(r); return { ok: true, response: { status: 200, headers: [], viaPrivateAddress: false, body: (async function* () { yield new TextEncoder().encode('{}') })() } } } } as Json,
-      reveal: async () => KEY, credential: () => null, sleep: async (ms: number) => { now += ms }, nowMs: () => now,
+      reveal: async () => testSecret(KEY), credential: () => null, sleep: async (ms: number) => { now += ms }, nowMs: () => now,
     })
     return { connector, sent }
   }
@@ -705,7 +706,7 @@ describe('the account and its environment', () => {
       // Refused at the account: the read itself was not asked.
       expect(asked().length).toBe(before)
       const lines = warn.mock.calls.map(a => a.map(String).join(' ')).join('\n')
-      expect(lines).toContain('[plugins] account-check failed')
+      expect(lines).toContain('[plugins] a call failed stage=account-check')
       expect(lines).toContain('status=403')
       for (const secret of [KEY, '<html', 'Forbidden']) {
         expect(lines).not.toContain(secret)

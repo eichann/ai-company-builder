@@ -95,7 +95,7 @@ async function start(user: string, features: string[], co = CO): Promise<{ url: 
   // The verifier is sealed while pending: open it to know what must never show up.
   const hash = (await import('../../src/adapters/system')).sha256TokenDigest.digest(url.searchParams.get('state')!)
   const row = db.prepare('SELECT verifier_sealed FROM oauth_pending WHERE company_id = ? AND state_hash = ?').get(co, hash) as Json
-  secrets.push(await services.brokerVault.openConnector({ purpose: 'acb-oauth-pending', companyId: co, id: hash }, JSON.parse(row.verifier_sealed)))
+  secrets.push(await services.brokerVault.openSigningKey({ purpose: 'acb-oauth-pending', companyId: co, id: hash }, JSON.parse(row.verifier_sealed)))
   const res = await fetch(url, { redirect: 'manual' })
   expect(res.status, await res.clone().text()).toBe(302)
   return { url, back: new URL(res.headers.get('location')!) }
