@@ -101,6 +101,16 @@ export function migrateOutboundAttachments(conn: Database.Database): void {
 }
 
 /**
+ * What the AI looked up for a draft (「返事の下調べ」, owner decision 2026-12-18): a nullable JSON on each version row
+ * (`StoredDraftBasis`: the sources' ids and kinds, what it could not confirm, what it left out) — never sent, cleared
+ * with the body by retention. Additive: an older build ignores the column (its versions keep none).
+ */
+export function migrateOutboundBasis(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(outbound_mail_versions)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('basis_json')) conn.exec('ALTER TABLE outbound_mail_versions ADD COLUMN basis_json TEXT')
+}
+
+/**
  * One send per source (outbound-mail.md "One send per source", owner decision 2026-11-06): each
  * send row keeps the draft's source at the send (`source_key`) and, when an earlier send on it was
  * shown, the person's reason (`resend_reason`). Nullable and additive: rows from before have no

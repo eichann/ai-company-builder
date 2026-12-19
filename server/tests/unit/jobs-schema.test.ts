@@ -181,6 +181,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   identity_members: ['marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
   // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
   outbound_mails: ['receipt_id TEXT'],
+  // 「返事の下調べ」: what the AI looked up for a draft, per version (never sent).
+  outbound_mail_versions: ['basis_json TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
   inbox_messages: ['from_digest TEXT'],
 }

@@ -21,6 +21,9 @@ const kind = (k: string) => ({ all: false, tools: [k] })
 const DECIDED: Record<AiStopPath, string[]> = {
   'key-broker': ['mcp-external', 'web'],
   'google-relay': ['mcp-external', 'web'],
+  'google-relay-write': ['mcp-external', 'web', 'write'],
+  'drive-put': ['mcp-external', 'web', 'write'],
+  'drive-read': ['mcp-external', 'web'],
   'consultation-token': [],
   'run-token': [],
   'plugin-operation': ['mcp-external', 'web'],
@@ -82,15 +85,48 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
   const ASKED_ELSEWHERE: Record<string, string> = {
     // Its sends take plugin-operation-checks.ts' precheck (asked before and right before the send).
     'services/plugin-operation-sending.ts': 'plugin-operation-checks.ts precheckFor',
-    // Drive puts by the AI come only with the AI's record token: the whole AI stops them there
-    // (record-ai-tokens.ts). A kind stop does not stop them yet (not one of F3's four paths).
-    'services/google-drive.ts': 'record-ai-tokens.ts (the whole AI only)',
   }
 
   it('AI のために外のサービスへ送る所は、判定を通る（通らない所は、どこで通るかを書いてある）', () => {
     const outside = sources.filter(s => /actor\.kind === 'ai'/.test(s.text) && /\bconnector\.|deps\.connector\b|upstream\.send\(|\bgoogle\.request\(/.test(s.text))
     const unasked = outside.filter(s => !ASKS.test(s.text)).map(s => s.file).sort()
     expect(unasked).toEqual(Object.keys(ASKED_ELSEWHERE).sort())
+  })
+
+  /**
+   * Every file that creates or changes a file or document in a connected service (Google Drive, Docs, Sheets,
+   * Slides) for the AI, with the path it asks and how many such writes it makes: stopping a member's 「書き込み」 must
+   * stop each (owner, 12/19: Drive writes went on after #1301). A write is a request whose method is not a literal GET
+   * (a literal POST / PUT / PATCH / DELETE, or a method taken from a variable, shorthand included) with one of those
+   * services named near it (its api or its path). A new file that writes fails here until it asks a path that `write`
+   * stops; a new write in a listed file fails the count, so whoever adds it checks that it is behind the same stop.
+   */
+  const FILE_WRITES: Record<string, { path: AiStopPath; writes: number }> = {
+    'services/google-drive.ts': { path: 'drive-put', writes: 3 },          // keep the replaced revision, a new revision, a new file (all behind the put's fence)
+    'services/google-relay.ts': { path: 'google-relay-write', writes: 1 }, // the relayed call (its method is the script's)
+  }
+  const FILE_API = /\bapi\s*:\s*(?:['"`](?:drive|docs|sheets|slides)['"`]|w\.api\b)|\/upload\/drive\/|\/drive\/v\d\/|\/v\d\/spreadsheets|\/v\d\/documents|\/v\d\/presentations/
+  const WRITE_METHOD = /\bmethod\s*:\s*(?:['"`](?:POST|PUT|PATCH|DELETE)['"`]|(?!['"`])[\w.$]+)|[{,]\s*method\s*(?=[,}])/g
+  const fileWrites = (text: string) => [...text.matchAll(WRITE_METHOD)].filter(m => FILE_API.test(text.slice(Math.max(0, m.index! - 600), m.index! + 600))).length
+  it('AI が外のファイル・文書を作る・変える所は、どれも「書き込み」で止まる経路を聞く（書き込みを止めると止まる）', () => {
+    const found = Object.fromEntries(sources.map(s => [s.file, fileWrites(s.text)] as const).filter(([, n]) => n > 0))
+    expect(found).toEqual(Object.fromEntries(Object.entries(FILE_WRITES).map(([f, w]) => [f, w.writes])))
+    for (const [file, { path }] of Object.entries(FILE_WRITES)) {
+      expect(AI_STOP_PATHS[path] as readonly string[], `${file}: ${path} is stopped by 書き込み`).toContain('write')
+      const text = sources.find(s => s.file === file)!.text
+      expect(text, `${file} asks ${path}`).toMatch(new RegExp(`aiStopCovers\\([^\\n]*?'${path}'\\)`))
+    }
+  })
+
+  it('書き込みを見つける目は、書き方を変えても見つける（引用符、空白、method の省略、離れた api）', () => {
+    const write = (args: string) => fileWrites(`const r = await google.request(c, u, ${args})`)
+    expect(write(`{ api: 'docs', method, path: p }`)).toBe(1)
+    expect(write(`{ api: "slides", method: "POST", path: "/v1/presentations" }`)).toBe(1)
+    expect(write(`{ api:'drive',method:'DELETE',path }`)).toBe(1)
+    expect(write(`{ method: m, path: '/drive/v3/files/' + id }`)).toBe(1)
+    expect(write(`{ api: 'sheets', ${'x: 1, '.repeat(60)}method: verb }`)).toBe(1)
+    expect(write(`{ api: 'drive', method: 'GET', path: '/drive/v3/files' }`)).toBe(0)
+    expect(write(`{ api: 'calendar', method: 'POST', path: '/calendar/v3/calendars/primary/events' }`)).toBe(0)
   })
 
   it('一覧のどの経路も、サーバーのどこかで判定に名前を出して聞かれている', () => {
@@ -112,7 +148,8 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
   const ASK_SITES: Record<string, number> = {
     'services/ai-runs.ts': 3,              // unattended-run (claim), run-token (token, write fence)
     'services/broker-relay.ts': 4,         // key-broker: person relay hand-over, after the token, before the call, while the host resolves
-    'services/google-relay.ts': 6,         // google-relay: the wrapper, both stops, the owner lookup and the call (before and inside the client)
+    'services/google-drive.ts': 6,         // drive-put / drive-read: the wrapper (both), the put before anything and right before each write leaves (its fence), a read, a put's lookup
+    'services/google-relay.ts': 7,         // google-relay(-write): the wrapper (a read's and a write's), both stops, the owner lookup and the call (before and inside the client)
     'services/plugin-calls.ts': 8,         // connector-read: the judgement in `aiStop`, asked by each read before every attempt
     'services/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)
     'services/plugin-operation-checks.ts': 3,    // plugin-operation: precheck before every send, both entrances

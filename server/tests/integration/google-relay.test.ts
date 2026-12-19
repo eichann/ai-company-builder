@@ -559,6 +559,28 @@ describe('Google relay: the request itself', () => {
     expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).status).toBe(200)
   })
 
+  it('社員1人の「書き込み」だけを止めると、その人の中継での表への書き込みは断られ、読むことはできる（12/19）', async () => {
+    const { token } = await tokenFor('r-sato')
+    const owner = { companyId: CO, userId: 'r-owner', role: 'owner' }
+    const releaseAll = () => { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+    const writes = () => fake.requests.filter(r => r.method !== 'GET' && r.path.startsWith('/v4/spreadsheets/')).length
+    currentUser.id = null
+    services.agentStops.stop(owner, { userId: 'r-sato', tool: 'write' })
+    const before = writes()
+    try {
+      const w = await script(token!, 'PUT', `${values(PRACTICE, '案件!A1')}?valueInputOption=RAW`, { values: [['write-stopped']] })
+      expect(w.status).toBe(403)
+      expect(w.body.error).toMatchObject({ code: 'ACB_STOPPED', message: '管理者が AI の動きを止めています。再開されるまで使えません。' })
+      expect(writes()).toBe(before)
+      expect(rows()[0][0]).not.toBe('write-stopped')
+      // Reading is not a write: still relayed.
+      expect((await script(token!, 'GET', values(PRACTICE, '案件!A1'))).status).toBe(200)
+    } finally { releaseAll() }
+    const again = await script(token!, 'PUT', `${values(PRACTICE, '案件!A1')}?valueInputOption=RAW`, { values: [['write-resumed']] })
+    expect(again.status).toBe(200)
+    expect(rows()[0][0]).toBe('write-resumed')
+  })
+
   it('社員1人の AI の停止が、Google の鍵を取り直しているあいだに押されても、その書き込みは送られない（Codex 1回目）', async () => {
     const { token } = await tokenFor('r-sato')
     const owner = { companyId: CO, userId: 'r-owner', role: 'owner' }

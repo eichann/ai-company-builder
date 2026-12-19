@@ -2,6 +2,7 @@
  * SQLite storage of outbound mail (ports/outbound-mail.ts), limited to one
  * company: every statement binds `company_id = ?` with the handle's id.
  */
+import type { StoredDraftBasis } from '../../../shared/core/reply-context'
 import type Database from 'better-sqlite3'
 import type { SendOutcome } from '../../../shared/core/send-outcome'
 import { RECIPIENT_SOURCES, SHA256_HEX_RE, type MailAttachment, type RecipientSource } from '../../../shared/core/mail'
@@ -13,7 +14,7 @@ type MailRow = {
   message_id: string; author_id: string; from_email: string; minutes_id: string | null; deal_id: string | null
   created_at: string; finished_at: string | null; body_deleted_at: string | null
 }
-type VersionRow = { message_id: string; version: number; to_json: string; cc_json: string; attachments_json: string | null; actor_kind: string; created_at: string }
+type VersionRow = { message_id: string; version: number; to_json: string; cc_json: string; attachments_json: string | null; basis_json: string | null; actor_kind: string; created_at: string }
 type AttachmentRow = { message_id: string; sha256: string; name: string; size: number; bytes: Buffer | null; added_by: string; added_at: string; bytes_deleted_at: string | null }
 type SendRow = {
   id: string; message_id: string; version: number; hash: string; by_user: string; started_at: string; outcome: string
@@ -44,6 +45,15 @@ function recipientsOf(text: string): OutboundRecipientRow[] {
     return []
   }
 }
+/** A version's kept basis, or null (none, or not readable). */
+function basisOf(text: string | null): StoredDraftBasis | null {
+  if (text === null) return null
+  try {
+    const v = JSON.parse(text) as StoredDraftBasis
+    return v && Array.isArray(v.sources) && Array.isArray(v.unconfirmed) && Array.isArray(v.leftOut) ? v : null
+  } catch { return null }
+}
+
 function attachmentsOf(text: string | null): MailAttachment[] {
   if (!text) return []
   try {
@@ -96,19 +106,21 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
     },
     markBodyDeleted(messageId, at) {
       conn.prepare('UPDATE outbound_mails SET body_deleted_at = ? WHERE company_id = ? AND message_id = ? AND body_deleted_at IS NULL').run(at, companyId, messageId)
+      // What the AI looked up goes with the body (its lines may hold what was left out).
+      conn.prepare('UPDATE outbound_mail_versions SET basis_json = NULL WHERE company_id = ? AND message_id = ?').run(companyId, messageId)
     },
 
     insertVersion(row) {
       // A version without files keeps the column null (as every version made before attachments).
       const files = row.attachments && row.attachments.length > 0 ? JSON.stringify(row.attachments.map(a => ({ name: a.name, size: a.size, sha256: a.sha256 }))) : null
-      conn.prepare('INSERT INTO outbound_mail_versions (company_id, message_id, version, to_json, cc_json, attachments_json, actor_kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(companyId, row.messageId, row.version, JSON.stringify(row.to), JSON.stringify(row.cc), files, row.actorKind, row.createdAt)
+      conn.prepare('INSERT INTO outbound_mail_versions (company_id, message_id, version, to_json, cc_json, attachments_json, basis_json, actor_kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(companyId, row.messageId, row.version, JSON.stringify(row.to), JSON.stringify(row.cc), files, row.basis ? JSON.stringify(row.basis) : null, row.actorKind, row.createdAt)
     },
     version(messageId, version) {
-      const r = conn.prepare('SELECT message_id, version, to_json, cc_json, attachments_json, actor_kind, created_at FROM outbound_mail_versions WHERE company_id = ? AND message_id = ? AND version = ?')
+      const r = conn.prepare('SELECT message_id, version, to_json, cc_json, attachments_json, basis_json, actor_kind, created_at FROM outbound_mail_versions WHERE company_id = ? AND message_id = ? AND version = ?')
         .get(companyId, messageId, version) as VersionRow | undefined
       return r ? {
-        messageId: r.message_id, version: r.version, to: recipientsOf(r.to_json), cc: recipientsOf(r.cc_json), attachments: attachmentsOf(r.attachments_json),
+        messageId: r.message_id, version: r.version, to: recipientsOf(r.to_json), cc: recipientsOf(r.cc_json), attachments: attachmentsOf(r.attachments_json), basis: basisOf(r.basis_json),
         actorKind: r.actor_kind === 'ai' ? 'ai' : 'human', createdAt: r.created_at,
       } : null
     },

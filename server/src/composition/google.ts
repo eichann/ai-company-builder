@@ -167,6 +167,8 @@ export function wireGoogle(deps: GoogleWiringDeps) {
     wait: systemMonotonicWait,
     // The execution run's fence right before a put leaves (google-drive.md; built later in composition.ts, called only after construction).
     runFence: deps.runFence,
+    // The emergency stop for the AI's put (the whole AI or 書き込み: shared/core/agent-stop.ts, path drive-put).
+    aiStops: who => agentStops.policyFor(who),
     // The practice Google serves a stand-in Picker script on staging (tests/fakes/google).
     pickerScriptOrigin: practiceGoogle
       ? `${practiceGoogle.target.protocol}//${practiceGoogle.target.hostname === 'host.docker.internal' ? 'localhost' : practiceGoogle.target.hostname}:${practiceGoogle.target.port}`
