@@ -14,6 +14,7 @@ import {
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, viaOf } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
@@ -175,7 +176,7 @@ export function boundStepOf(
   return { step, procedure: pin ? JSON.stringify({ step, app: null, plugins: [], pin }) : null }
 }
 
-export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'roleOf' | 'managedFolders' | 'aiStopped'>) {
+export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'roleOf' | 'managedFolders' | 'aiStops'>) {
   const { companyData, plugins } = deps
   let roleHolds: OperationRoleHolds | null = null
   const useRoles = (r: OperationRoleHolds) => { roleHolds = r }
@@ -241,7 +242,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       if (actorGone(actor)) return 'not-allowed'
       const role = deps.roleOf(member.companyId, member.userId)
       if (role === null) return 'not-member'
-      if (actor.kind === 'ai' && deps.aiStopped(member.companyId)) return 'ai-stopped'
+      if (actor.kind === 'ai' && aiStopCovers(deps.aiStops(member), 'plugin-operation')) return 'ai-stopped'
       const values = recordId ? valuesOf(member.companyId, recordId).fields : {}
       if (!mayRunAt({ ...member, role }, actor, who, values, place, { pluginId: plugin.pluginId, recordId })) return 'not-allowed'
       const asNow = { ...member, role }
@@ -347,7 +348,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (!row) return { refusal: notFound() } as const
     const active = await plugins.active(member.companyId, pluginId)
     if (!active.ok) return { refusal: notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId)) } as const
-    if (actor.kind === 'ai' && deps.aiStopped(member.companyId)) return { refusal: refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' }) } as const
+    if (actor.kind === 'ai' && aiStopCovers(deps.aiStops(member), 'plugin-operation')) return { refusal: refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' }) } as const
     const plugin = active.plugin
     const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
     if (!op) return { refusal: refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' }) } as const
@@ -371,7 +372,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (!companyData.forCompany(member.companyId).records.settings().enabled) return { refusal: refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code }) } as const
     const active = await plugins.active(member.companyId, pluginId)
     if (!active.ok) return { refusal: notActive(active.problem, plugins.outsideWordsFor(member.companyId, pluginId)) } as const
-    if (actor.kind === 'ai' && deps.aiStopped(member.companyId)) return { refusal: refuse('forbidden', '管理者が AI の利用を一時停止しています。', { code: 'ACB_STOPPED' }) } as const
+    if (actor.kind === 'ai' && aiStopCovers(deps.aiStops(member), 'plugin-operation')) return { refusal: refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' }) } as const
     const plugin = active.plugin
     const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
     if (!op || op.kind !== 'create' || !op.createsRecord) return { refusal: refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' }) } as const

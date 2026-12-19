@@ -750,7 +750,7 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
     } finally { release() }
   })
 
-  it('a running run’s token reaches nothing while the member’s AI is stopped (nothing written, no operation key taken); a consultation’s token and a kind stop leave it; released, it works', async () => {
+  it('a running run’s token reaches nothing while the member’s AI is stopped (nothing written, no operation key taken); a kind stop leaves it (a consultation’s token is refused too, F3); released, it works', async () => {
     const id = await preparingTask('走っている間に止める')
     const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
     const token = await runToken('u-bob', run)
@@ -765,9 +765,16 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
       expect(await ai(token, 'POST', '/item', { type: 'task', title: '止めた間の作成', fields: { assignee: 'u-bob' } }, 'stop-create-1')).toMatchObject(STOPPED)
       expect(await ledger(id)).toEqual(before)
       expect(opsOf()).toBe(0)
-      // Someone present: the consultation's token is the app's to stop.
-      expect((await ai(consult, 'GET', `/item/${id}`)).status).toBe(200)
+      // The member's consultation token stops with their whole AI too (F3: before, the app alone stopped it).
+      expect(await ai(consult, 'GET', `/item/${id}`)).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
     } finally { release() }
+
+    // The company's stop of the whole AI: the run's token gets the run's answer (503 AI_STOPPED), as for the member's own.
+    const releaseAll = stop({})
+    try {
+      expect(await ai(token, 'GET', `/item/${id}`)).toMatchObject(STOPPED)
+      expect(await ai(consult, 'GET', `/item/${id}`)).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+    } finally { releaseAll() }
 
     // A kind stop refuses new claims only; the run's record calls are the AI's own tools, not that kind.
     const releaseWeb = stop({ tool: 'web' })

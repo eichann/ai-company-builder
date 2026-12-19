@@ -8,6 +8,7 @@
 import type { AcbValue, ExternalProperties } from '../../shared/core/plugins'
 import type { LedgerVia } from '../../shared/core/record-ledger'
 import type { PluginOperationRecordView } from '../../shared/types/plugins'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire } from '../ports/connector-wire'
@@ -67,8 +68,11 @@ export interface PluginOperationDeps {
   wire: ConnectorWire
   roleOf: (companyId: string, userId: string) => string | null
   managedFolders: (companyId: string, userId: string) => string[]
-  /** The company's whole AI is stopped (M2). */
-  aiStopped: (companyId: string) => boolean
+  /**
+   * The emergency stop in force for the member (the company's and their own, merged: `agentStops.policyFor`), judged
+   * by `aiStopCovers` (path `plugin-operation`) for the AI's operations.
+   */
+  aiStops: (member: Pick<Member, 'companyId' | 'userId'>) => AgentStopPolicy
   /** The 相手 records the member is told are one with these (services/identities.ts `sameActor`); absent: none widened. */
   sameActor?: (member: Member, recordIds: string[]) => string[]
 }
