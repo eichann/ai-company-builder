@@ -695,7 +695,7 @@ export function createAiRunService(deps: AiRunDeps) {
         return subjects.routeRefusal ? subjects.routeRefusal(member, liveRun(run), route, params) : notInStep()
       }
       if (!run || run.userId !== member.userId) return null
-      return aiTurnRouteAllowed(run.step, route, params) ? null : notInStep()
+      return aiTurnRouteAllowed(run.step, route, params, run.subject.id) ? null : notInStep()
     },
 
     /**
