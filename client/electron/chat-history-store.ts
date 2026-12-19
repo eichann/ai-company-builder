@@ -227,6 +227,8 @@ export class ChatHistoryStore {
   private archives = new Map<string, ArchiveState>()
   // One queue per company: put away, bring back, a deletion's sanitising and the check after startup never overlap.
   private queues = new Map<string, Promise<unknown>>()
+  // A deletion's sanitising waiting for its tombstone to be on disk (then queued): `flush` waits for it too.
+  private sanitising = new Set<Promise<void>>()
 
   constructor(private directory: string, options: ChatHistoryStoreOptions = {}) {
     this.writeDelayMs = options.writeDelayMs ?? 250
@@ -451,11 +453,21 @@ export class ChatHistoryStore {
     return entry
   }
 
-  /** Waits until everything changed so far is on disk (tests, shutdown). */
+  /**
+   * Waits until everything changed so far is on disk (tests, shutdown): the live files, and the archive's work queued
+   * or started meanwhile (a move's index and text, a deletion's sanitising), which writes in the same folder.
+   */
   async flush(): Promise<void> {
     for (;;) {
       const pending = [...this.entries.entries()].filter(([, e]) => e.dirty || e.writing)
-      if (!pending.length) return
+      if (!pending.length) {
+        const queued = [...this.queues.values()]
+        await Promise.all([...this.sanitising, ...queued])
+        const settled = !this.sanitising.size && [...this.queues.values()].every((q, i) => q === queued[i])
+          && ![...this.entries.values()].some(e => e.dirty || e.writing)
+        if (settled) return
+        continue
+      }
       for (const [companyId, entry] of pending) {
         if (entry.timer) { clearTimeout(entry.timer); entry.timer = null }
         if (!entry.writing) this.startWrite(companyId, entry)
@@ -699,9 +711,11 @@ export class ChatHistoryStore {
       this.dropTextCache(state)
     }
     // Once the tombstone is on disk (a failed write is retried; this waits for the one that succeeds, outside the queue).
-    void this.whenWritten(companyId, entry.sequence)
+    const sanitised = this.whenWritten(companyId, entry.sequence)
       .then(() => this.enqueue(companyId, () => this.purgeArchived(companyId, new Set([sessionId]))))
       .catch(error => console.warn('[chat-history] Archive sanitising deferred:', error instanceof Error ? error.message : error))
+      .finally(() => this.sanitising.delete(sanitised))
+    this.sanitising.add(sanitised)
   }
 
   // ---- The archive (「しまった棚」, chat-history-archive.ts) ----

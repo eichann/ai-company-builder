@@ -92,8 +92,9 @@ describe('a connector\'s 知らせの受け取り方 (管理画面の整理 段3
       [`POST ${base}/webhook-endpoints`]: { body: ok({ endpoint, secret: 'whsec_dGVzdA' }) },
     }))
     renderIntake()
+    // The badge is there from the first drawing (it follows the declaration); the button only once the endpoints are read.
     expect(await screen.findByText('おすすめ（すぐ届きます）')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '「サンプルの受信箱」の受け口を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '「サンプルの受信箱」の受け口を作る' }))
     await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ pluginId: 'sample-inbox' }))
     expect(await screen.findByTestId('webhook-secret')).toHaveTextContent('whsec_dGVzdA')
     renderIntake(undefined)
