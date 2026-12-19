@@ -205,6 +205,27 @@ function applied(pkg: unknown, by = OWNER) {
   if (!r.ok) throw new Error(`${r.reason} ${JSON.stringify(r.detail)}`)
   return r
 }
+/**
+ * The seeded company with the answer key's package applied, as a fresh copy: the move (about 180 records, each its own
+ * transaction) is made once and copied for each test that only needs it done. Made in every test, it was most of a
+ * test's time, and on a loaded CI runner past the 5 s limit (2026-12-19).
+ */
+let appliedTemplate: { file: string; runId: string } | null = null
+function appliedCopy(): { runId: string } {
+  if (!appliedTemplate) {
+    const r = applied(trialPackage())
+    conn.close()
+    appliedTemplate = { file: join(dir, 'applied.sqlite'), runId: r.runId }
+    copyFileSync(file, appliedTemplate.file)
+    open()
+    return { runId: r.runId }
+  }
+  conn.close()
+  file = join(dir, `db-${fileN++}.sqlite`)
+  copyFileSync(appliedTemplate.file, file)
+  open()
+  return { runId: appliedTemplate.runId }
+}
 const reason = (r: { ok: boolean; reason?: string }) => (r.ok ? 'ok' : r.reason)
 const members = () => people.map(p => ({ userId: p.id, role: p.role }))
 const readers = (id: string) => recordReaders(CO, recs().byIds([id])[0], members(), source.forCompany(CO).scopes.listWithRules()).sort()
@@ -464,7 +485,7 @@ describe('戻す', () => {
   })
 
   it('a new record changed after done: not rolled back, and that record is named', async () => {
-    const r = applied(trialPackage())
+    const r = appliedCopy()
     const enrolled = conn.prepare("SELECT s.record_id AS id FROM record_state s JOIN records r ON r.company_id = s.company_id AND r.id = s.record_id WHERE s.company_id = ? AND r.type = 'edu_enrollment' AND s.state = 'enrolled' AND r.folder IS NOT NULL LIMIT 1").get(CO) as { id: string }
     const acted = await engineOn(conn).act({ companyId: CO, userId: OWNER, role: 'owner' }, { kind: 'human' }, enrolled.id, 'take_leave', { expectedVersion: 1 })
     expect(acted.ok).toBe(true)
@@ -473,7 +494,7 @@ describe('戻す', () => {
   })
 
   it('a record of a new type the move did not make: not rolled back, and it is named (Codex review 2026-12-13)', async () => {
-    const r = applied(trialPackage())
+    const r = appliedCopy()
     const made = await engineOn(conn).create({ companyId: CO, userId: OWNER, role: 'owner' }, { kind: 'human' }, { type: 'edu_person', title: '新しく来た人', folder: EDU_DEPARTMENTS[0] })
     if (!made.ok) throw new Error(JSON.stringify(made.body))
     expect(migration.rollback(CO, r.runId)).toEqual({ ok: false, reason: 'changed', changed: [{ id: made.value.record.id, what: ['not-made-by-the-move'] }] })
@@ -481,7 +502,7 @@ describe('戻す', () => {
   })
 
   it('a made record\'s own links changed without an entry (an import): not rolled back (Codex review 2026-12-13)', () => {
-    const r = applied(trialPackage())
+    const r = appliedCopy()
     const contract = conn.prepare("SELECT r.id FROM records r WHERE r.company_id = ? AND r.type = 'edu_contract' AND (SELECT count(*) FROM record_links l WHERE l.company_id = r.company_id AND l.source_id = r.id AND l.name = 'learners') > 1 LIMIT 1").get(CO) as { id: string }
     const learners = recs().linksFrom([contract.id]).filter(l => l.name === 'learners').map(l => l.targetId as string)
     const writer = createExternalRecordWriter({
@@ -501,7 +522,7 @@ describe('戻す', () => {
   })
 
   it('a made record given another audience without an entry: not rolled back (Codex review 2026-12-13)', () => {
-    const r = applied(trialPackage())
+    const r = appliedCopy()
     const person = book().madeFor('edu_student').find(m => m.role === 'person')!.recordId
     recs().createAudience('aud-1', [{ type: 'user', id: OWNER }], TS, OWNER)
     recs().giveAudience(person, 'aud-1', null)
@@ -510,7 +531,7 @@ describe('戻す', () => {
   })
 
   it('a link from another record onto a new one: not rolled back', () => {
-    const r = applied(trialPackage())
+    const r = appliedCopy()
     const person = book().madeFor('edu_student').find(m => m.role === 'person')!.recordId
     const task = conn.prepare("SELECT id FROM records WHERE company_id = ? AND type = 'edu_student' LIMIT 1").get(CO) as { id: string }
     recs().replaceLinks(task.id, [{ sourceId: task.id, name: 'related', position: 0, targetId: person, targetPath: null }])
