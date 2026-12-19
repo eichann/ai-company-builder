@@ -20,3 +20,5 @@ steps:
   - { as: u-ogawa, approve: 金額, expect: { status: 409, code: NOT_PENDING } }
   - { as: u-tamura, reconcile: 金額, expect: { status: 200, state: observed } }
   - { sink: writes, expect: { writes: 3 } }
+approved:
+  - { by: オーナー, on: 2026-12-19, fingerprint: "sha256:b48f194f2f24010b4d74569a8b07a63d4cd70491dc8db28ffd4745e21ef90853" }

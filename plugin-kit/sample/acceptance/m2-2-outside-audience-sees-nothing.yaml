@@ -16,3 +16,5 @@ steps:
   # 見えない記録へのお願いも、記録がないときと同じ答え（あるかどうかも分からない）。
   - { as: u-kato, operation: update_deal, record: deal-000001, fields: { next_step: 見てはいけない }, expect: { status: 404 } }
   - { sink: writes, expect: { writes: 0 } }
+approved:
+  - { by: オーナー, on: 2026-12-19, fingerprint: "sha256:f2c1c40c01607942740196901de7af0c85b6e388ecf764a08f74a7f1f768b103" }
