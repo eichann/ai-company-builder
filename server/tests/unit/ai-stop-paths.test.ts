@@ -148,7 +148,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
   const ASK_SITES: Record<string, number> = {
     'services/ai-runs.ts': 3,              // unattended-run (claim), run-token (token, write fence)
     'services/broker-relay.ts': 4,         // key-broker: person relay hand-over, after the token, before the call, while the host resolves
-    'services/google-drive.ts': 3,         // drive-put: the wrapper, before anything, right before each write leaves (the put's fence)
+    'services/google-drive.ts': 6,         // drive-put / drive-read: the wrapper (both), the put before anything and right before each write leaves (its fence), a read, a put's lookup
     'services/google-relay.ts': 7,         // google-relay(-write): the wrapper (a read's and a write's), both stops, the owner lookup and the call (before and inside the client)
     'services/plugin-calls.ts': 8,         // connector-read: the judgement in `aiStop`, asked by each read before every attempt
     'services/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)

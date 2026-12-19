@@ -34,8 +34,10 @@ export const AI_STOP_PATHS = {
   'google-relay': OUTSIDE,
   /** The same relay's write into a Sheet or a Doc (anything but a read): a file changed outside, so `write` stops it too. */
   'google-relay-write': [...OUTSIDE, 'write'],
-  /** The AI's Drive put (a new file or a new revision; its record token, a consultation's or a run's). */
-  'drive-put': ['write'],
+  /** The AI's Drive put (a new file or a new revision; its record token, a consultation's or a run's): outside and a write. */
+  'drive-put': [...OUTSIDE, 'write'],
+  /** The AI's other Drive calls: reading a file, and looking up what became of a put. */
+  'drive-read': OUTSIDE,
   /** A consultation's record token (the AI's record tools). */
   'consultation-token': [],
   /** A running run's record token and its writes (`aiRuns.runStopped`, `writeFence`): ACB's own tools, as a consultation's. */
