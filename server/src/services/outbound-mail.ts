@@ -44,6 +44,7 @@ import {
 } from '../../shared/core/mail'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../shared/core/minutes'
+import { memberSaid, provenNotSent, sendOutcomeOf } from '../../shared/core/send-outcome'
 import { OUTBOUND_CHANNEL_WORDS } from '../../shared/core/outbound-words'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -1016,7 +1017,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       // that is no mail: nothing leaves.
       const fileChanged = built.reason === 'file-changed'
       logError('outbound-mail', fileChanged ? 'approved mail not built: a file changed' : 'approved mail not built: not a mail', undefined, { message: logId(d.mail.messageId) })
-      if (!handle.outbound.finishSend(sendId, 'not-sent', built.reason, null, deps.clock.now())) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
+      if (!handle.outbound.finishSend(sendId, sendOutcomeOf({ ok: false, kind: 'not-sent' }), built.reason, null, deps.clock.now())) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
       return fileChanged
         ? refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
         : refuse('unavailable', SEND_NOT_BUILT_TEXT, { code: 'SEND_NOT_BUILT' })
@@ -1052,12 +1053,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const actor = { id: member.userId, kind: 'human' as const, source: null }
     if (result.ok) {
       const gmailId = isObj(result.json) && typeof result.json.id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(result.json.id) ? result.json.id : null
-      if (!handle.outbound.finishSend(sendId, 'sent', null, gmailId, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
+      if (!handle.outbound.finishSend(sendId, sendOutcomeOf(result), null, gmailId, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
       const threadId = isObj(result.json) && typeof result.json.threadId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(result.json.threadId) ? result.json.threadId : null
       return finishSent(member, d.mail, recordVersion, at, gmailId, content.to.concat(content.cc), actor, sendId, { threadId, waitDay }, resendNote(gate.reason))
     }
-    if (result.kind === 'not-sent' || result.kind === 'refused' || result.kind === 'rate-limited') {
-      if (!handle.outbound.finishSend(sendId, result.kind === 'not-sent' ? 'not-sent' : 'refused', result.googleReason ?? result.reason, null, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
+    // Only a send known not to have left stays a draft; anything else may have reached them (#1279).
+    const outcome = sendOutcomeOf(result)
+    if (provenNotSent(outcome)) {
+      if (!handle.outbound.finishSend(sendId, outcome, result.googleReason ?? result.reason, null, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
       if (result.kind === 'not-sent' && approvalLost) {
         const view = viewOf(member, d.mail, d.mail.messageId)
         return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED', ...(view ? { draft: view } : {}) })
@@ -1071,7 +1074,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return refuse('conflict', 'Gmail が受け付けませんでした。何も送っていません。', { code: 'SEND_REFUSED', ...(result.googleReason ? { googleReason: result.googleReason } : {}) })
     }
     // A lost answer or a 5xx: it may have been sent. Never re-sent; the person checks Gmail.
-    if (!handle.outbound.finishSend(sendId, 'unknown', result.googleReason ?? result.reason, null, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
+    if (!handle.outbound.finishSend(sendId, outcome, result.googleReason ?? result.reason, null, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
     // The choice is kept: 「送られていた」 later starts the waiting as a confirmed send would.
     const moved = writer.transition(member.companyId, {
       recordId: d.mail.messageId, action: 'send_unknown', expectedVersion: recordVersion, to: 'unknown', actor, ...(waitDay ? { fields: { reply_wait_until: waitDay } } : {}),
@@ -1181,11 +1184,13 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const at = deps.clock.now()
     const actor = { id: member.userId, kind: 'human' as const, source: null }
     if (result.ok) {
-      if (!handle.outbound.finishSend(sendId, 'sent', null, result.ts, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
+      if (!handle.outbound.finishSend(sendId, sendOutcomeOf(result), null, result.ts, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
       return finishChatSent(member, d.mail, recordVersion, at, result.ts, ref, actor, resendNote(gate.reason))
     }
-    if (result.kind === 'not-sent' || result.kind === 'refused' || result.kind === 'rate-limited') {
-      if (!handle.outbound.finishSend(sendId, result.kind === 'not-sent' ? 'not-sent' : 'refused', result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
+    // Only a reply known not to have been posted stays a draft; anything else may be in the thread (#1279).
+    const outcome = sendOutcomeOf(result)
+    if (provenNotSent(outcome)) {
+      if (!handle.outbound.finishSend(sendId, outcome, result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
       if (result.kind === 'not-sent' && approvalLost) {
         const view = viewOf(member, d.mail, d.mail.messageId)
         return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED', ...(view ? { draft: view } : {}) })
@@ -1198,7 +1203,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return refuse('conflict', 'Slack が受け付けませんでした。何も送っていません。', { code: 'SEND_REFUSED' })
     }
     // A lost answer or a 5xx: it may have been posted. Never re-sent; the person looks at the thread.
-    if (!handle.outbound.finishSend(sendId, 'unknown', result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
+    if (!handle.outbound.finishSend(sendId, outcome, result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
     const moved = writer.transition(member.companyId, { recordId: d.mail.messageId, action: 'send_unknown', expectedVersion: recordVersion, to: 'unknown', actor, ...(gate.reason ? { note: resendNote(gate.reason)! } : {}) })
     if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: logId(d.mail.messageId), reason: logCode(moved.reason) })
     const view = viewOf(member, d.mail, d.mail.messageId)
@@ -1770,7 +1775,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const at = deps.clock.now()
       const actor = { id: member.userId, kind: 'human' as const, source: null }
       if (body.sent) {
-        if (last?.outcome === 'unknown') handle.outbound.resolveSend(last.id, 'sent', at)
+        if (last?.outcome === 'unknown') handle.outbound.resolveSend(last.id, memberSaid(true), at)
         let to: string[] = []
         const v = last ? handle.outbound.version(d.mail.messageId, last.version) : null
         if (v) to = [...v.to, ...v.cc].map(r => r.email)
@@ -1787,7 +1792,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         ...(typeof d.fields.reply_wait_until === 'string' ? { fields: { reply_wait_until: null } } : {}),
       })
       if (!moved.ok) return writeFailed(moved)
-      if (last?.outcome === 'unknown') handle.outbound.resolveSend(last.id, 'not-sent', at)
+      if (last?.outcome === 'unknown') handle.outbound.resolveSend(last.id, memberSaid(false), at)
       return draftAnswer(member, d.mail)
     },
 

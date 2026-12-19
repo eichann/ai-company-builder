@@ -1,17 +1,14 @@
 # Unguarded ways in (shared/guardrails/unguarded-calls.mjs): counts per file and kind. They only go down:
 # remove a call, then run `node shared/guardrails/unguarded-calls.mjs --update` and commit the lower counts.
 # Never raise a count to get a change through.
-server/src/ports/chat.ts send-outcome-union=1
-server/src/ports/mail.ts send-outcome-union=1
-server/src/ports/meeting-records.ts send-outcome-union=1
-server/src/ports/outbound-mail.ts send-outcome-union=2
 server/src/services/approval-access.ts record-read-boolean=2
 server/src/services/approvals.ts record-read-boolean=13
+server/src/services/browser-frames.ts send-kind-judged=6
 server/src/services/bundle-kinds.ts record-read-boolean=1
 server/src/services/decide-list.ts record-read-boolean=1
 server/src/services/decisions.ts record-read-boolean=4
-server/src/services/google-client.ts send-outcome-union=2
-server/src/services/google-drive.ts record-read-boolean=1
+server/src/services/google-calendar.ts send-kind-judged=1
+server/src/services/google-drive.ts record-read-boolean=1 send-kind-judged=1
 server/src/services/identities.ts record-read-boolean=2
 server/src/services/inbox.ts record-read-boolean=2
 server/src/services/insights.ts record-read-boolean=4
@@ -23,9 +20,10 @@ server/src/services/meeting-outputs.ts record-read-boolean=2
 server/src/services/message-work.ts record-read-boolean=1
 server/src/services/minutes.ts record-read-boolean=14
 server/src/services/notifications.ts record-read-boolean=9
-server/src/services/outbound-mail.ts record-read-boolean=7
+server/src/services/outbound-mail.ts record-read-boolean=7 send-kind-judged=5
+server/src/services/outside-works.ts send-kind-judged=1
 server/src/services/plugin-audience.ts record-read-boolean=2
-server/src/services/plugin-connector.ts send-outcome-union=1
+server/src/services/plugin-calls.ts send-kind-judged=2
 server/src/services/plugin-import.ts record-read-boolean=2
 server/src/services/plugin-operation-checks.ts record-read-boolean=2
 server/src/services/plugin-operation-similar.ts record-read-boolean=6
@@ -50,8 +48,6 @@ server/src/services/record-engine/undo.ts record-read-boolean=1
 server/src/services/record-find.ts record-read-boolean=8
 server/src/services/records.ts record-read-boolean=23
 server/src/services/run-refs.ts record-read-boolean=1
-server/src/services/slack-client.ts send-outcome-union=1
 server/src/services/source-fields.ts record-read-boolean=1
 server/src/services/source-slots.ts record-read-boolean=3
 server/src/services/viewers.ts record-read-boolean=6
-shared/types/plugins.ts send-outcome-union=1

@@ -228,6 +228,19 @@ describe('Google relay: a script reads and writes with the member\'s own permiss
     expect(batch.status, JSON.stringify(batch.body)).toBe(200)
   })
 
+  it('Google が書き込みに 5xx で答えたら「届いたか分かりません」と返し、「もう一度」とは言わない（書けているかもしれない）', async () => {
+    const { token } = await tokenFor('r-sato')
+    fake.faults.failOn('/v4/spreadsheets', 1, 500)
+    const write = await script(token!, 'PUT', `${values(PRACTICE, '案件!E2')}?valueInputOption=RAW`, { values: [['0.9']] })
+    expect(write.status, JSON.stringify(write.body)).toBe(504)
+    expect(write.body.error.message).toContain('届いたか分かりません')
+    // A read that Google failed (after its retries) is not a write: nothing may have changed, asking again later is right.
+    fake.faults.failOn('/v4/spreadsheets', 3, 500)
+    const read = await script(token!, 'GET', values(PRACTICE, '案件!A1:B2'))
+    expect(read.status).toBe(502)
+    expect(read.body.error.message).toContain('もう一度')
+  })
+
   it('Google refuses a sheet the member may only read; the answer says Google refused', async () => {
     const { token } = await tokenFor('r-sato')
     expect((await script(token!, 'GET', values(READ_ONLY, '予算!A1:B2'))).status).toBe(200)
