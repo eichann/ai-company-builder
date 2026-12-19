@@ -48,8 +48,9 @@ import { createAgentConnection, type AgentHost } from './agents/registry'
 import { AGENTS, isAgentId, modelHasLargeContext, type AgentId, type OwnTools } from '../shared/agents/registry'
 import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
-import { carryFromConsultation, carryPrivateReads, forgetPrivateReads, hasReadPrivate, privateReadStateIfAny, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import { carryPrivateReads, forgetPrivateReads, hasReadPrivate, privateReadStateIfAny, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
 import type { PrivateMarks } from './private-marks-store'
+import { createPrivateMarkBook } from './private-mark'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
 import { subagentInstruction } from '../shared/agents/subagents'
@@ -147,7 +148,7 @@ export interface ChatServerConfig extends AgentHost {
    * The consultations whose words the app itself put into this conversation, outside any tool of its turn (とまり's
    * hand-off and 「伝える」 into a consultation; the handed consultations' titles and questions in とまり's 「渡した仕事の今」).
    * Asked at every turn and again when words are pushed into a running one; each reports to the one rule
-   * (`carryFromConsultation`), as a tool that read another consultation does. A throw: as words from a consultation not
+   * (private-mark.ts `moveWords`), as a tool that read another consultation does. A throw: as words from a consultation not
    * known. Absent: none.
    */
   wordsFrom?: (companyId: string, conversationId: string, messages: unknown) => readonly string[]
@@ -450,6 +451,12 @@ async function listenOnFreePort(fetch: (request: Request) => Response | Promise<
 
 export async function startChatServer(config: ChatServerConfig) {
   const authToken = crypto.randomUUID()
+  // Whether another consultation read a private folder, and the one way its words come into a conversation
+  // (private-mark.ts): this run's memory, the mark kept on this PC and とまり's finishing, asked in one place.
+  const privateMarkBook = createPrivateMarkBook({
+    ...(config.privateMarks ? { kept: config.privateMarks } : {}),
+    ...(config.carriesPrivateReads ? { finishing: config.carriesPrivateReads } : {}),
+  })
   const app = new Hono()
 
   // Plan usage limits per agent (shared/rate-limits.ts): the account's, not a
@@ -642,17 +649,9 @@ export async function startChatServer(config: ChatServerConfig) {
       if (carried) carryPrivateReads(privateState)
     }
     // Every tool that reads another consultation's words reports it here (audit F17): its private-read mark comes along.
-    const onConsultationRead = (consultationId: string | null) => carryFromConsultation(privateState, consultationId, {
-      ...(companyId && (config.carriesPrivateReads || config.privateMarks) ? {
-        carried: (id: string) => {
-          if (config.carriesPrivateReads?.(companyId, id)) return true
-          // Kept marks that cannot be read: not known — the rule's last step (`mayReadPrivate`) decides.
-          try { return config.privateMarks?.read(companyId, id).marked ?? false } catch { return false }
-        },
-      } : {}),
-      // Unknown private folders (offline, no context) count as some: fails closed.
-      mayReadPrivate: () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 },
-    })
+    // Unknown private folders (offline, no context) count as some: fails closed.
+    const mayReadPrivate = () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 }
+    const onConsultationRead = (consultationId: string | null) => privateMarkBook.moveWords(companyId || null, consultationId, privateState, mayReadPrivate)
     // Words the app put here from other consultations (とまり's hand-off, relays, 「渡した仕事の今」): the same rule, every
     // turn, whatever agent runs it — and again when words are pushed into this turn while it runs (`wordsArrived`).
     const carryWordsFrom = () => {

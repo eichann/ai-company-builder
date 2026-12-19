@@ -3,6 +3,8 @@
 // guard was broken once in the PR.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { createPrivateMarkBook } from '../electron/private-mark'
 import { createPrivateReadState, forgetPrivateReads, hasReadPrivate, privateReadStateFor } from '../electron/private-read-guard'
 
@@ -54,4 +56,39 @@ test('言葉を相談から相談へ運ぶ道は1つ（moveWords）：運ぶ元�
   assert.equal(moved('pm-other', yes), true, '分からない → carried')
   assert.equal(moved(null, yes), true, 'a source that cannot be named → carried for a reader of private folders')
   assert.equal(moved('pm-other', no), false, '読んでいない → not carried: a member who reads no private folder is never asked')
+})
+
+/**
+ * Where the mark may be set by hand, and where another consultation's memory is read — every other path that brings
+ * words in goes through `moveWords` (a new one fails here). Each with its reason; the counts only go down.
+ */
+const MARKS_BY_HAND: Record<string, { carry: number; readOther: number }> = {
+  // moveWords itself.
+  'electron/private-mark.ts': { carry: 1, readOther: 0 },
+  // The conversation's own mark: とまり's finishing of itself, and its own mark kept on this PC; the tab closing reads its
+  // own state to keep a mark not written yet.
+  'electron/chat-server.ts': { carry: 2, readOther: 1 },
+  // Codex runs a command the member allowed that may read a private folder it does not name: its own read, not words moved.
+  'electron/agents/codex.ts': { carry: 3, readOther: 0 },
+}
+
+test('印を手で付ける所と、よその相談の記憶を読む所は決まった所だけ。言葉を運ぶ新しい道は moveWords を通す', () => {
+  const root = path.resolve(import.meta.dirname, '..')
+  const files: string[] = []
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`
+      if (e.isDirectory()) { if (e.name !== 'node_modules') walk(rel) } else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) files.push(rel)
+    }
+  }
+  for (const dir of ['electron', 'shared', 'src']) walk(dir)
+  const found: Record<string, { carry: number; readOther: number }> = {}
+  for (const f of files) {
+    if (f === 'electron/private-read-guard.ts') continue
+    const text = fs.readFileSync(path.join(root, f), 'utf8')
+    const carry = (text.match(/\bcarryPrivateReads\s*\(/g) ?? []).length
+    const readOther = (text.match(/\bprivateReadStateIfAny\s*\(/g) ?? []).length
+    if (carry || readOther) found[f] = { carry, readOther }
+  }
+  assert.deepEqual(found, MARKS_BY_HAND)
 })

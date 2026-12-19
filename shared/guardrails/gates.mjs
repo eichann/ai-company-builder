@@ -16,6 +16,9 @@
 // Paths are from the repository root.
 export const GATES = [
   { file: 'client/electron/private-read-guard.ts', types: [] },
+  // Whether another consultation read a private folder (読んだ / 読んでいない / 分からない) and the one way its words move
+  // into a conversation (#1271, #1285, audit F17).
+  { file: 'client/electron/private-mark.ts', types: ['PrivateMark'] },
   { file: 'server/src/lib/error-log.ts', types: [] },
   { file: 'shared/core/mail-visibility.ts', types: [] },
   { file: 'server/src/services/google-client.ts', types: [] },
