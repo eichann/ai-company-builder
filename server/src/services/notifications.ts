@@ -58,6 +58,7 @@ import { waitingFor } from './records'
 import { companyRestoredText } from './outside-words'
 import { pushRefusedReasonOf, type PushLimitSettings } from './push-limits'
 import { sizeText } from '../../shared/core/push-limits'
+import type { Role } from '../../shared/core/roles'
 
 
 /**
@@ -118,7 +119,7 @@ export interface NotificationServiceDeps {
    */
   browserShapeNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** The member's role in the company, or null (a notice goes only to someone who reads the record). */
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /** The company's time zone for a due without one (records.md "Due with a time"); Japan by default. */
   timeZoneOf?: (companyId: string) => string
   /** The company's own days off (`YYYY-MM-DD`, task settings): an overdue notice waits for a business morning. */

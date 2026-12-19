@@ -42,7 +42,7 @@ import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow, JobVersionRow } from '../ports/jobs'
 import type { Transactions } from '../ports/transactions'
 import type { AiRunRow } from '../ports/ai-runs'
-import { hasFullAccess } from './access'
+import { hasFullAccess, memberNow } from './access'
 import type { JobService } from './jobs'
 import { companyNow } from './notifications'
 import type { ServiceCreateInput, ServiceRecordWriter } from './record-engine'
@@ -50,6 +50,7 @@ import { aiTurnState, createJobEvents, eventShown, type AiStepStates, type JobEv
 import { isSetWatchOccurrence, setWatchCondition, type MinutesReviewId } from './job-set-watch'
 import { madeBefore } from './job-retry'
 import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
+import type { Role } from '../../shared/core/roles'
 
 /** Per company and run: occurrences the runner takes at most. */
 export const JOB_RUNNER_LIMIT = 50
@@ -67,7 +68,7 @@ export interface JobOccurrenceDeps {
   timeZoneOf: (companyId: string) => string
   /** The company's own days off (task settings), for business-day triggers and dues. */
   holidaysOf: (companyId: string) => string[]
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   jobs: Pick<JobService, 'runnerRefusal' | 'pauseBySystem'>
   writer: Pick<ServiceRecordWriter, 'check' | 'create'>
   /** Tell these members their notices changed (push signal; never fails the change). */
@@ -180,8 +181,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     if (job) { const role = deps.roleOf(companyId, job.createdBy); if (role !== null && hasFullAccess(role)) to.add(job.createdBy) }
     // An event occurrence (stage 4a, ⑥): only someone who reads its record now — never an owner / admin who does not.
     for (const userId of [...to]) {
-      const role = deps.roleOf(companyId, userId)
-      if (role === null || !eventShown(handle, { companyId, userId, role }, occ)) to.delete(userId)
+      const reader = memberNow(deps.roleOf, companyId, userId)
+      if (reader === null || !eventShown(handle, reader, occ)) to.delete(userId)
     }
     if (to.size === 0) return
     const at = clock.now()
@@ -597,10 +598,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
   }
 
   /** The responsible person as a member now, or null (left the company). */
-  const memberOf = (companyId: string, userId: string) => {
-    const role = deps.roleOf(companyId, userId)
-    return role === null ? null : { companyId, userId, role }
-  }
+  const memberOf = (companyId: string, userId: string) => memberNow(deps.roleOf, companyId, userId)
 
   /**
    * Why an event occurrence run by the PC must not run (go on running) now, or null — its conditions (owner memo

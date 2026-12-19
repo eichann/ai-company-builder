@@ -53,6 +53,7 @@ const KEY_PREFIX = 'acbw_'
 export type { OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteShape } from '../../shared/types/outside-works'
 import type { OutsideWorkContextShape, OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteInput, OutsideWorkWriteShape } from '../../shared/types/outside-works'
 import { logId, type Fields, type Fixed, type LogFields, type NoFields } from '../lib/error-log'
+import type { Role } from '../../shared/core/roles'
 
 export type OutsideWriteAnswer =
   | { outcome: 'drafted'; work: OutsideWorkView }
@@ -73,7 +74,7 @@ export interface OutsideWorkDeps {
   calls: Pick<PluginCallService, 'read' | 'act' | 'lookup'>
   gate: Pick<PluginOperationService['gate'], 'mayRunAt'>
   /** A member's role in the company now (null: not a member). */
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /**
    * Whether a member's app runs their outside works by itself (outside-works.md "From an event to a work"): the
    * company's 「AI に押さなくても仕事を進めさせる」 (`autoRun.enabled`) and, within it, the member's own 「自動で進める」.

@@ -34,7 +34,7 @@ import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobCandidateRow, JobProposalRow } from '../ports/jobs'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Transactions } from '../ports/transactions'
-import { hasFullAccess, type Member } from './access'
+import { memberNow, hasFullAccess, type Member } from './access'
 import { companyTimeToUtc } from './job-occurrences'
 import { HIDDEN_JOB_NAME, JOBS_FORBIDDEN, versionRow, type JobService } from './jobs'
 import { companyNow } from './notifications'
@@ -139,9 +139,8 @@ export function createJobProposals(deps: JobProposalDeps) {
 
   /** The member as they are now (role) and their reader over the scopes now; null once they are not a member. */
   function currentReader(member: Member): { member: Member; reader: ReturnType<typeof recordReader> } | null {
-    const role = memberships.roleOf(member.companyId, member.userId)
-    if (role === null) return null
-    const now = { ...member, role }
+    const now = memberNow((c, u) => memberships.roleOf(c, u), member.companyId, member.userId)
+    if (now === null) return null
     return { member: now, reader: recordReader(now, companyData.forCompany(member.companyId).scopes.listWithRules()) }
   }
 

@@ -32,6 +32,7 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { TrackReaderChange } from './holding-tickets'
 import { isOwner, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
+import { parseRole } from '../../shared/core/roles'
 
 /** An invitation link is valid for an integer number of days in this range (default 7). */
 export const MIN_INVITATION_DAYS = 1
@@ -185,6 +186,9 @@ export function createInvitationService(deps: InvitationServiceDeps) {
      * Returns null when the token cannot be claimed (the caller answers 403).
      */
     async signUp(token: string, signUp: () => Promise<Response>): Promise<Response | null> {
+      // A link whose stored role is not a role (older than the database's check) makes no account (as accept refuses it).
+      const stored = invitationTokens.findByToken(token)
+      if (stored && parseRole(stored.role) === null) return null
       const claimed = invitationTokens.claimForSignup(token)
       if (!claimed) return null
       const { id } = claimed
@@ -223,6 +227,10 @@ export function createInvitationService(deps: InvitationServiceDeps) {
       if (memberships.roleOf(invitation.company_id, userId) !== null) {
         return refuse('conflict', 'You are already a member of this company')
       }
+      // A stored word that is not a role (an invitation older than the database's check) gives nothing: never read as
+      // 「member」, which would let the invitee read and write what that word never could. Not consumed.
+      const role = parseRole(invitation.role)
+      if (role === null) return refuse('bad-request', 'Invalid invitation')
 
       const membershipId = ids.newId()
       const timestamp = clock.now()
@@ -230,7 +238,7 @@ export function createInvitationService(deps: InvitationServiceDeps) {
       // ticket left when they were removed is cancelled in the same transaction.
       const joined = trackReaderChange(invitation.company_id, { cause: 'role', byUser: invitation.created_by }, () => {
         if (!invitationsOf(invitation.company_id).consume(invitation.id, userId)) return false
-        memberships.insert({ id: membershipId, userId, companyId: invitation.company_id, role: invitation.role, createdAt: timestamp })
+        memberships.insert({ id: membershipId, userId, companyId: invitation.company_id, role, createdAt: timestamp })
         // 所属 chosen by who invited them (departments deleted since are skipped).
         const departmentIds = storedDepartmentIds(invitation.department_ids)
         if (departmentIds.length > 0) {

@@ -52,13 +52,14 @@ export interface PluginImportDeps {
   writer: ExternalRecordWriter
   /** How the outside system's requests and answers read (ports/connector-wire.ts). */
   wire: ConnectorWire
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /** As `PluginServiceDeps.retiredType`: a retired type takes no plugin definition at the import either. */
   retiredType?: (companyId: string, type: string) => boolean
 }
 
 // The report's shape is part of the API contract (the admin page shows it).
 import type { ImportObjectReport, ImportReport } from '../../shared/types/plugins'
+import type { Role } from '../../shared/core/roles'
 export type { ImportObjectReport, ImportReport }
 
 export function createPluginImportService(deps: PluginImportDeps) {

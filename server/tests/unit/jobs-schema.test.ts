@@ -144,6 +144,11 @@ const LATER_TABLES = [
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
+  // shared/core/roles.ts: a member's and an invitation's role is owner, admin or member only.
+  'memberships_role_known_insert',
+  'memberships_role_known_update',
+  'invitations_role_known_insert',
+  'invitations_role_known_update',
   // records.md "Delivery order": a delivery number once per company.
   'idx_record_ledger_delivery',
   // jobs.md "The set watch (schema 5)" (4b-4 PR2): the ledger's rows by the state they went into, in delivery order.

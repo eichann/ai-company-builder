@@ -277,7 +277,9 @@ export const configApi = {
 // Companies & members
 // ---------------------------------------------------------------------------
 
-export type Role = 'owner' | 'admin' | 'member'
+/** A member's role: the one closed set of shared/core/roles.ts. */
+export type { Role } from '../../../shared/core/roles'
+import type { Role } from '../../../shared/core/roles'
 
 export interface Company {
   id: string

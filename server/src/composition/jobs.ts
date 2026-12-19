@@ -33,6 +33,7 @@ import type { ServiceRecordWriter } from '../services/record-engine'
 import { createSkillShelfService, type SkillShelfDeps } from '../services/skill-shelf'
 import type { TaskSettingsService } from '../services/task-settings'
 import type { CompositionShared } from './shared'
+import type { Role } from '../../shared/core/roles'
 
 export interface JobsWiringDeps<R extends { memberships: MembershipRepository }> {
   /** createServices' repositories, spread into the jobs' service as before. */
@@ -112,7 +113,7 @@ export function wireJobs<R extends { memberships: MembershipRepository }>(deps: 
 export interface JobRetryWiringDeps {
   shared: CompositionShared
   jobs: JobService
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   agentStops: Pick<AgentStopService, 'policyFor'>
   aiRuns: Pick<AiRunService, 'reconcileFor'>
   taskSettings: Pick<TaskSettingsService, 'settingsOf'>
@@ -153,7 +154,7 @@ export interface JobOccurrencesWiringDeps {
   jobs: JobService
   /** The engine's service writer (records.md "Service writer"). */
   serviceRecords: ServiceRecordWriter
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   push: Pick<PushChannel, 'notify'>
   taskSettings: Pick<TaskSettingsService, 'settingsOf'>
   /** A deliverable place outside is usable now (its connector answers; composition/google.ts). */

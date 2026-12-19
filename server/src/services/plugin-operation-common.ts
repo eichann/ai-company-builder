@@ -20,6 +20,7 @@ import type { PluginImportService } from './plugin-import'
 import type { PluginService } from './plugins'
 import type { ExternalRecordWriter } from './record-engine'
 import { RECORD_NOT_FOUND } from './records'
+import type { Role } from '../../shared/core/roles'
 
 /**
  * The words for an undo, on the screens and to the AI (review §5.4 / §6.4). What the notice beside
@@ -66,7 +67,7 @@ export interface PluginOperationDeps {
   importer: PluginImportService
   /** How the outside system's requests and answers read (ports/connector-wire.ts). */
   wire: ConnectorWire
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   managedFolders: (companyId: string, userId: string) => string[]
   /**
    * The emergency stop in force for the member (the company's and their own, merged: `agentStops.policyFor`), judged

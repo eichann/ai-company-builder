@@ -1,4 +1,8 @@
 import type Database from 'better-sqlite3'
+import { ROLES } from '../../../shared/core/roles'
+
+/** The role words the database accepts: shared/core/roles.ts, the one list. */
+const ROLE_WORDS = ROLES.map(r => `'${r}'`).join(', ')
 
 /**
  * Companies, members, invitations, departments and the desktop-app activity (server.md).
@@ -100,6 +104,18 @@ export const companySchema = `
     CREATE INDEX IF NOT EXISTS idx_departments_company_id ON departments(company_id);
     CREATE INDEX IF NOT EXISTS idx_departments_parent_id ON departments(parent_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_departments_company_folder ON departments(company_id, folder);
+
+    -- A member's role is owner, admin or member, nothing else (shared/core/roles.ts). Triggers rather than a CHECK: SQLite
+    -- cannot add a CHECK to an existing table, and these also stand on a database made before them (a row stored before
+    -- keeps its word; the server reads an unknown word as no membership).
+    CREATE TRIGGER IF NOT EXISTS memberships_role_known_insert BEFORE INSERT ON memberships
+      WHEN NEW.role NOT IN (${ROLE_WORDS}) BEGIN SELECT RAISE(ABORT, 'memberships.role must be owner, admin or member'); END;
+    CREATE TRIGGER IF NOT EXISTS memberships_role_known_update BEFORE UPDATE OF role ON memberships
+      WHEN NEW.role NOT IN (${ROLE_WORDS}) BEGIN SELECT RAISE(ABORT, 'memberships.role must be owner, admin or member'); END;
+    CREATE TRIGGER IF NOT EXISTS invitations_role_known_insert BEFORE INSERT ON invitations
+      WHEN NEW.role NOT IN (${ROLE_WORDS}) BEGIN SELECT RAISE(ABORT, 'invitations.role must be owner, admin or member'); END;
+    CREATE TRIGGER IF NOT EXISTS invitations_role_known_update BEFORE UPDATE OF role ON invitations
+      WHEN NEW.role NOT IN (${ROLE_WORDS}) BEGIN SELECT RAISE(ABORT, 'invitations.role must be owner, admin or member'); END;
 `
 
 /** Add the invitation claim and 所属 columns to an existing invitations table (idempotent). */

@@ -70,6 +70,7 @@ import { currentTypes, ensureCoreTypes } from './record-index'
 import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 import { autoMatchAllowed } from '../../shared/core/identity'
 import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
+import type { Role } from '../../shared/core/roles'
 
 export interface MinutesTextOptions {
   /** The caller hands the text to its AI in parts (minutes.md "Long minutes"). */
@@ -85,7 +86,7 @@ export interface MinutesMember {
   userId: string
   email: string
   name: string
-  role: string
+  role: Role
   /** When their membership began (the company's own row): a newcomer's automatic reading starts there. */
   joinedAt?: string | null
 }
@@ -1020,7 +1021,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
    * on, the meeting readable by this member (as `role` says — a caller that awaited reads the role again) and they
    * attended it or it is theirs. Asked before and after every await of that read.
    */
-  function attendsNow(companyId: string, userId: string, role: string, meetingId: string): boolean {
+  function attendsNow(companyId: string, userId: string, role: Role, meetingId: string): boolean {
     const handle = companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return false
     const row = readableMeeting(handle, recordReader({ companyId, userId, role }, handle.scopes.listWithRules()), meetingId)
@@ -1595,7 +1596,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
      * source. Only for the assignee or an attendee who may read the record.
      * `external`: outside the company's Google domain.
      */
-    async meetingAttendees(companyId: string, userId: string, role: string, meetingId: string): Promise<Outcome<Array<MeetingAttendee & { external: boolean }>>> {
+    async meetingAttendees(companyId: string, userId: string, role: Role, meetingId: string): Promise<Outcome<Array<MeetingAttendee & { external: boolean }>>> {
       const member: Member = { companyId, userId, role }
       const handle = companyData.forCompany(companyId)
       if (!handle.records.settings().enabled) return disabled()
