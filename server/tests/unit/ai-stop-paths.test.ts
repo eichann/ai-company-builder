@@ -160,4 +160,16 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     const found = Object.fromEntries(sources.filter(s => asks.test(s.text)).map(s => [s.file, count(s.text, asks)]))
     expect(found).toEqual(ASK_SITES)
   })
+
+  /**
+   * The cloud runner (クラウド実行 段階0: the mock in tests/helpers, until the real one has its own folder) is a way in
+   * from outside the server: it asks the same judgement, with the unattended run's path, and reads no part of the
+   * policy itself (a stop of one kind — 書き込み — must stop it as it stops the PC's claim).
+   */
+  it('クラウドの実行係も、止まったかを同じ判定（無人の実行の経路）で聞き、自分では決めない', () => {
+    const runner = strip(readFileSync(resolve(__dirname, '../helpers/mock-cloud-runner.ts'), 'utf8'))
+    expect(count(runner, /aiStopCovers\(/)).toBe(1)
+    expect(runner).toMatch(/aiStopCovers\(stop, 'unattended-run'\)/)
+    expect(runner).not.toMatch(/\b(?:stop|policy)\.(?:all|tools)\b/)
+  })
 })
