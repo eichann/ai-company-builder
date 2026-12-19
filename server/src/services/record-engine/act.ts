@@ -688,6 +688,13 @@ export function acting(ctx: EngineContext) {
         const unchanged = { record: summaryOf(records, row.id, reader), entry: null }
         return ok({ unchanged, write: () => true, finish: async () => unchanged })
       }
+      /** The member as they are now (their role and reader read again): null when they no longer read the record. */
+      const readsNow = () => {
+        const role = deps.roleOf(member.companyId, member.userId)
+        const now = role === null ? null : open({ ...member, role })
+        const rowNow = now?.records.byIds([row.id])[0]
+        return now && rowNow && rowNow.removedAt === null && now.reader.record(rowNow) ? now : null
+      }
       return ok({
         unchanged: null,
         write: () => {
@@ -697,12 +704,7 @@ export function acting(ctx: EngineContext) {
           // The AI's token too, a consultation's included (authorization review follow-up round 3, Codex round 1).
           if (actorGone(actor)) return credentialGone()
           // After the OK's file checks (seconds with Google): still a member who reads the record, else nothing is written.
-          if (checksFiles) {
-            const role = deps.roleOf(member.companyId, member.userId)
-            const still = role === null ? null : open({ ...member, role })
-            const rowNow = still?.records.byIds([row.id])[0]
-            if (!still || !rowNow || rowNow.removedAt !== null || !still.reader.record(rowNow)) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-          }
+          if (checksFiles && !readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
           // The member's setting again, after those awaits: turned off meanwhile, nothing is written.
           if (askedNeedsSetting && deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, expected)) return false
@@ -725,10 +727,8 @@ export function acting(ctx: EngineContext) {
           await ctx.afterAction(member, actor, { recordId: row.id, type: row.type, action: actionName, toState: nextState })
           // The answer is read for the member as they are now, after those awaits (second authorization review, Codex
           // round 1): their role and the reader again; the record no longer theirs to read → null (`goneAfterWrite`).
-          const role = deps.roleOf(member.companyId, member.userId)
-          const now = role === null ? null : open({ ...member, role })
-          const rowNow = now?.records.byIds([row.id])[0]
-          if (!now || !rowNow || rowNow.removedAt !== null || !now.reader.record(rowNow)) return null
+          const now = readsNow()
+          if (!now) return null
           // The answer's entry as this member may see it: a changed link's other targets they do not read now left
           // out (records.md "Links in 経緯 and versions"; what was written is unchanged).
           // A source's value in the entry by the source's readers now, as 経緯 shows it (source-fields.ts; Codex round 2).

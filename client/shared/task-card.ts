@@ -131,7 +131,7 @@ export interface TaskCardData {
    * Being looked at (確かめ中) after a 「見てもらう」 that attached no file (owner decision 2026-12-19, 4): the card says so in
    * one line (`NO_FILE_HANDED_LINE`); its OK is not stopped. With files attached, the OK is checked against their versions.
    */
-  noFileHanded: boolean
+  noFileHanded?: boolean
   /** What the AI checked and made (its preparation). */
   prepSummary: string | null
   /** The drafts and approval requests the AI made (「AI が用意したもの」), newest first. */
