@@ -48,6 +48,13 @@ export function loadFixture(path: string): Fixture {
       if (!people.has(person)) problems.push(`real.outsidePeople.${table} の「${person}」は people にいません`)
     }
   }
+  // The import's records are found again by type and title: two of one type with one title could not be told apart.
+  const titles = new Set<string>()
+  for (const r of data.records) {
+    const key = `${r.type}\u0000${r.title}`
+    if (titles.has(key)) problems.push(`${r.id}: 型「${r.type}」に同じ名前「${r.title}」の記録がもう一つあります（テスト会社では名前で見分けます）`)
+    titles.add(key)
+  }
   const connectorDir = resolve(dirname(path), real.connector ?? '')
   if (real.connector && !existsSync(join(connectorDir, 'plugin.yaml'))) problems.push(`つなぎ先の包み ${real.connector} がありません`)
   if (problems.length) throw new Error([`${path}:`, ...problems.map(p => `- ${p}`)].join('\n'))

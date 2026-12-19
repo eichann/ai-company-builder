@@ -25,7 +25,7 @@ import { loadPlugin } from './load'
 import { renderPreview } from './preview'
 import { startPreviewServer } from './preview-server'
 import { controlCall, openControl } from './real/control'
-import { startRealWorld } from './real/world'
+import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -85,19 +85,21 @@ function printWaived(waived: Waived[], github: boolean): void {
 const homeOf = (given: string | true | undefined) => resolve(typeof given === 'string' ? given : join('.acb-kit', 'real'))
 
 /**
- * Empty a test company's folder before use or after: only a folder the kit made (it holds `secrets/kek`), or one that
- * does not exist or is empty. Never the home folder, the current folder or one above it.
+ * Empty a test company's folder before use or after: only one that does not exist, is empty, or holds the kit's mark
+ * (`WORLD_MARK`, written when the kit made it) — and never while its test company still answers (another
+ * `preview --real` on the same folder). Never the home folder, the current folder or one above it.
  */
-function clearHome(home: string): void {
+async function clearHome(home: string, own = false): Promise<void> {
   if (!existsSync(home)) return
   const above = (a: string, b: string) => b === a || b.startsWith(a.endsWith(sep) ? a : a + sep)
   if (above(home, process.cwd()) || above(home, homedir())) throw new Error(`${home} は消せません（テスト会社の置き場には新しいフォルダを選んでください）`)
-  if (readdirSync(home).length > 0 && !existsSync(join(home, 'secrets', 'kek'))) throw new Error(`${home} はテスト会社の置き場ではありません（中身を消さないため止めました）`)
+  if (readdirSync(home).length > 0 && !existsSync(join(home, WORLD_MARK))) throw new Error(`${home} はテスト会社の置き場ではありません（中身を消さないため止めました）`)
+  if (!own && await controlCall(home, '/ping', {}).then(() => true, () => false)) throw new Error(`${home} のテスト会社は動いています（止めてから、または --home で別のフォルダを選んでください）`)
   rmSync(home, { recursive: true, force: true })
 }
 
 async function previewReal(dir: string, data: string, home: string): Promise<number> {
-  clearHome(home)
+  await clearHome(home)
   console.log('テスト会社を作っています（本物のサーバー・練習用のつなぎ先。外には出ません）…')
   const w = await startRealWorld({ pluginDir: dir, fixturePath: data, home, log: l => console.log(`  ${l}`) })
   const people = Object.keys(w.userIds)
@@ -117,7 +119,7 @@ async function previewReal(dir: string, data: string, home: string): Promise<num
   await new Promise<void>(r => { process.once('SIGINT', () => r()); process.once('SIGTERM', () => r()) })
   await control.close()
   await w.close()
-  clearHome(home)
+  await clearHome(home, true)
   return 0
 }
 

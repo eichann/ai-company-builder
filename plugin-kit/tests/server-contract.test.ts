@@ -94,7 +94,7 @@ test('the server shelf reads the kit sample as the kit does', async () => {
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test('the kit sample\'s connector is the server tests\' sample-hub, byte for byte (the test company installs it)', () => {
+test('テスト会社に入れるキットのつなぎ先は、サーバーの試験の sample-hub と1バイトも違わない（写しがずれない）', () => {
   const kit = join(SAMPLE_DIR, '..', 'connectors', 'sample-hub@0.1.0', 'plugin.yaml')
   const server = join(SAMPLE_DIR, '..', '..', '..', 'server', 'tests', 'fixtures', 'plugins', 'sample-hub', 'plugin.yaml')
   assert.equal(readFileSync(kit, 'utf8'), readFileSync(server, 'utf8'))

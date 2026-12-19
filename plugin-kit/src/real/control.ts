@@ -40,15 +40,17 @@ export async function openControl(w: RealWorld, people: string[]): Promise<{ fil
     req.on('end', async () => {
       try {
         const body = text ? JSON.parse(text) : {}
+        if (req.url === '/ping') return answer(200, { ok: true })
         if (req.url === '/reset') { await w.reset(); return answer(200, { ok: true }) }
+        // A request never runs while a reset stops and starts the processes.
         if (req.url === '/call') {
           const c = fill(body as { as: string; method: string; path: string; body?: unknown }, w)
-          const r = await w.as(c.as)(c.method, c.path, c.body)
+          const r = await w.serial(() => w.as(c.as)(c.method, c.path, c.body))
           return answer(200, { status: r.status, body: r.body })
         }
         if (req.url === '/sink') {
           const c = fill(body as { method: string; path: string; body?: unknown }, w)
-          const r = await w.sink(c.method, c.path, c.body)
+          const r = await w.serial(() => w.sink(c.method, c.path, c.body))
           return answer(200, { status: r.status, body: r.body })
         }
         return answer(404, { error: 'unknown' })
@@ -66,7 +68,7 @@ export async function openControl(w: RealWorld, people: string[]): Promise<{ fil
 }
 
 /** One request to a running world's door. */
-export async function controlCall(home: string, path: '/reset' | '/call' | '/sink', body: unknown): Promise<unknown> {
+export async function controlCall(home: string, path: '/ping' | '/reset' | '/call' | '/sink', body: unknown): Promise<unknown> {
   let world: WorldFile
   try { world = JSON.parse(readFileSync(join(home, 'world.json'), 'utf8')) } catch { throw new Error(`${home} に動いているテスト会社がありません（acb-kit preview <版のフォルダ> --real で起動します）`) }
   const res = await fetch(world.control + path, { method: 'POST', headers: { authorization: `Bearer ${world.token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })

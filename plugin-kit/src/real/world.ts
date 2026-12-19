@@ -23,6 +23,9 @@ function foldersOf(mappingText: string | null): string[] {
   return [...new Set([...(mappingText ?? '').matchAll(/^\s+visible_to_folder:\s*(\S+)\s*$/gm)].map(m => m[1]).filter(f => f !== 'null'))]
 }
 
+/** The file that marks a folder as a test company's (only such a folder is emptied by the kit). */
+export const WORLD_MARK = '.acb-kit-test-company'
+
 const KIT_OWNER = { id: 'kit-owner', name: 'テスト会社のオーナー（キット）', email: 'kit-owner@example.invalid' }
 const COMPANY = 'テスト会社'
 /** A made-up practice key (the server refuses anything else while the service goes to its practice copy). */
@@ -52,8 +55,10 @@ export interface RealWorld {
   as(person: string): Req
   /** The sink's control routes (faults, what arrived, a deal now). */
   sink: Req
-  /** Connections the server tried to open off this machine (refused), since the last reset. */
+  /** Connections the server tried to open off this machine (refused), since the world started (resets included). */
   refusedOutside(): string[]
+  /** Run one thing at a time with resets and the close (the door's requests go through it). */
+  serial<T>(fn: () => Promise<T>): Promise<T>
   notes: string[]
   /** The world's folder (its data, the start's copy, the shelf, the secrets). */
   home: string
@@ -74,6 +79,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
   mkdirSync(home, { recursive: true, mode: 0o700 })
   chmodSync(home, 0o700)
+  // The kit's mark: only a folder holding it is ever emptied by the kit (cli.ts clearHome).
+  writeFileSync(join(home, WORLD_MARK), 'acb-kit test company\n', { mode: 0o600 })
   const dirs = { data: join(home, 'data'), saved: join(home, 'data-start'), shelf: join(home, 'shelf'), secrets: join(home, 'secrets') }
   for (const d of [dirs.data, dirs.shelf, dirs.secrets]) mkdirSync(d, { recursive: true, mode: 0o700 })
   mkdirSync(join(dirs.data, 'repos'), { recursive: true })
@@ -90,41 +97,64 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
 
   const port = await freePort()
   const base = `http://127.0.0.1:${port}`
-  let sinkProc: Running & { url: string } = await startSink(seedFile, PRACTICE_KEY)
-  let serverProc: Running = await startServer({ port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc.url })
-  let refusedFrom = 0
-
-  const sessions = new Map<string, Session>()
-  const notes: string[] = []
-  const accounts: SeedInput['accounts'] = []
-  let ids: Awaited<ReturnType<typeof seedCompany>>
-  try {
-    ids = await seedCompany({ base, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
-  } catch (err) {
-    await serverProc.stop()
-    await sinkProc.stop()
-    if (!opts.home) rmSync(home, { recursive: true, force: true })
-    throw err
+  let sinkProc: (Running & { url: string }) | null = null
+  let serverProc: Running | null = null
+  /** Every connection refused off this machine, over every start of the server (a restart keeps them). */
+  const refused: string[] = []
+  const takeRefused = () => {
+    if (!serverProc) return
+    for (const l of serverProc.log.splice(0)) if (l.startsWith('[outside-guard] refused ')) refused.push(l.slice('[outside-guard] refused '.length))
   }
-
-  // The start, put aside: both processes stopped, the data folder copied.
+  const stopAll = async () => {
+    takeRefused()
+    await serverProc?.stop()
+    await sinkProc?.stop()
+    takeRefused()
+  }
+  const startAll = async () => {
+    sinkProc = await startSink(seedFile, PRACTICE_KEY)
+    serverProc = await startServer({ port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc.url })
+  }
+  // The start, put aside: both processes stopped, the data folder copied (fromCopy: put back).
   const restart = async (fromCopy: boolean) => {
-    await serverProc.stop()
-    await sinkProc.stop()
+    await stopAll()
     if (fromCopy) {
       rmSync(dirs.data, { recursive: true, force: true })
       cpSync(dirs.saved, dirs.data, { recursive: true })
     } else {
       cpSync(dirs.data, dirs.saved, { recursive: true })
     }
-    sinkProc = await startSink(seedFile, PRACTICE_KEY)
-    serverProc = await startServer({ port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc.url })
-    refusedFrom = 0
+    await startAll()
   }
-  await restart(false)
-  writeFileSync(join(dirs.secrets, 'accounts.json'), JSON.stringify(accounts, null, 2), { mode: 0o600 })
+  /** One change of the processes at a time: a reset, a close, a request through the door (control.ts). */
+  let queue: Promise<unknown> = Promise.resolve()
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = queue.then(fn, fn)
+    queue = run.catch(() => {})
+    return run
+  }
 
-  const sinkClient = () => client(sinkProc.url, null)
+  const sessions = new Map<string, Session>()
+  const notes: string[] = []
+  const accounts: SeedInput['accounts'] = []
+  let ids: Awaited<ReturnType<typeof seedCompany>>
+  try {
+    await startAll()
+    ids = await seedCompany({ base, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
+    await restart(false)
+    writeFileSync(join(dirs.secrets, 'accounts.json'), JSON.stringify(accounts, null, 2), { mode: 0o600 })
+  } catch (err) {
+    // Whatever was started goes, whichever step failed.
+    await stopAll().catch(() => {})
+    if (!opts.home) rmSync(home, { recursive: true, force: true })
+    throw err
+  }
+
+  const sinkUrl = () => {
+    if (!sinkProc) throw new Error('テスト会社は止まっています')
+    return sinkProc.url
+  }
+  let closed = false
   return {
     base,
     ...ids,
@@ -137,16 +167,22 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
       if (!s) throw new Error(`「${person}」はこのテスト会社にいません`)
       return client(base, s)
     },
-    get sink() { return sinkClient() },
+    get sink() { return client(sinkUrl(), null) },
     refusedOutside() {
-      return serverProc.log.slice(refusedFrom).filter(l => l.startsWith('[outside-guard] refused')).map(l => l.slice('[outside-guard] refused '.length))
+      takeRefused()
+      return [...refused]
     },
-    async reset() { await restart(true) },
-    async close() {
-      await serverProc.stop()
-      await sinkProc.stop()
+    serial,
+    reset: () => serial(async () => {
+      if (closed) throw new Error('テスト会社は閉じています')
+      await restart(true)
+    }),
+    close: () => serial(async () => {
+      if (closed) return
+      closed = true
+      await stopAll()
       if (!opts.home) rmSync(home, { recursive: true, force: true })
-    },
+    }),
   }
 }
 
@@ -268,10 +304,12 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
     must(await owner('POST', `${api}/plugins/${manifest.id}/import`), '取り込む')
     for (const type of new Set(data.records.map(r => r.type))) {
       const found = must(await owner('POST', `${api}/records/query`, { type, limit: 200 }), `${type} を探す`)
+      if ((found.total ?? 0) > 200) throw new Error(`${type} の記録が 200 件を超えています（テスト会社の見本は 200 件まで）`)
       const items: Array<{ id: string; title: string; state: string }> = found.records ?? found.items ?? []
       for (const rec of data.records.filter(r => r.type === type)) {
-        const hit = items.find(x => x.title === rec.title)
-        if (!hit) { i.notes.push(`${rec.id}（${rec.title}）は取り込まれませんでした`); continue }
+        const hits = items.filter(x => x.title === rec.title)
+        if (hits.length !== 1) throw new Error(`${rec.id}（${rec.title}）は取り込みで ${hits.length} 件になりました（1 件のはずです）`)
+        const hit = hits[0]
         recordIds[rec.id] = hit.id
         if (hit.state !== rec.state && !(await moveTo(hit.id, hit.state, rec))) {
           i.notes.push(`${rec.id} の状態は ${hit.state} のままです（見本は ${rec.state}。そこへ動かす操作をだれもできませんでした）`)
