@@ -42,6 +42,13 @@ test('とまりの記録が読めない時は「分からない」（読んだ�
   assert.equal(book.markOf('co', 'pm-x', no), 'unknown')
   assert.equal(createPrivateMarkBook({ kept: kept(['pm-x']), finishing: () => { throw new Error('x') } }).markOf('co', 'pm-x', no), 'read', 'the kept mark is read first')
   assert.equal(book.saysRead('co', 'pm-x'), false, 'とまり\'s group keeps only what a source said')
+})
+
+test('とまりの仕上げの元になった相談に前の起動で印が付いていれば、開き直した後でも仕上げのまとまりは「読んだ」', () => {
+  // Not in this run's memory (the app was opened again), kept on this PC.
+  const book = createPrivateMarkBook({ kept: kept(['pm-before-restart']), finishing: () => false })
+  assert.equal(book.saysRead('co', 'pm-before-restart'), true)
+  assert.equal(book.saysRead('co', 'pm-never-marked'), false)
   const keptOnly = createPrivateMarkBook({ kept: broken })
   assert.equal(keptOnly.markOf('co', 'pm-x', yes), 'unknown')
   assert.equal(keptOnly.markOf('co', 'pm-x', no), 'not-read')
