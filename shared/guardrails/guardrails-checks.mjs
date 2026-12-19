@@ -180,7 +180,7 @@ test('the counter finds the app main process\'s raw console uses; its logger and
     'const o = { console: 1, log: appLog }',
     "o.console; console['info']('x')",
   ].join('\n')
-  assert.deepEqual(lines('client/electron/features/x/ipc.ts', source), [2, 3, 4, 7])
+  assert.deepEqual(lines('client/electron/features/x/ipc.ts', source), [2, 3, 4, 5, 7])
   assert.deepEqual(lines('client/electron/app-log.ts', source), [])
   assert.deepEqual(lines('client/electron/x.ts', 'const console = fake\nconsole.log(1)'), [])
 })

@@ -17,7 +17,8 @@
  * `console` is used nowhere else in client/electron (ESLint `no-restricted-globals`, and
  * shared/guardrails/unguarded-calls.mjs counts it at 0). A module that takes a console-shaped `log` dep
  * (`Pick<Console, 'warn'>`, the tagged `log.warn('Git sync: …')` loggers) defaults to `appLog`, which prints
- * an Error argument as its kind only.
+ * an Error argument as its kind only. What such a caller writes into its own sentence (`${scope.path}`) is printed as
+ * written: those lines are not yet typed (the next step of #1278 on the app).
  */
 
 declare const LOG_SAFE: unique symbol
@@ -146,9 +147,9 @@ function shownArgument(value: unknown): string {
   if (value instanceof Error) return errorKind(value)
   if (Array.isArray(value)) return `(${value.length} items)`
   if (typeof value === 'object') {
-    // Numbers, booleans and code-shaped words of a plain object (timings, outcomes); any other text is left out.
+    // Numbers and booleans of a plain object (timings, flags); its text is left out (a word-shaped string may be a token).
     return `{ ${Object.entries(value as Record<string, unknown>).map(([k, v]) =>
-      `${KEY_SHAPE.test(k) ? k : '?'}=${typeof v === 'number' || typeof v === 'boolean' ? String(v) : typeof v === 'string' && WORD_SHAPE.test(v) ? v : '(…)'}`).join(' ')} }`
+      `${KEY_SHAPE.test(k) ? k : '?'}=${typeof v === 'number' || typeof v === 'boolean' ? String(v) : '(…)'}`).join(' ')} }`
   }
   return `(${typeof value})`
 }
@@ -166,7 +167,7 @@ const line = (args: unknown[]) => args.map(shownArgument).join(' ')
 
 /**
  * The default of a console-shaped `log` dep (the tagged loggers: `log.warn('Git sync: …', error)`). The caller's
- * sentence is printed as written; an Error argument as its kind, an object as its numbers and code words.
+ * sentence is printed as written; an Error argument as its kind, an object as its numbers and booleans.
  */
 export const appLog: AppLog = {
   log: (...args) => console.log(line(args)),

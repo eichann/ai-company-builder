@@ -165,6 +165,10 @@ export function consoleUsesIn(fileName, text, file = rel(fileName)) {
     if (ts.isIdentifier(node) && node.text === 'console' && !(('name' in node.parent) && node.parent.name === node && !ts.isShorthandPropertyAssignment(node.parent))) {
       out.push({ file, kind: 'console', line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.parent.getText(sf).split('\n')[0].slice(0, 120) })
     }
+    // `globalThis.console` / `global.console` / `window.console`
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'console' && ts.isIdentifier(node.expression) && ['globalThis', 'global', 'window'].includes(node.expression.text)) {
+      out.push({ file, kind: 'console', line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf).slice(0, 120) })
+    }
     ts.forEachChild(node, visit)
   }
   visit(sf)

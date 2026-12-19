@@ -183,15 +183,15 @@ export function createCommitMessageGenerator(deps: CommitMessageGeneratorDeps): 
           log.warn(`[commit-message] ${provider}: no usable message`)
         } catch (error) {
           if (controller.signal.aborted) return null
-          // The error text only, never the input or any answer.
-          log.warn(`[commit-message] ${provider} failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown error'}`)
+          // The error object, never its text (a provider's error can quote the input or the answer): appLog prints its kind.
+          log.warn(`[commit-message] ${provider} failed:`, error)
         }
       }
       return null
     }
     try {
       const result = await Promise.race([attempt().catch(error => {
-        log.warn(`[commit-message] failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown error'}`)
+        log.warn('[commit-message] failed:', error)
         return null
       }), deadline])
       const durationMs = Date.now() - startedAt

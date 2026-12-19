@@ -11,12 +11,14 @@ import { appLog, logError, logWarn, logId, logCode } from '../electron/app-log'
 import { configureOrigin } from '../electron/sync/remote'
 import { createClaudeSteer } from '../electron/agents/steering'
 import { createPluginBridgeApi } from '../electron/features/plugins/bridge-ipc'
+import { createCommitMessageGenerator } from '../electron/commit-message'
 
 const TOKEN = 'better-auth.session_token=planted-session-token-7f3a'
 const PROMPT = '来期の人員削減の対象者リストを作って'
 const CONTENTS = '給与テーブル: 田中 1,200万円'
 const PRIVATE_FOLDER = '人事_非公開_評価'
-const PLANTED = [TOKEN, 'planted-session-token', PROMPT, CONTENTS, PRIVATE_FOLDER]
+const COMMIT_MESSAGE = '人事評価の見直し案を追加'
+const PLANTED = [TOKEN, 'planted-session-token', PROMPT, CONTENTS, PRIVATE_FOLDER, COMMIT_MESSAGE]
 
 /** Every console method, captured (and kept off the test's own output) while `run` runs. */
 async function printed(run: () => Promise<unknown> | unknown): Promise<string> {
@@ -84,15 +86,27 @@ test('a plugin frame\'s failed call logs the op and status, never its arguments,
   assertNothingPlanted(text)
 })
 
+test('a failed AI commit message logs the provider and the error\'s kind, never the answer, the changes or the key', async () => {
+  const text = await printed(() => createCommitMessageGenerator({
+    readStaged: async () => ({ nameStatus: `M\t${PRIVATE_FOLDER}/評価.md\n`, stat: ` ${PRIVATE_FOLDER}/評価.md | 2 +-\n` }),
+    settings: () => ({ authMode: 'api-key', apiKey: TOKEN }), claudeReady: () => true,
+    getCli: () => '', getEnv: () => ({}), getCwd: () => os.tmpdir(),
+    // The provider's error quotes what it was given and what it answered.
+    adapter: async (_agent, request) => { throw new Error(`bad answer "${COMMIT_MESSAGE}" for ${request.input} ${TOKEN}`) },
+  })('/repo'))
+  assert.match(text, /\[commit-message\] api-key failed: Error/)
+  assertNothingPlanted(text)
+})
+
 test('the logger itself: an error prints as its kind and code locations; fields only as checked values', async () => {
   const text = await printed(() => {
     logError('quit', 'a quit hook failed', plantedError(), { company: logId('c1'), folder: logId(PRIVATE_FOLDER), state: logCode(PROMPT) })
     logWarn('fs', 'refused a write', { company: logId(`c1 ${TOKEN}`) })
     // A console-shaped `log` dep (the tagged loggers): an Error argument as its kind, an object as its numbers and code words.
-    appLog.warn('Git sync: Could not write .git/info/exclude:', plantedError(), { ms: 12, path: `/${PRIVATE_FOLDER}/a.md`, outcome: 'exited' })
+    appLog.warn('Git sync: Could not write .git/info/exclude:', plantedError(), { ms: 12, path: `/${PRIVATE_FOLDER}/a.md`, outcome: 'exited', session: 'planted-session-token-7f3a' })
   })
   assert.match(text, /\[quit\] a quit hook failed: Error code=ELOCKED company=c1 folder=\(not-an-id\) state=\(not-a-code\)\n {4}at /)
   assert.match(text, /\[fs\] refused a write company=\(not-an-id\)/)
-  assert.match(text, /Git sync: Could not write \.git\/info\/exclude: Error code=ELOCKED \{ ms=12 path=\(…\) outcome=exited \}/)
+  assert.match(text, /Git sync: Could not write \.git\/info\/exclude: Error code=ELOCKED \{ ms=12 path=\(…\) outcome=\(…\) session=\(…\) \}/)
   assertNothingPlanted(text)
 })

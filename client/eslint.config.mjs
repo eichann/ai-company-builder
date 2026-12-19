@@ -18,9 +18,10 @@ const NEW_FILES = (process.env.LINT_NEW_FILES ?? '').split('\n').map(f => f.trim
 const TYPED_EVERYWHERE = Object.keys(GUARDED_TYPES).length > 0;
 const APP_FILES = '{src,electron,shared,connectors,connector-maps,browser-lines}/**/*.{ts,tsx}';
 // The main process's other doors to stdout / stderr (#1278, the app's half): the console module and process's streams.
-const NO_RAW_OUTPUT_IMPORTS = ['console', 'node:console'].map(name => ({
-  name, message: 'Log through electron/app-log.ts (logInfo / logWarn / logError, or appLog as a log dep).',
-}));
+const NO_RAW_OUTPUT_IMPORTS = [
+  ...['console', 'node:console'].map(name => ({ name })),
+  ...['process', 'node:process'].map(name => ({ name, importNames: ['stdout', 'stderr'] })),
+].map(p => ({ ...p, message: 'Log through electron/app-log.ts (logInfo / logWarn / logError, or appLog as a log dep).' }));
 
 export default tseslint.config(
   // Build output / vendored artifacts are never linted.
