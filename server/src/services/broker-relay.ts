@@ -41,18 +41,21 @@ import {
   looksLikeBrokerToken,
   normalizeBrokerModel,
   relayCredentialOf,
-  relayCredentialValue,
   type BrokerRelayDefinition,
   type BrokerServiceInfo,
 } from '../../shared/core/key-broker'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import type { AgentToolEvent, GuardReason, ToolDecision } from '../../shared/types/agent-events'
 import type { BrokerKeyRepository } from '../ports/key-broker'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import type { BrokerGrant, BrokerTokenHolder, BrokerTokenRefusal, BrokerTokenService } from './broker-tokens'
 import type { BrokerVault } from './broker-vault'
+import { hideSecret, holdsSecret, noSecrets, withSecretHeader } from '../ports/opened-secret'
 import type { KeyBrokerService } from './key-broker'
 import { readLimited } from '../lib/read-limited'
+import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface BrokerRelayDeps {
   brokerTokens: BrokerTokenService
@@ -68,9 +71,13 @@ export interface BrokerRelayDeps {
   nowMs: () => number
   maxRequestBytes: number
   headersTimeoutMs: number
-  log?: Pick<Console, 'warn'>
-  /** The emergency stop (M2, agent-stop.md): the whole AI of this company is stopped → every call is refused. */
-  companyStopped?: (companyId: string) => boolean
+  log?: Pick<SafeLog, 'warn'>
+  /**
+   * The emergency stop in force for the token's member (the company's and their own, merged: `agentStops.policyFor`).
+   * Asked through the one judgement (`aiStopCovers`, path `key-broker`) right after the token, and again right before
+   * the call leaves; covered → 403 `ACB_STOPPED`, nothing forwarded.
+   */
+  aiStops: (who: { companyId: string; userId: string }) => AgentStopPolicy
   /**
    * A connection managed by a connector plugin (plugins.md "The relay and a
    * managed connection"): null = not managed. Asked on every call.
@@ -380,7 +387,7 @@ const UPLOAD_SESSIONS_MAX = 10_000
 
 export function createBrokerRelay(deps: BrokerRelayDeps) {
   const { brokerTokens, brokerVault, keyBroker, upstream, brokerKeys } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   /**
    * Gemini's resumable upload answers an `x-goog-upload-url` with an
    * `upload_id`; some SDK versions send the chunks there without the API key
@@ -444,7 +451,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
             outcome,
           })
         } catch {
-          log.warn(`[broker] relay ${req.service}: the call could not be recorded`)
+          log.warn('broker', 'relay: the call could not be recorded', { service: logId(req.service) })
         }
       }
       const failed = answer.status >= 400 ? 'error' : 'ok'
@@ -470,11 +477,11 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
               yield chunk
             }
             outcome = failed
-          } catch (error) {
+          } catch {
             outcome = 'error'
-            throw error
+            throw new Error('the answer stopped partway') // the HTTP adapter prints a stream's error (and its cause): never the upstream's text
           } finally {
-            finish(bytes, usage, outcome)
+            try { finish(bytes, usage, outcome) } catch { log.warn('broker', 'relay: the call could not be recorded', { service: logId(req.service) }) } // never into the stream: the HTTP adapter prints its error
           }
         })(),
       }
@@ -518,7 +525,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
           return tokenRefusal(held.reason, req.service, req.service)
         }
         meta.who = held.who
-        if (deps.companyStopped?.(held.who.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。')
+        if (aiStopCovers(deps.aiStops(held.who), 'key-broker')) return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS)
         const r = await person.relay({ who: held.who, method: req.method, rawPath, query, headers: req.headers, body: req.body, signal: req.signal })
         meta.host = r.host
         meta.path = r.path
@@ -544,7 +551,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       const grant = checked.grant
       meta.grant = grant
       if (!builtin && !relay) return unknownService()
-      if (deps.companyStopped?.(grant.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', grant)
+      if (aiStopCovers(deps.aiStops(grant), 'key-broker')) return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS, grant)
       if (relay) {
         // The service's own header must carry this token (in its format) or be absent: anything else may be a real key.
         const own = req.headers.filter(([n]) => n === relay.header).map(([, v]) => relayCredentialOf(relay.format, v))
@@ -704,21 +711,22 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
       }
       headers['accept-encoding'] = 'identity'
       if (rewrittenLength !== null) headers['content-length'] = String(rewrittenLength)
-      if (relay) headers[relay.header] = relayCredentialValue(relay.format, secret)
-      else if (builtin?.credential === 'authorization') headers.authorization = `Bearer ${secret}`
-      else if (builtin) headers[builtin.credential] = secret
+      // The key goes in through the one function that writes down where (ports/opened-secret.ts, #1280).
+      const placed = relay ? withSecretHeader(headers, relay.header, secret, relay.format)
+        : builtin ? withSecretHeader(headers, builtin.credential, secret, builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}')
+          : { headers, secrets: noSecrets }
       query.delete('key')
       for (const [name, value] of [...query]) if (value.includes(token) || name.includes(token)) query.delete(name)
       const search = query.toString()
 
       // 4b. Decided again right before it is forwarded: reading the body and the key waited, and meanwhile the member
       // may have been taken off the key (所属, a group, by name), the token revoked, the key stopped or replaced, its
-      // limits narrowed (destinations, models, caps, read-only), or the company stopped. Only the same key, still the
+      // limits narrowed (destinations, models, caps, read-only), or the AI stopped (the company's or the member's own stop). Only the same key, still the
       // member's, within its limits now, to the same host, goes.
       const again = brokerTokens.validate(token, req.service)
       if (!again.ok) return tokenRefusal(again.reason, target.label, req.service)
       if (again.grant.keyId !== grant.keyId) return tokenRefusal('no-key', target.label, req.service)
-      if (deps.companyStopped?.(grant.companyId)) return jsonError(403, 'ACB_STOPPED', '管理者が AI の利用を一時停止しています。再開されるまで使えません。', grant)
+      if (aiStopCovers(deps.aiStops(grant), 'key-broker')) return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS, grant)
       const now = limits(again.grant, 'again', model, unreadable)
       if ('refusal' in now) return now.refusal
       if (now.host !== host) return jsonError(403, 'ACB_DESTINATION_NOT_ALLOWED', 'この鍵の送り先が変わりました。もう一度送ってください。', grant)
@@ -731,20 +739,28 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         host,
         method: req.method,
         path: `${basePath}${path.path}${search ? `?${search}` : ''}`,
-        headers,
-        credentialHeaders: relay ? [relay.header] : builtin ? [builtin.credential] : [],
+        headers: placed.headers,
+        secrets: placed.secrets,
         body: counted,
         allowPrivateHosts: keyBroker.internalHosts(grant.companyId),
         signal: AbortSignal.any([req.signal, timeout]),
         headersTimeoutMs: deps.headersTimeoutMs,
+        // The stop once more after the host was resolved, right before the request is created.
+        beforeRequest: () => (aiStopCovers(deps.aiStops(grant), 'key-broker') ? 'ai-stopped' : null),
       })
+      if (!result.ok && result.reason === 'stopped') {
+        // Nothing left ACB: the request counted for today's caps above is given back.
+        brokerKeys.addUsage(grant.companyId, grant.keyId, grant.userId, day, -1, 0)
+        meta.forwarded = false
+        return jsonError(403, 'ACB_STOPPED', AI_STOPPED_WORDS, grant)
+      }
       if (!result.ok) {
         if (tooLarge) return jsonError(413, 'ACB_TOO_LARGE', '送る内容が大きすぎます。', grant)
-        log.warn(`[broker] relay ${req.service}: upstream ${result.reason}`)
+        log.warn('broker', 'relay: upstream failed', { service: logId(req.service), reason: logCode(result.reason) })
         return upstreamFailure(result.reason, grant)
       }
       const res = result.response
-      if (res.viaPrivateAddress) log.warn(`[broker] relay ${req.service}: sent to an internal address (allowed by the company's exception for ${host})`)
+      if (res.viaPrivateAddress) log.warn('broker', 'relay: sent to an internal address (allowed by the company\'s exception for the host)', { service: logId(req.service), host: logId(host) })
 
       // 5. The answer: our own URLs for uploads / redirects to allowed hosts, nothing that holds the key.
       const relayUrl = (value: string): string | null => {
@@ -763,18 +779,18 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
         if (name === 'location' || name === 'x-goog-upload-url' || name === 'content-location') {
           const rewritten = relayUrl(value)
           if (rewritten && name === 'x-goog-upload-url') rememberUpload(rewritten, token)
-          if (rewritten && !rewritten.includes(secret)) out.push([name, rewritten])
+          if (rewritten && !holdsSecret(rewritten, secret)) out.push([name, rewritten])
           else if (name === 'location' && res.status >= 300 && res.status < 400) redirectRefused = true
           continue
         }
-        if (value.includes(secret) || value.includes(token)) continue
+        if (holdsSecret(value, secret) || value.includes(token)) continue
         out.push([name, value])
       }
       if (redirectRefused) return jsonError(502, 'ACB_REDIRECT_REFUSED', '送り先が、許可されていない場所への転送を返したため止めました。', grant)
 
       if (res.status >= 400) {
         const bytes = await readLimited(res.body, ERROR_BODY_LIMIT).catch(() => null)
-        const text = replaceAll(bytes ? new TextDecoder().decode(bytes) : '', [secret, token])
+        const text = replaceAll(hideSecret(bytes ? new TextDecoder().decode(bytes) : '', secret), [token])
         return { status: res.status, headers: out.filter(([n]) => n !== 'content-length'), body: new TextEncoder().encode(text), grant }
       }
       return { status: res.status, headers: out, body: res.body, grant }

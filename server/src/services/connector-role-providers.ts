@@ -124,10 +124,10 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
       if (!p.ok) return { ok: false, reason: 'unavailable' }
       return p.impl.senderAccount(companyId, userId)
     },
-    async send(companyId, userId, raw, options) {
+    async send(companyId, userId, mail, options) {
       const p = await pick(companyId, 'mail', 'send', 'mailSender')
       if (!p.ok) return { ok: false, kind: 'not-sent', reason: p.reason === 'none' ? 'no-connector' : 'choice-needed' }
-      return p.impl.send(companyId, userId, raw, options)
+      return p.impl.send(companyId, userId, mail, options)
     },
   }
 
@@ -145,10 +145,10 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
       if (!p.ok) return { ok: false, reason: 'unavailable' }
       return p.impl.replierAccount(companyId, userId)
     },
-    async reply(companyId, userId, ref, text) {
+    async reply(companyId, userId, reply, options) {
       const p = await pick(companyId, 'chat', 'reply', 'chatSender')
       if (!p.ok) return { ok: false, kind: 'not-sent', reason: p.reason === 'none' ? 'no-connector' : 'choice-needed' }
-      return p.impl.reply(companyId, userId, ref, text)
+      return p.impl.reply(companyId, userId, reply, options)
     },
   }
 

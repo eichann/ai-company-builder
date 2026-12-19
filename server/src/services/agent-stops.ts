@@ -29,7 +29,7 @@ import type { BrokerKeyRepository } from '../ports/key-broker'
 import type { MembershipRepository } from '../ports/memberships'
 import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { logError } from '../lib/error-log'
+import { logError, logCode, logId, logInfo } from '../lib/error-log'
 
 export const AGENT_STOP_FORBIDDEN = 'Only owners and admins can stop the AI'
 const HISTORY_LIMIT = 50
@@ -140,7 +140,7 @@ export function createAgentStopService(deps: AgentStopDeps) {
           id: ids.newId(), userId, tool, reason: reason.trim(),
           stoppedAt: clock.now(), stoppedBy: member.userId, releasedAt: null, releasedBy: null,
         })
-        console.log(`[agent-stop] ${member.companyId}: stop added (${userId === null ? 'everyone' : 'one member'}, ${tool ?? 'all'})`)
+        logInfo('agent-stop', 'stop added', { company: logId(member.companyId), who: logCode(userId === null ? 'everyone' : 'one-member'), tool: logCode(tool ?? 'all') })
         changed(member.companyId)
       }
       return ok(view(member.companyId))
@@ -154,23 +154,21 @@ export function createAgentStopService(deps: AgentStopDeps) {
       if (!row) return refuse('not-found', 'Stop not found')
       if (row.releasedAt === null) {
         agentStops.release(member.companyId, stopId, clock.now(), member.userId)
-        console.log(`[agent-stop] ${member.companyId}: stop released`)
+        logInfo('agent-stop', 'stop released', { company: logId(member.companyId) })
         changed(member.companyId)
       }
       return ok(view(member.companyId))
     },
 
-    /** The stop part of this member's policy: everyone's stops and their own, merged. */
-    policyFor(member: Member): AgentStopPolicy {
+    /**
+     * The stop part of this member's policy: everyone's stops and their own, merged. Every server path judges it with
+     * the one judgement (`shared/core/agent-stop.ts` `aiStopCovers`); nothing reads the stops another way.
+     */
+    policyFor(member: Pick<Member, 'companyId' | 'userId'>): AgentStopPolicy {
       const rows = agentStops.activeFor(member.companyId, member.userId)
       const all = rows.some(r => r.tool === null)
       const tools = AGENT_STOP_TOOL_KINDS.filter(kind => rows.some(r => r.tool === kind))
       return { all, tools }
-    },
-
-    /** A company-wide stop of the whole AI is in force (the key broker's relay refuses every call). */
-    companyStopped(companyId: string): boolean {
-      return agentStops.active(companyId).some(r => r.userId === null && r.tool === null)
     },
 
     /** The member's app said it follows the stop (X-ACB-Agent-Stop), with its build. */

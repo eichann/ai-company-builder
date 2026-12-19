@@ -978,7 +978,7 @@ describe('recovering from a failed write: the site refused it; the person answer
     } finally {
       console.warn = was
     }
-    expect(warned).toEqual([`[browser-frames] run ${run.runId} write 1: a report "done" contradicts the person's answer "not_done"; kept as answered`])
+    expect(warned).toEqual([`[browser-frames] a write's report contradicts the person's answer; kept as answered run=${run.runId} write=1 report=done answer=not_done`])
     expect(value(frames.get(alice, run.runId)).writes[0].state).toBe('unknown')
   })
 
@@ -1042,7 +1042,7 @@ describe('recovering from a failed write: the site refused it; the person answer
       console.warn = was
     }
     expect(orphaned.prepare('SELECT run_id FROM browser_frame_writes').all()).toEqual([{ run_id: 'bf_gone' }])
-    expect(warned).toContain('[db] browser_frame_writes: 1 row(s) without their parent kept as they were')
+    expect(warned).toContain('[db] rows without their parent kept as they were table=browser_frame_writes rows=1')
     expect(orphaned.pragma('foreign_keys', { simple: true })).toBe(1)
     // The upgraded tables take the new words and keep the old rules.
     before.prepare("UPDATE browser_frame_writes SET state = 'refused'").run()

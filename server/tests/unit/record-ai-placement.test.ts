@@ -393,7 +393,7 @@ describe('a private folder\'s name is never confirmed by the answer (audit B-M1)
   })
 })
 
-describe('what the AI makes from a message that came in is the member’s own (F02, owner decisions #712 and 2026-12-13)', () => {
+describe('来た連絡から AI が作る物は、その人だけの物（#1270 F02）— what the AI makes from a message that came in is the member’s own (F02, owner decisions #712 and 2026-12-13)', () => {
   const writer = () => createServiceRecordWriter({
     companyData: source, transactions: sqliteTransactions(conn), clock: { now: () => TS, nowMs: () => 0 },
     ids: { newId: () => 'x', newToken: () => Math.random().toString(16).slice(2).padEnd(16, '0') },

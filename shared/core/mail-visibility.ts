@@ -1,7 +1,8 @@
+// これを外すと起きる事故：送ったメールへの返事の中身が、届いていない人にまで見える（#1270）
 /**
  * Who reads a mail that was sent (owner decision 2026-12-13; outbound-mail.md "Who reads a sent mail"): a per-company
- * setting, the one copy of its rule. The server applies it at read time on every road (approval-access.ts
- * `concernedReadingOf`), so a change applies to every mail already sent at once; the admin screen shows the choices
+ * setting, the one copy of its rule. The server applies it at read time on every road (mail-reading.ts
+ * `mailReadingOf`), so a change applies to every mail already sent at once; the admin screen shows the choices
  * and asks before widening.
  *
  * - `place` (A 「案件のメンバー全員」): read at its place, as before the setting existed.

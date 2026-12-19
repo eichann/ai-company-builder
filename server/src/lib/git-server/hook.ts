@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'f
 import { createRequire } from 'module'
 import { basename, dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
-import { logError } from '../error-log'
+import { logError, logId } from '../error-log'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -59,7 +59,7 @@ export function installPreReceiveHook(repoPath: string, options: RenderHookOptio
     chmodSync(hookDest, 0o755)
     return true
   } catch (error) {
-    logError('git-server', 'failed to install the pre-receive hook', error, { repository: basename(repoPath) })
+    logError('git-server', 'failed to install the pre-receive hook', error, { repository: logId(basename(repoPath)) })
     return false
   }
 }

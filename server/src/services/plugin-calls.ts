@@ -16,7 +16,8 @@
 import { CALL_CURSOR_RE, CALL_TEXT_INPUT_MAX, keepDeclared, citeLink, pointersOf, type CallResultState, type KeptEntry, type PluginCall, type PluginCallRequest, type PluginCallListing, type PluginCalling } from '../../shared/core/plugins'
 import type { PluginDataField, PluginReturn } from '../../shared/core/plugin-declaration'
 import type { AiRunFailureClass } from '../../shared/core/ai-runs'
-import type { AgentStopPolicy, AgentStopToolKind } from '../../shared/types/agent-stop'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
+import { aiStopCovers } from '../../shared/core/agent-stop'
 import type { PluginAccessLogEntry, PluginCallAnswer, PluginCallFailureDetails, PluginPacedCount } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -30,6 +31,7 @@ import type { ActivePlugin, PluginService } from './plugins'
 import { PLUGINS_FORBIDDEN, PLUGIN_NOT_FOUND } from './plugin-service-common'
 import { PROCEDURE_UNAVAILABLE } from './procedure-refusals'
 import { RECORDS_DISABLED } from './records'
+import { logCode, logId, logWarn } from '../lib/error-log'
 
 export const ACCESS_LOG_RETENTION_DAYS = 365
 const ACCESS_LOG_LIMIT = 200
@@ -45,8 +47,6 @@ const ACTOR_PREFIX = 'acb_member_'
 const MEMBER_SHARE = 4
 /** The same pace when the declaration names none. */
 const DEFAULT_PER_MINUTE = 60
-/** The tool kinds whose stop ends a read: this is the AI reaching a service outside, over the web. */
-const STOPPED_BY: readonly AgentStopToolKind[] = ['mcp-external', 'web']
 
 type Part = 'page' | 'list' | 'search' | null
 export type CallActor = OperationActor
@@ -160,7 +160,7 @@ function accountUnreadableText(d: PluginCallFailureDetails): string {
 
 /** One line for a failed call: ids and fixed words only (the details above), never what was read or sent. */
 function logFailure(companyId: string, pluginId: string, d: PluginCallFailureDetails) {
-  console.warn(`[plugins] ${d.reason} failed: company=${companyId} plugin=${pluginId} kind=${d.kind} status=${d.status ?? '-'} cause=${d.cause}`)
+  logWarn('plugins', 'a call failed', { stage: logCode(d.reason), company: logId(companyId), plugin: logId(pluginId), kind: logCode(d.kind), status: d.status ?? null, cause: logCode(d.cause) })
 }
 
 /** An entry without the fields its rules declare sensitive, lists' entries too (a work's reads: owner decision D3). */
@@ -204,8 +204,7 @@ export function createPluginCalls(deps: PluginCallDeps) {
   /** The AI's stops, as a reason: the whole AI (company or member) or a tool kind that covers this read. */
   function aiStop(member: Member, actor: CallActor): string | null {
     if (actor.kind !== 'ai') return null
-    const stops = deps.aiStops(member)
-    return stops.all || stops.tools.some(t => STOPPED_BY.includes(t)) ? 'ai-stopped' : null
+    return aiStopCovers(deps.aiStops(member), 'connector-read') ? 'ai-stopped' : null
   }
 
   /**

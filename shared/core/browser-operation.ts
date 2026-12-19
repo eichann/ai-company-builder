@@ -16,6 +16,7 @@
  */
 import type { AgentSandboxMode } from './agent-sandbox'
 import { normalizeSandboxDomain } from './agent-sandbox'
+import { aiStopCovers } from './agent-stop'
 
 /** - `read`: 見るだけ, - `write`: 入力・保存まで, - `delete`: 削除も. */
 export type BrowserOperationLevel = 'read' | 'write' | 'delete'
@@ -201,10 +202,10 @@ export function browserLoginStorage(sandboxMode: AgentSandboxMode, personLevel: 
 
 /**
  * The AI's operation of a site stops with the emergency stop of the whole AI and with a stop of
- * the `web` or `mcp-external` kind (it reaches a service outside, as a connector's read does).
- * Undefined (never received) stops nothing, as everywhere else (agent-stop.md). One rule for the
- * app's window and runner and the server's plans (agent-browser.md).
+ * the `web` or `mcp-external` kind (it reaches a service outside, as a connector's read does):
+ * the path `browser` of the one judgement (agent-stop.ts). Undefined (never received) stops nothing.
+ * One rule for the app's window and runner and the server's plans.
  */
 export function browserAiStopped(stop: { all: boolean; tools: readonly string[] } | undefined): boolean {
-  return !!stop && (stop.all || stop.tools.includes('web') || stop.tools.includes('mcp-external'))
+  return aiStopCovers(stop, 'browser')
 }

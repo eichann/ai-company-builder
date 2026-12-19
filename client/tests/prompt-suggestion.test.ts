@@ -125,7 +125,7 @@ test('Claude Code: suggestions requested only when the chat can show them; null 
   const connection = createClaudeConnection({ getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', getShellEnv: () => ({}) }, factory)
   connection.createChatModel({})
   assert.equal(options.promptSuggestions, undefined)
-  assert.equal(options.onQueryCreated, undefined)
+  // (onQueryCreated itself is always there: the sub-agent slots read every query, subagents.test.ts.)
   const seen: (string | null)[] = []
   connection.createChatModel({ appSessionId: 'chat-a', onPromptSuggestion: value => seen.push(value) })
   assert.equal(options.promptSuggestions, true)

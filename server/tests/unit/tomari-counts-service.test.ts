@@ -25,7 +25,7 @@ import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { createWorkSwitches, type WorkSwitches } from '../../src/services/work-switches'
-import { BAD_TOMARI_COUNTS, createTomariCountService, TOMARI_COUNT_DAY_CLOSED, TOMARI_COUNTS_FORBIDDEN, TOMARI_OFF, type TomariCountService } from '../../src/services/tomari-counts'
+import { BAD_TOMARI_COUNTS, createTomariCountService, TOMARI_COUNT_DAY_CLOSED, TOMARI_COUNTS_FORBIDDEN, TOMARI_COUNTS_NOT_TAKEN, type TomariCountService } from '../../src/services/tomari-counts'
 import type { Member } from '../../src/services/access'
 import { DEFAULT_TASK_SETTINGS } from '../../../shared/core/task-settings'
 import { TOMARI_COUNT_FAMILIES, TOMARI_COUNT_MAX, TOMARI_COUNT_METRICS, tomariReportDays, tomariShownDays } from '../../../shared/core/tomari-counts'
@@ -69,7 +69,7 @@ beforeEach(async () => {
   }
   switches = createWorkSwitches({ ...shared, settingsOf: () => DEFAULT_TASK_SETTINGS })
   // As composition.ts: とまり comes with the member's own 「気づき」.
-  tomari = createTomariCountService({ ...shared, tomariOn: (co, userId) => switches.isOn(co, userId, 'insights'), timeZoneOf: () => 'Asia/Tokyo' })
+  tomari = createTomariCountService({ ...shared, countsTaken: (co, userId) => switches.isOn(co, userId, 'insights'), timeZoneOf: () => 'Asia/Tokyo' })
   for (const co of ['a', 'b']) for (const u of Object.keys(ROLES[co])) ok(await switches.set(m(u, co), { switch: 'insights', on: true }))
 })
 
@@ -255,7 +255,19 @@ describe('who reads, who reports', () => {
 
   it('the member’s 「気づき」 off: refused, nothing written', async () => {
     ok(await switches.set(m('u-1'), { switch: 'insights', on: false }))
-    expect(report('u-1', DAY, { spoke: 1 })).toEqual({ ok: false, kind: 'conflict', body: TOMARI_OFF })
+    expect(report('u-1', DAY, { spoke: 1 })).toEqual({ ok: false, kind: 'conflict', body: TOMARI_COUNTS_NOT_TAKEN })
+    // M06 (audit 12-17): とまり itself is not off for them (its own switch is on their PC): the words never say so.
+    expect(TOMARI_COUNTS_NOT_TAKEN.error).not.toMatch(/とまりはいまオフ/)
+    expect(raw()).toEqual([])
+  })
+
+  it('「気づきを出す」がオフの人の数は受け取らず、とまりがオフだとは言わない（とまりのスイッチはその人の PC にあり、サーバーには見えない）', async () => {
+    ok(await switches.set(m('u-1'), { switch: 'insights', on: false }))
+    const refused = report('u-1', DAY, { spoke: 1 })
+    expect(refused).toMatchObject({ ok: false, kind: 'conflict' })
+    expect(TOMARI_COUNTS_NOT_TAKEN.code).toBe('TOMARI_COUNTS_NOT_TAKEN')
+    expect(TOMARI_COUNTS_NOT_TAKEN.error).toContain('「気づきを出す」がオンの人からだけ受け取ります')
+    expect(TOMARI_COUNTS_NOT_TAKEN.error).not.toMatch(/とまり(は|が)[^。]*オフ/)
     expect(raw()).toEqual([])
   })
 })

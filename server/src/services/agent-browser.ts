@@ -30,6 +30,7 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { Transactions } from '../ports/transactions'
 import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
+import { logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export const AGENT_BROWSER_FORBIDDEN = 'Only owners and admins can manage browser operation'
 const HISTORY_LIMIT = 20
@@ -47,7 +48,7 @@ export interface AgentBrowserDeps {
    * (agent-browser.md "Who may use a site").
    */
   writeNoLongerAllowed?: (companyId: string, hosts: string[]) => void
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** The hosts of `before` on which `after` no longer allows writing (removed, or lowered below 入力・保存まで). */
@@ -72,7 +73,7 @@ const isMode = (value: unknown): value is BrowserOperationMode => (BROWSER_OPERA
 
 export function createAgentBrowserService(deps: AgentBrowserDeps) {
   const { agentBrowser, memberships, accounts, clock, ids } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   /** The stored setting, re-validated (a row that no longer validates falls back to the defaults). */
   function settingsOf(companyId: string): { settings: BrowserOperationSettings; updatedAt: string | null; updatedBy: string | null } {
@@ -82,7 +83,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     try { parsed = JSON.parse(stored.settings) } catch { parsed = null }
     const result = parseBrowserOperationSettings(parsed)
     if ('error' in result) {
-      log.warn(`[agent-browser] stored setting for ${companyId} is invalid; using the defaults`)
+      log.warn('agent-browser', 'stored setting is invalid; using the defaults', { company: logId(companyId) })
       return { settings: defaults(), updatedAt: stored.updatedAt, updatedBy: stored.updatedBy }
     }
     return { settings: result.value, updatedAt: stored.updatedAt, updatedBy: stored.updatedBy }
@@ -118,9 +119,9 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
       if (assetHosts.length !== row.assetHosts.length || loginHelpers.length !== row.loginHelpers.length) narrowed += 1
       return { ...row, assetHosts, scriptHosts, loginHelpers }
     })
-    if (narrowed > 0) log.warn(`[agent-browser] ${narrowed} domain setting(s) for ${companyId} named a host now registered as a domain; taken out`)
+    if (narrowed > 0) log.warn('agent-browser', 'domain settings named a host now registered as a domain; taken out', { count: narrowed, company: logId(companyId) })
     const { valid, dropped } = validBrowserSiteParts(rows, operated)
-    if (dropped > 0) log.warn(`[agent-browser] ${dropped} stored domain setting(s) for ${companyId} no longer valid; left out`)
+    if (dropped > 0) log.warn('agent-browser', 'stored domain settings no longer valid; left out', { count: dropped, company: logId(companyId) })
     return valid
   }
 

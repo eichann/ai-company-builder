@@ -20,6 +20,8 @@
  * - a decision is a server record: nothing is committed, the same key
  *   records once, and a file claiming `type: decision` stays an ordinary
  *   file (reported, not indexed).
+ * - a type a migration retired (the run table, read through composition.ts) takes no new definition from a
+ *   push, even an additive one: the index reports `retired_type` and keeps the version in force.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { execFileSync, spawn, spawnSync } from 'child_process'
@@ -384,5 +386,36 @@ ${labels ? `state_labels: ${labels}\n` : ''}final: [held, cancelled]
     const after = (await api('u-owner', 'GET', `/item/${id}`)).body.data?.record as Record<string, unknown>
     expect(after).toMatchObject({ version: 2, fields: { exception: false } })
     expect(after.exceptionNotice).toBeUndefined()
+  })
+
+  it('a type a migration retired takes no new definition from a push (retired_type), even an additive one; a rollback opens it', async () => {
+    resetToRemote()
+    const COHORT = (version: number, extra = '') => `---\nlabel: 期\nversion: ${version}\nstorage: server\nfields:\n  starts_on: { label: 開始日, kind: date, source: server }\n${extra}states: [open, closed]\n---\n`
+    write('.acb/types/cohort.md', COHORT(1))
+    commit('a cohort type')
+    expect(pushAs('owner').ok).toBe(true)
+    await services.records.refreshIndex(owner)
+    const { db } = await import('../../src/db')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const book = sqliteCompanyData(db).forCompany(CO).recordMigrations
+    const at = new Date().toISOString()
+    expect(book.startRun({ id: 'mig.cohort', oldType: 'cohort', newTypes: ['cohort_v2'], state: 'switching', packageFingerprint: 'sha256:x', oldIds: [], approvedBy: 'u-owner', approvedAt: at, startedAt: at, updatedAt: at })).toBe(true)
+    book.setRunState('mig.cohort', 'switching', 'done', at)
+    write('.acb/types/cohort.md', COHORT(2, '  memo: { label: メモ, kind: text, source: server }\n'))
+    commit('add a field to the retired type')
+    // The push checker does not know the runs: the push lands, the index refuses it.
+    expect(pushAs('owner').ok).toBe(true)
+    await services.records.refreshIndex(owner)
+    const versionsOf = async () => ((await api('u-owner', 'GET', '/types')).body.data?.types as Array<{ definition: { name: string }; versions: number[] }>)
+      .find(t => t.definition.name === 'cohort')?.versions
+    expect(await versionsOf()).toEqual([1])
+    expect((await api('u-owner', 'GET', '/problems')).body.data?.problems).toContainEqual(expect.objectContaining({ path: '.acb/types/cohort.md', kind: 'retired_type' }))
+    book.setRunState('mig.cohort', 'done', 'rolled_back', new Date().toISOString())
+    write('.acb/types/cohort.md', COHORT(3, '  memo: { label: メモ, kind: text, source: server }\n'))
+    commit('again after the rollback')
+    expect(pushAs('owner').ok).toBe(true)
+    await services.records.refreshIndex(owner)
+    expect(await versionsOf()).toEqual([1, 3])
+    resetToRemote()
   })
 })

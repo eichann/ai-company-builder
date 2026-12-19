@@ -50,7 +50,7 @@ test('progress summaries and the SDK message tap are on only when the chat serve
   const { connection, read } = capture()
   connection.createChatModel({ workingDirectory: '/project' })
   assert.equal(read().options.agentProgressSummaries, undefined)
-  assert.equal(read().options.onQueryCreated, undefined)
+  // (onQueryCreated itself is always there: the sub-agent slots read every query, subagents.test.ts.)
   const events: unknown[] = []
   connection.createChatModel({ workingDirectory: '/project', onEvent: event => events.push(event) })
   assert.equal(read().options.agentProgressSummaries, true)
