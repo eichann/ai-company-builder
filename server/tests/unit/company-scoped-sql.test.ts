@@ -251,6 +251,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   outside_works: ['adapters/sqlite/outside-works.ts'],
   outside_poll_cursors: ['adapters/sqlite/webhooks.ts'],
   outside_poll_runs: ['adapters/sqlite/webhooks.ts'],
+  // An event's state has one owner (structure scan 2026-12-18 §1): outside works mark it through the webhooks port.
+  outside_events: ['adapters/sqlite/webhooks.ts'],
   outside_work_writes: ['adapters/sqlite/outside-works.ts'],
   outside_work_routes: ['adapters/sqlite/outside-works.ts'],
   // The ids a work's later reads may take (outside-works.md "Reads around a work").
