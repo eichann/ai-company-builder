@@ -10,6 +10,11 @@
  */
 import { createHash } from 'crypto'
 
+/** Lower-case hex sha256 of bytes (a mail's file, checked against the version that names it). */
+export function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
 export function hashCanonical(text: string): string {
   return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
 }
