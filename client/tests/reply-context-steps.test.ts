@@ -10,6 +10,8 @@ import { AI_TURN_STEPS } from '../shared/ai-turn-steps/registry'
 import { aiTurnRouteAllowed, matchAiRoute } from '../../shared/core/ai-turn-routes'
 import { DEFAULT_FEATURES } from '../../shared/core/features'
 import { REPLY_CONTEXT_TOOL, MAIL_ACTION_TOOLS } from '../electron/records/tools'
+import { readMailDraft } from '../shared/outbound-mail'
+import { basisLine, basisNeedsCare } from '../../shared/core/reply-context'
 
 const DRAFTS = ['mail_draft_create', 'mail_draft_update']
 const idFor = (step: { recordId: RegExp }) => ['interaction', 'reply_request', 'task', 'meeting'].map(t => `${t}-abcdef12`).find(id => step.recordId.test(id))!
@@ -51,4 +53,24 @@ test('調べたことは下書きと一緒にサーバーへ渡る（本文と�
     assert.equal((req.body as Record<string, unknown>).body, 'はい。', tool.name)
     assert.equal(tool.schema.safeParse({ ...base, basis: { sources: ['x'] } }).success, false, tool.name)
   }
+})
+
+test('カードの一行は、サーバーが言った調べたことだけから作る（形の崩れたものは出さない） — the card\'s line from the server\'s basis only', () => {
+  const base = {
+    id: 'outbound_message-abcdef12', state: 'draft', version: 1, hash: `sha256:${'a'.repeat(64)}`, channel: 'email', interactionId: null, from: 'sato@div.example',
+    to: [], cc: [], subject: 's', body: 'b', linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '',
+  }
+  const good = { lookedUp: true, sources: [{ id: 'task-abcdef12', kind: 'task', title: '資料を送る' }], unconfirmed: ['日程'], leftOut: [] }
+  const shown = readMailDraft({ ...base, basis: good })?.basis
+  assert.ok(shown)
+  assert.equal(basisLine(shown), '調べたこと：やること1　確かめられなかったこと1')
+  assert.equal(basisNeedsCare(shown), true)
+  for (const bad of [{ ...good, sources: [{ id: 'task-abcdef12', kind: 'secret', title: 'x' }] }, { ...good, unconfirmed: 'x' }, { ...good, lookedUp: 'yes' }, 'x']) {
+    assert.equal(readMailDraft({ ...base, basis: bad })?.basis, undefined, JSON.stringify(bad))
+  }
+  // An AI draft written without looking anything up says so, in the attention colour.
+  const none = { lookedUp: false, sources: [], unconfirmed: [], leftOut: [] }
+  assert.match(basisLine(none), /調べずに書きました/)
+  assert.equal(basisNeedsCare(none), true)
+  assert.equal(basisNeedsCare({ ...none, lookedUp: true }), false)
 })
