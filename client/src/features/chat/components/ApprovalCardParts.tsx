@@ -6,12 +6,7 @@ import { Button, StatusBadge } from '../../../shared/ui/primitives'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf, percentText } from '../../../../shared/approvals'
 import type { ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
-import { basisSummary } from '../approvalCard'
-import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../../shared/core/calendar'
-import { companyDateText } from '../../../../../shared/core/company-day'
-
-/** The day of a moment, as the company counts it (the app is not told the company's zone yet: Japan, as the server). */
-export const dayText = (at: string) => companyDateText(at, DEFAULT_COMPANY_TIME_ZONE)
+import { basisSummary, dayText } from '../approvalCard'
 
 /** ① What changes, large: the value before struck through, the value after, and the change in percent. */
 export function ChangeSection({ view }: { view: ApprovalView }) {

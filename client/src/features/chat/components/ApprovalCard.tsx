@@ -9,11 +9,11 @@ import { approveApproval, getApproval, placeAskedSkill, sameAsApproval, sendBack
 import { useAppStore } from '../../../stores/appStore'
 import { SKILL_PLACED } from '../../../../shared/skill-asks'
 import { putApproval } from '../approvalStore'
-import { answerHint, pressFinished, type ApprovalPress } from '../approvalCard'
+import { answerHint, dayText, pressFinished, type ApprovalPress } from '../approvalCard'
 import { useApproval } from '../hooks/useApproval'
 import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
-import { BasisFolds, ChangeSection, dayText, DuplicateCheck } from './ApprovalCardParts'
+import { BasisFolds, ChangeSection, DuplicateCheck } from './ApprovalCardParts'
 import { SkillShareContent } from './ApprovalSkillParts'
 
 /** What the card says when a press's answer did not come (it never says 「開き直すと分かります」). */
