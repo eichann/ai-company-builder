@@ -98,7 +98,7 @@ export function createMigrationReading(deps: { companyData: CompanyDataSource; r
     for (const [name, value] of Object.entries(fields)) {
       const f = Object.prototype.hasOwnProperty.call(def.fields, name) ? def.fields[name] : undefined
       if (!f) return null
-      const v = checkValue(f.kind, value, f.options, isMember(companyId))
+      const v = checkValue(f, value, isMember(companyId))
       if (v !== null && typeof v === 'object') return null
       if (v !== null) out[name] = v
     }

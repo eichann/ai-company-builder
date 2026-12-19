@@ -9,6 +9,7 @@ import {
 } from '../../../shared/after-meeting'
 import { outsideTitle, OUTSIDE_TITLE_NOTE } from '../../../../shared/core/outside-text'
 import { SET_WATCH_CLOSE_DATE, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, isDayValue, normalizeSetItemValue, setItemValueKind } from '../../../shared/ai-turn-steps/set-watch'
+import { parseYearMonth, parseYen, yearMonthOf, yearMonthText, yenText } from '../../../../shared/core/money'
 import { BUNDLE_PROPOSAL_TOOL_NAME } from '../../../shared/minutes-app'
 /** The outside system's stored write target and its name on this card (set-watch.ts: one place each). */
 export { SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET }
@@ -97,8 +98,8 @@ function numberText(n: number): string {
 }
 
 function monthText(month: string): string {
-  const m = /^(\d{4})-(\d{2})$/.exec(month)
-  return m ? `${m[1]}年${Number(m[2])}月` : month || '（月なし）'
+  const m = parseYearMonth(month)
+  return m ? yearMonthText(m) : month || '（月なし）'
 }
 
 /** What kind of editor an item's value takes: its item's kind first (set-watch.ts `setItemValueKind`), then the value's shape. */
@@ -123,12 +124,15 @@ export function valueProblem(v: SetUpdateValue, of?: Pick<DraftItem, '書き先'
   const kind = of ? setItemValueKind(of.書き先, of.項目) : 'any'
   if (kind === 'day') return isDayValue(v) ? null : '日付を選んでください。'
   if (kind === 'money' && typeof v !== 'number') return `金額は数字で入れてください（いまの値「${shown(v)}」は数字として読めません）。`
+  if (kind === 'money' && parseYen(v) === null) return Number.isFinite(v) ? '金額は円の整数で入れてください。' : '数字を入れてください。'
   if (kind === 'months' && !Array.isArray(v)) return `計上月は月と金額の組で入れてください（いまの値「${shown(v)}」は月と金額として読めません）。`
   if (kind === 'text' && typeof v !== 'string') return `文で入れてください（いまの値「${shown(v)}」は文ではありません）。`
   if (typeof v === 'number') return Number.isFinite(v) ? null : '数字を入れてください。'
   if (typeof v === 'string') return v.trim().length === 0 ? '値を入れてください。' : v.length > 2000 ? '2000字までにしてください。' : null
   if (v.length === 0) return '計上月を1つ以上入れてください。'
-  return v.every(x => /^\d{4}-(0[1-9]|1[0-2])$/.test(x.月) && Number.isFinite(x.金額)) ? null : '月と金額を入れてください。'
+  // 計上月 of the outside system: whole yen each; a coefficient sheet line keeps any number.
+  const amountOk = (n: number) => (kind === 'months' ? parseYen(n) !== null : Number.isFinite(n))
+  return v.every(x => parseYearMonth(x.月) !== null && amountOk(x.金額)) ? null : kind === 'months' && v.every(x => Number.isFinite(x.金額)) ? '金額は円の整数で入れてください。' : '月と金額を入れてください。'
 }
 
 function isCloseDate(d: Pick<DraftItem, '書き先' | '項目'>): boolean {
@@ -152,13 +156,14 @@ export function addedItem(items: readonly DraftItem[], target: UpdateTarget, dea
   if (target === SET_WATCH_OUTSIDE_TARGET && !(SET_WATCH_OUTSIDE_ITEMS as readonly string[]).includes(項目)) return { problem: `${SET_WATCH_OUTSIDE_LABEL} の項目から選んでください。` }
   const key = itemKey({ 書き先: target, 取引, 項目 })
   if (items.some(i => i.key === key)) return { problem: '同じ取引の同じ項目が、もうあります。' }
-  const 値: SetUpdateValue = 項目 === '金額' ? 0 : 項目 === '計上月' ? [{ 月: thisMonth(), 金額: 0 }] : ''
+  const kind = setItemValueKind(target, 項目)
+  const 値: SetUpdateValue = kind === 'money' ? 0 : kind === 'months' ? [{ 月: thisMonth(), 金額: 0 }] : ''
   return { key, 書き先: target, 取引, 項目, 値, proposed: null, on: true, shareReason: false, shareQuote: false }
 }
 
 function thisMonth(): string {
   const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  return yearMonthOf(d.getFullYear(), d.getMonth() + 1) ?? ''
 }
 
 /** The id of one press (`a-` apply, `u-` undo): the consultation writes it on each result, so its answer is told apart. */
@@ -225,9 +230,14 @@ export function createSkipped(d: Pick<DraftItem, '書き先' | '取引' | '項�
   return d.書き先 === SET_WATCH_OUTSIDE_TARGET && d.項目 === CREATE_DEAL_ITEM && typeof picks[d.取引] === 'string'
 }
 
+function amountText(n: number): string {
+  const y = parseYen(n)
+  return y !== null ? yenText(y) : `${n.toLocaleString('ja-JP')}円`
+}
+
 /** One line of a 案件 as the card and the last check show it (title, 担当, 確度, 金額). */
 export function dealLine(x: DealChoice): string {
-  const parts = [x.assignee ? `担当：${x.assignee}` : null, x.confidence ? `確度：${x.confidence}` : null, x.amount !== null ? `金額：${x.amount.toLocaleString('ja-JP')}円` : null]
+  const parts = [x.assignee ? `担当：${x.assignee}` : null, x.confidence ? `確度：${x.confidence}` : null, x.amount !== null ? `金額：${amountText(x.amount)}` : null]
   return parts.filter(Boolean).join('・')
 }
 

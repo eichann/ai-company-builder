@@ -76,7 +76,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       for (const [name, value] of Object.entries(input.fields)) {
         const f = def.fields[name]
         if (!f || f.source !== 'server') { problems.push(`欄「${name}」は型にありません`); continue }
-        const v = checkValue(f.kind, value, f.options, id => deps.isMember(companyId, id))
+        const v = checkValue(f, value, id => deps.isMember(companyId, id))
         if (v !== null && typeof v === 'object') { problems.push(`欄「${name}」: ${v.error}`); continue }
         fields[name] = v
       }

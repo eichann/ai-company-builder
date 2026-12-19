@@ -164,7 +164,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       if (!f || f.source !== 'server') return refuse('bad-value', name)
       // Money is written only through an approval request (records.md "Money"): a move never fills it.
       if (f.money) return refuse('bad-value', name)
-      const v = checkValue(f.kind, value, f.options, id => deps.isMember(companyId, id))
+      const v = checkValue(f, value, id => deps.isMember(companyId, id))
       if (v !== null && typeof v === 'object') return refuse('bad-value', name)
       fields[name] = v
     }

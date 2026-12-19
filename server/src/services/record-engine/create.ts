@@ -363,7 +363,7 @@ export function creating(ctx: EngineContext) {
         if (def.name === 'task' && name === TASK_KIND_FIELD) return bad(`${name} is set by the server`, 'BAD_VALUE')
         // Money (`money: true`) is written only through an approval request (plugins.md "Money"), never by a create.
         if (f.money) return bad(`「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
-        const v = checkValue(f.kind, value, f.options, isMember)
+        const v = checkValue(f, value, isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
         fields[name] = v
       }

@@ -220,6 +220,22 @@ test('H10 金額は数だけを反映し、数でない文字は理由を言っ�
   assert.equal(edited(again), false)
 })
 
+test('外の仕組みの金額と計上月の金額は円（整数）だけを反映する：端数の数は理由を言って反映しない（#1268）— the item\'s kind comes from its definition, not from a spelled name', () => {
+  const at = (項目: string, 値: SetUpdateItem['値']): DraftItem => ({ key: 'k', 書き先: 'hubspot', 取引: '123', 項目, 値, proposed: null, on: true, shareReason: false, shareQuote: false })
+  for (const d of [at('金額', 1000.5), at('計上月', [{ 月: '2027-12', 金額: 0.5 }])]) {
+    assert.match(valueProblem(d.値, d) ?? '', /円の整数/, `${d.項目}: says it must be whole yen`)
+    assert.deepEqual(itemsToApply([d], statusOf(EMPTY_MARK)), [], `${d.項目}: never handed on`)
+  }
+  for (const d of [at('金額', 1500000), at('計上月', [{ 月: '2027-12', 金額: 300000 }])]) assert.equal(itemsToApply([d], statusOf(EMPTY_MARK)).length, 1, d.項目)
+  // An item the member adds starts with a value of its kind (whole yen 0; this month with its year and 0 yen).
+  const money = addedItem([], 'hubspot', '123', '金額')
+  assert.ok(!('problem' in money) && money.値 === 0)
+  const months = addedItem([], 'hubspot', '123', '計上月')
+  assert.ok(!('problem' in months) && Array.isArray(months.値) && /^\d{4}-(0[1-9]|1[0-2])$/.test(months.値[0].月) && months.値[0].金額 === 0)
+  // A month with no year is never shown as if it had one.
+  assert.equal(valueText([{ 月: '12', 金額: 1 }]), '12 1')
+})
+
 test('H11 月を出す所はどこも年まで出す：2027年12月と2028年1月を見分けられる（#1268）— every place that shows a month shows its year and every digit, as it will be written', () => {
   // The card, the AI's value beside an edit, the last check before an apply and the coefficient sheet's undo read this one line.
   assert.equal(valueText([{ 月: '2027-12', 金額: 300000 }, { 月: '2028-01', 金額: 1200 }]), '2027年12月 300,000・2028年1月 1,200')

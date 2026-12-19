@@ -92,3 +92,30 @@ describe('a money field mirrored from the outside system', () => {
     if (updated.ok) expect(updated.entry?.changes).toEqual([{ field: 'amount', before: 1000000, after: 1200000 }])
   })
 })
+
+describe('お金の欄は円（整数の数）だけ（#1268 H10）', () => {
+  const receipt = {
+    plugin: 'sample-sales', pluginVersion: '0.1.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: '1',
+    object: 'deal', externalId: '1000000002', externalUpdatedAt: null, operationId: null, kind: 'observed' as const,
+  }
+  const mirror = (amount: unknown) => external.apply('a', {
+    recordId: null, type: 'deal', folder: null, title: '案件B', fields: { amount: amount as number }, links: {}, action: 'sample-sales.import', source: 'sample-sales', receipt,
+  })
+
+  it('文字の金額（"100000"）や端数（1000.5）は、お金の欄に入らず、欄の名前だけを挙げて知らせる', () => {
+    for (const amount of ['100000', '30万円', 1000.5]) {
+      const r = mirror(amount)
+      expect(r, String(amount)).toMatchObject({ ok: true })
+      if (!r.ok) continue
+      expect(r.problems.join(''), String(amount)).toContain('amount')
+      expect(r.entry?.changes ?? [], String(amount)).not.toContainEqual(expect.objectContaining({ field: 'amount' }))
+    }
+  })
+
+  it('整数の円は、そのまま入る（値引きの負の金額も）', () => {
+    for (const amount of [0, 1500000, -20000]) {
+      const r = mirror(amount)
+      expect(r, String(amount)).toMatchObject({ ok: true, problems: [] })
+    }
+  })
+})

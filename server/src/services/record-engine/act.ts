@@ -461,7 +461,7 @@ export function acting(ctx: EngineContext) {
           nextTitle = t.title
           continue
         }
-        const v = checkValue(kind, rawArgs[name], def.fields[name]?.options, isMember)
+        const v = checkValue({ ...def.fields[name], kind }, rawArgs[name], isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
         args[name] = v
       }
