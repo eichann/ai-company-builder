@@ -55,7 +55,7 @@ const FRAME_SHAPE = /^\s+at (?:[^()]{1,200} \()?(?:node:|file:\/\/|\/|[A-Za-z]:\
 // The one place the app makes a LogSafeText. The guardrail knows the name from the server's gate
 // (shared/guardrails/gates.mjs lists server/src/lib/error-log.ts), so a cast anywhere else in the app is
 // refused too; this file is to be listed there as the app's gate (left for after that file's split).
-// eslint-disable-next-line guardrails/no-cast-into-guarded-type
+// eslint-disable-next-line guardrails/no-cast-into-guarded-type -- 理由: the app's one maker of LogSafeText until this file is registered as a gate 期限: 2027-03-19 承認: 未
 const checked = (s: string) => s as LogSafeText
 
 /** An id (a uuid, a session id, a version, a timestamp): letters, digits and `_ . : + -`, no space or slash; else `(not-an-id)`. */

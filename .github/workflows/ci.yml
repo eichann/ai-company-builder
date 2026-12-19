@@ -549,3 +549,8 @@ jobs:
         run: |
           node --test shared/guardrails/guardrails-checks.mjs
           node shared/guardrails/unguarded-calls.mjs --base "${{ steps.base.outputs.sha }}"
+      # The map "rule → what enforces it" (shared/guardrails/rule-map.mjs), made from the code and written to this
+      # job's summary (the repository keeps no rules document). Fails when a gate file no test reaches, or an
+      # exception to a guard lacks `理由: … 期限: YYYY-MM-DD 承認: …` or is past its date.
+      - name: Guardrails (rule map, exceptions' reason and expiry)
+        run: node shared/guardrails/rule-map.mjs --check >> "$GITHUB_STEP_SUMMARY"
