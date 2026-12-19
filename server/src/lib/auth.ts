@@ -5,6 +5,7 @@ import { AUTH_DB_PATH, DATA_DIR } from './config'
 import { serverAuthSettings, SIGN_IN_RATE_LIMIT } from './auth-settings'
 import { noteRequestUser } from './request-log'
 import { CLIENT_ADDRESS_HEADER } from './address-limit'
+import { logCode, logError, logWarn } from './error-log'
 
 // Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
@@ -23,6 +24,12 @@ const AUTH_SETTINGS = serverAuthSettings()
 
 export const auth = betterAuth({
   database: authDb,
+  // Better Auth's own lines quote what a request carried (a callback URL with its query, an error's text): only its
+  // level reaches the shared log (#1278). Its messages are not printed.
+  // No `level`: with one set, Better Auth also prints an API error's message through its own global logger.
+  logger: {
+    log: level => logWarn('auth', 'Better Auth reported a problem (its message is not printed)', { level: logCode(level) }),
+  },
   // PUBLIC_URL (required in production): never derived from a request's Host header.
   baseURL: AUTH_SETTINGS.baseURL,
   emailAndPassword: {
@@ -40,8 +47,7 @@ export const auth = betterAuth({
   secret: (() => {
     const secret = process.env.AUTH_SECRET
     if (!secret) {
-      console.error('FATAL: AUTH_SECRET environment variable is not set.')
-      console.error('Generate one with: openssl rand -base64 32')
+      logError('auth', 'AUTH_SECRET environment variable is not set. Generate one with: openssl rand -base64 32')
       process.exit(1)
     }
     return secret

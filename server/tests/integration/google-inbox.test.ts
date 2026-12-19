@@ -358,7 +358,7 @@ describe('the server clock reads Gmail into the inbox', () => {
       const reads = fake.requests.slice(readsBefore).filter(r => /^\/gmail\/v1\/users\/me\/(messages|threads)\/[^/]+$/.test(r.path))
       expect(reads.length).toBe(3)
       expect(reads.every(r => r.search.includes('format=metadata'))).toBe(true)
-      expect(logLines.some(l => l.includes('left out: google_calendar=1 google_meet=1') || l.includes('left out: google_meet=1 google_calendar=1'))).toBe(true)
+      expect(logLines.filter(l => l.includes('of a connected service left out')).map(l => l.replace(/^.* service=/, '')).sort()).toEqual(['google_calendar count=1', 'google_meet count=1'])
       // The text is never kept.
       const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(t => t.name)
       const dump = tables.map(t => JSON.stringify(db.prepare(`SELECT * FROM ${t}`).all())).join('\n')
