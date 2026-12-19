@@ -1,6 +1,7 @@
 # Unguarded ways in (shared/guardrails/unguarded-calls.mjs): counts per file and kind. They only go down:
 # remove a call, then run `node shared/guardrails/unguarded-calls.mjs --update` and commit the lower counts.
 # Never raise a count to get a change through.
+# 理由: calls older than the checked-row and send-outcome gates, being moved behind them 期限: 2027-03-19 承認: 未
 server/src/services/approval-access.ts record-read-boolean=2
 server/src/services/approvals.ts record-read-boolean=13
 server/src/services/browser-frames.ts send-kind-judged=6
