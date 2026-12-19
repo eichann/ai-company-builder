@@ -91,6 +91,7 @@ export function ownSearchProblem(params: Record<string, string>, me: string | nu
   if (!m || !me || m[1] !== me) return 'query'
   const day = Date.parse(`${m[2]}T00:00:00Z`)
   if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== m[2]) return 'query'
+  // UTC on purpose, as the query is built (slack-writing.ts `historyPage`): a bound on the search window, shown to no one.
   const today = Date.parse(`${new Date(nowMs).toISOString().slice(0, 10)}T00:00:00Z`)
   if (day < today - SLACK_OWN_SEARCH_DAYS * DAY_MS || day > today) return 'date'
   if (params.sort !== 'timestamp' || params.sort_dir !== 'desc') return 'sort'

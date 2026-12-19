@@ -20,6 +20,8 @@ import { REPLY_CONTEXT_LIMITS, type ReplyContextItem, type ReplyContextKind, typ
 import { implementsInterface, type TypeDefinition } from '../../shared/core/record-types'
 import { copiedRun, namedRecordId, type DraftBasis, type DraftBasisView, type StoredDraftBasis } from '../../shared/core/reply-context'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
+import { companyDayOf } from '../../shared/core/company-day'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordCandidateFilter, RecordRow } from '../ports/records'
 import type { Clock } from '../ports/clock'
@@ -79,6 +81,8 @@ export interface ReplyContextDeps {
   companyData: CompanyDataSource
   concerned?: ConcernedReading
   clock: Clock
+  /** The company's time zone (the day a meeting or an exchange is told as); absent → `DEFAULT_COMPANY_TIME_ZONE` (Japan). */
+  timeZoneOf?: (companyId: string) => string
 }
 
 export type ReplyContextService = ReturnType<typeof createReplyContextService>
@@ -158,6 +162,9 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     })
     const stateWord = (row: RecordRow, state: string | null) => (state ? def(row.type)?.stateLabels?.[state] ?? state : null)
     const nowMs = deps.clock.nowMs()
+    // The day of a moment as the company counts it: an early-morning meeting in Japan is never told as the day before (#766).
+    const zone = deps.timeZoneOf?.(member.companyId) ?? DEFAULT_COMPANY_TIME_ZONE
+    const dayOfMoment = (at: string): string | null => companyDayOf(at, zone)
     /** Newest first by a full timestamp, then the id (one order whatever the storage gives). */
     const newestFirst = (at: (r: RecordRow) => string) => (a: RecordRow, b: RecordRow) => at(b).localeCompare(at(a)) || a.id.localeCompare(b.id)
 
@@ -169,7 +176,7 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       const st = bundleStates.get(b.id)
       const changed = st && st.updatedAt > b.updatedAt ? st.updatedAt : b.updatedAt
       const stale = nowMs - Date.parse(changed) > STALE_DAYS * 86_400_000
-      const facts = [stateWord(b, st?.state ?? null) ? `段階：${stateWord(b, st?.state ?? null)}` : null, `最後に変わった日：${changed.slice(0, 10)}`].filter((f): f is string => f !== null)
+      const facts = [stateWord(b, st?.state ?? null) ? `段階：${stateWord(b, st?.state ?? null)}` : null, (dayOfMoment(changed) ? `最後に変わった日：${dayOfMoment(changed)}` : null)].filter((f): f is string => f !== null)
       items.push({ ref: b.id, kind: 'bundle', title: b.title, facts, sayable: [], ...(stale ? { outside: 'confirm' as const, why: `${STALE_DAYS}日以上変わっていない記録です。いまも同じか確かめてから` } : { outside: 'keep' as const }) })
     }
     // The やること made from this exchange first (what the member promised in it), then the counterpart's and the まとまり's.
@@ -209,7 +216,7 @@ export function createReplyContextService(deps: ReplyContextDeps) {
     const meetings = [...new Map(meetingRows.filter(mt => mt.id !== start.id).map(mt => [mt.id, mt] as const)).values()].sort(newestFirst(meetingAt)).slice(0, MEETINGS_MAX)
     for (const mt of meetings) {
       // Not sayable: a meeting filed under a まとまり is no proof the person written to was there.
-      const at = day(meetingAt(mt))
+      const at = dayOfMoment(meetingAt(mt))
       items.push({ ref: mt.id, kind: 'meeting', title: mt.title, facts: at ? [`日付：${at}`] : [], sayable: [], outside: 'keep' })
     }
     const exchangeRows = linking(['interaction'], 'counterpart', counterparts, newestOccurred).filter(x => !thread.has(x.id))
@@ -219,7 +226,7 @@ export function createReplyContextService(deps: ReplyContextDeps) {
       const f = fieldsOf(exchangeStates.get(x.id))
       const colleague = str(f.assignee) !== null && f.assignee !== member.userId
       items.push({
-        ref: x.id, kind: 'exchange', title: x.title, facts: [`日付：${exchangeAt(x).slice(0, 10)}`], sayable: [], outside: 'keep',
+        ref: x.id, kind: 'exchange', title: x.title, facts: dayOfMoment(exchangeAt(x)) ? [`日付：${dayOfMoment(exchangeAt(x))}`] : [], sayable: [], outside: 'keep',
         why: colleague ? 'ほかの人のやりとりです。引用しない' : '別のスレッドのやりとりです。引用しない',
       })
     }
