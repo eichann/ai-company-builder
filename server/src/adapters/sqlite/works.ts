@@ -5,11 +5,11 @@
 import type Database from 'better-sqlite3'
 import type { WorkChange, WorkRepository, WorkRow } from '../../ports/works'
 
-const COLUMNS = 'company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner, lease_until, progress_done, progress_total, progress_unit, progress_step, version, created_at, updated_at'
+const COLUMNS = 'company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner, lease_until, lease_id, progress_done, progress_total, progress_unit, progress_step, version, created_at, updated_at'
 type DbRow = {
   company_id: string; id: string; user_id: string; title: string; goal: string; inputs: string; done_when: string; due: string | null; checker_id: string
   place: WorkRow['place']; kind: WorkRow['kind']; source: WorkRow['source']; conversation_id: string | null; ref: string | null; state: WorkRow['state']; runner: WorkRow['runner']
-  lease_until: string | null; progress_done: number | null; progress_total: number | null; progress_unit: string | null; progress_step: string | null
+  lease_until: string | null; lease_id: string | null; progress_done: number | null; progress_total: number | null; progress_unit: string | null; progress_step: string | null
   version: number; created_at: string; updated_at: string
 }
 const inputsOf = (json: string): string[] => {
@@ -21,11 +21,11 @@ const inputsOf = (json: string): string[] => {
 const toRow = (r: DbRow): WorkRow => ({
   companyId: r.company_id, id: r.id, userId: r.user_id, title: r.title, goal: r.goal, inputs: inputsOf(r.inputs), doneWhen: r.done_when, due: r.due,
   checkerId: r.checker_id, place: r.place, kind: r.kind, source: r.source, conversationId: r.conversation_id, ref: r.ref, state: r.state, runner: r.runner,
-  leaseUntil: r.lease_until, progressDone: r.progress_done, progressTotal: r.progress_total, progressUnit: r.progress_unit, progressStep: r.progress_step,
+  leaseUntil: r.lease_until, leaseId: r.lease_id, progressDone: r.progress_done, progressTotal: r.progress_total, progressUnit: r.progress_unit, progressStep: r.progress_step,
   version: r.version, createdAt: r.created_at, updatedAt: r.updated_at,
 })
 const CHANGE_COLUMNS = {
-  state: 'state', place: 'place', runner: 'runner', leaseUntil: 'lease_until', progressDone: 'progress_done', progressTotal: 'progress_total',
+  state: 'state', place: 'place', runner: 'runner', leaseUntil: 'lease_until', leaseId: 'lease_id', progressDone: 'progress_done', progressTotal: 'progress_total',
   progressUnit: 'progress_unit', progressStep: 'progress_step',
 } as const satisfies Record<keyof WorkChange, string>
 
@@ -34,10 +34,10 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
   return {
     insert(row) {
       conn.prepare(`INSERT INTO ai_works (company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner,
-        lease_until, progress_done, progress_total, progress_unit, progress_step, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        lease_until, lease_id, progress_done, progress_total, progress_unit, progress_step, version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         row.companyId, row.id, row.userId, row.title, row.goal, JSON.stringify(row.inputs), row.doneWhen, row.due, row.checkerId, row.place, row.kind,
-        row.source, row.conversationId, row.ref, row.state, row.runner, row.leaseUntil, row.progressDone, row.progressTotal, row.progressUnit, row.progressStep,
+        row.source, row.conversationId, row.ref, row.state, row.runner, row.leaseUntil, row.leaseId, row.progressDone, row.progressTotal, row.progressUnit, row.progressStep,
         row.version, row.createdAt, row.updatedAt,
       )
     },

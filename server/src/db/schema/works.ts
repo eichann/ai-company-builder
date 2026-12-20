@@ -29,6 +29,8 @@ export const workSchema = `
       -- Who holds it while running, and until when (the PC's or the cloud's lease; the hand-over reads these).
       runner TEXT CHECK (runner IS NULL OR runner IN ('pc', 'cloud')),
       lease_until TEXT,
+      -- The hold's own id (one per take, the PC's or the cloud's): only its holder reports, finishes or lets go.
+      lease_id TEXT CHECK (lease_id IS NULL OR length(lease_id) BETWEEN 1 AND 64),
       progress_done INTEGER CHECK (progress_done IS NULL OR progress_done >= 0),
       progress_total INTEGER CHECK (progress_total IS NULL OR progress_total >= 0),
       progress_unit TEXT CHECK (progress_unit IS NULL OR length(progress_unit) BETWEEN 1 AND 4),

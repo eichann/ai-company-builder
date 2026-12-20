@@ -24,6 +24,7 @@ export interface WorkRow {
   state: WorkState
   runner: WorkRunner | null
   leaseUntil: string | null
+  leaseId: string | null
   progressDone: number | null
   progressTotal: number | null
   progressUnit: string | null
@@ -33,7 +34,7 @@ export interface WorkRow {
   updatedAt: string
 }
 
-export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep'>>
+export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep'>>
 
 export interface WorkRepository {
   insert(row: WorkRow): void

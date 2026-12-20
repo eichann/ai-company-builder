@@ -54,7 +54,9 @@ export const phonePageRoute = new Hono()
 
 // `/m` and `/m/` are the page (the console in front may drop the trailing slash); the page names its files absolutely.
 const page = async (c: Context) => {
-  const entry = FILES[c.req.param('file') ?? '']
+  // What follows `/m/` ('' for `/m` and `/m/`): only the three names of FILES are answered.
+  const name = c.req.path === '/m' ? '' : c.req.path.startsWith('/m/') ? c.req.path.slice(3) : null
+  const entry = name !== null && Object.hasOwn(FILES, name) ? FILES[name] : undefined
   safeHeaders(c)
   if (!entry) return c.text('Not found', 404)
   let bytes: Buffer
@@ -63,7 +65,7 @@ const page = async (c: Context) => {
   return c.body(new Uint8Array(bytes), 200)
 }
 phonePageRoute.get('/', signedInElse(signedOut), page)
-phonePageRoute.get('/:file{.*}', signedInElse(signedOut), page)
+phonePageRoute.get('/*', signedInElse(signedOut), page)
 
 export const phoneOpsRoute = new Hono()
 const { phoneDoor } = services
