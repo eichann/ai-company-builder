@@ -76,6 +76,14 @@ export interface OperationsDoorDeps {
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
+  /** 任せた仕事 (services/works): the member's own, through its own rules (who sees what, the moves at the version shown). */
+  works: {
+    list(member: Member, view: 'mine' | 'check'): Outcome<unknown>
+    create(member: Member, body: unknown): Promise<Outcome<unknown>>
+    confirm(member: Member, workId: string, body: unknown): Promise<Outcome<unknown>>
+    drop(member: Member, workId: string, body: unknown): Outcome<unknown>
+    stop(member: Member, workId: string): Outcome<unknown>
+  }
 }
 
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
@@ -205,6 +213,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       }
       // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
       const read: ReadTools = {
+        // A plugin screen reads records of its types; 任せた仕事 are the phone's (no work operation is open to the bridge).
+        works: () => refused(),
         query(body) {
           if (!plugin.types.has(body.type) || !asksHandedOnly(body)) return refused()
           const r = deps.records.query(caller.member, body)
@@ -258,6 +268,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         },
       }
       const act: DeclaredActionTools = {
+        work: async () => refused(),
         async act(recordId, action, body) {
           const detail = recordOf(recordId)
           if (!detail) return refused()
@@ -368,6 +379,39 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
 
       // A read's answer is handed back in the same synchronous stretch as its read check (no await in between:
       // records.ts `detailNow`); a write's tool asked everything again after its last await (`stillNow` / `holdsNow`).
+      const ran = run(op, parsed.data, { read, act, ask })
+      const r = ran instanceof Promise ? await ran : ran
+      return r.ok ? ok({ status: op.output.status, value: r.value }) : r
+    },
+
+    /**
+     * The phone page's call (POST /phone/ops/:name, the member's own browser session — never an AI's token). Its tools
+     * reach the member's own 任せた仕事 only: no record operation, no approval request, nothing that approves or sends
+     * (an approval is the member's own press on the approval card, through routes/approvals.ts).
+     */
+    async phone(asked: Member, req: { op: string; args: unknown }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+      const op = listedFor('phone', req.op)
+      const parsed = op?.input.safeParse(req.args ?? {})
+      if (!op || !parsed?.success) return refused()
+      const member = deps.memberNow(asked.companyId, asked.userId)
+      if (!member) return refused()
+      // The phone's tools reach the member's own 任せた仕事 only: every record tool is the one refusal.
+      const read: ReadTools = {
+        query: () => refused(), record: () => null, count: () => refused(), sum: () => refused(), names: () => refused(), roles: () => refused(),
+        works: view => deps.works.list(member, view),
+      }
+      const act: DeclaredActionTools = {
+        act: async () => refused(),
+        create: async () => refused(),
+        async work(move, workId, body) {
+          if (move === 'request') return deps.works.create(member, body)
+          if (workId === null) return refused()
+          if (move === 'confirm') return deps.works.confirm(member, workId, body)
+          if (move === 'drop') return deps.works.drop(member, workId, body)
+          return deps.works.stop(member, workId)
+        },
+      }
+      const ask: ApprovalRequestTools = { request: async () => refused() }
       const ran = run(op, parsed.data, { read, act, ask })
       const r = ran instanceof Promise ? await ran : ran
       return r.ok ? ok({ status: op.output.status, value: r.value }) : r

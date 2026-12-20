@@ -46,6 +46,8 @@ const NOT_APP: Record<string, string> = {
   'GET /manual/*': 'the user manual: pages read in a browser or the app\'s document view, the same for every version',
   'GET /manual-admin': 'the administrator guide: read in a browser',
   'GET /manual-admin/*': 'the administrator guide: read in a browser',
+  'GET /m': 'the phone page (routes/phone.ts): read in a phone\'s browser, never by the app',
+  'GET /m/*': 'the phone page\'s files: read in a phone\'s browser, never by the app',
 }
 
 const OLD = '0.7.6+95346af.20261203000000'

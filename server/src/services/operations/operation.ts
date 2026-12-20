@@ -16,8 +16,8 @@ import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
 
-/** The entrances that call the door. The phone page and the official AI join with their own PRs. */
-export type Surface = 'bridge'
+/** The entrances that call the door. The official AI joins with its own PR. */
+export type Surface = 'bridge' | 'phone'
 export type OperationKind = 'read' | 'declared-action' | 'approval-request'
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
@@ -37,12 +37,19 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** The caller's own 任せた仕事 (`mine`) or those they check (`check`), as the caller may see them now. */
+  works(view: 'mine' | 'check'): Outcome<unknown>
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
   act(recordId: string, action: string, body: Record<string, unknown>): Promise<Outcome<unknown>>
   /** Make a record the way the plugin declares a create of its type (`hands.bridge.<type>.create`), once per request id. */
   create(body: { type: string; title: string; requestId: string; fields?: Record<string, unknown>; links?: Record<string, unknown>; folder?: string }): Promise<Outcome<{ record: HandedRecord; reused?: true }>>
+  /**
+   * One of a 任せた仕事's own moves, as its requester (shared/core/works.ts `WORK_MOVES`; `request` makes a draft the
+   * requester then confirms). Never a run, an approval or a send.
+   */
+  work(move: 'request' | 'confirm' | 'drop' | 'stop', workId: string | null, body: Record<string, unknown>): Promise<Outcome<unknown>>
 }
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */

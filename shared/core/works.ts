@@ -248,3 +248,9 @@ export function workLine(f: WorkLineFacts): string {
       return '任せずにやめました。'
   }
 }
+
+/** A phone request's title: the first line of the member's words, cut to a title (the whole words stay the goal). */
+export function titleOfWords(words: string): string {
+  const first = words.trim().split(/\r?\n/)[0].trim()
+  return first.length <= WORK_TITLE_MAX ? first : `${first.slice(0, WORK_TITLE_MAX - 1)}…`
+}
