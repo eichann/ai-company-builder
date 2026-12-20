@@ -19,6 +19,7 @@ import { manualSiteOf, safeRedirect, type ManualSite } from '@/lib/redirect'
 const MANUAL_WORDS: Record<ManualSite, { name: string; why: string }> = {
   manual: { name: '使い方', why: 'ログインすると使い方を見られます。' },
   'manual-admin': { name: '管理者の手引き', why: 'ログインすると管理者の手引きを見られます。' },
+  phone: { name: '任せた仕事', why: 'ログインすると、スマホから仕事を頼んだり、承認したりできます。' },
 }
 
 function LoginForm() {

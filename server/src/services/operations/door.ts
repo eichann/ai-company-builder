@@ -11,8 +11,11 @@
  *      business plugin, turned on, on the shelf for this company, not stopped by the operator, the fingerprint the
  *      company chose — `pluginsFor`, the same list the app keeps packages by) and its package declares a screen with
  *      this bridge version (`ui.bridge`);
- *    - the plugin's own types; an action only when its type says `via: [… plugin …]` (the engine's rule), a plugin
- *      operation only when the business plugin's use says so — and then only as an approval request;
+ *    - the plugin's own types, as it hands them to this entrance (`hands`, shared/core/plugin-hands-declaration.ts:
+ *      the types and fields; without it every type and field, as before) — a read answers with records built from
+ *      the handed fields only (handed.ts), and a field not handed is never searched or sorted by;
+ *    - an action only when its type says `via: [… plugin …]` (the engine's rule), a plugin operation only when the
+ *      business plugin's use says so — and then only as an approval request;
  *    - the person's own rights: every call runs as the member (their session), through the same services as the
  *      core's screens (read filters, `who`…);
  * 4. that this still holds: after any await, before anything is answered, the grant, the membership and the record
@@ -24,15 +27,21 @@
  * approvals), reached through `deps`. A change made through the bridge is recorded as the person's, with `via` =
  * the plugin and version (ledger cause `plugin`).
  */
-import { PLUGIN_BRIDGE_VERSION } from '../../../shared/types/plugin-bridge'
+import { PLUGIN_BRIDGE_VERSION, bridgeVersionOf, type PluginBridgeOp } from '../../../shared/types/plugin-bridge'
 import type { DistributedPlugin } from '../../../shared/types/plugins'
-import type { RecordDetail, RecordQueryResult } from '../../../shared/types/records'
-import { viaOf } from '../../../shared/core/record-types'
+import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../shared/types/records'
+import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
+import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hands-declaration'
+import { countRows, sumRows } from '../../../shared/core/record-aggregates'
+import { newRecordId } from '../../../shared/core/records'
+import { sha256Hex } from '../../lib/content-hash'
+import type { WorkSource } from '../../../shared/core/works'
 import type { Member } from '../access'
 import { ok, type Outcome } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { ActorInput } from '../record-engine'
-import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type Surface } from './operation'
+import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
+import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
 export interface OperationsDoorDeps {
@@ -48,7 +57,19 @@ export interface OperationsDoorDeps {
      * `detailNow`, second authorization review #3): a frame never gets what was read before a revocation.
      */
     get(member: Member, recordId: string): Outcome<RecordDetail>
+    /** Every record of a query the member reads now, not a page, for a count or a sum (records.ts `queryAll`). */
+    all(member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }>
+    /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
+    typeOf(member: Member, type: string): TypeDefinition | null
   }
+  /** The display names of the company's members among `ids` (services/people-names.ts `namesIn`). */
+  names(member: Member, ids: string[]): Record<string, string>
+  /** Whether the member holds a role of `pluginId` by the company's assignment (services/plugins/plugin-roles.ts `holders`). */
+  holdsRole(companyId: string, pluginId: string, role: string, userId: string): boolean
+  /** The core's place check before a create (record-engine/create.ts `checkPlace`: a folder that is there and placeable). */
+  checkPlace(member: Member, body: unknown): Promise<Outcome<null>>
+  /** The core's create as `member`, with the id chosen here (record-engine/create.ts `create`). */
+  create(member: Member, actor: ActorInput, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }>
   /** The membership now (null = no longer a member): read again after the grant's await (second authorization review #3). */
   memberNow: (companyId: string, userId: string) => Member | null
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
@@ -56,9 +77,25 @@ export interface OperationsDoorDeps {
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
+  /** 任せた仕事 (services/works): the member's own, through its own rules (who sees what, the moves at the version shown). */
+  works: {
+    list(member: Member, view: 'mine' | 'check'): Outcome<unknown>
+    create(member: Member, body: unknown): Promise<Outcome<unknown>>
+    confirm(member: Member, workId: string, body: unknown): Promise<Outcome<unknown>>
+    drop(member: Member, workId: string, body: unknown): Outcome<unknown>
+    stop(member: Member, workId: string): Outcome<unknown>
+  }
 }
 
+/**
+ * Where a 任せた仕事 asked through each entrance was asked from (shared/core/works.ts `WORK_SOURCES`): the door's to set,
+ * never the operation's. null: that entrance makes no draft (its source is not one a work can keep yet).
+ */
+const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge: null, phone: 'phone' }
+
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
+/** Ids asked per query when looking for names (the records query's `in` takes 50). */
+const NAMES_PER_QUERY = 50
 
 export function createOperationsDoor(deps: OperationsDoorDeps) {
   /** The listed operation an entrance may call by this name, else null. */
@@ -73,17 +110,53 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     const found = deps.shelf.find(member.companyId, pluginId, version)
     if (!found) return null
     const m = found.pkg.manifest
-    if (m.role !== 'business' || m.ui === null || m.ui.bridge !== PLUGIN_BRIDGE_VERSION) return null
-    return { manifest: m, types: new Set(m.types), fingerprint: listed.fingerprint }
+    // A screen of any bridge version this server speaks (an op only from its own version on: `bridge` below).
+    if (m.role !== 'business' || m.ui === null || !Number.isInteger(m.ui.bridge) || m.ui.bridge < 1 || m.ui.bridge > PLUGIN_BRIDGE_VERSION) return null
+    const handed = handedTypes(m, 'bridge')
+    // The fields handed of each type handed (null: every field).
+    const fields = new Map<string, HandedFields>([...handed].map(([t, h]) => [t, h.fields === null ? null : new Set(h.fields)]))
+    // `hands.bridge` written: the screen is held to it in full (links and approval cards too, below).
+    // The creates the plugin declares for its screen, by type.
+    const creates = new Map<string, HandedCreate>([...handed].flatMap(([t, h]) => (h.create ? [[t, h.create] as [string, HandedCreate]] : [])))
+    return { manifest: m, bridge: m.ui.bridge, types: new Set(handed.keys()), fields, creates, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint }
   }
 
-  /** Run one listed operation with the tools of its kind (no other way to call `run`). A read answers with no await. */
-  function run(op: AnyOperation, input: unknown, tools: { read: ReadTools; act: DeclaredActionTools; ask: ApprovalRequestTools }) {
-    switch (op.kind) {
-      case 'read': return op.run(tools.read, input)
-      case 'declared-action': return op.run(tools.act, input)
-      case 'approval-request': return op.run(tools.ask, input)
+  /**
+   * The 任せた仕事 tools, the same for every entrance: the member's own, through the works' rules. A draft is marked
+   * with where it was asked from, by the entrance.
+   */
+  function worksTools(member: Member, surface: Surface): ToolsOf['works'] {
+    const from = WORK_SOURCE_OF[surface]
+    return {
+      read: { list: view => deps.works.list(member, view) },
+      'declared-action': {
+        draft: async d => (from === null ? refused() : deps.works.create(member, { ...d, source: from, conversationId: null, confirm: false })),
+        confirm: (workId, body) => deps.works.confirm(member, workId, body),
+        drop: async (workId, body) => deps.works.drop(member, workId, body),
+        stop: async workId => deps.works.stop(member, workId),
+      },
     }
+  }
+
+  /**
+   * Run one listed operation with the tools of its source and kind (no other way to call `run`). A source the caller
+   * has no scope in (null) is the one refusal. A read answers with no await.
+   */
+  async function run(op: AnyOperation, input: unknown, tools: { records: ToolsOf['records'] | null; works: ToolsOf['works'] }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+    let ran: Outcome<unknown> | Promise<Outcome<unknown>>
+    switch (op.source) {
+      case 'records': {
+        const t = tools.records
+        if (t === null) return refused()
+        ran = op.kind === 'read' ? op.run(t.read, input) : op.kind === 'declared-action' ? op.run(t['declared-action'], input) : op.run(t['approval-request'], input)
+        break
+      }
+      case 'works':
+        ran = op.kind === 'read' ? op.run(tools.works.read, input) : op.run(tools.works['declared-action'], input)
+        break
+    }
+    const r = ran instanceof Promise ? await ran : ran
+    return r.ok ? ok({ status: op.output.status, value: r.value }) : r
   }
 
   return {
@@ -93,7 +166,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       const parsed = op?.input.safeParse(req.args)
       if (!op || !parsed?.success) return refused()
       const plugin = await granted(asked, req.pluginId, req.version)
-      if (!plugin) return refused()
+      // An op newer than the screen's bridge version is not its to call (its app may not show it otherwise).
+      if (!plugin || bridgeVersionOf(op.name as PluginBridgeOp) > plugin.bridge) return refused()
       // The membership as it is after that await: a member removed or demoted meanwhile reads with what they have now.
       const member = deps.memberNow(asked.companyId, asked.userId)
       if (!member) return refused()
@@ -133,14 +207,98 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         if (typeof value !== 'string') return false
         return value.split(',').every(id => recordOf(id, as) !== null)
       }
+      /** The handed fields of a type of the scope (null: every field). */
+      const fieldsOf = (type: string): HandedFields => {
+        const f = plugin.fields.get(type)
+        return f === undefined ? new Set() : f
+      }
+      /**
+       * A query names only handed fields: to filter by, or to sort by (else its matches or their order would tell). With
+       * `hands.bridge` written, it starts only from a record the screen may read (`linkedTo`, `link`), one step away:
+       * whether another kind of record is there, or reaches further, is not the screen's to learn.
+       */
+      const asksHandedOnly = (body: Record<string, unknown>): boolean => {
+        if (plugin.narrowed) {
+          const from = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as { id?: unknown }).id : undefined)
+          if (body.linkedTo !== undefined && (recordOf(from(body.linkedTo)) === null || ![undefined, 1].includes((body.linkedTo as { hops?: unknown }).hops as number))) return false
+          if (body.link !== undefined && recordOf(from(body.link)) === null) return false
+        }
+        const fields = fieldsOf(String(body.type))
+        if (fields === null) return true
+        const named = [
+          ...(body.fields && typeof body.fields === 'object' && !Array.isArray(body.fields) ? Object.keys(body.fields) : []),
+          ...(body.sort && typeof body.sort === 'object' && typeof (body.sort as { field?: unknown }).field === 'string' ? [(body.sort as { field: string }).field] : []),
+        ]
+        return named.every(n => isHanded(fields, n))
+      }
+      /**
+       * The records of one handed type the caller reads now, as handed — for a count, a sum or names. Every field it
+       * filters or groups by (`also`) is a handed one; `complete` false when not all could be read.
+       */
+      const handedRows = (body: { type: string; state?: unknown; fields?: unknown }, also: readonly string[]): Outcome<{ rows: HandedRecord[]; complete: boolean }> => {
+        if (!plugin.types.has(body.type) || !asksHandedOnly(body) || !also.every(n => isHanded(fieldsOf(body.type), n))) return refused()
+        const r = deps.records.all(caller.member, { type: body.type, ...(body.state !== undefined ? { state: body.state } : {}), ...(body.fields !== undefined ? { fields: body.fields } : {}) })
+        if (!r.ok) return r
+        const fields = fieldsOf(body.type)
+        return ok({ rows: r.value.records.map(x => handedRecord(x, fields)), complete: r.value.complete })
+      }
+      /** The handed fields of a type of the scope that hold people (`kind: person`), by its definition now. */
+      const personFields = (type: string): string[] => {
+        const def = deps.records.typeOf(caller.member, type)
+        return def ? Object.entries(def.fields).filter(([n, f]) => f.kind === 'person' && f.source === 'server' && isHanded(fieldsOf(type), n)).map(([n]) => n) : []
+      }
       // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
       const read: ReadTools = {
-        query: body => (plugin.types.has(body.type) ? deps.records.query(caller.member, body) : refused()),
-        // Only what the screen's scope covers: links to records of the plugin's types (no files).
+        query(body) {
+          if (!plugin.types.has(body.type) || !asksHandedOnly(body)) return refused()
+          const r = deps.records.query(caller.member, body)
+          if (!r.ok) return r
+          const fields = fieldsOf(body.type)
+          return ok({ ...r.value, records: r.value.records.map(x => handedRecord(x, fields)) })
+        },
+        // Only what the screen's scope covers: links to records of the handed types (no files), each as handed.
         record(recordId) {
           const detail = recordOf(recordId)
           if (!detail) return null
-          return { record: detail.record, links: detail.links.filter(l => 'record' in l && l.record !== undefined && plugin.types.has(l.record.type)) }
+          const links = detail.links.flatMap(l => (l.record !== undefined && plugin.types.has(l.record.type)
+            ? [handedLink({ ...l, record: l.record }, fieldsOf(l.record.type))] : []))
+          return { record: handedRecord(detail.record, fieldsOf(detail.record.type)), links }
+        },
+        count(body) {
+          const rows = handedRows(body, body.by !== undefined ? [body.by] : [])
+          return rows.ok ? ok(countRows(rows.value.rows, rows.value.complete, body.by)) : rows
+        },
+        sum(body) {
+          const rows = handedRows(body, [body.field, ...(body.by !== undefined ? [body.by] : [])])
+          if (!rows.ok) return rows
+          // Only a number field of the type (a money one adds whole yen): another kind has no total.
+          const def = deps.records.typeOf(caller.member, body.type)
+          const f = def && Object.prototype.hasOwnProperty.call(def.fields, body.field) ? def.fields[body.field] : undefined
+          if (!def || !f || f.kind !== 'number' || f.source !== 'server') return refused()
+          return ok(sumRows(rows.value.rows, rows.value.complete, body.field, isMoneyField(def, body.field), body.by))
+        },
+        // Names only for ids found in a handed person field of a record the caller reads now: never a member list.
+        names(ids) {
+          const wanted = [...new Set(ids)]
+          const found = new Set<string>()
+          for (const type of plugin.types) {
+            for (const field of personFields(type)) {
+              for (let i = 0; i < wanted.length; i += NAMES_PER_QUERY) {
+                const rows = handedRows({ type, fields: { [field]: { in: wanted.slice(i, i + NAMES_PER_QUERY) } } }, [field])
+                if (!rows.ok) continue
+                for (const r of rows.value.rows) {
+                  const v = r.fields[field]
+                  if (typeof v === 'string') found.add(v)
+                }
+              }
+            }
+          }
+          // Found by the query's `in` on the ids asked: only those, and only members of the company get a name.
+          return ok({ people: deps.names(caller.member, [...found]) })
+        },
+        roles() {
+          const { companyId, userId } = caller.member
+          return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, req.pluginId, r, userId)) })
         },
       }
       const act: DeclaredActionTools = {
@@ -161,17 +319,72 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
           const v = r.value as { record?: { fields?: Record<string, unknown> }; entry?: { changes?: Array<{ field: string; before?: unknown; after?: unknown }> } }
           const before = Object.keys(v.record?.fields ?? {})
           const hidden = new Set(before.filter(k => !(k in (freshRecord.fields ?? {}))))
+          // A field the plugin does not hand to the screen is left out of the answer too, before and after alike.
+          const fields = fieldsOf(freshRecord.type)
           const shownLine = (ch: { field: string; before?: unknown; after?: unknown }) => !hidden.has(ch.field)
-            && (!ch.field.startsWith('links.') || (linksShown(ch.before, freshNow.member) && linksShown(ch.after, freshNow.member)))
+            && (ch.field.startsWith('links.')
+              ? linksShown(ch.before, freshNow.member) && linksShown(ch.after, freshNow.member)
+              : fields === null || ch.field === 'state' || ch.field === 'title' || fields.has(ch.field))
           const entry = v.entry && Array.isArray(v.entry.changes) ? { ...v.entry, changes: v.entry.changes.filter(shownLine) } : v.entry
-          return ok({ ...v, record: freshRecord, ...(entry !== undefined ? { entry } : {}) })
+          return ok({ ...v, record: handedRecord(freshRecord, fields), ...(entry !== undefined ? { entry } : {}) })
+        },
+        // The one way a screen makes a record: the create its plugin declares for the type, nothing more (a field, a link
+        // or a place it does not declare is the one refusal), as the person, through the core's create.
+        async create(body) {
+          const declared = plugin.creates.get(body.type)
+          const def = deps.records.typeOf(caller.member, body.type)
+          if (!declared || !def) return refused()
+          const fields = body.fields ?? {}
+          const links = body.links ?? {}
+          if (!Object.keys(fields).every(f => declared.fields.includes(f)) || !Object.keys(links).every(l => declared.links.includes(l))) return refused()
+          // Each link: records the screen may read, of the link's type, one for a link of one (the engine's rules for an action's links).
+          for (const [name, v] of Object.entries(links)) {
+            const l = Object.prototype.hasOwnProperty.call(def.links, name) ? def.links[name] : undefined
+            const ids = v === null ? [] : Array.isArray(v) ? v : [v]
+            if (!l || (l.cardinality === 'one' && ids.length > 1) || !ids.every(t => recordOf(t)?.record.type === l.target)) return refused()
+          }
+          const followed = def.placeFollows
+          let place: Record<string, unknown>
+          switch (declared.place) {
+            case 'company': if (body.folder !== undefined) return refused(); place = { place: 'company' }; break
+            case 'folder': if (body.folder === undefined) return refused(); place = { folder: body.folder }; break
+            // Exactly one parent the screen reads: never none (the engine would fall back to another place).
+            case 'parent': {
+              const parent = followed ? links[followed] : undefined
+              const one = Array.isArray(parent) ? (parent.length === 1 ? parent[0] : null) : parent
+              if (body.folder !== undefined || typeof one !== 'string' || recordOf(one) === null) return refused()
+              place = {}
+              break
+            }
+          }
+          // The record's id from the screen's request id: the same request again finds it instead of making another.
+          const id = newRecordId(body.type, sha256Hex(new TextEncoder().encode([caller.member.companyId, caller.member.userId, req.pluginId, body.type, body.requestId].join('\n'))).slice(0, 24))
+          const before = recordOf(id)
+          if (before) return ok({ record: handedRecord(before.record, fieldsOf(body.type)), reused: true as const })
+          const engineBody = { type: body.type, title: body.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }
+          // The core's place check, as the core's create route does (a folder that is there and may hold records).
+          const placed = await deps.checkPlace(caller.member, engineBody)
+          // That was awaited: the grant asked again, then — with no await before the write — the grant as listed, the
+          // membership and the same role (the place check depended on it).
+          if (!(await stillNow(null))) return refused()
+          const held = holdsNow(null, caller.member.role)
+          if (!held) return refused()
+          if (!placed.ok) return placed
+          const again = recordOf(id, held.member)
+          if (again) return ok({ record: handedRecord(again.record, fieldsOf(body.type)), reused: true as const })
+          const made = deps.create(held.member, caller.actor, engineBody, { id })
+          // Already there but not the screen's to read (or removed): nothing made, nothing told.
+          if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
+          // Nothing was awaited since the grant and the membership were read again: the record as the person reads it now.
+          const fresh = recordOf(id, held.member)
+          return fresh ? ok({ record: handedRecord(fresh.record, fieldsOf(body.type)) }) : refused()
         },
       }
       const ask: ApprovalRequestTools = {
         async request(recordId, operation, input) {
           // The business plugin's use of the operation, in the version the frame runs: it must name `plugin` in `via`.
           const use = plugin.manifest.uses ? own(plugin.manifest.uses.operations, operation) : undefined
-          if (!use || !viaOf(use).includes('plugin')) return refused()
+          if (!use || !reaches(use, callOf(caller.actor))) return refused()
           let target: string | null = null
           if (recordId !== null) {
             const detail = recordOf(recordId)
@@ -190,15 +403,30 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
           if (!made.approval || typeof made.approval.id !== 'string') return refused()
           const card = await deps.approvalCard(held.member, made.approval.id)
           if (!card.ok || !holdsNow(target, held.member.role)) return refused()
+          // With `hands.bridge` written, the card (the values before and after, precedents, similar records) is the core's
+          // to show: the screen learns only that the request is there and its id.
+          if (plugin.narrowed) return ok({ ...made, approval: { id: made.approval.id } })
           return ok({ ...made, approval: card.value.approval })
         },
       }
 
       // A read's answer is handed back in the same synchronous stretch as its read check (no await in between:
       // records.ts `detailNow`); a write's tool asked everything again after its last await (`stillNow` / `holdsNow`).
-      const ran = run(op, parsed.data, { read, act, ask })
-      const r = ran instanceof Promise ? await ran : ran
-      return r.ok ? ok({ status: op.output.status, value: r.value }) : r
+      return run(op, parsed.data, { records: { read, 'declared-action': act, 'approval-request': ask }, works: worksTools(member, 'bridge') })
+    },
+
+    /**
+     * The phone page's call (POST /phone/ops/:name, the member's own browser session — never an AI's token). No plugin
+     * grants it a scope in the records, so it reaches the member's own 任せた仕事 only (an approval is the member's own
+     * press on the approval card, through routes/approvals.ts).
+     */
+    async phone(asked: Member, req: { op: string; args: unknown }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+      const op = listedFor('phone', req.op)
+      const parsed = op?.input.safeParse(req.args ?? {})
+      if (!op || !parsed?.success) return refused()
+      const member = deps.memberNow(asked.companyId, asked.userId)
+      if (!member) return refused()
+      return run(op, parsed.data, { records: null, works: worksTools(member, 'phone') })
     },
   }
 }

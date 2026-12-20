@@ -1,6 +1,6 @@
 /** Reversing an earlier ledger entry with a new one (records.md "The state engine"). */
 import { undoableByAssignee, undoOnlyByAssignee } from '../../../shared/core/core-types'
-import { AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_UNDO_WINDOW_MS, aiAskedNeedsSetting, aiOnRequestField, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_UNDO_WINDOW_MS, aiAskedNeedsSetting, aiOnRequestField, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ACT_TOGETHER_MAX, AskedLimitReached, VERSION_CONFLICT_TEXT, withStep, writeAllOrNone, type PreparedWrite } from './act'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { RECORD_TITLE_CHANGE, replayRecordState, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
@@ -20,7 +20,7 @@ import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUN
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
 import { linksShown, movesHiddenTarget, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { callVia, type ActorInput } from './types'
+import type { ActorInput } from './types'
 import { NOTE_MAX, provenance } from './values'
 
 /** What an undo answers: the record as it is now and the new entry (scrubbed for the caller). */
@@ -44,7 +44,7 @@ function aiMayUndo(def: TypeDefinition | undefined, actionName: string, fields: 
   if (!def) return null
   if (AI_UNDOABLE_ENGINE_ACTIONS.includes(actionName)) return Object.values(def.actions).some(a => a.who.includes('ai')) ? { needsSetting: false } : null
   const action: ActionDef | undefined = Object.prototype.hasOwnProperty.call(def.actions, actionName) ? def.actions[actionName] : undefined
-  if (!action || action.approval === 'prior' || !viaOf(action).includes(callVia(actor))) return null
+  if (!action || action.approval === 'prior' || !reaches(action, callOf(actor))) return null
   if (action.who.includes('ai')) return { needsSetting: false }
   return aiOnRequestField(action, fields, userId) !== null ? { needsSetting: aiAskedNeedsSetting(action) } : null
 }

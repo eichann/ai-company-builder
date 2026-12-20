@@ -114,6 +114,51 @@ export const DEFAULT_ACTION_VIA: readonly ActionVia[] = ['screen', 'run']
 export const viaOf = (a: { via?: ActionVia[] }): readonly ActionVia[] => a.via ?? DEFAULT_ACTION_VIA
 
 /**
+ * A call, as the two things a `via` word decides together (design 組み直し 12/20 §3-4): where it comes from
+ * (どこから: the core's own screens and the member's consultation, a plugin's screen, an unattended run) and who makes
+ * it (a person, or an AI). Entrances are not places: the phone page is the core's, a plugin step's AI or the person's
+ * AI over MCP will each be read as a place and a maker here, in one table, never by a new `via` meaning.
+ */
+export const CALL_PLACES = ['core', 'plugin', 'run'] as const
+export type CallPlace = typeof CALL_PLACES[number]
+export interface Call { from: CallPlace; by: 'person' | 'ai' }
+/** 上限: the most a place lets in — the person only (`person`), or the AI too (`ai`). */
+export type CallCeiling = 'person' | 'ai'
+
+/**
+ * How each `via` word reads: the place it opens, and that place's ceiling. A reading only — the YAML, the stored
+ * definitions and their meaning are unchanged (tests/unit/call-reach.test.ts compares it with the old rule).
+ */
+export const VIA_READING: { readonly [V in ActionVia]: { readonly from: CallPlace; readonly upto: CallCeiling } } = {
+  // The core's screens (a person's session) and the member's own consultation AI.
+  screen: { from: 'core', upto: 'ai' },
+  // A plugin's screen, through its bridge: the person using it.
+  plugin: { from: 'plugin', upto: 'person' },
+  // An unattended run (「AI の番」, a plugin step's run, a job): its AI.
+  run: { from: 'run', upto: 'ai' },
+}
+
+/** The places an action / operation opens (its `via`, else the default), each with its ceiling. */
+export function reachOf(a: { via?: ActionVia[] }): ReadonlyMap<CallPlace, CallCeiling> {
+  return new Map(viaOf(a).map(v => [VIA_READING[v].from, VIA_READING[v].upto] as const))
+}
+
+/** May this call run it: its place is opened, and the maker is within that place's ceiling. */
+export function reaches(a: { via?: ActionVia[] }, call: Call): boolean {
+  const upto = reachOf(a).get(call.from)
+  return upto !== undefined && (call.by === 'person' || upto === 'ai')
+}
+
+/**
+ * The call an actor makes: through a plugin's screen when the door marked it so, an AI bound to a run from that run,
+ * anything else from the core (a person's session, the member's consultation).
+ */
+export const callOf = (actor: { kind: 'human' | 'ai'; runId?: string | null; via?: unknown }): Call => ({
+  from: actor.via ? 'plugin' : actor.kind === 'ai' && actor.runId ? 'run' : 'core',
+  by: actor.kind === 'ai' ? 'ai' : 'person',
+})
+
+/**
  * Parse a `via` list: a non-empty list of `ACTION_VIA` without repeats. A string is the
  * problem (Japanese, naming `where`).
  */

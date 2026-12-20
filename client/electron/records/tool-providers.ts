@@ -21,6 +21,7 @@ import type { TurnTools } from '../../shared/turn-tools'
 import type { HeldOutsideWork } from '../../shared/ai-turn-steps/outside-work'
 import { askProposalProvider } from './ask-proposal-tool'
 import { handProposalProvider } from './hand-proposal-tool'
+import { workProposalProvider } from './work-proposal-tool'
 
 export interface RecordToolProviderDeps {
   /** Google Drive (google-drive.md): only where the app can show Google Picker. */
@@ -136,6 +137,9 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // Handing a record to another member (担当を替える, 見てもらう …) is the member's press on the 「渡す案」 card (owner decision
   // 2026-12-01: the server refuses the AI's, `AI_HANDS_BY_CARD`); offered only in a turn the member started (the provider asks).
   if (turn.onAppCard) providers.push(handProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
+  // A task cut out of the talk (「任せる案」, shared/core/works.ts): the member's ［任せる］ makes the one 任せた仕事; offered only in a turn
+  // the member started (the provider asks).
+  if (turn.onAppCard) providers.push(workProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
   // A scheduled job's run (jobs.md): its one report, only in the consultation main holds the run for.
   const report = turn.conversationId ? deps.jobReport?.(turn.conversationId) ?? null : null
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))

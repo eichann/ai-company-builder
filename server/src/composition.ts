@@ -138,7 +138,10 @@ import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
 import { logError, logId, logWarn, safeLog } from './lib/error-log'
+import { sqliteWorks } from './adapters/sqlite/works'
+import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
+import { createPluginMoneyBatches } from './services/plugins'
 import { createPluginShelf } from './services/plugins'
 import { createPluginService } from './services/plugins'
 import { createPluginCalls } from './services/plugins'
@@ -161,6 +164,7 @@ import { BUILTIN_CONNECTORS } from '../shared/core/builtin-connectors'
 import { createFixedPayloads } from './services/fixed-payloads'
 import { googleRelayOffered } from './services/google-relay'
 import { createApprovalService } from './services/approvals'
+import { createApprovalBatches } from './services/approval-batches'
 import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
 
@@ -532,19 +536,24 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const peopleNames = createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts })
   // The Skill shelf and 定期の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
   // occurrences and the server's operation below (PR 3b).
+  // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in; the member's session only.
+  // The cloud is not offered to works until the dispatch's contract is wired (a work then runs on the PC only). Built below
+  // the folders' check it shares with job proposals.
+  // The existing folders a member's choice may name (job proposals, 任せた仕事's inputs).
+  // Without the shared folder only a department or a place set up inside one (what the listing offers) exists — never any
+  // text below a department (`folderExists` answers that, for permission rules): its parent's listing names it.
+  const placeExists = async (companyId: string, path: string) => {
+    if (companyFolders.has(companyId)) return permissionEditor.folderExists(companyId, path, permissionEditor.privatePlaceOf(companyId, path))
+    const cut = path.lastIndexOf('/')
+    const names = await permissionEditor.subfolders(companyId, cut < 0 ? '' : path.slice(0, cut))
+    return names !== null && names.includes(path.slice(cut + 1))
+  }
   const { skillShelf, jobs, jobProposals } = wireJobs({
     repos, shared, hasCompanyFolder: companyFolders.has, permissionViews, push, taskSettings,
     // A shelf Skill's `browser.yaml` changed: who published decides whether it counts as approved (bound late: built above).
     shelfChanged: (member, item, versions) => browserSkills.shelfChanged(member, item, versions),
     // Member proposals (jobs.md "Member proposals"): the existing folders a candidate may name.
-    // Without the shared folder only a department or a place set up inside one (what the listing offers) exists — never any
-    // text below a department (`folderExists` answers that, for permission rules): its parent's listing names it.
-    placeExists: async (companyId, path) => {
-      if (companyFolders.has(companyId)) return permissionEditor.folderExists(companyId, path, permissionEditor.privatePlaceOf(companyId, path))
-      const cut = path.lastIndexOf('/')
-      const names = await permissionEditor.subfolders(companyId, cut < 0 ? '' : path.slice(0, cut))
-      return names !== null && names.includes(path.slice(cut + 1))
-    },
+    placeExists,
     placeFolders: (companyId, path) => permissionEditor.subfolders(companyId, path),
     // A pause / the company's stop holds the occurrences (jobs.md "Held"); bound late: built below.
     occurrenceHolds: {
@@ -557,6 +566,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     occurrenceRetry: (member, occ) => jobRetry.viewFor(member, occ),
     // Event-triggered jobs (jobs.md): the states a business plugin runs as 「AI の番」 (never a trigger's); built below.
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
+  })
+  const works = createWorkService({
+    ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
   })
   const notifications = createNotificationService({
     ...shared,
@@ -1011,11 +1023,24 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
       listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
       shelf: pluginShelf,
-      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id) },
+      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), typeOf: (m, t) => records.typeOf(m, t) },
+      names: (m, ids) => peopleNames.namesIn(m, ids),
+      // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
+      holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
+      checkPlace: (m, b) => recordEngine.checkPlace(m, b),
+      create: (m, actor, b, chosen) => recordEngine.create(m, actor, b, chosen),
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
+      works: {
+        list: (m, view) => works.list(m, view),
+        create: (m, b) => works.create(m, b),
+        confirm: (m, id, b) => works.confirm(m, id, b),
+        drop: (m, id, b) => works.drop(m, id, b),
+        stop: (m, id) => works.stop(m, id),
+      },
     },
   })
   // lane C ▼
@@ -1028,6 +1053,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
   })
   // lanes ▲
+  // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
+  const pluginMoneyBatches = createPluginMoneyBatches({ companyData: shared.companyData, clock: shared.clock, ids: shared.ids, shelf: pluginShelf })
+  const approvalBatches = createApprovalBatches({
+    approvals, settingOf: pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+  })
 
   // What one meeting's reading made twice: owner/admin list and merge (minutes.md "Outputs made once").
   const meetingOutputs = createMeetingOutputService({
@@ -1135,6 +1165,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     outsidePolls,
     pluginMappingCheck,
     approvals,
+    approvalBatches,
+    pluginMoneyBatches,
     fixedPayloads,
     companies: createCompanyService({ ...repos, ...shared, repoStore, trackReaderChange,
       creationPolicy: companyCreationPolicyFromEnv(),
@@ -1339,6 +1371,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // 見える人のまとまり (server.md "Groups"): owners/admins keep them; rules name them.
     groups: createGroupService({ ...repos, ...shared }),
+    // 「任せた仕事」 (built above).
+    works,
+    // 任せた仕事's hand-over, one sweep per company (lib/work-handover-schedule.ts): never runs a work here.
+    worksSweep: async () => {
+      // Companies side by side: one company's slow dispatch or failure never holds up the others' (each logged by its name only).
+      await Promise.all(repos.companies.allIds().map(id => works.sweep(id).catch((error: unknown) => logError('works', 'hand-over sweep of a company failed', error))))
+    },
     jobs,
     jobProposals,
     jobRuns,

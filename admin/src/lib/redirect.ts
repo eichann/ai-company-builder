@@ -3,12 +3,14 @@
  * "The user manual") and the administrator guide (`/manual-admin/…`, server.md "The administrator
  * guide"). The sign-in page sends a reader back to them as a whole page.
  */
-export type ManualSite = 'manual' | 'manual-admin'
+export type ManualSite = 'manual' | 'manual-admin' | 'phone'
 
 /** Which site a (normalised: `safeRedirect`) path is a page of, or null for anything else. */
 export function manualSiteOf(path: string): ManualSite | null {
   if (path.startsWith('/manual/')) return 'manual'
   if (path.startsWith('/manual-admin/')) return 'manual-admin'
+  // The phone page (server/src/routes/phone.ts), served by the API too.
+  if (path === '/m/' || path.startsWith('/m/')) return 'phone'
   return null
 }
 
