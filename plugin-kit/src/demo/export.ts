@@ -65,7 +65,7 @@ const FRAME_HELPER = `(() => {
   let target = null, pressed = false, lastFound = -1
   const say = m => parent.postMessage(Object.assign({ type: 'acb-demo-frame' }, m), '*')
   const norm = s => (s || '').replace(/\\s+/g, ' ').trim()
-  const textOf = el => { let t = el.innerText || el.textContent || ''; for (const f of el.querySelectorAll('input, textarea, select')) t += '\\n' + (f.value || ''); return norm(t) }
+  const textOf = el => { let t = el.innerText || ''; for (const f of el.querySelectorAll('input, textarea, select')) if (f.type !== 'hidden' && f.getClientRects().length > 0) t += '\\n' + (f.value || ''); return norm(t) }
   const cardOf = el => el.closest(CARD) || document.body
   const innermost = text => [...document.querySelectorAll(CARD)].filter(c => textOf(c).includes(text) && ![...c.querySelectorAll(CARD)].some(d => textOf(d).includes(text)))
   const buttons = t => [...document.querySelectorAll('button, [role=button]')].filter(b => norm(b.textContent) === t.button && !b.disabled && (!t.in || textOf(cardOf(b)).includes(t.in)))
@@ -118,14 +118,22 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
   }
   const css = (from: string, body: string) => body.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (_m, _q, ref: string) => `url("${dataUrl(from, ref)}")`)
   let html = text(entry)
+  // An inline script runs where it stands: one that was deferred (defer / async) goes to the end of the body instead.
+  const deferred: string[] = []
   html = html.replace(/<script\b([^>]*?)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (whole, a: string, ref: string, b: string) => {
     const p = packagePath(entry, ref)
     if (!p) return whole
     if (!files.has(p)) { problems.push(`${entry}: 「${ref}」が包みにありません`); return whole }
     const body = inlineSafe(text(p), 'script')
     scripts.push(body)
-    return `<script${a}${b}>${body}</script>`
+    const attrs = `${a}${b}`
+    if (/\b(?:defer|async)\b/i.test(attrs) && !/type\s*=\s*["']?module/i.test(attrs)) {
+      deferred.push(`<script${attrs.replace(/\s*\b(?:defer|async)\b(?:\s*=\s*["'][^"']*["'])?/gi, '')}>${body}</script>`)
+      return ''
+    }
+    return `<script${attrs}>${body}</script>`
   })
+  if (deferred.length > 0) html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${deferred.join('')}</body>`) : `${html}${deferred.join('')}`
   html = html.replace(/<link\b[^>]*>/gi, tag => {
     if (!/\brel\s*=\s*["']?stylesheet/i.test(tag)) return tag
     const ref = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]

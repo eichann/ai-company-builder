@@ -70,7 +70,14 @@ function checkInFrame(list: DemoCheck[]): Promise<string[]> {
   return new Promise(resolve => { checks.set(id, resolve); toFrame({ kind: 'check', id, checks: list }) })
 }
 
+/** A step that went wrong stays wrong until the next step (a later check never covers it up). */
+let broken = false
+/** The step (its token) whose screen has loaded and got its bridge. */
+let readyFor = -1
+
 function setStatus(state: 'wait' | 'ok' | 'ng', text: string) {
+  if (broken && state !== 'ng') return
+  if (state === 'ng') broken = true
   const s = $('check')
   s.dataset.state = state
   s.textContent = text
@@ -118,6 +125,7 @@ async function enter(i: number) {
   const token = ++entering
   const step = data.steps[i]
   pressed = false
+  broken = false
   onPressed = () => { void afterPress(step, token) }
   bridge.viewAs(step.as)
   $('step-count').textContent = `${i + 1} / ${data.steps.length}`
@@ -151,6 +159,7 @@ function showFrame(step: DemoStep, token: number) {
   onFrameReady = async () => {
     onFrameReady = null
     if (token !== entering || !frame.contentWindow) return
+    readyFor = token
     const ch = new MessageChannel()
     port = ch.port1
     const mine = port
@@ -171,15 +180,19 @@ async function next() {
   const step = data.steps[index]
   const button = $<HTMLButtonElement>('next')
   if ($('check').dataset.state === 'ng') return
-  if (step.press && !pressed) {
+  if (step.press) {
     button.disabled = true
     const token = entering
-    const done = new Promise<void>(resolve => { const before = onPressed; onPressed = () => { before?.(); resolve() } })
-    toFrame({ kind: 'press' })
-    await done
-    // Show the change the button made before moving on (the viewer sees what pressing did).
-    await afterPressSettled(token)
-    if (token !== entering || $('check').dataset.state === 'ng') { button.disabled = false; return }
+    if (!pressed) {
+      // The press is sent once the screen is there to receive it; the frame says when it could not find the button.
+      await until(() => token !== entering || broken || readyFor === token)
+      if (token !== entering || broken) { button.disabled = false; return }
+      toFrame({ kind: 'press' })
+      await until(() => token !== entering || broken || pressed)
+    }
+    // What pressing changed is checked (and shown) before moving on, whoever pressed.
+    await until(() => token !== entering || $('check').dataset.state !== 'wait')
+    if (token !== entering || broken) { button.disabled = false; return }
     await new Promise(r => setTimeout(r, 700))
     if (token !== entering) return
   }
@@ -187,11 +200,8 @@ async function next() {
   else finish()
 }
 
-function afterPressSettled(token: number): Promise<void> {
-  return new Promise(resolve => {
-    const tick = () => (token !== entering || $('check').dataset.state !== 'wait' ? resolve() : setTimeout(tick, 50))
-    tick()
-  })
+function until(done: () => boolean): Promise<void> {
+  return new Promise(resolve => { const tick = () => (done() ? resolve() : setTimeout(tick, 50)); tick() })
 }
 
 function finish() {

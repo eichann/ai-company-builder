@@ -62,8 +62,10 @@ test('光っているボタンを見る人が自分で押しても、台本ど�
   const frame = page.frameLocator('#frame')
   for (let i = 0; i < steps; i++) {
     await stepIs(page, i)
-    const target = frame.locator('[data-acb-demo-target]')
-    if (await target.count() > 0) {
+    if (read.ok && read.script.steps[i].press) {
+      // Every button the script names glows, once, for the viewer to press.
+      const target = frame.locator('[data-acb-demo-target]')
+      await expect(target).toHaveCount(1)
       await target.click()
       await expect(page.locator('#check')).toHaveText(/台本どおりです/, { timeout: 10_000 })
     }
@@ -120,4 +122,22 @@ test('画面が外へつなごうとしても、デモの決まりが止めて�
   await page.waitForTimeout(500)
   expect(requests).toEqual([])
   expect(errors.filter(e => /Content Security Policy/i.test(e)).length).toBeGreaterThanOrEqual(3)
+})
+
+test('画面が台本と合わなくなったデモは、そこで止まって合わないところを言う', async ({ page }) => {
+  // Break it once: a script whose first step expects a text the screen never shows.
+  const first = read.ok ? read.script.steps[0] : null
+  const stale = join(mkdtempSync(join(tmpdir(), 'acb-kit-demo-stale-')), 'script.yaml')
+  writeFileSync(stale, [
+    'title: 古くなった台本', `plugin: ${read.ok ? read.script.plugin : ''}`, 'steps:',
+    `  - { title: 開く, as: ${first!.as}, screen: "${first!.screen.label}", shows: [この文字はどの画面にも出ない] }`,
+    '  - { title: つぎ }',
+  ].join('\n'))
+  const out = join(mkdtempSync(join(tmpdir(), 'acb-kit-demo-')), 'demo.html')
+  writeFileSync(out, await buildDemo({ dir, data, script: stale }))
+  await page.goto(pathToFileURL(out).href)
+  await expect(page.locator('#check')).toHaveAttribute('data-state', 'ng', { timeout: 15_000 })
+  await expect(page.locator('#check')).toContainText('この文字はどの画面にも出ない')
+  await page.getByRole('button', { name: '次へ' }).click()
+  await expect(page.locator('#step-count')).toHaveText('1 / 2')
 })
