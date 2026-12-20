@@ -186,6 +186,7 @@
  * is always a core type (`server/tests/unit/core-types-interfaces.test.ts`).
  */
 import { addBusinessDays } from './business-days'
+import { APPROVAL_INITIAL, approvalTransitions } from './approval-machine'
 import { parseTypeFile, type TypeDefinition, type TypeParseResult } from './record-types'
 
 export const CORE_TYPE_FILES: Record<string, string> = {
@@ -372,7 +373,7 @@ links:
   bundle:              { label: まとまり, interface: bundle, cardinality: one, inverse: approvals }
   meeting:             { label: 会議, target: meeting, cardinality: one, inverse: approvals }
 states: [pending, approved, sent_back, stale, withdrawn, failed]
-initial: pending
+initial: ${APPROVAL_INITIAL}
 final: [approved, stale, withdrawn, failed]
 ---
 # 承認のお願い
@@ -577,15 +578,9 @@ export const SERVICE_TRANSITIONS: Readonly<Record<string, ReadonlyArray<{ from: 
     { from: ['reading', 'failed'], to: 'received' },
     { from: ['received', 'failed'], to: 'skipped' },
   ],
-  approval: [
-    { from: ['pending'], to: 'approved' },
-    { from: ['pending'], to: 'sent_back' },
-    { from: ['pending'], to: 'stale' },
-    // Sent back: the request is the requester's turn again until they withdraw it (or ask anew).
-    { from: ['pending', 'sent_back'], to: 'withdrawn' },
-    // Approved but the operation failed: the approval stays used (one use only).
-    { from: ['pending', 'approved'], to: 'failed' },
-  ],
+  // An approval request moves only as its machine says (shared/core/approval-machine.ts `approvalNext`): this list is
+  // made from it, so the engine's check and the service's cannot differ.
+  approval: approvalTransitions(),
   outbound_message: [
     { from: ['draft'], to: 'sent' },
     { from: ['draft'], to: 'unknown' },

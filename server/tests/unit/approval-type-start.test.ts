@@ -20,7 +20,8 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { applyRecordChanges, ensureCoreTypes, currentTypes } from '../../src/services/record-index'
 import { createMigrationRecordWriter, createServiceRecordWriter, type ServiceRecordWriter } from '../../src/services/record-engine'
-import { CORE_TYPE_FILES } from '../../../shared/core/core-types'
+import { APPROVAL_INITIAL, approvalNext } from '../../../shared/core/approval-machine'
+import { CORE_TYPE_FILES, coreTypeDefinitions, serviceMachineInitial } from '../../../shared/core/core-types'
 import { validatePluginPackage } from '../../../shared/core/plugin-package'
 import { parseTypeFile } from '../../../shared/core/record-types'
 
@@ -105,6 +106,13 @@ const GOOD = companyApproval(t => t.replace('  skill_destination:', '  memo:    
   .replace('---\n# 承認のお願い', 'actions:\n  hold: { label: 保留にする, from: [on_hold], to: on_hold, who: [assignee] }\n---\n# 承認のお願い'))
 
 describe('承認のお願いの型は、会社やプラグインが広げても、始まりと承認済みへの動きは本体のまま', () => {
+  it('始まりは承認の遷移の表と同じ一つ（本体の型・作る係・表が同じ「承認待ち」を指し、そこからは承認も差し戻しもできる）', () => {
+    expect(coreTypeDefinitions().find(d => d.name === 'approval')?.initial).toBe(APPROVAL_INITIAL)
+    expect(serviceMachineInitial('approval', 'approved')).toBe(APPROVAL_INITIAL)
+    expect(approvalNext(APPROVAL_INITIAL, 'approve')).toEqual({ ok: true, to: 'approved' })
+    expect(approvalNext(APPROVAL_INITIAL, 'send_back')).toEqual({ ok: true, to: 'sent_back' })
+  })
+
   it('どの書き方も型のファイルとしては読める（断るのは承認の決まりだけ）', () => {
     for (const [what, text] of Object.entries({ ...BAD, GOOD })) expect(parseTypeFile('approval', text).ok, what).toBe(true)
   })
