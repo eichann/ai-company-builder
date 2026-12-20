@@ -44,7 +44,8 @@ export function createPhoneDoor(deps: PhoneDoorDeps) {
         return REFUSED()
       }
       const out = await op.run({ member, works: deps.works }, input)
-      deps.log.info('phone', 'An operation ran', { op: logCode(op.name), code: logCode(out.ok ? 'ok' : String(out.body.code ?? out.kind)) })
+      // The outcome's kind only (a fixed word), never anything of the answer's body.
+      deps.log.info('phone', 'An operation ran', { op: logCode(op.name), outcome: logCode(out.ok ? 'ok' : out.kind) })
       return out
     },
   }
