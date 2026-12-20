@@ -4,6 +4,7 @@ import { ok, operation, refused } from './operation'
 
 export default operation({
   name: 'records.get',
+  source: 'records',
   kind: 'read',
   surfaces: ['bridge'],
   input: z.object({ recordId: z.string() }).strict(),

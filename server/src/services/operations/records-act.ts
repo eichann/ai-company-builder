@@ -9,6 +9,7 @@ const any = z.unknown().optional()
 
 export default operation({
   name: 'records.act',
+  source: 'records',
   kind: 'declared-action',
   surfaces: ['bridge'],
   input: z.object({ recordId: z.string(), action: z.string(), expectedVersion: any, note: any, args: any, links: any, decision: any }).strict(),

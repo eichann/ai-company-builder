@@ -7,6 +7,7 @@ import { operation } from './operation'
 
 export default operation({
   name: 'me.roles',
+  source: 'records',
   kind: 'read',
   surfaces: ['bridge'],
   input: z.object({}).strict(),

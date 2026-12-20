@@ -6,6 +6,7 @@ const any = z.unknown().optional()
 
 export default operation({
   name: 'records.query',
+  source: 'records',
   kind: 'read',
   surfaces: ['bridge'],
   // No `implements`, no file links, no old connections.
