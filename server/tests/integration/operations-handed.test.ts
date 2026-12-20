@@ -216,6 +216,8 @@ describe('作るのは、プラグインが宣言した作り方だけ（records
   })
 
   it('同じ頼みの番号でもう一度呼んでも、2件目は作らずに同じ記録を返す（別の人の同じ番号は別の頼み）', async () => {
+    // Made here or by the test above: either way, the second call below is a retry.
+    expect((await make(member, { fields: { stage: 'proposal', assignee: member.userId } })).ok).toBe(true)
     const n = dealCount()
     const again = await make(member, { fields: { stage: 'proposal', assignee: member.userId } })
     expect(again.ok, JSON.stringify(again)).toBe(true)

@@ -57,7 +57,7 @@ const recordOf = (ctx: GateContext, recordId: unknown) => {
 function handedRows(ctx: GateContext, a: Record<string, unknown>, also: readonly string[]): Outcome<{ rows: RecordSummary[]; complete: boolean }> {
   if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type)) return refused()
   // The query service's own refusal of a state that is not a list (records.ts `parseQuery`).
-  if (a.state !== undefined && !Array.isArray(a.state)) return { ok: false, kind: 'bad-request', body: { error: 'state must be a list of state names' } }
+  if (a.state !== undefined && (!Array.isArray(a.state) || a.state.length === 0)) return { ok: false, kind: 'bad-request', body: { error: 'state must be a list of state names' } }
   const fields = ctx.fieldsOf(a.type)
   if (!asksHandedOnly(fields, a) || !also.every(n => fields === null || fields.has(n))) return refused()
   const r = ctx.world.all(ctx.member, { type: a.type, ...(a.state !== undefined ? { state: a.state } : {}), ...(a.fields !== undefined ? { fields: a.fields } : {}) })

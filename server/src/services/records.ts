@@ -345,6 +345,11 @@ export function firstShown(records: RecordRepository, ids: readonly string[], ke
  * answer's own order, before the read check decides what is shown. The same budget the query always had.
  */
 export const SCAN_CAP = MAX_CANDIDATES
+/**
+ * The candidates a whole read (a count or a sum) may read, so that records the caller cannot read rarely decide
+ * whether it is complete (it stops at SCAN_CAP readable ones), while one answer's memory stays bounded.
+ */
+const WHOLE_SCAN_CAP = MAX_CANDIDATES * 10
 /** Candidates handed to a primed read check at once (`readableCandidates`). */
 const PRIME_PAGE = 500
 
@@ -635,7 +640,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       filter.types = filter.types ? filter.types.filter(t => implementing.includes(t)) : implementing
     }
     // A source's value is shown only to the source's readers: never a predicate (records.md "Values from a source").
-    const sourceField = q.fields.find(f => SOURCE_FIELD_NAMES.has(f.name))
+    // A whole read (a count or a sum) never compares or orders by one either: its answer would tell what is not shown.
+    const sourceField = [...q.fields, ...(whole ? [...q.ranges, ...q.contains, ...(q.sort ? [{ name: q.sort.field }] : [])] : [])].find(f => SOURCE_FIELD_NAMES.has(f.name))
     if (sourceField) return refuse('bad-request', `Field ${sourceField.name} cannot be searched`)
     if (q.type && types.has(q.type)) {
       const def = types.get(q.type)!.definition
@@ -749,10 +755,11 @@ export function createRecordService(deps: RecordServiceDeps) {
     // (`more`) with `total` only what was found within it. Counts and limits after the rule.
     // A whole read (a count or a sum) reads every candidate and stops only past `SCAN_CAP` readable ones, so records the
     // caller cannot read never decide whether the answer is complete (operations rule 1).
-    const { rows: visible, capped } = readableCandidates(records, filter, keepPrimed(reader,
+    const { rows: visible, capped, more: beyond } = readableCandidates(records, filter, keepPrimed(reader,
       r => (reader.record(r) || (stubFound && reader.stub(r))) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget))),
-    whole ? SCAN_CAP : Infinity, whole ? Number.MAX_SAFE_INTEGER - 1 : SCAN_CAP)
-    const more = capped || linksCut ? { more: true as const } : {}
+    whole ? SCAN_CAP : Infinity, whole ? WHOLE_SCAN_CAP : SCAN_CAP)
+    // A whole read is not complete past SCAN_CAP readable records, nor past its own (larger) candidate budget.
+    const more = (whole ? beyond : capped) || linksCut ? { more: true as const } : {}
     if (q.countOnly && !whole) return ok({ total: visible.length, records: [], ...more })
     const page = whole ? visible : visible.slice(q.offset, q.offset + q.limit)
     const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r), reader)

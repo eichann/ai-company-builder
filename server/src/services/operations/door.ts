@@ -320,10 +320,12 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
           const engineBody = { type: body.type, title: body.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }
           // The core's place check, as the core's create route does (a folder that is there and may hold records).
           const placed = await deps.checkPlace(caller.member, engineBody)
-          if (!placed.ok) return placed
-          // That was awaited: the grant and the membership asked again, and the create made as the person is now.
-          const held = await stillNow(null)
+          // That was awaited: the grant asked again, then — with no await before the write — the grant as listed, the
+          // membership and the same role (the place check depended on it).
+          if (!(await stillNow(null))) return refused()
+          const held = holdsNow(null, caller.member.role)
           if (!held) return refused()
+          if (!placed.ok) return placed
           const again = recordOf(id, held.member)
           if (again) return ok({ record: handedRecord(again.record, fieldsOf(body.type)), reused: true as const })
           const made = deps.create(held.member, caller.actor, engineBody, { id })

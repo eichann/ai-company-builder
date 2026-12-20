@@ -261,7 +261,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       const f = own(def.fields, name)
       if (!f || f.source !== 'server') return refuse('bad-request', `${name} is not a server field of ${def.name}`)
       if (f.money) return refuse('bad-request', `「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
-      const v = value === null ? null : f.kind === 'person' ? (isPerson(value) ? value as string : null) : argValue(f.kind, value, f.options)
+      const tags = f.kind === 'tags' && Array.isArray(value) && value.length <= 20 && value.every(t => typeof t === 'string' && t.length >= 1 && t.length <= 40)
+        ? JSON.stringify(value) : null
+      const v = value === null ? null : f.kind === 'person' ? (isPerson(value) ? value as string : null) : f.kind === 'tags' ? tags : argValue(f.kind, value, f.options)
       if (value !== null && v === null) return refuse('bad-request', `${name}: a ${f.kind} value`, 'BAD_VALUE')
       fields[name] = v
     }
@@ -270,7 +272,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const links: Record<string, string | string[]> = {}
     for (const [name, v] of Object.entries((b.links ?? {}) as Record<string, unknown>)) {
       if (!own(def.links, name)) return refuse('bad-request', `${name} is not a link of ${def.name}`)
-      const ids = (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string')
+      const all = Array.isArray(v) ? v : [v]
+      if (!all.every(x => typeof x === 'string')) return refuse('bad-request', `${name}: a record id`)
+      const ids = all as string[]
       if (!ids.every(id => rows.has(id))) return refuse('bad-request', 'つなぐ記録が見つかりません', 'LINK_TARGET_NOT_FOUND')
       links[name] = Array.isArray(v) ? ids : ids[0]
     }
@@ -290,8 +294,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     madeFor: (key: string, type: string): string => {
       const known = madeIds.get(key)
       if (known) return known
+      const reserved = new Set(madeIds.values())
       let n = madeIds.size + 1
-      while (rows.has(`${type}-k${String(n).padStart(6, '0')}`)) n++
+      while (rows.has(`${type}-k${String(n).padStart(6, '0')}`) || reserved.has(`${type}-k${String(n).padStart(6, '0')}`)) n++
       const id = `${type}-k${String(n).padStart(6, '0')}`
       madeIds.set(key, id)
       return id
