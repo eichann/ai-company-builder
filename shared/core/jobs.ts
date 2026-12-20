@@ -61,6 +61,11 @@ export const JOB_CLOUD_SCHEMA = 6
  */
 export const JOB_CLOUD_SUBSCRIPTIONS = ['member'] as const
 export type JobCloudSubscription = typeof JOB_CLOUD_SUBSCRIPTIONS[number]
+/**
+ * A cloud job's occurrence may wait at least this long (`missed.expiresAfterMinutes`): it runs at night only, and a day
+ * always holds one — a shorter wait could expire before the night it would run in.
+ */
+export const JOB_CLOUD_EXPIRES_MIN_MINUTES = 24 * 60
 
 /** A job's state: a draft until first approved; paused / retired keep it from running. */
 export type JobState = 'draft' | 'active' | 'paused' | 'retired'
@@ -927,7 +932,7 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   // What runs where: a server operation on the server, a procedure on the PC — or, in schema 6 only, in the cloud.
   if (run.kind === 'operation' && placement !== 'e') problems.push('placement.OPERATION_RUNS_ON_SERVER')
   if (run.kind === 'procedure' && placement !== (cloud ? 'cloud' : 'a')) problems.push(cloud ? 'placement.CLOUD_SCHEMA_RUNS_IN_CLOUD' : 'placement.PROCEDURE_RUNS_ON_PC')
-  if (cloud) cloudProblems(trigger, check, run, grant, problems)
+  if (cloud) cloudProblems(trigger, check, run, grant, missed, problems)
   // D6: the clock alone never runs the AI — a procedure needs a check without the AI first.
   if (run.kind === 'procedure' && check.kind === 'none') problems.push('check.REQUIRED_FOR_PROCEDURE')
   // The server's operation runs no AI: it needs no AI powers, reads nothing on a PC (and so puts nothing outside:
@@ -984,8 +989,10 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
  * or written there), anything that goes outside (a mail draft, a place outside), any other route or tool (a browser, a
  * plugin's code or call), a company Skill of the shared folder (read from a PC's checkout).
  */
-function cloudProblems(trigger: JobTrigger, check: JobCheck, run: JobRun, grant: JobGrant, problems: string[]): void {
+function cloudProblems(trigger: JobTrigger, check: JobCheck, run: JobRun, grant: JobGrant, missed: JobMissed, problems: string[]): void {
   if (!isTimeTrigger(trigger)) problems.push('trigger.CLOUD_TIME_ONLY')
+  // It runs at night only (`CLOUD_NIGHT`): an occurrence that expires within a day might never see one.
+  if (missed.expiresAfterMinutes < JOB_CLOUD_EXPIRES_MIN_MINUTES) problems.push('missed.CLOUD_EXPIRES_BEFORE_A_NIGHT')
   if (check.kind !== 'new_meetings') problems.push('check.CLOUD_NEW_MEETINGS_ONLY')
   if (run.kind !== 'procedure' || run.procedure.source !== 'shelf_skill') problems.push('run.CLOUD_SHELF_SKILL_ONLY')
   if (grant.tools.length !== 1 || grant.tools[0] !== 'records') problems.push('grant.tools.CLOUD_RECORDS_ONLY')

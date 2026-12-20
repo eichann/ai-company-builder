@@ -48,7 +48,7 @@ const SAMPLES: Record<number, unknown[]> = {
   }),
   // A job allowed to run in the cloud (クラウド実行 Level 1): the new meetings check, a shelf Skill, the member's own subscription.
   6: [{
-    ...base, schema: 6, placement: 'cloud', subscription: 'member', trigger: { every: 'day', at: '18:00', businessDaysOnly: true },
+    ...base, schema: 6, placement: 'cloud', subscription: 'member', missed: { policy: 'latest_only', expiresAfterMinutes: 1440 }, trigger: { every: 'day', at: '18:00', businessDaysOnly: true },
     check: { kind: 'new_meetings', titleWords: ['商談'] },
     run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item1', skill: 'meeting-points', fingerprint: 'd'.repeat(64) } },
     grant: { ...NONE_GRANT, tools: ['records'], routes: ['GET /minutes/:recordId/text'], limits: { minutes: 15, runsPerDay: 1 } },

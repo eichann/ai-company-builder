@@ -186,6 +186,18 @@ export function jobCloudLines(d: JobDefinition): string[] {
   ]
 }
 
+/**
+ * What a cloud job's grant lets it make (schema 6): the one fixed shape, said as such — its only read is said by
+ * `jobCloudLines` (never the generic 「やること・記録を読む」, which says more than it may).
+ */
+export function jobCloudGrantLines(grant: JobGrant): string[] {
+  return [
+    '作れるもの：責任者だけが見るやること1つ（作るのは、終わったときのサーバーです）',
+    '外に送るもの：なし',
+    `上限：1回 ${jobMinutesText(grant.limits.minutes)}・1日 ${grant.limits.runsPerDay}回`,
+  ]
+}
+
 /** Why a job is paused (`pausedReason`). */
 export function jobPauseReasonText(reason: JobPauseReason | null): string {
   switch (reason) {

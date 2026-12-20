@@ -3,9 +3,9 @@
 import { isSetWatchDefinition, setWatchOffer, type MyJob, type MyJobOccurrence, type MyOutsideWork } from '../../../shared/jobs'
 import { SET_WATCH_READ_SKILLS_MAX, jobProposalStateLine, jobProposalStateWord, type SetWatchChoice, type SetWatchSkill } from '../../../shared/job-proposals'
 import type { JobProposalView } from '../../../../shared/types/job-proposals'
-import { JOB_SET_WATCH_OPENED, isRecordTrigger, isSetTrigger, type JobDefinition, type JobSetTrigger } from '../../../../shared/core/jobs'
+import { JOB_SET_WATCH_OPENED, isCloudJob, isRecordTrigger, isSetTrigger, type JobDefinition, type JobSetTrigger } from '../../../../shared/core/jobs'
 import {
-  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, jobCloudLines, SET_WATCH_SEEN_NOTE, jobCheckText, jobGrantLines, jobMadeBeforeText, jobMissedText, jobOccurrenceText, jobOperationKindText,
+  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, jobCloudGrantLines, jobCloudLines, SET_WATCH_SEEN_NOTE, jobCheckText, jobGrantLines, jobMadeBeforeText, jobMissedText, jobOccurrenceText, jobOperationKindText,
   jobPlacementText, jobRetryBlockText, jobRunText, jobRunsText, jobSetTriggerText, jobSlotText, jobTriggerText, setWatchConditionLines, setWatchGrantLines,
   setWatchJudgementText, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels,
 } from '../../../../shared/core/job-words'
@@ -126,8 +126,7 @@ export function acceptanceLines(d: JobDefinition): string[] {
     ...(check ? [check] : []),
     rights,
     // A job allowed to run in the cloud (schema 6): where, whose subscription, what it reads, its limits, how it stops.
-    ...jobCloudLines(d),
-    ...jobGrantLines(d.grant, d.trigger),
+    ...(isCloudJob(d) ? [...jobCloudLines(d), ...jobCloudGrantLines(d.grant)] : jobGrantLines(d.grant, d.trigger)),
     jobMissedText(d.missed, d.trigger),
   ]
 }

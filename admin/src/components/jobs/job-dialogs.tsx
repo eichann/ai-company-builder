@@ -26,7 +26,7 @@ import {
 import { useQuery } from '@/lib/use-query'
 import { JOB_NEEDS_NEWER_SCREEN, isRecordTrigger, isSetTrigger, type JobDefinition, type JobWeekday } from '../../../../shared/core/jobs'
 import {
-  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, SET_WATCH_SEEN_NOTE, jobCheckText, jobCloudLines, jobEventStateText, jobGrantLines, jobMissedText, jobPlacementText, jobRecordTriggerText,
+  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, SET_WATCH_SEEN_NOTE, jobCheckText, jobCloudGrantLines, jobCloudLines, jobEventStateText, jobGrantLines, jobMissedText, jobPlacementText, jobRecordTriggerText,
   jobRunText, jobRunsText, jobTriggerText, setWatchConditionLines, setWatchGrantLines, setWatchSummaryLines, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels,
 } from '../../../../shared/core/job-words'
 
@@ -303,7 +303,7 @@ export function JobFormFields({ initial, baseVersion, fromProposal = false, newJ
         <select aria-label="すること" className={SELECT} value={f.kind}
           onChange={(e) => setF((prev) => switchJobForm(prev, { kind: e.target.value as JobForm['kind'] }, newJob))}>
           <option value="task">やることを作る（サーバーで。AI は使いません）</option>
-          <option value="pc">Skill を責任者の PC の AI で動かす</option>
+          <option value="pc">Skill を AI で動かす（責任者の PC か、責任者専用のクラウドの実行係で）</option>
         </select>
       </Row>
       )}
@@ -391,7 +391,7 @@ export function JobVersionWords({ definition, members }: { definition: JobDefini
       )}
       <dt className="text-muted-foreground">できること</dt>
       <dd><ul className="list-disc pl-4">
-        {(setWatch ? setWatchGrantLines(definition.grant) : jobGrantLines(definition.grant, definition.trigger)).map((l) => <li key={l}>{l}</li>)}
+        {(setWatch ? setWatchGrantLines(definition.grant) : cloud.length > 0 ? jobCloudGrantLines(definition.grant) : jobGrantLines(definition.grant, definition.trigger)).map((l) => <li key={l}>{l}</li>)}
       </ul></dd>
       {setWatch && (<><dt className="text-muted-foreground">見える人</dt><dd>{SET_WATCH_SEEN_NOTE}</dd></>)}
       <dt className="text-muted-foreground">動けないとき</dt><dd>{setWatch ? setWatchMissedText(definition.missed.expiresAfterMinutes, isSetTrigger(definition.trigger) ? definition.trigger : undefined) : jobMissedText(definition.missed, definition.trigger)}</dd>

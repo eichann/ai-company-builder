@@ -221,6 +221,8 @@ export const JOB_VERSION_HIDDEN = 'この版には、あなたが見られない
  */
 export function switchJobForm(prev: JobForm, change: Partial<Pick<JobForm, 'when' | 'kind'>>, newJob: boolean): JobForm {
   const next = { ...prev, ...change }
+  // Only a time PC job may run in the cloud: switching away leaves the PC (never a hidden cloud choice that saves another job).
+  if (next.kind !== 'pc' || next.when !== 'time') next.cloud = false
   // A set watch is always a department Skill on the responsible person's PC (schema 5): 「すること」 is not offered.
   if (next.when === 'set') next.kind = 'pc'
   if (next.kind === 'pc' && prev.kind !== 'pc') next.limits = { ...prev.limits, minutes: Math.max(prev.limits.minutes, 15) }
@@ -452,7 +454,7 @@ export function definitionFromForm(form: JobForm, shelfSkillName?: string): JobD
     schema: 1, name: f.name.normalize('NFC').trim(), actingUser: f.actingUser, trigger,
     missed: { policy: f.missedPolicy, expiresAfterMinutes: f.expiresAfterMinutes },
   }
-  if (f.cloud && !f.proposal) return cloudFromForm(f, common, shelfSkillName)
+  if (f.cloud && f.kind === 'pc' && !f.proposal) return cloudFromForm(f, common, shelfSkillName)
   if (f.kind === 'task') {
     return parseJobDefinition({
       ...common,
@@ -535,6 +537,7 @@ export function jobProblemText(problems: string[]): string {
     return '出来事で動く仕事の「すること」と「確かめること」の組み合わせが正しくありません。「すること」を選び直してください。'
   }
   if (problems.includes('check.doneMark.BAD')) return '「済みの印」を選び直してください。'
+  if (problems.includes('missed.CLOUD_EXPIRES_BEFORE_A_NIGHT')) return 'クラウドで動かす仕事は夜だけ動くため、「動けないとき」の期限は1日以上にしてください。'
   if (problems.includes('run.CLOUD_SHELF_SKILL_ONLY')) return 'クラウドで動かす仕事は、会社の Skill の棚から手順の Skill を選んでください。'
   if (problems.some(p => p.includes('CLOUD_'))) return 'クラウドで動かせるのは、決まった時刻に、責任者が出た新しい会議の議事録を読んでやることを1つ作る仕事だけです。'
   if (problems.includes('grant.creates.EVENT_NEEDS_TASK')) return '出来事で AI が動く仕事は、終わったときに責任者のやることを1つ作ります。作れるものに「やること」が要ります。'

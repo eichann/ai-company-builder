@@ -407,6 +407,11 @@ describe('クラウドで動かせる仕事（版6、クラウド実行 Level 1�
     expect(problems(cloud({ grant: grant({ tools: ['records', 'plugin_operations'] }) }))).toContain('grant.tools.BAD')
   })
 
+  it('夜だけ動くので、回の期限は1日以上（短いと夜を迎えずに切れる）', () => {
+    expect(problems(cloud({ missed: { policy: 'latest_only', expiresAfterMinutes: 720 } }))).toContain('missed.CLOUD_EXPIRES_BEFORE_A_NIGHT')
+    expect(parsed(cloud({ missed: { policy: 'skip', expiresAfterMinutes: 1440 } }))).toMatchObject({ schema: 6 })
+  })
+
   it('受け取る中身：動く場所・だれの契約・読む会議（確かめの言葉）が変われば受け取り直し。名前・時刻では変わらない', () => {
     const base = jobConsentCanonical(parsed(cloud()))
     expect(jobConsentCanonical(parsed(cloud({ check: { kind: 'new_meetings', titleWords: [] } })))).not.toBe(base)

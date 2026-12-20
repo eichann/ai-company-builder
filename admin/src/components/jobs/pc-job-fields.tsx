@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DELIVERY_PLACE_CHOICES, PC_JOB_MINUTES, type JobForm } from '@/lib/jobs'
+import { JOB_CLOUD_EXPIRES_MIN_MINUTES } from '../../../../shared/core/jobs'
 import { jobCheckText } from '../../../../shared/core/job-words'
 
 const SELECT = 'rounded-md border bg-background px-2 py-1 text-sm'
@@ -43,13 +44,15 @@ export function PcJobFields({ f, set, hasCompanyFolder, shelfSkills, event = fal
           </select>
         )}
       </Row>
-      {!event && !hasCompanyFolder && (
+      {/* A member's proposal stays on the PC (schema 4): the cloud is not offered there. */}
+      {!event && !hasCompanyFolder && !f.proposal && (
         <Row label="動く場所">
           <select aria-label="動く場所" className={SELECT} value={f.cloud ? 'cloud' : 'pc'} onChange={(e) => {
             const cloud = e.target.value === 'cloud'
             set('cloud', cloud)
-            // A cloud job checks new meetings only (the core opens nothing else for it).
+            // A cloud job checks new meetings only (the core opens nothing else for it), and waits at least a day: it runs at night.
             if (cloud) set('checkKind', 'new_meetings')
+            if (cloud && f.expiresAfterMinutes < JOB_CLOUD_EXPIRES_MIN_MINUTES) set('expiresAfterMinutes', JOB_CLOUD_EXPIRES_MIN_MINUTES)
           }}>
             <option value="pc">責任者の PC</option>
             <option value="cloud">責任者専用のクラウドの実行係（責任者自身の契約・夜だけ）</option>
