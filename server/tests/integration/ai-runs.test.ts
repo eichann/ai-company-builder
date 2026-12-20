@@ -860,6 +860,7 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
     claim: 'makes a claim (an expired run is taken over there)',
     claimOccurrence: 'makes a claim',
     claimOutsideWork: 'makes a claim',
+    claimCloud: 'makes a claim (the cloud runner, クラウド実行 Level 1)',
     retry: 'a person’s 「もう一度」 (an expired run may be given back)',
     reconcile: 'a person says what happened outside',
     reconcileFor: 'a person says what happened outside',

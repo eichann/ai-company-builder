@@ -12,6 +12,8 @@
  *   - { outside: { record: deal-000001, set: { amount: "1300000" } } }
  *   - { as: u-ogawa, approve: お願い, expect: { status: 409, code: CHANGED_OUTSIDE } }
  *   - { sink: writes, expect: { writes: 0 } }
+ *   # A plugin in ACB only (no connector) moves its records by its types' actions, as a person does on the app:
+ *   - { as: u-aoki, act: fix_hours, record: work_log-000001, args: { hours: 4 }, expect: { status: 200 } }
  * approved:                              # who approved these steps (newest last); written by a person
  *   - { by: 山田（FDE）, on: 2026-12-19, fingerprint: "sha256:…" }
  * ```
@@ -26,12 +28,13 @@ import { createHash } from 'node:crypto'
 import { canonicalJson, parseYamlLite } from '../contract'
 
 /** What a step does: exactly one of these keys. */
-export const STEP_ACTIONS = ['operation', 'approve', 'approval', 'read', 'list', 'count', 'screen', 'reconcile', 'outside', 'fault', 'sink'] as const
+export const STEP_ACTIONS = ['operation', 'act', 'approve', 'approval', 'read', 'list', 'count', 'screen', 'reconcile', 'outside', 'fault', 'sink'] as const
 export type StepAction = (typeof STEP_ACTIONS)[number]
 
 /** Other keys each action takes (besides `expect`, `save`). `as` is required where listed first. */
 const STEP_KEYS: Record<StepAction, { as: boolean; keys: string[] }> = {
   operation: { as: true, keys: ['record', 'fields', 'note'] },
+  act: { as: true, keys: ['record', 'args', 'note'] },
   approve: { as: true, keys: ['reason'] },
   approval: { as: true, keys: [] },
   read: { as: true, keys: [] },
@@ -93,7 +96,7 @@ export function parseCase(file: string, text: string): { ok: true; value: Accept
     }
     if (rule.as && typeof raw.as !== 'string') problems.push(`${at}: as（だれとして）が要ります`)
     if (!rule.as && 'as' in raw) problems.push(`${at}: ${action} は人として行いません（as は書けません）`)
-    if (action === 'operation' && typeof raw.record !== 'string') problems.push(`${at}: operation には record が要ります`)
+    if ((action === 'operation' || action === 'act') && typeof raw.record !== 'string') problems.push(`${at}: ${action} には record が要ります`)
     if ((action === 'approve' || action === 'approval' || action === 'reconcile') && !saved.has(String(raw[action]))) {
       problems.push(`${at}: 「${String(raw[action])}」は前の手順の save にありません`)
     }

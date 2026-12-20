@@ -16,7 +16,14 @@ node plugin-kit/bin/acb-kit.mjs create <id> --kind connector --label 名前 --di
 | `acb-only` | `sample/sample-team-requests@0.1.0`（見本の社内の頼みごと） | ACB の中だけで完結（つなぎ先なし・外の仕組みへの操作なし）。型1つ・役割1つ・タブ1つ |
 | `connector`（既定） | `sample/sample-corporate-sales@0.1.0`（見本の法人営業） | つなぎ先の記録を使う。手順・承認の要るお金・練習用のつなぎ先つき |
 
-`preview --real` と `test`（本物のサーバーのテスト会社）は、いまはつなぎ先のある形だけで動きます（見本データの `real.connector` が要るため）。
+`preview --real`・`test`・`inspect`・`export-demo` は、どちらの形でも動きます。
+
+- つなぎ先のある形: 見本データの `real.connector` に練習用のつなぎ先を書きます。記録は本体の取り込みで作られます。
+- ACB の中だけの形: `real` の欄は要りません。記録は本体の「作る」で1件ずつ作られ（同じ名前の記録があってもかまいません）、
+  練習用のつなぎ先は動きません（`real sink`・受け入れのケースの `outside` / `fault` は使えません。`sink: writes` はいつも 0）。
+  受け入れのケースで記録を動かすときは `{ as: 人, act: 型の操作, record: 見本の id, args: { … } }` と書きます（版は自動で添えます）。
+- ACB の中だけの形の、もう一つの見本（キットの CI で毎回 test・test-ui・export-demo を通す）: `sample-acb-only/`
+  （見本の案件の作業時間。FDE の原価のプラグインをもとに、型2つ・つながり・何段もの状態・承認済みのケース・デモの台本）。
 
 プラグインのリポジトリの雛形は `templates/plugin-repo/`（CI・README・CLAUDE.md・package.json・tests/ui の見本）です。
 

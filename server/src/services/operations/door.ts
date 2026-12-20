@@ -1,0 +1,245 @@
+// これを外すと起きる事故：入口ごとに判定を持ち、1つの入口だけが、取り消した後の記録・渡していない記録やつながり・承認の要る操作の実行を通してしまう（#455・#1210・#1211）
+/**
+ * The door: the one function every entrance calls to reach the company's business operations (design
+ * 「業務の操作の口をひとつに」 12/20; plan 4b B6 「橋の関所」 for the bridge). It does five things only:
+ *
+ * 1. who calls, through which entrance (one function per entrance; the bridge's is `bridge`);
+ * 2. whether the operation is listed for that entrance (registry.ts, the operation's `surfaces`) and its arguments
+ *    have the operation's shape;
+ * 3. the call's scope, put into the tools of the operation's kind (operation.ts). For the bridge it is the overlap of
+ *    - what the company granted the plugin: the version the frame runs is one the agent policy lists now (contract-2
+ *      business plugin, turned on, on the shelf for this company, not stopped by the operator, the fingerprint the
+ *      company chose — `pluginsFor`, the same list the app keeps packages by) and its package declares a screen with
+ *      this bridge version (`ui.bridge`);
+ *    - the plugin's own types; an action only when its type says `via: [… plugin …]` (the engine's rule), a plugin
+ *      operation only when the business plugin's use says so — and then only as an approval request;
+ *    - the person's own rights: every call runs as the member (their session), through the same services as the
+ *      core's screens (read filters, `who`…);
+ * 4. that this still holds: after any await, before anything is answered, the grant, the membership and the record
+ *    are asked again (`stillNow` / `holdsNow`, authorization review follow-ups #1210・#1211);
+ * 5. the one refusal (`PLUGIN_BRIDGE_REFUSED`) that tells nothing apart — another company's plugin, one turned off,
+ *    a type that is not the plugin's, a record the person cannot read and a missing one look the same.
+ *
+ * What a record shows, an action's rules, an approval's conditions stay in their own areas (records, record engine,
+ * approvals), reached through `deps`. A change made through the bridge is recorded as the person's, with `via` =
+ * the plugin and version (ledger cause `plugin`).
+ */
+import { PLUGIN_BRIDGE_VERSION } from '../../../shared/types/plugin-bridge'
+import type { DistributedPlugin } from '../../../shared/types/plugins'
+import type { RecordDetail, RecordQueryResult } from '../../../shared/types/records'
+import { viaOf } from '../../../shared/core/record-types'
+import type { Member } from '../access'
+import { ok, type Outcome } from '../outcome'
+import type { PluginShelf } from '../plugins'
+import type { ActorInput } from '../record-engine'
+import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type Surface } from './operation'
+import { OPERATIONS } from './registry'
+
+export interface OperationsDoorDeps {
+  /** What the company's apps may keep now (services/plugins/plugin-distribution.ts `pluginsFor`). */
+  listed: (companyId: string) => Promise<DistributedPlugin[]>
+  /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
+  listedNow: (companyId: string, pluginId: string, version: string, fingerprint: string) => boolean
+  shelf: Pick<PluginShelf, 'find'>
+  records: {
+    query(member: Member, body: unknown): Outcome<RecordQueryResult>
+    /**
+     * The record and its record links, read with no await between the read check and the answer (records.ts
+     * `detailNow`, second authorization review #3): a frame never gets what was read before a revocation.
+     */
+    get(member: Member, recordId: string): Outcome<RecordDetail>
+  }
+  /** The membership now (null = no longer a member): read again after the grant's await (second authorization review #3). */
+  memberNow: (companyId: string, userId: string) => Member | null
+  act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
+  /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
+  requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>>
+  /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
+  approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
+  /** 任せた仕事 (services/works): the member's own, through its own rules (who sees what, the moves at the version shown). */
+  works: {
+    list(member: Member, view: 'mine' | 'check'): Outcome<unknown>
+    create(member: Member, body: unknown): Promise<Outcome<unknown>>
+    confirm(member: Member, workId: string, body: unknown): Promise<Outcome<unknown>>
+    drop(member: Member, workId: string, body: unknown): Outcome<unknown>
+    stop(member: Member, workId: string): Outcome<unknown>
+  }
+}
+
+const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
+
+export function createOperationsDoor(deps: OperationsDoorDeps) {
+  /** The listed operation an entrance may call by this name, else null. */
+  const listedFor = (surface: Surface, name: string): AnyOperation | null =>
+    OPERATIONS.find(o => o.name === name && o.surfaces.includes(surface)) ?? null
+
+  /** The package the frame runs, when the company grants it a bridge now; else null. */
+  async function granted(member: Member, pluginId: string, version: string) {
+    const listed = (await deps.listed(member.companyId)).find(p => p.id === pluginId && p.version === version)
+    // The list was awaited: turned off, moved on or unpinned meanwhile → not granted.
+    if (!listed || !deps.listedNow(member.companyId, pluginId, version, listed.fingerprint)) return null
+    const found = deps.shelf.find(member.companyId, pluginId, version)
+    if (!found) return null
+    const m = found.pkg.manifest
+    if (m.role !== 'business' || m.ui === null || m.ui.bridge !== PLUGIN_BRIDGE_VERSION) return null
+    return { manifest: m, types: new Set(m.types), fingerprint: listed.fingerprint }
+  }
+
+  /** Run one listed operation with the tools of its kind (no other way to call `run`). A read answers with no await. */
+  function run(op: AnyOperation, input: unknown, tools: { read: ReadTools; act: DeclaredActionTools; ask: ApprovalRequestTools }) {
+    switch (op.kind) {
+      case 'read': return op.run(tools.read, input)
+      case 'declared-action': return op.run(tools.act, input)
+      case 'approval-request': return op.run(tools.ask, input)
+    }
+  }
+
+  return {
+    /** A plugin screen's bridge call (POST /plugin-bridge). The route has parsed the envelope; everything else is checked here. */
+    async bridge(asked: Member, req: { pluginId: string; version: string; op: string; args: Record<string, unknown> }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+      const op = listedFor('bridge', req.op)
+      const parsed = op?.input.safeParse(req.args)
+      if (!op || !parsed?.success) return refused()
+      const plugin = await granted(asked, req.pluginId, req.version)
+      if (!plugin) return refused()
+      // The membership as it is after that await: a member removed or demoted meanwhile reads with what they have now.
+      const member = deps.memberNow(asked.companyId, asked.userId)
+      if (!member) return refused()
+      const caller: { member: Member; actor: ActorInput } = { member, actor: { kind: 'human', via: { plugin: req.pluginId, version: req.version } } }
+      /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
+      const recordOf = (recordId: unknown, as: Member = caller.member) => {
+        if (typeof recordId !== 'string') return null
+        const got = deps.records.get(as, recordId)
+        return got.ok && plugin.types.has(got.value.record.type) ? got.value : null
+      }
+      type Held = { member: Member; record: RecordDetail['record'] | null }
+      /**
+       * After a write's await (the engine, an approval request): the grant, the membership and the record asked again
+       * before anything is answered (authorization review follow-up) — the plugin stopped, turned off or moved on, the
+       * person removed, or the record taken from them meanwhile → the one refusal, nothing of it handed out.
+       */
+      const stillNow = async (recordId: string | null): Promise<Held | null> => {
+        if (!(await granted(asked, req.pluginId, req.version))) return null
+        return holdsNow(recordId)
+      }
+      /**
+       * The synchronous part of `stillNow` (no await): the grant as listed now, the membership (with `role`, unchanged
+       * since it was read) and the record. Asked last, after any await that builds what is answered (authorization review
+       * follow-up round 3: the card of a request, built after `stillNow`).
+       */
+      const holdsNow = (recordId: string | null, role?: string): Held | null => {
+        if (!deps.listedNow(asked.companyId, req.pluginId, req.version, plugin.fingerprint)) return null
+        const now = deps.memberNow(asked.companyId, asked.userId)
+        if (now === null || (role !== undefined && now.role !== role)) return null
+        if (recordId === null) return { member: now, record: null }
+        const fresh = recordOf(recordId, now)
+        return fresh ? { member: now, record: fresh.record } : null
+      }
+      /** A ledger line of record links (`links.*`, ids comma-joined) only when every record it names is one the screen may read now. */
+      const linksShown = (value: unknown, as: Member): boolean => {
+        if (value === null || value === undefined || value === '') return true
+        if (typeof value !== 'string') return false
+        return value.split(',').every(id => recordOf(id, as) !== null)
+      }
+      // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
+      const read: ReadTools = {
+        // A plugin screen reads records of its types; 任せた仕事 are the phone's (no work operation is open to the bridge).
+        works: () => refused(),
+        query: body => (plugin.types.has(body.type) ? deps.records.query(caller.member, body) : refused()),
+        // Only what the screen's scope covers: links to records of the plugin's types (no files).
+        record(recordId) {
+          const detail = recordOf(recordId)
+          if (!detail) return null
+          return { record: detail.record, links: detail.links.filter(l => 'record' in l && l.record !== undefined && plugin.types.has(l.record.type)) }
+        },
+      }
+      const act: DeclaredActionTools = {
+        work: async () => refused(),
+        async act(recordId, action, body) {
+          const detail = recordOf(recordId)
+          if (!detail) return refused()
+          // The action's `via` is the engine's to check (one rule for every caller); its refusal is the one answer here.
+          const r = await deps.act(caller.member, caller.actor, detail.record.id, action, body)
+          if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
+          const freshNow = await stillNow(detail.record.id)
+          const freshRecord = freshNow?.record ?? null
+          if (!freshNow || !freshRecord) return refused()
+          if (!r.ok) return r
+          // The engine's answer was projected before that await: the record is the one read now, and an entry line of
+          // a field the fresh record no longer shows (a source value whose source was taken away) is left out — and a
+          // line of record links naming a record the person no longer reads (or one outside the screen's types, or a
+          // file link: the bridge opens no files) likewise (authorization review follow-up round 3).
+          const v = r.value as { record?: { fields?: Record<string, unknown> }; entry?: { changes?: Array<{ field: string; before?: unknown; after?: unknown }> } }
+          const before = Object.keys(v.record?.fields ?? {})
+          const hidden = new Set(before.filter(k => !(k in (freshRecord.fields ?? {}))))
+          const shownLine = (ch: { field: string; before?: unknown; after?: unknown }) => !hidden.has(ch.field)
+            && (!ch.field.startsWith('links.') || (linksShown(ch.before, freshNow.member) && linksShown(ch.after, freshNow.member)))
+          const entry = v.entry && Array.isArray(v.entry.changes) ? { ...v.entry, changes: v.entry.changes.filter(shownLine) } : v.entry
+          return ok({ ...v, record: freshRecord, ...(entry !== undefined ? { entry } : {}) })
+        },
+      }
+      const ask: ApprovalRequestTools = {
+        async request(recordId, operation, input) {
+          // The business plugin's use of the operation, in the version the frame runs: it must name `plugin` in `via`.
+          const use = plugin.manifest.uses ? own(plugin.manifest.uses.operations, operation) : undefined
+          if (!use || !viaOf(use).includes('plugin')) return refused()
+          let target: string | null = null
+          if (recordId !== null) {
+            const detail = recordOf(recordId)
+            if (!detail) return refused()
+            target = detail.record.id
+          }
+          // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
+          const r = await deps.requestApproval(caller.member, caller.actor, req.pluginId, target, operation, input)
+          if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
+          const held = await stillNow(target)
+          if (!held) return refused()
+          if (!r.ok) return r
+          // The card in the answer was built before that await: built again for the person as they are now, then the
+          // grant, the membership (same role) and the record asked once more with no await (`holdsNow`).
+          const made = r.value as { approval?: { id?: unknown } }
+          if (!made.approval || typeof made.approval.id !== 'string') return refused()
+          const card = await deps.approvalCard(held.member, made.approval.id)
+          if (!card.ok || !holdsNow(target, held.member.role)) return refused()
+          return ok({ ...made, approval: card.value.approval })
+        },
+      }
+
+      // A read's answer is handed back in the same synchronous stretch as its read check (no await in between:
+      // records.ts `detailNow`); a write's tool asked everything again after its last await (`stillNow` / `holdsNow`).
+      const ran = run(op, parsed.data, { read, act, ask })
+      const r = ran instanceof Promise ? await ran : ran
+      return r.ok ? ok({ status: op.output.status, value: r.value }) : r
+    },
+
+    /**
+     * The phone page's call (POST /phone/ops/:name, the member's own browser session — never an AI's token). Its tools
+     * reach the member's own 任せた仕事 only: no record operation, no approval request, nothing that approves or sends
+     * (an approval is the member's own press on the approval card, through routes/approvals.ts).
+     */
+    async phone(asked: Member, req: { op: string; args: unknown }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+      const op = listedFor('phone', req.op)
+      const parsed = op?.input.safeParse(req.args ?? {})
+      if (!op || !parsed?.success) return refused()
+      const member = deps.memberNow(asked.companyId, asked.userId)
+      if (!member) return refused()
+      const read: ReadTools = { query: () => refused(), record: () => null, works: view => deps.works.list(member, view) }
+      const act: DeclaredActionTools = {
+        act: async () => refused(),
+        async work(move, workId, body) {
+          if (move === 'request') return deps.works.create(member, body)
+          if (workId === null) return refused()
+          if (move === 'confirm') return deps.works.confirm(member, workId, body)
+          if (move === 'drop') return deps.works.drop(member, workId, body)
+          return deps.works.stop(member, workId)
+        },
+      }
+      const ask: ApprovalRequestTools = { request: async () => refused() }
+      const ran = run(op, parsed.data, { read, act, ask })
+      const r = ran instanceof Promise ? await ran : ran
+      return r.ok ? ok({ status: op.output.status, value: r.value }) : r
+    },
+  }
+}
+
+export type OperationsDoor = ReturnType<typeof createOperationsDoor>

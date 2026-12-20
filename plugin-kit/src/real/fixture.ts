@@ -13,6 +13,9 @@
  * The outside service starts with the sample's records written back through the plugin's recommended mapping
  * (`mapping.yaml`), so the records are made by the server's own import, as in a company. One source of the data:
  * the records in the sample; the outside copy is derived from them.
+ *
+ * A plugin whose records live in ACB only (no `uses`, no connector) needs no `real` section at all: there is no outside
+ * service, and its records are made through the server's own create route, as a person makes them (world.ts).
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -20,23 +23,24 @@ import { parseYamlLite } from '../contract'
 import { loadSampleData, type SampleData, type SampleRecord } from '../sample-data'
 
 export interface RealSection {
-  connector: string
+  /** Absent for a plugin whose records live in ACB only. */
+  connector?: string
   audience?: string[]
   outsidePeople?: Record<string, Record<string, string>>
 }
 
 export interface Fixture {
   data: SampleData & { real: RealSection }
-  /** The connector's package folder (absolute). */
-  connectorDir: string
+  /** The connector's package folder (absolute); null when the fixture names none (a plugin in ACB only). */
+  connectorDir: string | null
 }
 
 export function loadFixture(path: string): Fixture {
   const data = loadSampleData(path) as SampleData & { real?: RealSection }
-  const real = data.real
+  const real: RealSection = data.real ?? {}
   const problems: string[] = []
-  if (!real || typeof real !== 'object') throw new Error(`${path}: 本物のサーバーで動かすには "real" の欄が要ります（connector）`)
-  if (typeof real.connector !== 'string' || !/^(?:[A-Za-z0-9_.-]+\/)*[a-z][a-z0-9-]*@\d+\.\d+\.\d+$/.test(real.connector) || real.connector.split('/').includes('..')) {
+  if (typeof real !== 'object' || real === null || Array.isArray(real)) throw new Error(`${path}: "real" の欄は { … } です`)
+  if (real.connector !== undefined && (typeof real.connector !== 'string' || !/^(?:[A-Za-z0-9_.-]+\/)*[a-z][a-z0-9-]*@\d+\.\d+\.\d+$/.test(real.connector) || real.connector.split('/').includes('..'))) {
     problems.push('real.connector は見本データのフォルダから見たつなぎ先の版のフォルダ（例: connectors/sample-hub@0.1.0）です')
   }
   const people = new Set(data.people.map(p => p.id))
@@ -49,16 +53,17 @@ export function loadFixture(path: string): Fixture {
     }
   }
   // The import's records are found again by type and title: two of one type with one title could not be told apart.
+  // (ACB only: each record is made one by one and keeps its id, so two may share a title.)
   const titles = new Set<string>()
-  for (const r of data.records) {
+  for (const r of real.connector === undefined ? [] : data.records) {
     const key = `${r.type}\u0000${r.title}`
     if (titles.has(key)) problems.push(`${r.id}: 型「${r.type}」に同じ名前「${r.title}」の記録がもう一つあります（テスト会社では名前で見分けます）`)
     titles.add(key)
   }
-  const connectorDir = resolve(dirname(path), real.connector ?? '')
-  if (real.connector && !existsSync(join(connectorDir, 'plugin.yaml'))) problems.push(`つなぎ先の包み ${real.connector} がありません`)
+  const connectorDir = typeof real.connector === 'string' ? resolve(dirname(path), real.connector) : null
+  if (connectorDir && !existsSync(join(connectorDir, 'plugin.yaml'))) problems.push(`つなぎ先の包み ${real.connector} がありません`)
   if (problems.length) throw new Error([`${path}:`, ...problems.map(p => `- ${p}`)].join('\n'))
-  return { data: data as Fixture['data'], connectorDir }
+  return { data: { ...data, real } as Fixture['data'], connectorDir }
 }
 
 type Map = Record<string, unknown>

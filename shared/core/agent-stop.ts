@@ -50,6 +50,11 @@ export const AI_STOP_PATHS = {
   'unattended-run': ['mcp-external', 'web', 'write'],
   /** 「ブラウザ操作」 in the AI's mode (the app's window and the server's plans). */
   'browser': OUTSIDE,
+  /**
+   * A member's own cloud runner (クラウド実行 Level 1): the dispatch that hands it an occurrence, and every call of its own
+   * route (claim, renew, finish, the minutes it reads). Stopped by whatever stops an unattended run — the runner is one.
+   */
+  'cloud-run': ['mcp-external', 'web', 'write'],
 } as const satisfies Record<string, readonly string[]>
 
 export type AiStopPath = keyof typeof AI_STOP_PATHS

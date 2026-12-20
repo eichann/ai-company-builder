@@ -31,6 +31,10 @@ import { betterAuthAccountDirectory, betterAuthAccountIdByEmail } from './adapte
 import { localRepoStore } from './adapters/git-repo-store'
 import { companyFileViews } from './adapters/company-files'
 import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
+import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
+import type { CloudRunnerStarter } from './ports/cloud-runner'
+import { createCloudDispatch, nightAfterQuota } from './services/jobs/cloud-dispatch'
+import { createCloudRuns } from './services/jobs/cloud-runs'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
 import { loadKekFile } from './adapters/kek-file'
 import { localSecretCipher } from './adapters/local-secret-cipher'
@@ -40,7 +44,7 @@ import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
 import { diskPluginShelf } from './adapters/plugin-shelf'
-import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams } from './lib/config'
+import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
@@ -133,7 +137,7 @@ import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
 import { logError, logId, logWarn, safeLog } from './lib/error-log'
 import { sqliteWorks } from './adapters/sqlite/works'
-import { createPhoneDoor, createWorkService } from './services/works'
+import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginShelf } from './services/plugins'
 import { createPluginService } from './services/plugins'
@@ -229,6 +233,11 @@ export interface ServiceOptions {
    * Tests: runs that retire a type without a run row.
    */
   typeMigrationRuns?: (companyId: string) => readonly TypeMigrationRunShape[]
+  /**
+   * Starting a member's own cloud runner (クラウド実行 Level 1, ports/cloud-runner.ts). Absent / null: cloud runs are not set
+   * up on this server, and the dispatch reserves nothing (the Cloudflare adapter comes with the runner).
+   */
+  cloudRunnerStarter?: CloudRunnerStarter | null
 }
 
 export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), options: ServiceOptions = {}) {
@@ -1011,6 +1020,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
+      works: {
+        list: (m, view) => works.list(m, view),
+        create: (m, b) => works.create(m, b),
+        confirm: (m, id, b) => works.confirm(m, id, b),
+        drop: (m, id, b) => works.drop(m, id, b),
+        stop: (m, id) => works.stop(m, id),
+      },
     },
   })
   // lane C ▼
@@ -1038,6 +1055,26 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     meetingsRunFor: (companyId, userId, jobId) => !jobStopsFor('meetings')(companyId, userId, jobId),
     tasksStopFor: jobStopsFor('tasks'),
+  })
+
+  // クラウド実行 Level 1: a cloud job's due occurrence handed to its member's own runner (services/jobs/cloud-dispatch.ts).
+  const cloudDeliveries = sqliteCloudDeliveries(conn)
+  const cloudDispatch = createCloudDispatch({
+    ...shared, deliveries: cloudDeliveries, starter: options.cloudRunnerStarter ?? null, tokenDigest: sha256TokenDigest,
+    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    aiStops: member => agentStops.policyFor(member),
+    log: safeLog,
+  })
+  // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
+  const cloudRuns = createCloudRuns({
+    ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    aiStops: member => agentStops.policyFor(member),
+    minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
+    shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
+    nextNightAfterQuota: (_companyId, nowMs) => nightAfterQuota(nowMs, DEFAULT_COMPANY_TIME_ZONE),
+    log: safeLog,
   })
 
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
@@ -1072,6 +1109,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   const bundleKinds = createBundleKinds({ companyData: shared.companyData, shelf: pluginShelf, settingsOf: companyId => taskSettings.settingsOf(companyId), projectsOn: featureOn('projects') })
   return {
+    cloudRuns,
     ...connectorsLane,
     ...inboxLane,
     ...pluginsLane,
@@ -1140,6 +1178,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     serverClock: createServerClock({
       // Scheduled jobs (jobs.md): occurrences first for every company, then the runner, not awaited.
       makeOccurrences: companyId => jobOccurrences.makeOccurrences(companyId),
+      // Cloud jobs: a short reservation per company, then the starts asked without waiting (services/jobs/cloud-dispatch.ts).
+      dispatchCloud: companyId => {
+        const made = cloudDispatch.scan(companyId)
+        void cloudDispatch.startReserved(companyId)
+        return made
+      },
       startJobRunner: () => { void jobRunner.runOnce() },
       ...shared,
       companyIds: () => repos.companies.allIds(),
@@ -1305,8 +1349,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Companies side by side: one company's slow dispatch or failure never holds up the others' (each logged by its name only).
       await Promise.all(repos.companies.allIds().map(id => works.sweep(id).catch((error: unknown) => logError('works', 'hand-over sweep of a company failed', error))))
     },
-    // The phone page's one door to the 任せた仕事 operations (services/works/operations/): session only, never an approval.
-    phoneDoor: createPhoneDoor({ works, log: safeLog }),
     jobs,
     jobProposals,
     jobRuns,

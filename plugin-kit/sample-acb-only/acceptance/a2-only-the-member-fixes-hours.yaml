@@ -1,0 +1,9 @@
+name: 作業の時間を直せるのはやった本人とまとめ役で、ほかの担当は直せない
+kind: counterexample
+why: 作業の時間は原価の元。ほかの人の記録を勝手に変えられないこと
+steps:
+  - { as: u-kitano, act: fix_hours, record: work_entry-000001, args: { hours: 9 }, expect: { status: 403 } }
+  - { as: u-aoyama, act: fix_hours, record: work_entry-000001, args: { hours: 4 }, expect: { status: 200 } }
+  - { as: u-mori, act: fix_hours, record: work_entry-000001, args: { hours: 3.5 }, expect: { status: 200 } }
+approved:
+  - { by: キットの見本（架空の承認。人の判断ではありません）, on: 2026-12-20, fingerprint: "sha256:d79de84a63383fb812d04566e3a459dcff2dc7bf2594d6ec77d6f7867756dad3" }

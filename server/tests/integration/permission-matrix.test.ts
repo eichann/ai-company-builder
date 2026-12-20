@@ -312,7 +312,6 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/job-candidates/:candidateId/submit', w => ({ path: `${C(w)}/me/job-candidates/${NO_SUCH_CANDIDATE}/submit`, body: {} }), [400, 400, 400, 400, 404, 401], 'no fingerprint'),
   r('GET /api/companies/:companyId/me/job-proposals', w => ({ path: `${C(w)}/me/job-proposals` }), MEMBERS),
   // 「任せた仕事」 (routes/works.ts): every member's own; anyone else's is the one 404; the session only.
-  r('GET /api/companies/:companyId/phone/ops', w => ({ path: `${C(w)}/phone/ops` }), MEMBERS),
   r('POST /api/companies/:companyId/phone/ops/:name', w => ({ path: `${C(w)}/phone/ops/works.stop`, body: { workId: NO_SUCH_WORK } }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works` }), MEMBERS),
   r('POST /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works`, body: {} }), [400, 400, 400, 400, 404, 401], 'no title'),
@@ -860,6 +859,15 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-type-grants', w => ({ path: `${C(w)}/browser-type-grants` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/browser-type-grants/:userId', w => ({ path: `${C(w)}/browser-type-grants/${USER.member}`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/browser-executions/report', () => ({ path: '/api/browser-executions/report', body: { result: 'succeeded' } }), [401, 401, 401, 401, 401, 401], 'the execution secret, never a session'),
+  // クラウド実行 Level 1: the cloud runner's own route — its key, its id and a pass, never a session (cloud-runner.test.ts).
+  r('POST /api/cloud-runner/claim', () => ({ path: '/api/cloud-runner/claim', body: {} }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/stop', () => ({ path: '/api/cloud-runner/stop' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/renew', () => ({ path: '/api/cloud-runner/renew', body: { generation: 1 } }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/skill', () => ({ path: '/api/cloud-runner/skill' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/minutes/:meetingId', () => ({ path: '/api/cloud-runner/minutes/meeting-0000000000000000' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/finish', () => ({ path: '/api/cloud-runner/finish', body: {} }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/run', () => ({ path: '/api/cloud-runner/run' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/quota-wait', () => ({ path: '/api/cloud-runner/quota-wait', body: { generation: 1 } }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
   // Plans of opened lines (agent-browser.md "Plans of opened lines on the server"): as the old path's — a plan and its
   // execution are their member's own, grants and the shape notices' list owner/admin's, the report the secret's.
   r('POST /api/companies/:companyId/browser-line-plans', w => ({ path: `${C(w)}/browser-line-plans`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
@@ -1221,7 +1229,8 @@ const CROSS: CrossRow[] = [
  * other route with a parameter beyond the company must have a CROSS row.
  */
 const NOT_OBJECT_IDS: Record<string, string> = {
-  'POST /api/companies/:companyId/phone/ops/:name': 'an operation\'s name from the fixed list (services/works/operations/), not an object; the works it names in the body are checked as GET /me/works/:workId is (its CROSS rows)',
+  'POST /api/companies/:companyId/phone/ops/:name': 'an operation\'s name from the operations list (services/operations/registry.ts), not an object; the works it names in the body are checked as GET /me/works/:workId is (its CROSS rows)',
+  'GET /api/cloud-runner/minutes/:meetingId': 'the cloud runner: the company, member and occurrence come from its pass, and only a meeting its turn found is read (cloud-runner.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/history': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/samples': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/plugin-steps/consultations/:conversationId': "the caller's own consultation id, looked up only among their own bindings in this company; anyone else's is null (plugin-steps.test.ts)",

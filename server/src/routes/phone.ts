@@ -7,8 +7,9 @@
  * - `/m/` (+ `phone.js`, `phone.css`): three fixed files, nothing else. Without a session a browser opening the page goes
  *   to the sign-in page (`/login?redirect=/m/`); anything else is 401. The page runs only its own script and loads nothing
  *   from elsewhere (CSP), is never framed and sends no referrer.
- * - `/api/companies/:companyId/phone/ops/:name`: the phone's one door to the 任せた仕事 operations (services/works/
- *   phone-door.ts). Session only: a record token or a run token is no session (401) — the AI never reaches it.
+ * - `/api/companies/:companyId/phone/ops/:name`: the phone's entrance to the business operations' one door
+ *   (services/operations/door.ts `phone`; tests/unit/door-paths.test.ts). Session only: a record token or a run token is no
+ *   session (401) — the AI never reaches it.
  * - Approvals are not an operation here: the page presses the same session routes as the app (`routes/approvals.ts`),
  *   because approving is the member's own act, never the AI's.
  */
@@ -17,7 +18,7 @@ import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { Hono, type Context } from 'hono'
 import { services } from '../composition'
-import { answerNoStore } from './respond'
+import { refusal } from './respond'
 import { companyMember, serviceBody, signedInElse } from './guards'
 
 export const PHONE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -68,8 +69,11 @@ phonePageRoute.get('/', signedInElse(signedOut), page)
 phonePageRoute.get('/*', signedInElse(signedOut), page)
 
 export const phoneOpsRoute = new Hono()
-const { phoneDoor } = services
+const { operationsDoor } = services
 
-phoneOpsRoute.get('/phone/ops', companyMember, (c) => answerNoStore(c, { ok: true, value: { operations: phoneDoor.names() } }))
-
-phoneOpsRoute.post('/phone/ops/:name', companyMember, serviceBody, async (c) => answerNoStore(c, await phoneDoor.call(c.var.member, c.req.param('name'), c.var.body)))
+phoneOpsRoute.post('/phone/ops/:name', companyMember, serviceBody, async (c) => {
+  const result = await operationsDoor.phone(c.var.member, { op: c.req.param('name'), args: c.var.body })
+  if (!result.ok) return refusal(c, result)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: result.value.value }, result.value.status)
+})
