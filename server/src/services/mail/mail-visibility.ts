@@ -9,14 +9,14 @@
  * - Every change is kept in `permission_history` (`mail-visibility`: from, to; who and when), in the same transaction
  *   as the setting.
  */
-import { isMailVisibility, MAIL_VISIBILITY_DEFAULT, MAIL_VISIBILITY_WIDEN_CONFIRM, mailVisibilityWidens, type MailVisibility } from '../../shared/core/mail-visibility'
-import type { MailVisibilityView } from '../../shared/types/mail-visibility'
-import type { AccountDirectory } from '../ports/accounts'
-import type { Clock } from '../ports/clock'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { Transactions } from '../ports/transactions'
-import { requireFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { isMailVisibility, MAIL_VISIBILITY_DEFAULT, MAIL_VISIBILITY_WIDEN_CONFIRM, mailVisibilityWidens, type MailVisibility } from '../../../shared/core/mail-visibility'
+import type { MailVisibilityView } from '../../../shared/types/mail-visibility'
+import type { AccountDirectory } from '../../ports/accounts'
+import type { Clock } from '../../ports/clock'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { Transactions } from '../../ports/transactions'
+import { requireFullAccess, type Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 
 export const MAIL_VISIBILITY_FORBIDDEN = 'Only owners and admins can change who reads sent mail'
 export const MAIL_VISIBILITY_BAD_BODY = 'Expected { level: "place" | "parties_notice" | "parties", confirmWiden?: boolean }'

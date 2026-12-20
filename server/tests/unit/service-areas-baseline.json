@@ -141,12 +141,12 @@
       "source-slots#createSourceSlots"
     ],
     "mail": [
-      "acb-sends#sentByAcb",
-      "mail-reading#MailReadingDeps",
-      "mail-reading#NARROWEST_MAIL_READING",
-      "mail-reading#mailReadingOf",
-      "message-work#memberReads",
-      "message-work#seenWorkFrom"
+      "MailReadingDeps",
+      "NARROWEST_MAIL_READING",
+      "mailReadingOf",
+      "memberReads",
+      "seenWorkFrom",
+      "sentByAcb"
     ],
     "approvals": [
       "approved-content#ApprovedContent",
@@ -340,22 +340,22 @@
       "type-retirement#recordedMigrationRuns"
     ],
     "mail": [
-      "acb-sends#ACB_SEND_WINDOW_AFTER_MS",
-      "acb-sends#ACB_SEND_WINDOW_BEFORE_MS",
-      "acb-sends#createAcbSends",
-      "acb-sends#sentByAcb",
-      "contact-threads#createContactThreads",
-      "inbox#InboxDeps",
-      "inbox#createInboxService",
-      "mail-visibility#createMailVisibilityService",
-      "outbound-mail#ATTACHMENT_BODY_MAX",
-      "outbound-mail#OutboundMailDeps",
-      "outbound-mail#ReplySent",
-      "outbound-mail#createOutboundMailService",
-      "reply-context#createReplyContextService",
-      "reply-schedules#createReplySchedules",
-      "threads#createThreadService",
-      "writing-samples#createWritingSamples"
+      "ACB_SEND_WINDOW_AFTER_MS",
+      "ACB_SEND_WINDOW_BEFORE_MS",
+      "ATTACHMENT_BODY_MAX",
+      "InboxDeps",
+      "OutboundMailDeps",
+      "ReplySent",
+      "createAcbSends",
+      "createContactThreads",
+      "createInboxService",
+      "createMailVisibilityService",
+      "createOutboundMailService",
+      "createReplyContextService",
+      "createReplySchedules",
+      "createThreadService",
+      "createWritingSamples",
+      "sentByAcb"
     ],
     "approvals": [
       "approval-access#concernedReadingOf",

@@ -27,7 +27,7 @@ import { createDecisionService, type DecisionService } from '../../src/services/
 import { createNotificationService } from '../../src/services/notifications'
 import { BY_PLACE, listSubjectsOf, recordReader, recordReaders } from '../../src/services/record-access'
 import { createFixedPayloads } from '../../src/services/fixed-payloads'
-import { createOutboundMailService, type OutboundMailService } from '../../src/services/outbound-mail'
+import { createOutboundMailService, type OutboundMailService } from '../../src/services/mail/outbound-mail'
 import { createRecordEngine, createServiceRecordWriter, placeOfRow, restrictedPlaceOf, type ActorInput, type RecordEngine, type ServiceRecordWriter } from '../../src/services/record-engine'
 import { placeWithin } from '../../src/services/record-engine/bundle-place'
 import type { RecordChange } from '../../src/services/record-engine/types'

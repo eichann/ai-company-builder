@@ -16,21 +16,21 @@
  * - **Everything is 「社外に出さない」 by default** (`keep`); a 決めたこと not yet confirmed and a まとまり not changed for
  *   `STALE_DAYS` are 「確かめてから」 (`confirm`); only the counterpart's own name is sayable. No field of a まとまり but its state is read (an amount stays where it is).
  */
-import { REPLY_CONTEXT_LIMITS, type ReplyContextItem, type ReplyContextKind, type ReplyContextView } from '../../shared/types/reply-context'
-import { implementsInterface, type TypeDefinition } from '../../shared/core/record-types'
-import { copiedRun, namedRecordId, type DraftBasis, type DraftBasisView, type StoredDraftBasis } from '../../shared/core/reply-context'
-import { RECORD_ID_RE } from '../../shared/core/records'
-import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
-import { companyDayOf } from '../../shared/core/company-day'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { RecordCandidateFilter, RecordRow } from '../ports/records'
-import type { Clock } from '../ports/clock'
-import type { Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
-import { linkAllowed, recordReader, type ConcernedReading } from './record-access'
-import { currentTypes } from './record-index'
-import { keepReadable, openReadable, readableRows, readRow } from './readable-row'
-import { readableCandidates } from './records'
+import { REPLY_CONTEXT_LIMITS, type ReplyContextItem, type ReplyContextKind, type ReplyContextView } from '../../../shared/types/reply-context'
+import { implementsInterface, type TypeDefinition } from '../../../shared/core/record-types'
+import { copiedRun, namedRecordId, type DraftBasis, type DraftBasisView, type StoredDraftBasis } from '../../../shared/core/reply-context'
+import { RECORD_ID_RE } from '../../../shared/core/records'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
+import { companyDayOf } from '../../../shared/core/company-day'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { RecordCandidateFilter, RecordRow } from '../../ports/records'
+import type { Clock } from '../../ports/clock'
+import type { Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
+import { linkAllowed, recordReader, type ConcernedReading } from '../record-access'
+import { currentTypes } from '../record-index'
+import { keepReadable, openReadable, readableRows, readRow } from '../readable-row'
+import { readableCandidates } from '../records'
 
 const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' } as const
 const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' } as const

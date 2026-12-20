@@ -51,8 +51,7 @@ export const AREAS = {
   },
   mail: {
     label: 'メール・受信・返事',
-    files: ['inbox', 'mail-reading', 'mail-visibility', 'outbound-mail', 'reply-context', 'reply-schedules',
-      'threads', 'contact-threads', 'message-work', 'acb-sends', 'writing-samples'],
+    files: [], // its own folder, services/mail/
   },
   approvals: {
     label: '承認',
@@ -109,7 +108,7 @@ const AREA_NAMES = Object.keys(AREAS) as Area[]
  * Areas moved into services/<area>/ with an entry services/<area>/index.ts. Code outside such an area
  * imports it only through that index (the test fails on a deeper import).
  */
-export const FOLDER_AREAS: readonly Area[] = []
+export const FOLDER_AREAS: readonly Area[] = ['mail']
 
 /** The area of a service file (path relative to services/, without .ts), or null if no area lists it. */
 export function areaOf(servicePath: string): Area | null {

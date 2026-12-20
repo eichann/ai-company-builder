@@ -2,7 +2,7 @@
  * The card's 元のスレッド (stage 3 A4, `.claude/rules/outbound-mail.md` "Replies";
  * contract shared/types/threads.ts): the original thread of a record that came
  * from outside, read now through the core role with the member's own
- * permission. Nothing is stored; rules in services/threads.ts.
+ * permission. Nothing is stored; rules in services/mail/threads.ts.
  *
  *   threadsRoute (session, /api/companies/:companyId):   GET /threads/:recordId
  *   recordsAiThreadsRoute (record token, /api/records-ai/threads; a read token is enough):

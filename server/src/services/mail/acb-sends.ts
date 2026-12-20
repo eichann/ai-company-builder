@@ -14,8 +14,8 @@
  *
  * Nothing of a message is read here: ids, places and times.
  */
-import type { CompanyDataSource } from '../ports/company-data'
-import type { AcbSend, AcbSendsOf } from '../ports/sent-samples'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { AcbSend, AcbSendsOf } from '../../ports/sent-samples'
 
 export const ACB_SEND_WINDOW_BEFORE_MS = 60 * 1000
 export const ACB_SEND_WINDOW_AFTER_MS = 24 * 60 * 60 * 1000

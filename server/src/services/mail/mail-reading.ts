@@ -19,12 +19,12 @@
  *
  * The place is the caller's to ask (`recordReader` asks it first); this decides only within it.
  */
-import { normalizeEmail } from '../../shared/core/mail'
-import { mailReading, receiptReading, type MailReading, type MailVisibility } from '../../shared/core/mail-visibility'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { RecordAccessRow } from '../ports/records'
-import type { Member } from './access'
-import { MAIL_DERIVED_TYPES, MAIL_RECEIPT_TYPE } from './record-access'
+import { normalizeEmail } from '../../../shared/core/mail'
+import { mailReading, receiptReading, type MailReading, type MailVisibility } from '../../../shared/core/mail-visibility'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { RecordAccessRow } from '../../ports/records'
+import type { Member } from '../access'
+import { MAIL_DERIVED_TYPES, MAIL_RECEIPT_TYPE } from '../record-access'
 
 /** What the rule needs to read a sent mail (outbound-mail.md "Who reads a sent mail"). */
 export interface MailReadingDeps {

@@ -1,5 +1,5 @@
 /**
- * The checked rows of a mail read (`services/readable-row.ts`), who may read a mail (`services/mail-reading.ts`, moved
+ * The checked rows of a mail read (`services/readable-row.ts`), who may read a mail (`services/mail/mail-reading.ts`, moved
  * out of approval-access.ts) and where the AI's record from a received message goes (`record-engine/ai-placement.ts`).
  * #1270 F01 / F02. The decisions, in the owner's words, are the test names; each guard was broken once in the PR.
  */

@@ -1,5 +1,5 @@
 /**
- * 「返事の下調べ」 (services/reply-context.ts, owner decision 2026-12-18): what the AI reads about the counterpart and the
+ * 「返事の下調べ」 (services/mail/reply-context.ts, owner decision 2026-12-18): what the AI reads about the counterpart and the
  * topic before it drafts a reply. The decisions, in the owner's words, are the test names; each guard was broken once in
  * the PR (the reader, the server-side counterpart, the limits, the marks, the mail rule).
  */
@@ -10,7 +10,7 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { RecordRow } from '../../src/ports/records'
 import { ensureCoreTypes } from '../../src/services/record-index'
-import { createReplyContextService, STALE_DAYS } from '../../src/services/reply-context'
+import { createReplyContextService, STALE_DAYS } from '../../src/services/mail/reply-context'
 import type { Member } from '../../src/services/access'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { REPLY_CONTEXT_LIMITS, type ReplyContextView } from '../../../shared/types/reply-context'

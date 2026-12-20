@@ -12,21 +12,21 @@
  * No new rule of who may do what: every part is the engine's action or undo with its `from`, `who`, version check and
  * ledger entry; a part the member may not do refuses the whole request.
  */
-import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { RecordRow } from '../ports/records'
-import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
-import { INBOX_ACTIONS, INBOX_ACTOR } from '../../shared/core/core-types'
-import { RECORD_ID_RE } from '../../shared/core/records'
-import { CONTACT_TIDIED_MAX, draftOfContact, markedStale, tidiedAway } from '../../shared/core/thread-tidy'
+import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
+import type { RecordRow } from '../../ports/records'
+import type { LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
+import { INBOX_ACTIONS, INBOX_ACTOR } from '../../../shared/core/core-types'
+import { RECORD_ID_RE } from '../../../shared/core/records'
+import { CONTACT_TIDIED_MAX, draftOfContact, markedStale, tidiedAway } from '../../../shared/core/thread-tidy'
 import type {
   ContactFinishResult, ContactPartResult, ContactReplyEnd, ContactReplyView, ContactUndoResult, ContactView,
-} from '../../shared/types/inbox'
-import type { Member } from './access'
-import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { recordReader, type RecordReader, type ConcernedReading } from './record-access'
-import { keepReadable, openReadable, readableRows, readRow } from './readable-row'
-import type { ActorInput, RecordEngine } from './record-engine'
-import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
+} from '../../../shared/types/inbox'
+import type { Member } from '../access'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { recordReader, type RecordReader, type ConcernedReading } from '../record-access'
+import { keepReadable, openReadable, readableRows, readRow } from '../readable-row'
+import type { ActorInput, RecordEngine } from '../record-engine'
+import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 
 export interface ContactThreadDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */

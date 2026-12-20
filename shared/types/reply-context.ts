@@ -1,6 +1,6 @@
 /**
  * 「返事の下調べ」 (owner decision 2026-12-18): what the member's AI reads about the counterpart and the topic before it
- * writes a reply draft — read on the server (`server/src/services/reply-context.ts`), only rows the member reads in full,
+ * writes a reply draft — read on the server (`server/src/services/mail/reply-context.ts`), only rows the member reads in full,
  * in a fixed order and a fixed amount. Contract of `GET /api/records-ai/inbox/reply-context/:recordId`.
  *
  * Everything here is 「社外に出さない」 by default: the AI uses it to decide what it can and cannot say, never as text for
