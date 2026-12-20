@@ -1,0 +1,209 @@
+/**
+ * 任せた仕事 through the cloud dispatch (#1348's `WorkCloudHandoff`, services/jobs/cloud-dispatch.ts `offerWork`,
+ * services/jobs/cloud-runs.ts): the works service offers a work; the dispatch reserves and starts the member's runner — at any
+ * time of day by default (the company's window for works), within the member's runs at once and per day — and the runner's
+ * route takes the work's way back (its hold, its turn, its end). The server runs no AI. Each test names the decision it
+ * guards; each guard was broken once and its test failed.
+ */
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+
+vi.mock('../../src/lib/auth', () => ({
+  getUserFromRequest: vi.fn().mockResolvedValue(null),
+  getUsersByIds: vi.fn().mockReturnValue(new Map()),
+  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
+}))
+import { db, initDatabase } from '../../src/db'
+import { services } from '../../src/composition'
+import { createWorkService } from '../../src/services/works'
+import { sqliteWorks } from '../../src/adapters/sqlite/works'
+import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
+import { sqliteCloudDeliveries } from '../../src/adapters/sqlite/cloud-deliveries'
+import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
+import { randomIds, sha256TokenDigest } from '../../src/adapters/system'
+import { createCloudDispatch } from '../../src/services/jobs/cloud-dispatch'
+import { createCloudRuns } from '../../src/services/jobs/cloud-runs'
+import { companyCloudLimits } from '../../src/services/jobs/cloud-handover'
+import { fakeCloudRunnerStarter } from '../helpers/fake-cloud-runner-starter'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any
+const CO = 'cw-co'
+const TS = '2026-12-20T00:00:00.000Z'
+const KEY = 'k'.repeat(40)
+const alice = { companyId: CO, userId: 'u-cw-alice', role: 'member' as const }
+const owner = { companyId: CO, userId: 'u-cw-owner', role: 'owner' as const }
+
+let nowMs = Date.parse('2026-12-20T03:00:00.000Z') // 12:00 in Tokyo: daytime
+const clock = { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }
+let stops: Record<string, { all: boolean; tools: string[] }> = {}
+const log = { info: () => {}, warn: () => {} }
+const deliveries = sqliteCloudDeliveries(db)
+const starter = fakeCloudRunnerStarter(r => ({ accepted: true, runnerId: 'runner-cw-alice', externalStartId: `start-${r.deliveryId}` }))
+const aiStops = (who: { userId: string }) => stops[who.userId] ?? { all: false, tools: [] }
+const memberOf = (companyId: string, userId: string) => services.access.memberOf(companyId, userId)
+
+// The works service and the dispatch, each bound to the other (as composition.ts does).
+// eslint-disable-next-line prefer-const
+let dispatch: ReturnType<typeof createCloudDispatch>
+const works = createWorkService({
+  works: sqliteWorks(db), memberships: sqliteMembershipRepository(db), companyData: sqliteCompanyData(db), clock, ids: randomIds,
+  aiStops, placeExists: async () => true, log: log as never,
+  handoff: { connected: () => true, offer: o => dispatch.offerWork(o) },
+})
+dispatch = createCloudDispatch({
+  companyData: sqliteCompanyData(db), deliveries, starter, transactions: sqliteTransactions(db), clock, ids: randomIds, tokenDigest: sha256TokenDigest,
+  timeZoneOf: () => 'Asia/Tokyo', memberOf, aiStops: aiStops as never, limitsOf: co => companyCloudLimits(deliveries, co),
+  workHeld: (co, id, lease) => works.cloudHolds(co, id, lease), log,
+})
+const runs = createCloudRuns({
+  deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
+  memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
+  nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
+  works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d) },
+  transactions: sqliteTransactions(db), log,
+})
+const creds = (pass: string) => ({ key: KEY, runnerId: 'runner-cw-alice', authorization: `Bearer ${pass}` })
+
+const ok = <T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T => {
+  if (!r.ok) throw new Error(JSON.stringify(r.body))
+  return r.value
+}
+const work = async (o: Record<string, unknown> = {}): Promise<Json> => ok(await works.create(alice, {
+  title: '競合30社の比較表', goal: '競合30社を調べて比較表にする', inputs: [], doneWhen: '30社の比較表がある', place: 'cloud', kind: 'company', source: 'chat', confirm: true, ...o,
+}))
+const workDeliveries = () => db.prepare("SELECT * FROM ai_cloud_deliveries WHERE company_id = ? AND subject_kind = 'work' ORDER BY created_at, rowid").all(CO) as Json[]
+const setLimits = (l: Record<string, unknown>) => db.prepare('INSERT INTO ai_cloud_limits (company_id, limits, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (company_id) DO UPDATE SET limits = excluded.limits').run(CO, JSON.stringify(l), owner.userId, TS)
+
+beforeAll(() => {
+  initDatabase()
+  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, owner.userId, TS, TS)
+  db.prepare("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES (?, ?, '', 'company', ?)").run(`${CO}-root`, CO, TS)
+  db.prepare("INSERT INTO scope_rules (id, company_id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, ?, 'everyone', NULL, 1, 1, ?)").run(`${CO}-root-r`, CO, `${CO}-root`, TS)
+  for (const [user, role] of [[alice.userId, 'member'], [owner.userId, 'owner']]) db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${user}`, user, CO, role, TS, TS)
+})
+
+beforeEach(() => {
+  db.prepare("UPDATE ai_works SET state = 'stopped', runner = NULL WHERE company_id = ? AND state NOT IN ('done', 'stopped', 'dropped')").run(CO)
+  for (const t of ['ai_cloud_deliveries', 'ai_cloud_limits', 'ai_cloud_quota_waits']) db.prepare(`DELETE FROM ${t} WHERE company_id = ?`).run(CO)
+  nowMs += 24 * 60 * 60_000
+  stops = {}
+  starter.asked.length = 0
+})
+
+describe('任せた仕事は、クラウドへ配る仕組みに乗って本人の実行係へ渡る（サーバーでは動かさない）', () => {
+  it('昼でも渡り、実行係は仕事の中身を受け取り、終わると確かめる人の確認を待つ', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
+    expect(workDeliveries()).toMatchObject([{ occurrence_id: w.id, state: 'started', user_id: alice.userId }])
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(claim).toMatchObject({ kind: 'work', work: { workId: w.id, goal: '競合30社を調べて比較表にする', doneWhen: '30社の比較表がある' } })
+    expect(ok(runs.renew(creds(claim.runToken), { generation: 1 }))).toMatchObject({ run: { id: w.id, generation: 1 } })
+    expect(ok(runs.stop(creds(claim.runToken)))).toEqual({ stopped: false })
+    expect(ok(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', progress: { done: 30, total: 30, unit: '社', step: '比較表' } }))).toMatchObject({ run: { state: 'done' } })
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', runner: null })
+    expect(workDeliveries()[0]).toMatchObject({ state: 'ended', outcome_code: 'FINISHED' })
+    // A lost answer is looked up, never sent twice.
+    expect(ok(runs.run(creds(claim.runToken)))).toMatchObject({ run: { state: 'done' } })
+  })
+
+  it('仕事を夜だけにする会社の設定なら、昼は渡さない（仕事は待ちに戻る）', async () => {
+    setLimits({ worksNightOnly: true })
+    const w = await work()
+    await works.sweep(CO)
+    expect(workDeliveries()).toEqual([])
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting' })
+  })
+
+  it('1日の上限・同時の数は、予定の仕事と同じ会社の数え方で数える', async () => {
+    setLimits({ runsPerDayPerMember: 1 })
+    await work()
+    await work({ title: '別の調べもの' })
+    await works.sweep(CO)
+    expect(workDeliveries()).toHaveLength(1)
+    expect(starter.asked).toHaveLength(1)
+  })
+
+  it('同じお願い（同じ受け持ちの id）を2回されても、配る予約は1つ', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const [d] = workDeliveries()
+    expect(await dispatch.offerWork({ companyId: CO, userId: alice.userId, workId: w.id, version: 1, leaseId: d.lease_id })).toEqual({ taken: true })
+    expect(workDeliveries()).toHaveLength(1)
+  })
+
+  it('本人が［止める］を押した仕事は、実行係の延長も結果も断られ、配る予約は閉じる', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    ok(works.stop(alice, w.id))
+    expect(runs.renew(creds(claim.runToken), { generation: 1 })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    expect(ok(runs.stop(creds(claim.runToken)))).toEqual({ stopped: true })
+    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    dispatch.scan(CO)
+    expect(workDeliveries()[0]).toMatchObject({ state: 'ended', outcome_code: 'WORK_MOVED_ON' })
+  })
+
+  it('仕事の配る予約では、定期の仕事の道（Skill・議事録・段）は通らない', async () => {
+    await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(runs.skill(creds(claim.runToken))).toMatchObject({ ok: false, body: { code: 'DELIVERY_GONE' } })
+    expect(runs.steps(creds(claim.runToken), { generation: 1, key: 'm', note: 'x' })).toMatchObject({ ok: false, body: { code: 'DELIVERY_GONE' } })
+  })
+
+  it('使える量が尽きたら、仕事は保存した分を持って待ちに戻り、その人には配らない', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(runs.quotaWait(creds(claim.runToken), { generation: 1 }).ok).toBe(true)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting' })
+    nowMs += 5 * 60_000
+    await works.sweep(CO)
+    expect(workDeliveries()).toHaveLength(1)
+  })
+})
+
+describe('配る予約と仕事の受け持ちの境目（Codex の点検）', () => {
+  it('仕事の受け持ちの時間が切れた実行係は、延長も結果も通らない（見回りの前でも）', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    nowMs += 16 * 60_000 // the work's cloud hold (15 minutes) lapsed; no sweep yet
+    expect(runs.renew(creds(claim.runToken), { generation: 1 })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
+  })
+
+  it('起動の答えより先に実行係が引き受けていたら、答えが無くても渡ったものとして扱い、PC には戻さない', async () => {
+    const w = await work()
+    starter.script = r => { void runs.claim(creds(r.pass)); return 'no-answer' }
+    try {
+      await works.sweep(CO)
+    } finally {
+      starter.script = r => ({ accepted: true, runnerId: 'runner-cw-alice', externalStartId: `start-${r.deliveryId}` })
+    }
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
+    expect(workDeliveries()[0]).toMatchObject({ state: 'claimed' })
+  })
+
+  it('日をまたいで引き受けようとしても、その日の上限と時間帯で確かめ直す（前の日の数で通さない）', async () => {
+    nowMs = Date.parse('2026-12-31T21:59:00.000Z') // 06:59 in Tokyo: counted against the day that is ending
+    await work()
+    await works.sweep(CO)
+    expect(workDeliveries()).toMatchObject([{ state: 'started' }])
+    nowMs += 2 * 60_000 // 07:01: another day
+    expect(await runs.claim(creds(starter.asked[0].pass))).toMatchObject({ ok: false, body: { code: 'DELIVERY_GONE' } })
+  })
+
+  it('完了で「使える量が尽きた」と言われたら、待ちに戻すだけでなく、その人の待ちも残す', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'QUOTA_WAIT' } }).ok).toBe(true)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting' })
+    expect(deliveries.quotaWaitUntil(CO, alice.userId)).not.toBeNull()
+    expect(workDeliveries()[0]).toMatchObject({ state: 'quota_wait' })
+  })
+})

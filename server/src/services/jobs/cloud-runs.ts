@@ -22,12 +22,13 @@ import { CLOUD_QUOTA_WAIT_CODE, CLOUD_QUOTA_WAIT_MAX_MS } from '../../../shared/
 import { isContinuation } from '../../../shared/core/cloud-continue'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
 import type { AiRunView } from '../../../shared/types/ai-runs'
-import type { CloudClaimAnswer, CloudRunView, CloudSkillAnswer } from '../../../shared/types/cloud-runner'
+import type { CloudClaimAnswer, CloudRunView, CloudSkillAnswer, CloudWorkClaimAnswer, CloudWorkTurn } from '../../../shared/types/cloud-runner'
 import type { MinutesText } from '../../../shared/types/minutes'
 import type { ShelfVersionContent } from '../../../shared/types/skill-shelf'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CloudDeliveryRepository, CloudDeliveryRow } from '../../ports/cloud-runner'
 import type { TokenDigest } from '../../ports/key-broker'
+import type { Transactions } from '../../ports/transactions'
 import type { RunSubjectMember } from '../../ports/run-subjects'
 import { logCode, logId, type SafeLog } from '../../lib/error-log'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
@@ -86,8 +87,24 @@ export interface CloudRunsDeps {
   shelfContent: (member: RunSubjectMember, itemId: string, version: string) => Outcome<ShelfVersionContent>
   /** When a quota that ran out without a time is tried again (cloud-dispatch.ts `nightAfterQuota`, the company's zone). */
   nextNightAfterQuota: (companyId: string, nowMs: number) => string
+  /**
+   * 任せた仕事 (#1348, services/works): the way back for a work's delivery — may the cloud go on (a yes renews the work's hold),
+   * what the work is, and its end. Absent → a work's delivery is refused at its claim.
+   */
+  works?: {
+    cloudMayContinue(companyId: string, workId: string, leaseId: string): boolean
+    cloudTurn(companyId: string, workId: string, leaseId: string): CloudWorkTurn | null
+    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown): boolean
+    /** Its delivery may still be claimed now (cloud-dispatch.ts `workClaimable`: the window, the caps, the same day). */
+    claimable(delivery: CloudDeliveryRow): boolean
+  }
+  /** One transaction for a work's end and its delivery's (and the member's quota wait). Absent → run as they come. */
+  transactions?: Transactions
   log: SafeLog
 }
+
+/** How long a work's claimed delivery lasts at most (a work has no approved minutes; the runner's own ceiling). */
+const CLOUD_WORK_DELIVERY_MS = 2 * 60 * 60_000
 
 
 const UNKNOWN = () => refuse('unauthorized', 'この実行係は確かめられませんでした。', { code: 'RUNNER_UNKNOWN' })
@@ -143,7 +160,8 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     const caller = callerOf(c, 'run')
     if (!(caller instanceof CloudRunnerCaller)) return caller
     if (stopped(caller)) return STOPPED()
-    if (!caller.delivery.runId) return GONE()
+    // A work's delivery has no run of the run core: only the work's own roads (`workRunning`) take it.
+    if (caller.delivery.kind === 'work' || !caller.delivery.runId) return GONE()
     return { caller, runId: caller.delivery.runId }
   }
 
@@ -173,17 +191,74 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       return ok({ until })
   }
 
+  /** Who calls for a work's delivery (#1348): the caller, the work and its hold id — or a refusal. */
+  function workRunning(c: CloudRunnerCredentials, lookUp = false): { caller: CloudRunnerCaller; workId: string; leaseId: string } | Refusal | null {
+    const caller = callerOf(c, 'run', lookUp)
+    if (!(caller instanceof CloudRunnerCaller)) return caller
+    if (caller.delivery.kind !== 'work') return null
+    if (!lookUp && stopped(caller)) return STOPPED()
+    if (!caller.delivery.leaseId || !deps.works) return GONE()
+    return { caller, workId: caller.delivery.occurrenceId, leaseId: caller.delivery.leaseId }
+  }
+  /** A work's end, its delivery's and the member's wait together (all or nothing), when the server gives one transaction. */
+  const inOne = (work: () => boolean): boolean => (deps.transactions ? deps.transactions.run(work) : work())
+
+  /**
+   * The subscription's quota ran out during a work (`POST /quota-wait`, or a finish that says so): the work is given back (it
+   * waits again with what was saved), the member waits until the provider's time (capped; the next night when it gave none)
+   * and the delivery ends as a quota wait — all in one transaction. Never a paid road.
+   */
+  function workQuotaWait(w: { caller: CloudRunnerCaller; workId: string; leaseId: string }, body: unknown): Outcome<{ until: string }> {
+    const b = (typeof body === 'object' && body !== null ? body : {}) as { until?: unknown }
+    if (b.until !== undefined && (typeof b.until !== 'string' || b.until.length > 40)) return refuse('bad-request', 'until is an ISO time', { code: 'BAD_REQUEST' })
+    const nowMs = clock.nowMs()
+    const told = typeof b.until === 'string' ? Date.parse(b.until) : NaN
+    const until = Number.isFinite(told) ? new Date(Math.min(told, nowMs + CLOUD_QUOTA_WAIT_MAX_MS)).toISOString() : deps.nextNightAfterQuota(w.caller.delivery.companyId, nowMs)
+    const d = w.caller.delivery
+    const waited = inOne(() => {
+      if (!deps.works?.cloudReturned(d.companyId, w.workId, w.leaseId, 'gave_back')) return false
+      deliveries.waitForQuota(d.companyId, w.caller.member.userId, until, clock.now())
+      if (!deliveries.move(d.companyId, d.id, ['claimed'], { state: 'quota_wait', outcomeCode: 'QUOTA_WAIT', quotaUntil: until }, clock.now())) throw new Error('work quota wait: the delivery moved')
+      return true
+    })
+    return waited ? ok({ until }) : refuse('conflict', 'この仕事は、もうこの実行係のものではありません。', { code: 'RUN_SUPERSEDED' })
+  }
+
+  const workView = (workId: string, state: string, createdAt: string): CloudRunView =>
+    ({ id: workId, generation: 1, state, claimExpiresAt: new Date(clock.nowMs() + 15 * 60_000).toISOString(), createdAt })
+  const isWork = (w: ReturnType<typeof workRunning>): w is { caller: CloudRunnerCaller; workId: string; leaseId: string } => w !== null && !('ok' in w)
+
+  /**
+   * A work's claim (#1348): the pass spent first (as an occurrence's), then the works service asked whether the cloud still
+   * holds it under this offer's hold id — a yes renews that hold — and what it is. Not held any more: the delivery is over.
+   */
+  function claimWork(caller: CloudRunnerCaller, runnerId: string, runToken: string): Outcome<CloudWorkClaimAnswer & { created: boolean }> {
+    const d = caller.delivery
+    if (!deps.works?.claimable(d)) {
+      deliveries.move(d.companyId, d.id, ['reserved', 'started'], { state: 'ended', outcomeCode: 'CLAIM_REFUSED' }, clock.now())
+      return GONE()
+    }
+    if (!deliveries.move(d.companyId, d.id, ['reserved', 'started'], { state: 'claimed', runnerId, runTokenHash: hashOf(runToken) }, clock.now())) return GONE()
+    const close = (code: string) => deliveries.move(d.companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: code }, clock.now())
+    const turn = d.leaseId && deps.works && deps.works.cloudMayContinue(d.companyId, d.occurrenceId, d.leaseId) ? deps.works.cloudTurn(d.companyId, d.occurrenceId, d.leaseId) : null
+    if (!turn) { close('CLAIM_REFUSED'); return GONE() }
+    deliveries.move(d.companyId, d.id, ['claimed'], { deadlineAt: new Date(clock.nowMs() + CLOUD_WORK_DELIVERY_MS).toISOString() }, clock.now())
+    deps.log.info('cloud-runner', 'work claimed', { company: logId(d.companyId), delivery: logId(d.id), work: logId(d.occurrenceId) })
+    return ok({ kind: 'work', created: true, run: workView(d.occurrenceId, 'running', d.createdAt), runToken, work: turn })
+  }
+
   const ended = (caller: CloudRunnerCaller, code: string) => deliveries.move(caller.delivery.companyId, caller.delivery.id, ['claimed'], { state: 'ended', outcomeCode: code }, clock.now())
 
   return {
     /** POST /claim — the delivery's occurrence, once; the run's own pass in the answer. */
-    async claim(c: CloudRunnerCredentials): Promise<Outcome<CloudClaimAnswer & { created: boolean }>> {
+    async claim(c: CloudRunnerCredentials): Promise<Outcome<((CloudClaimAnswer & { kind?: 'occurrence' }) | CloudWorkClaimAnswer) & { created: boolean }>> {
       const caller = callerOf(c, 'claim')
       if (!(caller instanceof CloudRunnerCaller)) return caller
       if (stopped(caller)) return STOPPED()
       const d = caller.delivery
       const runnerId = c.runnerId as string
       const runToken = deps.ids.newToken()
+      if (d.kind === 'work') return claimWork(caller, runnerId, runToken)
       // The claim's pass is spent first, before the run core is asked (a second claim with it — a retried request, another
       // runner — finds it claimed and takes nothing): from not claimed yet, `started` too (another server may have written it).
       if (!deliveries.move(d.companyId, d.id, ['reserved', 'started'], { state: 'claimed', runnerId, runTokenHash: hashOf(runToken) }, clock.now())) return GONE()
@@ -211,15 +286,26 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       })
     },
 
-    /** GET /stop — the server's judgement only. */
+    /** GET /stop — the server's judgement only (a work's: also stopped once the cloud no longer holds it). */
     stop(c: CloudRunnerCredentials): Outcome<{ stopped: boolean }> {
       const caller = callerOf(c, 'run')
       if (!(caller instanceof CloudRunnerCaller)) return caller
+      if (caller.delivery.kind === 'work') {
+        const held = !!caller.delivery.leaseId && !!deps.works?.cloudMayContinue(caller.delivery.companyId, caller.delivery.occurrenceId, caller.delivery.leaseId)
+        return ok({ stopped: stopped(caller) || !held })
+      }
       return ok({ stopped: stopped(caller) })
     },
 
     /** POST /renew { generation } — refused while stopped (the runner stops its AI). */
     renew(c: CloudRunnerCredentials, body: unknown): Outcome<{ run: CloudRunView }> {
+      const w = workRunning(c)
+      if (w !== null) {
+        if (!isWork(w)) return w
+        // The work's hold, renewed only while the cloud may still go on (stopped, left, disconnected, moved: refused).
+        if (!deps.works?.cloudMayContinue(w.caller.delivery.companyId, w.workId, w.leaseId)) return refuse('conflict', 'この仕事は、もうこの実行係のものではありません。', { code: 'RUN_SUPERSEDED' })
+        return ok({ run: workView(w.workId, 'running', w.caller.delivery.createdAt) })
+      }
       const r = running(c)
       if ('ok' in r) return r
       const renewed = deps.runs.renew(r.caller.member, r.runId, body, 'cloud-runner')
@@ -253,6 +339,26 @@ export function createCloudRuns(deps: CloudRunsDeps) {
 
     /** POST /finish — once, at the claim's generation: the PC's completion (the one やること only its member sees). */
     finish(c: CloudRunnerCredentials, body: unknown): Outcome<{ run: CloudRunView }> {
+      const w = workRunning(c)
+      if (w !== null) {
+        if (!isWork(w)) return w
+        const b = (typeof body === 'object' && body !== null ? body : {}) as { outcome?: unknown; progress?: unknown; failure?: { code?: unknown } }
+        if (b.outcome !== 'done' && b.outcome !== 'failed') return refuse('bad-request', 'outcome is done or failed', { code: 'BAD_REQUEST' })
+        // A failure that says the subscription's quota ran out is the quota wait itself (as an occurrence's: never a plain give-back).
+        if (b.outcome === 'failed' && b.failure?.code === CLOUD_QUOTA_WAIT_CODE) {
+          const waited = workQuotaWait(w, {})
+          return waited.ok ? ok({ run: workView(w.workId, 'retry_later', w.caller.delivery.createdAt) }) : waited
+        }
+        const outcome = b.outcome === 'done' ? 'finished' as const : 'gave_back' as const
+        const returned = inOne(() => {
+          if (!deps.works?.cloudReturned(w.caller.delivery.companyId, w.workId, w.leaseId, outcome, b.progress)) return false
+          if (!ended(w.caller, outcome === 'finished' ? 'FINISHED' : 'FINISHED_FAILED')) throw new Error('work finish: the delivery moved')
+          return true
+        })
+        if (!returned) return refuse('conflict', 'この仕事は、もうこの実行係のものではありません。', { code: 'RUN_SUPERSEDED' })
+        deps.log.info('cloud-runner', 'work returned', { company: logId(w.caller.delivery.companyId), work: logId(w.workId), state: logCode(outcome) })
+        return ok({ run: workView(w.workId, outcome === 'finished' ? 'done' : 'retry_later', w.caller.delivery.createdAt) })
+      }
       const r = running(c)
       if ('ok' in r) return r
       // A finish that says the subscription's quota ran out (`failure.code: 'QUOTA_WAIT'`, as the runner of #1339 sends it) is
@@ -288,6 +394,11 @@ export function createCloudRuns(deps: CloudRunsDeps) {
      * provider's time, at most `CLOUD_QUOTA_WAIT_MAX_MS` ahead; absent or not a time = the next night). Never a paid road.
      */
     quotaWait(c: CloudRunnerCredentials, body: unknown): Outcome<{ until: string }> {
+      const w = workRunning(c)
+      if (w !== null) {
+        if (!isWork(w)) return w
+        return workQuotaWait(w, body)
+      }
       const r = running(c)
       if ('ok' in r) return r
       return quotaWait(r, body)
@@ -308,6 +419,11 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       // A delivery that ended with its finish still answers its run (the lookup after a lost answer).
       const caller = callerOf(c, 'run', true)
       if (!(caller instanceof CloudRunnerCaller)) return caller
+      if (caller.delivery.kind === 'work') {
+        const d = caller.delivery
+        const state = d.state === 'claimed' ? 'running' : d.outcomeCode === 'FINISHED' ? 'done' : 'retry_later'
+        return ok({ run: workView(d.occurrenceId, state, d.createdAt) })
+      }
       if (!caller.delivery.runId) return GONE()
       const got = deps.runs.get(caller.member, caller.delivery.runId, 'cloud-runner')
       return got.ok ? ok({ run: runView(got.value.run) }) : coded(got)

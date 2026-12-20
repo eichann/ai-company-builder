@@ -8,17 +8,17 @@ import type Database from 'better-sqlite3'
 import type { CloudDeliveryReason } from '../../../shared/core/cloud-continue'
 import type { CloudDeliveryRepository, CloudDeliveryRow, CloudDeliveryState } from '../../ports/cloud-runner'
 
-const INSERTED = 'id, occurrence_id, attempt, user_id, state, deadline_at, night, minutes, runner_id, external_start_id, pass_hash, run_token_hash, run_id, outcome_code, quota_until, reason, created_at, updated_at'
+const INSERTED = 'id, occurrence_id, attempt, user_id, state, deadline_at, night, minutes, runner_id, external_start_id, pass_hash, run_token_hash, run_id, outcome_code, quota_until, reason, subject_kind, lease_id, created_at, updated_at'
 const COLUMNS = `company_id, ${INSERTED}`
 type DbRow = {
   company_id: string; id: string; occurrence_id: string; attempt: number; user_id: string; state: CloudDeliveryState; deadline_at: string; night: string; minutes: number
   runner_id: string | null; external_start_id: string | null; pass_hash: string | null; run_token_hash: string | null; run_id: string | null
-  outcome_code: string | null; quota_until: string | null; reason: CloudDeliveryReason; created_at: string; updated_at: string
+  outcome_code: string | null; quota_until: string | null; reason: CloudDeliveryReason; subject_kind: 'occurrence' | 'work'; lease_id: string | null; created_at: string; updated_at: string
 }
 const toRow = (r: DbRow): CloudDeliveryRow => ({
   companyId: r.company_id, id: r.id, occurrenceId: r.occurrence_id, attempt: r.attempt, userId: r.user_id, state: r.state, deadlineAt: r.deadline_at,
   night: r.night, minutes: r.minutes, runnerId: r.runner_id, externalStartId: r.external_start_id, passHash: r.pass_hash, runTokenHash: r.run_token_hash,
-  runId: r.run_id, outcomeCode: r.outcome_code, quotaUntil: r.quota_until, reason: r.reason, createdAt: r.created_at, updatedAt: r.updated_at,
+  runId: r.run_id, outcomeCode: r.outcome_code, quotaUntil: r.quota_until, reason: r.reason, kind: r.subject_kind, leaseId: r.lease_id, createdAt: r.created_at, updatedAt: r.updated_at,
 })
 const CHANGE_COLUMNS = {
   state: 'state', deadlineAt: 'deadline_at', runnerId: 'runner_id', externalStartId: 'external_start_id', passHash: 'pass_hash',
@@ -36,9 +36,9 @@ export function sqliteCloudDeliveries(conn: Database.Database): CloudDeliveryRep
       // The open index (one per occurrence) and the attempt's uniqueness say "already there" (false); any
       // other constraint (a bad state, a bad code) is a bug and throws.
       try {
-        return conn.prepare(`INSERT INTO ai_cloud_deliveries (company_id, ${INSERTED}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        return conn.prepare(`INSERT INTO ai_cloud_deliveries (company_id, ${INSERTED}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
           row.companyId, row.id, row.occurrenceId, row.attempt, row.userId, row.state, row.deadlineAt, row.night, row.minutes, row.runnerId,
-          row.externalStartId, row.passHash, row.runTokenHash, row.runId, row.outcomeCode, row.quotaUntil, row.reason, row.createdAt, row.updatedAt,
+          row.externalStartId, row.passHash, row.runTokenHash, row.runId, row.outcomeCode, row.quotaUntil, row.reason, row.kind ?? 'occurrence', row.leaseId ?? null, row.createdAt, row.updatedAt,
         ).changes === 1
       } catch (e) {
         if ((e as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE' || (e as { code?: string }).code === 'SQLITE_CONSTRAINT_PRIMARYKEY') return false
@@ -68,6 +68,7 @@ export function sqliteCloudDeliveries(conn: Database.Database): CloudDeliveryRep
     quotaWaitUntil(companyId, userId) {
       return (conn.prepare('SELECT until FROM ai_cloud_quota_waits WHERE company_id = ? AND user_id = ?').get(companyId, userId) as { until: string } | undefined)?.until ?? null
     },
+    byLease: (companyId, leaseId) => one(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND lease_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, companyId, leaseId),
     openOfMember: (companyId, userId) => many(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND user_id = ? AND state IN ('reserved', 'started', 'claimed')`, companyId, userId),
     limits(companyId) {
       return (conn.prepare('SELECT limits FROM ai_cloud_limits WHERE company_id = ?').get(companyId) as { limits: string } | undefined)?.limits ?? null

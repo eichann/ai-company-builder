@@ -183,6 +183,12 @@ export function createWorkService(deps: WorkServiceDeps) {
   }
   const newLeaseId = () => deps.ids.newId().replace(/-/g, '').toLowerCase()
   /** The cloud may take or keep this work now: its own reasons (place, kind, connected, stop) and its member still a member. */
+  /** The work the cloud holds under this hold id now — running, the cloud's, this id, its hold not lapsed — or null. */
+  const cloudHeld = (companyId: string, workId: string, leaseId: string): WorkRow | null => {
+    const row = isWorkId(workId) ? works.byId(companyId, workId) : null
+    if (!row || row.state !== 'running' || row.runner !== 'cloud' || row.leaseId !== leaseId) return null
+    return row.leaseUntil !== null && Date.parse(row.leaseUntil) > clock.nowMs() ? row : null
+  }
   const mayGoToCloud = (row: WorkRow) => cloudOf(row) === null && deps.memberships.roleOf(row.companyId, row.userId) !== null
   const isRefusal = (v: WorkRow | Refusal): v is Refusal => (v as Refusal).ok === false
   const later = (ms: number) => new Date(clock.nowMs() + ms).toISOString()
@@ -351,8 +357,10 @@ export function createWorkService(deps: WorkServiceDeps) {
           continue
         }
         // Not taken: back to waiting (only if still this hold; it goes to the end of the line by its new time).
+        // Only at the version the offer made: a runner that claimed meanwhile (its `cloudMayContinue` moved the version) keeps
+        // it — an answer that came late never lets a PC take a work the cloud runs (Codex on the dispatch's wiring, #1).
         const now = works.byId(companyId, row.id)
-        if (now && now.state === 'running' && now.runner === 'cloud' && now.leaseId === leaseId) {
+        if (now && now.state === 'running' && now.runner === 'cloud' && now.leaseId === leaseId && now.version === row.version + 1) {
           works.move(companyId, row.id, now.version, ['running'], { state: 'waiting', runner: null, leaseUntil: row.leaseUntil, leaseId: null }, clock.now())
         }
         deps.log.info('works', 'The cloud did not take a work', { work: logId(row.id), code: logCode(answer.code) })
@@ -366,15 +374,42 @@ export function createWorkService(deps: WorkServiceDeps) {
      * before each step and before the result; a yes renews the hold.
      */
     cloudMayContinue(companyId: string, workId: string, leaseId: string): boolean {
-      const row = isWorkId(workId) ? works.byId(companyId, workId) : null
-      if (!row || row.state !== 'running' || row.runner !== 'cloud' || row.leaseId !== leaseId || !mayGoToCloud(row)) return false
+      const row = cloudHeld(companyId, workId, leaseId)
+      if (!row || !mayGoToCloud(row)) return false
       return works.move(companyId, row.id, row.version, ['running'], { leaseUntil: later(WORK_CLOUD_LEASE_MS) }, clock.now())
+    },
+
+    /**
+     * Whether the cloud still holds this work under this hold id (read only, nothing renewed): what the dispatch's settle
+     * and start ask (クラウド実行, cloud-dispatch.ts `workHeld`).
+     */
+    cloudHolds(companyId: string, workId: string, leaseId: string): boolean {
+      const row = cloudHeld(companyId, workId, leaseId)
+      return !!row && mayGoToCloud(row)
+    },
+
+    /**
+     * What the member's cloud runner is to do for this work (its claim, cloud-runs.ts): the work's own words and the folders it
+     * may read, and what was saved so far — only while the cloud holds it under this hold id (else null). The folders are
+     * those the work names; the runner reads them with the member's rights only (nothing more is handed here).
+     */
+    cloudTurn(companyId: string, workId: string, leaseId: string): { workId: string; title: string; goal: string; doneWhen: string; due: string | null; inputs: string[]; progress: { done: number; total: number | null; unit: string | null; step: string | null } | null } | null {
+      const row = cloudHeld(companyId, workId, leaseId)
+      if (!row || !mayGoToCloud(row)) return null
+      // The folders as the requester reads them now (a private folder they lost is never named to the runner): one they no
+      // longer read means the work cannot be done as asked — no turn (Codex on the dispatch's wiring, #3).
+      const role = deps.memberships.roleOf(companyId, row.userId)
+      if (role === null) return null
+      const seen = view(row, { companyId, userId: row.userId, role } as Member)
+      if (seen.inputsHidden > 0) return null
+      const progress = row.progressDone === null ? null : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
+      return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress }
     },
 
     /** The cloud finished (the work waits for its checker) or gave it back (it waits again with what is saved). */
     cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown): boolean {
-      const row = isWorkId(workId) ? works.byId(companyId, workId) : null
-      if (!row || row.state !== 'running' || row.runner !== 'cloud' || row.leaseId !== leaseId) return false
+      const row = cloudHeld(companyId, workId, leaseId)
+      if (!row) return false
       // A result is taken only while the cloud may still hold it (stopped, left, disconnected: no result); giving back always.
       if (outcome === 'finished' && !mayGoToCloud(row)) return false
       const p = progress === undefined ? null : parseWorkProgress(progress)

@@ -18,8 +18,12 @@
 import { addDays } from './business-days'
 
 export interface CloudLimits {
-  /** Scheduled cloud jobs (placement `cloud`) start only inside `night`. Continuations run at any time. */
+  /** Scheduled cloud jobs (placement `cloud`) start only inside `night` (default: yes). */
   scheduledNightOnly: boolean
+  /** A 任せた仕事 handed to the cloud starts only inside `night` (default: no — any time of day, owner 12/20). */
+  worksNightOnly: boolean
+  /** A continuation (a PC's hand-over, a vanished PC's run) starts only inside `night` (default: no — any time of day). */
+  continuationsNightOnly: boolean
   /** The night, in company time (`HH:MM`). `from` after `until` crosses midnight (the default). */
   night: { from: string; until: string }
   runsAtOncePerMember: number
@@ -33,6 +37,8 @@ export interface CloudLimits {
 /** Today's values (owner decisions 12/19–20): what a company that changed nothing gets. */
 export const DEFAULT_CLOUD_LIMITS: Readonly<CloudLimits> = Object.freeze({
   scheduledNightOnly: true,
+  worksNightOnly: false,
+  continuationsNightOnly: false,
   night: Object.freeze({ from: '22:00', until: '07:00' }),
   runsAtOncePerMember: 1,
   runsAtOncePerCompany: 3,
@@ -55,6 +61,16 @@ export const CLOUD_NIGHT_RUNS_PER_MEMBER = DEFAULT_CLOUD_LIMITS.runsPerDayPerMem
 export const CLOUD_NIGHT_MINUTES_PER_MEMBER = DEFAULT_CLOUD_LIMITS.minutesPerDayPerMember
 export const CLOUD_RUNS_AT_ONCE_PER_MEMBER = DEFAULT_CLOUD_LIMITS.runsAtOncePerMember
 export const CLOUD_RUNS_AT_ONCE_PER_COMPANY = DEFAULT_CLOUD_LIMITS.runsAtOncePerCompany
+/**
+ * The window a kind of cloud run keeps by the company's limits: true = only inside `night`. `scheduled` a cloud job's occurrence,
+ * `work` a 任せた仕事, `continuation` a PC's run handed over or lost.
+ */
+export function cloudNightOnlyFor(limits: CloudLimits, kind: 'scheduled' | 'work' | 'continuation'): boolean {
+  return kind === 'scheduled' ? limits.scheduledNightOnly : kind === 'work' ? limits.worksNightOnly : limits.continuationsNightOnly
+}
+/** A 任せた仕事's cloud run counts this many minutes against the member's day (it has no approved minutes of its own). */
+export const CLOUD_WORK_MINUTES_COUNTED = 30
+
 /** The failure code a runner's finish says the subscription's quota ran out with (taken as the quota wait, never a failure). */
 export const CLOUD_QUOTA_WAIT_CODE = 'QUOTA_WAIT'
 /** A provider's quota reset further than this is not taken as given (a week: a subscription's longest window). */
@@ -77,9 +93,10 @@ export function parseCloudLimits(v: unknown): { limits: CloudLimits; problems: s
   for (const key of Object.keys(o)) {
     if (!(key in DEFAULT_CLOUD_LIMITS)) problems.push(`${key}.UNKNOWN`)
   }
-  if ('scheduledNightOnly' in o) {
-    if (typeof o.scheduledNightOnly === 'boolean') limits.scheduledNightOnly = o.scheduledNightOnly
-    else problems.push('scheduledNightOnly.BAD')
+  for (const key of ['scheduledNightOnly', 'worksNightOnly', 'continuationsNightOnly'] as const) {
+    if (!(key in o)) continue
+    if (typeof o[key] === 'boolean') limits[key] = o[key] as boolean
+    else problems.push(`${key}.BAD`)
   }
   if ('night' in o) {
     const n = o.night as Record<string, unknown> | null

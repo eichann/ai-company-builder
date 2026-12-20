@@ -90,6 +90,27 @@ export interface CloudTurn {
   deadlineAt: string
 }
 
+/**
+ * 任せた仕事 (#1348): a delivery may hand out a work instead of an occurrence. Its claim answers `{ kind: 'work', run, runToken,
+ * work }` (an occurrence's answers `kind: 'occurrence'` with `turn`). For a work, `GET /stop` also says stopped once the cloud
+ * no longer holds it; `POST /renew` keeps the work's hold (`generation` is always 1); `POST /finish` takes `{ generation,
+ * outcome: 'done', progress? }` (the work waits for its checker) or `{ generation, outcome: 'failed', … }` (given back: it
+ * waits again with what was saved); `POST /quota-wait` gives it back and the member waits. `GET /skill`, `GET /minutes/…` and
+ * `POST /steps` are an occurrence's only (refused: `DELIVERY_GONE`).
+ */
+export interface CloudWorkTurn {
+  workId: string
+  title: string
+  goal: string
+  doneWhen: string
+  due: string | null
+  /** The company folders the work may read (read with the member's own rights). */
+  inputs: string[]
+  /** What was saved so far (a PC's or an earlier runner's), or null. */
+  progress: { done: number; total: number | null; unit: string | null; step: string | null } | null
+}
+export interface CloudWorkClaimAnswer { kind: 'work'; run: CloudRunView; runToken: string; work: CloudWorkTurn }
+
 /** `GET /stop` — answer `{ data: { stopped } }`: the server's judgement (`aiStopCovers(…, 'cloud-run')`), never the policy. */
 export interface CloudStopAnswer { stopped: boolean }
 
