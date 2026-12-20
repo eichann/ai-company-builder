@@ -157,6 +157,17 @@ describe("the company's grant", () => {
   })
 })
 
+describe('a screen of bridge 1', () => {
+  it('cannot call the ops of bridge 2, even with their right arguments (an older app shows it and would refuse them)', async () => {
+    const before = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n
+    for (const [op, args] of [
+      ['records.count', { type: 'deal' }], ['records.sum', { type: 'deal', field: 'amount' }], ['people.names', { ids: [member.userId] }],
+      ['me.roles', {}], ['records.create', { type: 'deal', title: '作らない', requestId: 'req-bridge1-0001' }],
+    ] as const) expect(await bridge(member, op, args), op).toEqual(REFUSED)
+    expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n).toBe(before)
+  })
+})
+
 describe("the operation's scope", () => {
   it("only the plugin's own types: another type's record is the same answer as a missing one", async () => {
     expect(await bridge(member, 'records.query', { type: 'task' })).toEqual(REFUSED)
