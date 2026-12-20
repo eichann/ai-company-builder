@@ -27,7 +27,7 @@
  * approvals), reached through `deps`. A change made through the bridge is recorded as the person's, with `via` =
  * the plugin and version (ledger cause `plugin`).
  */
-import { PLUGIN_BRIDGE_VERSION } from '../../../shared/types/plugin-bridge'
+import { PLUGIN_BRIDGE_VERSION, bridgeVersionOf, type PluginBridgeOp } from '../../../shared/types/plugin-bridge'
 import type { DistributedPlugin } from '../../../shared/types/plugins'
 import type { RecordDetail, RecordQueryResult } from '../../../shared/types/records'
 import { viaOf } from '../../../shared/core/record-types'
@@ -78,12 +78,13 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     const found = deps.shelf.find(member.companyId, pluginId, version)
     if (!found) return null
     const m = found.pkg.manifest
-    if (m.role !== 'business' || m.ui === null || m.ui.bridge !== PLUGIN_BRIDGE_VERSION) return null
+    // A screen of any bridge version this server speaks (an op only from its own version on: `bridge` below).
+    if (m.role !== 'business' || m.ui === null || !Number.isInteger(m.ui.bridge) || m.ui.bridge < 1 || m.ui.bridge > PLUGIN_BRIDGE_VERSION) return null
     const handed = handedTypes(m, 'bridge')
     // The fields handed of each type handed (null: every field).
     const fields = new Map<string, HandedFields>([...handed].map(([t, h]) => [t, h.fields === null ? null : new Set(h.fields)]))
     // `hands.bridge` written: the screen is held to it in full (links and approval cards too, below).
-    return { manifest: m, types: new Set(handed.keys()), fields, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint }
+    return { manifest: m, bridge: m.ui.bridge, types: new Set(handed.keys()), fields, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint }
   }
 
   /** Run one listed operation with the tools of its kind (no other way to call `run`). A read answers with no await. */
@@ -102,7 +103,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       const parsed = op?.input.safeParse(req.args)
       if (!op || !parsed?.success) return refused()
       const plugin = await granted(asked, req.pluginId, req.version)
-      if (!plugin) return refused()
+      // An op newer than the screen's bridge version is not its to call (its app may not show it otherwise).
+      if (!plugin || bridgeVersionOf(op.name as PluginBridgeOp) > plugin.bridge) return refused()
       // The membership as it is after that await: a member removed or demoted meanwhile reads with what they have now.
       const member = deps.memberNow(asked.companyId, asked.userId)
       if (!member) return refused()

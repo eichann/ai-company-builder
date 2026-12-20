@@ -13,11 +13,22 @@
  * are the package the app opened the frame from (one the agent policy listed).
  */
 
-/** The bridge version this server answers (`ui.bridge` in the declaration). */
-export const PLUGIN_BRIDGE_VERSION = 1
+/**
+ * The newest bridge version (`ui.bridge` in the declaration). Version 2 (design 「業務の操作の口をひとつに」 PR ③/④)
+ * adds the ops of `PLUGIN_BRIDGE_V2_OPS`; a screen declaring `bridge: 2` is shown only by apps that speak it (an
+ * older app cannot read its declaration and shows no screen, never one whose calls fail). A server answers
+ * every version up to this one; an op only to a screen of its version or later.
+ */
+export const PLUGIN_BRIDGE_VERSION = 2
 
-export const PLUGIN_BRIDGE_OPS = ['records.query', 'records.get', 'records.act', 'approvals.request'] as const
+/** Bridge 1's ops. */
+export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.act', 'approvals.request'] as const
+/** Bridge 2's new ops: counts and sums, the names of people in what the screen reads, my roles, a declared create. */
+export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.names', 'me.roles', 'records.create'] as const
+export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
+/** The first bridge version that has the op. */
+export const bridgeVersionOf = (op: PluginBridgeOp): 1 | 2 => ((PLUGIN_BRIDGE_V1_OPS as readonly string[]).includes(op) ? 1 : 2)
 
 export interface PluginBridgeRequest {
   pluginId: string
@@ -35,6 +46,22 @@ export interface PluginBridgeRequest {
    *   body (`{ expectedVersion, fields, note?, basis? }`, or a create's); only an operation whose
    *   `via` lists `plugin`; answer (202) `{ outcome: 'approval-requested', approval, existing }`.
    *   Never runs the operation: approving and sending are the core's cards.
+   *
+   * Bridge 2 (a screen declaring `ui.bridge: 2`; only the types and fields the plugin hands its screen, `hands`):
+   * - `records.count`: `{ type, by?, state?, fields? }` — how many records the person reads now, grouped by the
+   *   handed field `by` when given; answer `{ total, groups? }` with `groups: [{ value, count }]`, or
+   *   `{ tooMany: true }` when there are more than the server reads in one answer (never a partial count)
+   * - `records.sum`: `{ type, field, by?, state?, fields? }` — the total of the handed number field `field` (a money
+   *   field in whole yen); answer `{ total, count, groups? }` with `groups: [{ value, total, count }]`, or
+   *   `{ tooMany: true }` as above; records whose field is empty are not counted
+   * - `people.names`: `{ ids }` (1–200 member ids) — the display names of those ids that are in a handed person
+   *   field of a record the person reads now; answer `{ people: { [id]: name } }` (an id of no such record: absent)
+   * - `me.roles`: `{}` — the plugin's roles the person holds (the company's assignment); answer `{ roles: [name] }`.
+   *   For what to show only: the server still decides every operation
+   * - `records.create`: `{ type, title, requestId, fields?, links?, folder? }` — make a record the way the plugin's
+   *   `hands.bridge.<type>.create` declares (its fields, links, place and first state only), as the person;
+   *   `requestId` (8–64 of A–Z a–z 0–9 _ -) makes a second call with the same id answer the first record
+   *   (`reused: true`) instead of making another; answer `{ record, reused? }`
    */
   args: Record<string, unknown>
 }

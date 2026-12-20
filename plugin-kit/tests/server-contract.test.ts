@@ -16,11 +16,12 @@ import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import type { PluginBridgeOp, PluginHands } from '../src/contract'
+import { PLUGIN_BRIDGE_V2_OPS, type PluginBridgeOp, type PluginHands } from '../src/contract'
 
-function realGate(hands?: PluginHands) {
+function realGate(hands?: PluginHands, bridge?: number) {
   const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
   if (hands) world.manifest.hands = hands
+  if (bridge !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridge
   const m = world.manifest
   const fingerprint = check.fingerprint ?? ''
   const gate = createOperationsDoor({
@@ -37,9 +38,10 @@ function realGate(hands?: PluginHands) {
   return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.bridge(asked as never, { pluginId: m.id, version: m.version, op, args })
 }
 
-function kitGate(hands?: PluginHands) {
+function kitGate(hands?: PluginHands, bridgeVersion?: number) {
   const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
   if (hands) world.manifest.hands = hands
+  if (bridgeVersion !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridgeVersion
   const bridge = createFakeBridge(world)
   return (op: PluginBridgeOp, args: Record<string, unknown>) => bridge.call(op, args)
 }
@@ -115,6 +117,22 @@ test('the kit fake hands the screen only what the plugin hands it, as the server
   const got = await kit('records.get', { recordId: 'deal-000001' })
   assert.ok(got.ok)
   assert.deepEqual(Object.keys((got.value.value as { record: { fields: object } }).record.fields).every(f => ['next_step', 'assignee', 'close_date'].includes(f)), true)
+})
+
+test('a screen of bridge 2 is let through as one of bridge 1; an op newer than the screen\'s bridge is refused (server and kit alike)', async () => {
+  const atBridge = (version: number) => (gate: (h?: PluginHands, b?: number) => ReturnType<typeof realGate>) => gate(undefined, version)
+  for (const make of [realGate, kitGate]) {
+    const two = atBridge(2)(make)
+    const one = atBridge(1)(make)
+    assert.equal((await two('records.query', { type: 'deal' })).ok, true, make.name)
+    assert.equal((await one('records.query', { type: 'deal' })).ok, true, make.name)
+    const three = atBridge(3)(make)
+    assert.equal((await three('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
+    for (const op of PLUGIN_BRIDGE_V2_OPS) {
+      const r = await one(op, {})
+      assert.equal(r.ok ? null : r.body.code, 'PLUGIN_BRIDGE_REFUSED', `${make.name} ${op}`)
+    }
+  }
 })
 
 test('the server shelf reads the kit sample as the kit does', async () => {

@@ -11,8 +11,10 @@
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_VERSION, type PluginBridgeOp } from '../../shared/types/plugin-bridge'
 
-/** The bridge versions this app speaks (`ui.bridge` in the declaration). */
+/** The newest bridge version this app speaks (told to a frame in the hello). */
 export const APP_BRIDGE_VERSION = PLUGIN_BRIDGE_VERSION
+/** Every bridge version this app speaks (`ui.bridge` in the declaration): a screen of any of them is shown. */
+export const APP_BRIDGE_VERSIONS: readonly number[] = Array.from({ length: PLUGIN_BRIDGE_VERSION }, (_, i) => i + 1)
 
 /** Handled by the core app's screen (opens what the person may open there); never sent to the server. */
 export const BRIDGE_LOCAL_OPS = ['ui.open'] as const
@@ -59,6 +61,10 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
 const isName = (v: unknown): v is string => typeof v === 'string' && NAME_RE.test(v)
 const isRecordId = (v: unknown): v is string => typeof v === 'string' && RECORD_ID_RE.test(v)
+/** A member id as the server names people (an opaque account id: plain characters, bounded). */
+const isMemberId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(v)
+/** A create's own id from the screen (the same id again is the same create). */
+const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 const extraKeys = (o: Record<string, unknown>, allowed: readonly string[]): string | null => {
   const extra = Object.keys(o).filter(k => !allowed.includes(k))
   return extra.length > 0 ? `unknown keys: ${extra.slice(0, 5).join(', ')}` : null
@@ -69,6 +75,9 @@ const isCompanyPath = (p: unknown): p is string =>
   str(p, MAX_PATH) && !/[\0\\]/.test(p) && !p.startsWith('/') && p.split('/').every(seg => seg !== '' && seg !== '.' && seg !== '..')
 const fieldValues = (v: unknown): boolean =>
   isObj(v) && Object.keys(v).length <= 100 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) && isFieldValue(x))
+const stateList = (v: unknown): boolean => Array.isArray(v) && v.length <= 50 && v.every(isName)
+// The value shapes of `fields` are the records query's (the server checks them); here only the names.
+const fieldFilter = (v: unknown): boolean => isObj(v) && Object.keys(v).length <= 50 && Object.keys(v).every(k => NAME_RE.test(k))
 const linkValues = (v: unknown): boolean =>
   isObj(v) && Object.keys(v).length <= 50 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) &&
     (x === null || isRecordId(x) || (Array.isArray(x) && x.length <= 200 && x.every(isRecordId))))
@@ -79,9 +88,8 @@ const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
     required: ['type'],
     checks: {
       type: isName,
-      state: v => Array.isArray(v) && v.length <= 50 && v.every(isName),
-      // The value shapes of `fields` are the records query's (the server checks them); here only the names.
-      fields: v => isObj(v) && Object.keys(v).length <= 50 && Object.keys(v).every(k => NAME_RE.test(k)),
+      state: stateList,
+      fields: fieldFilter,
       linkedTo: v => isObj(v) && !extraKeys(v, ['id', 'hops']) && isRecordId(v.id) && (v.hops === undefined || v.hops === 1 || v.hops === 2),
       link: v => isObj(v) && !extraKeys(v, ['name', 'id']) && isName(v.name) && isRecordId(v.id),
       sort: v => isObj(v) && !extraKeys(v, ['field', 'order']) && isName(v.field) && (v.order === undefined || v.order === 'asc' || v.order === 'desc'),
@@ -114,6 +122,28 @@ const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
       input: isObj,
     },
   },
+  // Bridge 2 (shared/types/plugin-bridge.ts `PLUGIN_BRIDGE_V2_OPS`).
+  'records.count': { required: ['type'], checks: { type: isName, by: isName, state: stateList, fields: fieldFilter } },
+  'records.sum': { required: ['type', 'field'], checks: { type: isName, field: isName, by: isName, state: stateList, fields: fieldFilter } },
+  'people.names': { required: ['ids'], checks: { ids: v => Array.isArray(v) && v.length >= 1 && v.length <= 200 && v.every(isMemberId) } },
+  'me.roles': { required: [], checks: {} },
+  'records.create': {
+    required: ['type', 'title', 'requestId'],
+    checks: {
+      type: isName,
+      title: v => str(v, 200),
+      requestId: v => typeof v === 'string' && REQUEST_ID_RE.test(v),
+      fields: fieldValues,
+      links: linkValues,
+      folder: isCompanyPath,
+    },
+  },
+}
+
+/** A server op's argument keys and which are required, as this app checks them (compared with the server's contract in tests). */
+export function bridgeArgKeys(op: PluginBridgeOp): { keys: readonly string[]; required: readonly string[] } {
+  const a = SERVER_ARGS[op]
+  return { keys: Object.keys(a.checks), required: a.required }
 }
 
 function uiOpenArgs(a: Record<string, unknown>): Parsed<BridgeUiOpenArgs> {
