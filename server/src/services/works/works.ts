@@ -146,7 +146,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       state: rule.to,
       ...(place ? { place } : {}),
       // A stopped work holds nothing: the PC's or the cloud's lease ends with it.
-      ...(move === 'stop' ? { runner: null, leaseUntil: null } : {}),
+      ...(move === 'stop' ? { runner: null, leaseUntil: null, leaseId: null } : {}),
     }, clock.now())
     if (!moved) return CHANGED()
     deps.log.info('works', 'A work moved', { work: logId(row.id), move: logCode(move) })
@@ -188,7 +188,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         companyId: member.companyId, id: newWorkId(deps.ids.newId().replace(/-/g, '').toLowerCase()),
         userId: member.userId, title: input.title, goal: input.goal, inputs: input.inputs, doneWhen: input.doneWhen, due: input.due, checkerId: checker,
         place: input.place, kind: input.kind, source: input.source, conversationId: input.conversationId, ref: input.ref,
-        state: confirm ? 'waiting' : 'draft', runner: null, leaseUntil: null,
+        state: confirm ? 'waiting' : 'draft', runner: null, leaseUntil: null, leaseId: null,
         progressDone: null, progressTotal: null, progressUnit: null, progressStep: null, version: 1, createdAt: at, updatedAt: at,
       }
       works.insert(row)
